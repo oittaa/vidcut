@@ -1,0 +1,1968 @@
+use crate::env::AvEnv;
+use crate::env::Handed;
+use crate::paths;
+use crate::threads::Work;
+use serde_json::Value;
+use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
+use vidcut_core::Envelope;
+use vidcut_core::Error;
+use vidcut_core::Request;
+use vidcut_core::Response;
+use vidcut_core::Result;
+use vidcut_core::editor::compound_context;
+use vidcut_core::editor::media_context;
+use vidcut_core::editor::moved_to;
+use vidcut_core::model::AngleChoice;
+use vidcut_core::model::AngleStep;
+use vidcut_core::model::ApplyKeys;
+use vidcut_core::model::Format;
+use vidcut_core::model::Marks;
+use vidcut_core::request::GradeLevel;
+use vidcut_core::request::GuiPanel;
+use vidcut_core::request::OneOrMany;
+use vidcut_core::request::PoolMode;
+use vidcut_core::request::ScreenshotTarget;
+use vidcut_core::request::ViewerMode;
+use vidcut_core::time::Keyword;
+use vidcut_core::time::TimeSpec;
+
+use super::helpers::*;
+use super::player;
+use super::*;
+
+impl Live {
+    pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
+        let request = envelope.request.clone();
+        let loads = matches!(
+            request,
+            Request::PlayerSeek { .. } | Request::PlayerStep { .. } | Request::ProjectOpen { .. }
+        );
+        if request.is_live() && !loads && self.timeline_due.take().is_some() {
+            self.refresh_timeline();
+        }
+        match request {
+            Request::ViewerGuides {
+                enabled,
+                framing,
+                extents,
+                action,
+                title,
+                center,
+            } => {
+                let patch = vidcut_core::preferences::GuidesPatch {
+                    enabled,
+                    framing,
+                    extents,
+                    action,
+                    title,
+                    center,
+                };
+                match crate::preferences::set_guides(patch, envelope.dry_run) {
+                    Ok(v) => {
+                        if !envelope.dry_run
+                            && let Ok(guides) = serde_json::from_value::<
+                                vidcut_core::preferences::Guides,
+                            >(v["guides"].clone())
+                        {
+                            self.guides = guides;
+                        }
+                        Step::Now(Ok(answer(v)))
+                    }
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
+            Request::ViewerScopes {
+                waveform,
+                parade,
+                vectorscope,
+                scale,
+                video_levels,
+                waveform_mode,
+                waveform_red,
+                waveform_green,
+                waveform_blue,
+                parade_mode,
+                skin_tone,
+                histogram,
+                histogram_mode,
+                chromaticity,
+                chromaticity_mode,
+            } => {
+                let patch = vidcut_core::preferences::ScopesPatch {
+                    waveform,
+                    parade,
+                    vectorscope,
+                    scale,
+                    video_levels,
+                    waveform_mode,
+                    waveform_red,
+                    waveform_green,
+                    waveform_blue,
+                    parade_mode,
+                    skin_tone,
+                    histogram,
+                    histogram_mode,
+                    chromaticity,
+                    chromaticity_mode,
+                };
+                match crate::preferences::set_scopes(patch, envelope.dry_run) {
+                    Ok(v) => {
+                        if !envelope.dry_run
+                            && let Ok(scopes) = serde_json::from_value::<
+                                vidcut_core::preferences::Scopes,
+                            >(v["scopes"].clone())
+                        {
+                            self.scopes = scopes;
+                        }
+                        Step::Now(Ok(answer(v)))
+                    }
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
+            Request::CacheClear { projects } => {
+                Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
+            }
+            r if r.is_projectless() => Step::Task(
+                Work::Interactive,
+                Box::new(move |_| crate::session::run(None, envelope)),
+            ),
+            Request::ProjectOpen {
+                path,
+                create,
+                force,
+                save_as,
+                fps,
+                width,
+                height,
+                drop_frame,
+            } => {
+                let format = crate::session::size(width, height).map(|size| Format {
+                    fps,
+                    size,
+                    drop_frame,
+                    ..Format::default()
+                });
+                if vidcut_core::editor::is_timeline_file(&path) {
+                    let target = save_as.unwrap_or_else(|| path.with_extension("vidcut"));
+                    let format = match format {
+                        Ok(format) => format,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
+                    if envelope.dry_run {
+                        return Step::Task(
+                            Work::Interactive,
+                            Box::new(move |_| {
+                                let (project, path, warnings) = crate::session::create_from_otio(
+                                    &target, &path, &format, true,
+                                )?;
+                                Ok(answer(json!({
+                                    "project": path,
+                                    "settings": project.settings,
+                                    "warnings": warnings,
+                                })))
+                            }),
+                        );
+                    }
+                    return Step::Make(Box::new(move || {
+                        crate::session::create_from_otio(&target, &path, &format, false)
+                            .map(|(_, path, warnings)| (path, warnings))
+                    }));
+                }
+                if save_as.is_some() {
+                    return Step::Now(Err(Error::usage(
+                        "save_as is for opening an OpenTimelineIO file",
+                    )));
+                }
+                Step::Now(
+                    format
+                        .and_then(|format| to_make(&path, create, force, &format))
+                        .and_then(|new| self.open_project(&path, new))
+                        .map(|()| self.state_response()),
+                )
+            }
+            Request::ViewerSet {
+                mut mode,
+                display,
+                reset_timer1,
+                paste,
+                angle,
+                alone,
+                multicam,
+                tracks,
+                multicam_grid,
+                multicam_page,
+            } => {
+                self.follow_page();
+                if let Some(t) = tracks {
+                    self.angle_tracks = t;
+                }
+                if let Some(on) = multicam {
+                    self.multicam = on;
+                    mode = mode.or(on.then_some(ViewerMode::Timeline));
+                }
+                if let Some(g) = multicam_grid {
+                    let angles = self.grid_angles();
+                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells(angles);
+                    self.multicam_grid = g;
+                    self.multicam_page = (first / g.cells(angles)) as u32 + 1;
+                }
+                if let Some(c) = multicam_page {
+                    let (shown, pages) = (self.shown_page(), self.grid_pages());
+                    self.multicam_page = match c {
+                        AngleChoice::Number(n) => n.clamp(1, pages),
+                        AngleChoice::Step(AngleStep::Next) => (shown + 1).min(pages),
+                        AngleChoice::Step(AngleStep::Previous) => (shown - 1).max(1),
+                    };
+                }
+                let grid = multicam_grid.is_some() || multicam_page.is_some();
+                let rest = mode.is_some()
+                    || display.is_some()
+                    || reset_timer1
+                    || paste.is_some()
+                    || angle.is_some()
+                    || alone.is_some();
+                match rest || (multicam.is_none() && tracks.is_none() && !grid) {
+                    true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                    false => {
+                        self.dirty = true;
+                        Step::Now(Ok(self.state_response()))
+                    }
+                }
+            }
+            Request::ViewerMarksSet {
+                mark_in,
+                out,
+                duration,
+                ripple,
+                slip,
+                alone,
+            } => {
+                let marks = (mark_in.as_ref(), out.as_ref(), duration.as_ref());
+                Step::Now(match self.open_timeline_clip().cloned() {
+                    Some(t) => self.trim_timeline_clip(&t, marks, (ripple, slip, alone)),
+                    None if ripple || slip || alone => Err(Error::usage(
+                        "ripple, slip and alone go with a timeline clip in the viewer",
+                    )),
+                    None => self.viewer_marks_set(marks.0, marks.1, marks.2),
+                })
+            }
+            Request::ViewerMarksClear {} if self.open_timeline_clip().is_some() => Step::Now(Err(
+                Error::invalid("a timeline clip keeps its In and Out: set new ones to trim it"),
+            )),
+            Request::ViewerMarksClear {} if self.open_compound().is_some() => {
+                let compound = self.open_compound().map(str::to_string);
+                let clear = Request::MediaMarksClear {
+                    media: String::new(),
+                    compound,
+                    timeline: None,
+                    part: None,
+                };
+                Step::Now(self.edit(Envelope::new(clear), Origin::Session))
+            }
+            Request::ViewerMarksClear {} if self.open_source_timeline().is_some() => {
+                let timeline = self.open_source_timeline().map(str::to_string);
+                let clear = Request::MediaMarksClear {
+                    media: String::new(),
+                    compound: None,
+                    timeline,
+                    part: None,
+                };
+                Step::Now(self.edit(Envelope::new(clear), Origin::Session))
+            }
+            Request::ViewerMarksClear {} => {
+                *self.viewer_marks_mut() = Marks::default();
+                self.sync_loop();
+                self.dirty = true;
+                Step::Now(Ok(answer(json!(Marks::default()))))
+            }
+            Request::ViewerLoad {
+                media,
+                clip,
+                compound,
+                timeline,
+                generator,
+                settings,
+                at,
+            } => match self.viewer_load(
+                &media,
+                clip.as_deref(),
+                compound.as_deref(),
+                timeline.as_deref(),
+                (generator, &settings),
+                at.as_ref(),
+            ) {
+                Ok(motion) => self.end_multicam().shown(motion),
+                Err(e) => Step::Now(Err(e)),
+            },
+            Request::ViewerMatchFrame {
+                clip,
+                viewer,
+                inner,
+            } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
+                match self.match_frame(clip.as_deref(), inner) {
+                    Ok(motion) if opens => self.end_multicam().shown(motion),
+                    Ok(motion) => self.shown(motion),
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
+            Request::ViewerFrame { mode } => {
+                self.viewer_frame = mode;
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerPlay { speed, viewer } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                let omitted = speed.is_none();
+                let speed = speed.unwrap_or(1.0);
+                if !speed.is_finite() || speed == 0.0 || speed.abs() > MAX_SPEED {
+                    return Step::Now(Err(Error::usage(format!(
+                        "speed must be non-zero, within ±{MAX_SPEED}"
+                    ))));
+                }
+                if omitted && self.fast_review {
+                    self.play_reviewed();
+                } else {
+                    self.review_speed = None;
+                    self.play(speed);
+                }
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerPause { viewer } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                self.review_speed = None;
+                self.player.pause();
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerToggle { viewer } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                if self.player.playing() {
+                    self.review_speed = None;
+                    self.player.pause();
+                } else if self.fast_review {
+                    self.play_reviewed();
+                } else {
+                    self.review_speed = None;
+                    self.play(1.0);
+                }
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerSeek { at, viewer, .. } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                let id = PlayerId::of(self.viewer);
+                let target = match self.viewer_context() {
+                    Ok(c) => c.resolve_from(&at, self.player.position(id)),
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                match target {
+                    Ok(frame) => {
+                        let motion = self.seek(id, frame, true);
+                        self.shown(motion)
+                    }
+                    Err(e) => Step::Now(Err(e.into())),
+                }
+            }
+            Request::PlayerStep { frames, viewer } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                let id = PlayerId::of(self.viewer);
+                if id == PlayerId::Timeline && self.timeline_due.take().is_some() {
+                    self.refresh_timeline();
+                }
+                let motion = self.player.step(frames);
+                self.shown(Some(motion))
+            }
+            Request::PlayerState {} => Step::Now(Ok(self.state_response())),
+            Request::MixerPreview { strip, volume_db } => {
+                let bus = vidcut_core::model::Bus::number_of(&strip).is_some();
+                let vca = vidcut_core::model::Vca::number_of(&strip).is_some();
+                let heard = match (bus, vca) {
+                    (true, _) => self.player.preview_bus(&strip, volume_db),
+                    (_, true) => self.preview_vca(&strip, volume_db),
+                    _ => self.player.preview_fader(&strip, volume_db),
+                };
+                match heard {
+                    None => Step::Now(Ok(answer(json!({ "live": false })))),
+                    Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
+                    Some(false) if bus => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no bus {strip}"
+                    )))),
+                    Some(false) if vca => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no {strip}"
+                    )))),
+                    Some(false) => Step::Now(Err(Error::media(format!(
+                        "{strip} has no sound in the timeline's mix"
+                    )))),
+                }
+            }
+            Request::LoudnessGet {} => Step::Now(Ok(self.loudness_response())),
+            Request::LoudnessSet { running, absolute } => {
+                if let Some(on) = running {
+                    let mut meter = self
+                        .player
+                        .loudness()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if on {
+                        meter.start();
+                    } else {
+                        meter.pause();
+                    }
+                }
+                if let Some(a) = absolute {
+                    self.loudness_absolute = a;
+                }
+                Step::Now(Ok(self.loudness_response()))
+            }
+            Request::LoudnessReset {} => {
+                (self.player.loudness().lock())
+                    .unwrap_or_else(|e| e.into_inner())
+                    .reset();
+                Step::Now(Ok(self.loudness_response()))
+            }
+            Request::PlayerAudioScrubbing { on } => {
+                self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
+                self.player.set_scrubbing(self.audio_scrubbing);
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerPostRoll { on } => {
+                let next = on.unwrap_or(!self.playback_post_roll);
+                if next != self.playback_post_roll {
+                    self.playback_post_roll = next;
+                    self.refresh_timeline();
+                }
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerLoop { on } => {
+                self.looping = on.unwrap_or(!self.looping);
+                self.sync_loop();
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerBounds {
+                from,
+                to,
+                looping,
+                ping_pong,
+            } => {
+                let wrap = match (looping, ping_pong) {
+                    (false, _) => player::Wrap::Stop,
+                    (true, false) => player::Wrap::Loop,
+                    (true, true) => player::Wrap::PingPong,
+                };
+                let bounds = match (from, to) {
+                    (Some(a), Some(b)) if b > a => Some(((a, b), wrap)),
+                    (None, None) => None,
+                    _ => {
+                        return Step::Now(Err(Error::usage(
+                            "player.bounds needs both from and to, with to after from",
+                        )));
+                    }
+                };
+                self.player.set_bounds(bounds);
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerFastReview { on } => {
+                self.fast_review = on.unwrap_or(!self.fast_review);
+                let id = PlayerId::of(self.viewer);
+                let snap = self.player.snap(id);
+                if self.fast_review {
+                    if snap.playing && (snap.speed - 1.0).abs() < 0.001 {
+                        self.play_reviewed();
+                    }
+                } else if self.review_speed.take().is_some() && snap.playing {
+                    self.play(1.0);
+                }
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerStats { show } => {
+                self.stats = show.unwrap_or(!self.stats);
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::CacheStatus {} => match &self.project {
+                Some(open) => {
+                    let mut r = answer(self.render.status(open.project(), envelope.dry_run));
+                    r.dry_run = envelope.dry_run;
+                    Step::Now(Ok(r))
+                }
+                None => Step::Now(Err(no_project())),
+            },
+            Request::CacheRender {} => match &self.project {
+                Some(open) => {
+                    let value = match envelope.dry_run {
+                        true => self.render.status(open.project(), true),
+                        false => {
+                            let at = self.player.position(TIMELINE);
+                            self.render.render_now(open.project(), at)
+                        }
+                    };
+                    let mut r = answer(value);
+                    r.dry_run = envelope.dry_run;
+                    Step::Now(Ok(r))
+                }
+                None => Step::Now(Err(no_project())),
+            },
+            Request::CacheDelete { what, clips } => {
+                Step::Now(self.cache_delete(what, clips, envelope.dry_run))
+            }
+            Request::PlayerMute { mute } => {
+                let mute = mute.unwrap_or(!self.player.muted());
+                self.player.set_muted(mute);
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PoolSet {
+                bin,
+                sort,
+                descending,
+                view,
+                search,
+            } => {
+                let cards = |mode: PoolMode| mode == PoolMode::Metadata;
+                let tape = bin.is_some()
+                    || sort.is_some()
+                    || descending.is_some()
+                    || view.is_some_and(|v| cards(v) != cards(self.pool.view));
+                if let Some(b) = bin {
+                    let known = b.is_empty()
+                        || self
+                            .project
+                            .as_ref()
+                            .is_some_and(|o| o.project().bins.contains(&b));
+                    if !known {
+                        return Step::Now(Err(Error::not_found(format!("no bin {b:?}"))));
+                    }
+                    self.pool.bin = b;
+                }
+                if let Some(s) = sort {
+                    self.pool.sort = s;
+                }
+                if let Some(d) = descending {
+                    self.pool.descending = d;
+                }
+                if let Some(v) = view {
+                    self.pool.view = v;
+                }
+                if let Some(s) = search {
+                    self.pool.search = s;
+                }
+                if tape {
+                    self.refresh_source();
+                }
+                Step::Now(Ok(answer(json!(self.pool))))
+            }
+            Request::SelectionGet {} => {
+                let state = self.renderer.gui_state();
+                Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))))
+            }
+            Request::SelectionSet {
+                clips,
+                cues,
+                media,
+                thumbnails,
+                stills,
+                edit,
+                track,
+                side,
+                add,
+                clear,
+            } => {
+                let mut changes = Vec::new();
+                if clear {
+                    changes.push(GuiChange::Deselect);
+                }
+                match (edit, track) {
+                    (Some(at), track) => {
+                        let open = match self.project.as_ref() {
+                            Some(o) => o,
+                            None => return Step::Now(Err(no_project())),
+                        };
+                        let p = open.project();
+                        let track = track.unwrap_or_else(|| vidcut_core::ops::MAIN.to_string());
+                        if p.track(&track).is_none() {
+                            return Step::Now(Err(Error::not_found(format!(
+                                "there is no {track}"
+                            ))));
+                        }
+                        let near = match p
+                            .time_context(Some(self.player.position(TIMELINE)))
+                            .resolve(&at)
+                        {
+                            Ok(f) => f,
+                            Err(e) => return Step::Now(Err(e.into())),
+                        };
+                        changes.push(GuiChange::SelectEdit {
+                            near,
+                            track,
+                            side: side.unwrap_or_default(),
+                            add,
+                        });
+                    }
+                    (None, Some(_)) => {
+                        return Step::Now(Err(Error::usage(
+                            "track goes with edit: it names the track of the edit to select",
+                        )));
+                    }
+                    (None, None) if add => {
+                        return Step::Now(Err(Error::usage(
+                            "add goes with edit: it names the edit to add or take out",
+                        )));
+                    }
+                    (None, None) => changes.extend(side.map(GuiChange::EditSide)),
+                }
+                let clips = match clips {
+                    None if clear => Some(OneOrMany::Many(Vec::new())),
+                    c => c,
+                };
+                let cues = match cues {
+                    None if clear => Some(OneOrMany::Many(Vec::new())),
+                    c => c,
+                };
+                if let Err(e) = self.set_selection(clips, cues, media, (thumbnails, stills)) {
+                    return Step::Now(Err(e));
+                }
+                if changes.is_empty() {
+                    let state = self.renderer.gui_state();
+                    return Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))));
+                }
+                let selection = self.selection.clone();
+                self.gui_change(changes, move |s| selection_json(&selection, Some(&s)))
+            }
+            Request::GuiScreenshot { out, target } => match target {
+                ScreenshotTarget::Viewer => {
+                    if self.settled() {
+                        let id = self.capture_viewer();
+                        Step::Wait(Until::Capture {
+                            id,
+                            out,
+                            player: Some(PlayerId::of(self.viewer)),
+                        })
+                    } else {
+                        Step::Wait(Until::Settled { out })
+                    }
+                }
+                ScreenshotTarget::Window => {
+                    let id = self.next_capture;
+                    self.next_capture += 1;
+                    let tx = self.tx.clone();
+                    self.renderer.capture_window(Box::new(move |result| {
+                        let _ = tx.send(Msg::Captured { id, result });
+                    }));
+                    Step::Wait(Until::Capture {
+                        id,
+                        out,
+                        player: None,
+                    })
+                }
+            },
+            Request::GuiLog { since, limit } => {
+                let since = since.unwrap_or(0);
+                let entries: Vec<&LogEntry> = self.log.iter().filter(|e| e.seq > since).collect();
+                let limit = limit.unwrap_or(100).max(1);
+                let skip = entries.len().saturating_sub(limit);
+                Step::Now(Ok(answer(json!(entries[skip..]))))
+            }
+            Request::GuiWindow {
+                size,
+                position,
+                minimized,
+                maximized,
+                fullscreen,
+            } => {
+                if let Some([w, h]) = size
+                    && !(w >= 320.0 && h >= 240.0 && w <= 16384.0 && h <= 16384.0)
+                {
+                    return Step::Now(Err(Error::usage(
+                        "size must be within 320x240..16384x16384",
+                    )));
+                }
+                if let Some([x, y]) = position
+                    && !(x.abs() <= 65536.0 && y.abs() <= 65536.0)
+                {
+                    return Step::Now(Err(Error::usage("position must be within -65536..65536")));
+                }
+                self.renderer.window(WindowChange {
+                    size,
+                    position,
+                    minimized,
+                    maximized,
+                    fullscreen,
+                });
+                Step::Now(Ok(answer(Value::Null)))
+            }
+            Request::GuiQuit {} => {
+                self.renderer.quit();
+                Step::Now(Ok(answer(Value::Null)))
+            }
+            Request::GuiShow {
+                panel: GuiPanel::Equalizer,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::Equalizer(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Dynamics,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::Dynamics(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage(
+                    "give the track or the bus of the dynamics",
+                ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::PathSettings,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::PathSettings(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::BusSends,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::BusSends(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Bus Sends"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Pan,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::Pan(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::DialogueLeveler,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::Leveler(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Insert,
+                track,
+                insert,
+                native,
+                ..
+            } => match (track, insert) {
+                (Some(t), Some(n)) => {
+                    self.gui_change(vec![GuiChange::Insert(t, n, native)], |s| json!(s))
+                }
+                _ => Step::Now(Err(Error::usage(
+                    "give the track or bus and the number of the insert",
+                ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Plugin,
+                clip,
+                plugin,
+                native,
+                ..
+            } => match (clip, plugin) {
+                (Some(c), Some(n)) => {
+                    self.gui_change(vec![GuiChange::Plugin(c, n, native)], |s| json!(s))
+                }
+                _ => Step::Now(Err(Error::usage(
+                    "give the clip and the number of the audio plugin",
+                ))),
+            },
+            Request::GuiShow { panel, .. } => {
+                self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))
+            }
+            Request::GuiClose { panel } => {
+                self.gui_change(vec![GuiChange::Close(panel)], |s| json!(s))
+            }
+            Request::GuiViewerOverlay { on } => {
+                self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
+            }
+            Request::GuiAutomation { tracks, pencil } => {
+                self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
+            }
+            Request::GuiElasticView { clip } => {
+                self.gui_change(vec![GuiChange::ElasticView(clip)], |s| json!(s))
+            }
+            Request::GuiPage {
+                tracker_height,
+                tracker_zoom,
+                ..
+            } if [tracker_height, tracker_zoom]
+                .into_iter()
+                .flatten()
+                .any(|v| !(1.0..=TRACKER_SCALE_MOST).contains(&v)) =>
+            {
+                Step::Now(Err(Error::usage(format!(
+                    "`tracker_height` and `tracker_zoom` are from 1 to {TRACKER_SCALE_MOST}"
+                ))))
+            }
+            Request::GuiPage {
+                page,
+                grade,
+                layer,
+                palette,
+                primaries,
+                curve,
+                curve_mode,
+                window,
+                tracker_finds,
+                tracker_frame,
+                tracker_height,
+                tracker_zoom,
+                mask_settings,
+                mask_overlay,
+                show_strokes,
+                jobs,
+                job_details,
+                clips,
+                clip_label,
+                edit_job,
+                group,
+            } => {
+                let mut changes: Vec<GuiChange> = (grade.map(GuiChange::Grade).into_iter())
+                    .chain(layer.map(GuiChange::Layer))
+                    .chain(palette.map(GuiChange::Palette))
+                    .chain(primaries.map(GuiChange::Primaries))
+                    .chain(curve.map(GuiChange::Curve))
+                    .chain(curve_mode.map(GuiChange::CurveMode))
+                    .chain(window.map(GuiChange::Window))
+                    .chain(tracker_finds.map(GuiChange::TrackerFinds))
+                    .chain(tracker_frame.map(GuiChange::TrackerFrame))
+                    .chain(tracker_height.map(GuiChange::TrackerHeight))
+                    .chain(tracker_zoom.map(GuiChange::TrackerZoom))
+                    .chain(mask_settings.map(GuiChange::MaskSettings))
+                    .chain(mask_overlay.map(GuiChange::MaskOverlay))
+                    .chain(show_strokes.map(GuiChange::ShowStrokes))
+                    .chain(jobs.map(GuiChange::QueueJobs))
+                    .chain(job_details.map(GuiChange::JobDetails))
+                    .chain(clips.map(GuiChange::Clips))
+                    .chain(clip_label.map(GuiChange::ClipLabel))
+                    .chain(group.map(GuiChange::ColorGroup))
+                    .collect();
+                changes.push(GuiChange::Page(page));
+                if let Some(job) = edit_job {
+                    changes.push(GuiChange::EditJob(Some(job).filter(|j| !j.is_empty())));
+                }
+                self.gui_change(changes, |s| json!(s))
+            }
+            Request::GuiNodes {
+                nodes,
+                active,
+                element,
+                path,
+                path_tool,
+            } => {
+                let elements = 1..=vidcut_core::model::ShadingElement::ELEMENTS;
+                if element.is_some_and(|e| !elements.contains(&e)) {
+                    return Step::Now(Err(Error::usage(
+                        "a text's shading elements are 1 to 8".to_string(),
+                    )));
+                }
+                let changes = std::iter::once(GuiChange::Nodes(nodes, active.unwrap_or(true)))
+                    .chain(element.map(GuiChange::Element))
+                    .chain(path.map(GuiChange::Path))
+                    .chain(path_tool.map(GuiChange::PathTool))
+                    .collect();
+                self.gui_change(changes, |s| json!(s))
+            }
+            Request::GuiGradeNodes { nodes, current } => {
+                self.gui_change(vec![GuiChange::GradeNodes(nodes, current)], |s| json!(s))
+            }
+            Request::GuiNodeView { zoom, list, wide } => {
+                let change = GuiChange::NodeView { zoom, list, wide };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiViewers { left, right, shown } => {
+                let change = GuiChange::Viewers { left, right, shown };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiGallery {
+                album,
+                albums,
+                memories,
+                album_sort,
+                album_sort_order,
+                preview_memory,
+            } => {
+                let change = GuiChange::Gallery {
+                    album,
+                    albums,
+                    memories,
+                    album_sort,
+                    album_sort_order,
+                    preview_memory,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiWipe {
+                on,
+                still,
+                style,
+                invert,
+                position,
+                angle,
+                box_rect,
+            } => {
+                if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("position must be from 0 to 1")));
+                }
+                if angle.is_some_and(|v| !v.is_finite() || !(-180.0..=180.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("angle must be from -180 to 180")));
+                }
+                if box_rect
+                    .is_some_and(|r| !r.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
+                {
+                    return Step::Now(Err(Error::usage("box_rect values must be from 0 to 1")));
+                }
+                let change = GuiChange::Wipe {
+                    on,
+                    still,
+                    style,
+                    invert,
+                    position,
+                    angle,
+                    box_rect,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiSplitScreen { on, mode, outline } => {
+                let change = GuiChange::SplitScreen { on, mode, outline };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiPageTime { at, fast, speed } => {
+                if speed.is_some_and(|s| !s.is_finite() || s.abs() > MAX_SPEED) {
+                    return Step::Now(Err(Error::usage(format!(
+                        "speed must be within -{MAX_SPEED}..{MAX_SPEED}"
+                    ))));
+                }
+                let time = PageTime { at, fast, speed };
+                self.gui_change(vec![GuiChange::PageTime(time)], |s| json!(s))
+            }
+            Request::GuiKeyframes {
+                tab_filter,
+                tray_filter,
+                params,
+                ruler,
+                reset,
+            } => {
+                let change = GuiChange::Keyframes {
+                    tab_filter,
+                    tray_filter,
+                    params,
+                    ruler,
+                    reset,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiState {} => self.gui_change(Vec::new(), |s| json!(s)),
+            Request::GuiOnly {
+                video_only,
+                audio_only,
+            } => match edit_only(self.video_only, self.audio_only, video_only, audio_only) {
+                Ok((video, audio)) => {
+                    self.video_only = video;
+                    self.audio_only = audio;
+                    self.edit_only_rev = self.edit_only_rev.saturating_add(1);
+                    Step::Now(Ok(answer(json!({
+                        "video_only": video,
+                        "audio_only": audio,
+                    }))))
+                }
+                Err(message) => Step::Now(Err(Error::usage(message))),
+            },
+            Request::GuiSourceTracks { off, rows } => {
+                let mut next = self.source_controls.clone();
+                if let Some(off) = off {
+                    next.off = off;
+                }
+                if let Some(rows) = rows {
+                    next.rows = rows;
+                }
+                match next.checked() {
+                    Ok(()) => {
+                        self.source_controls = next;
+                        self.source_controls_rev = self.source_controls_rev.saturating_add(1);
+                        Step::Now(Ok(answer(json!(self.source_controls))))
+                    }
+                    Err(message) => Step::Now(Err(Error::usage(message))),
+                }
+            }
+            Request::GuiTarget { track } => {
+                let known = self
+                    .project
+                    .as_ref()
+                    .is_some_and(|o| o.project().track(&track).is_some());
+                if !known {
+                    return Step::Now(Err(Error::not_found(format!("there is no {track}"))));
+                }
+                self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
+            }
+            Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
+            Request::GuiStackedTimelines {
+                action,
+                pane,
+                tab,
+                timeline,
+                to_pane,
+                to_tab,
+                source,
+            } => self.gui_change(
+                vec![GuiChange::StackedTimelines(StackedTimelinesChange {
+                    action,
+                    pane,
+                    tab,
+                    timeline,
+                    to_pane,
+                    to_tab,
+                    source,
+                })],
+                |s| json!(s),
+            ),
+            Request::GuiAudioZoom { seconds } => {
+                self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
+            Request::GuiWorkspace {
+                dual_screen,
+                full_screen_timeline,
+                primary_display,
+            } => {
+                let screens = Screens {
+                    dual: dual_screen,
+                    timeline: full_screen_timeline,
+                    display: primary_display,
+                };
+                self.gui_change(vec![GuiChange::Workspace(screens)], |s| json!(s))
+            }
+            Request::GuiTrimEditor {
+                at,
+                track,
+                by,
+                side,
+                transition,
+                close,
+            } => {
+                if close {
+                    self.renderer.trim_editor(TrimEditor::Close);
+                    return Step::Now(Ok(answer(Value::Null)));
+                }
+                let open = match self.project.as_ref() {
+                    Some(o) => o,
+                    None => return Step::Now(Err(no_project())),
+                };
+                let p = open.project();
+                let track = track.unwrap_or_else(|| vidcut_core::ops::MAIN.to_string());
+                match p.track(&track) {
+                    Some(t) if !t.clips.is_empty() => {}
+                    Some(_) => {
+                        return Step::Now(Err(Error::usage(format!("{track} has no clips"))));
+                    }
+                    None => return Step::Now(Err(Error::usage(format!("there is no {track}")))),
+                }
+                let at = match at {
+                    Some(t) => match p
+                        .time_context(Some(self.player.position(TIMELINE)))
+                        .resolve(&t)
+                    {
+                        Ok(f) => Some(f),
+                        Err(e) => return Step::Now(Err(e.into())),
+                    },
+                    None => None,
+                };
+                self.renderer.trim_editor(TrimEditor::Open {
+                    at,
+                    track,
+                    by,
+                    side,
+                    transition,
+                });
+                Step::Now(Ok(answer(Value::Null)))
+            }
+            Request::GuiDynamicTrim {
+                on,
+                side,
+                mode,
+                run,
+                step,
+            } => {
+                if let Some(r) = run
+                    && !(-MAX_SPEED..=MAX_SPEED).contains(&r)
+                {
+                    return Step::Now(Err(Error::usage(format!(
+                        "Dynamic Trim runs at up to {MAX_SPEED} times normal speed, either way"
+                    ))));
+                }
+                self.renderer.dynamic_trim(DynamicTrim {
+                    on,
+                    side,
+                    mode,
+                    run,
+                    step,
+                });
+                Step::Now(Ok(answer(Value::Null)))
+            }
+            Request::GuiEditTool { tool } => {
+                self.gui_change(vec![GuiChange::EditTool(tool)], |s| json!(s))
+            }
+            Request::JobsList {} => Step::Now(Ok(answer(json!(
+                self.jobs.iter().map(JobInfo::to_json).collect::<Vec<_>>()
+            )))),
+            Request::JobsGet { job } => Step::Now(self.job_json(&job).map(answer)),
+            Request::JobsCancel { job } => {
+                if let Some(c) = self.job_cancels.get(&job) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                if self.gates.remove(&job).is_some() {
+                    self.turns.ended(&job);
+                }
+                Step::Now(self.job_json(&job).map(answer))
+            }
+            Request::JobsWait { job, .. } => match self.job_json(&job) {
+                Ok(_) => Step::Wait(Until::Job { id: job }),
+                Err(e) => Step::Now(Err(e)),
+            },
+            Request::ExportStart(_)
+            | Request::ExportPlan(_)
+            | Request::FrameRender { .. }
+            | Request::FrameScope { .. }
+            | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. }
+            | Request::AnalyzeSilence { .. }
+            | Request::AnalyzeScenes { .. }
+            | Request::AnalyzeBlack { .. }
+            | Request::AnalyzeLoudness { .. }
+            | Request::AnalyzeDucking { .. }
+            | Request::AnalyzeWords { media: Some(_), .. }
+            | Request::AnalyzeWords { clips: Some(_), .. } => self.project_task(envelope, job),
+            Request::TrackSet {
+                duck: Some(Some(_)),
+                ..
+            } if !envelope.dry_run => {
+                self.duck_failed.clear();
+                match self.duck_measure(&envelope) {
+                    Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MediaSet {
+                media,
+                upscale,
+                upscaler,
+                download: true,
+                ..
+            } if !envelope.dry_run
+                && !self
+                    .ai_missing(&media.to_vec(), upscale, upscaler)
+                    .is_empty() =>
+            {
+                let wanted = self.ai_missing(&media.to_vec(), upscale, upscaler);
+                let fetch = move || {
+                    for u in wanted {
+                        vidcut_av::upscale::get_ready(&paths::models_dir(), u, true).map_err(
+                            |e| {
+                                crate::export::av_error(
+                                    &e,
+                                    vidcut_core::ErrorCode::Media,
+                                    String::new(),
+                                )
+                            },
+                        )?;
+                    }
+                    Ok(())
+                };
+                Step::Measure(plain(fetch), Box::new(envelope), None)
+            }
+            _ if fetches(&envelope.request)
+                && !envelope.dry_run
+                && self.models_missing(&envelope.request) != Default::default() =>
+            {
+                let (retimes, upscalers) = self.models_missing(&envelope.request);
+                let fetch = move || {
+                    let dir = paths::models_dir();
+                    let failed = |e: vidcut_av::Error| {
+                        crate::export::av_error(&e, vidcut_core::ErrorCode::Media, String::new())
+                    };
+                    for r in retimes {
+                        vidcut_av::interpolate::get_ready(&dir, r, true).map_err(failed)?;
+                    }
+                    for u in upscalers {
+                        vidcut_av::upscale::get_ready(&dir, u, true).map_err(failed)?;
+                    }
+                    Ok(())
+                };
+                Step::Measure(plain(fetch), Box::new(envelope), None)
+            }
+            Request::Apply { commands, .. }
+                if !envelope.dry_run && commands.iter().any(runs_long) =>
+            {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let playhead = Some(self.player.position(TIMELINE));
+                let copy = envelope.clone();
+                let measure = move || {
+                    let env = AvEnv::for_project(&path);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .apply(copy, &env, playhead)
+                        .map(drop)
+                };
+                Step::Measure(plain(measure), Box::new(envelope), playhead)
+            }
+            Request::ClipSet {
+                voice_isolation,
+                voice_isolation_on,
+                download: true,
+                ..
+            }
+            | Request::TrackSet {
+                voice_isolation,
+                voice_isolation_on,
+                download: true,
+                ..
+            } if vidcut_core::ops::isolation_runs(voice_isolation_on, voice_isolation)
+                && !envelope.dry_run
+                && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty() =>
+            {
+                let fetch = || {
+                    vidcut_av::isolate::get_ready(&paths::models_dir(), true).map_err(|e| {
+                        crate::export::av_error(&e, vidcut_core::ErrorCode::Media, String::new())
+                    })
+                };
+                Step::Measure(plain(fetch), Box::new(envelope), None)
+            }
+            Request::ClipNormalize { .. } => match self.loudness_measure(&envelope) {
+                Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                None => Step::Now(self.edit(envelope, job.origin)),
+            },
+            Request::MotionFind { .. } if !envelope.dry_run => {
+                let p = self.project.as_ref().map(|o| o.project());
+                let playhead = Some(self.player.position(TIMELINE));
+                let found = p.and_then(|p| {
+                    vidcut_core::editor::find_subject(p, &envelope.request, playhead)
+                });
+                let title = format!("Find {}", found.unwrap_or_default().many());
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Encode(measure, Box::new(envelope), title, "find"),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MotionTrack { .. } if !envelope.dry_run => match self.measuring(&envelope) {
+                Some(measure) => Step::Encode(measure, Box::new(envelope), "Track".into(), "track"),
+                None => Step::Now(self.edit(envelope, job.origin)),
+            },
+            Request::GradeMaskTrack { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Track Mask".into();
+                        Step::Encode(measure, Box::new(envelope), title, "mask_track")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::GradeMaskRetrack { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = MASKS_FIRST.into();
+                        Step::Encode(measure, Box::new(envelope), title, "mask_retrack")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::GradeWindowTrackRun { .. } if !envelope.dry_run => {
+                let envelope = self.tracker_bound(envelope);
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Track Window".into();
+                        Step::Encode(measure, Box::new(envelope), title, "window_track")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::PictureStabilize { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Stabilize".into();
+                        Step::Encode(measure, Box::new(envelope), title, "stabilize")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::PictureAnalyzeLens { .. } if !envelope.dry_run => {
+                let mut envelope = envelope;
+                let playhead = self.player.position(TIMELINE);
+                if let Request::PictureAnalyzeLens { at, .. } = &mut envelope.request {
+                    match at {
+                        None => *at = Some(TimeSpec::Frames(playhead)),
+                        Some(spec)
+                            if matches!(
+                                spec,
+                                TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                            ) =>
+                        {
+                            if let Some(open) = &self.project
+                                && let Ok(f) = open
+                                    .project()
+                                    .time_context(Some(playhead))
+                                    .resolve_from(spec, playhead)
+                            {
+                                *spec = TimeSpec::Frames(f);
+                            }
+                        }
+                        Some(_) => {}
+                    }
+                }
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Lens Correction".into();
+                        Step::Encode(measure, Box::new(envelope), title, "lens")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::GalleryGrab { .. } if !envelope.dry_run => match self.measuring(&envelope) {
+                Some(measure) => {
+                    let playhead = Some(self.player.position(TIMELINE));
+                    Step::Measure(measure, Box::new(envelope), playhead)
+                }
+                None => Step::Now(self.edit(envelope, job.origin)),
+            },
+            Request::PictureReframe { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Smart Reframe".into();
+                        Step::Encode(measure, Box::new(envelope), title, "reframe")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::EditRippleDeleteSilence { .. }
+            | Request::EditDetectSceneCuts { .. }
+            | Request::GradeAutoColor { .. }
+            | Request::GradeQualifierPick { .. }
+            | Request::EditCloseUp { .. }
+            | Request::GradeMaskClick { .. }
+            | Request::GradeMaskSet { .. }
+            | Request::GradeMaskClear { .. }
+            | Request::GradeMaskTrack { .. }
+            | Request::GradeMaskRetrack { .. }
+            | Request::GradeWindowTrackRun { .. }
+            | Request::MotionFind { .. }
+            | Request::MotionTrack { .. }
+            | Request::PictureStabilize { .. }
+            | Request::PictureAnalyzeLens { .. }
+            | Request::PictureReframe { .. }
+            | Request::EditRippleDeleteWords { quiet: true, .. } => {
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::ProxyGenerate { .. } if !envelope.dry_run => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let title = proxies_title(&project, &envelope.request);
+                let copy = envelope.clone();
+                let encode = move || {
+                    let env = AvEnv::for_project(&path);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .apply(copy, &env, None)
+                        .map(drop)
+                };
+                Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
+            }
+            Request::SubtitlesTranscribe { .. }
+            | Request::AnalyzeWords { .. }
+            | Request::MediaTranscribe { .. }
+            | Request::SpeakersMatch { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let context = project.time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                let copy = envelope.clone();
+                let hear = move || {
+                    let env = AvEnv::for_project(&path);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .apply(copy, &env, None)
+                        .map(drop)
+                };
+                let (title, kind) = match &envelope.request {
+                    Request::AnalyzeWords { .. } => ("Words in the speech", "words"),
+                    Request::MediaTranscribe { .. } => ("Transcribe Audio", "transcript"),
+                    Request::SpeakersMatch { .. } => ("Match Speakers", "voices"),
+                    _ => ("Create Subtitles from Audio", "subtitles"),
+                };
+                Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+            }
+            Request::VoicesSave { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                Step::Task(
+                    Work::Job,
+                    Box::new(move |_| {
+                        let env = AvEnv::for_project(&path);
+                        vidcut_core::Editor::new(project, Default::default())
+                            .apply(envelope, &env, None)
+                    }),
+                )
+            }
+            Request::SubtitlesRetime { .. } | Request::SubtitlesTimeWords { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let context = project.time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                let copy = envelope.clone();
+                let hear = move || {
+                    let env = AvEnv::for_project(&path);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .apply(copy, &env, None)
+                        .map(drop)
+                };
+                let (title, kind) = match &envelope.request {
+                    Request::SubtitlesTimeWords { cues: Some(_), .. } => {
+                        ("Update Word Timings", "word_times")
+                    }
+                    Request::SubtitlesTimeWords { .. } => {
+                        ("Synchronize Word Timings", "word_times")
+                    }
+                    _ => ("Re-time Subtitles to Speech", "retime"),
+                };
+                Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+            }
+            Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Encode(
+                        measure,
+                        Box::new(envelope),
+                        "Multicam SmartSwitch".into(),
+                        "smart_switch",
+                    ),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MulticamSmartSwitch { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MulticamCreate {
+                sync: vidcut_core::model::AngleSync::Sound,
+                rows: None,
+                ..
+            }
+            | Request::MulticamClip {
+                sync: vidcut_core::model::AngleSync::Sound,
+                ..
+            }
+            | Request::MulticamLayout {
+                sync: vidcut_core::model::AngleSync::Sound,
+                ..
+            } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let copy = envelope.clone();
+                let hear = move || {
+                    let env = AvEnv::for_project(&path);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .apply(copy, &env, None)
+                        .map(drop)
+                };
+                match envelope.request {
+                    Request::MulticamCreate { .. } | Request::MulticamClip { .. } => Step::Encode(
+                        plain(hear),
+                        Box::new(envelope),
+                        "Sync by Sound".into(),
+                        "sync",
+                    ),
+                    _ => Step::Measure(plain(hear), Box::new(envelope), None),
+                }
+            }
+            Request::TimelineImport {
+                path: Some(path),
+                unpack,
+                ..
+            } if vidcut_core::editor::is_otioz(&path) && !envelope.dry_run => {
+                let unpack_bundle = move || {
+                    use vidcut_core::Env;
+                    AvEnv::new()
+                        .open_timeline(&path, unpack.as_deref(), true)
+                        .map(drop)
+                };
+                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
+            }
+            Request::MediaTranscriptsRemove { .. } => {
+                let result = self.edit(envelope, job.origin);
+                self.refresh_transcribed(true);
+                Step::Now(result)
+            }
+            _ => Step::Now(self.edit(envelope, job.origin)),
+        }
+    }
+
+    pub(super) fn shown(&mut self, motion: Option<u64>) -> Step {
+        match motion {
+            Some(m) => Step::Wait(Until::Shown {
+                motion: m,
+                at: self.player.target,
+            }),
+            None => Step::Now(Ok(self.state_response())),
+        }
+    }
+
+    pub(super) fn project_task(&mut self, envelope: Envelope, _job: &Job) -> Step {
+        let Some(open) = &self.project else {
+            return Step::Now(Err(no_project()));
+        };
+        let project = open.project().clone();
+        let path = open.store.path().to_path_buf();
+        let context = open
+            .project()
+            .time_context(Some(self.player.position(TIMELINE)));
+        let envelope = bind_playhead(envelope, &context);
+        let work = match envelope.request {
+            Request::AnalyzeSilence { .. }
+            | Request::AnalyzeScenes { .. }
+            | Request::AnalyzeBlack { .. }
+            | Request::AnalyzeLoudness { .. }
+            | Request::AnalyzeDucking { .. }
+            | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. } => Work::Job,
+            _ => Work::Interactive,
+        };
+        Step::Task(
+            work,
+            Box::new(move |progress| {
+                let cancel_flag = progress
+                    .as_ref()
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_default();
+                let mut last = Instant::now() - Duration::from_secs(1);
+                let mut report =
+                    |i: usize, n: usize, out: &Path, p: vidcut_av::export::Progress| {
+                        if let Some((tx, _)) = &progress
+                            && (p.frames == p.total || last.elapsed() >= Duration::from_millis(200))
+                        {
+                            last = Instant::now();
+                            let _ = tx.send(ReplyEvent::Progress(json!({
+                                "output": i, "outputs": n, "path": out,
+                                "frames": p.frames, "total": p.total,
+                                "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
+                                "elapsed": p.elapsed.as_secs_f64(),
+                            })));
+                        }
+                    };
+                crate::session::render(
+                    &project,
+                    &path,
+                    &envelope,
+                    &mut crate::session::Hooks {
+                        cancel: &cancel_flag,
+                        progress: &mut report,
+                    },
+                )
+            }),
+        )
+    }
+
+    pub(super) fn edit(&mut self, envelope: Envelope, origin: Origin) -> Result<Response> {
+        let playhead = self.player.position(TIMELINE);
+        self.edit_at(envelope, origin, playhead, Handed::new())
+    }
+
+    pub(super) fn color_targets(
+        &self,
+        playhead: i64,
+    ) -> Result<OneOrMany<vidcut_core::request::ClipRef>> {
+        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let mut targets = self.selection.thumbnails.clone();
+        if let Some(at) = vidcut_core::ops::gallery::color_clip(p, playhead)
+            && !targets.contains(&at)
+        {
+            targets.push(at);
+        }
+        Ok(OneOrMany::Many(targets))
+    }
+
+    pub(super) fn copied(&mut self) -> Option<Arc<CopiedClip>> {
+        let first = &self.clipboard.first()?.clip;
+        let p = self.project.as_ref()?.project();
+        self.copies += 1;
+        let source = vidcut_core::ops::attributes::source(&self.clipboard);
+        Some(Arc::new(CopiedClip {
+            name: p.clip_name(first).unwrap_or_default(),
+            picked: vidcut_core::ops::attributes::picked_at_open(&source),
+            copy: self.copies,
+        }))
+    }
+
+    pub(super) fn tracker_bound(&self, mut envelope: Envelope) -> Envelope {
+        let Request::GradeWindowTrackRun {
+            clip, at, finds, ..
+        } = &mut envelope.request
+        else {
+            return envelope;
+        };
+        if finds.is_none() {
+            *finds = self.renderer.gui_state().map(|s| s.tracker_finds);
+        }
+        let Some(p) = self.project.as_ref().map(|o| o.project()) else {
+            return envelope;
+        };
+        let playhead = Some(self.player.position(TIMELINE));
+        if let Some(r) = clip
+            && let Ok(id) = vidcut_core::editor::resolve_clip(p, r, playhead)
+        {
+            *r = id;
+        }
+        let frame = match at {
+            Some(spec) => p.time_context(playhead).resolve(spec).ok(),
+            None => playhead,
+        };
+        if let Some(f) = frame {
+            *at = Some(TimeSpec::Frames(f));
+        }
+        envelope
+    }
+
+    pub(super) fn edit_at(
+        &mut self,
+        mut envelope: Envelope,
+        origin: Origin,
+        playhead: i64,
+        handed: Handed,
+    ) -> Result<Response> {
+        match &mut envelope.request {
+            Request::EditPaste {
+                clips,
+                compounds,
+                cues,
+                fps,
+                ..
+            } if clips.is_none() && cues.is_none() => {
+                *fps = fps.or(self.clipboard_fps);
+                if !self.clipboard.is_empty() {
+                    *clips = Some(self.clipboard.clone());
+                    if compounds.is_empty() {
+                        *compounds = self.compound_clipboard.clone();
+                    }
+                } else if !self.cue_clipboard.is_empty() {
+                    *cues = Some(self.cue_clipboard.clone());
+                } else {
+                    return Err(Error::usage("the clipboard is empty"));
+                }
+            }
+            Request::ClipPasteAttributes { from, copied, .. }
+                if from.is_none() && copied.is_none() =>
+            {
+                if self.clipboard.is_empty() {
+                    return Err(Error::usage("the clipboard has no clip"));
+                }
+                *copied = Some(self.clipboard.clone());
+            }
+            Request::GalleryApply {
+                clips,
+                grade: GradeLevel::Clip,
+                keyframes,
+                ..
+            }
+            | Request::GalleryMemoryApply {
+                clips,
+                grade: GradeLevel::Clip,
+                keyframes,
+                ..
+            } if clips.is_none() && *keyframes != Some(ApplyKeys::CurrentFrame) => {
+                *clips = Some(self.color_targets(playhead)?);
+            }
+            Request::GalleryMemoryLoad {
+                clips,
+                grade: GradeLevel::Clip,
+                ..
+            } if clips.is_none() => {
+                *clips = Some(self.color_targets(playhead)?);
+            }
+            Request::KeyframesPaste { keyframes, .. } if keyframes.is_none() => {
+                if self.key_clipboard.is_empty() {
+                    return Err(Error::usage("the clipboard has no keyframes"));
+                }
+                *keyframes = Some(self.key_clipboard.clone());
+            }
+            Request::AutomationPaste { automation, .. } if automation.is_none() => {
+                let Some((_, copied)) = &self.automation_clipboard else {
+                    return Err(Error::usage("the clipboard has no automation"));
+                };
+                *automation = Some(copied.clone());
+            }
+            Request::GalleryGrab {
+                album,
+                memory: None,
+                ..
+            }
+            | Request::GalleryMemoryToStill { album, .. }
+                if album.is_none() =>
+            {
+                *album = self.renderer.gui_state().and_then(|s| s.album);
+            }
+            Request::GradePaste { settings, .. } if settings.is_none() => {
+                if self.node_clipboard.is_none() {
+                    return Err(Error::usage("the clipboard has no node"));
+                }
+                *settings = self.node_clipboard.clone();
+            }
+            Request::GradeApply {
+                from: None,
+                prior: None,
+                grade,
+                ..
+            } if grade.is_none() => {
+                if self.grade_clipboard.is_none() {
+                    return Err(Error::usage("the clipboard has no grade"));
+                }
+                *grade = self.grade_clipboard.clone();
+            }
+            Request::GradeWindowPaste { settings, .. } if settings.is_none() => {
+                if self.window_clipboard.is_none() {
+                    return Err(Error::usage("the clipboard has no window"));
+                }
+                *settings = self.window_clipboard.clone();
+            }
+            Request::MediaMarksSet {
+                media,
+                compound,
+                timeline,
+                mark_in,
+                out,
+                ..
+            } => {
+                let shown_compound = compound.as_ref().and_then(|q| {
+                    let p = self.project.as_ref()?.project();
+                    let id = vidcut_core::ops::compound::pooled_id(p, q).ok()?;
+                    (self.open_compound() == Some(id.as_str())).then_some(id)
+                });
+                let shown_timeline = timeline.as_ref().and_then(|q| {
+                    let p = self.project.as_ref()?.project();
+                    let id = vidcut_core::ops::timelines::find(p, q).ok()?;
+                    (self.open_source_timeline() == Some(id.as_str())).then_some(id)
+                });
+                let base = match (compound, &shown_compound, timeline, &shown_timeline) {
+                    (Some(_), Some(_), _, _) | (_, _, Some(_), Some(_)) => {
+                        Some(self.player.position(SOURCE))
+                    }
+                    (Some(_), None, _, _) | (_, _, Some(_), None) => None,
+                    (None, _, None, _) => self.source_frame_of(media),
+                };
+                for spec in [mark_in, out].into_iter().flatten() {
+                    if let Some(frame) = base
+                        && matches!(
+                            spec,
+                            TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                        )
+                    {
+                        let resolved = self.project.as_ref().and_then(|p| {
+                            let p = p.project();
+                            let c = match (&shown_compound, &shown_timeline) {
+                                (Some(id), _) => {
+                                    compound_context(p, p.pooled_compound(id)?, Some(frame))
+                                }
+                                (None, Some(id)) => {
+                                    vidcut_core::editor::timeline_context(p, id, Some(frame))?
+                                }
+                                (None, None) => media_context(p, p.media(media)?, Some(frame)),
+                            };
+                            c.resolve_from(spec, frame).ok()
+                        });
+                        if let Some(f) = resolved {
+                            *spec = TimeSpec::Frames(f);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let env = self
+            .project
+            .as_ref()
+            .map(|open| AvEnv::for_project(open.store.path()).heard_only())
+            .unwrap_or_default()
+            .with_tracks(handed)
+            .following(origin != (Origin::Gui { drag: true }));
+        let Some(open) = self.project.as_mut() else {
+            return Err(no_project());
+        };
+        let request = envelope.request.clone();
+        let (mut result, changed) = open.apply(envelope, &env, Some(playhead));
+        if changed
+            && matches!(
+                request,
+                Request::EditAppend { .. }
+                    | Request::EditSmartInsert { .. }
+                    | Request::EditInsert { .. }
+                    | Request::EditOverwrite { .. }
+                    | Request::EditRippleOverwrite { .. }
+                    | Request::EditFitToFill { .. }
+                    | Request::EditReplaceClip { .. }
+                    | Request::EditPlaceOnTop { .. }
+                    | Request::EditSourceOverwrite { .. }
+            )
+        {
+            self.multi_alone = false;
+        }
+        let failed = open.save_failed;
+        if let Some(warning) = open.unsaved.take() {
+            self.notice(warning.clone(), true);
+            if let Ok(r) = result.as_mut() {
+                if failed && (r.result.is_object() || r.result.is_null()) {
+                    r.result["saved"] = json!(false);
+                }
+                r.warnings.push(warning);
+            }
+        }
+        if changed
+            && let Request::BinsRename { path, to } = &request
+            && let Some(rest) = self.pool.bin.strip_prefix(path.as_str())
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            self.pool.bin = format!("{to}{rest}");
+        }
+        if let Request::MediaAddFolder { .. } = &request
+            && let Ok(r) = &result
+            && !r.dry_run
+            && let Some(bin) = r.result["bin"].as_str()
+            && self.pool.bin != bin
+        {
+            self.pool.bin = bin.to_string();
+            if !changed {
+                self.refresh_source();
+            }
+        }
+        if changed {
+            self.project_changed(result.as_ref().ok());
+        }
+        if let Ok(r) = &result {
+            if !r.dry_run && request_opens_timeline(&request) {
+                self.timeline_open_seq += 1;
+                self.dirty = true;
+            }
+            match &request {
+                Request::EditCopy { .. } | Request::EditCut { .. } => {
+                    self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
+                    if let Ok(clips) = serde_json::from_value(r.result["clips"].clone()) {
+                        self.clipboard = clips;
+                        self.copied_clip = self.copied();
+                        self.compound_clipboard =
+                            serde_json::from_value(r.result["compounds"].clone())
+                                .unwrap_or_default();
+                        self.key_clipboard.clear();
+                        self.automation_clipboard = None;
+                        self.cue_clipboard.clear();
+                    } else if let Ok(cues) = serde_json::from_value(r.result["cues"].clone()) {
+                        self.cue_clipboard = cues;
+                        self.clipboard.clear();
+                        self.copied_clip = None;
+                        self.compound_clipboard.clear();
+                        self.key_clipboard.clear();
+                        self.automation_clipboard = None;
+                    }
+                }
+                Request::EditPaste { cues: None, .. } if !r.dry_run => {
+                    if let Ok(clips) =
+                        serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                    {
+                        self.selection.clips = clips;
+                    }
+                }
+                Request::GradeCopy { .. } => {
+                    if let Ok(node) = serde_json::from_value(r.result["settings"].clone()) {
+                        self.node_clipboard = Some(node);
+                    }
+                    if let Ok(grade) = serde_json::from_value(r.result["grade"].clone()) {
+                        self.grade_clipboard = Some(grade);
+                    }
+                }
+                Request::GradeWindowCopy { .. } => {
+                    if let Ok(w) = serde_json::from_value(r.result["settings"].clone()) {
+                        self.window_clipboard = Some(w);
+                    }
+                }
+                Request::KeyframesCopy { .. } | Request::KeyframesCut { .. } => {
+                    if let Ok(keys) = serde_json::from_value(r.result["keyframes"].clone()) {
+                        self.key_clipboard = keys;
+                        self.clipboard.clear();
+                        self.copied_clip = None;
+                        self.compound_clipboard.clear();
+                        self.cue_clipboard.clear();
+                        self.automation_clipboard = None;
+                    }
+                }
+                Request::AutomationCopy { track, .. } | Request::AutomationCut { track, .. } => {
+                    if let Ok(copied) = serde_json::from_value(r.result["automation"].clone()) {
+                        self.automation_clipboard = Some((track.clone(), copied));
+                        self.clipboard.clear();
+                        self.copied_clip = None;
+                        self.compound_clipboard.clear();
+                        self.key_clipboard.clear();
+                        self.cue_clipboard.clear();
+                    }
+                }
+                _ => {}
+            }
+            let to = match &request {
+                Request::HistoryUndo { .. }
+                | Request::HistoryRedo { .. }
+                | Request::HistoryGo { .. } => r.result["playhead"].as_i64(),
+                _ if origin == (Origin::Gui { drag: true }) => None,
+                _ => self
+                    .project
+                    .as_ref()
+                    .and_then(|o| moved_to(&request, &r.result, o.project())),
+            };
+            if !r.dry_run
+                && let Some(at) = to
+            {
+                self.seek(TIMELINE, at, false);
+            }
+        }
+        result
+    }
+}

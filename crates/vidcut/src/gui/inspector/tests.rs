@@ -1,0 +1,84 @@
+#[cfg(test)]
+mod suite {
+    use serde_json::json;
+    use vidcut_core::model::EffectType;
+    use vidcut_core::model::EffectValue;
+
+    use vidcut_core::model::Picture;
+
+    use super::super::fields::{Field, Shape, effect_param, effect_put, effect_usual};
+
+    #[test]
+    fn effect_put_clamps_glow_spread_to_slider_range() {
+        let glow = EffectType::Glow.made();
+        let after = effect_put(&glow, (EffectValue::Spread, 0), 5.0);
+        assert_eq!(
+            effect_param(&after, EffectValue::Spread),
+            ("spread".into(), json!(3.0))
+        );
+    }
+
+    #[test]
+    fn effect_param_packs_channel_array_after_single_channel_edit() {
+        let blur = EffectType::GaussianBlur.made();
+        let after = effect_put(&blur, (EffectValue::HorizontalGreen, 0), 1.5);
+        assert_eq!(
+            effect_param(&after, EffectValue::HorizontalGreen),
+            ("horizontal_channels".into(), json!([1.0, 1.5, 1.0, 1.0]))
+        );
+    }
+
+    #[test]
+    fn effect_put_updates_one_axis_of_pair_without_losing_other() {
+        let vignette = EffectType::Vignette.made();
+        let after = effect_put(&vignette, (EffectValue::Center, 1), 0.25);
+        assert_eq!(
+            effect_param(&after, EffectValue::Center),
+            ("center".into(), json!([0.5, 0.25]))
+        );
+    }
+
+    #[test]
+    fn effect_usual_distinguishes_shared_values_across_effects() {
+        let glow = EffectType::Glow.made();
+        let grain = EffectType::FilmGrain.made();
+        assert_eq!(effect_usual(&glow, EffectValue::Opacity, 0), 1.0);
+        assert_eq!(effect_usual(&grain, EffectValue::Opacity, 0), 0.5);
+        assert_eq!(effect_usual(&glow, EffectValue::Saturation, 0), 1.0);
+        assert_eq!(effect_usual(&grain, EffectValue::Saturation, 0), 0.0);
+    }
+
+    #[test]
+    fn transform_tool_fields_update_zoom_link_position_rotation_pitch_yaw() {
+        let shape = Shape {
+            frame: [1920.0, 1080.0],
+            mapped: [1920.0, 1080.0],
+            crop: [1920.0, 1080.0],
+        };
+        let p = Field::Zoom.put_at(&Picture::default(), &shape, 1.5, Some(0));
+        assert_eq!(p.zoom, Some([1.5, 1.5]));
+        let p = Field::LinkedZoomY.put_at(&p, &shape, 2.0, Some(0));
+        assert_eq!(p.zoom, Some([2.0, 2.0]));
+        let p = Picture {
+            zoom_link: Some(false),
+            ..p
+        };
+        let p = Field::ZoomX.put_at(&p, &shape, 1.25, Some(0));
+        let p = Field::ZoomY.put_at(&p, &shape, 0.75, Some(0));
+        assert_eq!(p.zoom, Some([1.25, 0.75]));
+        let p = Field::X.put_at(&p, &shape, 240.0, Some(0));
+        let p = Field::Y.put_at(&p, &shape, -135.0, Some(0));
+        assert_eq!(p.position, Some([0.625, 0.625]));
+        let p = Field::Rotation.put_at(&p, &shape, 45.0, Some(0));
+        let p = Field::Pitch.put_at(&p, &shape, 0.25, Some(0));
+        let p = Field::Yaw.put_at(&p, &shape, -0.5, Some(0));
+        assert_eq!(p.rotation, Some(45.0));
+        assert_eq!(p.pitch, Some(0.25));
+        assert_eq!(p.yaw, Some(-0.5));
+        assert_eq!(Field::X.read(&p, &shape, Some(0)), 240.0);
+        assert_eq!(Field::Y.read(&p, &shape, Some(0)), -135.0);
+        assert_eq!(Field::Rotation.read(&p, &shape, Some(0)), 45.0);
+        assert_eq!(Field::Pitch.read(&p, &shape, Some(0)), 0.25);
+        assert_eq!(Field::Yaw.read(&p, &shape, Some(0)), -0.5);
+    }
+}

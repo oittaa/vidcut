@@ -1,0 +1,213 @@
+#[cfg(test)]
+mod suite {
+    use super::super::graph::{ShotPlace, shot_node};
+    use super::super::model::{
+        Change, ChangeValue, changed_corrector, corrector_badges, differences,
+    };
+    use super::super::qualifiers::{qualified, qualifier_changes};
+    use super::super::wheels::usual;
+    use serde_json::json;
+    use vidcut_core::model::Corrector;
+    use vidcut_core::model::Grade;
+    use vidcut_core::model::GradeLink;
+    use vidcut_core::model::GradeNode;
+    use vidcut_core::model::GradeTool;
+    use vidcut_core::model::Qualifier;
+    use vidcut_core::model::QualifierMode;
+    use vidcut_core::model::QualifierStroke;
+
+    use vidcut_core::model::AutoColor;
+
+    #[test]
+    fn usual_returns_expected_defaults_across_palettes() {
+        assert_eq!(usual("contrast"), 1.0);
+        assert_eq!(usual("pivot"), 0.435);
+        assert_eq!(usual("saturation"), 50.0);
+        assert_eq!(usual("lum_mix"), 100.0);
+        assert_eq!(usual("low_range"), 0.333);
+        assert_eq!(usual("high_range"), 0.55);
+        assert_eq!(usual("key_gain"), 1.0);
+        assert_eq!(usual("key_input_gain"), 1.0);
+        assert_eq!(usual("mix_gain"), 1.0);
+        assert_eq!(usual("qualifier_hue_width"), 100.0);
+        assert_eq!(usual("qualifier_chroma_softness"), 25.0);
+        assert_eq!(usual("qualifier_luma_high_soft_3d"), 20.0);
+        assert_eq!(usual("unknown_field"), 0.0);
+    }
+
+    #[test]
+    fn changed_corrector_updates_valid_fields_and_rejects_out_of_range() {
+        let g = Corrector::default();
+        let g = changed_corrector(g, "contrast", ChangeValue::Float(1.4));
+        let g = changed_corrector(g, "lift", ChangeValue::Wheel(vec![0.1, -0.1, 0.0, 0.2]));
+        let g = changed_corrector(g, "offset", ChangeValue::Wheel(vec![24.0, 25.0, 26.0]));
+        let g = changed_corrector(g, "contrast", ChangeValue::Float(99.0));
+        assert_eq!(g.contrast, 1.4);
+        assert_eq!(g.lift, [0.1, -0.1, 0.0, 0.2]);
+        assert_eq!(g.offset, [24.0, 25.0, 26.0]);
+    }
+
+    #[test]
+    fn differences_emits_only_changed_fields_and_skips_cleared_auto_color() {
+        let from = Corrector::default();
+        let mut to = from.clone();
+        to.temp = 250.0;
+        to.auto_color = Some(AutoColor {
+            on: true,
+            exposure: [0.0; 6],
+            white: [1.0; 3],
+        });
+        let added = differences(&from, &to);
+        assert_eq!(added.len(), 2);
+        assert_eq!(added["temp"], json!(250.0));
+        assert!(added.contains_key("auto_color"));
+        let cleared = differences(&to, &from);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared["temp"], json!(0.0));
+    }
+
+    #[test]
+    fn qualified_updates_fields_and_clamps_hue_soft_with_hue_width() {
+        let q = Qualifier {
+            hue_soft: 80.0,
+            ..Qualifier::default()
+        };
+        let q = qualified(
+            q,
+            &Change {
+                field: "qualifier_hue_width",
+                value: ChangeValue::Float(20.0),
+            },
+        );
+        let q = qualified(
+            q,
+            &Change {
+                field: "qualifier_mode",
+                value: ChangeValue::QualifierMode(QualifierMode::ThreeD),
+            },
+        );
+        assert_eq!(q.hue_width, 20.0);
+        assert_eq!(q.hue_soft, 40.0);
+        assert_eq!(q.mode, QualifierMode::ThreeD);
+    }
+
+    #[test]
+    fn qualifier_changes_emits_prefixed_keys_and_cleared_strokes() {
+        let mut from = Qualifier::default();
+        from.strokes.push(QualifierStroke {
+            add: true,
+            enabled: true,
+            points: Vec::new(),
+            samples: vec![[0.5, 0.5, 0.5]],
+            average: [0.5, 0.5, 0.5],
+        });
+        let to = Qualifier {
+            hue_center: 30.0,
+            ..Qualifier::default()
+        };
+        let diff = qualifier_changes(&from, &to);
+        assert_eq!(diff.len(), 2);
+        assert_eq!(diff["qualifier_hue_center"], json!(30.0));
+        assert_eq!(diff["qualifier_strokes"], json!([]));
+    }
+
+    #[test]
+    fn badges_reflect_primaries_log_auto_and_curves_without_no_badge_fields() {
+        let mut c = Corrector {
+            pivot: 0.5,
+            low_range: 0.2,
+            high_range: 0.8,
+            ..Corrector::default()
+        };
+        assert_eq!(corrector_badges(&c), (false, false, false, false));
+        c.temp = 100.0;
+        assert_eq!(corrector_badges(&c), (true, false, false, false));
+        c.contrast = 1.2;
+        assert_eq!(corrector_badges(&c), (true, true, false, false));
+        c.auto_color = Some(AutoColor {
+            on: true,
+            exposure: [0.0; 6],
+            white: [1.0; 3],
+        });
+        c.hue_vs_hue = vec![[0.0, 10.0]];
+        assert_eq!(corrector_badges(&c), (true, true, true, true));
+    }
+
+    #[test]
+    fn shot_node_accounts_for_preceding_compound_node() {
+        let frame = [1920.0, 1080.0];
+        let mut inner = Grade::usual(frame);
+        inner.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        inner.output = Some(GradeLink::picture(2));
+        let mut layer = Grade::usual(frame);
+        layer.nodes[0].tool = GradeTool::Compound {
+            grade: Box::new(inner),
+        };
+        layer.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        layer.output = Some(GradeLink::picture(2));
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            3
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            7
+        );
+        layer.nodes[0].on = false;
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            1
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            5
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: Some(9),
+                },
+            ),
+            9
+        );
+    }
+}

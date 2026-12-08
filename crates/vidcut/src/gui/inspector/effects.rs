@@ -1,0 +1,1578 @@
+use crate::gui::dialog;
+use crate::gui::placing::ease_label;
+use crate::gui::placing::mode_label;
+use crate::gui::theme;
+use crate::gui::timeline::SpeedDialog;
+use crate::gui::workspace::dim;
+use eframe::egui;
+use eframe::egui::Align;
+use eframe::egui::Layout;
+use eframe::egui::RichText;
+use egui_phosphor::regular::ARROW_DOWN;
+use egui_phosphor::regular::ARROW_UP;
+use egui_phosphor::regular::CARET_LEFT;
+use egui_phosphor::regular::CARET_RIGHT;
+use egui_phosphor::regular::TRASH;
+use serde_json::Value;
+use serde_json::json;
+use vidcut_core::color_spaces::auto_ootf;
+use vidcut_core::effect_keys::Keyed;
+use vidcut_core::model::BlendMode;
+use vidcut_core::model::Border;
+use vidcut_core::model::CellShape;
+use vidcut_core::model::Clip;
+use vidcut_core::model::ClipRetime;
+use vidcut_core::model::ColorSpaceTransform;
+use vidcut_core::model::Composition;
+use vidcut_core::model::Ease;
+use vidcut_core::model::Effect;
+use vidcut_core::model::EffectKind;
+use vidcut_core::model::EffectMask;
+use vidcut_core::model::EffectMaskShape;
+use vidcut_core::model::EffectValue;
+use vidcut_core::model::FilmGrain;
+use vidcut_core::model::FindValues;
+use vidcut_core::model::GaussianBlur;
+use vidcut_core::model::Glow;
+use vidcut_core::model::GlowAlpha;
+use vidcut_core::model::GlowFraming;
+use vidcut_core::model::GlowOutput;
+use vidcut_core::model::GrainComposite;
+use vidcut_core::model::GrainPreset;
+use vidcut_core::model::MosaicBlur;
+use vidcut_core::model::Node;
+use vidcut_core::model::Project;
+use vidcut_core::model::Speed;
+use vidcut_core::model::Subject;
+use vidcut_core::model::ToolType;
+use vidcut_core::model::TransformGamma;
+use vidcut_core::model::TransformGamutMapping;
+use vidcut_core::model::TransformSpace;
+use vidcut_core::model::TransformToneMapping;
+use vidcut_core::model::Vignette;
+use vidcut_core::model::VignetteMode;
+use vidcut_core::model::VignetteShape;
+use vidcut_core::ops::motion::available_paths;
+
+use super::controls::{
+    Act, Chosen, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Wanted, drag, field,
+    follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
+    speed_mark, tinted_diamond,
+};
+use super::fields::{
+    BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_read, effect_usual,
+};
+use super::nodes::{numbered, slot_node};
+
+pub(super) fn rows(ui: &mut egui::Ui, salt: (usize, &str), rows: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(("inspector-effect-rows", salt))
+        .num_columns(3)
+        .min_col_width(84.0)
+        .spacing([8.0, 6.0])
+        .show(ui, rows);
+}
+
+pub(super) fn fold(ui: &mut egui::Ui, (n, name): (usize, &str), body: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(name)
+        .id_salt(("inspector-effect", n, name))
+        .default_open(false)
+        .show(ui, |ui| rows(ui, (n, name), body));
+}
+
+pub(super) fn icon(ui: &mut egui::Ui, text: &str, name: &str, on: bool) -> bool {
+    ui.add_enabled(on, egui::Button::new(text).frame(false))
+        .on_hover_text(name)
+        .clicked()
+}
+
+pub(super) fn knob(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, v, text): (usize, EffectValue, &str),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
+    knob_axis(ui, i, (n, v, 0, text, true), e, acts);
+}
+
+pub(super) fn knob_if(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, v, text, active): (usize, EffectValue, &str, bool),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
+    knob_axis(ui, i, (n, v, 0, text, active), e, acts);
+}
+
+pub(super) fn knob_axis(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, v, axis, text, active): (usize, EffectValue, usize, &str, bool),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
+    let Some((point, range)) = effect_read(e, v) else {
+        return;
+    };
+    let shown = point[axis];
+    let usual = effect_usual(e, v, axis);
+    let set = shown != usual;
+    let keys = (slot_node(n).is_some() || !e.keys_of(v).is_empty())
+        .then(|| i.mark_of(n, v))
+        .flatten();
+    let f = Key::Effect(n, v, axis);
+    label(ui, text, set);
+    ui.horizontal(|ui| {
+        if !active {
+            ui.disable();
+        }
+        drag(ui, f, i, (shown, range), &Look::default(), acts);
+        if let Some(keys) = keys {
+            key_acts(ui, f, &keys, acts);
+        }
+    });
+    if reset(ui, set) {
+        acts.push(Act::Put(f, usual));
+    }
+    ui.end_row();
+}
+
+pub(super) fn check(
+    ui: &mut egui::Ui,
+    shown: (usize, &str, bool, bool),
+    put: &str,
+    acts: &mut Vec<Act>,
+) {
+    check_if(ui, shown, (put, true), acts);
+}
+
+pub(super) fn check_if(
+    ui: &mut egui::Ui,
+    (n, name, now, usual): (usize, &str, bool, bool),
+    (put, active): (&str, bool),
+    acts: &mut Vec<Act>,
+) {
+    let set = |on: bool| {
+        let mut params = json!({});
+        params[put] = json!(on);
+        Act::EffectSet(n, params)
+    };
+    label(ui, name, now != usual);
+    let mut on = now;
+    if ui
+        .add_enabled(active, egui::Checkbox::new(&mut on, ""))
+        .clicked()
+    {
+        acts.push(set(on));
+    }
+    if reset(ui, active && now != usual) {
+        acts.push(set(usual));
+    }
+    ui.end_row();
+}
+
+pub(super) fn border_row(ui: &mut egui::Ui, n: usize, now: Border, acts: &mut Vec<Act>) {
+    label(ui, "Border Type", now != Border::default());
+    egui::ComboBox::from_id_salt(("inspector-border", n))
+        .selected_text(border_label(now))
+        .show_ui(ui, |ui| {
+            for b in Border::ALL {
+                if ui.selectable_label(b == now, border_label(b)).clicked() && b != now {
+                    acts.push(Act::EffectSet(n, json!({ "border": b })));
+                }
+            }
+        });
+    if reset(ui, now != Border::default()) {
+        let b = Border::default();
+        acts.push(Act::EffectSet(n, json!({ "border": b })));
+    }
+    ui.end_row();
+}
+
+pub(super) fn gaussian_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &GaussianBlur),
+    acts: &mut Vec<Act>,
+) {
+    label(ui, "Split Horizontal and Vertical", g.split);
+    let mut split = g.split;
+    if ui.checkbox(&mut split, "").clicked() {
+        acts.push(Act::EffectSet(n, json!({ "split": split })));
+    }
+    if reset(ui, g.split) {
+        acts.push(Act::EffectSet(n, json!({ "split": false })));
+    }
+    ui.end_row();
+    if g.split {
+        knob(
+            ui,
+            i,
+            (n, EffectValue::Strength, "Horizontal Strength"),
+            e,
+            acts,
+        );
+        knob(
+            ui,
+            i,
+            (n, EffectValue::VerticalStrength, "Vertical Strength"),
+            e,
+            acts,
+        );
+    } else {
+        knob(ui, i, (n, EffectValue::Strength, "Strength"), e, acts);
+    }
+}
+
+pub(super) fn gaussian_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &GaussianBlur),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Horizontal Channel Adjustment"), |ui| {
+        for (v, name) in [
+            (V::HorizontalRed, "Red"),
+            (V::HorizontalGreen, "Green"),
+            (V::HorizontalBlue, "Blue"),
+            (V::HorizontalAlpha, "Alpha"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Vertical Channel Adjustment"), |ui| {
+        for (v, name) in [
+            (V::VerticalRed, "Red"),
+            (V::VerticalGreen, "Green"),
+            (V::VerticalBlue, "Blue"),
+            (V::VerticalAlpha, "Alpha"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Advanced Controls"), |ui| {
+        border_row(ui, n, g.edge(), acts);
+    });
+}
+
+pub(super) fn cell_label(s: CellShape) -> &'static str {
+    match s {
+        CellShape::Square => "Square",
+        CellShape::Hexagon => "Hexagon",
+        CellShape::Triangle => "Triangle",
+    }
+}
+
+pub(super) fn mosaic_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, m): (usize, &Effect, &MosaicBlur),
+    acts: &mut Vec<Act>,
+) {
+    knob(
+        ui,
+        i,
+        (n, EffectValue::PixelFrequency, "Pixel Frequency"),
+        e,
+        acts,
+    );
+    knob(
+        ui,
+        i,
+        (n, EffectValue::SmoothStrength, "Smooth Strength"),
+        e,
+        acts,
+    );
+    let now = m.shape();
+    label(ui, "Cell Shape", now != CellShape::default());
+    dialog::switch(ui, |ui| {
+        for s in CellShape::ALL {
+            if ui.selectable_label(s == now, cell_label(s)).clicked() && s != now {
+                acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
+            }
+        }
+    });
+    if reset(ui, now != CellShape::default()) {
+        let s = CellShape::default();
+        acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
+    }
+    ui.end_row();
+    knob(ui, i, (n, EffectValue::Aliasing, "Aliasing"), e, acts);
+}
+
+pub(super) fn mosaic_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, m): (usize, &Effect, &MosaicBlur),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Advanced Controls"), |ui| {
+        for (v, axis, name) in [
+            (V::XOffset, 0, "X Offset"),
+            (V::YOffset, 0, "Y Offset"),
+            (V::Aspect, 0, "Aspect"),
+            (V::Position, 0, "Position X"),
+            (V::Position, 1, "Position Y"),
+        ] {
+            knob_axis(ui, i, (n, v, axis, name, true), e, acts);
+        }
+        border_row(ui, n, m.edge(), acts);
+        check(
+            ui,
+            (n, "Antialias Result", m.antialias, false),
+            "antialias",
+            acts,
+        );
+        check(
+            ui,
+            (n, "Blur Alpha", m.blurs_alpha(), true),
+            "blur_alpha",
+            acts,
+        );
+        check(
+            ui,
+            (n, "Whole Cells Only", m.whole_cells, false),
+            "whole_cells",
+            acts,
+        );
+    });
+}
+
+pub(super) fn choice_row<T: Copy + PartialEq + serde::Serialize>(
+    ui: &mut egui::Ui,
+    row: (usize, &str, &str),
+    values: (T, T),
+    (all, text): (&[T], fn(T) -> &'static str),
+    acts: &mut Vec<Act>,
+) {
+    grouped_choice_row(ui, row, values, (all, text, |_| false), acts);
+}
+
+pub(super) type Grouped<'a, T> = (&'a [T], fn(T) -> &'static str, fn(T) -> bool);
+
+pub(super) fn grouped_choice_row<T: Copy + PartialEq + serde::Serialize>(
+    ui: &mut egui::Ui,
+    (n, name, put): (usize, &str, &str),
+    (now, usual): (T, T),
+    (all, text, opens): Grouped<T>,
+    acts: &mut Vec<Act>,
+) {
+    let set = |v: T| {
+        let mut params = json!({});
+        params[put] = json!(v);
+        Act::EffectSet(n, params)
+    };
+    label(ui, name, now != usual);
+    egui::ComboBox::from_id_salt(("inspector-effect-choice", n, put))
+        .selected_text(text(now))
+        .show_ui(ui, |ui| {
+            for v in all {
+                if opens(*v) {
+                    ui.separator();
+                }
+                if ui.selectable_label(*v == now, text(*v)).clicked() && *v != now {
+                    acts.push(set(*v));
+                }
+            }
+        });
+    if reset(ui, now != usual) {
+        acts.push(set(usual));
+    }
+    ui.end_row();
+}
+
+pub(super) fn glow_output_label(o: GlowOutput) -> &'static str {
+    match o {
+        GlowOutput::ShinyRegions => "Shiny Regions",
+        GlowOutput::GlowAlone => "Glow Alone",
+        GlowOutput::GlowingImage => "Glowing Image",
+    }
+}
+
+pub(super) fn glow_alpha_label(a: GlowAlpha) -> &'static str {
+    match a {
+        GlowAlpha::MasksSources => "Alpha Masks Sources",
+        GlowAlpha::Usual => "Usual Behavior",
+        GlowAlpha::IsSource => "Alpha Is Source",
+    }
+}
+
+pub(super) fn glow_framing_label(f: GlowFraming) -> &'static str {
+    match f {
+        GlowFraming::OnlyAsSeen => "Only As Seen",
+        GlowFraming::ReflectInCamera => "Reflect In Camera",
+    }
+}
+
+pub(super) fn glow_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &Glow),
+    acts: &mut Vec<Act>,
+) {
+    choice_row(
+        ui,
+        (n, "Select Output", "output"),
+        (g.shows(), GlowOutput::default()),
+        (&GlowOutput::ALL, glow_output_label),
+        acts,
+    );
+    choice_row(
+        ui,
+        (n, "Input Alpha", "input_alpha"),
+        (g.alpha(), GlowAlpha::default()),
+        (&GlowAlpha::ALL, glow_alpha_label),
+        acts,
+    );
+    knob(
+        ui,
+        i,
+        (n, EffectValue::Threshold, "Shine Threshold"),
+        e,
+        acts,
+    );
+    knob(
+        ui,
+        i,
+        (n, EffectValue::AlphaThreshold, "Alpha Level Threshold"),
+        e,
+        acts,
+    );
+}
+
+pub(super) fn glow_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &Glow),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Shape And Spread"), |ui| {
+        knob(ui, i, (n, V::Spread, "Spread"), e, acts);
+        knob(ui, i, (n, V::HvRatio, "H vs V Ratio"), e, acts);
+        label(ui, "Relative Spread", false);
+        ui.end_row();
+        for (v, name) in [
+            (V::RelativeSpreadRed, "Red"),
+            (V::RelativeSpreadGreen, "Green"),
+            (V::RelativeSpreadBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Color and Composite"), |ui| {
+        knob(ui, i, (n, V::Gain, "Gain"), e, acts);
+        knob(ui, i, (n, V::Gamma, "Gamma"), e, acts);
+        knob(ui, i, (n, V::Saturation, "Saturation"), e, acts);
+        label(ui, "Color Filter", false);
+        ui.end_row();
+        for (v, name) in [
+            (V::ColorFilterRed, "Red"),
+            (V::ColorFilterGreen, "Green"),
+            (V::ColorFilterBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Secondary Glow"), |ui| {
+        check(
+            ui,
+            (n, "Add Secondary Glow", g.secondary, false),
+            "secondary",
+            acts,
+        );
+        knob(ui, i, (n, V::SecondaryGain, "Gain"), e, acts);
+        knob(ui, i, (n, V::SecondarySpread, "Spread"), e, acts);
+        for (v, name) in [
+            (V::SecondaryColorRed, "Red"),
+            (V::SecondaryColorGreen, "Green"),
+            (V::SecondaryColorBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Atmosphere"), |ui| {
+        check(
+            ui,
+            (n, "Add Atmosphere", g.atmosphere, false),
+            "atmosphere",
+            acts,
+        );
+        for (v, name) in [
+            (V::AtmosphereStrength, "Strength"),
+            (V::AtmosphereDetail, "Detail"),
+            (V::AtmosphereScale, "Scale"),
+            (V::AtmosphereRatio, "H vs V Ratio"),
+            (V::AtmosphereEvolution, "Evolution"),
+            (V::AtmosphereSeethe, "Seethe"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+        check(
+            ui,
+            (n, "Follow FX Tracker", g.atmosphere_tracked, false),
+            "atmosphere_tracked",
+            acts,
+        );
+    });
+    fold(ui, (n, "Advanced Controls"), |ui| {
+        choice_row(
+            ui,
+            (n, "Glow Framing", "framing"),
+            (g.frames(), GlowFraming::default()),
+            (&GlowFraming::ALL, glow_framing_label),
+            acts,
+        );
+        choice_row(
+            ui,
+            (n, "Composite Type", "composite_type"),
+            (g.over(), BlendMode::Add),
+            (&BlendMode::ALL, blend_label),
+            acts,
+        );
+        knob(ui, i, (n, V::Opacity, "Opacity"), e, acts);
+        check(ui, (n, "Invert Effect", g.invert, false), "invert", acts);
+        knob(ui, i, (n, V::Recovery, "Source Recovery"), e, acts);
+    });
+}
+
+pub(super) fn blend_label(m: BlendMode) -> &'static str {
+    mode_label(m.into())
+}
+
+pub(super) fn grain_preset_label(p: GrainPreset) -> &'static str {
+    match p {
+        GrainPreset::S1At8 => "8mm S1",
+        GrainPreset::D50At8 => "8mm 50D",
+        GrainPreset::D100At8 => "8mm 100D",
+        GrainPreset::D250At8 => "8mm 250D",
+        GrainPreset::T200At8 => "8mm 200T",
+        GrainPreset::T500At8 => "8mm 500T",
+        GrainPreset::S1At16 => "16mm",
+        GrainPreset::D50At16 => "16mm 50D",
+        GrainPreset::D250At16 => "16mm 250D",
+        GrainPreset::T500At16 => "16mm 500T",
+        GrainPreset::ArchivalAt16 => "16mm Archival",
+        GrainPreset::ArchivalPrintAt16 => "16mm Archival Print",
+        GrainPreset::ReversalAt16 => "16mm Reversal",
+        GrainPreset::S1At35 => "35mm",
+        GrainPreset::T200At35 => "35mm 200T",
+        GrainPreset::T400At35 => "35mm 400T",
+        GrainPreset::ReversalBwAt35 => "35mm Reversal BW",
+        GrainPreset::Custom => "Custom",
+    }
+}
+
+pub(super) fn grain_composite_label(c: GrainComposite) -> &'static str {
+    match c {
+        GrainComposite::Custom => "Custom",
+        _ => blend_label(c.mode()),
+    }
+}
+
+pub(super) fn grain_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &FilmGrain),
+    acts: &mut Vec<Act>,
+) {
+    choice_row(
+        ui,
+        (n, "Film Grain Presets", "preset"),
+        (g.preset(), GrainPreset::S1At16),
+        (&GrainPreset::ALL, grain_preset_label),
+        acts,
+    );
+    choice_row(
+        ui,
+        (n, "Composite Type", "grain_composite"),
+        (g.over(), GrainComposite::default()),
+        (&GrainComposite::ALL, grain_composite_label),
+        acts,
+    );
+    knob(ui, i, (n, EffectValue::Opacity, "Opacity"), e, acts);
+    check(
+        ui,
+        (n, "Grain Only", g.grain_only, false),
+        "grain_only",
+        acts,
+    );
+    check(ui, (n, "Freeze", g.freeze, false), "freeze", acts);
+}
+
+pub(super) fn grain_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, g): (usize, &Effect, &FilmGrain),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Grain Params"), |ui| {
+        for (v, name) in [
+            (V::Texture, "Texture"),
+            (V::GrainSize, "Grain Size"),
+            (V::GrainAspect, "Grain Aspect Ratio"),
+            (V::GrainStrength, "Grain Strength"),
+            (V::Offset, "Offset"),
+            (V::Symmetry, "Symmetry"),
+            (V::Softness, "Softness"),
+            (V::Saturation, "Saturation"),
+            (V::DetailLoss, "Detail Loss"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Advanced Controls"), |ui| {
+        for (v, name) in [
+            (V::ChannelGainRed, "Red"),
+            (V::ChannelGainGreen, "Green"),
+            (V::ChannelGainBlue, "Blue"),
+            (V::Shadows, "Shadows"),
+            (V::Midtones, "Midtones"),
+            (V::Highlights, "Highlights"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+        check(
+            ui,
+            (n, "Animate On Every Refresh", g.animate, false),
+            "animate",
+            acts,
+        );
+    });
+}
+
+pub(super) fn vignette_mode_label(m: VignetteMode) -> &'static str {
+    match m {
+        VignetteMode::Basic => "Basic",
+        VignetteMode::Advanced => "Advanced",
+    }
+}
+
+pub(super) fn vignette_shape_label(s: VignetteShape) -> &'static str {
+    match s {
+        VignetteShape::Oval => "Oval",
+        VignetteShape::Triangle => "Triangle",
+        VignetteShape::Diamond => "Diamond",
+        VignetteShape::Rectangle => "Rectangle",
+        VignetteShape::Hexagon => "Hexagon",
+        VignetteShape::Octagon => "Octagon",
+    }
+}
+
+pub(super) fn tint_bytes(color: [f64; 3]) -> [u8; 3] {
+    color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+pub(super) fn vignette_center(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, v): (usize, &Effect, &Vignette),
+    acts: &mut Vec<Act>,
+) {
+    let Some((point, range)) = effect_read(e, EffectValue::Center) else {
+        return;
+    };
+    let set = v.middle() != Vignette::MIDDLE;
+    label(ui, "Center", set);
+    ui.horizontal(|ui| {
+        for (axis, shown) in point.into_iter().enumerate() {
+            drag(
+                ui,
+                Key::Effect(n, EffectValue::Center, axis),
+                i,
+                (shown, range.clone()),
+                &Look::default(),
+                acts,
+            );
+        }
+        if let Some(keys) = i.mark_of(n, EffectValue::Center) {
+            key_acts(ui, Key::Effect(n, EffectValue::Center, 0), &keys, acts);
+        }
+    });
+    if reset(ui, set) {
+        acts.push(Act::EffectSet(n, json!({ "center": Vignette::MIDDLE })));
+    }
+    ui.end_row();
+}
+
+pub(super) fn vignette_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, v): (usize, &Effect, &Vignette),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let advanced = v.mode() == VignetteMode::Advanced;
+    let mode = v.mode();
+    label(ui, "Operating Mode", mode != VignetteMode::default());
+    dialog::switch(ui, |ui| {
+        for m in VignetteMode::ALL {
+            if ui
+                .selectable_label(m == mode, vignette_mode_label(m))
+                .clicked()
+                && m != mode
+            {
+                acts.push(Act::EffectSet(n, json!({ "operating_mode": m })));
+            }
+        }
+    });
+    if reset(ui, mode != VignetteMode::default()) {
+        let m = VignetteMode::default();
+        acts.push(Act::EffectSet(n, json!({ "operating_mode": m })));
+    }
+    ui.end_row();
+    if advanced {
+        let shape = v.shape();
+        label(ui, "Border Shape", shape != VignetteShape::default());
+        egui::ComboBox::from_id_salt(("inspector-vignette-shape", n))
+            .selected_text(vignette_shape_label(shape))
+            .show_ui(ui, |ui| {
+                for s in VignetteShape::ALL {
+                    let name = vignette_shape_label(s);
+                    if ui.selectable_label(s == shape, name).clicked() && s != shape {
+                        acts.push(Act::EffectSet(n, json!({ "border_shape": s })));
+                    }
+                }
+            });
+        if reset(ui, shape != VignetteShape::default()) {
+            let s = VignetteShape::default();
+            acts.push(Act::EffectSet(n, json!({ "border_shape": s })));
+        }
+        ui.end_row();
+    }
+    knob(ui, i, (n, V::Size, "Size"), e, acts);
+    if advanced {
+        knob(ui, i, (n, V::Rotation, "Rotation"), e, acts);
+    }
+    knob(ui, i, (n, V::Anamorphism, "Anamorphism"), e, acts);
+    if advanced && slot_node(n).is_some() {
+        vignette_center(ui, i, (n, e, v), acts);
+    } else if advanced {
+        knob_axis(ui, i, (n, V::Center, 0, "Center X", true), e, acts);
+        knob_axis(ui, i, (n, V::Center, 1, "Center Y", true), e, acts);
+    }
+    knob(ui, i, (n, V::Softness, "Softness"), e, acts);
+    if advanced {
+        knob(ui, i, (n, V::Transparency, "Transparency"), e, acts);
+    }
+    let stored = tint_bytes(v.tint());
+    let held = i.tinted.as_ref().filter(|t| t.effect == n);
+    let mut rgb = held.map_or(stored, |t| t.to);
+    let tinted = v.tint() != Vignette::BLACK;
+    label(ui, "Color", tinted);
+    if ui.color_edit_button_srgb(&mut rgb).changed() {
+        acts.push(Act::Tint(n, stored, rgb));
+    }
+    if reset(ui, tinted) {
+        let black = Vignette::BLACK;
+        acts.push(Act::EffectSet(n, json!({ "color": black })));
+    }
+    ui.end_row();
+    if advanced {
+        let now = v.mixing();
+        label(ui, "Composite Type", now != Vignette::MIXING);
+        egui::ComboBox::from_id_salt(("inspector-vignette-mode", n))
+            .selected_text(blend_label(now))
+            .show_ui(ui, |ui| {
+                for m in BlendMode::ALL {
+                    if ui.selectable_label(m == now, blend_label(m)).clicked() && m != now {
+                        acts.push(Act::EffectSet(n, json!({ "composite_type": m })));
+                    }
+                }
+            });
+        if reset(ui, now != Vignette::MIXING) {
+            let m = Vignette::MIXING;
+            acts.push(Act::EffectSet(n, json!({ "composite_type": m })));
+        }
+        ui.end_row();
+    }
+}
+
+pub(super) fn effect_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e): (usize, &Effect),
+    acts: &mut Vec<Act>,
+) {
+    match &e.kind {
+        EffectKind::GaussianBlur(g) => gaussian_main(ui, i, (n, e, g), acts),
+        EffectKind::MosaicBlur(m) => mosaic_main(ui, i, (n, e, m), acts),
+        EffectKind::Glow(g) => glow_main(ui, i, (n, e, g), acts),
+        EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
+        EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
+        EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(ui, i, (n, e, t), acts),
+    }
+}
+
+pub(super) fn transform_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, t): (usize, &Effect, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
+    let spaces = (
+        &TransformSpace::ALL[..],
+        TransformSpace::title as fn(_) -> _,
+    );
+    let gammas = (
+        &TransformGamma::ALL[..],
+        TransformGamma::title as fn(_) -> _,
+    );
+    let shown = (n, "input_color_space", "Input Color Space");
+    transform_menu(ui, shown, (t.input_space(), spaces), acts);
+    let shown = (n, "input_gamma", "Input Gamma");
+    transform_menu(ui, shown, (t.input_curve(), gammas), acts);
+    let shown = (n, "output_color_space", "Output Color Space");
+    transform_menu(ui, shown, (t.output_space(), spaces), acts);
+    let shown = (n, "output_gamma", "Output Gamma");
+    transform_menu(ui, shown, (t.output_curve(), gammas), acts);
+    label(ui, "", false);
+    if ui.button("Swap").clicked() {
+        let swapped = json!({
+            "input_color_space": t.output_space(),
+            "input_gamma": t.output_curve(),
+            "output_color_space": t.input_space(),
+            "output_gamma": t.input_curve(),
+            "forward_ootf": t.inverse(),
+            "inverse_ootf": t.forward(),
+        });
+        acts.push(Act::EffectSet(n, swapped));
+    }
+    ui.end_row();
+    let tones = (
+        &TransformToneMapping::ALL[..],
+        TransformToneMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "tone_mapping", "Tone Mapping Method");
+    transform_menu(ui, shown, (t.tone(), tones), acts);
+    match t.tone() {
+        TransformToneMapping::None | TransformToneMapping::Simple => {}
+        TransformToneMapping::Clip => {
+            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+            check(ui, shown, "custom_max_output", acts);
+            knob_if(
+                ui,
+                i,
+                (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
+                e,
+                acts,
+            );
+        }
+        TransformToneMapping::LuminanceMapping
+        | TransformToneMapping::DaVinci
+        | TransformToneMapping::SaturationPreserving => {
+            let shown = (n, "Use Custom Max. Input", t.custom_max_in(), false);
+            check(ui, shown, "custom_max_input", acts);
+            knob_if(
+                ui,
+                i,
+                (n, EffectValue::MaxInput, "Max. Input", t.custom_max_in()),
+                e,
+                acts,
+            );
+            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+            check(ui, shown, "custom_max_output", acts);
+            knob_if(
+                ui,
+                i,
+                (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
+                e,
+                acts,
+            );
+            knob(ui, i, (n, EffectValue::Adaptation, "Adaptation"), e, acts);
+            if t.tone() == TransformToneMapping::SaturationPreserving {
+                knob(
+                    ui,
+                    i,
+                    (n, EffectValue::SatRolloffStart, "Sat. Rolloff Start"),
+                    e,
+                    acts,
+                );
+                knob(
+                    ui,
+                    i,
+                    (n, EffectValue::SatRolloffLimit, "Sat. Rolloff Limit"),
+                    e,
+                    acts,
+                );
+            }
+        }
+    }
+    let maps = (
+        &TransformGamutMapping::ALL[..],
+        TransformGamutMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "gamut_mapping", "Gamut Mapping Method");
+    transform_menu(ui, shown, (t.gamut(), maps), acts);
+    if t.gamut() == TransformGamutMapping::SaturationCompression {
+        knob(
+            ui,
+            i,
+            (n, EffectValue::SaturationKnee, "Saturation Knee"),
+            e,
+            acts,
+        );
+        knob(
+            ui,
+            i,
+            (n, EffectValue::SaturationMax, "Saturation Max."),
+            e,
+            acts,
+        );
+    }
+}
+
+pub(super) fn transform_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, t): (usize, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
+    fold(ui, (n, "Advanced"), |ui| {
+        let in_g = t.input_curve().on(i.timeline);
+        let out_g = t.output_curve().on(i.timeline);
+        let hdr = in_g.is_hdr() || out_g.is_hdr();
+        let ootf_active = !(hdr && t.standard_conversion());
+        let (auto_fwd, auto_inv) = auto_ootf(in_g, out_g);
+        let shown = (n, "Apply Forward OOTF", t.forward(), auto_fwd);
+        check_if(ui, shown, ("forward_ootf", ootf_active), acts);
+        let shown = (n, "Apply Inverse OOTF", t.inverse(), auto_inv);
+        check_if(ui, shown, ("inverse_ootf", ootf_active), acts);
+        let shown = (n, "Use White Point Adaptation", t.adapts(), true);
+        check(ui, shown, "white_point_adaptation", acts);
+        let shown = (
+            n,
+            "Use HDR Standard Conversion",
+            t.standard_conversion(),
+            true,
+        );
+        check_if(ui, shown, ("hdr_standard_conversion", hdr), acts);
+        let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
+        check_if(ui, shown, ("diffuse_white_203", hdr), acts);
+    });
+}
+
+pub(super) type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
+
+pub(super) fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
+    ui: &mut egui::Ui,
+    (n, key, text): (usize, &str, &str),
+    (now, (all, title)): Menu<'_, T>,
+    acts: &mut Vec<Act>,
+) {
+    label(ui, text, now != T::default());
+    egui::ComboBox::from_id_salt(("inspector-transform", key, n))
+        .selected_text(title(now))
+        .show_ui(ui, |ui| {
+            for &v in all {
+                if ui.selectable_label(v == now, title(v)).clicked() && v != now {
+                    acts.push(Act::EffectSet(n, json!({ key: v })));
+                }
+            }
+        });
+    if reset(ui, now != T::default()) {
+        acts.push(Act::EffectSet(n, json!({ key: T::default() })));
+    }
+    ui.end_row();
+}
+
+pub(super) fn effect_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e): (usize, &Effect),
+    acts: &mut Vec<Act>,
+) {
+    match &e.kind {
+        EffectKind::GaussianBlur(g) => gaussian_folds(ui, i, (n, e, g), acts),
+        EffectKind::MosaicBlur(m) => mosaic_folds(ui, i, (n, e, m), acts),
+        EffectKind::Glow(g) => glow_folds(ui, i, (n, e, g), acts),
+        EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
+        EffectKind::Vignette(_) => {}
+        EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
+    }
+}
+
+pub(super) fn sharpen_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e): (usize, &Effect),
+    acts: &mut Vec<Act>,
+) {
+    knob(
+        ui,
+        i,
+        (n, EffectValue::SharpenAmount, "Sharpen Amount"),
+        e,
+        acts,
+    );
+}
+
+pub(super) fn sharpen_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e): (usize, &Effect),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    fold(ui, (n, "Detail Levels"), |ui| {
+        for (v, name) in [
+            (V::FineDetailSize, "Fine Detail Size"),
+            (V::FineDetails, "Fine Details"),
+            (V::MediumDetails, "Medium Details"),
+            (V::LargeDetails, "Large Details"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
+    });
+    fold(ui, (n, "Chroma"), |ui| {
+        knob(ui, i, (n, V::SharpenChroma, "Sharpen Chroma"), e, acts);
+    });
+}
+
+pub(super) fn find_rows(
+    ui: &mut egui::Ui,
+    (clip, node): (&str, &str),
+    (subject, side): (Subject, u32),
+    find: &mut FindValues,
+) {
+    let usual = vidcut_core::motion::Join::of(subject);
+    let sides = vidcut_core::analysis::SIDES;
+    let pixels = (f64::from(sides.0), f64::from(sides.1));
+    let secs = (0.0, vidcut_core::motion::Join::MOST_SECS);
+    let share = (0.0, 1.0);
+    let scores = usual.with(find);
+    let (start, keep) = (f64::from(scores.start), f64::from(scores.keep));
+    let rows = [
+        (find.size.map(f64::from), f64::from(side), pixels, 10.0),
+        (
+            find.start.map(f64::from),
+            f64::from(usual.start),
+            (keep, 1.0),
+            0.01,
+        ),
+        (
+            find.keep.map(f64::from),
+            f64::from(usual.keep),
+            (0.0, start),
+            0.01,
+        ),
+        (find.overlap, usual.overlap, share, 0.01),
+        (find.wait, usual.wait_secs, secs, 0.05),
+        (find.shortest, usual.shortest_secs, secs, 0.05),
+        (find.steady, usual.steady, share, 0.01),
+    ];
+    for (i, ((name, what, effect), (now, usual, range, speed))) in
+        FIND_VALUES.iter().zip(rows).enumerate()
+    {
+        let tip = format!("{what}\n{effect}");
+        let id = ui.scope_id().with(("find-value", clip, node, i));
+        let row = (id, *name, Some(tip.as_str()));
+        let Some(v) = numbered(ui, row, (now.unwrap_or(usual), usual), (range, speed)) else {
+            continue;
+        };
+        let to = ((v - usual).abs() > FIND_SAME).then_some(v);
+        match i {
+            0 => find.size = to.map(|v| v.round() as u32),
+            1 => find.start = to.map(|v| v as f32),
+            2 => find.keep = to.map(|v| v as f32),
+            3 => find.overlap = to,
+            4 => find.wait = to,
+            5 => find.shortest = to,
+            _ => find.steady = to,
+        }
+    }
+}
+
+pub(super) fn boxed(subject: Subject) -> bool {
+    subject != Subject::Face
+}
+
+pub(super) fn with_model(method: &str, params: &mut Value) {
+    if matches!(
+        method,
+        "motion.find"
+            | "motion.track"
+            | "edit.close_up"
+            | "picture.reframe"
+            | "multicam.smart_switch"
+            | "grade.mask.click"
+            | "grade.mask.set"
+            | "grade.mask.clear"
+            | "grade.mask.track"
+    ) {
+        params["download"] = json!(true);
+    }
+}
+
+pub(super) fn find_request(clip: &Clip, tracker: &Node, subject: Subject) -> (&'static str, Value) {
+    let mut params = json!({ "clip": clip.id, "node": tracker.name });
+    let patterns = tracker.tool.tracker().map_or(&[][..], |t| &t.patterns[..]);
+    let paths = patterns.iter().filter_map(|p| p.path.as_ref());
+    if paths.clone().any(|m| m.subject == Some(subject)) {
+        params["replace"] = json!(true);
+    }
+    ("motion.find", params)
+}
+
+pub(super) fn page_blur(
+    clip: &Clip,
+    comp: &Composition,
+    tracker: &Node,
+) -> Option<(&'static str, Value)> {
+    let t = tracker.tool.tracker()?;
+    let followed: Vec<_> = (t.patterns.iter().enumerate())
+        .filter_map(|(k, p)| Some((k, p.path.as_ref()?)))
+        .collect();
+    if followed.is_empty() {
+        return None;
+    }
+    let mut taken: Vec<String> = Vec::new();
+    let mut free = |tool: ToolType| {
+        let base = tool.made().base();
+        let name = (1..)
+            .map(|n| format!("{base}{n}"))
+            .find(|x| comp.node(x).is_none() && !taken.contains(x))
+            .unwrap_or_default();
+        taken.push(name.clone());
+        name
+    };
+    let after = comp.out().and_then(|o| o.input.clone());
+    let mut last = free(ToolType::MosaicBlur);
+    let add = json!({ "clip": clip.id, "tool": ToolType::MosaicBlur, "after": after });
+    let mut commands = vec![json!({ "method": "comp.add", "params": add })];
+    let [width, height] = BLUR_SIZE;
+    for (k, path) in followed {
+        let shape = match path.subject.is_some_and(boxed) {
+            true => ToolType::Rectangle,
+            false => ToolType::Ellipse,
+        };
+        let mask = free(shape);
+        let add = json!({ "clip": clip.id, "tool": shape, "after": last });
+        let set = json!({
+            "clip": clip.id,
+            "node": mask,
+            "connect": { "tracker": tracker.name, "pattern": k + 1, "size": true },
+            "width": width,
+            "height": height,
+        });
+        commands.push(json!({ "method": "comp.add", "params": add }));
+        commands.push(json!({ "method": "comp.set", "params": set }));
+        last = mask;
+    }
+    let label = format!("Blur {}", tracker.name);
+    Some(("apply", json!({ "commands": commands, "label": label })))
+}
+
+pub(super) fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
+    let dir = crate::paths::models_dir();
+    match wanted {
+        Wanted::Finder(subject, model) => vidcut_av::subjects::needed(&dir, subject, model),
+        Wanted::Tracker => vidcut_av::tracking::needed(&dir),
+        Wanted::Salience => vidcut_av::salience::needed(&dir),
+        Wanted::Mask(size) => vidcut_av::mask::needed(&dir, crate::env::mask_size(size)),
+    }
+}
+
+pub(super) fn effect_mask_fold(
+    ui: &mut egui::Ui,
+    p: &Project,
+    (n, e): (usize, &Effect),
+    acts: &mut Vec<Act>,
+) {
+    let shape_label = |s: Option<EffectMaskShape>| s.map_or("None", EffectMaskShape::label);
+    let paths = available_paths(p);
+    fold(ui, (n, "Mask"), |ui| {
+        let current = e.mask.as_ref();
+        let shape = current.map(|m| m.shape);
+        label(ui, "Shape", shape.is_some());
+        egui::ComboBox::from_id_salt(("effect-mask-shape", n))
+            .width(140.0)
+            .selected_text(shape_label(shape))
+            .show_ui(ui, |ui| {
+                let options =
+                    std::iter::once(None).chain(EffectMaskShape::ALL.into_iter().map(Some));
+                for opt in options {
+                    if ui
+                        .selectable_label(shape == opt, shape_label(opt))
+                        .clicked()
+                        && shape != opt
+                    {
+                        let val = match opt {
+                            None => Value::Null,
+                            Some(s) => {
+                                let mut m = current.cloned().unwrap_or_else(|| EffectMask::new(s));
+                                m.shape = s;
+                                if s == EffectMaskShape::Polygon && m.points.len() < 3 {
+                                    m.points = EffectMask::POLYGON_DEFAULT.to_vec();
+                                }
+                                mask_value_json(&m)
+                            }
+                        };
+                        acts.push(Act::EffectSet(n, json!({ "mask": val })));
+                    }
+                }
+            });
+        ui.end_row();
+        let Some(m) = current else {
+            return;
+        };
+        let mut next = m.clone();
+        let mut dirty = false;
+        label(ui, "Active", !next.on || next.invert);
+        ui.horizontal(|ui| {
+            dirty |= ui.checkbox(&mut next.on, "On").changed();
+            dirty |= ui.checkbox(&mut next.invert, "Invert").changed();
+        });
+        ui.end_row();
+        label(ui, "Softness", next.soft != EffectMask::SOFT);
+        dirty |= ui
+            .add(
+                egui::DragValue::new(&mut next.soft)
+                    .speed(0.002)
+                    .range(0.0..=EffectMask::MOST_SOFT)
+                    .fixed_decimals(3),
+            )
+            .changed();
+        ui.end_row();
+        label(ui, "Center", next.center != [0.5, 0.5]);
+        ui.horizontal(|ui| {
+            for v in &mut next.center {
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(v)
+                            .speed(0.005)
+                            .range(-10.0..=10.0)
+                            .fixed_decimals(3),
+                    )
+                    .changed();
+            }
+        });
+        ui.end_row();
+        if next.shape != EffectMaskShape::Polygon {
+            label(ui, "Size", next.size != EffectMask::SIZE);
+            ui.horizontal(|ui| {
+                for v in &mut next.size {
+                    dirty |= ui
+                        .add(
+                            egui::DragValue::new(v)
+                                .speed(0.005)
+                                .range(0.001..=10.0)
+                                .fixed_decimals(3),
+                        )
+                        .changed();
+                }
+            });
+            ui.end_row();
+        }
+        label(ui, "Rotation", next.rotation != 0.0);
+        dirty |= ui
+            .add(
+                egui::DragValue::new(&mut next.rotation)
+                    .speed(0.5)
+                    .range(-3600.0..=3600.0)
+                    .fixed_decimals(1),
+            )
+            .changed();
+        ui.end_row();
+        label(ui, "Follow Path", next.follow.is_some());
+        if let Some(pick) =
+            follow_picker(ui, ("effect-mask-follow", n), next.follow.as_ref(), &paths)
+        {
+            next.follow = pick;
+            dirty = true;
+        }
+        ui.end_row();
+        if let Some(mut f) = next.follow.clone() {
+            label(ui, "Follow On", !f.on);
+            if ui.checkbox(&mut f.on, "").changed() {
+                next.follow = Some(f.clone());
+                dirty = true;
+            }
+            ui.end_row();
+            if let Some(updated) = follow_rows(ui, &f) {
+                next.follow = Some(updated);
+                dirty = true;
+            }
+        }
+        if dirty {
+            acts.push(Act::EffectSet(n, json!({ "mask": mask_value_json(&next) })));
+        }
+    });
+}
+
+pub(super) fn effect_block(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    p: &Project,
+    (n, count): (usize, usize),
+    (e, marks): (&Effect, &KeyMark),
+    acts: &mut Vec<Act>,
+) {
+    let mut fresh = e.kind().made();
+    fresh.on = e.on;
+    let changed = *e != fresh;
+    let picked = i.effect_picked == Some(n);
+    let open = picked && !i.effect_shut;
+    let header = |ui: &mut egui::Ui| {
+        let mut act = None;
+        let mut on = e.on;
+        let r = ui.checkbox(&mut on, "");
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "On"));
+        if r.clicked() {
+            act = Some(Act::EffectSet(n, json!({ "on": on })));
+        }
+        let mut name = RichText::new(e.kind().name()).strong();
+        if picked {
+            name = name.color(theme::colors().accent);
+        }
+        let title = ui.add(egui::Label::new(name).sense(egui::Sense::click()));
+        if title.clicked() && !title.double_clicked() {
+            act = Some(Act::EffectOpen(n));
+        }
+        match key_buttons(ui, marks, &Ease::ALL, None) {
+            Some(KeyClick::Step(dir)) => act = Some(Act::EffectStep(n, dir)),
+            Some(KeyClick::Toggle) => act = Some(Act::EffectKey(n, None)),
+            Some(KeyClick::Ease(ease)) => act = Some(Act::EffectKey(n, Some(ease))),
+            None => {}
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if icon(ui, TRASH, "Delete", true) {
+                act = Some(Act::EffectRemove(n));
+            }
+            if ui
+                .add_enabled(changed, egui::Button::new("Reset"))
+                .clicked()
+            {
+                act = Some(Act::EffectReset(n));
+            }
+            if icon(ui, ARROW_DOWN, "Move Down", n + 1 < count) {
+                act = Some(Act::EffectMove(n, n + 1));
+            }
+            if icon(ui, ARROW_UP, "Move Up", n > 0) {
+                act = Some(Act::EffectMove(n, n - 1));
+            }
+        });
+        act
+    };
+    let id = ui.make_persistent_id(("inspector-effect", n));
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
+    state.set_open(open);
+    let (toggle, header, _) = state.show_header(ui, header).body(|ui| {
+        rows(ui, (n, "main"), |ui| effect_main(ui, i, (n, e), acts));
+        effect_folds(ui, i, (n, e), acts);
+        effect_mask_fold(ui, p, (n, e), acts);
+        fold(ui, (n, "Global Blend"), |ui| {
+            knob(ui, i, (n, EffectValue::Blend, "Blend"), e, acts);
+            check(ui, (n, "Use Alpha", e.use_alpha, true), "use_alpha", acts);
+        });
+    });
+    if toggle.clicked() && !toggle.double_clicked() {
+        acts.push(Act::EffectOpen(n));
+    }
+    acts.extend(header.inner);
+}
+
+pub(super) fn tab_has(tab: Tab, chosen: &[Chosen], sounds: &[Sound]) -> bool {
+    match tab {
+        Tab::Video => !chosen.is_empty(),
+        Tab::Audio => !sounds.is_empty(),
+        Tab::Effects => matches!(chosen, [c] if !c.stored.effects.is_empty()),
+    }
+}
+
+pub(super) fn shuffled(was: &[Effect], now: &[Effect]) -> bool {
+    let mut left: Vec<&Effect> = now.iter().collect();
+    was.iter().all(|e| {
+        let found = left.iter().position(|x| *x == e);
+        found.map(|k| left.swap_remove(k)).is_some()
+    })
+}
+
+pub(super) fn effects(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    p: &Project,
+    c: &Chosen,
+    acts: &mut Vec<Act>,
+) {
+    let count = c.shown.effects.len();
+    for (n, e) in c.shown.effects.iter().enumerate() {
+        let shown = e.adopted(c.frame as f64);
+        let marks = c.effect_keys.get(n).cloned().unwrap_or_default();
+        effect_block(ui, i, p, (n, count), (&shown, &marks), acts);
+    }
+}
+
+pub(super) fn section_speed(c: &Paced, to: f64, ripple: bool) -> Option<(&'static str, Value)> {
+    let (from, clips, at) = (c.shown.0, [&c.id], c.at);
+    if to == 0.0 {
+        let params = json!({ "clips": clips, "at": at, "ripple": ripple });
+        return Some(("speed.freeze", params));
+    }
+    if (to < 0.0) != (from < 0.0) && from != 0.0 {
+        let params = json!({ "clips": clips, "at": at, "backward": to < 0.0 });
+        return Some(("speed.reverse", params));
+    }
+    let params = json!({ "clips": clips, "at": at, "speed": to, "ripple": ripple });
+    (from > 0.0).then_some(("speed.set", params))
+}
+
+pub(super) fn speed_keys(ui: &mut egui::Ui, (keys, inside): (KeyMark, bool)) -> Option<Act> {
+    let mut act = None;
+    let prev = ui.add_enabled(keys.prev, egui::Button::new(CARET_LEFT).frame(false));
+    if prev.clicked() {
+        act = Some(Act::Step(Key::Speed, -1));
+    }
+    let diamond = tinted_diamond(keys.on, theme::SPEED_KEY_ON);
+    if ui.add_enabled(inside || keys.on, diamond).clicked() {
+        act = Some(Act::Toggle(Key::Speed));
+    }
+    let next = ui.add_enabled(keys.next, egui::Button::new(CARET_RIGHT).frame(false));
+    if next.clicked() {
+        act = Some(Act::Step(Key::Speed, 1));
+    }
+    act
+}
+
+pub(super) fn speed_section(
+    ui: &mut egui::Ui,
+    (i, p, dropped): (&Inspector, &Project, i64),
+    (paced, at): (&[Paced], i64),
+    ripple: bool,
+    acts: &mut Vec<Act>,
+) {
+    let (speed, length) = paced[0].shown;
+    let rate = paced[0].rate;
+    let frozen = speed == 0.0;
+    let ids: Vec<String> = paced.iter().map(|c| c.id.clone()).collect();
+    let count = vidcut_core::ops::linked::leads(p, &ids).len();
+    let turned = paced.iter().any(|c| c.shown.0 <= 0.0);
+    let sped = paced
+        .iter()
+        .any(|c| c.shown.0 != 0.0 && c.shown.0.abs() != 1.0);
+    let ramped = paced.iter().any(|c| c.ramped);
+    let stuck = paced.iter().any(|c| c.ramped && c.shown.0 == 0.0);
+    let back = paced.iter().any(|c| c.ramped && c.shown.0 < 0.0);
+    let keys = p.clip(&paced[0].id).filter(|_| count == 1).map(|c| {
+        let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
+        (speed_mark(c, &keys, at), c.start < at && at < c.end())
+    });
+    let header = |ui: &mut egui::Ui| {
+        let mut act = keys.and_then(|k| speed_keys(ui, k));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let on = turned || sped || ramped;
+            if ui.add_enabled(on, egui::Button::new("Reset")).clicked() {
+                act = Some(Act::FullSpeed);
+            }
+            if count > 1 {
+                ui.label(dim(format!("{count} clips")));
+            }
+        });
+        act
+    };
+    let picked = group(ui, "Speed", header, |ui| {
+        label(ui, "Direction", turned);
+        dialog::switch(ui, |ui| {
+            for d in Direction::ALL {
+                let on = Direction::of(speed) == d;
+                let free = !stuck || d == Direction::Freeze;
+                let b = ui
+                    .add_enabled(free, egui::Button::selectable(on, d.label()))
+                    .on_disabled_hover_text("A freeze between speed keyframes has no direction");
+                if b.clicked() && !on {
+                    acts.push(Act::Direction(d));
+                }
+            }
+        });
+        if reset(ui, turned && !stuck) {
+            acts.push(Act::Direction(Direction::Forward));
+        }
+        ui.end_row();
+        let eases = p
+            .clip(&paced[0].id)
+            .and_then(|c| vidcut_core::ops::speed::section_eases(c, paced[0].at));
+        if let Some((now, options)) = eases {
+            label(ui, "Ease", !now.is_linear());
+            ui.add_enabled_ui(options.len() > 1, |ui| {
+                egui::ComboBox::from_id_salt("inspector-speed-ease")
+                    .selected_text(ease_label(now))
+                    .show_ui(ui, |ui| {
+                        for &e in &options {
+                            if ui.selectable_label(e == now, ease_label(e)).clicked() && e != now {
+                                acts.push(Act::SpeedEase(e));
+                            }
+                        }
+                    });
+            });
+            if reset(ui, !now.is_linear()) {
+                acts.push(Act::SpeedEase(Ease::Linear));
+            }
+            ui.end_row();
+        }
+        let moving = Look {
+            off: frozen || back,
+            why: (back && !frozen).then_some("Only a forward section takes a speed"),
+            ..Look::default()
+        };
+        let (least, most) = (
+            *SpeedDialog::PERCENT.start() / 100.0,
+            *SpeedDialog::PERCENT.end() / 100.0,
+        );
+        let typed_range = f64::NEG_INFINITY..=*SpeedDialog::PERCENT.end();
+        let percent = (sped, speed.abs() * 100.0, typed_range);
+        field(ui, Key::Speed, i, percent, moving, None, acts);
+        let fps = (false, speed.abs() * rate, least * rate..=most * rate);
+        field(ui, Key::Rate, i, fps, moving, None, acts);
+        let span = length as f64 * speed.abs();
+        let lengths = (span / most).ceil().max(1.0)..=(span / least).floor().max(1.0);
+        let timed = Look {
+            off: frozen || !ripple || ramped,
+            why: if ramped {
+                Some("Off on a clip with speed keyframes")
+            } else {
+                (!frozen && !ripple).then_some("Needs Ripple Timeline")
+            },
+            timecode: Some((p, dropped)),
+            ..Look::default()
+        };
+        field(
+            ui,
+            Key::Length,
+            i,
+            (false, length as f64, lengths),
+            timed,
+            None,
+            acts,
+        );
+        label(ui, "Ripple Timeline", false);
+        let mut on = ripple;
+        if ui.checkbox(&mut on, "").clicked() {
+            acts.push(Act::Ripple(on));
+        }
+        ui.end_row();
+        let (retime, project) = (paced[0].retime, paced[0].project);
+        let text = |r| crate::gui::retime_process::clip_text(r, project);
+        label(ui, "Retime Process", !retime.is_project());
+        egui::ComboBox::from_id_salt("inspector-retime")
+            .selected_text(text(retime))
+            .show_ui(ui, |ui| {
+                for r in crate::gui::retime_process::PROCESSES {
+                    if ui.selectable_label(retime == r, text(r)).clicked() && r != retime {
+                        acts.push(Act::Retime(r));
+                    }
+                }
+            });
+        if reset(ui, !retime.is_project()) {
+            acts.push(Act::Retime(ClipRetime::Project));
+        }
+        ui.end_row();
+    });
+    acts.extend(picked);
+}

@@ -1,0 +1,638 @@
+use crate::gui::timeline::SpeedDialog;
+use serde_json::Value;
+use serde_json::json;
+use std::ops::RangeInclusive;
+use vidcut_core::effect_keys::Keyed;
+use vidcut_core::generators::Axis;
+use vidcut_core::keyframes::PictureValue;
+use vidcut_core::model::Border;
+use vidcut_core::model::Clip;
+use vidcut_core::model::DynamicZoom;
+use vidcut_core::model::Effect;
+use vidcut_core::model::EffectKind;
+use vidcut_core::model::EffectValue;
+use vidcut_core::model::Glow;
+use vidcut_core::model::Picture;
+use vidcut_core::model::ZoomBox;
+use vidcut_core::ops::picture::effect_checked;
+
+use super::controls::Chosen;
+use super::nodes::node_speed;
+
+pub(super) const SAME: f64 = 1e-9;
+pub(super) const FIELD_WIDTH: f32 = 76.0;
+pub(super) const TOOL_FIELD_WIDTH: f32 = 54.0;
+pub(super) const TEXT_SIZE_SPEED: f64 = 0.0005;
+pub(super) const NAME_WIDTH: f32 = 140.0;
+pub(super) const BLUR_SIZE: [f64; 2] = [1.3, 1.3];
+pub(super) const BETTER_SIDE: u32 = 1920;
+pub(super) const FIND_SAME: f64 = 1e-6;
+pub(super) const FIND_VALUES: [(&str, &str, &str); 7] = [
+    (
+        "Search Picture Size (px)",
+        "The model looks at the picture scaled to this size.",
+        "Larger finds smaller things and takes much longer.",
+    ),
+    (
+        "Min Score To Start (0-1)",
+        "How sure the model must be to start following a thing.",
+        "Lower finds more things, and more wrong ones.",
+    ),
+    (
+        "Min Score To Follow (0-1)",
+        "How sure the model must be on the other frames.",
+        "Lower follows a thing through blur, turns and its first frames.",
+    ),
+    (
+        "Min Box Overlap (0-1)",
+        "How much a box must overlap the box of the frame before.",
+        "Lower follows faster things, and can mix up neighbors.",
+    ),
+    (
+        "Max Time Hidden (s)",
+        "A thing hidden for longer than this counts as a new thing.",
+        "Longer follows a thing behind trees and people.",
+    ),
+    (
+        "Min Time Followed (s)",
+        "A thing followed for less time than this is dropped.",
+        "Longer removes more wrong finds, and more short ones.",
+    ),
+    (
+        "Min Share Of Frames Seen (0-1)",
+        "The share of its frames on which a thing must be seen.",
+        "Higher removes things that flicker on and off.",
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Field {
+    Zoom,
+    ZoomX,
+    ZoomY,
+    LinkedZoomY,
+    X,
+    Y,
+    Rotation,
+    AnchorX,
+    AnchorY,
+    Pitch,
+    Yaw,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Softness,
+    Distortion,
+    Opacity,
+    StartZoom,
+    StartX,
+    StartY,
+    EndZoom,
+    EndX,
+    EndY,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Key {
+    Picture(Field),
+    Effect(usize, EffectValue, usize),
+    Node(usize, EffectValue, usize),
+    Part(usize, Part, EffectValue, usize),
+    Center(Axis),
+    Volume,
+    Pan,
+    Speed,
+    Rate,
+    Length,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Part {
+    Element(u8),
+    Pattern(u32),
+}
+
+pub(super) fn effect_speed(v: EffectValue) -> f64 {
+    use EffectValue as V;
+    match v {
+        V::PixelFrequency | V::Rotation => 0.5,
+        V::MaxInput | V::MaxOutput | V::SatRolloffStart => 1.0,
+        V::SatRolloffLimit => 10.0,
+        V::Adaptation => 0.1,
+        V::HorizontalRed
+        | V::HorizontalGreen
+        | V::HorizontalBlue
+        | V::HorizontalAlpha
+        | V::VerticalRed
+        | V::VerticalGreen
+        | V::VerticalBlue
+        | V::VerticalAlpha
+        | V::SharpenAmount
+        | V::FineDetails
+        | V::MediumDetails
+        | V::LargeDetails
+        | V::SharpenChroma => 0.01,
+        V::Position | V::Center => 0.001,
+        V::FineDetailSize => 0.0005,
+        _ => 0.005,
+    }
+}
+
+pub(super) fn effect_read(e: &Effect, v: EffectValue) -> Option<([f64; 2], RangeInclusive<f64>)> {
+    let (point, range) = e.read_point(v)?;
+    let (lo, hi) = match (&e.kind, v) {
+        (EffectKind::Glow(_), EffectValue::Spread) => Glow::SPREADS,
+        _ => range,
+    };
+    Some((point, lo..=hi))
+}
+
+pub(super) fn effect_usual(e: &Effect, v: EffectValue, axis: usize) -> f64 {
+    e.kind().made().read_point(v).map_or(0.0, |(p, _)| p[axis])
+}
+
+pub(super) fn effect_put(e: &Effect, (v, axis): (EffectValue, usize), to: f64) -> Effect {
+    let Some((mut point, range)) = effect_read(e, v) else {
+        return e.clone();
+    };
+    point[axis] = to.clamp(*range.start(), *range.end());
+    let mut out = e.clone();
+    out.write_point(v, point);
+    effect_checked(&out).unwrap_or_else(|_| e.clone())
+}
+
+pub(super) fn effect_param(e: &Effect, v: EffectValue) -> (String, Value) {
+    use EffectValue as V;
+    match (&e.kind, v) {
+        (
+            EffectKind::GaussianBlur(g),
+            V::HorizontalRed | V::HorizontalGreen | V::HorizontalBlue | V::HorizontalAlpha,
+        ) => ("horizontal_channels".into(), json!(g.across_channels())),
+        (
+            EffectKind::GaussianBlur(g),
+            V::VerticalRed | V::VerticalGreen | V::VerticalBlue | V::VerticalAlpha,
+        ) => ("vertical_channels".into(), json!(g.down_channels())),
+        (
+            EffectKind::Glow(g),
+            V::RelativeSpreadRed | V::RelativeSpreadGreen | V::RelativeSpreadBlue,
+        ) => ("relative_spread".into(), json!(g.relative())),
+        (EffectKind::Glow(g), V::ColorFilterRed | V::ColorFilterGreen | V::ColorFilterBlue) => {
+            ("color_filter".into(), json!(g.filter()))
+        }
+        (
+            EffectKind::Glow(g),
+            V::SecondaryColorRed | V::SecondaryColorGreen | V::SecondaryColorBlue,
+        ) => ("secondary_color".into(), json!(g.second_color())),
+        (
+            EffectKind::FilmGrain(g),
+            V::ChannelGainRed | V::ChannelGainGreen | V::ChannelGainBlue,
+        ) => ("channel_gains".into(), json!(g.gains())),
+        _ => {
+            let point = e.read_point(v).map_or([0.0; 2], |(p, _)| p);
+            let value = if v.pair() {
+                json!(point)
+            } else {
+                json!(point[0])
+            };
+            (v.name(), value)
+        }
+    }
+}
+
+pub(super) fn border_label(b: Border) -> &'static str {
+    match b {
+        Border::Black => "Black",
+        Border::Replicate => "Replicate",
+        Border::Reflect => "Reflect",
+        Border::WrapAround => "Wrap-Around",
+    }
+}
+
+pub(super) fn knob_picture(
+    c: &Chosen,
+    (n, v, axis): (usize, EffectValue, usize),
+    to: f64,
+) -> Option<Picture> {
+    let e = c.shown.effects.get(n)?;
+    let mut p = c.shown.clone();
+    p.effects[n] = if !e.keys_of(v).is_empty() {
+        let (_, range) = effect_read(e, v)?;
+        let mut keyed = e.clone();
+        let mut point = e.point_at(v, c.frame as f64);
+        point[axis] = to.clamp(*range.start(), *range.end());
+        keyed.put_point(v, c.frame, point);
+        keyed
+    } else {
+        effect_put(e, (v, axis), to)
+    };
+    Some(p)
+}
+
+pub(super) fn effect_key_times(c: &Clip, n: usize) -> Vec<i64> {
+    let effects = c.picture.as_ref().map_or(&[][..], |p| &p.effects);
+    effects.get(n).map_or_else(Vec::new, |e| {
+        e.keys
+            .iter()
+            .flat_map(|k| k.keys.iter())
+            .map(|k| c.key_time(k.frame).round() as i64)
+            .collect()
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Direction {
+    Forward,
+    Reverse,
+    Freeze,
+}
+
+impl Direction {
+    pub(super) const ALL: [Direction; 3] =
+        [Direction::Forward, Direction::Reverse, Direction::Freeze];
+
+    pub(super) fn of(speed: f64) -> Self {
+        if speed == 0.0 {
+            Direction::Freeze
+        } else if speed < 0.0 {
+            Direction::Reverse
+        } else {
+            Direction::Forward
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Direction::Forward => "Forward",
+            Direction::Reverse => "Reverse",
+            Direction::Freeze => "Freeze",
+        }
+    }
+
+    pub(super) fn turn(self, d: &mut SpeedDialog) {
+        d.freeze = self == Direction::Freeze;
+        if !d.freeze {
+            d.reverse = self == Direction::Reverse;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::gui) struct Shape {
+    pub(in crate::gui) frame: [f64; 2],
+    pub(in crate::gui) mapped: [f64; 2],
+    pub(in crate::gui) crop: [f64; 2],
+}
+
+impl Field {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Field::Zoom => "Zoom",
+            Field::ZoomX => "Zoom X",
+            Field::ZoomY | Field::LinkedZoomY => "Zoom Y",
+            Field::X => "Position X",
+            Field::Y => "Position Y",
+            Field::Rotation => "Rotation",
+            Field::AnchorX => "Anchor X",
+            Field::AnchorY => "Anchor Y",
+            Field::Pitch => "Pitch",
+            Field::Yaw => "Yaw",
+            Field::Left => "Left",
+            Field::Right => "Right",
+            Field::Top => "Top",
+            Field::Bottom => "Bottom",
+            Field::Softness => "Softness",
+            Field::Distortion => "Distortion",
+            Field::Opacity => "Opacity",
+            Field::StartZoom => "Start Zoom",
+            Field::StartX => "Start X",
+            Field::StartY => "Start Y",
+            Field::EndZoom => "End Zoom",
+            Field::EndX => "End X",
+            Field::EndY => "End Y",
+        }
+    }
+
+    pub(super) fn starts(self) -> Option<bool> {
+        match self {
+            Field::StartZoom | Field::StartX | Field::StartY => Some(true),
+            Field::EndZoom | Field::EndX | Field::EndY => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(super) fn zoom_box(self, z: &DynamicZoom) -> ZoomBox {
+        if self.starts() == Some(false) {
+            z.end
+        } else {
+            z.start
+        }
+    }
+
+    pub(super) fn suffix(self) -> &'static str {
+        match self {
+            Field::StartZoom | Field::EndZoom | Field::Opacity => "%",
+            Field::Rotation => "°",
+            _ => "",
+        }
+    }
+
+    pub(super) fn speed(self) -> f64 {
+        match self {
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY | Field::Distortion => {
+                0.005
+            }
+            Field::Rotation
+            | Field::StartZoom
+            | Field::EndZoom
+            | Field::Softness
+            | Field::Opacity => 0.5,
+            Field::Pitch | Field::Yaw => 0.01,
+            _ => 1.0,
+        }
+    }
+
+    pub(super) fn usual(self) -> f64 {
+        match self {
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => 1.0,
+            Field::EndZoom | Field::Opacity => 100.0,
+            Field::StartZoom => 100.0 / DynamicZoom::default().start.size,
+            _ => 0.0,
+        }
+    }
+
+    pub(super) fn axes(self) -> Vec<Field> {
+        match self {
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => {
+                vec![Field::ZoomX, Field::ZoomY]
+            }
+            Field::X | Field::Y => vec![Field::X, Field::Y],
+            Field::AnchorX | Field::AnchorY => vec![Field::AnchorX, Field::AnchorY],
+            f => vec![f],
+        }
+    }
+
+    pub(super) fn channel(self) -> Option<PictureValue> {
+        match self {
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => {
+                Some(PictureValue::Zoom)
+            }
+            Field::X | Field::Y => Some(PictureValue::Position),
+            Field::Rotation => Some(PictureValue::Rotation),
+            Field::AnchorX | Field::AnchorY => Some(PictureValue::Anchor),
+            Field::Pitch => Some(PictureValue::Pitch),
+            Field::Yaw => Some(PictureValue::Yaw),
+            Field::Left => Some(PictureValue::CropLeft),
+            Field::Right => Some(PictureValue::CropRight),
+            Field::Top => Some(PictureValue::CropTop),
+            Field::Bottom => Some(PictureValue::CropBottom),
+            Field::Softness => Some(PictureValue::CropSoftness),
+            Field::Distortion => Some(PictureValue::Distortion),
+            Field::Opacity => Some(PictureValue::Opacity),
+            _ => None,
+        }
+    }
+
+    pub(super) fn read(self, p: &Picture, s: &Shape, frame: Option<i64>) -> f64 {
+        let owned = frame
+            .filter(|_| self.channel().is_some_and(|v| p.has_keys(v)))
+            .map(|f| p.sampled(f as f64));
+        let p = owned.as_ref().unwrap_or(p);
+        let ([x, y], [zx, zy], c) = (p.place(), p.scale(), p.crop);
+        let ([w, h], [fw, fh], [ax, ay]) = (s.frame, s.mapped, p.pivot());
+        let [cw, ch] = s.crop;
+        let b = self.zoom_box(&p.dynamic_zoom.unwrap_or_default());
+        match self {
+            Field::Zoom | Field::ZoomX => zx,
+            Field::ZoomY | Field::LinkedZoomY => zy,
+            Field::X => (x - 0.5) * w,
+            Field::Y => (0.5 - y) * h,
+            Field::Rotation => p.turn(),
+            Field::AnchorX => (ax - 0.5) * cw,
+            Field::AnchorY => (0.5 - ay) * ch,
+            Field::Pitch => p.pitch(),
+            Field::Yaw => p.yaw(),
+            Field::Left => c.left * cw,
+            Field::Right => c.right * cw,
+            Field::Top => c.top * ch,
+            Field::Bottom => c.bottom * ch,
+            Field::Softness => p.softness(),
+            Field::Distortion => p.distortion(),
+            Field::Opacity => p.opaque() * 100.0,
+            Field::StartZoom | Field::EndZoom => 100.0 / b.size,
+            Field::StartX | Field::EndX => (0.5 - b.center[0]) / b.size * fw,
+            Field::StartY | Field::EndY => (b.center[1] - 0.5) / b.size * fh,
+        }
+    }
+
+    pub(super) fn is_usual(self, p: &Picture) -> bool {
+        let ([x, y], [zx, zy], [ax, ay], c) = (p.place(), p.scale(), p.pivot(), p.crop);
+        let usual = self.zoom_box(&DynamicZoom::default());
+        let b = p.dynamic_zoom.map_or(usual, |z| self.zoom_box(&z));
+        match self {
+            Field::Zoom | Field::LinkedZoomY => zx == 1.0 && zy == 1.0,
+            Field::ZoomX => zx == 1.0,
+            Field::ZoomY => zy == 1.0,
+            Field::X => x == 0.5,
+            Field::Y => y == 0.5,
+            Field::Rotation => p.turn() == 0.0,
+            Field::AnchorX => ax == 0.5,
+            Field::AnchorY => ay == 0.5,
+            Field::Pitch => p.pitch() == 0.0,
+            Field::Yaw => p.yaw() == 0.0,
+            Field::Left => c.left == 0.0,
+            Field::Right => c.right == 0.0,
+            Field::Top => c.top == 0.0,
+            Field::Bottom => c.bottom == 0.0,
+            Field::Softness => p.softness() == 0.0,
+            Field::Distortion => p.distortion() == 0.0,
+            Field::Opacity => p.opaque() == 1.0,
+            Field::StartZoom | Field::EndZoom => b.size == usual.size,
+            Field::StartX | Field::EndX => b.center[0] == usual.center[0],
+            Field::StartY | Field::EndY => b.center[1] == usual.center[1],
+        }
+    }
+
+    pub(super) fn range(self, s: &Shape) -> RangeInclusive<f64> {
+        let ([w, h], [fw, fh]) = (s.frame, s.mapped);
+        let (reach, turns, lean, soft) =
+            (Picture::REACH, Picture::TURNS, Picture::LEAN, Picture::SOFT);
+        let (box_reach, box_size) = (DynamicZoom::REACH, DynamicZoom::SIZE);
+        match self {
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => {
+                Picture::ZOOM.0..=Picture::ZOOM.1
+            }
+            Field::X => -reach * w..=reach * w,
+            Field::Y => -reach * h..=reach * h,
+            Field::Rotation => -turns..=turns,
+            Field::AnchorX => -reach * s.crop[0]..=reach * s.crop[0],
+            Field::AnchorY => -reach * s.crop[1]..=reach * s.crop[1],
+            Field::Pitch | Field::Yaw => -lean..=lean,
+            Field::Left | Field::Right => 0.0..=s.crop[0],
+            Field::Top | Field::Bottom => 0.0..=s.crop[1],
+            Field::Softness => -soft..=soft,
+            Field::Distortion => -Picture::DISTORTION..=Picture::DISTORTION,
+            Field::Opacity => 0.0..=100.0,
+            Field::StartZoom | Field::EndZoom => 100.0 / box_size.1..=100.0 / box_size.0,
+            Field::StartX | Field::EndX => {
+                -box_reach * fw / box_size.0..=box_reach * fw / box_size.0
+            }
+            Field::StartY | Field::EndY => {
+                -box_reach * fh / box_size.0..=box_reach * fh / box_size.0
+            }
+        }
+    }
+
+    pub(super) fn put_at(self, p: &Picture, s: &Shape, v: f64, frame: Option<i64>) -> Picture {
+        let r = self.range(s);
+        let v = v.clamp(*r.start(), *r.end());
+        if (self.read(p, s, frame) - v).abs() < SAME {
+            return p.clone();
+        }
+        let at = frame.unwrap_or(0) as f64;
+        let place = frame
+            .filter(|_| p.has_keys(PictureValue::Position))
+            .map(|_| p.place_at(at))
+            .unwrap_or_else(|| p.place());
+        let scale = frame
+            .filter(|_| p.has_keys(PictureValue::Zoom))
+            .map(|_| p.scale_at(at))
+            .unwrap_or_else(|| p.scale());
+        let pivot = frame
+            .filter(|_| p.has_keys(PictureValue::Anchor))
+            .map(|_| p.pivot_at(at))
+            .unwrap_or_else(|| p.pivot());
+        let ([x, y], [zx, zy], [ax, ay]) = (place, scale, pivot);
+        let ([w, h], [fw, fh]) = (s.frame, s.mapped);
+        let zoom = |v: f64| v.clamp(Picture::ZOOM.0, Picture::ZOOM.1);
+        let at = |v: f64| v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH);
+        let box_at = |v: f64| v.clamp(-DynamicZoom::REACH, DynamicZoom::REACH);
+        let mut out = p.clone();
+        match self {
+            Field::Zoom | Field::LinkedZoomY => out.zoom = Some([zoom(v); 2]),
+            Field::ZoomX => out.zoom = Some([zoom(v), zy]),
+            Field::ZoomY => out.zoom = Some([zx, zoom(v)]),
+            Field::X => out.position = Some([at(0.5 + v / w), y]),
+            Field::Y => out.position = Some([x, at(0.5 - v / h)]),
+            Field::Rotation => out.rotation = Some(v),
+            Field::AnchorX => out.anchor = Some([at(0.5 + v / s.crop[0]), ay]),
+            Field::AnchorY => out.anchor = Some([ax, at(0.5 - v / s.crop[1])]),
+            Field::Pitch => out.pitch = Some(v),
+            Field::Yaw => out.yaw = Some(v),
+            Field::Left => out.crop.left = v / s.crop[0],
+            Field::Right => out.crop.right = v / s.crop[0],
+            Field::Top => out.crop.top = v / s.crop[1],
+            Field::Bottom => out.crop.bottom = v / s.crop[1],
+            Field::Softness => out.crop_softness = Some(v),
+            Field::Distortion => out.distortion = Some(v),
+            Field::Opacity => out.opacity = Some(v / 100.0),
+            Field::StartZoom
+            | Field::StartX
+            | Field::StartY
+            | Field::EndZoom
+            | Field::EndX
+            | Field::EndY => {
+                let mut z = p.dynamic_zoom.unwrap_or_default();
+                let b = if self.starts() == Some(true) {
+                    &mut z.start
+                } else {
+                    &mut z.end
+                };
+                match self {
+                    Field::StartZoom | Field::EndZoom => {
+                        let size = (100.0 / v).clamp(DynamicZoom::SIZE.0, DynamicZoom::SIZE.1);
+                        let keep = |c: f64| box_at(0.5 - (0.5 - c) / b.size * size);
+                        b.center = [keep(b.center[0]), keep(b.center[1])];
+                        b.size = size;
+                    }
+                    Field::StartX | Field::EndX => b.center[0] = box_at(0.5 - v / fw * b.size),
+                    _ => b.center[1] = box_at(0.5 + v / fh * b.size),
+                }
+                out.dynamic_zoom = Some(z);
+            }
+        }
+        out
+    }
+}
+
+impl Key {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Key::Picture(f) => f.label(),
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) => "",
+            Key::Center(Axis::X) => "Center X",
+            Key::Center(Axis::Y) => "Center Y",
+            Key::Volume => "Volume",
+            Key::Pan => "Pan",
+            Key::Speed => "Speed",
+            Key::Rate => "Frames per Second",
+            Key::Length => "Duration",
+        }
+    }
+
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            Key::Picture(Field::Zoom | Field::ZoomX | Field::X | Field::AnchorX) => "X ",
+            Key::Picture(Field::LinkedZoomY | Field::ZoomY | Field::Y | Field::AnchorY) => "Y ",
+            _ => "",
+        }
+    }
+
+    pub(super) fn suffix(self) -> &'static str {
+        match self {
+            Key::Picture(f) => f.suffix(),
+            Key::Volume => " dB",
+            Key::Speed => "%",
+            Key::Rate => " fps",
+            Key::Effect(..)
+            | Key::Node(..)
+            | Key::Part(..)
+            | Key::Center(_)
+            | Key::Length
+            | Key::Pan => "",
+        }
+    }
+
+    pub(super) fn speed(self) -> f64 {
+        match self {
+            Key::Picture(f) => f.speed(),
+            Key::Effect(_, v, _) => effect_speed(v),
+            Key::Part(_, Part::Pattern(_), ..) => 0.001,
+            Key::Node(_, v, _) | Key::Part(_, _, v, _) => node_speed(v),
+            Key::Center(_) => 0.005,
+            Key::Volume => 0.1,
+            Key::Pan => 0.5,
+            Key::Speed | Key::Length => 1.0,
+            Key::Rate => 0.1,
+        }
+    }
+
+    pub(super) fn decimals(self) -> (usize, usize) {
+        match self {
+            Key::Picture(
+                Field::Pitch
+                | Field::Yaw
+                | Field::Zoom
+                | Field::ZoomX
+                | Field::ZoomY
+                | Field::LinkedZoomY
+                | Field::Distortion,
+            ) => (3, 3),
+            Key::Picture(_) => (0, 2),
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) | Key::Center(_) => (3, 3),
+            Key::Volume | Key::Pan => (1, 1),
+            Key::Speed => (0, 2),
+            Key::Rate => (0, 3),
+            Key::Length => (0, 0),
+        }
+    }
+
+    pub(super) fn usual(self) -> f64 {
+        match self {
+            Key::Picture(f) => f.usual(),
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) | Key::Center(_) => 0.0,
+            Key::Volume | Key::Pan | Key::Rate | Key::Length => 0.0,
+            Key::Speed => 100.0,
+        }
+    }
+}
