@@ -430,7 +430,8 @@ pub(super) fn try_edit(
                     pre: *pre,
                     mute: None,
                 };
-                ops::buses::add_send(p, track, bus, &props)?;
+                let buses = bus.to_vec();
+                ops::buses::add_send(p, track, &buses, &props)?;
                 Value::Null
             }
             Request::SendSet {
@@ -450,8 +451,8 @@ pub(super) fn try_edit(
                 ops::buses::set_send(p, track, bus, &props)?;
                 Value::Null
             }
-            Request::SendRemove { track, bus } => {
-                ops::buses::remove_send(p, track, bus)?;
+            Request::SendRemove { track, bus, only } => {
+                ops::buses::remove_send(p, track, bus, *only)?;
                 Value::Null
             }
             Request::InsertAdd {
@@ -515,8 +516,10 @@ pub(super) fn try_edit(
             }
             Request::AutomationButton { on, at } => {
                 let on = on.unwrap_or(!p.automation_on());
-                let held =
-                    !on && p.automation_on() && p.tracks.iter().any(|t| !t.automation.is_empty());
+                let held = !on
+                    && p.automation_on()
+                    && (p.tracks.iter().any(|t| !t.automation.is_empty())
+                        || p.vcas().iter().any(|v| !v.automation.is_empty()));
                 let at = match held {
                     true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
                     false => 0,
@@ -675,11 +678,13 @@ pub(super) fn try_edit(
                 volume_db,
                 muted,
                 solo,
+                automation_armed,
             } => {
                 let props = ops::vcas::VcaProps {
                     volume_db: *volume_db,
                     muted: *muted,
                     solo: *solo,
+                    automation_armed: *automation_armed,
                 };
                 ops::vcas::set(p, vca, &props)?;
                 Value::Null

@@ -71,8 +71,8 @@ impl PanOf {
         if Bus::number_of(id).is_some() {
             let buses = p.buses();
             let b = (buses.iter().find(|b| b.id() == id)).ok_or_else(|| format!("no bus {id}"))?;
-            return match b.outputs.is_empty() {
-                true => Err(format!("{id} outputs to no bus: it has no pan")),
+            return match b.outputs.is_empty() && b.sends.is_empty() {
+                true => Err(format!("{id} routes to no bus: it has no pan")),
                 false => Ok(Self::bus(b)),
             };
         }

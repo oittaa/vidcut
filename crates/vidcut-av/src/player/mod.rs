@@ -1065,6 +1065,25 @@ impl Player {
         });
     }
 
+    pub fn clear_bus_fader(&self, bus: usize) {
+        self.shared.change(false, |ctl, _, _| {
+            if let Some(slot) = ctl.bus_faders.get_mut(bus) {
+                *slot = None;
+                ctl.trims_gen += 1;
+            }
+        });
+    }
+
+    pub fn clear_previews(&self) {
+        self.shared.change(false, |ctl, _, _| {
+            if !ctl.trims.is_empty() || !ctl.bus_faders.is_empty() {
+                ctl.trims.clear();
+                ctl.bus_faders.clear();
+                ctl.trims_gen += 1;
+            }
+        });
+    }
+
     pub fn set_hardware(&self, on: bool) {
         if self.shared.control().hardware == on {
             return;

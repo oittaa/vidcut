@@ -127,13 +127,16 @@ Buses:
 - `Workspace::bus_assign_window` draws the Bus Assign window (`BusAssign`) in List or Icon view.
   - It sends `track.set`, `bus.set`, `send.add` and `send.remove`, and batches Assign All and Unassign All with `apply`.
   - `Workspace::audio_header_outputs` and `Workspace::audio_header_bus_menu` put Bus Outputs and Bus Assign on Audio page track headers.
-- `Workspace::bus_sends_window` draws the Bus Sends window (`BusSendsUi`) for one audio track.
-  - `Workspace::sends_row` opens it on click, lists the buses in `Workspace::send_menu`, and batches Ctrl+Click picks in the plus menu.
-  - Each send button shows the bus name, level (`send_button_text`) and bus tint (`bus_accent`).
-- `select_strip` tracks Mixer strip selection for `Copied::paste_selected_request`. `CopiedEffect` backs Options Copy and Paste across effect windows.
+- `Workspace::bus_sends_window` draws the Bus Sends window (`BusSendsUi`) for one audio track or bus (`SendOwner`).
+  - `Workspace::strip_sends_row` opens it on click, lists the buses in `Workspace::send_menu`, and creates shared sends from Ctrl+Click picks in the plus menu.
+  - Each send button shows `BusSend::strip_label`, level (`send_button_text`) and primary bus tint (`bus_accent`).
+- `Workspace::vca_assign_window` draws the VCA Assign window (`VcaAssign`) for VCA 1 to 128 in List or Icon view, with `unassign_all_vca_commands`.
+- `Workspace::vca_tracks_panel` draws the timeline track rows for VCAs on the Audio page (`VcaTracksUi`), with fader, S, M, Arm and automation lanes.
+- `MixerOptions` persists the Mixer VCA row toggle (`gui.mixer`). `vca_assign_targets` and `vca_assign_command` handle plain, Alt and Ctrl+Alt picks in one undo step.
+- `select_strip` tracks Mixer strip selection for `Copied::paste_selected_request` and Alt VCA assignment. `CopiedEffect` backs Options Copy and Paste across effect windows.
 - `Workspace::monitor_menu` puts the monitor label in the toolbar of the timeline on the Audio page. Its menu sends `timeline.set` with `monitor`.
-- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the color header (`ops::bus_color`), the fader, the mute and the Bus Outputs.
-  - A bus that outputs to another bus also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
+- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the color header (`ops::bus_color`), the fader, the mute, Bus Outputs, VCA and Bus Sends.
+  - A bus with outputs or sends also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
 - Each fader and each meter of the Mixer gets the height that the rows under it leave (`mixer_panel`).
   - Each strip measures its rows under the fader. `Mixer` keeps the tallest of them, and all faders end on one line.
   - The rows stop above the horizontal scrollbar. Thus the bar does not cover the last row.
@@ -1465,7 +1468,8 @@ sequenceDiagram
 - `crates/vidcut/src/gui/trim_strips.rs`, `crates/vidcut/src/gui/timeline/`
 - `crates/vidcut/src/gui/subtitles.rs`, `crates/vidcut/src/gui/titles.rs`
 - `crates/vidcut/src/gui/speech.rs`, `crates/vidcut/src/gui/retime.rs`
-- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/bus_format.rs`, `crates/vidcut/src/gui/bus_assign.rs`, `crates/vidcut/src/gui/bus_sends.rs`, `crates/vidcut/src/gui/inserts.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
+- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/bus_format.rs`, `crates/vidcut/src/gui/bus_assign.rs`, `crates/vidcut/src/gui/bus_sends.rs`
+- `crates/vidcut/src/gui/vca_assign.rs`, `crates/vidcut/src/gui/vca_tracks.rs`, `crates/vidcut/src/gui/inserts.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
 - `crates/vidcut/src/gui/dialog.rs`, `crates/vidcut/src/gui/look_tiles.rs`
 - `crates/vidcut/src/gui/placing.rs`, `crates/vidcut/src/gui/inspector.rs`, `crates/vidcut/src/gui/equalizer.rs`, `crates/vidcut/src/gui/window.rs`
 - `crates/vidcut/src/live/`

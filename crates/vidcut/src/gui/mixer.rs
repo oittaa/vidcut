@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use vidcut_core::automation::Param;
 pub(crate) use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_core::lru::Lru;
@@ -10,20 +11,59 @@ use vidcut_core::model::{
     Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, Track, TrackFormat, VCAS_MOST,
     Vca, VcaLevel,
 };
+use vidcut_core::ops::buses::send_count;
 use vidcut_core::request::{Page, ViewerMode};
 
+use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
 use super::theme;
+use super::vca_assign::can_assign_vca_strip;
 use super::workspace::{Workspace, dim};
 
 const HOLDS_KEPT: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MixerOptions {
+    pub vca: bool,
+}
+
+impl Default for MixerOptions {
+    fn default() -> Self {
+        Self { vca: true }
+    }
+}
+
+fn mixer_options_path() -> std::path::PathBuf {
+    crate::paths::config_dir().join("mixer.json")
+}
+
+impl MixerOptions {
+    pub fn load() -> Self {
+        std::fs::read_to_string(mixer_options_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn save(&self) {
+        if let Some(dir) = mixer_options_path().parent()
+            && std::fs::create_dir_all(dir).is_ok()
+        {
+            let _ =
+                vidcut_core::temp::write(&mixer_options_path(), json!(self).to_string().as_bytes());
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Mixer {
     holds: Lru<String, (f32, Instant), HOLDS_KEPT>,
     dragging: HashMap<String, f64>,
     rows: f32,
+    pub(super) options: MixerOptions,
     pub(super) bus_format: Option<super::bus_format::BusFormat>,
     pub(super) bus_assign: Option<super::bus_assign::BusAssign>,
+    pub(super) vca_assign: Option<super::vca_assign::VcaAssign>,
+    pub(super) vca_tracks: super::vca_tracks::VcaTracksUi,
     pub(super) bus_sends: super::bus_sends::BusSendsUi,
     pub(super) pending_sends: Option<(String, Vec<String>)>,
     pub(super) selected: Vec<String>,
@@ -32,6 +72,15 @@ pub struct Mixer {
     pub(super) copied: Option<super::inserts::Copied>,
     pub(super) copied_effect: Option<super::inserts::CopiedEffect>,
     pub(super) menu: Option<(String, usize)>,
+}
+
+impl Mixer {
+    pub fn load() -> Self {
+        Self {
+            options: MixerOptions::load(),
+            ..Self::default()
+        }
+    }
 }
 
 const HOLD_SECS: f32 = 1.5;
@@ -325,9 +374,23 @@ impl Workspace {
             return timeline_meters(p, self.snap.timeline.position, &self.snap.waveforms);
         }
         let mut p = p.clone();
+        let at = self.snap.timeline.position as f64;
         for t in &mut p.tracks {
             if let Some(v) = self.mixer.dragging.get(&t.id) {
                 t.volume_db = *v;
+            }
+        }
+        let vca_ids: Vec<String> = p.vcas().iter().map(Vca::id).collect();
+        for id in vca_ids {
+            if let Some(&shown) = self.mixer.dragging.get(&id) {
+                let above = p
+                    .vca(&id)
+                    .map_or(0.0, |v| p.vca_level_at(v.vca.as_deref(), at).volume_db);
+                if let Some(tl) = p.timeline_mut()
+                    && let Some(v) = tl.vcas.iter_mut().find(|v| v.id() == id)
+                {
+                    v.volume_db = own_fader(shown, above);
+                }
             }
         }
         timeline_meters(&p, self.snap.timeline.position, &self.snap.waveforms)
@@ -465,6 +528,51 @@ impl Workspace {
         r
     }
 
+    pub(super) fn vca_fader_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: Rect,
+        v: &Vca,
+        above: f64,
+    ) -> egui::Response {
+        let id = v.id();
+        let shown = shown_fader(v.volume_db, above);
+        let mut value = self.mixer.dragging.get(&id).copied().unwrap_or(shown);
+        let r = ui.put(
+            at,
+            egui::DragValue::new(&mut value)
+                .range(vidcut_core::validate::FADER)
+                .speed(0.1)
+                .custom_formatter(|v, _| fader_text(v))
+                .custom_parser(|text| {
+                    let number = text.trim().trim_end_matches("dB").trim();
+                    number.replace('∞', "inf").parse().ok()
+                })
+                .update_while_editing(false),
+        );
+        let value = (value * 10.0).round() / 10.0;
+        if r.changed() && r.dragged() {
+            if self.mixer.dragging.get(&id) != Some(&value) {
+                self.send("mixer.preview", json!({ "strip": id, "volume_db": value }));
+            }
+            self.mixer.dragging.insert(id.clone(), value);
+        } else if r.changed() {
+            self.mixer.dragging.remove(&id);
+            if value != shown {
+                let own = own_fader(value, above);
+                self.send("vca.set", json!({ "vca": id, "volume_db": own }));
+            }
+        }
+        if r.drag_stopped()
+            && let Some(val) = self.mixer.dragging.remove(&id)
+            && val != shown
+        {
+            let own = own_fader(val, above);
+            self.send("vca.set", json!({ "vca": id, "volume_db": own }));
+        }
+        r
+    }
+
     pub(super) fn meter_row(&mut self, ui: &mut egui::Ui) {
         let Some(p) = self.project_shared() else {
             return;
@@ -514,6 +622,10 @@ impl Workspace {
                     o.save();
                     ui.close();
                 }
+                if ui.checkbox(&mut self.mixer.options.vca, "VCA").changed() {
+                    self.mixer.options.save();
+                    ui.close();
+                }
                 let can_bus = p.compound_path.is_empty();
                 ui.separator();
                 if ui
@@ -530,6 +642,13 @@ impl Workspace {
                     let _ = self.open_bus_assign();
                     ui.close();
                 }
+                if ui
+                    .add_enabled(can_bus, egui::Button::new("VCA Assign…"))
+                    .clicked()
+                {
+                    let _ = self.open_vca_assign();
+                    ui.close();
+                }
             });
         });
         ui.separator();
@@ -541,6 +660,7 @@ impl Workspace {
             .collect();
         if p.compound_path.is_empty() {
             order.extend(p.buses().iter().map(Bus::id));
+            order.extend(p.vcas().iter().map(Vca::id));
         }
         self.mixer.selected.retain(|id| order.contains(id));
         if self
@@ -577,7 +697,7 @@ impl Workspace {
                         ui.separator();
                     }
                     for v in p.vcas() {
-                        rows = rows.max(self.vca_strip(ui, &p, v, line));
+                        rows = rows.max(self.vca_strip(ui, &p, v, line, &order));
                         ui.separator();
                     }
                 }
@@ -608,8 +728,8 @@ impl Workspace {
         order: &[String],
     ) -> f32 {
         let n = level.len().max(1);
-        let vca = p.vca_level(t.vca.as_deref());
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
+        let vca = p.vca_level_at(t.vca.as_deref(), now);
         let auto = |param: vidcut_core::automation::Param| {
             (!p.followed(t).points(param).is_empty())
                 .then(|| vidcut_core::ops::automation::value_at(t, param, now))
@@ -680,7 +800,8 @@ impl Workspace {
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
                 let own = dragged.map(|v| own_fader(v, fader_above));
-                self.recording.hold(&t.id, Param::Fader, now, own);
+                let src = egui::Id::unique(("mixer-fader", &t.id));
+                self.recording.hold(src, &t.id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -747,11 +868,14 @@ impl Workspace {
             }
             let dragged = self.pan_controls(ui, pan);
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_pan, dragged) {
-                self.recording.hold(&t.id, Param::Pan, now, dragged);
+                let src = egui::Id::unique(("mixer-pan", &t.id));
+                self.recording.hold(src, &t.id, Param::Pan, now, dragged);
             }
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
-            self.vca_row(ui, p, &t.id, t.vca.as_deref());
-            self.sends_row(ui, p, t);
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, &t.id, t.vca.as_deref());
+            }
+            self.strip_sends_row(ui, p, &t.id);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -862,7 +986,8 @@ impl Workspace {
         let buses = p.buses();
         let b = &buses[i];
         let id = b.id();
-        let vca = p.vca_level(b.vca.as_deref());
+        let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
+        let vca = p.vca_level_at(b.vca.as_deref(), now);
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             let selected = self.mixer.selected.contains(&id);
@@ -910,11 +1035,14 @@ impl Workspace {
                 self.bus_dynamics_controls(ui, b);
                 self.bus_inserts_row(ui, b);
             }
-            if !b.outputs.is_empty() {
+            if !b.outputs.is_empty() || !b.sends.is_empty() {
                 self.pan_controls(ui, super::track_pan::PanOf::bus(b));
             }
             self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
-            self.vca_row(ui, p, &id, b.vca.as_deref());
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, &id, b.vca.as_deref());
+            }
+            self.strip_sends_row(ui, p, &id);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -942,12 +1070,57 @@ impl Workspace {
         }
     }
 
-    fn vca_strip(&mut self, ui: &mut egui::Ui, p: &Project, v: &Vca, line: f32) -> f32 {
+    fn vca_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        v: &Vca,
+        line: f32,
+        order: &[String],
+    ) -> f32 {
         let id = v.id();
-        let above = VcaLevel::of(p.vcas(), v.vca.as_deref());
+        let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
+        let above = p.vca_level_at(v.vca.as_deref(), now);
+        let auto = |param: Param| {
+            (!p.followed_vca(v).points(param).is_empty())
+                .then(|| vidcut_core::ops::automation::vca_value_at(v, param, now))
+        };
+        let fader_auto = auto(Param::Fader);
+        let mute_auto = auto(Param::Mute);
+        let pass = self.pass_frame();
+        let rec_fader = self.recorded_vca(p, v, Param::Fader);
+        let rec_mute = self.recorded_vca(p, v, Param::Mute);
+        let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
+            true => 0.0,
+            false => above.volume_db,
+        };
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            ui.add(egui::Label::new(RichText::new(v.name()).strong()).truncate());
+            let name = v.name();
+            let selected = self.mixer.selected.contains(&id);
+            let header =
+                egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
+            ui.horizontal(|ui| {
+                let r = ui.add(header).on_hover_text(&name);
+                if r.clicked() {
+                    let mods = ui.input(|i| i.modifiers);
+                    select_strip(
+                        &mut self.mixer.selected,
+                        &mut self.mixer.last_selected,
+                        order,
+                        &id,
+                        mods.command,
+                        mods.shift,
+                    );
+                }
+                if p.automation_on() && p.compound_path.is_empty() {
+                    let arm = RichText::new("Arm").small();
+                    if ui.selectable_label(v.automation_armed, arm).clicked() {
+                        let armed = !v.automation_armed;
+                        self.send("vca.set", json!({ "vca": id, "automation_armed": armed }));
+                    }
+                }
+            });
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -957,21 +1130,51 @@ impl Workspace {
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
-                self.fader(
-                    ui,
-                    Fader::Vca(&id),
-                    v.volume_db,
-                    above.volume_db,
-                    bars,
-                    false,
-                )
+                let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
+                let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
+                let own = shown.unwrap_or(v.volume_db);
+                self.fader(ui, Fader::Vca(&id), own, fader_above, bars, held)
             });
-            let (value, fader, _) = row.inner;
-            fader_number(ui, number, fader, value, None);
+            let (value, fader, dragged) = row.inner;
+            if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
+                let own = dragged.map(|val| own_fader(val, fader_above));
+                let src = egui::Id::unique(("mixer-vca-fader", &id));
+                self.recording.hold(src, &id, Param::Fader, now, own);
+            }
+            let look = (rec_fader.as_ref())
+                .and_then(super::recording::Recorded::color)
+                .or(fader_auto.map(|_| theme::AUTOMATION));
+            fader_number(ui, number, fader, value, look);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.selectable_label(v.muted || above.muted, "M").clicked() {
-                    self.send("vca.set", json!({ "vca": id, "muted": !v.muted }));
+                match (pass.zip(rec_mute.as_ref()), mute_auto) {
+                    (Some((now, r)), _) => {
+                        let on = r.value.or(mute_auto).map_or(v.muted, |m| m == 1.0);
+                        let look = r.color().or(mute_auto.map(|_| theme::AUTOMATION));
+                        let text = match look {
+                            Some(c) => RichText::new("M").color(c),
+                            None => RichText::new("M"),
+                        };
+                        if ui
+                            .add(egui::Button::selectable(on || above.muted, text))
+                            .clicked()
+                        {
+                            let to = if on { 0.0 } else { 1.0 };
+                            self.recording.click(&id, Param::Mute, now, to);
+                        }
+                    }
+                    (None, Some(m)) => {
+                        let text = RichText::new("M").color(theme::AUTOMATION);
+                        ui.add_enabled(
+                            false,
+                            egui::Button::selectable(m == 1.0 || above.muted, text),
+                        );
+                    }
+                    (None, None) => {
+                        if ui.selectable_label(v.muted || above.muted, "M").clicked() {
+                            self.send("vca.set", json!({ "vca": id, "muted": !v.muted }));
+                        }
+                    }
                 }
                 let text = RichText::new("S");
                 let solo = match v.solo || above.solo {
@@ -983,7 +1186,9 @@ impl Workspace {
                     self.send("vca.set", json!({ "vca": id, "solo": !v.solo }));
                 }
             });
-            self.vca_row(ui, p, &id, v.vca.as_deref());
+            if self.mixer.options.vca {
+                self.vca_row(ui, p, &id, v.vca.as_deref());
+            }
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -993,17 +1198,30 @@ impl Workspace {
         if !p.compound_path.is_empty() {
             return;
         }
-        let vcas = p.vcas();
         let text = match on.and_then(Vca::number_of) {
             Some(n) => RichText::new(Vca::new(n).name()).color(theme::colors().ok),
             None => RichText::new("No VCA").weak(),
         };
-        let mut chosen = None;
-        ui.menu_button(text.small(), |ui| vca_menu(ui, vcas, strip, &mut chosen));
-        if let Some(vca) = chosen
-            && vca.as_deref() != on
-        {
-            self.send("vca.assign", json!({ "strip": strip, "vca": vca }));
+        let mut chosen: Option<(Option<String>, bool, bool)> = None;
+        let mut open_assign = false;
+        ui.menu_button(text.small(), |ui| {
+            vca_menu(ui, p, strip, &mut chosen, &mut open_assign)
+        });
+        if open_assign {
+            let _ = self.open_vca_assign();
+        }
+        if let Some((vca, alt, ctrl_alt)) = chosen {
+            let targets = vca_assign_targets(
+                p,
+                strip,
+                &self.mixer.selected,
+                vca.as_deref(),
+                alt,
+                ctrl_alt,
+            );
+            if let Some((method, params)) = vca_assign_command(&targets, vca.as_deref()) {
+                self.send(method, params);
+            }
         }
     }
 
@@ -1051,20 +1269,23 @@ impl Workspace {
         }
     }
 
-    fn sends_row(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    fn strip_sends_row(&mut self, ui: &mut egui::Ui, p: &Project, owner_id: &str) {
         if !p.compound_path.is_empty() {
             return;
         }
+        let Ok(owner) = SendOwner::of(p, owner_id) else {
+            return;
+        };
         let buses = p.buses();
-        let mut asked: Option<(&str, serde_json::Value)> = None;
+        let mut asked: Option<(&str, Value)> = None;
         let mut open_sends = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(dim("Sends"));
-            for s in &t.sends {
-                let bus = Bus::position(&buses, &s.bus).map(|k| &buses[k]);
-                let name = bus.map_or("", |b| b.name.as_str());
-                let label = send_button_text(name, s.level_db);
+            for s in &owner.sends {
+                let bus = Bus::position(&buses, s.primary()).map(|k| &buses[k]);
+                let label = send_button_text(&s.strip_label(&buses), s.level_db);
+                let hover = send_button_text(&s.label(&buses), s.level_db);
                 let text = RichText::new(&label).small();
                 let text = if s.heard() { text } else { text.weak() };
                 let accent = bus.map(bus_accent);
@@ -1074,7 +1295,7 @@ impl Workspace {
                     button =
                         button.fill(Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha));
                 }
-                let btn = ui.add(button).on_hover_text(label);
+                let btn = ui.add(button).on_hover_text(hover);
                 if let Some(c) = accent {
                     let stripe = Rect::from_min_max(
                         btn.rect.left_top(),
@@ -1090,7 +1311,7 @@ impl Workspace {
                     open_sends = true;
                 }
                 btn.context_menu(|ui| {
-                    if let Some(a) = self.send_menu(ui, &buses, t, s, &mut open_sends) {
+                    if let Some(a) = self.send_menu(ui, &buses, &owner, s, &mut open_sends) {
                         asked = Some(a);
                     }
                 });
@@ -1100,14 +1321,15 @@ impl Workspace {
                 let (menu_btn, _) = egui::containers::menu::MenuButton::new(caret)
                     .config(stays)
                     .ui(ui, |ui| {
-                        if let Some(a) = self.send_menu(ui, &buses, t, s, &mut open_sends) {
+                        if let Some(a) = self.send_menu(ui, &buses, &owner, s, &mut open_sends) {
                             asked = Some(a);
                         }
                     });
                 menu_btn.on_hover_text("Bus Send Options");
             }
-            if t.sends.len() < SENDS_MOST {
-                let room = SENDS_MOST.saturating_sub(t.sends.len());
+            let used = send_count(&owner.sends);
+            if used < SENDS_MOST {
+                let room = SENDS_MOST.saturating_sub(used);
                 let stays = egui::containers::menu::MenuConfig::new()
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 let (plus, inner) =
@@ -1116,18 +1338,15 @@ impl Workspace {
                         .ui(ui, |ui| {
                             let ctrl = ui.input(|i| i.modifiers.command);
                             let mut pending = match &mut self.mixer.pending_sends {
-                                Some((tid, list)) if *tid == t.id => std::mem::take(list),
+                                Some((tid, list)) if *tid == owner.id => std::mem::take(list),
                                 _ => Vec::new(),
                             };
-                            pending.retain(|id| {
-                                !t.outputs.contains(id) && !t.sends.iter().any(|s| s.bus == *id)
-                            });
+                            pending.retain(|id| can_add_send_target(&buses, &owner, id, &[]));
                             for b in buses.iter() {
                                 let id = b.id();
-                                let taken =
-                                    t.outputs.contains(&id) || t.sends.iter().any(|s| s.bus == id);
                                 let ticked = pending.contains(&id);
-                                let can = !taken && (ticked || pending.len() < room);
+                                let can = (ticked || pending.len() < room)
+                                    && can_add_send_target(&buses, &owner, &id, &pending);
                                 let prefix = if ticked {
                                     egui_phosphor::regular::CHECK
                                 } else {
@@ -1142,7 +1361,7 @@ impl Workspace {
                                         room,
                                     )
                                 {
-                                    asked = super::bus_sends::send_add_commands(&t.id, &chosen);
+                                    asked = send_add_commands(&owner.id, &chosen);
                                     ui.close();
                                 }
                             }
@@ -1151,12 +1370,12 @@ impl Workspace {
                                     .mixer
                                     .pending_sends
                                     .as_ref()
-                                    .is_some_and(|(tid, _)| *tid == t.id)
+                                    .is_some_and(|(tid, _)| *tid == owner.id)
                                 {
                                     self.mixer.pending_sends = None;
                                 }
                             } else {
-                                self.mixer.pending_sends = Some((t.id.clone(), pending));
+                                self.mixer.pending_sends = Some((owner.id.clone(), pending));
                             }
                         });
                 plus.on_hover_text("Bus Sends");
@@ -1165,14 +1384,14 @@ impl Workspace {
                         .mixer
                         .pending_sends
                         .as_ref()
-                        .is_some_and(|(tid, _)| *tid == t.id)
+                        .is_some_and(|(tid, _)| *tid == owner.id)
                 {
                     self.mixer.pending_sends = None;
                 }
             }
         });
         if open_sends {
-            let _ = self.open_bus_sends(&t.id);
+            let _ = self.open_bus_sends(&owner.id);
         }
         if let Some((method, params)) = asked {
             self.send(method, params);
@@ -1183,12 +1402,13 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         buses: &[Bus],
-        t: &Track,
+        owner: &SendOwner,
         s: &BusSend,
         open_sends: &mut bool,
-    ) -> Option<(&'static str, serde_json::Value)> {
-        let mut params = json!({ "track": t.id, "bus": s.bus });
-        let mut changed = |key: &str, value: serde_json::Value| {
+    ) -> Option<(&'static str, Value)> {
+        let target = s.primary();
+        let mut params = json!({ "track": owner.id, "bus": target });
+        let mut changed = |key: &str, value: Value| {
             params[key] = value;
             Some(("send.set", params.clone()))
         };
@@ -1203,7 +1423,7 @@ impl Workspace {
         let level = Field {
             label: "Level",
             can: true,
-            key: format!("{} {} level", t.id, s.bus),
+            key: format!("{} {target} level", owner.id),
             now: s.level_db,
             range: vidcut_core::validate::FADER,
             text: send_text,
@@ -1214,8 +1434,8 @@ impl Workspace {
         }
         let pan = Field {
             label: "Pan",
-            can: t.format == TrackFormat::Mono && !s.mute,
-            key: format!("{} {} pan", t.id, s.bus),
+            can: owner.format == TrackFormat::Mono && !s.mute,
+            key: format!("{} {target} pan", owner.id),
             now: s.pan,
             range: vidcut_core::validate::PAN,
             text: super::track_pan::pan_text,
@@ -1231,10 +1451,10 @@ impl Workspace {
         }
         if ui.button("Remove Bus Send").clicked() {
             ui.close();
-            asked = Some(("send.remove", json!({ "track": t.id, "bus": s.bus })));
+            asked = Some(("send.remove", json!({ "track": owner.id, "bus": target })));
         }
         ui.separator();
-        for (label, current) in super::bus_sends::send_menu_bus_rows(buses, &s.bus) {
+        for (label, current) in send_menu_bus_rows(buses, &s.buses) {
             let prefix = if current {
                 egui_phosphor::regular::CHECK
             } else {
@@ -1372,31 +1592,134 @@ impl Fader<'_> {
     }
 }
 
-fn shown_fader(own: f64, above: f64) -> f64 {
+pub(super) fn shown_fader(own: f64, above: f64) -> f64 {
     let range = vidcut_core::validate::FADER;
     (own + above).clamp(*range.start(), *range.end())
 }
 
-fn own_fader(shown: f64, above: f64) -> f64 {
+pub(super) fn own_fader(shown: f64, above: f64) -> f64 {
     let range = vidcut_core::validate::FADER;
     ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }
 
-fn vca_menu(ui: &mut egui::Ui, vcas: &[Vca], strip: &str, chosen: &mut Option<Option<String>>) {
+fn vca_menu(
+    ui: &mut egui::Ui,
+    p: &Project,
+    strip: &str,
+    chosen: &mut Option<(Option<String>, bool, bool)>,
+    open_assign: &mut bool,
+) {
+    let mods = ui.input(|i| i.modifiers);
+    let ctrl_alt = mods.alt && mods.command;
+    let alt = mods.alt && !mods.command;
     if ui.button("No VCA").clicked() {
-        *chosen = Some(None);
+        *chosen = Some((None, alt, ctrl_alt));
         ui.close();
     }
     ui.separator();
+    let vcas = p.vcas();
     let highest = vcas.iter().map(|v| v.number).max().unwrap_or(0);
     for n in 1..=(highest + 1).clamp(VCAS_LISTED, VCAS_MOST) {
         let id = Vca::id_of(n);
         if id == strip {
             continue;
         }
-        if ui.button(Vca::new(n).name()).clicked() {
-            *chosen = Some(Some(id));
+        let can = ctrl_alt || alt || can_assign_vca_strip(p, strip, Some(&id));
+        if ui
+            .add_enabled(can, egui::Button::new(Vca::new(n).name()))
+            .clicked()
+        {
+            *chosen = Some((Some(id), alt, ctrl_alt));
             ui.close();
+        }
+    }
+    ui.separator();
+    if ui.button("VCA Assign…").clicked() {
+        *open_assign = true;
+        ui.close();
+    }
+}
+
+fn strip_current_vca(p: &Project, strip: &str) -> Option<String> {
+    if let Some(t) = p.track(strip) {
+        return t.vca.clone();
+    }
+    let buses = p.buses();
+    if let Some(i) = Bus::position(&buses, strip) {
+        return buses[i].vca.clone();
+    }
+    p.vca(strip).and_then(|v| v.vca.clone())
+}
+
+pub(super) fn vca_assign_targets(
+    p: &Project,
+    clicked: &str,
+    selected: &[String],
+    target: Option<&str>,
+    alt: bool,
+    ctrl_alt: bool,
+) -> Vec<String> {
+    let mut candidates: Vec<String> = if ctrl_alt {
+        let mut all: Vec<String> = p
+            .tracks
+            .iter()
+            .filter(|t| t.has_sound())
+            .map(|t| t.id.clone())
+            .collect();
+        all.extend(p.buses().iter().map(Bus::id));
+        if Vca::number_of(clicked).is_some() && !all.iter().any(|id| id == clicked) {
+            all.push(clicked.to_string());
+        }
+        all
+    } else if alt {
+        if selected.is_empty() {
+            vec![clicked.to_string()]
+        } else {
+            selected.to_vec()
+        }
+    } else {
+        vec![clicked.to_string()]
+    };
+    candidates.retain(|id| strip_current_vca(p, id).as_deref() != target);
+    let mut sim = p.clone();
+    let mut out = Vec::new();
+    for id in candidates {
+        if !can_assign_vca_strip(&sim, &id, target) {
+            continue;
+        }
+        if Vca::number_of(&id).is_some()
+            && let Some(tl) = sim.timeline_mut()
+            && let Some(v) = tl.vcas.iter_mut().find(|v| v.id() == id)
+        {
+            v.vca = target.map(str::to_string);
+        }
+        out.push(id);
+    }
+    out
+}
+
+pub(super) fn vca_assign_command(
+    targets: &[String],
+    target: Option<&str>,
+) -> Option<(&'static str, Value)> {
+    match targets {
+        [] => None,
+        [one] => Some(("vca.assign", json!({ "strip": one, "vca": target }))),
+        many => {
+            let label = match target.and_then(Vca::number_of) {
+                Some(n) => format!("Assign to {}", Vca::new(n).name()),
+                None => "Unassign VCA".into(),
+            };
+            let commands: Vec<Value> = many
+                .iter()
+                .map(|id| {
+                    json!({
+                        "method": "vca.assign",
+                        "params": { "strip": id, "vca": target },
+                    })
+                })
+                .collect();
+            Some(("apply", json!({ "commands": commands, "label": label })))
         }
     }
 }
@@ -1628,5 +1951,54 @@ mod tests {
         assert_eq!(bus_accent(&bus), Color32::from_rgb(235, 110, 30));
         bus.color = Some("teal".into());
         assert_eq!(bus_accent(&bus), Color32::from_rgb(0, 150, 150));
+        let buses = [
+            Bus::first(),
+            Bus::new(2, TrackFormat::Stereo),
+            Bus::new(3, TrackFormat::Stereo),
+            Bus::new(4, TrackFormat::Stereo),
+        ];
+        let shared = BusSend::shared(vec!["B3".into(), "B4".into()]);
+        assert_eq!(
+            send_button_text(&shared.strip_label(&buses), -6.0),
+            "+ Bus 3 -6.0 dB"
+        );
+        assert_eq!(
+            send_button_text(&shared.label(&buses), -6.0),
+            "Bus 3 + Bus 4 -6.0 dB"
+        );
+    }
+
+    #[test]
+    fn vca_assign_targets_and_commands_cover_plain_alt_and_ctrl_alt() {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks
+                .push(Track::new("A1", vidcut_core::model::TrackKind::Audio));
+        }
+        p.tracks
+            .push(Track::new("A2", vidcut_core::model::TrackKind::Audio));
+        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
+        vidcut_core::ops::vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
+
+        let plain = vca_assign_targets(&p, "A2", &[], Some("VCA1"), false, false);
+        assert_eq!(plain, vec!["A2"]);
+        assert_eq!(
+            vca_assign_command(&plain, Some("VCA1")),
+            Some(("vca.assign", json!({ "strip": "A2", "vca": "VCA1" })))
+        );
+
+        let selected = vec!["A2".into(), "B2".into()];
+        let alt = vca_assign_targets(&p, "A1", &selected, Some("VCA1"), true, false);
+        assert_eq!(alt, vec!["A2", "B2"]);
+        let (method, params) = vca_assign_command(&alt, Some("VCA1")).unwrap();
+        assert_eq!(method, "apply");
+        assert_eq!(params["commands"].as_array().unwrap().len(), 2);
+
+        let fallback = vca_assign_targets(&p, "A2", &[], Some("VCA1"), true, false);
+        assert_eq!(fallback, vec!["A2"]);
+
+        let all = vca_assign_targets(&p, "A1", &[], Some("VCA2"), false, true);
+        assert_eq!(all, vec!["A1", "A2", "B1", "B2"]);
     }
 }
