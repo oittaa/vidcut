@@ -2996,14 +2996,14 @@ impl Blurred {
         self.worked.mattes.get(i).map_or(&[], Vec::as_slice)
     }
 
-    pub(super) fn drop_layer(&mut self, i: usize) {
+    pub(super) fn drop_layer(&mut self, i: usize, keep_mattes: bool) {
         for t in [self.layers.get_mut(i), self.masks.get_mut(i)]
             .into_iter()
             .flatten()
         {
             *t = None;
         }
-        if let Some(m) = self.worked.mattes.get_mut(i) {
+        if !keep_mattes && let Some(m) = self.worked.mattes.get_mut(i) {
             m.clear();
         }
     }

@@ -2983,8 +2983,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn select_matte_and_copy_keep_key_palette_and_clear_resets_it() {
+    fn matte_key_fixture() -> (
+        crate::test_support::Fixture,
+        String,
+        String,
+        u32,
+        crate::model::MatteTiming,
+        crate::model::MatteTransform,
+    ) {
         use crate::model::{MatteTiming, MatteTransform};
         use crate::test_support::Fixture;
         use serde_json::json;
@@ -3001,7 +3007,9 @@ mod tests {
             "method": "media.add",
             "params": { "paths": ["/media/tm.mp4"], "matte": {} }
         }));
-        let n = f.ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } })).result["node"]
+        let n = f
+            .ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } }))
+            .result["node"]
             .as_u64()
             .unwrap() as u32;
         f.ok(json!({
@@ -3023,13 +3031,12 @@ mod tests {
                 "matte_flip_vertical": true
             }
         }));
-        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte": "m2" } }));
-        let want_timing = MatteTiming {
+        let timing = MatteTiming {
             offset: 5,
             loop_matte: false,
             freeze: true,
         };
-        let want_tr = MatteTransform {
+        let tr = MatteTransform {
             pan: 300.0,
             tilt: -100.0,
             zoom: 2.0,
@@ -3039,6 +3046,15 @@ mod tests {
             flip_horizontal: true,
             flip_vertical: true,
         };
+        (f, a, b, n, timing, tr)
+    }
+
+    #[test]
+    fn select_matte_keeps_key_palette_timing_and_transform() {
+        use serde_json::json;
+
+        let (mut f, a, _, n, want_timing, want_tr) = matte_key_fixture();
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte": "m2" } }));
         let m = super::whole(f.editor.project(), &a)
             .unwrap()
             .unwrap()
@@ -3052,6 +3068,13 @@ mod tests {
             (m.media.as_str(), m.lock, m.timing, m.transform),
             ("m2", false, want_timing, want_tr)
         );
+    }
+
+    #[test]
+    fn grade_apply_copies_matte_key_palette_timing_and_transform() {
+        use serde_json::json;
+
+        let (mut f, a, b, n, want_timing, want_tr) = matte_key_fixture();
         f.ok(json!({ "method": "grade.apply", "params": { "from": a, "clips": b } }));
         let copied = super::whole(f.editor.project(), &b)
             .unwrap()
@@ -3069,8 +3092,16 @@ mod tests {
                 copied.timing,
                 copied.transform
             ),
-            ("m2", false, want_timing, want_tr)
+            ("m1", false, want_timing, want_tr)
         );
+    }
+
+    #[test]
+    fn grade_clear_key_palette_resets_matte_timing_and_transform() {
+        use crate::model::{MatteTiming, MatteTransform};
+        use serde_json::json;
+
+        let (mut f, a, _, n, _, _) = matte_key_fixture();
         f.ok(json!({ "method": "grade.clear", "params": { "clips": a, "node": n, "palette": "key" } }));
         let reset = super::whole(f.editor.project(), &a)
             .unwrap()
@@ -3090,7 +3121,7 @@ mod tests {
                 reset.transform
             ),
             (
-                "m2",
+                "m1",
                 true,
                 true,
                 MatteTiming::default(),

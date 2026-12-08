@@ -2353,12 +2353,18 @@ impl Screen {
             .enumerate()
             .map(|(i, (&(picture, level, ..), slot))| {
                 if adj[i] {
-                    blurred.drop_layer(i);
                     let chain = placed.get(i).expect("adjustment layer has placement");
+                    let needs_shot =
+                        shot_clip.is_some_and(|id| chain.first().is_some_and(|p| p.clip == id));
                     let mut placing = Placing::whole(chain, frame);
                     placing.effects.clear();
                     let worked = chain[0].for_effects();
                     let effects = Placing::whole(std::slice::from_ref(&*worked), frame).effects;
+                    let keep_mattes = !effects.is_empty() || needs_shot;
+                    if keep_mattes {
+                        blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
+                    }
+                    blurred.drop_layer(i, keep_mattes);
                     let factor = level.unwrap_or(1.0) * placing.level.opacity;
                     placing.level.opacity = 1.0;
                     let mode = placing.mode.code();
@@ -2421,13 +2427,13 @@ impl Screen {
                 });
                 let allow_inline = !blurs && !needs_shot;
                 let bind = slot.prepare(gpu, picture, size, how, allow_inline, &mut encoder);
-                if blurs {
+                if blurs || needs_shot {
                     blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
                 }
                 let shown = [1.0, factor, f64::from(mode), adds];
                 let bind = match (blurs, made) {
                     (false, _) => {
-                        blurred.drop_layer(i);
+                        blurred.drop_layer(i, needs_shot);
                         bind
                     }
                     (true, Some((p, _))) => {
@@ -7236,5 +7242,73 @@ mod tests {
             "{alp:?}"
         );
         assert_eq!(read(3), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
+        use vidcut_core::model::{
+            Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace,
+        };
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+        g.nodes.push(GradeNode::mixer(
+            GradeTool::Matte(MatteNode::new("m1".into(), true)),
+            Vec::new(),
+            [0.0, 1.0],
+        ));
+        let mut item = placed_with_grade(Some(g));
+        item.clip = "c1".into();
+        let placed = [vec![item]];
+        let mattes = vec![crate::export::video::MatteFrame {
+            media: "m1".into(),
+            timing: MatteTiming::default(),
+            alpha: false,
+            frame: rgba32_frame(w, h, |_, _| [1.0, 0.0, 0.0, 1.0]),
+        }];
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                rgba32_frame(w, h, |_, _| [0.0, 0.0, 1.0, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_mattes(mattes),
+        );
+        let mut screen = super::Screen::new();
+        screen.set_shots(Some(super::ShotsWanted {
+            of: super::ShotsOf::Clip("c1".into()),
+            height: h,
+            refresh: true,
+        }));
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let shown = screen.shots().expect("shots");
+        let (_, [x, y, cw, ch]) = shown
+            .cells
+            .iter()
+            .copied()
+            .find(|(n, _)| *n == 2)
+            .expect("matte cell");
+        let wide = screen.shots.wide_texture().expect("wide atlas");
+        let px = read_atlas_pixel(&on.gpu, wide, x + cw / 2, y + ch / 2);
+        assert!(
+            (px[0] - 0.2126).abs() < 1e-3
+                && (px[0] - px[1]).abs() < 1e-5
+                && (px[0] - px[2]).abs() < 1e-5
+                && (px[3] - 1.0).abs() < 1e-5,
+            "{px:?}"
+        );
     }
 }

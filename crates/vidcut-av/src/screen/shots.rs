@@ -228,4 +228,9 @@ impl Shots {
             cells: self.cells.clone(),
         })
     }
+
+    #[cfg(test)]
+    pub(super) fn wide_texture(&self) -> Option<&wgpu::Texture> {
+        self.atlas.as_ref().map(|a| &a.wide.texture)
+    }
 }

@@ -3906,7 +3906,7 @@ impl Workspace {
                         }
                         ui.separator();
                         ui.label("Offset");
-                        let id = ui.scope_id().with(("matte_offset", n));
+                        let id = ui.scope_id().with(("matte_offset", of, n));
                         let mut offset = ui
                             .data(|d| d.get_temp::<i64>(id))
                             .unwrap_or(m.timing.offset);
@@ -3932,7 +3932,7 @@ impl Workspace {
                 });
                 ui.separator();
                 ui.add_enabled_ui(!m.lock && !locked, |ui| {
-                    egui::Grid::new(("matte_transform", n))
+                    egui::Grid::new(("matte_transform", of, n))
                         .num_columns(4)
                         .show(ui, |ui| {
                             let mut field =
