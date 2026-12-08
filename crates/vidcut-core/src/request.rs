@@ -4293,14 +4293,26 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Measure radial lens distortion on clips (`c3`, or `V1@15s`) and set
+    /// each clip's `distortion`. Turns Lens Correction on if it was off.
+    /// With `distortion` keyframes, writes a keyframe at `at` or the playhead.
+    #[serde(rename = "picture.analyze_lens")]
+    PictureAnalyzeLens {
+        clips: OneOrMany<ClipRef>,
+        /// The frame to measure, in timeline time. Left out, uses the
+        /// playhead if it is on the clip, or the clip's middle frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
     /// Put clips' pictures back at their usual values: the `transform`
     /// (position, zoom, rotation, anchor, pitch, yaw and flips), the `crop`
-    /// (its sides and softness), the `dynamic_zoom`, the `composite` (the
-    /// composite mode and the opacity), the `stabilization` (its values and
-    /// its correction), or all of them when no `tool` is given. Their
-    /// effects, compositions, grades and Input Sizing stay. `composition`
-    /// takes off the composition with the motion paths of its trackers, and
-    /// each picture comes as it is.
+    /// (its sides and softness), the `lens_correction` (its distortion and
+    /// keyframes), the `dynamic_zoom`, the `composite` (the composite mode
+    /// and the opacity), the `stabilization` (its values and its correction),
+    /// or all of them when no `tool` is given. Their effects, compositions,
+    /// grades and Input Sizing stay. `composition` takes off the composition
+    /// with the motion paths of its trackers, and each picture comes as it
+    /// is.
     #[serde(rename = "picture.clear")]
     PictureClear {
         clips: OneOrMany<ClipRef>,
@@ -8020,6 +8032,13 @@ patch_struct! {
         /// hard edges. Above 0, each cropped edge fades out over what it
         /// cuts off. Below 0, all four edges fade in over the picture.
         crop_softness: f64,
+        /// Radial lens distortion correction, from -1 to 1; 0 for none.
+        /// Negative corrects pincushion distortion; positive corrects barrel
+        /// distortion.
+        distortion: f64,
+        /// True turns Lens Correction off: the distortion stays and does
+        /// nothing. False turns it on again.
+        lens_correction_off: bool,
         /// How it mixes with the tracks below; `normal` for its usual mix.
         composite_mode: CompositeMode,
         /// How much of it shows over the tracks below, from 0 (none) to 1
@@ -8826,6 +8845,8 @@ pub enum ClipAttribute {
     CropBottom,
     /// The Crop Softness and its keyframes.
     CropSoftness,
+    /// The Lens Correction distortion and its keyframes.
+    Distortion,
     /// The vertical flip.
     FlipVertical,
     /// The horizontal flip.
@@ -9241,6 +9262,8 @@ pub enum KeyParam {
     CropBottom,
     /// Crop Softness, from -100 to 100.
     CropSoftness,
+    /// Lens Correction distortion, from -1 to 1.
+    Distortion,
     /// Opacity, from 0 to 1.
     Opacity,
     /// The speed of a clip (decision D48). A speed keyframe cuts the speed

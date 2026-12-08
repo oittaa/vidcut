@@ -183,11 +183,13 @@
     - `video.profile` of a TIFF is `rgb8` or `rgb16` (the default), each also with `_packbits`, `_lzw` or `_deflate`.
     - `video.profile` of an OpenEXR is `half` (the default) or `float`, each also with `_rle`, `_zip1`, `_zip16`, `_piz`, `_dwaa` or `_dwab`. `_zip16` is ZIP.
     - With no suffix, the file has no compression.
-    - `video.compression_level` is the Compression Level of DWAA and DWAB, from 0 to 300. Unset, it is 45. The Export page shows it only for these two.
-    - An export refuses `video.compression_level` with another profile.
+    - `video.compression_level` sets the Compression Level for OpenEXR `_zip1`, `_zip16`, `_dwaa` and `_dwab`, and for TIFF `_deflate`.
+    - OpenEXR `_dwaa` and `_dwab` take 0 to 300, default 45.
+    - OpenEXR `_zip1` and `_zip16` take 0 to 9, default 4. Level 0 uses level 4, as Resolve does.
+    - TIFF `_deflate` takes 0 to 9, default 5.
+    - The Export page shows Compression Level only for these profiles. An export refuses `video.compression_level` with another profile.
     - A half OpenEXR holds each value rounded to the nearest half float, as Resolve's files do.
-    - The ZIP level of an OpenEXR is always 4, the default. A `_deflate` TIFF has zlib level 6.
-    - vidcut has no Compression Level for ZIP, and no HTJ2K ([todo](../todo/image-compression.md)).
+    - vidcut has no HTJ2K for OpenEXR yet ([todo](../todo/image-compression.md)).
     - Each OpenEXR has the `timeCode` of its frame on the timeline, with the frame digits and bit 15 that Resolve writes. A TIFF has no timecode.
     - Each OpenEXR also has the `framesPerSecond` of the timeline.
     - A DWAA or DWAB file holds its level in `dwaCompressionLevel`.

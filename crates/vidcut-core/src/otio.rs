@@ -309,12 +309,15 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
         None if crate::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
         Some(x) => {
-            let x = crate::ops::picture::working((**x).clone());
+            let mut out = crate::ops::picture::working((**x).clone());
+            out.distortion = x.distortion;
+            out.distortion_keys = x.distortion_keys.clone();
+            out.lens_correction_off = x.lens_correction_off;
             let kept = effects
                 .into_iter()
                 .filter(|e| !picture::is_placing(e))
                 .collect();
-            picture::joined(kept, picture::effects(&x, g, source))
+            picture::joined(kept, picture::effects(&out, g, source))
         }
     };
     picture::with_retime(out, c.retime)

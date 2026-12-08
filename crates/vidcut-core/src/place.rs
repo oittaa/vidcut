@@ -40,6 +40,7 @@ pub struct Level {
     pub outset: f64,
     pub soft: Soft,
     pub opacity: f64,
+    pub lens: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1255,6 +1256,7 @@ impl Working {
 pub struct Program {
     pub stages: Vec<Stage>,
     pub out: usize,
+    pub sizes: Vec<Option<(u32, u32)>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1728,6 +1730,190 @@ fn after(l: [f64; 6], m: [f64; 6]) -> [f64; 6] {
     ]
 }
 
+const MAX_DOD_DIM: i32 = 8192;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Bounds {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+impl Bounds {
+    const EMPTY: Self = Self {
+        x0: 0,
+        y0: 0,
+        x1: 0,
+        y1: 0,
+    };
+
+    fn frame((w, h): (f64, f64)) -> Self {
+        Self {
+            x0: 0,
+            y0: 0,
+            x1: w.round().max(1.0) as i32,
+            y1: h.round().max(1.0) as i32,
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.x0 >= self.x1 || self.y0 >= self.y1
+    }
+
+    fn size(self) -> (u32, u32) {
+        (
+            (self.x1 - self.x0).max(0) as u32,
+            (self.y1 - self.y0).max(0) as u32,
+        )
+    }
+
+    fn inside_frame(self, frame: Self) -> bool {
+        self.x0 >= frame.x0 && self.y0 >= frame.y0 && self.x1 <= frame.x1 && self.y1 <= frame.y1
+    }
+
+    fn padded(self, px: i32, py: i32) -> Self {
+        if self.is_empty() {
+            return self;
+        }
+        Self {
+            x0: self.x0.saturating_sub(px),
+            y0: self.y0.saturating_sub(py),
+            x1: self.x1.saturating_add(px),
+            y1: self.y1.saturating_add(py),
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        Self {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+
+    fn shift(self) -> [f64; 6] {
+        translate(f64::from(self.x0), f64::from(self.y0))
+    }
+
+    fn unshift(self) -> [f64; 6] {
+        translate(-f64::from(self.x0), -f64::from(self.y0))
+    }
+
+    fn clamped(self, around: Self) -> Self {
+        let clamp_axis = |lo: i32, hi: i32, a0: i32, a1: i32| {
+            if hi - lo <= MAX_DOD_DIM {
+                return (lo, hi);
+            }
+            let mid = (i64::from(a0) + i64::from(a1)) / 2;
+            let half = i64::from(MAX_DOD_DIM) / 2;
+            let nlo = (mid - half).max(i64::from(lo));
+            let nhi = (nlo + i64::from(MAX_DOD_DIM)).min(i64::from(hi));
+            let nlo = (nhi - i64::from(MAX_DOD_DIM)).max(i64::from(lo));
+            (nlo as i32, nhi as i32)
+        };
+        let (x0, x1) = clamp_axis(self.x0, self.x1, around.x0, around.x1);
+        let (y0, y1) = clamp_axis(self.y0, self.y1, around.y0, around.y1);
+        Self { x0, y0, x1, y1 }
+    }
+}
+
+fn translate(dx: f64, dy: f64) -> [f64; 6] {
+    [1.0, 0.0, dx, 0.0, 1.0, dy]
+}
+
+fn invert_affine([a, b, c, d, e, f]: [f64; 6]) -> Option<[f64; 6]> {
+    let det = a * e - b * d;
+    if det.abs() <= 1e-12 || !det.is_finite() {
+        return None;
+    }
+    let ia = e / det;
+    let ib = -b / det;
+    let id = -d / det;
+    let ie = a / det;
+    Some([ia, ib, -(ia * c + ib * f), id, ie, -(id * c + ie * f)])
+}
+
+fn map_point([a, b, c, d, e, f]: [f64; 6], [x, y]: [f64; 2]) -> [f64; 2] {
+    [a * x + b * y + c, d * x + e * y + f]
+}
+
+fn filter_reach(filter: FilterMethod) -> f64 {
+    match filter {
+        FilterMethod::NearestNeighbor | FilterMethod::Box | FilterMethod::Linear => 1.0,
+        FilterMethod::Quadratic
+        | FilterMethod::Cubic
+        | FilterMethod::CatmullRom
+        | FilterMethod::Mitchell => 2.0,
+        FilterMethod::Gaussian | FilterMethod::Lanczos => 3.0,
+        FilterMethod::Sinc => 4.0,
+        FilterMethod::Bessel => 5.0,
+    }
+}
+
+fn mapped_bounds(b: Bounds, m: [f64; 6], pad: [f64; 2]) -> Option<Bounds> {
+    if b.is_empty() {
+        return Some(b);
+    }
+    let corners = [
+        [f64::from(b.x0), f64::from(b.y0)],
+        [f64::from(b.x1), f64::from(b.y0)],
+        [f64::from(b.x0), f64::from(b.y1)],
+        [f64::from(b.x1), f64::from(b.y1)],
+    ]
+    .map(|p| map_point(m, p));
+    if !corners.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    let min_x = corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - pad[0];
+    let max_x = corners
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max)
+        + pad[0];
+    let min_y = corners.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - pad[1];
+    let max_y = corners
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max)
+        + pad[1];
+    let clamp = |v: f64| v.clamp(-1_000_000.0, 1_000_000.0) as i32;
+    Some(Bounds {
+        x0: clamp(min_x.floor()),
+        y0: clamp(min_y.floor()),
+        x1: clamp(max_x.ceil()),
+        y1: clamp(max_y.ceil()),
+    })
+}
+
+fn needed_bounds(
+    src: Bounds,
+    map: [f64; 6],
+    scale_map: [f64; 6],
+    filter: FilterMethod,
+) -> Option<Bounds> {
+    let reach = filter_reach(filter) + 1.0;
+    let wx = scale_map[0].hypot(scale_map[1]).max(1.0);
+    let wy = scale_map[3].hypot(scale_map[4]).max(1.0);
+    mapped_bounds(src, map, [reach * wx + 2.0, reach * wy + 2.0])
+}
+
 #[derive(Debug, Clone)]
 enum Fore {
     Reg(usize),
@@ -1741,6 +1927,7 @@ struct Chained {
     merging: Merging,
     filter: FilterMethod,
     steps: bool,
+    flattened: bool,
     reads: Vec<usize>,
 }
 
@@ -1751,6 +1938,35 @@ impl Chained {
             reads.extend(inner.all_reads());
         }
         reads
+    }
+
+    fn dod(&self, frame: Bounds) -> Option<Bounds> {
+        let m = &self.merging;
+        let wants_back = !(m.replaces && m.blend == 1.0 && m.masks.is_empty());
+        let bg = if wants_back { frame } else { Bounds::EMPTY };
+        if m.edges != MergeEdges::Canvas {
+            return None;
+        }
+        let Some(own) = m.back.and_then(Lookup::flat) else {
+            return Some(bg);
+        };
+        let fg = match &self.fore {
+            Fore::Reg(_) => frame,
+            Fore::Chain(inner) => inner.dod(frame)?,
+        };
+        if fg.is_empty() {
+            return Some(bg);
+        }
+        let fwd = invert_affine(own)?;
+        let reach = filter_reach(self.filter);
+        let wx = own[0].hypot(own[1]).max(1.0);
+        let wy = own[3].hypot(own[4]).max(1.0);
+        let expanded = fg.padded(
+            (reach * wx + 2.0).ceil() as i32,
+            (reach * wy + 2.0).ceil() as i32,
+        );
+        let mapped = mapped_bounds(expanded, fwd, [2.0, 2.0])?;
+        Some(bg.union(mapped))
     }
 }
 
@@ -1779,10 +1995,8 @@ fn chain_input(n: &Node) -> Option<NodeInput> {
 fn passes_on(n: &Node) -> bool {
     !n.pass_through
         && match &n.tool {
-            Tool::Merge(m) => !m.flatten_transform,
-            Tool::Tracker(t) => {
-                t.operation() == TrackerOperation::MatchMove && !t.flatten_transform
-            }
+            Tool::Merge(_) => true,
+            Tool::Tracker(t) => t.operation() == TrackerOperation::MatchMove,
             _ => false,
         }
 }
@@ -1831,6 +2045,7 @@ fn merge_tree(
         merging: Merging::of(m, mix, size, shaped),
         filter: m.filter(),
         steps: true,
+        flattened: m.flatten_transform,
         reads,
     }
 }
@@ -1848,20 +2063,23 @@ fn tracker_tree(
         replaces,
         ..Merging::of(&base, mix, size, shaped)
     };
-    let tree = |back: usize, fore: Fore, merging: Merging, reads: Vec<usize>| Chained {
-        back,
-        fore,
-        merging,
-        filter: base.filter(),
-        steps: false,
-        reads,
-    };
+    let tree =
+        |back: usize, fore: Fore, merging: Merging, flattened: bool, reads: Vec<usize>| Chained {
+            back,
+            fore,
+            merging,
+            filter: base.filter(),
+            steps: false,
+            flattened,
+            reads,
+        };
     let merge = t.merged();
+    let flat = t.flatten_transform;
     match merge {
         TrackerMerge::BgOverFg => {
             let back = reg_of(f.as_ref()?)?;
             let reads = [Some(back), reg_of(&b)].into_iter().flatten().collect();
-            Some(tree(back, b, moved(redo, false, shaped, mix), reads))
+            Some(tree(back, b, moved(redo, false, shaped, mix), flat, reads))
         }
         TrackerMerge::BgOnly => {
             let back = reg_of(&b)?;
@@ -1871,6 +2089,7 @@ fn tracker_tree(
                 back,
                 Fore::Reg(back),
                 moved(redo, true, shaped, mix),
+                flat,
                 reads,
             ))
         }
@@ -1880,13 +2099,14 @@ fn tracker_tree(
             let only = merge == TrackerMerge::FgOnly;
             if !only || (shaped.is_empty() && mix == 1.0) {
                 let reads = [Some(back), reg_of(&f)].into_iter().flatten().collect();
-                return Some(tree(back, f, moved(undo, only, shaped, mix), reads));
+                return Some(tree(back, f, moved(undo, only, shaped, mix), flat, reads));
             }
             let p = reg_of(&f)?;
             let inner = tree(
                 back,
                 Fore::Reg(p),
                 moved(undo, true, Masks::default(), 1.0),
+                false,
                 vec![back, p],
             );
             let kept = Merging {
@@ -1899,6 +2119,7 @@ fn tracker_tree(
                 merging: kept,
                 filter: FilterMethod::default(),
                 steps: true,
+                flattened: flat,
                 reads: Vec::new(),
             })
         }
@@ -1910,14 +2131,20 @@ fn expand(
     regs: &mut Registers,
     ch: &Chained,
     (map, by, fold): (Option<[f64; 6]>, Option<&Chained>, Option<Fold>),
+    target: Bounds,
     size: (f64, f64),
 ) -> usize {
+    let frame = Bounds::frame(size);
+    let custom = target != frame;
+    let target_size = custom.then(|| target.size());
+    let to_ch = map.unwrap_or(UNMOVED);
     let map = map.filter(|l| *l != UNMOVED);
     let m = &ch.merging;
+    let mask_map = map.or_else(|| (custom && !m.masks.is_empty()).then_some(to_ch));
     let wants_back = !(m.replaces && m.blend == 1.0 && m.masks.is_empty());
-    let back = match (map, by) {
-        (Some(l), Some(p)) if wants_back => {
-            let to = regs.taken();
+    let back = match (wants_back, by) {
+        (true, Some(p)) if map.is_some() || custom => {
+            let to = regs.taken_sized(target_size);
             let plain = Merging {
                 replaces: true,
                 edges: p.merging.edges,
@@ -1926,10 +2153,26 @@ fn expand(
             };
             let read = Merging {
                 fold: fold.map(Box::new),
-                ..plain.read_through(Some(l), (p.filter, p.steps), size)
+                ..plain.read_through(Some(to_ch), (p.filter, p.steps), size)
             };
             stages.push(Stage {
                 op: Op::Merge(read),
+                from: vec![ch.back, ch.back],
+                to,
+            });
+            Some(to)
+        }
+        (true, None) if custom => {
+            let to = regs.taken_sized(target_size);
+            let plain = Merging {
+                replaces: true,
+                back: Some(Lookup::affine(to_ch)),
+                filter: FilterMethod::NearestNeighbor,
+                edges: MergeEdges::Canvas,
+                ..Merging::of(&Merge::default(), 1.0, size, Masks::default())
+            };
+            stages.push(Stage {
+                op: Op::Merge(plain),
                 from: vec![ch.back, ch.back],
                 to,
             });
@@ -1946,34 +2189,132 @@ fn expand(
         after: after(b, f.after),
         ..f
     });
+    let shifted_self = |lookup: Option<[f64; 6]>| Merging {
+        back: lookup.map(Lookup::affine),
+        turn: match map {
+            Some(s) => m.turn.map(|t| after(t, s)),
+            None => m.turn,
+        },
+        mask_map,
+        ..m.clone()
+    };
     let (fore, merging, temp) = match (&ch.fore, map) {
-        (Fore::Reg(f), None) => (*f, m.clone(), false),
-        (Fore::Reg(f), Some(l)) => {
+        (Fore::Reg(f), None) => (*f, shifted_self(own), false),
+        (Fore::Reg(f), Some(_)) if by.is_none() => (*f, shifted_self(lookup), false),
+        (Fore::Reg(f), Some(_)) => {
             let read = m.read_through(lookup, (ch.filter, ch.steps), size);
             let merging = Merging {
-                mask_map: Some(l),
+                mask_map,
                 fold: carried.map(Box::new),
                 ..read
             };
             (*f, merging, false)
         }
+        (Fore::Chain(inner), _) if inner.flattened => match lookup {
+            None => {
+                let merging = Merging {
+                    back: None,
+                    turn: None,
+                    mask_map,
+                    ..m.clone()
+                };
+                (ch.back, merging, false)
+            }
+            Some(l) => {
+                let needed = match carried {
+                    Some(cf) => needed_bounds(frame, cf.after, l, ch.filter),
+                    None => {
+                        let src = Bounds {
+                            x0: 0,
+                            y0: 0,
+                            x1: target.x1 - target.x0,
+                            y1: target.y1 - target.y0,
+                        };
+                        needed_bounds(src, l, l, ch.filter)
+                    }
+                };
+                let inner_box = if m.edges != MergeEdges::Canvas {
+                    frame
+                } else {
+                    match (needed, inner.dod(frame)) {
+                        (Some(n), Some(d)) => n.intersect(d),
+                        (Some(n), None) => n,
+                        (None, Some(d)) => d,
+                        (None, None) => frame,
+                    }
+                };
+                if inner_box.is_empty() {
+                    let merging = Merging {
+                        back: None,
+                        turn: None,
+                        mask_map,
+                        ..m.clone()
+                    };
+                    (ch.back, merging, false)
+                } else if inner_box.inside_frame(frame) {
+                    let f = expand(stages, regs, inner, (None, None, None), frame, size);
+                    let merging = if by.is_none() && carried.is_none() {
+                        shifted_self(Some(l))
+                    } else {
+                        let read = m.read_through(Some(l), (ch.filter, ch.steps), size);
+                        Merging {
+                            mask_map,
+                            fold: carried.map(Box::new),
+                            ..read
+                        }
+                    };
+                    (f, merging, true)
+                } else {
+                    let inner_box = inner_box.clamped(needed.unwrap_or(frame));
+                    let f = expand(
+                        stages,
+                        regs,
+                        inner,
+                        (Some(inner_box.shift()), None, None),
+                        inner_box,
+                        size,
+                    );
+                    let unshift = inner_box.unshift();
+                    let shifted_l = after(unshift, l);
+                    let shifted_fold = carried.map(|cf| Fold {
+                        after: after(unshift, cf.after),
+                        ..cf
+                    });
+                    let merging = if by.is_none() && shifted_fold.is_none() {
+                        shifted_self(Some(shifted_l))
+                    } else {
+                        let read = m.read_through(Some(shifted_l), (ch.filter, ch.steps), size);
+                        Merging {
+                            mask_map,
+                            fold: shifted_fold.map(Box::new),
+                            ..read
+                        }
+                    };
+                    (f, merging, true)
+                }
+            }
+        },
         (Fore::Chain(inner), _) => match lookup {
             None => {
                 let merging = Merging {
                     back: None,
                     turn: None,
-                    mask_map: map,
+                    mask_map,
                     ..m.clone()
                 };
                 (ch.back, merging, false)
             }
-            Some(_) if carried.is_some() && m.edges != MergeEdges::Canvas => {
-                let f = expand(stages, regs, inner, (None, None, None), size);
-                let read = m.read_through(lookup, (ch.filter, ch.steps), size);
-                let merging = Merging {
-                    mask_map: map,
-                    fold: carried.map(Box::new),
-                    ..read
+            Some(_) if (carried.is_some() || custom) && m.edges != MergeEdges::Canvas => {
+                let f = expand(stages, regs, inner, (None, None, None), frame, size);
+                let merging = if by.is_none() && carried.is_none() {
+                    shifted_self(lookup)
+                } else {
+                    let read = m.read_through(lookup, (ch.filter, ch.steps), size);
+                    Merging {
+                        mask_map,
+                        fold: carried.map(Box::new),
+                        ..read
+                    }
                 };
                 (f, merging, true)
             }
@@ -1984,19 +2325,19 @@ fn expand(
                     after: UNMOVED,
                 });
                 let fold = carried.or(made);
-                let f = expand(stages, regs, inner, (Some(l), Some(ch), fold), size);
+                let f = expand(stages, regs, inner, (Some(l), Some(ch), fold), target, size);
                 let merging = Merging {
                     back: Some(Lookup::affine(UNMOVED)),
                     turn: None,
                     filter: FilterMethod::NearestNeighbor,
-                    mask_map: map,
+                    mask_map,
                     ..m.clone()
                 };
                 (f, merging, true)
             }
         },
     };
-    let to = regs.taken();
+    let to = regs.taken_sized(target_size);
     stages.push(Stage {
         op: Op::Merge(merging),
         from: vec![back.unwrap_or(ch.back), fore],
@@ -2017,7 +2358,14 @@ fn materialize(
 ) -> usize {
     let reads = ch.all_reads();
     let last: Vec<bool> = reads.iter().map(|&r| regs.read(r)).collect();
-    let out = expand(stages, regs, ch, (None, None, None), size);
+    let out = expand(
+        stages,
+        regs,
+        ch,
+        (None, None, None),
+        Bounds::frame(size),
+        size,
+    );
     let mut freed = Vec::new();
     for (r, last) in reads.into_iter().zip(last) {
         if last && !freed.contains(&r) {
@@ -2097,6 +2445,7 @@ impl Program {
                 to: 0,
             }],
             out: 0,
+            sizes: Vec::new(),
         }
     }
 
@@ -2111,10 +2460,18 @@ impl Program {
             .flat_map(|s| s.from.iter().chain([&s.to]));
         used.chain([&self.out]).max().map_or(1, |r| r + 1)
     }
+
+    pub fn register_sizes(&self, canvas: (u32, u32)) -> Vec<(u32, u32)> {
+        let count = self.registers().saturating_sub(1);
+        (1..=count)
+            .map(|r| self.sizes.get(r).copied().flatten().unwrap_or(canvas))
+            .collect()
+    }
 }
 
 struct Registers {
     left: Vec<usize>,
+    sizes: Vec<Option<(u32, u32)>>,
     free: Vec<usize>,
 }
 
@@ -2122,6 +2479,7 @@ impl Registers {
     fn new(media: bool) -> Self {
         Self {
             left: vec![0],
+            sizes: vec![None],
             free: if media { Vec::new() } else { vec![0] },
         }
     }
@@ -2139,11 +2497,17 @@ impl Registers {
         self.left[r] == 0
     }
 
+    fn taken_sized(&mut self, size: Option<(u32, u32)>) -> usize {
+        if let Some(pos) = self.free.iter().rposition(|&r| self.sizes[r] == size) {
+            return self.free.remove(pos);
+        }
+        self.left.push(0);
+        self.sizes.push(size);
+        self.left.len() - 1
+    }
+
     fn taken(&mut self) -> usize {
-        self.free.pop().unwrap_or_else(|| {
-            self.left.push(0);
-            self.left.len() - 1
-        })
+        self.taken_sized(None)
     }
 
     fn freed(&mut self, r: usize, last: bool) {
@@ -2922,7 +3286,11 @@ pub fn composed(
         made[i] = result;
     }
     match out {
-        Some(out) => Program { stages, out },
+        Some(out) => Program {
+            stages,
+            out,
+            sizes: regs.sizes,
+        },
         None => Program::clear(),
     }
 }
@@ -3031,6 +3399,12 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
                 let dissolve = placed.ramp.filter(|r| !r.moved);
                 p.opaque() * dissolve.map_or(1.0, |r| r.level(0))
             }
+        },
+        lens: match p.lens_correction_off {
+            true => 0.0,
+            false => p
+                .distortion()
+                .clamp(-Picture::DISTORTION, Picture::DISTORTION),
         },
     }
 }
@@ -3192,7 +3566,7 @@ impl Level {
         let [cx, cy, cw, ch] = extent.within([fx, fy, fw, fh]);
         let all = [cx, cy, cx + cw, cy + ch];
         let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
-        near(&self.back, &still) && near(&self.shown, &all)
+        near(&self.back, &still) && near(&self.shown, &all) && self.lens == 0.0
     }
 
     pub fn area(&self) -> &[f64; 8] {
@@ -3223,6 +3597,7 @@ impl Level {
             outset: 0.0,
             soft: Soft::default(),
             opacity: 1.0,
+            lens: 0.0,
         }
     }
 }
@@ -4433,5 +4808,303 @@ mod tests {
             (tone.to_scene, tone.to_display, tone.output.code()),
             (true, true, 3)
         );
+    }
+
+    fn merge_chain_comp(
+        mut a: serde_json::Value,
+        mut b: serde_json::Value,
+    ) -> crate::model::Composition {
+        a["place"] = serde_json::json!([1.0, 0.0]);
+        b["place"] = serde_json::json!([2.0, 0.0]);
+        serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                a,
+                b,
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn flattened_merge_keeps_out_of_frame_pixels_in_shifted_register() {
+        let comp = merge_chain_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "center": [0.5 + 200.0 / 512.0, 0.5],
+                "filter_method": "nearest_neighbor",
+                "flatten_transform": true
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 - 200.0 / 512.0, 0.5],
+                "filter_method": "nearest_neighbor"
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let merges: Vec<&Stage> = program
+            .stages
+            .iter()
+            .filter(|s| matches!(s.op, Op::Merge(_)))
+            .collect();
+        assert_eq!(merges.len(), 3);
+        let Op::Merge(inner) = &merges[1].op else {
+            panic!("inner merge");
+        };
+        let Op::Merge(outer) = &merges[2].op else {
+            panic!("outer merge");
+        };
+        let r = merges[1].to;
+        assert_eq!(merges[2].from[1], r);
+        let (rw, rh) = program.register_sizes((512, 256))[r - 1];
+        assert!(rw >= 512 && rh >= 256);
+        let p_r = map_point(outer.back.unwrap().flat().unwrap(), [400.5, 128.5]);
+        assert!(p_r[0] >= 0.0 && p_r[0] < f64::from(rw));
+        assert!(p_r[1] >= 0.0 && p_r[1] < f64::from(rh));
+        let p_src = map_point(inner.back.unwrap().flat().unwrap(), p_r);
+        assert_eq!(whole(p_src), [400.5, 128.5]);
+    }
+
+    #[test]
+    fn unflattened_merge_concatenates_into_single_read_without_custom_register() {
+        let comp = merge_chain_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "center": [0.5 + 200.0 / 512.0, 0.5],
+                "filter_method": "nearest_neighbor",
+                "flatten_transform": false
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 - 200.0 / 512.0, 0.5],
+                "filter_method": "nearest_neighbor"
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        assert!(
+            program
+                .register_sizes((512, 256))
+                .into_iter()
+                .all(|s| s == (512, 256))
+        );
+        let merges: Vec<&Merging> = program
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Merge(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        let outer = merges.last().unwrap();
+        assert_eq!(outer.back.unwrap().flat(), Some(UNMOVED));
+    }
+
+    #[test]
+    fn flattened_merge_size_0_1_then_10_breaks_concatenation_inside_frame() {
+        let comp = merge_chain_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "size": 0.1,
+                "flatten_transform": true
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "size": 10.0
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        assert!(
+            program
+                .register_sizes((512, 256))
+                .into_iter()
+                .all(|s| s == (512, 256))
+        );
+        let merges: Vec<&Merging> = program
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Merge(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(merges.len(), 2);
+        assert_eq!(
+            (merges[0].back.unwrap().flat().unwrap()[0] * 10.0).round(),
+            100.0
+        );
+        assert_eq!(
+            (merges[1].back.unwrap().flat().unwrap()[0] * 10.0).round(),
+            1.0
+        );
+    }
+
+    #[test]
+    fn flattened_tracker_match_move_keeps_out_of_frame_pixels_for_merge() {
+        let comp: crate::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Tracker1",
+                    "tool": "tracker",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "operation": "match_move",
+                    "merge": "fg_only",
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true,
+                    "patterns": [{
+                        "name": "Pattern 1",
+                        "enabled": true,
+                        "path": {
+                            "samples": [
+                                {"frame": 0, "center": [0.5, 0.5], "size": [0.1, 0.1]},
+                                {"frame": 1, "center": [0.5 + 200.0 / 512.0, 0.5], "size": [0.1, 0.1]}
+                            ]
+                        }
+                    }]
+                },
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Tracker1",
+                    "center": [0.5 - 200.0 / 512.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge1"}
+            ]
+        }))
+        .unwrap();
+        let program = composed(&comp, (512.0, 256.0), (1, 1.0), &[]);
+        let merges: Vec<&Stage> = program
+            .stages
+            .iter()
+            .filter(|s| matches!(s.op, Op::Merge(_)))
+            .collect();
+        assert_eq!(merges.len(), 2);
+        let Op::Merge(inner) = &merges[0].op else {
+            panic!("tracker merge");
+        };
+        let Op::Merge(outer) = &merges[1].op else {
+            panic!("outer merge");
+        };
+        let r = merges[0].to;
+        let (rw, rh) = program.register_sizes((512, 256))[r - 1];
+        let p_r = map_point(outer.back.unwrap().flat().unwrap(), [450.5, 128.5]);
+        assert!(p_r[0] >= 0.0 && p_r[0] < f64::from(rw));
+        assert!(p_r[1] >= 0.0 && p_r[1] < f64::from(rh));
+        let p_src = map_point(inner.back.unwrap().flat().unwrap(), p_r);
+        assert_eq!(whole(p_src), [450.5, 128.5]);
+    }
+
+    #[test]
+    fn flattened_merge_disjoint_from_downstream_read_skips_inner_render() {
+        let comp = merge_chain_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "center": [0.5 + 2000.0 / 512.0, 0.5],
+                "flatten_transform": true
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 + 4000.0 / 512.0, 0.5]
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let merges: Vec<&Merging> = program
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Merge(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(merges.len(), 1);
+        assert_eq!(merges[0].back, None);
+    }
+
+    #[test]
+    fn unflattened_inner_under_flattened_custom_register_resamples_back_and_mask() {
+        let comp: crate::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {"name": "Rectangle1", "tool": "rectangle", "place": [0.0, 2.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "effect_mask": "Rectangle1",
+                    "filter_method": "nearest_neighbor"
+                },
+                {
+                    "name": "Merge2",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge1",
+                    "center": [0.5 + 196.0 / 512.0, 0.5 + 4.0 / 256.0],
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true
+                },
+                {
+                    "name": "Merge3",
+                    "tool": "merge",
+                    "place": [3.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge2",
+                    "center": [0.5 - 200.0 / 512.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [4.0, 0.0], "input": "Merge3"}
+            ]
+        }))
+        .unwrap();
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let sizes = program.register_sizes((512, 256));
+        let masked_stage = program
+            .stages
+            .iter()
+            .find(|s| matches!(&s.op, Op::Merge(m) if !m.masks.is_empty()))
+            .expect("masked Merge1 stage");
+        let Op::Merge(m1) = &masked_stage.op else {
+            panic!("merge");
+        };
+        assert_eq!(m1.mask_map, Some(UNMOVED));
+        let dst_size = sizes[masked_stage.to - 1];
+        assert_ne!(dst_size, (512, 256));
+        let back_reg = masked_stage.from[0];
+        assert_eq!(sizes[back_reg - 1], dst_size);
     }
 }

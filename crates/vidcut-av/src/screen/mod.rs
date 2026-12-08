@@ -1974,7 +1974,7 @@ struct Slot {
     rgb: Option<wgpu::Buffer>,
     rgb_matte: Option<wgpu::Buffer>,
     converted: Option<Converted>,
-    converted_from: Option<(std::sync::Weak<Picture>, TimelineSpace, Program, bool)>,
+    converted_from: Option<ConvertedFrom>,
     composer: Option<blur::Composer>,
     composed_params: Option<wgpu::Buffer>,
     own: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -3180,7 +3180,7 @@ fn clip_shot(
     })
 }
 
-type ConvertedFrom = (std::sync::Weak<Picture>, TimelineSpace, Program, bool);
+type ConvertedFrom = (std::sync::Weak<Picture>, TimelineSpace, Program, bool, u32);
 
 fn converted_matches(
     from: Option<&ConvertedFrom>,
@@ -3188,12 +3188,14 @@ fn converted_matches(
     colors: TimelineSpace,
     plan: &Program,
     alpha_out: bool,
+    composed_lens: u32,
 ) -> bool {
-    from.is_some_and(|(p, t, c, ao)| {
+    from.is_some_and(|(p, t, c, ao, lens)| {
         std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture))
             && *t == colors
             && c == plan
             && *ao == alpha_out
+            && *lens == composed_lens
     })
 }
 
@@ -3342,6 +3344,7 @@ impl Slot {
                 let mut bytes = bytes.clone();
                 bytes[COMPOSED_ALPHA..COMPOSED_ALPHA + 4].copy_from_slice(&3_u32.to_le_bytes());
                 bytes[COMPOSED_MODE..COMPOSED_MODE + 4].copy_from_slice(&2.0_f32.to_le_bytes());
+                bytes[PARAMS - 4..PARAMS].copy_from_slice(&0.0_f32.to_le_bytes());
                 gpu.queue.write_buffer(buffer, 0, &bytes);
                 Some(buffer.clone())
             }
@@ -3464,12 +3467,19 @@ impl Slot {
             return bound(&params_buf, &gpu.blank);
         }
         let alpha_out = (how.1 & ALPHA_OUT) != 0;
+        let composed_lens = if plan.is_plain() {
+            0
+        } else {
+            let d = how.0.map_or(0.0, |(p, _)| p.level.lens);
+            if d == 0.0 { 0 } else { (d as f32).to_bits() }
+        };
         let converted_hit = converted_matches(
             self.converted_from.as_ref(),
             picture,
             how.2,
             plan,
             alpha_out,
+            composed_lens,
         );
         let converted_view = self.converted.as_ref().expect("made above").view.clone();
         if !converted_hit {
@@ -3600,7 +3610,13 @@ impl Slot {
                 let prev_bind = bound(&params_buf, &mips[k - 1]);
                 draw(encoder, &mips[k], &gpu.halving, &prev_bind);
             }
-            self.converted_from = Some((Arc::downgrade(picture), how.2, plan.clone(), alpha_out));
+            self.converted_from = Some((
+                Arc::downgrade(picture),
+                how.2,
+                plan.clone(),
+                alpha_out,
+                composed_lens,
+            ));
             self.resampled_key = None;
         }
         let shown_params = composed_buf.as_ref().unwrap_or(&params_buf);
@@ -5074,6 +5090,9 @@ fn plain_one_to_one(placing: Option<&Level>, place: [f64; 4], upright: (u32, u32
     let (uw, uh) = (f64::from(upright.0), f64::from(upright.1));
     match placing {
         Some(l) => {
+            if l.lens != 0.0 {
+                return false;
+            }
             let [a, b, e, c, d, f, g, h] = l.back;
             if b.abs() > 1e-12 || c.abs() > 1e-12 || g.abs() > 1e-12 || h.abs() > 1e-12 {
                 return false;
@@ -5184,7 +5203,7 @@ fn level_floats(level: Option<&Level>) -> Vec<f64> {
         floats.extend([l.soft.reach[0], l.soft.reach[1], l.opacity, steady]);
         let [a, b, e, c, d, f, g, h] = *l.area();
         floats.extend([a, b, e, g, c, d, f, h]);
-        floats.extend([l.outset, 0.0, 0.0, 0.0]);
+        floats.extend([l.outset, 0.0, 0.0, l.lens]);
     }
     floats.resize(4 * PER_LEVEL, 0.0);
     floats
@@ -5768,7 +5787,13 @@ mod tests {
         ));
         let plan = super::Program::default();
         let slot = super::Slot {
-            converted_from: Some((Arc::downgrade(&pic), TimelineSpace::Sdr, plan.clone(), true)),
+            converted_from: Some((
+                Arc::downgrade(&pic),
+                TimelineSpace::Sdr,
+                plan.clone(),
+                true,
+                0,
+            )),
             ..Default::default()
         };
         assert!(super::converted_matches(
@@ -5776,7 +5801,8 @@ mod tests {
             &pic,
             TimelineSpace::Sdr,
             &plan,
-            true
+            true,
+            0,
         ));
     }
 
@@ -5797,6 +5823,7 @@ mod tests {
                 TimelineSpace::Sdr,
                 plan.clone(),
                 false,
+                0,
             )),
             ..Default::default()
         };
@@ -5805,7 +5832,24 @@ mod tests {
             &pic,
             TimelineSpace::Sdr,
             &plan,
-            true
+            true,
+            0,
+        ));
+    }
+
+    #[test]
+    fn plain_one_to_one_rejects_lens_distortion() {
+        let mut level = vidcut_core::place::Level::centered((64, 64), (64, 64));
+        assert!(super::plain_one_to_one(
+            Some(&level),
+            [0.0, 0.0, 64.0, 64.0],
+            (64, 64),
+        ));
+        level.lens = 0.25;
+        assert!(!super::plain_one_to_one(
+            Some(&level),
+            [0.0, 0.0, 64.0, 64.0],
+            (64, 64),
         ));
     }
 
@@ -6215,6 +6259,195 @@ mod tests {
         assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.6, 0.9, 1.0]);
     }
 
+    fn render_comp_16(
+        comp: vidcut_core::model::Composition,
+        source: i64,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+
+        let on = super::offscreen().expect("offscreen");
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.2, 0.7, 0.9, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let placed = [vec![vidcut_core::render::Placed {
+            clip: "c1".into(),
+            picture: Picture {
+                composition: Some(comp),
+                ..Picture::default()
+            },
+            mapped: None,
+            run: None,
+            source,
+            frame: source,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        }]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_merge_preserves_out_of_frame_pixels_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "center": [0.5 + 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true
+                },
+                {
+                    "name": "Merge2",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge1",
+                    "center": [0.5 - 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_16(comp, 0);
+        assert_rgba(read_rgba(&out, 4, 8), [0.8, 0.2, 0.1, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.2, 0.7, 0.9, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_tracker_preserves_out_of_frame_pixels_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Tracker1",
+                    "tool": "tracker",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "operation": "match_move",
+                    "merge": "fg_only",
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true,
+                    "patterns": [{
+                        "name": "Pattern 1",
+                        "enabled": true,
+                        "path": {
+                            "samples": [
+                                {"frame": 0, "center": [0.5, 0.5], "size": [0.1, 0.1]},
+                                {"frame": 1, "center": [0.5 + 10.0 / 16.0, 0.5], "size": [0.1, 0.1]}
+                            ]
+                        }
+                    }]
+                },
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Tracker1",
+                    "center": [0.5 - 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge1"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_16(comp, 1);
+        assert_rgba(read_rgba(&out, 4, 8), [0.8, 0.2, 0.1, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.2, 0.7, 0.9, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_still_breaks_concatenation_for_scale_round_trip_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let build = |flatten: bool| {
+            serde_json::from_value(serde_json::json!({
+                "nodes": [
+                    {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                    {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                    {
+                        "name": "Merge1",
+                        "tool": "merge",
+                        "place": [1.0, 0.0],
+                        "input": "Background1",
+                        "foreground": "MediaIn1",
+                        "size": 0.25,
+                        "flatten_transform": flatten
+                    },
+                    {
+                        "name": "Merge2",
+                        "tool": "merge",
+                        "place": [2.0, 0.0],
+                        "input": "Background1",
+                        "foreground": "Merge1",
+                        "size": 4.0
+                    },
+                    {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+                ]
+            }))
+            .unwrap()
+        };
+        let sharp = render_comp_16(build(false), 0);
+        let soft = render_comp_16(build(true), 0);
+        assert_rgba(read_rgba(&sharp, 8, 8), [0.2, 0.7, 0.9, 1.0]);
+        assert!(read_rgba(&soft, 8, 8)[0] > 0.3);
+    }
+
     fn split_rgba_frame(
         width: u32,
         height: u32,
@@ -6380,6 +6613,253 @@ mod tests {
                 }
             }
             assert!(max_diff < 1e-6, "{kind:?} differed by {max_diff}");
+        }
+    }
+
+    fn uv_ramp(w: u32, h: u32) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use crate::ffmpeg::util::color;
+
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
+        f.set_color_primaries(color::Primaries::BT709);
+        f.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        f.set_color_space(color::Space::RGB);
+        f.set_color_range(color::Range::JPEG);
+        let (wf, hf) = (w as f32, h as f32);
+        for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..h as usize {
+                let row = &mut data[y * stride..y * stride + w as usize * 4];
+                for x in 0..w as usize {
+                    let v = match ch {
+                        0 => (x as f32 + 0.5) / wf,
+                        1 => (y as f32 + 0.5) / hf,
+                        2 => 0.0_f32,
+                        _ => 1.0_f32,
+                    };
+                    row[x * 4..(x + 1) * 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    fn render_lens(
+        on: &super::Offscreen,
+        w: u32,
+        h: u32,
+        distortion: f64,
+        off: bool,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::TimelineSpace;
+
+        let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+        let mut item = placed_with_grade(None);
+        item.picture.distortion = Some(distortion);
+        item.picture.lens_correction_off = off;
+        let placed = [vec![item]];
+        let mut screen = super::Screen::for_export();
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    #[test]
+    #[ignore]
+    fn lens_correction_off_matches_identity() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let out = render_lens(&on, w, h, 0.5, true);
+        for (x, y) in [(32, 18), (4, 4), (59, 31)] {
+            let got = read_rgba(&out, x, y);
+            let want = [(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32];
+            assert!((got[0] - want[0]).abs() < 1e-4, "x={x} y={y}: {got:?}");
+            assert!((got[1] - want[1]).abs() < 1e-4, "x={x} y={y}: {got:?}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lens_correction_positive_matches_fitzgibbon_uv() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let out = render_lens(&on, w, h, 0.5, false);
+        for (x, y) in [(32, 18), (32, 2), (4, 4), (59, 31)] {
+            let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
+            let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], 0.5);
+            let got = read_rgba(&out, x, y);
+            assert!(
+                (f64::from(got[0]) - want[0]).abs() < 2e-3,
+                "u at ({x},{y}): got {} want {}",
+                got[0],
+                want[0]
+            );
+            assert!(
+                (f64::from(got[1]) - want[1]).abs() < 2e-3,
+                "v at ({x},{y}): got {} want {}",
+                got[1],
+                want[1]
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lens_correction_negative_matches_fitzgibbon_uv() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        for d in [-0.5, -1.0] {
+            let out = render_lens(&on, w, h, d, false);
+            for (x, y) in [(32, 18), (4, 4), (59, 31)] {
+                let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
+                let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], d);
+                let got = read_rgba(&out, x, y);
+                assert!(
+                    (f64::from(got[0]) - want[0]).abs() < 2e-3,
+                    "d={d} u at ({x},{y}): got {} want {}",
+                    got[0],
+                    want[0]
+                );
+                assert!(
+                    (f64::from(got[1]) - want[1]).abs() < 2e-3,
+                    "d={d} v at ({x},{y}): got {} want {}",
+                    got[1],
+                    want[1]
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::TimelineSpace;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+        let inner = placed_with_grade(None);
+        let mut outer = placed_with_grade(None);
+        outer.clip = "compound".into();
+        outer.picture.distortion = Some(0.5);
+        let placed = [vec![inner, outer]];
+        let mut screen = super::Screen::for_export();
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        for (x, y) in [(32, 18), (32, 2), (4, 4), (59, 31)] {
+            let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
+            let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], 0.5);
+            let got = read_rgba(&out, x, y);
+            assert!(
+                (f64::from(got[0]) - want[0]).abs() < 3e-3,
+                "compound u at ({x},{y}): got {} want {}",
+                got[0],
+                want[0]
+            );
+            assert!(
+                (f64::from(got[1]) - want[1]).abs() < 3e-3,
+                "compound v at ({x},{y}): got {} want {}",
+                got[1],
+                want[1]
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lens_correction_non_square_par_uses_display_aspect() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::TimelineSpace;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let mut f = uv_ramp(32, 36);
+        // SAFETY: setting SAR on a uniquely owned frame before wrapping in Picture.
+        unsafe {
+            (*f.as_mut_ptr()).sample_aspect_ratio =
+                crate::ffmpeg::ffi::AVRational { num: 2, den: 1 };
+        }
+        let pic = Arc::new(crate::player::Picture::new(f, 0, None, None));
+        let mut item = placed_with_grade(None);
+        item.picture.distortion = Some(0.5);
+        let placed = [vec![item]];
+        let mut screen = super::Screen::for_export();
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            64,
+            36,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        for (x, y) in [(32, 18), (32, 2), (6, 4), (57, 31)] {
+            let uv = [(x as f64 + 0.5) / 64.0, (y as f64 + 0.5) / 36.0];
+            let want = vidcut_core::lens::source_uv(uv, [64.0, 36.0], 0.5);
+            let got = read_rgba(&out, x, y);
+            assert!(
+                (f64::from(got[0]) - want[0]).abs() < 4e-3,
+                "par u at ({x},{y}): got {} want {}",
+                got[0],
+                want[0]
+            );
+            assert!(
+                (f64::from(got[1]) - want[1]).abs() < 4e-3,
+                "par v at ({x},{y}): got {} want {}",
+                got[1],
+                want[1]
+            );
         }
     }
 }

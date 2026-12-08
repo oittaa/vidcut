@@ -352,6 +352,13 @@ pub trait Env {
         ))
     }
 
+    fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
+        let _ = (media, plan, frame);
+        Err(Error::usage(
+            "lens distortion is measured by the vidcut program",
+        ))
+    }
+
     fn window_flow(
         &self,
         media: &[Media],
@@ -7389,6 +7396,8 @@ fn edited(
                 ],
                 crop_off: change.crop_off,
                 crop_softness: change.crop_softness,
+                distortion: change.distortion,
+                lens_correction_off: change.lens_correction_off,
                 composite_mode: change.composite_mode,
                 opacity: change.opacity,
                 scaling: change.scaling,
@@ -7413,6 +7422,14 @@ fn edited(
             for r in reframe_plans(p, request, playhead)? {
                 let moved = reframe_move(env, &r)?;
                 done.push(ops::picture::reframed(p, &r.id, moved)?);
+            }
+            json!({ "clips": done })
+        }
+        Request::PictureAnalyzeLens { .. } => {
+            let mut done = Vec::new();
+            for plan in lens_plans(p, request, playhead)? {
+                let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
+                done.push(ops::picture::lens_analyzed(p, &plan.id, d, plan.at)?);
             }
             json!({ "clips": done })
         }
@@ -13328,6 +13345,55 @@ fn stabilize_plan(p: &Project, request: &Request, playhead: Option<i64>) -> Resu
 }
 
 pub type StabilizeLook = (Vec<Media>, RenderPlan, crate::analysis::Shaky);
+
+struct LensPlan {
+    id: String,
+    media: Vec<Media>,
+    plan: RenderPlan,
+    frame: i64,
+    at: Option<i64>,
+}
+
+fn lens_plans(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Vec<LensPlan>> {
+    let Request::PictureAnalyzeLens { clips, at } = request else {
+        return Err(Error::invalid("not a picture.analyze_lens request"));
+    };
+    let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+    let at = time_or_playhead(p, at.as_ref(), playhead)?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let media = ops::picture::lens_analyzable(p, &id)?;
+        let c = p
+            .clip(&id)
+            .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+        let frames = crate::composition::Frames::of(p, c);
+        let plan = crate::render::lens_source(p, &id)?;
+        let max_frame = (frames.last - frames.first).max(0);
+        let effective_at = at
+            .filter(|&t| t >= c.start && t < c.end())
+            .unwrap_or_else(|| c.start + (c.duration - 1).max(0) / 2);
+        let target = frames.clock.frame(c.content_at(effective_at)) - frames.zero;
+        let frame = (target - frames.first).clamp(0, max_frame);
+        out.push(LensPlan {
+            id,
+            media,
+            plan,
+            frame,
+            at: Some(effective_at),
+        });
+    }
+    Ok(out)
+}
+
+pub type LensLook = (Vec<Media>, RenderPlan, i64);
+
+pub fn lens_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<LensLook> {
+    lens_plans(p, request, playhead)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|l| (l.media, l.plan, l.frame))
+        .collect()
+}
 
 struct WindowRun {
     of: ops::grade::GradeOf,

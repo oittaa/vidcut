@@ -1379,6 +1379,7 @@ fn picture_param(param: KeyParam) -> Option<PictureValue> {
         KeyParam::CropTop => Some(PictureValue::CropTop),
         KeyParam::CropBottom => Some(PictureValue::CropBottom),
         KeyParam::CropSoftness => Some(PictureValue::CropSoftness),
+        KeyParam::Distortion => Some(PictureValue::Distortion),
         KeyParam::Opacity => Some(PictureValue::Opacity),
         KeyParam::Speed
         | KeyParam::Effect(_)

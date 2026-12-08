@@ -66,11 +66,12 @@ pub(super) const WINDOW: super::window::Separate = super::window::Separate {
     size: [900.0, 420.0],
 };
 const SELECT_ONE: &str = "Select a clip or a subtitle.";
-const GROUPS: [Group; 6] = [
+const GROUPS: [Group; 7] = [
     Group::Generator,
     Group::Transform,
     Group::Crop,
     Group::Composite,
+    Group::LensCorrection,
     Group::Speed,
     Group::Audio,
 ];
@@ -81,6 +82,7 @@ enum Group {
     Transform,
     Crop,
     Composite,
+    LensCorrection,
     Effect(usize),
     Speed,
     Audio,
@@ -537,6 +539,7 @@ fn group_of(param: KeyParam) -> Group {
         | KeyParam::CropTop
         | KeyParam::CropBottom
         | KeyParam::CropSoftness => Group::Crop,
+        KeyParam::Distortion => Group::LensCorrection,
         KeyParam::Opacity => Group::Composite,
         KeyParam::Speed => Group::Speed,
         KeyParam::CenterX
@@ -583,6 +586,7 @@ fn group_name(group: Group, clip: &Clip) -> String {
         Group::Generator => "Generator".to_string(),
         Group::Transform => "Transform".to_string(),
         Group::Crop => "Cropping".to_string(),
+        Group::LensCorrection => "Lens Correction".to_string(),
         Group::Composite => "Composite".to_string(),
         Group::Effect(n) => effect_name(clip, n),
         Group::Speed => "Speed".to_string(),
@@ -656,6 +660,7 @@ fn plain_lane_name(param: KeyParam) -> &'static str {
         KeyParam::CropTop => "Crop Top",
         KeyParam::CropBottom => "Crop Bottom",
         KeyParam::CropSoftness => "Softness",
+        KeyParam::Distortion => "Distortion",
         KeyParam::Opacity => "Opacity",
         KeyParam::Speed => "Speed",
         KeyParam::CenterX => "Center X",
@@ -702,6 +707,7 @@ fn limits(param: KeyParam) -> (f64, f64) {
             (0.0, 1.0)
         }
         KeyParam::CropSoftness => (-Picture::SOFT, Picture::SOFT),
+        KeyParam::Distortion => (-Picture::DISTORTION, Picture::DISTORTION),
         KeyParam::Opacity => (0.0, 1.0),
         KeyParam::Speed => (*Speed::RANGE.start(), *Speed::RANGE.end()),
         KeyParam::CenterX | KeyParam::CenterY => (*CENTER.start(), *CENTER.end()),
@@ -753,7 +759,7 @@ fn least_span(param: KeyParam) -> f64 {
         | KeyParam::UpperRotation
         | KeyParam::LowerRotation
         | KeyParam::CropSoftness => 10.0,
-        KeyParam::Pitch | KeyParam::Yaw => 0.1,
+        KeyParam::Pitch | KeyParam::Yaw | KeyParam::Distortion => 0.1,
         KeyParam::TextSize => 0.01,
         KeyParam::TextTracking | KeyParam::TextLineSpacing | KeyParam::TextOutlineSize => 1.0,
         _ => 0.05,
@@ -803,6 +809,7 @@ fn value_affine(param: KeyParam, y: bool, f: &Frame) -> (f64, f64) {
         | KeyParam::Pitch
         | KeyParam::Yaw
         | KeyParam::CropSoftness
+        | KeyParam::Distortion
         | KeyParam::CenterX
         | KeyParam::CenterY
         | KeyParam::ShadowBlur
@@ -867,6 +874,7 @@ fn places(param: KeyParam) -> usize {
         KeyParam::TextTracking | KeyParam::TextLineSpacing | KeyParam::TextOutlineSize => 1,
         KeyParam::Pitch
         | KeyParam::Yaw
+        | KeyParam::Distortion
         | KeyParam::CenterX
         | KeyParam::CenterY
         | KeyParam::BackgroundWidth
@@ -978,6 +986,7 @@ fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
         | KeyParam::Anchor
         | KeyParam::Pitch
         | KeyParam::Yaw
+        | KeyParam::Distortion
         | KeyParam::CropLeft
         | KeyParam::CropRight
         | KeyParam::CropTop
@@ -1588,6 +1597,7 @@ fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
         PictureValue::CropTop => KeyParam::CropTop,
         PictureValue::CropBottom => KeyParam::CropBottom,
         PictureValue::CropSoftness => KeyParam::CropSoftness,
+        PictureValue::Distortion => KeyParam::Distortion,
         PictureValue::Opacity => KeyParam::Opacity,
         PictureValue::PositionX => KeyParam::PositionX,
         PictureValue::PositionY => KeyParam::PositionY,
@@ -4346,6 +4356,7 @@ impl Workspace {
             | KeyParam::LowerRotation => 0.5,
             KeyParam::Pitch
             | KeyParam::Yaw
+            | KeyParam::Distortion
             | KeyParam::CenterX
             | KeyParam::CenterY
             | KeyParam::BackgroundWidth

@@ -37,6 +37,7 @@ struct Memos {
     subjects: Memo<Detections>,
     tracks: Memo<Tracked>,
     shakes: Memo<Shake>,
+    lens: Memo<f64>,
     flows: Memo<WindowFlow>,
     transcripts: Mutex<Lru<(Origin, u32), Vec<Kept>, MEMOS_KEPT>>,
 }
@@ -870,6 +871,27 @@ impl Env for AvEnv {
             Shake::to_bytes,
             Shake::from_bytes,
         )
+    }
+
+    fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
+        let picture = serde_json::to_vec(plan).unwrap_or_default();
+        let key = format!(
+            "{}-{}-{frame}",
+            vidcut_av::lens::name(),
+            vidcut_core::fingerprint::digest(&picture),
+        );
+        let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
+        let v = measured(
+            &self.memos.lens,
+            analysis_of(media, &key),
+            || {
+                let decoder = crate::preferences::gpu_decoding().own_decoder();
+                vidcut_av::lens::measure(plan, frame, decoder.as_ref(), &source)
+            },
+            |d| d.to_le_bytes().to_vec(),
+            |b| b.try_into().ok().map(f64::from_le_bytes),
+        )?;
+        Ok(*v)
     }
 
     fn subject_masks(

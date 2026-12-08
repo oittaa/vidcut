@@ -28,6 +28,7 @@ pub mod hdr_check;
 pub mod hw;
 pub mod interpolate;
 pub mod isolate;
+pub mod lens;
 pub mod light;
 pub mod mask;
 pub mod media_tags;
