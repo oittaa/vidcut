@@ -54,6 +54,21 @@ use super::qualifiers::{
 };
 use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
 
+pub(super) fn graded_is_stale(
+    h: &Graded,
+    of: &GradeOf,
+    stored: &Grade,
+    node: Option<u32>,
+    frame: i64,
+    now: Instant,
+) -> bool {
+    h.of != *of
+        || Some(h.node) != node
+        || key_at(stored, h.node, h.frame) != key_at(stored, h.node, frame)
+        || h.sent
+            .is_some_and(|t| h.grade == *stored || now.saturating_duration_since(t) > LANDING)
+}
+
 impl Workspace {
     pub(in crate::gui) fn graded_wanted(&self) -> Option<(String, Picture)> {
         if self.effects_page.page != Page::Color {
@@ -431,12 +446,54 @@ impl Workspace {
         }
     }
 
+    fn settle_and_prune_graded(
+        &mut self,
+        ui: &Ui,
+        of: &GradeOf,
+        stored: &Grade,
+    ) -> (Option<u32>, Grade, i64, i64) {
+        self.settle_grade(of, stored);
+        let node = self.current_grade_node(stored);
+        let frame = self.grade_frame(of);
+        if let Some(h) = &self.effects_page.graded
+            && graded_is_stale(h, of, stored, node, frame, Instant::now())
+        {
+            self.effects_page.graded = None;
+        }
+        if self
+            .effects_page
+            .graded
+            .as_ref()
+            .is_some_and(|h| h.sent.is_some())
+        {
+            ui.ctx().request_repaint_after(LANDING);
+        }
+        let (grade, frame, at) = match &self.effects_page.graded {
+            Some(h) => (h.grade.clone(), h.frame, h.at),
+            None => (stored.clone(), frame, self.snap.timeline.position),
+        };
+        (node, grade, frame, at)
+    }
+
+    fn clear_stale_graded(&mut self, ui: &Ui) {
+        if self.effects_page.graded.is_some() {
+            match self.grade_shown() {
+                Some((of, _, stored)) => {
+                    self.settle_and_prune_graded(ui, &of, &stored);
+                }
+                None => self.effects_page.graded = None,
+            }
+        }
+    }
+
     pub(super) fn palette(&mut self, ui: &mut Ui) -> bool {
         if self.effects_page.palette == GradePalette::CameraRaw {
+            self.clear_stale_graded(ui);
             self.camera_raw_palette(ui);
             return false;
         }
         if self.effects_page.palette == GradePalette::Sizing {
+            self.clear_stale_graded(ui);
             self.sizing_palette(ui);
             return false;
         }
@@ -457,30 +514,7 @@ impl Workspace {
             }
             return false;
         };
-        self.settle_grade(&of, &stored);
-        let node = self.current_grade_node(&stored);
-        let frame = self.grade_frame(&of);
-        if let Some(h) = &self.effects_page.graded
-            && (h.of != of
-                || Some(h.node) != node
-                || key_at(&stored, h.node, h.frame) != key_at(&stored, h.node, frame)
-                || h.sent
-                    .is_some_and(|t| h.grade == stored || t.elapsed() > LANDING))
-        {
-            self.effects_page.graded = None;
-        }
-        if self
-            .effects_page
-            .graded
-            .as_ref()
-            .is_some_and(|h| h.sent.is_some())
-        {
-            ui.ctx().request_repaint_after(LANDING);
-        }
-        let (grade, frame, at) = match &self.effects_page.graded {
-            Some(h) => (h.grade.clone(), h.frame, h.at),
-            None => (stored.clone(), frame, self.snap.timeline.position),
-        };
+        let (node, grade, frame, at) = self.settle_and_prune_graded(ui, &of, &stored);
         let Some((n, g)) = node.and_then(|n| Some((n, held(&grade, n, frame)?.clone()))) else {
             let mixer = node.filter(|n| grade.node(*n).is_some_and(GradeNode::takes_keys));
             if let Some(n) = mixer {
@@ -926,20 +960,14 @@ impl Workspace {
             .resizable(true)
             .show(ctx, |ui| {
                 let Some((of, name, stored)) = self.grade_shown() else {
+                    self.effects_page.graded = None;
                     ui.label(match self.shown_level() {
                         GradeLevel::Timeline => "No Timeline",
                         _ => "No Clip at the Playhead",
                     });
                     return;
                 };
-                let node = self.current_grade_node(&stored);
-                let frame = self.grade_frame(&of);
-                let (grade, frame, at) = match &self.effects_page.graded {
-                    Some(h) if h.of == of && Some(h.node) == node => {
-                        (h.grade.clone(), h.frame, h.at)
-                    }
-                    _ => (stored.clone(), frame, self.snap.timeline.position),
-                };
+                let (node, grade, frame, at) = self.settle_and_prune_graded(ui, &of, &stored);
                 let Some((n, g)) = node.and_then(|n| Some((n, held(&grade, n, frame)?.clone())))
                 else {
                     ui.label("No Node Selected");
@@ -996,6 +1024,7 @@ impl Workspace {
                     }
                 }
             });
+        self.sync_picture_preview();
         if !open {
             self.send(
                 "gui.page",

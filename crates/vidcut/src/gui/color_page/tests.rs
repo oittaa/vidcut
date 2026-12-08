@@ -240,4 +240,63 @@ mod suite {
         assert_eq!(cleared.soft_clip, SoftClip::default());
         assert_eq!(cleared.curve_handles, base.curve_handles);
     }
+
+    #[test]
+    fn graded_is_stale_on_landing_timeout_node_or_keyframe_change() {
+        use super::super::model::{Graded, LANDING};
+        use super::super::palettes::graded_is_stale;
+        use std::time::{Duration, Instant};
+        use vidcut_core::model::{GradeKey, GradeKeyKind, KeyInput, KeyOutput};
+        use vidcut_core::ops::grade::GradeOf;
+
+        let mut stored = Grade::usual([1920.0, 1080.0]);
+        stored.node_mut(1).unwrap().keys.push(GradeKey {
+            frame: 10,
+            kind: GradeKeyKind::Static,
+            start: 0,
+            end: 0,
+            values: Corrector::default(),
+            key: KeyOutput::default(),
+            key_input: KeyInput::default(),
+            qualifier: Qualifier::default(),
+            mix: Vec::new(),
+            edl: false,
+        });
+        let mut edited = stored.clone();
+        if let GradeTool::Corrector(c) = &mut edited.node_mut(1).unwrap().tool {
+            c.contrast = 1.3;
+        }
+        let of = GradeOf::Clip("c1".into(), 1);
+        let t0 = Instant::now();
+        let mut held = Graded {
+            of: of.clone(),
+            node: 1,
+            frame: 0,
+            at: 0,
+            grade: edited,
+            sent: None,
+        };
+        assert!(!graded_is_stale(&held, &of, &stored, Some(1), 5, t0));
+        assert!(graded_is_stale(&held, &of, &stored, Some(1), 10, t0));
+        assert!(graded_is_stale(&held, &of, &stored, Some(2), 0, t0));
+        assert!(graded_is_stale(
+            &held,
+            &GradeOf::Timeline,
+            &stored,
+            Some(1),
+            0,
+            t0
+        ));
+        held.sent = Some(t0);
+        assert!(!graded_is_stale(&held, &of, &stored, Some(1), 0, t0));
+        assert!(graded_is_stale(
+            &held,
+            &of,
+            &stored,
+            Some(1),
+            0,
+            t0 + LANDING + Duration::from_millis(1)
+        ));
+        assert!(graded_is_stale(&held, &of, &held.grade, Some(1), 0, t0));
+    }
 }

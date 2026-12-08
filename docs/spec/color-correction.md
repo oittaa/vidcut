@@ -349,7 +349,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - A point moves only between its neighbors. The black point and the white point move too.
   - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve.
   - A double-click on the dot of an Intensity row sets it to 100. A drag on the dot changes the Intensity.
-  - Reset at the top of the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
+  - Reset in the Primaries palette keeps the curves, custom handles, Intensity values and Soft Clip.
   - Each keyframe of a corrector holds its curves, also the Hue and Sat curves. The editor shows the keyframe at the playhead or before it.
   - Between two keyframes, each curve is the blend of the two curves at each step of its render table. The render blends as in Resolve.
     - A keyframe added between two keyframes holds that blend, with a point at each step of the table.
@@ -361,7 +361,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - A click adds a point at the click, also away from the curve. A drag of a new point moves it. A right-click removes a point, but not an end point.
   - With no point selected, the fields show the values of a fresh curve and are grey.
   - A typed Input that puts a point past its neighbor does not move it. The field then shows the Input of the point.
-  - Reset at the top of the palette resets the shown curve only, as in the window. `grade.clear` with the palette `curves` resets all seven curves and Soft Clip.
+  - Reset at the top of the Curves palette or expanded window resets the shown curve mode. Custom mode resets the Custom curves, handles, Intensity values and Soft Clip. `grade.clear` with the palette `curves` resets all seven curves, handles, Intensity values and Soft Clip.
   - A changed Hue and Sat curve, custom handle or Soft Clip gives the node the Curves badge.
   - The picker comes later ([todo](../todo/color-page.md)).
   - A click that adds a point and a drag of that point are two undo steps ([todo](../todo/color-page.md)).
