@@ -412,6 +412,63 @@ impl Heard {
     }
 }
 
+/// The audio mix of a nested timeline: its Main 1 bus, played through the host
+/// clip's gain, pan, fades, speed and effects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Submix {
+    pub audio: Vec<Vec<AudioPiece>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strips: Vec<Strip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<BusMix>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ducking: Vec<Ducking>,
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub bus: usize,
+    pub channels: u16,
+    #[serde(default, skip_serializing_if = "zero_i64")]
+    pub lead_samples: i64,
+    #[serde(default, skip_serializing_if = "zero_i64")]
+    pub start_sample: i64,
+    pub samples: i64,
+    pub gain_db: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
+    #[serde(default = "normal_speed", skip_serializing_if = "is_normal_speed")]
+    pub speed: f64,
+    #[serde(default, skip_serializing_if = "crate::model::ElasticWave::is_off")]
+    pub elastic_wave: crate::model::ElasticWave,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<Box<Fade>>,
+    #[serde(default, skip_serializing_if = "<[Fade]>::is_empty")]
+    pub edges: Box<[Fade]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyed: Option<Box<Keyed>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_centered")]
+    pub pan: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_keyed: Option<Box<Keyed>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equalizer: Option<Box<crate::model::Equalizer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leveler: Option<Box<crate::model::DialogueLeveler>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressor: Option<Box<crate::model::ClipCompressor>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise_reduction: Option<Box<crate::model::NoiseReduction>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<Box<crate::model::Reverb>>,
+    #[serde(
+        default,
+        skip_serializing_if = "<[crate::model::AudioPlugin]>::is_empty"
+    )]
+    pub plugins: Box<[crate::model::AudioPlugin]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AudioPiece {
@@ -500,6 +557,7 @@ pub enum AudioPiece {
     Silence {
         samples: i64,
     },
+    Submix(Box<Submix>),
 }
 
 /// A clip's audio keyframes over a piece of its sound.
@@ -782,8 +840,38 @@ impl AudioPiece {
     pub fn samples(&self) -> i64 {
         match self {
             Self::Source { samples, .. } | Self::Silence { samples } => *samples,
+            Self::Submix(s) => s.samples,
         }
     }
+}
+
+fn is_nested_audio(p: &Project, c: &Clip) -> bool {
+    !c.video
+        && c.enabled
+        && c.compound
+            .as_deref()
+            .is_some_and(|id| crate::ops::nested::is_nested(p, id))
+}
+
+fn submix_project(p: &Project, cid: &str) -> Result<Option<Project>> {
+    let mut inner = p.clone();
+    inner.compound_path.clear();
+    if inner.checked_out_timeline() == Some(cid) {
+        return Ok(None);
+    }
+    if let Some(t) = inner.timelines.iter_mut().find(|t| t.id == cid) {
+        t.monitor = None;
+    }
+    let nested_ids: std::collections::HashSet<String> =
+        inner.timelines.iter().map(|t| t.id.clone()).collect();
+    inner.compounds.retain(|k| !nested_ids.contains(&k.id));
+    inner.open_timeline(cid)?;
+    if let Some(t) = inner.timelines.iter_mut().find(|t| t.id == cid) {
+        t.monitor = None;
+    }
+    inner.settings.sample_rate = p.settings.sample_rate;
+    crate::ops::nested::synced(&mut inner);
+    Ok(Some(inner))
 }
 
 pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
@@ -935,7 +1023,8 @@ fn row_lanes(
     let mut two: [(Vec<AudioPiece>, i64); 2] = [(Vec::new(), a), (Vec::new(), a)];
     let mut on = 0;
     for c in clips {
-        if c.audio.is_none() {
+        let nested = is_nested_audio(p, c);
+        if c.audio.is_none() && !nested {
             continue;
         }
         let (ra, rb) = (c.start, c.end());
@@ -960,6 +1049,11 @@ fn row_lanes(
         own.extend(under_fades(over, c, s.fps, s.sample_rate));
         let mut opening = true;
         let (lane, t) = &mut two[on];
+        let default_audio = crate::model::ClipAudio::of(0);
+        let inner_project = match nested {
+            true => submix_project(p, c.compound.as_deref().expect("nested timeline"))?,
+            false => None,
+        };
         for (x, y, f, falling) in [
             (start, head, into, false),
             (head, tail, None, false),
@@ -975,8 +1069,160 @@ fn row_lanes(
                     samples: sample(x) - sample(*t),
                 },
             );
-            let audio = c.audio.as_ref().expect("has audio");
+            let audio = c.audio.as_ref().unwrap_or(&default_audio);
             if audio.muted {
+                push_audio(
+                    lane,
+                    AudioPiece::Silence {
+                        samples: sample(y) - sample(x),
+                    },
+                );
+            } else if let Some(inner) = inner_project.as_ref() {
+                let inner_fps = inner.fps();
+                let host_fps = s.fps;
+                let rate = s.sample_rate;
+                let per_frame = f64::from(rate) / host_fps.as_f64();
+                let key_origin = c.content_at(c.start);
+                for (rx, ry) in split_at_fades(c.runs(x, y), around) {
+                    let run_samples = sample(ry) - sample(rx);
+                    if run_samples <= 0 {
+                        continue;
+                    }
+                    let speed = c.pace().rate(rx - c.start);
+                    if speed == 0.0 {
+                        push_audio(
+                            lane,
+                            AudioPiece::Silence {
+                                samples: run_samples,
+                            },
+                        );
+                        continue;
+                    }
+                    let since = host_fps.frame_to_sample(rx, rate)
+                        - host_fps.frame_to_sample(c.start, rate);
+                    let src0 = if c.speed.is_none() {
+                        host_fps.frame_to_sample(c.source_at(rx), rate)
+                    } else if c.constant_speed().is_some() {
+                        host_fps.frame_to_sample(c.source_in, rate)
+                            + (c.pace().sound(0.0) * per_frame + since as f64 * speed).round()
+                                as i64
+                    } else {
+                        let k = rx - c.start;
+                        let at = c.pace().sound_in(k, since as f64 / per_frame);
+                        host_fps.frame_to_sample(c.source_in, rate)
+                            + (at * per_frame).round() as i64
+                    };
+                    let src1 = src0 + (run_samples as f64 * speed).round() as i64;
+                    let (lo_s, hi_s) = (src0.min(src1).max(0), src0.max(src1).max(1));
+                    let ia = ((lo_s as f64 * inner_fps.as_f64() / f64::from(rate)).floor() as i64)
+                        .max(0);
+                    let ib = ((hi_s as f64 * inner_fps.as_f64() / f64::from(rate)).ceil() as i64)
+                        .max(ia + 1);
+                    let sub = super::plan::plan_submix(inner, ia, ib)?;
+                    if sub.audio.is_empty() {
+                        push_audio(
+                            lane,
+                            AudioPiece::Silence {
+                                samples: run_samples,
+                            },
+                        );
+                        continue;
+                    }
+                    let ia_s = inner_fps.frame_to_sample(ia, rate);
+                    let base_s = inner_fps.frame_to_sample(ia - sub.lead, rate);
+                    let lead_samples = (ia_s - base_s).max(0);
+                    let start_sample = (src0 - ia_s).max(0);
+                    let keyed_at = host_fps.frame_to_sample(key_origin, rate) as f64 + since as f64;
+                    let keyed = audio.is_keyed().then(|| {
+                        Box::new(Keyed {
+                            keys: audio.gain_keys.clone(),
+                            per_frame,
+                            at: keyed_at,
+                        })
+                    });
+                    let pan_keyed = (audio.pan_on && audio.is_pan_keyed()).then(|| {
+                        Box::new(Keyed {
+                            keys: audio.pan_keys.clone(),
+                            per_frame,
+                            at: keyed_at,
+                        })
+                    });
+                    let edges: Box<[Fade]> = around
+                        .iter()
+                        .filter(|f| f.frames.0 <= rx && rx < f.frames.1)
+                        .map(|f| Fade {
+                            at: abs(a) + sample(rx) - abs(f.frames.0),
+                            of: abs(f.frames.1) - abs(f.frames.0),
+                            falling: f.falling,
+                            curve: f.curve,
+                        })
+                        .chain(own.iter().map(|&(from, of, falling, curve)| Fade {
+                            at: abs(a) + sample(rx) - from,
+                            of,
+                            falling,
+                            curve,
+                        }))
+                        .collect();
+                    let piece = AudioPiece::Submix(Box::new(Submix {
+                        audio: sub.audio,
+                        strips: sub.strips,
+                        buses: sub.buses,
+                        ducking: sub.ducking,
+                        bus: 0,
+                        channels: sub.channels,
+                        lead_samples,
+                        start_sample,
+                        samples: run_samples,
+                        gain_db: if keyed.is_some() { 0.0 } else { audio.gain_db },
+                        silent: silent_fader,
+                        speed,
+                        elastic_wave: audio.elastic_wave,
+                        opens: opening,
+                        fade: fade(f, rx, falling).map(Box::new),
+                        edges,
+                        keyed,
+                        isolation: audio
+                            .voice_isolation
+                            .or(track.voice_isolation)
+                            .and_then(|v| v.heard()),
+                        pan: if pan_keyed.is_some() {
+                            0.0
+                        } else {
+                            audio.heard_pan()
+                        },
+                        pan_keyed,
+                        equalizer: audio
+                            .equalizer
+                            .clone()
+                            .filter(crate::model::Equalizer::heard)
+                            .map(Box::new),
+                        leveler: audio
+                            .dialogue_leveler
+                            .filter(crate::model::DialogueLeveler::heard)
+                            .map(Box::new),
+                        compressor: audio
+                            .compressor
+                            .filter(crate::model::ClipCompressor::heard)
+                            .map(Box::new),
+                        noise_reduction: audio
+                            .noise_reduction
+                            .filter(crate::model::NoiseReduction::heard)
+                            .map(Box::new),
+                        reverb: audio
+                            .reverb
+                            .filter(crate::model::Reverb::heard)
+                            .map(Box::new),
+                        plugins: audio
+                            .plugins
+                            .iter()
+                            .filter(|x| x.heard())
+                            .cloned()
+                            .collect(),
+                    }));
+                    opening = false;
+                    push_audio(lane, piece);
+                }
+            } else if nested {
                 push_audio(
                     lane,
                     AudioPiece::Silence {
@@ -1060,7 +1306,7 @@ fn row_lanes(
         );
         if lane
             .iter()
-            .any(|piece| matches!(piece, AudioPiece::Source { .. }))
+            .any(|piece| matches!(piece, AudioPiece::Source { .. } | AudioPiece::Submix(_)))
         {
             out.push(lane);
         }
@@ -1078,7 +1324,10 @@ pub(super) fn lead_for(p: &Project, within: Option<&Within>, a: i64, fps: Ration
     let mut lead = 0i64;
     let mut latest_before: Option<i64> = None;
     for (ti, track) in p.tracks.iter().enumerate() {
-        if track.every_clip().all(|c| c.audio.is_none()) {
+        if track
+            .every_clip()
+            .all(|c| c.audio.is_none() && !is_nested_audio(p, c))
+        {
             continue;
         }
         let chain = hosts(within, ti);
@@ -1098,9 +1347,12 @@ pub(super) fn lead_for(p: &Project, within: Option<&Within>, a: i64, fps: Ration
             .map_or(EVERY_FRAME, |i| i.shown);
         let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
         let mut track_latest: Option<i64> = None;
+        let default_audio = crate::model::ClipAudio::of(0);
         for c in track.every_clip() {
-            let Some(audio) = c.audio.as_ref().filter(|a| !a.muted) else {
-                continue;
+            let audio = match (&c.audio, is_nested_audio(p, c)) {
+                (Some(a), _) if !a.muted => a,
+                (None, true) => &default_audio,
+                _ => continue,
             };
             let into = fades
                 .iter()
@@ -1174,7 +1426,10 @@ pub(super) fn planned_audio(
     let mut strips = Vec::new();
     let mut strip_of = vec![None; p.tracks.len()];
     for (ti, track) in p.tracks.iter().enumerate() {
-        if track.every_clip().all(|c| c.audio.is_none()) {
+        if track
+            .every_clip()
+            .all(|c| c.audio.is_none() && !is_nested_audio(p, c))
+        {
             continue;
         }
         let chain = hosts(within, ti);

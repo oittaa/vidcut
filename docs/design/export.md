@@ -436,6 +436,7 @@ A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11
 - `FlatSide` draws these pieces with a `VideoFrames` of its own, into a float frame of the timeline size. Thus its tracks, transitions and titles take the usual path.
 - `FlatSide` keeps the alpha of the side, premultiplied. `VideoFrames::smooth_frame` mixes the alpha of the two sides at `Smooth::at` (`interpolate::matte_between`). A side that is a file or a generator is opaque.
 - A flat side in a compound clip keeps the `Placed` list of that compound clip (`VideoPiece::Flat`).
+- A nested timeline with an active timeline grade also renders through `VideoPiece::Flat` at the host timeline's size (`nested_flat_pieces`). `FlatSide` passes `timeline_grade` and `grade_from` into its inner `VideoFrames`.
 - With Faster, a gradient with keyframes stays on one source frame (`Generated::held`).
 - `VideoFrames::smooth_frame` draws the current frame of each side into 32-bit float RGB at the size of the timeline (`Look::fitted`, `Source::rgb_from`). `ColorSides` draws a generator's picture the same way.
 - `interpolate::between` makes the frame at `Smooth::at`.
@@ -581,6 +582,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
+  - A nested timeline audio clip renders through `AudioPiece::Submix` (`Submix`, `AudioSubplan`) instead of expanding inner tracks directly. `SubmixReader` runs an inner `AudioMix` on Main 1 (`B1`) and feeds its channels into the host clip and track strip.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
   - `AudioMix::planned` mixes the lanes of each strip apart. `Feed::levelled` runs the `Leveler`, and `Feed::pre_fx` applies Trim, Polarity and pre-FX stages.
   - `Feed::inserted` runs the inserts, then `Mixed::run_stages` runs post-FX stages in `EffectsOrder`, and `Mixed::finish_pan` applies unrouted pan.

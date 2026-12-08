@@ -10,7 +10,7 @@ use vidcut_core::model::{
     TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
-    AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
+    AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip, Submix,
 };
 
 use super::ahead::Ahead;
@@ -1041,8 +1041,30 @@ impl Paced {
     }
 
     fn read(&mut self, source: &mut SourceAudio, n: usize, out: &mut Vec<f32>) -> Result<()> {
-        let ch = usize::from(source.channels);
-        let rate = source.rate;
+        let (rate, channels, origin) = (source.rate, source.channels, self.origin);
+        self.read_from(
+            source,
+            rate,
+            channels,
+            n,
+            out,
+            |s, len, buf| s.read(len, buf),
+            |s, from| s.reposition(origin + from as f64 / f64::from(rate)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read_from<T>(
+        &mut self,
+        src: &mut T,
+        rate: u32,
+        channels: u16,
+        n: usize,
+        out: &mut Vec<f32>,
+        mut read_samples: impl FnMut(&mut T, usize, &mut Vec<f32>) -> Result<()>,
+        mut seek_sample: impl FnMut(&mut T, i64) -> Result<()>,
+    ) -> Result<()> {
+        let ch = usize::from(channels);
         if self.speed == 0.0 {
             out.resize(out.len() + n * ch, 0.0);
             return Ok(());
@@ -1052,7 +1074,7 @@ impl Paced {
             let chunk = (rate / 10).max(1) as i64;
             if self.speed > 0.0 {
                 let len = chunk.min(self.bound - self.next).max(0) as usize;
-                source.read(len, &mut self.scratch)?;
+                read_samples(src, len, &mut self.scratch)?;
                 self.next += len as i64;
                 self.scratch
                     .resize(self.scratch.len().max(chunk as usize * ch), 0.0);
@@ -1062,8 +1084,8 @@ impl Paced {
                 if len == 0 {
                     self.scratch.resize(chunk as usize * ch, 0.0);
                 } else {
-                    source.reposition(self.origin + from as f64 / f64::from(rate))?;
-                    source.read(len, &mut self.scratch)?;
+                    seek_sample(src, from)?;
+                    read_samples(src, len, &mut self.scratch)?;
                     let count = self.scratch.len() / ch;
                     for i in 0..count / 2 {
                         let (a, b) = (i * ch, (count - 1 - i) * ch);
@@ -1094,6 +1116,77 @@ impl Paced {
     }
 }
 
+struct SubmixReader {
+    mix: AudioMix,
+    in_channels: usize,
+    channels: u16,
+    rate: u32,
+    to_host: Option<Vec<f32>>,
+    lead: i64,
+    pos: i64,
+}
+
+impl SubmixReader {
+    fn open(s: &Submix, rate: u32, host_mask: u64, declick: i64) -> Self {
+        let mut mix = AudioMix::of(&s.audio, rate, s.channels, declick);
+        mix.duck(&s.ducking);
+        mix.arrange(&s.strips, &s.buses, s.bus);
+        let from_mask = channel_layout(s.channels).bits();
+        let to_host = conversion(from_mask, host_mask);
+        let channels = host_mask.count_ones() as u16;
+        Self {
+            mix,
+            in_channels: usize::from(s.channels.max(1)),
+            channels,
+            rate,
+            to_host,
+            lead: s.lead_samples.max(0),
+            pos: 0,
+        }
+    }
+
+    fn seek_to(&mut self, target: i64) -> Result<()> {
+        let target = target.max(0);
+        if target == self.pos {
+            return Ok(());
+        }
+        let from = (target - self.lead).max(0);
+        self.mix.seek(from);
+        let mut skip = (target - from) as usize;
+        while skip > 0 {
+            let chunk = skip.min(2048);
+            let _ = self.mix.read(chunk)?;
+            skip -= chunk;
+        }
+        self.pos = target;
+        Ok(())
+    }
+
+    fn read(&mut self, n: usize, out: &mut Vec<f32>) -> Result<()> {
+        if n == 0 {
+            return Ok(());
+        }
+        let raw = self.mix.read(n)?;
+        self.pos += n as i64;
+        let host_ch = usize::from(self.channels);
+        match self.to_host.as_deref() {
+            None => out.extend_from_slice(&raw),
+            Some(m) => {
+                let ins = self.in_channels;
+                let frames = raw.len() / ins;
+                out.reserve(frames * host_ch);
+                for frame in raw.chunks_exact(ins) {
+                    for row in m.chunks_exact(ins) {
+                        let v: f32 = row.iter().zip(frame).map(|(w, s)| w * s).sum();
+                        out.push(v);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn back_samples(rate: u32) -> i64 {
     (f64::from(rate) * BACK_SECS).round() as i64
 }
@@ -1104,6 +1197,7 @@ struct Lane {
     pos: i64,
     started: bool,
     source: Option<SourceAudio>,
+    submix: Option<Box<SubmixReader>>,
     paced: Option<Paced>,
     ahead: Ahead<SourceAudio, (PathBuf, u32, Heard, u64)>,
     declick: i64,
@@ -1134,6 +1228,7 @@ impl Lane {
             pos: 0,
             started: false,
             source: None,
+            submix: None,
             paced: None,
             ahead: Ahead::new(),
             declick,
@@ -1268,6 +1363,7 @@ impl Lane {
         self.at = left;
         self.ahead.forget();
         self.started = false;
+        self.submix = None;
         for (i, piece) in self.pieces.iter().enumerate() {
             let n = piece.samples();
             if left < n {
@@ -1585,6 +1681,224 @@ impl Lane {
                         out[(done + i) * ch + c] += self.scratch[i * ch + c] * g * side;
                     }
                 }
+            } else if let AudioPiece::Submix(s) = &piece {
+                let opens = take > 0 && (self.pos == 0 || !self.started);
+                if opens {
+                    self.paced = None;
+                    self.source = None;
+                    let mut reader = SubmixReader::open(s, rate, mask, self.declick);
+                    let origin = s.lead_samples + s.start_sample;
+                    if s.speed == 1.0 {
+                        reader.seek_to(origin + self.pos)?;
+                    } else {
+                        let preroll = (f64::from(rate) * PREROLL_SECS).round() as i64;
+                        let from = (self.pos - preroll).max(0);
+                        let at = origin + (from as f64 * s.speed).round() as i64;
+                        let bound = origin + (len as f64 * s.speed).round() as i64;
+                        let drop = (self.pos - from) as usize;
+                        let paced = Paced::new(
+                            (s.speed, s.elastic_wave),
+                            0.0,
+                            (at, bound),
+                            drop,
+                            rate,
+                            channels,
+                        );
+                        let first = if s.speed < 0.0 {
+                            (at - back_samples(rate)).max(bound)
+                        } else {
+                            at
+                        };
+                        reader.seek_to(first.max(0))?;
+                        self.paced = Some(paced);
+                    }
+                    self.submix = Some(Box::new(reader));
+                    self.isolator = match s.isolation {
+                        Some(amount) if amount > 0.0 => match crate::isolate::model() {
+                            Ok(model) => {
+                                let shared = s.channels == 1 && channels == 2;
+                                Some(Isolator::new(model, amount, rate, channels, shared)?)
+                            }
+                            Err(e) => {
+                                self.unheard.get_or_insert_with(|| match e {
+                                    Error::Missing(_) => format!(
+                                        "Voice Isolation isn't heard: its {} model isn't on \
+                                         this computer. Download it from a clip's menu or the Mixer.",
+                                        crate::models::size(crate::isolate::DPDFNET.bytes)
+                                    ),
+                                    e => format!("Voice Isolation isn't heard: {e}"),
+                                });
+                                None
+                            }
+                        },
+                        _ => None,
+                    };
+                    self.leveler = s
+                        .leveler
+                        .as_deref()
+                        .map(|l| Leveler::clip(*l, rate, channels));
+                    self.denoiser = s
+                        .noise_reduction
+                        .as_deref()
+                        .map(|n| Denoiser::new(*n, rate, channels));
+                    self.reverb = s
+                        .reverb
+                        .as_deref()
+                        .and_then(|r| Reverberator::new(*r, rate, channels));
+                    self.dynamics = s
+                        .compressor
+                        .as_deref()
+                        .map(|c| (*c, Dynamics::clip(c, rate, channels)));
+                    self.filter = s
+                        .equalizer
+                        .as_deref()
+                        .map(|e| Filter::new(e, rate, channels));
+                    self.plugin_fed = self.pos;
+                    self.sync_plugins(&s.plugins, rate, channels, true);
+                    self.started = true;
+                }
+                let sub = self.submix.as_mut().expect("open");
+                let (
+                    isolator,
+                    paced,
+                    denoiser,
+                    leveler_fx,
+                    reverb_fx,
+                    filter_fx,
+                    dynamics_fx,
+                    plugin_fed,
+                ) = (
+                    &mut self.isolator,
+                    &mut self.paced,
+                    &mut self.denoiser,
+                    &mut self.leveler,
+                    &mut self.reverb,
+                    &mut self.filter,
+                    &mut self.dynamics,
+                    &mut self.plugin_fed,
+                );
+                let mut pre_plugins = |hop: usize, part: &mut Vec<f32>| -> Result<()> {
+                    let live = hop.min((len - *plugin_fed).max(0) as usize);
+                    part.clear();
+                    if live > 0 {
+                        let mut read = |m: usize, dst: &mut Vec<f32>| -> Result<()> {
+                            let mut pull = |m: usize, dst: &mut Vec<f32>| -> Result<()> {
+                                match paced.as_mut() {
+                                    Some(p) => {
+                                        let (r, chs) = (sub.rate, sub.channels);
+                                        p.read_from(
+                                            &mut **sub,
+                                            r,
+                                            chs,
+                                            m,
+                                            dst,
+                                            |s, len, buf| s.read(len, buf),
+                                            |s, from| s.seek_to(from),
+                                        )
+                                    }
+                                    None => sub.read(m, dst),
+                                }
+                            };
+                            match isolator.as_mut() {
+                                Some(iso) => iso.read(m, dst, pull),
+                                None => pull(m, dst),
+                            }
+                        };
+                        let mut clean = |m: usize, dst: &mut Vec<f32>| -> Result<()> {
+                            match denoiser.as_mut() {
+                                Some(d) => d.read(m, dst, &mut read),
+                                None => read(m, dst),
+                            }
+                        };
+                        match leveler_fx.as_mut() {
+                            Some(leveler) => leveler.read(live, part, clean)?,
+                            None => clean(live, part)?,
+                        }
+                        part.resize(live * ch, 0.0);
+                        if let Some(reverb) = reverb_fx.as_mut() {
+                            reverb.run(&mut part[..live * ch]);
+                        }
+                        if let Some(filter) = filter_fx.as_mut() {
+                            filter.run(&mut part[..live * ch]);
+                        }
+                        if let Some((_, dynamics)) = dynamics_fx.as_mut() {
+                            dynamics.run(&mut part[..live * ch]);
+                        }
+                        *plugin_fed += live as i64;
+                    }
+                    if live < hop {
+                        part.resize(hop * ch, 0.0);
+                    }
+                    Ok(())
+                };
+                self.scratch.clear();
+                if self.plugins.is_empty() {
+                    pre_plugins(take, &mut self.scratch)?;
+                } else {
+                    run_clip_plugins(&mut self.plugins, take, &mut self.scratch, &mut pre_plugins)?;
+                    for (_, plugin) in &mut self.plugins {
+                        if let Some(msg) = plugin.take_warning() {
+                            self.unheard.get_or_insert(msg);
+                        }
+                    }
+                }
+                if let Some(msg) = self.submix.as_mut().and_then(|r| r.mix.unheard()) {
+                    self.unheard.get_or_insert_with(|| msg.to_string());
+                }
+                let trim = if self.bused { 1.0 } else { self.trim };
+                let gain = if s.silent && self.trim == 1.0 {
+                    0.0
+                } else {
+                    10f32.powf(s.gain_db as f32 / 20.0) * trim
+                };
+                let (track_pan, law) = (self.track_pan, self.track_law);
+                let (lefts, rights) = (channels_of(mask, LEFTS), channels_of(mask, RIGHTS));
+                let flat_sides =
+                    (ch >= 2 && s.pan_keyed.is_none()).then(|| law.clip_gains(s.pan, track_pan));
+                let mut block_sides = flat_sides;
+                let fade = self.declick.min(len / 2).max(1);
+                let before = self.piece.checked_sub(1).map(|i| &self.pieces[i]);
+                let after = self.pieces.get(self.piece + 1);
+                let fade_in = before.is_some()
+                    && !s.fade.as_ref().is_some_and(|f| f.starts_silent())
+                    && !s.edges.iter().any(Fade::starts_silent);
+                let fade_out = after.is_some()
+                    && !s.fade.as_ref().is_some_and(|f| f.ends_silent(len))
+                    && !s.edges.iter().any(|f| f.ends_silent(len));
+                for i in 0..take {
+                    let p = self.pos + i as i64;
+                    let mut g = gain;
+                    if let Some(f) = &s.fade {
+                        g *= f.gain(p) as f32;
+                    }
+                    g *= vidcut_core::render::edges_gain(&s.edges, p) as f32;
+                    if let Some(k) = &s.keyed {
+                        g *= k.gain(k.at + p as f64);
+                    }
+                    if fade_in && p < fade {
+                        g *= (p + 1) as f32 / fade as f32;
+                    }
+                    if fade_out && p >= len - fade {
+                        g *= (len - p) as f32 / fade as f32;
+                    }
+                    if let Some(dip) = &self.dip {
+                        g *= dip.gain(base + (done + i) as i64);
+                    }
+                    if ch >= 2
+                        && let Some(k) = &s.pan_keyed
+                        && i.is_multiple_of(PAN_STEP)
+                    {
+                        block_sides = Some(law.clip_gains(k.pan_at(k.at + p as f64), track_pan));
+                    }
+                    for c in 0..ch {
+                        let side = match block_sides {
+                            Some((left, _)) if lefts >> c & 1 == 1 => left,
+                            Some((_, right)) if rights >> c & 1 == 1 => right,
+                            _ => 1.0,
+                        };
+                        out[(done + i) * ch + c] += self.scratch[i * ch + c] * g * side;
+                    }
+                }
             }
             done += take;
             self.pos += take as i64;
@@ -1610,6 +1924,10 @@ impl Lane {
                         Some(k) => k.pan_at(k.at + left as f64),
                         None => *pan,
                     }),
+                    AudioPiece::Submix(s) => Some(match &s.pan_keyed {
+                        Some(k) => k.pan_at(k.at + left as f64),
+                        None => s.pan,
+                    }),
                     _ => None,
                 };
             }
@@ -1622,6 +1940,7 @@ impl Lane {
 fn leveler_of(piece: &AudioPiece) -> Option<vidcut_core::model::DialogueLeveler> {
     match piece {
         AudioPiece::Source { leveler, .. } => leveler.as_deref().copied(),
+        AudioPiece::Submix(s) => s.leveler.as_deref().copied(),
         AudioPiece::Silence { .. } => None,
     }
 }
@@ -1631,6 +1950,7 @@ fn noise_of(piece: &AudioPiece) -> Option<vidcut_core::model::NoiseReduction> {
         AudioPiece::Source {
             noise_reduction, ..
         } => noise_reduction.as_deref().copied(),
+        AudioPiece::Submix(s) => s.noise_reduction.as_deref().copied(),
         AudioPiece::Silence { .. } => None,
     }
 }
@@ -1638,6 +1958,7 @@ fn noise_of(piece: &AudioPiece) -> Option<vidcut_core::model::NoiseReduction> {
 fn reverb_of(piece: &AudioPiece) -> Option<vidcut_core::model::Reverb> {
     match piece {
         AudioPiece::Source { reverb, .. } => reverb.as_deref().copied(),
+        AudioPiece::Submix(s) => s.reverb.as_deref().copied(),
         AudioPiece::Silence { .. } => None,
     }
 }
@@ -1645,6 +1966,7 @@ fn reverb_of(piece: &AudioPiece) -> Option<vidcut_core::model::Reverb> {
 fn plugins_of(piece: &AudioPiece) -> &[AudioPlugin] {
     match piece {
         AudioPiece::Source { plugins, .. } => plugins,
+        AudioPiece::Submix(s) => &s.plugins,
         AudioPiece::Silence { .. } => &[],
     }
 }
@@ -1664,6 +1986,7 @@ fn run_clip_plugins(
 fn isolation_of(piece: &AudioPiece) -> Option<f64> {
     match piece {
         AudioPiece::Source { isolation, .. } => *isolation,
+        AudioPiece::Submix(s) => s.isolation,
         AudioPiece::Silence { .. } => None,
     }
 }
@@ -4265,5 +4588,56 @@ mod tests {
         let out = mix.read(4_000).unwrap();
         assert_eq!(out[500 * 2], 0.25);
         assert!(out[2_000 * 2..4_000 * 2].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn nested_timeline_submix_renders_main_one_bus_mix_through_host_fader() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("nested_mix.wav");
+        wav(&src, 2, 0.5);
+        let piece = AudioPiece::Submix(Box::new(vidcut_core::render::Submix {
+            audio: vec![vec![source_slice(&src, 4_000, Vec::new())]],
+            strips: vec![routed(TrackFormat::Stereo, vec![1])],
+            buses: vec![
+                bus(TrackFormat::Stereo, 0.0, false, vec![]),
+                bus(TrackFormat::Stereo, -6.0, false, vec![0]),
+            ],
+            ducking: Vec::new(),
+            bus: 0,
+            channels: 2,
+            lead_samples: 0,
+            start_sample: 0,
+            samples: 4_000,
+            gain_db: 0.0,
+            silent: false,
+            speed: 1.0,
+            elastic_wave: Default::default(),
+            opens: false,
+            fade: None,
+            edges: Vec::new().into(),
+            keyed: None,
+            isolation: None,
+            pan: 0.0,
+            pan_keyed: None,
+            equalizer: None,
+            leveler: None,
+            compressor: None,
+            noise_reduction: None,
+            reverb: None,
+            plugins: Vec::new().into(),
+        }));
+        let host_strip = Strip {
+            gain_db: -6.0,
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        let host_buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let mut mix = AudioMix::new(&[vec![piece]], RATE, 2, 0);
+        mix.arrange(&[host_strip], &host_buses, 0);
+        let out = mix.read(4_000).unwrap();
+        let sample = out[2_000 * 2];
+        assert!(
+            (sample - 0.1255).abs() < 0.002,
+            "expected ~0.1255 (-12 dB of 0.5), got {sample}"
+        );
     }
 }

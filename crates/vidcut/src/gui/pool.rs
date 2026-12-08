@@ -52,6 +52,8 @@ const NO_VALUE: &str = "---";
 pub(super) struct BinsUi {
     pub(super) targets: Vec<(Rect, String)>,
     pub(super) area: Option<Rect>,
+    pub(super) selected_timelines: Vec<String>,
+    pub(super) selected_compounds: Vec<String>,
     order: Vec<String>,
     open: Vec<String>,
     rename: Option<Rename>,
@@ -834,12 +836,26 @@ impl Workspace {
                     ),
                     false => format!("{}  {length}", k.name),
                 };
+                let picked = self.bins.selected_compounds.contains(&k.id);
                 let r = ui
-                    .selectable_label(on, label)
+                    .selectable_label(on || picked, label)
                     .interact(Sense::click_and_drag());
                 if r.clicked() {
                     on_name = true;
-                    self.compound_name_clicked(ui, k, frame);
+                    let cmd = ui.input(|i| i.modifiers.command);
+                    if cmd {
+                        if let Some(i) =
+                            self.bins.selected_compounds.iter().position(|x| x == &k.id)
+                        {
+                            self.bins.selected_compounds.remove(i);
+                        } else {
+                            self.bins.selected_compounds.push(k.id.clone());
+                        }
+                    } else {
+                        self.bins.selected_timelines.clear();
+                        self.bins.selected_compounds = vec![k.id.clone()];
+                        self.compound_name_clicked(ui, k, frame);
+                    }
                 }
                 if r.double_clicked() {
                     self.compound_click = None;
@@ -859,6 +875,11 @@ impl Workspace {
                     }
                     if ui.button("Open in Timeline").clicked() {
                         self.send("compound.open", json!({ "compound": k.id }));
+                        ui.close();
+                    }
+                    if ui.button("Create Timeline Using Selected Clips…").clicked() {
+                        let clips = self.selected_timeline_sources(Some(("compound", &k.id)));
+                        self.open_new_timeline_with(clips);
                         ui.close();
                     }
                     ui.separator();
@@ -1394,7 +1415,10 @@ impl Workspace {
     ) {
         painter.rect_filled(picture, CornerRadius::same(3), theme::colors().track);
         if let Some(f) = hovered_frame {
-            self.hover = Some((m.id.clone(), self.clip_frame(m, f)));
+            self.hover = Some(super::workspace::PoolHover::Media(
+                m.id.clone(),
+                self.clip_frame(m, f),
+            ));
         }
         match super::tiles::media_aspect(m) {
             _ if m.subtitles.is_some() => subtitle_card(painter, picture, m),
@@ -1631,7 +1655,10 @@ impl Workspace {
         let frames = self.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp.hover_pos().map(|pos| frame_at(film, pos.x, frames));
         if let Some(f) = hovered_frame {
-            self.hover = Some((m.id.clone(), self.clip_frame(m, f)));
+            self.hover = Some(super::workspace::PoolHover::Media(
+                m.id.clone(),
+                self.clip_frame(m, f),
+            ));
         }
         if let Some(color) = m.color.as_deref().and_then(theme::clip_color) {
             painter.rect_filled(header, CornerRadius::same(2), color.gamma_multiply(0.6));
@@ -2189,6 +2216,8 @@ impl Workspace {
                     .map(|s| s.to_string())
                     .collect();
             } else {
+                self.bins.selected_timelines.clear();
+                self.bins.selected_compounds.clear();
                 selection = vec![m.id.clone()];
             }
             self.send("selection.set", json!({ "media": selection }));
@@ -2240,6 +2269,14 @@ impl Workspace {
                 && ui.button("Open Sync Group…").clicked()
             {
                 self.open_sync_group(&group);
+                ui.close();
+            }
+            if m.matte.is_none()
+                && (m.info.video.is_some() || !m.info.audio.is_empty())
+                && ui.button("Create Timeline Using Selected Clips…").clicked()
+            {
+                let clips = self.selected_timeline_sources(Some(("media", &m.id)));
+                self.open_new_timeline_with(clips);
                 ui.close();
             }
             if m.matte.is_none()

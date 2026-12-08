@@ -56,7 +56,14 @@ fn find(p: &Project, id: &str) -> Result<(usize, usize)> {
         .ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
-fn place_cue(t: &mut SubtitleTrack, cue: Cue) {
+pub(crate) fn insert_track_at(p: &mut Project, at: usize, track: SubtitleTrack) -> usize {
+    let at = at.min(p.subtitles.len());
+    p.subtitles.insert(at, track);
+    renumber(p);
+    at
+}
+
+pub(crate) fn place_cue(t: &mut SubtitleTrack, cue: Cue) {
     let key = (cue.start, cue.end());
     let at = t.cues.partition_point(|c| (c.start, c.end()) <= key);
     t.cues.insert(at, cue);
@@ -370,7 +377,7 @@ pub fn checked_words(text: &str, duration: i64, words: &[i64]) -> Result<()> {
     Ok(())
 }
 
-fn store_times(times: &[i64], previous: &[CueWord]) -> Vec<CueWord> {
+pub(crate) fn store_times(times: &[i64], previous: &[CueWord]) -> Vec<CueWord> {
     if times.is_empty() {
         let last = previous.iter().rposition(|w| w.style.is_some());
         return match last {
@@ -393,7 +400,7 @@ fn store_times(times: &[i64], previous: &[CueWord]) -> Vec<CueWord> {
         .collect()
 }
 
-fn clamped(words: &[i64], shift: i64, duration: i64) -> Vec<i64> {
+pub(crate) fn clamped(words: &[i64], shift: i64, duration: i64) -> Vec<i64> {
     let mut last = 0;
     words
         .iter()
@@ -712,7 +719,7 @@ fn paste_track(p: &mut Project, from: &str) -> usize {
     add_shown_track(p, None)
 }
 
-fn overwrite(p: &mut Project, ti: usize, from: i64, to: i64) -> Result<()> {
+pub(crate) fn overwrite(p: &mut Project, ti: usize, from: i64, to: i64) -> Result<()> {
     let hit: Vec<(String, i64, i64)> = p.subtitles[ti]
         .cues
         .iter()

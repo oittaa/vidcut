@@ -850,6 +850,21 @@ impl SourceControls {
     }
 }
 
+/// One source to place in a new timeline (`timeline.new`). Give exactly one of
+/// `media`, `compound` or `timeline`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TimelineSource {
+    /// Media id (`m1`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub media: String,
+    /// A compound clip of the Media Pool, by id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound: Option<String>,
+    /// A timeline of the Media Pool, by id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
+}
+
 patch_struct! {
     /// A new timeline (File > New Timeline).
     pub struct TimelineNew {
@@ -868,6 +883,11 @@ patch_struct! {
         /// Its own settings in the place of the project's: each value given
         /// replaces the project's.
         own: TimelineFormat,
+        /// Sources from the Media Pool to append in order to the new timeline.
+        clips: Vec<TimelineSource>,
+        /// Use each source's marked In and Out when appending `clips`. Default:
+        /// `true`.
+        use_marks: bool,
     }
 
     /// A change to a timeline's settings.

@@ -108,9 +108,9 @@ pub enum VideoPiece {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         excluded: bool,
     },
-    /// A compound clip as one picture of the frame size, for a Smooth Cut.
-    /// Frame `k` is frame `skip + k` of its `pieces`. Past their end, their
-    /// last frame stays.
+    /// A compound clip or timeline-graded nested timeline as one picture of the
+    /// frame size. Frame `k` is frame `skip + k` of its `pieces`. Past their
+    /// end, their last frame stays.
     Flat {
         frames: i64,
         pieces: Arc<[VideoPiece]>,
@@ -121,6 +121,14 @@ pub enum VideoPiece {
         /// Its track is out of the render cache's User mode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         excluded: bool,
+        /// The nested timeline's own timeline grade, run on `pieces` before
+        /// `placed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline_grade: Option<Box<Grade>>,
+        /// Timeline frame corresponding to frame 0 of `pieces`, for keyed
+        /// `timeline_grade`.
+        #[serde(default, skip_serializing_if = "zero_i64")]
+        grade_from: i64,
     },
     /// Pictures over each other: `under`, then each of `over` on top of it,
     /// at its level while a dissolve plays (decision D50), each as long as
@@ -1395,6 +1403,8 @@ impl VideoPiece {
                 skip,
                 placed,
                 excluded,
+                timeline_grade,
+                grade_from,
                 ..
             } => Self::Flat {
                 frames,
@@ -1402,6 +1412,8 @@ impl VideoPiece {
                 skip: skip + k,
                 placed: placed.iter().map(|p| p.after(k)).collect(),
                 excluded: *excluded,
+                timeline_grade: timeline_grade.clone(),
+                grade_from: *grade_from,
             },
             Self::Mix { under, over } => Self::Mix {
                 under: Box::new(under.part(k, frames)),
@@ -1687,7 +1699,11 @@ pub fn image_of(m: &Media) -> Option<Image> {
 
 pub(crate) fn plays_inside(p: &Project, c: &Clip) -> bool {
     p.clip_compound(c).is_some_and(|k| match c.video {
-        true => !k.tracks.is_empty() && k.has_picture(),
-        false => !k.tracks.is_empty() && k.has_sound(),
+        true => {
+            !k.tracks.is_empty()
+                && k.has_picture()
+                && crate::ops::nested::active_grade(p, &k.id).is_none()
+        }
+        false => !k.tracks.is_empty() && k.has_sound() && !crate::ops::nested::is_nested(p, &k.id),
     })
 }

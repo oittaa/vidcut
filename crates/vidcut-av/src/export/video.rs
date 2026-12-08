@@ -1806,6 +1806,7 @@ impl FlatSide {
         if at < self.next {
             self.reader.read_pieces(&self.pieces);
             self.reader.forget_position();
+            self.reader.drawn = 0;
             self.next = 0;
         }
         while self.next < at {
@@ -1892,7 +1893,7 @@ pub struct VideoFrames {
     colored: Option<([u8; 3], frame::Video)>,
     generated: Lru<(Pattern, (u32, u32)), frame::Video, GENERATED_KEPT>,
     color_sides: ColorSides,
-    flats: Lru<(usize, (u32, u32)), FlatSide, FLATS_KEPT>,
+    flats: Lru<(u64, (u32, u32)), FlatSide, FLATS_KEPT>,
     mattes: Lru<(u64, (u32, u32)), FlatSide, MATTES_KEPT>,
     decoder: Option<crate::hw::GpuDecoder>,
     maker: Maker,
@@ -3089,8 +3090,15 @@ impl VideoFrames {
                                 };
                                 (self.generated_frame(pattern)?, how)
                             }
-                            VideoPiece::Flat { pieces, .. } => {
-                                let mut made = self.flat_picture(pieces, layer.position(k))?;
+                            VideoPiece::Flat {
+                                pieces,
+                                timeline_grade,
+                                grade_from,
+                                ..
+                            } => {
+                                let grade = timeline_grade.as_deref().map(|g| (g, *grade_from));
+                                let mut made =
+                                    self.flat_picture(pieces, grade, layer.position(k))?;
                                 self.black_metadata(&mut made)?;
                                 (made, Made::Generated)
                             }
@@ -4121,9 +4129,14 @@ impl VideoFrames {
         match layer {
             VideoPiece::Source { .. } => self.reading.get(i).copied().flatten().map(Side::File),
             VideoPiece::Generated { picture, .. } => picture.at(k).map(Side::Made),
-            VideoPiece::Flat { pieces, .. } => {
+            VideoPiece::Flat {
+                pieces,
+                timeline_grade,
+                grade_from,
+                ..
+            } => {
                 let mut hash = std::hash::DefaultHasher::new();
-                format!("{pieces:?}").hash(&mut hash);
+                format!("{pieces:?}|{timeline_grade:?}|{grade_from}").hash(&mut hash);
                 Some(Side::Flat(hash.finish(), layer.position(k)))
             }
             _ => None,
@@ -4133,10 +4146,16 @@ impl VideoFrames {
     fn flat_picture(
         &mut self,
         pieces: &std::sync::Arc<[VideoPiece]>,
+        grade: Option<(&Grade, i64)>,
         at: i64,
     ) -> Result<frame::Video> {
         let (w, h) = self.made_size();
-        let key = (std::sync::Arc::as_ptr(pieces).cast::<()>() as usize, (w, h));
+        let mut hash = std::hash::DefaultHasher::new();
+        (std::sync::Arc::as_ptr(pieces).cast::<()>() as usize).hash(&mut hash);
+        if let Some((g, from)) = grade {
+            format!("{g:?}|{from}").hash(&mut hash);
+        }
+        let key = (hash.finish(), (w, h));
         if self.flats.peek(&key).is_some_and(|f| !f.on_offscreen()) {
             self.flats.remove(&key);
         }
@@ -4145,6 +4164,9 @@ impl VideoFrames {
             let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
                 .writing_alpha(Some(AlphaOut::Premultiplied))
                 .with_resize_filter(self.resize_filter);
+            if let Some((g, from)) = grade {
+                reader = reader.with_timeline_grade(Some(g)).grading_from(from);
+            }
             reader.timeline = self.timeline;
             reader.decoder = self.decoder.clone();
             self.flats.insert(key, FlatSide::new(pieces, reader));
@@ -4212,11 +4234,19 @@ impl VideoFrames {
         let Some(layer) = piece.layers().get(j).map(|l| l.0) else {
             return Ok(None);
         };
-        let VideoPiece::Flat { pieces, .. } = layer else {
+        let VideoPiece::Flat {
+            pieces,
+            timeline_grade,
+            grade_from,
+            ..
+        } = layer
+        else {
             return Ok(None);
         };
         let k = (self.k - 1).max(0);
-        self.flat_picture(pieces, layer.position(k)).map(Some)
+        let grade = timeline_grade.as_deref().map(|g| (g, *grade_from));
+        self.flat_picture(pieces, grade, layer.position(k))
+            .map(Some)
     }
 
     fn smooth_frame(

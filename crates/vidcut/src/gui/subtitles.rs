@@ -1117,45 +1117,52 @@ impl Workspace {
         if self.timeline.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
-        let view = track.map(|t| {
-            let mut cues = t.cues.clone();
-            for ty in &typing {
-                let Some(c) = cues.iter_mut().find(|c| c.id == ty.cue) else {
-                    continue;
-                };
-                let text = vidcut_core::subtitles::normalize(&ty.text);
-                if c.has_times() && vidcut_core::subtitles::words(&text).len() != c.times().len() {
-                    c.words = vidcut_core::model::CueWord::from_times(
-                        &vidcut_core::subtitles::spread_words(&text, c.duration),
-                    );
-                }
-                c.text = text;
-                c.place = ty.place;
-                c.speaker = ty.speaker.clone();
-                c.color = ty.color.clone();
-                c.style = ty.style.clone();
-                if let Some(i) = ty.word
-                    && let Some(slot) = c.words.get_mut(i)
-                {
-                    slot.style = ty.word_style.clone();
-                } else if let Some(i) = ty.word
-                    && !c.has_times()
-                {
-                    c.words
-                        .resize(i + 1, vidcut_core::model::CueWord::default());
-                    if let Some(slot) = c.words.get_mut(i) {
+        let nested = vidcut_core::ops::nested::nested_subtitles(p);
+        let view = match track {
+            Some(t) => {
+                let mut cues = t.cues.to_vec();
+                for ty in &typing {
+                    let Some(c) = cues.iter_mut().find(|c| c.id == ty.cue) else {
+                        continue;
+                    };
+                    let text = vidcut_core::subtitles::normalize(&ty.text);
+                    if c.has_times()
+                        && vidcut_core::subtitles::words(&text).len() != c.times().len()
+                    {
+                        c.words = vidcut_core::model::CueWord::from_times(
+                            &vidcut_core::subtitles::spread_words(&text, c.duration),
+                        );
+                    }
+                    c.text = text;
+                    c.place = ty.place;
+                    c.speaker = ty.speaker.clone();
+                    c.color = ty.color.clone();
+                    c.style = ty.style.clone();
+                    if let Some(i) = ty.word
+                        && let Some(slot) = c.words.get_mut(i)
+                    {
                         slot.style = ty.word_style.clone();
+                    } else if let Some(i) = ty.word
+                        && !c.has_times()
+                    {
+                        c.words
+                            .resize(i + 1, vidcut_core::model::CueWord::default());
+                        if let Some(slot) = c.words.get_mut(i) {
+                            slot.style = ty.word_style.clone();
+                        }
                     }
                 }
+                let base = styling.unwrap_or_else(|| t.style.clone());
+                let (style, cues) =
+                    vidcut_core::ops::nested::merge_subtitles(p, &base, &cues, nested);
+                Some(vidcut_av::player::SubtitleView { style, cues })
             }
-            for c in &mut cues {
-                c.color = p.speakers.color_of(c);
-            }
-            vidcut_av::player::SubtitleView {
-                style: styling.unwrap_or_else(|| t.style.clone()),
-                cues: cues.to_vec(),
-            }
-        });
+            None if !nested.is_empty() => Some(vidcut_av::player::SubtitleView {
+                style: SubtitleStyle::default(),
+                cues: nested,
+            }),
+            None => None,
+        };
         self.timeline.subtitles_sent = Some(key);
         self.live.show_subtitles(view);
     }

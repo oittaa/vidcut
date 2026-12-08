@@ -45,7 +45,25 @@ pub(super) fn try_edit(
                 ops::set_marks(p, *part, Some(None), Some(None))?;
                 Value::Null
             }
-            Request::MarksClip { at, auto_select } => {
+            Request::MarksClip {
+                at,
+                auto_select,
+                timeline,
+            } => {
+                if let Some(q) = timeline {
+                    let id = ops::timelines::find(p, q)?;
+                    let open = p.open_id() == Some(id.as_str());
+                    let at = match at {
+                        Some(t) => timeline_context(p, &id, open.then_some(playhead).flatten())
+                            .ok_or_else(|| Error::not_found(format!("no timeline {q}")))?
+                            .resolve(t)?,
+                        None if open => playhead
+                            .ok_or_else(|| Error::usage("marks.clip needs `at` or a playhead"))?,
+                        None => return Err(Error::usage("marks.clip with `timeline` needs `at`")),
+                    };
+                    let marks = ops::mark_clip_timeline(p, &id, at, *auto_select)?;
+                    return Ok(marks_json(&marks));
+                }
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead

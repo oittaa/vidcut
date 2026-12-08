@@ -747,6 +747,8 @@ The bar and the Jobs button:
 - Loading a timeline to the Source Viewer sends `viewer.load` with `timeline`. `Live::load_source_timeline` holds its id in `Live.source_loaded_timeline`.
   - `SourceContent::Timeline` loads `render::timeline_tape` so the source player plays that timeline at its own rate.
   - `Snapshot::viewer_marks` reads that timeline's marks. `viewer.marks.set` and `viewer.marks.clear` write them through `media.marks.set` and `media.marks.clear` with `timeline`.
+  - `Live::swap_timeline_source` handles `viewer.swap` (`Action::SwapTimelineSource`). It exchanges the Source Viewer timeline and open timeline while keeping both playheads and marks.
+  - Dropping a timeline, compound clip or media item onto `Workspace.source_viewer_area` loads it into the Source Viewer. `PoolHover` tracks Filmstrip hover on media or timelines for In, Out and Mark Clip.
   - `StackedTimelines::source_open` shows that timeline in a read-only pane above the editable panes. `Workspace::edit_sources` and `ops::nested::placeable` edit it into the active timeline.
 - On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
   - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
@@ -755,9 +757,9 @@ The bar and the Jobs button:
   - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
   - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
 - F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
-- On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
-  - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
-  - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
+- On the Edit page, a double-click on a timeline clip or nested timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file or nested timeline.
+  - `TimelineSource` holds the clip, its file or `timeline`, the name, the marks and the source playhead, in `Live.source_timeline`.
+  - `SourceContent::TimelineClip` and `SourceContent::TimelineNestedClip` show it. `Live::refresh_source` drops it when another source shows.
   - Its source playhead is not in `Live.source_positions`. Why: the file keeps the playhead that it had in the Media Pool.
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
   - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.

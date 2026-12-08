@@ -89,6 +89,7 @@ pub(super) fn heard(plan: &RenderPlan) -> Vec<Vec<String>> {
                         ),
                     },
                     AudioPiece::Silence { samples } => format!("silence+{samples}"),
+                    AudioPiece::Submix(s) => format!("submix+{}", s.samples),
                 })
                 .collect()
         })

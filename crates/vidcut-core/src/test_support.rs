@@ -329,6 +329,7 @@ impl Env for FakeEnv {
             .flatten()
             .filter_map(|p| match p {
                 AudioPiece::Source { gain_db, .. } => Some(*gain_db),
+                AudioPiece::Submix(s) => Some(s.gain_db),
                 AudioPiece::Silence { .. } => None,
             })
             .collect();

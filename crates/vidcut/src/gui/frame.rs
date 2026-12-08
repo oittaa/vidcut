@@ -52,16 +52,10 @@ impl Frame {
         };
         let player = Player::new(plan, config, Box::new(ManualOutput::new()))
             .map_err(|e| failed(&e.to_string()))?;
-        player.set_subtitles(p.subtitles.iter().find(|t| t.shown).map(|t| {
-            let mut cues = t.cues.clone();
-            for c in &mut cues {
-                c.color = p.speakers.color_of(c);
-            }
-            SubtitleView {
-                style: t.style.clone(),
-                cues: cues.to_vec(),
-            }
-        }));
+        player.set_subtitles(
+            vidcut_core::ops::nested::shown_subtitles(p)
+                .map(|(style, cues)| SubtitleView { style, cues }),
+        );
         player.follow(t, 0.0);
         let started = Instant::now();
         let shown = loop {

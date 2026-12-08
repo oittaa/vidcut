@@ -1884,9 +1884,8 @@ pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
     gaps
 }
 
-pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
-    let mut tracks: Vec<&Track> = p
-        .tracks
+pub fn mark_clip_span_on(tracks: &[Track], at: i64, auto_select: bool) -> Option<(i64, i64)> {
+    let mut tracks: Vec<&Track> = tracks
         .iter()
         .filter(|t| !auto_select || t.auto_select)
         .collect();
@@ -1900,11 +1899,37 @@ pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i
         .or_else(|| tracks.iter().find_map(|t| gap_at(t, at)))
 }
 
+pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
+    mark_clip_span_on(&p.tracks, at, auto_select)
+}
+
 pub fn mark_clip(p: &mut Project, at: i64, auto_select: bool) -> Result<(i64, i64)> {
     let (a, b) = mark_clip_span(p, at, auto_select)
         .ok_or_else(|| Error::invalid(format!("no clip or gap under {}", p.timecode(at))))?;
     set_marks(p, None, Some(Some(a)), Some(Some(b)))?;
     Ok((a, b))
+}
+
+pub fn mark_clip_timeline(
+    p: &mut Project,
+    id: &str,
+    at: i64,
+    auto_select: bool,
+) -> Result<crate::model::Marks> {
+    let (a, b) = {
+        let (t, sheet) = p
+            .sheets()
+            .find(|(t, _)| t.id == id)
+            .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
+        let own = t
+            .own
+            .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
+        mark_clip_span_on(sheet.tracks, at, auto_select).ok_or_else(|| {
+            let tc = crate::time::format_timecode(at, own.fps, t.start_tc, own.counts_drop_frame());
+            Error::invalid(format!("no clip or gap under {tc}"))
+        })?
+    };
+    timelines::set_marks(p, id, None, Some(Some(a)), Some(Some(b)))
 }
 
 pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {

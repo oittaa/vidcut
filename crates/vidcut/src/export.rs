@@ -601,7 +601,11 @@ fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Resu
         SubtitlesAs::Burn => "burn in",
         _ => "put in the file",
     };
-    if chosen.is_empty() {
+    if chosen.is_empty()
+        && !(how == SubtitlesAs::Burn
+            && params.subtitles.is_none()
+            && !vidcut_core::ops::nested::nested_subtitles(p).is_empty())
+    {
         return Err(Error::invalid(format!(
             "no subtitle track is shown to {what}; name one in subtitles"
         )));
@@ -614,13 +618,12 @@ fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Resu
     Ok(chosen)
 }
 
-fn subtitle_track(
+fn export_cues(
     p: &Project,
-    ti: usize,
+    cues: &[Cue],
     (a, b): (i64, i64),
     rates: Option<Rates>,
-) -> engine::subtitles::Track {
-    let t = &p.subtitles[ti];
+) -> Vec<engine::subtitles::Cue> {
     let at_rate = |c: &Cue| {
         let mut c = c.clone();
         if let Some(r) = rates {
@@ -628,34 +631,76 @@ fn subtitle_track(
         }
         c
     };
+    cues.iter()
+        .map(at_rate)
+        .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
+        .map(|c| {
+            let cut = c.start.max(a) - c.start;
+            let mut keyed = c.clone();
+            keyed.move_keys(-cut);
+            engine::subtitles::Cue {
+                start: c.start.max(a) - a,
+                end: c.end().min(b) - a,
+                text: c.text.clone(),
+                place: c.place,
+                words: c.times().into_iter().map(|w| (w - cut).max(0)).collect(),
+                word_styles: c.words.iter().map(|w| w.style.clone()).collect(),
+                color: p.speakers.color_of(&c),
+                style: c.style.clone(),
+                picture: keyed.picture.as_deref().cloned(),
+            }
+        })
+        .collect()
+}
+
+fn subtitle_track(
+    p: &Project,
+    ti: usize,
+    range: (i64, i64),
+    rates: Option<Rates>,
+) -> engine::subtitles::Track {
+    let t = &p.subtitles[ti];
     engine::subtitles::Track {
         id: t.id.clone(),
         name: t.display_name(),
         language: t.language.clone(),
         shown: t.shown,
         style: t.style.clone(),
-        cues: t
-            .cues
-            .iter()
-            .map(at_rate)
-            .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
-            .map(|c| {
-                let cut = c.start.max(a) - c.start;
-                let mut keyed = c.clone();
-                keyed.move_keys(-cut);
-                engine::subtitles::Cue {
-                    start: c.start.max(a) - a,
-                    end: c.end().min(b) - a,
-                    text: c.text.clone(),
-                    place: c.place,
-                    words: c.times().into_iter().map(|w| (w - cut).max(0)).collect(),
-                    word_styles: c.words.iter().map(|w| w.style.clone()).collect(),
-                    color: p.speakers.color_of(&c),
-                    style: c.style.clone(),
-                    picture: keyed.picture.as_deref().cloned(),
-                }
+        cues: export_cues(p, &t.cues, range, rates),
+    }
+}
+
+fn burn_track(
+    p: &Project,
+    ti: Option<usize>,
+    range: (i64, i64),
+    rates: Option<Rates>,
+) -> Option<engine::subtitles::Track> {
+    let nested = vidcut_core::ops::nested::nested_subtitles(p);
+    match ti {
+        Some(ti) if nested.is_empty() => Some(subtitle_track(p, ti, range, rates)),
+        Some(ti) => {
+            let t = &p.subtitles[ti];
+            let (style, cues) =
+                vidcut_core::ops::nested::merge_subtitles(p, &t.style, &t.cues, nested);
+            Some(engine::subtitles::Track {
+                id: t.id.clone(),
+                name: t.display_name(),
+                language: t.language.clone(),
+                shown: t.shown,
+                style,
+                cues: export_cues(p, &cues, range, rates),
             })
-            .collect(),
+        }
+        None if !nested.is_empty() => Some(engine::subtitles::Track {
+            id: String::new(),
+            name: String::new(),
+            language: None,
+            shown: true,
+            style: vidcut_core::model::SubtitleStyle::default(),
+            cues: export_cues(p, &nested, range, rates),
+        }),
+        None => None,
     }
 }
 
@@ -698,17 +743,16 @@ fn add_subtitles(
     for o in outputs {
         let range = o.plan.range;
         let rates = Rates::new(p.fps(), o.plan.fps);
-        let made: Vec<engine::subtitles::Track> = tracks
-            .iter()
-            .map(|&ti| subtitle_track(p, ti, range, rates))
-            .collect();
         o.subtitles = match how {
             SubtitlesAs::Burn => engine::subtitles::Subtitles {
                 streams: Vec::new(),
-                burn: made.into_iter().next(),
+                burn: burn_track(p, tracks.first().copied(), range, rates),
             },
             _ => engine::subtitles::Subtitles {
-                streams: made,
+                streams: tracks
+                    .iter()
+                    .map(|&ti| subtitle_track(p, ti, range, rates))
+                    .collect(),
                 burn: None,
             },
         };
@@ -3935,5 +3979,53 @@ mod tests {
         let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, "t1", None, Some(&p), None);
         assert!(clip_is_dir);
         assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
+    }
+
+    #[test]
+    fn export_prepare_burns_nested_subtitles_only_when_burn_enabled() {
+        let dir = TempDir::new("nested-sub-burn");
+        let mut p = trailing_subtitle_project(true, true);
+        let mut t1_tl = p.new_timeline("Inner".into(), String::new());
+        t1_tl.tracks = std::mem::take(&mut p.tracks);
+        t1_tl.subtitles = std::mem::take(&mut p.subtitles);
+        let t1 = t1_tl.id.clone();
+        p.add_timeline(t1_tl);
+        let mut host = p.new_timeline("Host".into(), String::new());
+        let nested: vidcut_core::model::Clip = serde_json::from_value(json!({
+            "id": "c99",
+            "media": "",
+            "compound": t1,
+            "start": 0,
+            "duration": 240,
+            "source_in": 0,
+            "video": true,
+            "enabled": true,
+        }))
+        .unwrap();
+        host.tracks[0].clips.push(nested);
+        p.add_timeline(host);
+        vidcut_core::ops::nested::synced(&mut p);
+        assert!(p.subtitles.is_empty());
+
+        let off_params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("no_burn.mp4"),
+            "preset": "h264-master",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let off = prepare(&p, &off_params, None, &dir.0).unwrap();
+        assert!(off.outputs[0].subtitles.burn.is_none());
+
+        let burn_params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("burn.mp4"),
+            "preset": "h264-master",
+            "subtitles_as": "burn",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let burned = prepare(&p, &burn_params, None, &dir.0).unwrap();
+        let track = burned.outputs[0].subtitles.burn.as_ref().unwrap();
+        assert_eq!(track.cues.len(), 1);
+        assert_eq!(track.cues[0].text, "After clip");
     }
 }

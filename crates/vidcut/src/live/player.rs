@@ -64,7 +64,7 @@ pub struct Player {
     audio_device: Option<String>,
     plays_on: PlaysOn,
     pub audio_error: Option<String>,
-    subtitles: Option<engine::SubtitleView>,
+    subtitles: [Option<engine::SubtitleView>; 2],
     loudness: engine::LoudnessMeter,
 }
 
@@ -103,7 +103,7 @@ impl Player {
             audio_device: crate::preferences::audio_device(),
             plays_on: PlaysOn::Default,
             audio_error: None,
-            subtitles: None,
+            subtitles: [None, None],
             loudness: Arc::new(std::sync::Mutex::new(vidcut_core::loudness::Meter::new(
                 48_000,
                 vec![1.0, 1.0],
@@ -139,14 +139,19 @@ impl Player {
     }
 
     pub fn set_subtitles(&mut self, view: Option<engine::SubtitleView>) {
-        self.subtitles = view;
+        self.subtitles[PlayerId::Timeline.index()] = view;
+        self.show_subtitles();
+    }
+
+    pub fn set_source_subtitles(&mut self, view: Option<engine::SubtitleView>) {
+        self.subtitles[PlayerId::Source.index()] = view;
         self.show_subtitles();
     }
 
     fn show_subtitles(&self) {
         if let Some(e) = &self.engine {
-            let on = self.plays == Some(PlayerId::Timeline);
-            e.set_subtitles(self.subtitles.clone().filter(|_| on));
+            let view = self.plays.and_then(|id| self.subtitles[id.index()].clone());
+            e.set_subtitles(view);
         }
     }
 
@@ -203,7 +208,11 @@ impl Player {
         let frames = plan.frames;
         let i = id.index();
         if self.output.is_none() {
-            self.contents[i].frames = frames;
+            let c = &mut self.contents[i];
+            c.frames = frames;
+            if let Some(f) = at {
+                c.position = f.clamp(0, frames);
+            }
             return None;
         }
         with_end(&mut plan);

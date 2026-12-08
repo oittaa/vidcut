@@ -1084,14 +1084,16 @@ impl Render {
         if self.overwrite {
             p["overwrite"] = json!(true);
         }
-        if let Some(how) = self.subtitles
-            && !self.subtitle_tracks.is_empty()
-        {
-            p["subtitles"] = json!(self.subtitle_tracks);
-            if how != SubtitlesAs::File {
+        if let Some(how) = self.subtitles {
+            if !self.subtitle_tracks.is_empty() {
+                p["subtitles"] = json!(self.subtitle_tracks);
+                if how != SubtitlesAs::File {
+                    p["subtitles_as"] = json!(how);
+                } else if self.subtitle_format != SubtitleFormat::Srt {
+                    p["subtitle_format"] = json!(self.subtitle_format);
+                }
+            } else if how == SubtitlesAs::Burn {
                 p["subtitles_as"] = json!(how);
-            } else if self.subtitle_format != SubtitleFormat::Srt {
-                p["subtitle_format"] = json!(self.subtitle_format);
             }
         }
         if !self.more.is_empty() {
@@ -3436,10 +3438,19 @@ fn choice<T: PartialEq>(
     .inner
 }
 
-fn subtitles_form(ui: &mut egui::Ui, d: &mut Render, tracks: &[(String, String, bool)]) {
+fn subtitles_form(
+    ui: &mut egui::Ui,
+    d: &mut Render,
+    tracks: &[(String, String, bool)],
+    has_nested: bool,
+) {
     let mut on = d.subtitles.is_some();
     if ui.checkbox(&mut on, "Export subtitles").changed() {
-        d.subtitles = on.then_some(SubtitlesAs::File);
+        d.subtitles = on.then_some(if tracks.is_empty() && has_nested {
+            SubtitlesAs::Burn
+        } else {
+            SubtitlesAs::File
+        });
         if on && d.subtitle_tracks.is_empty() {
             let shown = tracks.iter().find(|t| t.2).or(tracks.first());
             d.subtitle_tracks = shown.map(|t| t.0.clone()).into_iter().collect();
@@ -3448,6 +3459,7 @@ fn subtitles_form(ui: &mut egui::Ui, d: &mut Render, tracks: &[(String, String, 
     let Some(mut how) = d.subtitles else {
         return;
     };
+    let no_host = tracks.is_empty().then(|| "No subtitle track".to_string());
     egui::Grid::new("export-subtitles")
         .num_columns(2)
         .spacing([12.0, 6.0])
@@ -3459,13 +3471,15 @@ fn subtitles_form(ui: &mut egui::Ui, d: &mut Render, tracks: &[(String, String, 
                     &mut how,
                     SubtitlesAs::File,
                     "Separate files".into(),
-                    None,
+                    no_host.clone(),
                 );
-                let stream_why = d.settings.container.subtitle_codec().is_none().then(|| {
-                    format!(
-                        ".{} files hold no subtitle streams",
-                        d.settings.container.extension()
-                    )
+                let stream_why = no_host.clone().or_else(|| {
+                    d.settings.container.subtitle_codec().is_none().then(|| {
+                        format!(
+                            ".{} files hold no subtitle streams",
+                            d.settings.container.extension()
+                        )
+                    })
                 });
                 choice(
                     ui,
@@ -3488,7 +3502,7 @@ fn subtitles_form(ui: &mut egui::Ui, d: &mut Render, tracks: &[(String, String, 
                 );
             });
             ui.end_row();
-            if how == SubtitlesAs::File {
+            if how == SubtitlesAs::File && !tracks.is_empty() {
                 ui.label("Files");
                 ui.horizontal(|ui| {
                     for (format, name) in [
@@ -3501,40 +3515,42 @@ fn subtitles_form(ui: &mut egui::Ui, d: &mut Render, tracks: &[(String, String, 
                 });
                 ui.end_row();
             }
-            ui.label(if how == SubtitlesAs::Burn {
-                "Track"
-            } else {
-                "Tracks"
-            });
-            ui.horizontal_wrapped(|ui| {
-                let mut chosen = d.subtitle_tracks.clone();
-                for (id, name, _) in tracks {
-                    if how == SubtitlesAs::Burn {
-                        let on = chosen.first() == Some(id);
-                        if ui.radio(on, name).clicked() {
-                            chosen = vec![id.clone()];
-                        }
-                    } else {
-                        let mut on = chosen.contains(id);
-                        if ui.checkbox(&mut on, name).changed() {
-                            if on {
-                                chosen.push(id.clone());
-                            } else {
-                                chosen.retain(|c| c != id);
+            if !tracks.is_empty() {
+                ui.label(if how == SubtitlesAs::Burn {
+                    "Track"
+                } else {
+                    "Tracks"
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let mut chosen = d.subtitle_tracks.clone();
+                    for (id, name, _) in tracks {
+                        if how == SubtitlesAs::Burn {
+                            let on = chosen.first() == Some(id);
+                            if ui.radio(on, name).clicked() {
+                                chosen = vec![id.clone()];
+                            }
+                        } else {
+                            let mut on = chosen.contains(id);
+                            if ui.checkbox(&mut on, name).changed() {
+                                if on {
+                                    chosen.push(id.clone());
+                                } else {
+                                    chosen.retain(|c| c != id);
+                                }
                             }
                         }
                     }
-                }
-                if how == SubtitlesAs::Burn {
-                    chosen.truncate(1);
-                }
-                d.subtitle_tracks = tracks
-                    .iter()
-                    .filter(|t| chosen.contains(&t.0))
-                    .map(|t| t.0.clone())
-                    .collect();
-            });
-            ui.end_row();
+                    if how == SubtitlesAs::Burn {
+                        chosen.truncate(1);
+                    }
+                    d.subtitle_tracks = tracks
+                        .iter()
+                        .filter(|t| chosen.contains(&t.0))
+                        .map(|t| t.0.clone())
+                        .collect();
+                });
+                ui.end_row();
+            }
         });
     d.subtitles = Some(how);
 }
@@ -4529,14 +4545,15 @@ pub(super) fn subtitle_settings(
     ui: &mut egui::Ui,
     d: &mut Render,
     tracks: &[(String, String, bool)],
+    has_nested: bool,
 ) {
-    if tracks.is_empty() {
+    if tracks.is_empty() && !has_nested {
         return;
     }
     egui::CollapsingHeader::new("Subtitle Settings")
         .id_salt("export-subtitle-settings")
         .default_open(d.subtitles.is_some())
-        .show_unindented(ui, |ui| subtitles_form(ui, d, tracks));
+        .show_unindented(ui, |ui| subtitles_form(ui, d, tracks, has_nested));
 }
 
 pub(super) fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Option<&Path>) {

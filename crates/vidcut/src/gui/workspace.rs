@@ -80,6 +80,12 @@ pub struct NodeShots {
     pub cells: Vec<(u32, egui::Rect, egui::Vec2)>,
 }
 
+#[derive(Clone)]
+pub(super) enum PoolHover {
+    Media(String, i64),
+    Timeline(String, i64),
+}
+
 pub struct Workspace {
     pub(super) live: live::Handle,
     pub(super) snap: Arc<Snapshot>,
@@ -115,7 +121,7 @@ pub struct Workspace {
     pub(super) compound_click: Option<super::compound::CompoundClick>,
     pub(super) compound_rename: Option<super::compound::CompoundRename>,
     pub(super) edit_subclip: Option<super::subclip::EditSubclip>,
-    pub(super) hover: Option<(String, i64)>,
+    pub(super) hover: Option<PoolHover>,
     pub(super) pool_clicked: Option<String>,
     pub(super) left: LeftTab,
     pub(super) titles: super::title_browser::Browser,
@@ -155,6 +161,7 @@ pub struct Workspace {
     pub(super) edit_page: super::edit_page::EditPage,
     pub(super) index_view: super::edit_index::IndexView,
     pub(super) overlay_area: Option<egui::Rect>,
+    pub(super) source_viewer_area: Option<egui::Rect>,
     pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
     pub(super) asked: bool,
@@ -351,6 +358,7 @@ impl Workspace {
             edit_page: Default::default(),
             index_view: Default::default(),
             overlay_area: None,
+            source_viewer_area: None,
             page_clips: Default::default(),
             key_tray: false,
             asked: false,
@@ -1870,6 +1878,18 @@ impl Workspace {
                     self.open_keyframes();
                     ui.close();
                 }
+                let swap_key = self
+                    .snap
+                    .bindings
+                    .first(Action::SwapTimelineSource)
+                    .unwrap_or_default();
+                let can_swap = self.snap.loaded_source_timeline().is_some();
+                let swap =
+                    egui::Button::new("Swap Timeline and Source Viewer").shortcut_text(swap_key);
+                if ui.add_enabled(can_swap, swap).clicked() {
+                    self.send("viewer.swap", json!({}));
+                    ui.close();
+                }
                 let mut on = self.snap.audio_scrubbing;
                 if ui.checkbox(&mut on, "Audio Scrubbing").clicked() {
                     self.send("player.audio_scrubbing", json!({ "on": on }));
@@ -2450,6 +2470,11 @@ impl Workspace {
             if fired.pressed(Action::MatchFrame) {
                 self.send("viewer.match_frame", json!({}));
             }
+            if fired.pressed(Action::SwapTimelineSource)
+                && self.snap.loaded_source_timeline().is_some()
+            {
+                self.send("viewer.swap", json!({}));
+            }
         }
         self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
@@ -3000,11 +3025,39 @@ impl Workspace {
         markers.into_iter().flatten().map(|k| k.at).collect()
     }
 
+    fn timeline_frames(&self, id: &str) -> i64 {
+        self.project()
+            .and_then(|p| p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.end()))
+            .unwrap_or(0)
+    }
+
     pub(super) fn mark_clip(&self) {
         if self.effects_page.page == Page::Export {
             return;
         }
+        if let Some(PoolHover::Timeline(id, f)) = &self.hover {
+            let auto_select = self.effects_page.page == Page::Edit;
+            self.send(
+                "marks.clip",
+                json!({ "timeline": id, "at": f, "auto_select": auto_select }),
+            );
+            return;
+        }
         if self.hover.is_none() && self.snap.viewer == ViewerMode::SourceTape {
+            return;
+        }
+        if self.hover.is_none()
+            && let Some(t) = self.snap.open_source_timeline()
+        {
+            let auto_select = self.effects_page.page == Page::Edit;
+            self.send(
+                "marks.clip",
+                json!({
+                    "timeline": t.id,
+                    "at": self.snap.source.position,
+                    "auto_select": auto_select,
+                }),
+            );
             return;
         }
         if self.hover.is_none() && self.snap.viewer_marks().is_some() {
@@ -3053,6 +3106,18 @@ impl Workspace {
             self.export_mark(is_in);
             return;
         }
+        if let Some(PoolHover::Timeline(id, f)) = &self.hover {
+            let frames = self.timeline_frames(id);
+            if frames > 0 {
+                let key = if is_in { "in" } else { "out" };
+                let value = if is_in { *f } else { f + 1 };
+                self.send(
+                    "media.marks.set",
+                    json!({ "timeline": id, key: value.clamp(0, frames) }),
+                );
+            }
+            return;
+        }
         if self.hover.is_none() && self.snap.viewer == ViewerMode::SourceTape {
             let order = self.tape_order();
             if order.is_empty() {
@@ -3095,7 +3160,8 @@ impl Workspace {
 
     fn mark_target(&self) -> (Option<String>, i64) {
         match (&self.hover, self.snap.source_at()) {
-            (Some((m, f)), _) => (Some(m.clone()), *f),
+            (Some(PoolHover::Media(m, f)), _) => (Some(m.clone()), *f),
+            (Some(PoolHover::Timeline(_, f)), _) => (None, *f),
             (None, Some((m, f))) => (Some(m.to_string()), f),
             (None, None) => (None, self.snap.timeline.position),
         }
@@ -3247,6 +3313,17 @@ impl Workspace {
         if self.effects_page.page == Page::Export {
             self.export_clear_marks();
             return;
+        }
+        match &self.hover {
+            Some(PoolHover::Timeline(id, _)) => {
+                self.send("media.marks.clear", json!({ "timeline": id }));
+                return;
+            }
+            Some(PoolHover::Media(id, _)) => {
+                self.send("media.marks.clear", json!({ "media": id }));
+                return;
+            }
+            None => {}
         }
         if self.snap.viewer == ViewerMode::SourceTape {
             let media = self.snap.source_at().map(|(m, _)| m.to_string());

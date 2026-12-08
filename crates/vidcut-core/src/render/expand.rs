@@ -155,8 +155,20 @@ pub const NESTED: usize = 8;
 
 pub(super) type Nesting<'a> = (Option<&'a Nest>, &'a [Placed]);
 
-pub(super) fn visible(t: &Track, c: &Clip) -> bool {
-    t.video_enabled && c.enabled && c.video && (!c.is_block() || c.generates() || c.adjustment)
+pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
+    c.video
+        && c.compound
+            .as_deref()
+            .is_some_and(|id| crate::ops::nested::active_grade(p, id).is_some())
+        && p.clip_compound(c)
+            .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
+}
+
+pub(super) fn visible(p: &Project, t: &Track, c: &Clip) -> bool {
+    t.video_enabled
+        && c.enabled
+        && c.video
+        && (!c.is_block() || c.generates() || c.adjustment || graded_nested(p, c))
 }
 
 pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) -> Vec<&'a Clip> {
@@ -181,7 +193,7 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
 pub(super) fn shown_inside(p: &Project, n: &Track, x: &Clip, t: i64, depth: usize) -> bool {
     let holds =
         n.video_enabled && x.enabled && !pictures_at(p, x, x.source_at(t), depth - 1).is_empty();
-    visible(n, x) || holds
+    visible(p, n, x) || holds
 }
 
 pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
@@ -1017,6 +1029,39 @@ fn held_on(n: &Track, c: &Clip, t: &Transition, cut: i64) -> Laid {
         transitions: vec![t.clone()],
         held: true,
     }
+}
+
+pub(super) fn nested_flat_pieces(
+    p: &Project,
+    whole: &Clip,
+    frames: (i64, i64),
+) -> Result<(Arc<[VideoPiece]>, crate::model::Grade, i64)> {
+    let cid = whole.compound.as_deref().expect("nested timeline clip");
+    let (mut grade, inner_fps) =
+        crate::ops::nested::active_grade(p, cid).expect("active timeline grade");
+    let mut clip = whole.clone();
+    clip.audio = None;
+    clip.picture = None;
+    let mut track = Track::new(crate::ops::MAIN, TrackKind::Video);
+    track.clips = vec![clip].into();
+    let mut alone = p.clone();
+    alone.tracks = vec![track].into();
+    if let Some(t) = alone.timelines.iter_mut().find(|t| t.id == cid) {
+        t.grade = None;
+    }
+    let pieces = super::plan::video_span(&alone, frames.0, frames.1)?;
+    if let Some(r) = crate::ops::conform::Rates::new(inner_fps, p.fps()) {
+        grade.map_key_frames(|f| r.frame(f));
+    }
+    let grade_from = whole.source_at(frames.0);
+    super::follow::resolve_grade_follows(
+        p,
+        &mut grade,
+        (grade_from, grade_from + frames.1 - frames.0),
+        grade_from,
+        None,
+    );
+    Ok((pieces.into(), grade, grade_from))
 }
 
 pub(super) fn flat_pieces(

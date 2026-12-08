@@ -696,3 +696,157 @@ fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio(
         ]
     );
 }
+
+#[test]
+fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let t1 = f.editor.project().open_id().unwrap().to_string();
+    f.append("m1", 0, 48);
+    req(
+        &mut f,
+        "subtitles.add",
+        json!({"at": "10f", "duration": "20f", "text": "Inner Sub"}),
+    );
+    req(
+        &mut f,
+        "grade.set",
+        json!({"timeline": true, "gain": [1.3, 1.0, 1.0, 1.0]}),
+    );
+    req(&mut f, "timeline.new", json!({"name": "Host"}));
+    req(
+        &mut f,
+        "edit.append",
+        json!({"timeline": t1, "range": "4f..36f"}),
+    );
+    let p = f.editor.project();
+    assert!(p.subtitles.is_empty());
+    let plan = flatten_video(p, 0, 32).unwrap();
+    assert!(plan.changes_light());
+    let flat = match &plan.video[0] {
+        VideoPiece::Flat { .. } => &plan.video[0],
+        VideoPiece::Mix { over, .. } => &over[0].piece,
+        other => panic!("expected Flat or Mix, got {other:?}"),
+    };
+    match flat {
+        VideoPiece::Flat {
+            timeline_grade,
+            grade_from,
+            frames,
+            ..
+        } => {
+            assert!(timeline_grade.is_some());
+            assert_eq!((*grade_from, *frames), (4, 32));
+        }
+        other => panic!("expected Flat with inner timeline grade, got {other:?}"),
+    }
+    let (_, cues) = crate::ops::nested::shown_subtitles(p).unwrap();
+    assert_eq!(cues.len(), 1);
+    assert_eq!(
+        (cues[0].text.as_str(), cues[0].start, cues[0].duration),
+        ("Inner Sub", 6, 20)
+    );
+}
+
+#[test]
+fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    req(
+        &mut f,
+        "timeline.new",
+        json!({"name": "Vertical", "own": {"width": 1080, "height": 1920}}),
+    );
+    let vert = f.editor.project().open_id().unwrap().to_string();
+    f.append("m1", 0, 24);
+    req(
+        &mut f,
+        "timeline.new",
+        json!({"name": "UHD", "own": {"width": 3840, "height": 2160}}),
+    );
+    req(&mut f, "edit.append", json!({"timeline": vert}));
+    let clip = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+
+    let unmapped_of = |plan: &RenderPlan| -> Vec<bool> {
+        let src = match &plan.video[0] {
+            VideoPiece::Source { placed, .. } => placed,
+            VideoPiece::Mix { over, .. } => match &over[0].piece {
+                VideoPiece::Source { placed, .. } => placed,
+                other => panic!("expected Source in Mix, got {other:?}"),
+            },
+            other => panic!("expected Source or Mix, got {other:?}"),
+        };
+        src.iter().map(|p| p.mapped.is_none()).collect()
+    };
+    let fit = flatten_video(f.editor.project(), 0, 24).unwrap();
+    assert_eq!((fit.width, fit.height), (3840, 2160));
+    assert_eq!(unmapped_of(&fit), vec![true, true]);
+    req(
+        &mut f,
+        "picture.set",
+        json!({"clips": [clip], "scaling": "stretch"}),
+    );
+    let stretch = flatten_video(f.editor.project(), 0, 24).unwrap();
+    assert_eq!(unmapped_of(&stretch), vec![true, true]);
+
+    req(&mut f, "timeline.open", json!({"timeline": vert}));
+    req(
+        &mut f,
+        "grade.set",
+        json!({"timeline": true, "gain": [1.2, 1.0, 1.0, 1.0]}),
+    );
+    req(&mut f, "timeline.open", json!({"timeline": "UHD"}));
+    let graded = flatten_video(f.editor.project(), 0, 24).unwrap();
+    let outer = match &graded.video[0] {
+        VideoPiece::Flat { .. } => &graded.video[0],
+        VideoPiece::Mix { over, .. } => &over[0].piece,
+        other => panic!("expected Flat or Mix, got {other:?}"),
+    };
+    let flat_placed = match outer {
+        VideoPiece::Flat { pieces, .. } => match &pieces[0] {
+            VideoPiece::Source { placed, .. } => placed,
+            VideoPiece::Mix { over, .. } => match &over[0].piece {
+                VideoPiece::Source { placed, .. } => placed,
+                other => panic!("expected Source in Flat Mix, got {other:?}"),
+            },
+            other => panic!("expected inner Source, got {other:?}"),
+        },
+        other => panic!("expected Flat, got {other:?}"),
+    };
+    assert!(flat_placed.iter().all(|p| p.mapped.is_none()));
+}
+
+#[test]
+fn nested_timeline_audio_emits_submix_with_main_one() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let t1 = f.editor.project().open_id().unwrap().to_string();
+    f.append("m1", 0, 24);
+    req(
+        &mut f,
+        "bus.add",
+        json!({"name": "Sub", "format": "stereo"}),
+    );
+    req(
+        &mut f,
+        "bus.set",
+        json!({"bus": "B2", "outputs": ["B1"], "volume_db": -6.0}),
+    );
+    req(
+        &mut f,
+        "track.set",
+        json!({"track": "A1", "outputs": ["B2"]}),
+    );
+    req(&mut f, "timeline.set", json!({"monitor": "B2"}));
+    req(&mut f, "timeline.new", json!({"name": "Host"}));
+    req(&mut f, "edit.append", json!({"timeline": t1}));
+    let plan = flatten(f.editor.project(), 0, 24).unwrap();
+    let sub = plan
+        .audio
+        .iter()
+        .flatten()
+        .find_map(|pc| match pc {
+            AudioPiece::Submix(s) => Some(s),
+            _ => None,
+        })
+        .expect("nested audio submix");
+    assert_eq!(sub.bus, 0);
+    assert_eq!(sub.buses.len(), 2);
+}
