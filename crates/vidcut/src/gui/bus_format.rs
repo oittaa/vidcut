@@ -87,6 +87,13 @@ impl Workspace {
             self.open_bus_format();
             ui.close();
         }
+        if ui
+            .add_enabled(can, egui::Button::new("Bus Assign…"))
+            .clicked()
+        {
+            let _ = self.open_bus_assign();
+            ui.close();
+        }
         ui.menu_button("Automation", |ui| self.automation_edit_menu(ui));
     }
 

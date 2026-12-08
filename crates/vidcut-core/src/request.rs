@@ -7276,9 +7276,9 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `pan`,
-        /// `dialogue_leveler` or `insert` window. The `pan` window also
-        /// takes a bus.
+        /// The track of the `equalizer`, `dynamics`, `path_settings`,
+        /// `bus_sends`, `pan`, `dialogue_leveler` or `insert` window. The
+        /// `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         /// The number of the insert of the `insert` window, from 1.
@@ -10054,6 +10054,9 @@ pub enum GuiPanel {
     /// The Bus Format window: the buses of the open timeline. Each change
     /// in it applies at once.
     BusFormat,
+    /// The Bus Assign window: routes audio tracks and buses to bus outputs
+    /// and sends.
+    BusAssign,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -10162,6 +10165,9 @@ pub enum GuiPanel {
     /// The Path Settings window of an audio track (`A1`): input Trim gain,
     /// Polarity invert, and the Insert bypass switch.
     PathSettings,
+    /// The Bus Sends window of an audio track (`A1`): Mute, Pre, Send Level
+    /// and Pan for each send of the track.
+    BusSends,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right
     /// only.

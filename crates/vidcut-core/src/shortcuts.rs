@@ -217,6 +217,7 @@ actions! {
     DynamicZoom "dynamic_zoom",
     ViewerOverlay "viewer_overlay",
     Automation "automation",
+    BusAssign "bus_assign",
     VoiceIsolation "voice_isolation",
     Ducking "ducking",
     ChangeDuration "change_duration",
@@ -1830,6 +1831,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["F4"],
         "Automation on or off",
         Some("On the Audio page, the rows of the audio tracks show their automation."),
+    ),
+    own(
+        Clips,
+        Action::BusAssign,
+        &[],
+        "Bus Assign",
+        Some("Opens the Bus Assign window for the open timeline."),
     ),
     own(
         Clips,
