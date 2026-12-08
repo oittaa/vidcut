@@ -4,10 +4,11 @@ use crate::composition::{Corner, Frames, cleaned, gradient_stops_at};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Background, BackgroundFill, Composition, Connect, DaySky, Ease, EffectValue, FastNoise,
-    GradientKey, GradientStop, ImageFormat, Mandelbrot, MotionPath, Node, NoiseColoring,
-    NumberConnect, PathSample, Pattern, PatternKind, Plasma, Project, ShadingElement,
-    TimelineSpace, Tool, ToolType, Tracker, TrackerOperation,
+    Background, BackgroundFill, CharacterShading, CharacterStyle, CharacterStyleKey, Composition,
+    Connect, DaySky, Ease, EffectValue, FastNoise, GradientKey, GradientStop, ImageFormat,
+    Mandelbrot, MotionPath, Node, NoiseColoring, NumberConnect, PathSample, Pattern, PatternKind,
+    Plasma, Project, ShadingElement, TextModifier, TimelineSpace, Tool, ToolType, Tracker,
+    TrackerOperation,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
@@ -447,7 +448,12 @@ fn pair_center(raw: Option<Vec<f64>>, what: &str, to: &mut Option<[f64; 2]>) -> 
     Ok(())
 }
 
-fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Node> {
+fn applied(
+    n: &Node,
+    change: &NodeChange,
+    timeline: TimelineSpace,
+    frame: Option<i64>,
+) -> Result<Node> {
     let mut next = n.clone();
     let mut left = change.clone();
     take_fields!(&mut left => &mut next; taken: pass_through, locked, place);
@@ -603,36 +609,43 @@ fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Nod
             );
         }
         Tool::TextPlus(t) => {
-            pair_center(left.values.center.take(), "text", &mut t.center)?;
-            given(&mut left.values.size, &mut t.size);
-            take_fields!(&mut left => t;
-                given: font, style, tracking, line_spacing, vertical_anchor, horizontal_anchor,
-                       vertical_justify, horizontal_justify, layout_type, width, height,
-                       wrap_to_box, fit_characters, layout_size, position_on_path, word_spacing,
-                       x_rotation, y_rotation, rotation_order, sort_by, center_z, perspective,
-                       angle;
-                taken: text, clip_to_box, path, tabs
-            );
-            take_fields!(&mut left => t; map:
-                character_pivot => character.pivot, character_angle => character.angle,
-                character_shear_x => character.shear_x, character_shear_y => character.shear_y,
-                character_size_x => character.size_x, character_size_y => character.size_y,
-                character_pivot_z => character.pivot_z,
-                character_x_rotation => character.x_rotation,
-                character_y_rotation => character.y_rotation,
-                character_rotation_order => character.rotation_order,
-                word_pivot => word.pivot, word_angle => word.angle,
-                word_shear_x => word.shear_x, word_shear_y => word.shear_y,
-                word_size_x => word.size_x, word_size_y => word.size_y,
-                word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
-                word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
-                line_pivot => line.pivot, line_angle => line.angle,
-                line_shear_x => line.shear_x, line_shear_y => line.shear_y,
-                line_size_x => line.size_x, line_size_y => line.size_y,
-                line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
-                line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
-            );
-            shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
+            if let Some(mods) = left.modifiers.take() {
+                t.modifiers = mods;
+            }
+            if let Some(m) = left.modifier.take() {
+                modifier_applied(t, m, &mut left, frame)?;
+            } else {
+                pair_center(left.values.center.take(), "text", &mut t.center)?;
+                given(&mut left.values.size, &mut t.size);
+                take_fields!(&mut left => t;
+                    given: font, style, tracking, line_spacing, vertical_anchor, horizontal_anchor,
+                           vertical_justify, horizontal_justify, layout_type, width, height,
+                           wrap_to_box, fit_characters, layout_size, position_on_path, word_spacing,
+                           x_rotation, y_rotation, rotation_order, sort_by, center_z, perspective,
+                           angle;
+                    taken: text, clip_to_box, path, tabs
+                );
+                take_fields!(&mut left => t; map:
+                    character_pivot => character.pivot, character_angle => character.angle,
+                    character_shear_x => character.shear_x, character_shear_y => character.shear_y,
+                    character_size_x => character.size_x, character_size_y => character.size_y,
+                    character_pivot_z => character.pivot_z,
+                    character_x_rotation => character.x_rotation,
+                    character_y_rotation => character.y_rotation,
+                    character_rotation_order => character.rotation_order,
+                    word_pivot => word.pivot, word_angle => word.angle,
+                    word_shear_x => word.shear_x, word_shear_y => word.shear_y,
+                    word_size_x => word.size_x, word_size_y => word.size_y,
+                    word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
+                    word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
+                    line_pivot => line.pivot, line_angle => line.angle,
+                    line_shear_x => line.shear_x, line_shear_y => line.shear_y,
+                    line_size_x => line.size_x, line_size_y => line.size_y,
+                    line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
+                    line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
+                );
+                shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
+            }
         }
         Tool::Background(b) => background_applied(b, &mut left),
         Tool::FastNoise(f) => noise_applied(f, &mut left)?,
@@ -788,6 +801,169 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
     Ok(())
 }
 
+fn modifier_index(count: usize, m: u32) -> Result<usize> {
+    (m as usize)
+        .checked_sub(1)
+        .filter(|&i| i < count)
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "text modifier {m} does not exist (node has {count})"
+            ))
+        })
+}
+
+fn char_shading_patch(element: u8, left: &mut NodeChange) -> Result<CharacterShading> {
+    let mut s = CharacterShading {
+        element,
+        ..CharacterShading::default()
+    };
+    if let Some(c) = left.values.color.take() {
+        let [r, g, b] = c[..] else {
+            return Err(Error::invalid("a text's color is three numbers, [r, g, b]"));
+        };
+        s.color = Some([r, g, b]);
+    }
+    given(&mut left.values.opacity, &mut s.opacity);
+    take_fields!(left => &mut s;
+        given: enabled, appearance, thickness, outside_only, join_style, border_level,
+               extend_horizontal, extend_vertical, round, softness_x, softness_y, softness_glow,
+               softness_blend, softness_on_fill, priority, mapping_angle, mapping_size,
+               mapping_aspect
+    );
+    take_fields!(left => &mut s; map:
+        shading_offset => offset, shading_offset_z => offset_z,
+        shading_pivot => transform.pivot, shading_pivot_z => transform.pivot_z,
+        shading_angle => transform.angle, shading_x_rotation => transform.x_rotation,
+        shading_y_rotation => transform.y_rotation, shading_shear_x => transform.shear_x,
+        shading_shear_y => transform.shear_y, shading_size_x => transform.size_x,
+        shading_size_y => transform.size_y
+    );
+    Ok(s)
+}
+
+fn modifier_applied(
+    t: &mut crate::model::TextPlus,
+    m: u32,
+    left: &mut NodeChange,
+    frame: Option<i64>,
+) -> Result<()> {
+    let i = modifier_index(t.modifiers.len(), m)?;
+    match &mut t.modifiers[i] {
+        TextModifier::TextScramble(ts) => {
+            given(&mut left.randomness, &mut ts.randomness);
+        }
+        TextModifier::Follower(f) => {
+            given(&mut left.values.size, &mut f.size);
+            take_fields!(left => f;
+                given: tracking, line_spacing, vertical_anchor, horizontal_anchor, word_spacing,
+                       character_offset, character_offset_z
+            );
+            take_fields!(left => f; map:
+                character_pivot => character.pivot, character_angle => character.angle,
+                character_shear_x => character.shear_x, character_shear_y => character.shear_y,
+                character_size_x => character.size_x, character_size_y => character.size_y,
+                character_pivot_z => character.pivot_z,
+                character_x_rotation => character.x_rotation,
+                character_y_rotation => character.y_rotation,
+                character_rotation_order => character.rotation_order,
+                word_pivot => word.pivot, word_angle => word.angle,
+                word_shear_x => word.shear_x, word_shear_y => word.shear_y,
+                word_size_x => word.size_x, word_size_y => word.size_y,
+                word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
+                word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
+                line_pivot => line.pivot, line_angle => line.angle,
+                line_shear_x => line.shear_x, line_shear_y => line.shear_y,
+                line_size_x => line.size_x, line_size_y => line.size_y,
+                line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
+                line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
+            );
+            shading_applied(f.element_mut(element_of(left)?), left)?;
+        }
+        TextModifier::CharacterLevelStyling(cls) => {
+            let range = left.char_range.take();
+            let clear = left.clear_char_styling.take().unwrap_or(false);
+            let element = element_of(left)?;
+            let next_styles = if clear {
+                if let Some([a, b]) = range
+                    && a >= b
+                {
+                    return Err(Error::invalid("char_range needs start less than end"));
+                }
+                let base = if cls.style_keys.is_empty() {
+                    &cls.styles
+                } else {
+                    let Some(f) = frame else {
+                        return Err(Error::usage(
+                            "character level styling has keyframes: give `frame`",
+                        ));
+                    };
+                    crate::text_modifiers::cls_styles_at(cls, f as f64)
+                };
+                crate::text_modifiers::clear_style_range(base, range)
+            } else {
+                let Some([start, end]) = range else {
+                    return Err(Error::usage(
+                        "character level styling edit needs `char_range` or `clear_char_styling`",
+                    ));
+                };
+                if start >= end {
+                    return Err(Error::invalid("char_range needs start less than end"));
+                }
+                let mut patch = CharacterStyle {
+                    start,
+                    end,
+                    ..CharacterStyle::default()
+                };
+                given(&mut left.values.size, &mut patch.size);
+                take_fields!(left => &mut patch;
+                    given: font, style, tracking, underline, strikeout
+                );
+                take_fields!(left => &mut patch; map:
+                    character_offset => offset, character_offset_z => offset_z,
+                    character_pivot => transform.pivot, character_angle => transform.angle,
+                    character_shear_x => transform.shear_x, character_shear_y => transform.shear_y,
+                    character_size_x => transform.size_x, character_size_y => transform.size_y,
+                    character_pivot_z => transform.pivot_z,
+                    character_x_rotation => transform.x_rotation,
+                    character_y_rotation => transform.y_rotation,
+                    character_rotation_order => transform.rotation_order
+                );
+                let sh = char_shading_patch(element, left)?;
+                if !sh.is_empty() {
+                    patch.shading.push(sh);
+                }
+                let base = if cls.style_keys.is_empty() {
+                    &cls.styles
+                } else {
+                    let Some(f) = frame else {
+                        return Err(Error::usage(
+                            "character level styling has keyframes: give `frame`",
+                        ));
+                    };
+                    crate::text_modifiers::cls_styles_at(cls, f as f64)
+                };
+                crate::text_modifiers::apply_style_range(base, patch)
+            };
+            if cls.style_keys.is_empty() {
+                cls.styles = next_styles;
+            } else if let Some(f) = frame {
+                match cls.style_keys.iter_mut().find(|k| k.frame == f) {
+                    Some(k) => k.styles = next_styles,
+                    None => {
+                        cls.style_keys.push(CharacterStyleKey {
+                            frame: f,
+                            styles: next_styles,
+                        });
+                        cls.style_keys.sort_by_key(|k| k.frame);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn probed<K: Keyed>(k: &mut K, fill: f64) -> Vec<EffectValue> {
     let values: Vec<EffectValue> = (EffectValue::ALL.into_iter())
         .filter(|v| k.takes(*v))
@@ -804,36 +980,73 @@ fn named<K: Keyed>(values: Vec<EffectValue>, (off, on): (&K, &K)) -> Vec<EffectV
         .collect()
 }
 
-type Probe = (Node, Vec<EffectValue>, Vec<EffectValue>);
+type Probe = (Node, Vec<EffectValue>, Vec<EffectValue>, Vec<EffectValue>);
 
 fn named_values(
     n: &Node,
     change: &NodeChange,
     timeline: TimelineSpace,
-) -> Result<(Vec<EffectValue>, Vec<EffectValue>)> {
+    frame: Option<i64>,
+) -> Result<(Vec<EffectValue>, Vec<EffectValue>, Vec<EffectValue>)> {
     let k = element_of(&mut change.clone())?;
+    let m = change.modifier.filter(|_| change.modifiers.is_none());
     let i = change.pattern.unwrap_or(1).saturating_sub(1) as usize;
     let probe = |fill: f64| -> Result<Probe> {
         let mut probe = n.clone();
         let values = probed(&mut probe, fill);
+        let mut mod_vals = Vec::new();
         let parts = match &mut probe.tool {
+            Tool::TextPlus(t) if m.is_some() => {
+                let idx = modifier_index(t.modifiers.len(), m.unwrap())?;
+                match &mut t.modifiers[idx] {
+                    TextModifier::TextScramble(ts) => {
+                        mod_vals = probed(ts, fill);
+                        Vec::new()
+                    }
+                    TextModifier::Follower(f) => {
+                        mod_vals = probed(f.as_mut(), fill);
+                        probed(f.element_mut(k), fill)
+                    }
+                    _ => Vec::new(),
+                }
+            }
             Tool::TextPlus(t) => probed(t.element_mut(k), fill),
             Tool::Tracker(t) => (t.patterns.get_mut(i)).map_or_else(Vec::new, |p| probed(p, fill)),
             _ => Vec::new(),
         };
-        Ok((applied(&probe, change, timeline)?, values, parts))
+        Ok((
+            applied(&probe, change, timeline, frame)?,
+            values,
+            parts,
+            mod_vals,
+        ))
     };
-    let (off, values, parts) = probe(0.0)?;
-    let (on, _, _) = probe(1.0)?;
-    let parted = match (&off.tool, &on.tool) {
-        (Tool::TextPlus(a), Tool::TextPlus(b)) => named(parts, (&a.element(k), &b.element(k))),
+    let (off, values, parts, mod_vals) = probe(0.0)?;
+    let (on, _, _, _) = probe(1.0)?;
+    let (parted, modded) = match (&off.tool, &on.tool) {
+        (Tool::TextPlus(a), Tool::TextPlus(b)) if m.is_some() => {
+            let idx = (m.unwrap() as usize).saturating_sub(1);
+            match (a.modifiers.get(idx), b.modifiers.get(idx)) {
+                (Some(TextModifier::TextScramble(x)), Some(TextModifier::TextScramble(y))) => {
+                    (Vec::new(), named(mod_vals, (x, y)))
+                }
+                (Some(TextModifier::Follower(x)), Some(TextModifier::Follower(y))) => (
+                    named(parts, (&x.element(k), &y.element(k))),
+                    named(mod_vals, (x.as_ref(), y.as_ref())),
+                ),
+                _ => (Vec::new(), Vec::new()),
+            }
+        }
+        (Tool::TextPlus(a), Tool::TextPlus(b)) => {
+            (named(parts, (&a.element(k), &b.element(k))), Vec::new())
+        }
         (Tool::Tracker(a), Tool::Tracker(b)) => match (a.patterns.get(i), b.patterns.get(i)) {
-            (Some(a), Some(b)) => named(parts, (a, b)),
-            _ => Vec::new(),
+            (Some(a), Some(b)) => (named(parts, (a, b)), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
         },
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
-    Ok((named(values, (&off, &on)), parted))
+    Ok((named(values, (&off, &on)), parted, modded))
 }
 
 fn gradient_keyed_into(
@@ -942,11 +1155,11 @@ pub fn set(
             k.value.name()
         )));
     }
-    let mut next = applied(n, change, timeline)?;
+    let mut next = applied(n, change, timeline, frame)?;
     if let (Tool::Tracker(was), Tool::Tracker(t)) = (&n.tool, &mut next.tool) {
         selected(t, was, change, (pattern, frame, cleared));
     }
-    let (named, parted) = named_values(n, change, timeline)?;
+    let (named, parted, modded) = named_values(n, change, timeline, frame)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
     if let Some(stops) = &change.stops {
         if stops.is_empty() {
@@ -992,6 +1205,20 @@ pub fn set(
         }
     }
     match (&n.tool, &mut next.tool) {
+        (Tool::TextPlus(was), Tool::TextPlus(now)) if change.modifier.is_some() => {
+            let idx = (change.modifier.unwrap() as usize).saturating_sub(1);
+            let k = change.element.unwrap_or(1);
+            match (was.modifiers.get(idx), now.modifiers.get_mut(idx)) {
+                (Some(TextModifier::TextScramble(w)), Some(TextModifier::TextScramble(m))) => {
+                    keyed_into(w, m, &modded, (name, frame))?;
+                }
+                (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(m))) => {
+                    keyed_into(w.as_ref(), m.as_mut(), &modded, (name, frame))?;
+                    keyed_into(&w.element(k), m.element_mut(k), &parted, (name, frame))?;
+                }
+                _ => {}
+            }
+        }
         (Tool::TextPlus(was), Tool::TextPlus(now)) => {
             let k = change.element.unwrap_or(1);
             keyed_into(&was.element(k), now.element_mut(k), &parted, (name, frame))?;
@@ -1145,7 +1372,8 @@ fn reference_kept(n: &Node, change: &mut NodeChange, size: Option<(u32, u32)>) -
 
 fn shown_at(p: &Project, id: &str, name: &str, frame: i64) -> Option<Node> {
     let c = p.clip(id)?;
-    let comp = c.picture.as_ref()?.composition.as_ref()?;
+    let mut comp = c.picture.as_ref()?.composition.as_ref()?.clone();
+    crate::text_modifiers::tag_clip_context(&mut comp, p, c);
     let at = Frames::of(p, c).file(frame) as f64;
     let (w, h) = crate::render::composition_size(p, c);
     let size = (f64::from(w), f64::from(h));
@@ -1188,7 +1416,7 @@ fn left_numbers(
     let (Some(numbers), Some(n)) = (&change.connect_numbers, node_of(p, id, name)) else {
         return Ok(Vec::new());
     };
-    let (named, _) = named_values(n, change, crate::render::timeline_colors(p))?;
+    let (named, _, _) = named_values(n, change, crate::render::timeline_colors(p), frame)?;
     let gone: Vec<EffectValue> = (n.connect_numbers.iter())
         .map(|k| k.value)
         .filter(|v| !numbers.iter().any(|k| k.value == *v) && !named.contains(v))
@@ -1370,6 +1598,8 @@ pub(super) fn sample_of(frame: i64, a: &crate::motion::Area) -> PathSample {
 pub enum KeyPart {
     Node,
     Element(u8),
+    Modifier(u32),
+    ModifierElement(u32, u8),
     Pattern(u32),
 }
 
@@ -1418,6 +1648,72 @@ pub fn key(
             let what = format!("{name}'s shading element {k}");
             toggled(t.element_mut(k), (&what, &label), frame, (value, ease))?
         }
+        KeyPart::Modifier(m) => {
+            let Tool::TextPlus(t) = &mut n.tool else {
+                return Err(Error::invalid(format!(
+                    "{name} ({label}) has no text modifiers"
+                )));
+            };
+            let idx = modifier_index(t.modifiers.len(), m)?;
+            let what = format!("{name}'s modifier {m}");
+            match &mut t.modifiers[idx] {
+                TextModifier::TextScramble(ts) => {
+                    toggled(ts, (&what, &label), frame, (value, ease))?
+                }
+                TextModifier::Follower(f) => {
+                    toggled(f.as_mut(), (&what, &label), frame, (value, ease))?
+                }
+                TextModifier::CharacterLevelStyling(cls) => {
+                    if value.is_some() {
+                        return Err(Error::invalid(
+                            "character level styling keyframes all styles together; omit `value`",
+                        ));
+                    }
+                    if ease.is_some() {
+                        return Err(Error::invalid(
+                            "character level styling keyframes step without ease",
+                        ));
+                    }
+                    match cls.style_keys.iter().position(|k| k.frame == frame) {
+                        Some(pos) => {
+                            let removed = cls.style_keys.remove(pos);
+                            if cls.style_keys.is_empty() {
+                                cls.styles = removed.styles;
+                            }
+                            false
+                        }
+                        None => {
+                            let styles =
+                                crate::text_modifiers::cls_styles_at(cls, frame as f64).to_vec();
+                            cls.style_keys.push(CharacterStyleKey { frame, styles });
+                            cls.style_keys.sort_by_key(|k| k.frame);
+                            true
+                        }
+                    }
+                }
+                _ => {
+                    return Err(Error::invalid(format!("{what} has no keyframeable values")));
+                }
+            }
+        }
+        KeyPart::ModifierElement(m, k) => {
+            let Tool::TextPlus(t) = &mut n.tool else {
+                return Err(Error::invalid(format!(
+                    "{name} ({label}) has no text modifiers"
+                )));
+            };
+            if !(1..=ShadingElement::ELEMENTS).contains(&k) {
+                return Err(Error::invalid("a text's shading elements are 1 to 8"));
+            }
+            let idx = modifier_index(t.modifiers.len(), m)?;
+            let TextModifier::Follower(f) = &mut t.modifiers[idx] else {
+                return Err(Error::invalid(format!(
+                    "{name}'s modifier {m} has no shading elements"
+                )));
+            };
+            let what = format!("{name}'s modifier {m} shading element {k}");
+            toggled(f.element_mut(k), (&what, &label), frame, (value, ease))?
+        }
         KeyPart::Pattern(k) => {
             let Tool::Tracker(t) = &mut n.tool else {
                 return Err(Error::invalid(format!("{name} ({label}) has no patterns")));
@@ -1436,6 +1732,11 @@ pub fn key(
     match part {
         KeyPart::Node => {}
         KeyPart::Element(k) => answer["element"] = json!(k),
+        KeyPart::Modifier(m) => answer["modifier"] = json!(m),
+        KeyPart::ModifierElement(m, k) => {
+            answer["modifier"] = json!(m);
+            answer["element"] = json!(k);
+        }
         KeyPart::Pattern(k) => answer["pattern"] = json!(k),
     }
     Ok(answer)
@@ -1643,7 +1944,7 @@ mod tests {
             operation: Some(TrackerOperation::CornerPositioning),
             ..NodeChange::default()
         };
-        let next = super::applied(&n, &change, crate::model::TimelineSpace::Sdr).unwrap();
+        let next = super::applied(&n, &change, crate::model::TimelineSpace::Sdr, None).unwrap();
         let Tool::Tracker(t) = next.tool else {
             panic!("not a tracker");
         };
@@ -2319,5 +2620,164 @@ mod tests {
             panic!("expected text_plus");
         };
         assert_eq!(t.shading[0].timeline_colors, TimelineSpace::Pq);
+    }
+
+    #[test]
+    fn comp_set_and_key_updates_text_modifiers() {
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(5.0, false)]);
+        let clip = f.append("m1", 0, 48);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": { "clip": clip, "tool": "text_plus" }
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "text": "HELLO",
+                "modifiers": [
+                    { "kind": "time_code", "fps": 24.0 },
+                    { "kind": "text_scramble", "randomness": 0.5 },
+                    { "kind": "follower", "delay": 5.0 },
+                    { "kind": "character_level_styling" }
+                ]
+            }
+        }));
+        f.ok(json!({
+            "method": "comp.key",
+            "params": { "clip": clip, "node": name, "modifier": 2, "frame": 0, "value": "randomness" }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": { "clip": clip, "node": name, "modifier": 2, "frame": 10, "randomness": 0.0 }
+        }));
+        f.ok(json!({
+            "method": "comp.key",
+            "params": { "clip": clip, "node": name, "modifier": 3, "element": 1, "frame": 0, "value": "opacity" }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": { "clip": clip, "node": name, "modifier": 3, "element": 1, "frame": 10, "opacity": 0.25 }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "modifier": 4,
+                "char_range": [0, 3],
+                "size": 0.12,
+                "underline": true,
+                "color": [1.0, 0.0, 0.0]
+            }
+        }));
+        f.ok(json!({
+            "method": "comp.key",
+            "params": { "clip": clip, "node": name, "modifier": 4, "frame": 0 }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "modifier": 4,
+                "frame": 12,
+                "char_range": [0, 2],
+                "clear_char_styling": true
+            }
+        }));
+
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        assert!(comp.moves_by_itself());
+        let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+            panic!("expected text_plus");
+        };
+        assert_eq!(t.modifiers.len(), 4);
+    }
+
+    #[test]
+    fn text_modifiers_roundtrip_through_otio() {
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(5.0, false)]);
+        let clip = f.append("m1", 0, 48);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": { "clip": clip, "tool": "text_plus" }
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "text": "HELLO",
+                "modifiers": [
+                    { "kind": "comp_name" },
+                    { "kind": "text_timer", "mode": "count_down" },
+                    { "kind": "follower", "delay": 3.0 },
+                    { "kind": "character_level_styling" }
+                ]
+            }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "modifier": 4,
+                "char_range": [1, 4],
+                "size": 0.14,
+                "strikeout": true
+            }
+        }));
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+            panic!("expected text_plus");
+        };
+        let exported = crate::otio::export(
+            f.editor.project(),
+            "t",
+            None,
+            crate::otio::Locations::Absolute,
+        )
+        .unwrap();
+        let imported = crate::otio::import(&exported, None).unwrap();
+        let imp_comp = imported.clips[0]
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::TextPlus(imp_t) = &imp_comp.node(&name).unwrap().tool else {
+            panic!("expected text_plus");
+        };
+        assert_eq!(imp_t.modifiers, t.modifiers);
     }
 }

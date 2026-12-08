@@ -54,6 +54,7 @@ use vidcut_core::model::ReferenceTime;
 use vidcut_core::model::ShadingElement;
 use vidcut_core::model::Subject;
 use vidcut_core::model::TextLayout;
+use vidcut_core::model::TextModifier;
 use vidcut_core::model::Tool;
 use vidcut_core::model::Tracker;
 use vidcut_core::model::TrackerMerge;
@@ -90,6 +91,11 @@ pub(super) fn node_folds(
     if let Some(image) = n.tool.image() {
         fold(ui, (slot, "Image"), |ui| {
             image_rows(ui, slot, image, sight.pixels, acts);
+        });
+    }
+    if let Tool::TextPlus(t) = &n.tool {
+        fold(ui, (slot, "Modifiers"), |ui| {
+            super::text_modifiers::modifier_section(ui, i, (slot, n, t), sight, acts);
         });
     }
     let Tool::Merge(m) = &n.tool else {
@@ -181,7 +187,7 @@ pub(super) fn node_rows(
             knob(ui, i, (slot, EffectValue::Blend, "Blend"), &e, acts);
         }
         Tool::TextPlus(t) => {
-            text_row(ui, (slot, &n.name), &t.text, acts);
+            text_row(ui, (slot, &n.name), t, acts);
             font_row(ui, slot, t, acts);
             style_row(ui, slot, t, acts);
             ink_row(ui, slot, &t.element(1), acts);
@@ -803,6 +809,7 @@ impl Workspace {
             return;
         };
         let mut comp = crate::gui::effects_page::stored_composition(&clip);
+        vidcut_core::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
         self.typed_text_plus(&mut comp, &clip.id);
         let picked: Vec<usize> = self
             .effects_page
@@ -814,14 +821,20 @@ impl Workspace {
             ui.label(dim("Select a node"));
             return;
         }
+        let at = self.page_at();
+        let active_name = self.effects_page.picked().map(str::to_owned);
+        let text_selection = active_name
+            .as_deref()
+            .and_then(|name| self.text_plus_selection(&clip.id, name));
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
                 let (w, h) = vidcut_core::render::composition_size(&p, &clip);
                 [w, h].map(f64::from)
             },
+            frame: at,
+            text_selection,
         };
-        let at = self.page_at();
         let source = at as f64;
         for &k in &picked {
             let n = &comp.nodes[k];
@@ -847,6 +860,12 @@ impl Workspace {
                         self.inspector.marks.push(part);
                     }
                 }
+                super::text_modifiers::modifier_marks(
+                    &mut self.inspector.marks,
+                    node_slot(k),
+                    t,
+                    at,
+                );
             }
             if let Tool::Tracker(t) = &n.tool {
                 for (p, pattern) in (1..).zip(&t.patterns) {
@@ -1411,12 +1430,21 @@ impl Workspace {
                 }
                 Act::Toggle(f) => {
                     if let Some(v) = node_value_of(f) {
-                        let params = part_keyed(f, json!({ "value": v }));
+                        let base = match (part_of(f), v) {
+                            (Some(Part::Modifier(_)), EffectValue::Gradient) => json!({}),
+                            _ => json!({ "value": v }),
+                        };
+                        let params = part_keyed(f, base);
                         self.send_node("comp.key", clip, stored, params);
                     }
                 }
                 Act::KeyEase(f, ease) => {
-                    if let Some(v) = node_value_of(f) {
+                    if let Some(v) = node_value_of(f)
+                        && !matches!(
+                            (part_of(f), v),
+                            (Some(Part::Modifier(_)), EffectValue::Gradient)
+                        )
+                    {
                         let params = part_keyed(f, json!({ "value": v, "ease": ease }));
                         self.send_node("comp.key", clip, stored, params);
                     }
@@ -1428,6 +1456,30 @@ impl Workspace {
                     let times: Vec<i64> = match (part_of(f), &stored.tool) {
                         (Some(Part::Element(e)), Tool::TextPlus(t)) => {
                             t.element(e).keys_of(v).iter().map(|k| k.frame).collect()
+                        }
+                        (Some(Part::Modifier(m)), Tool::TextPlus(t)) => {
+                            match t.modifiers.get((m as usize).saturating_sub(1)) {
+                                Some(TextModifier::TextScramble(ts)) => {
+                                    ts.keys_of(v).iter().map(|k| k.frame).collect()
+                                }
+                                Some(TextModifier::Follower(fl)) => {
+                                    fl.keys_of(v).iter().map(|k| k.frame).collect()
+                                }
+                                Some(TextModifier::CharacterLevelStyling(cls))
+                                    if v == EffectValue::Gradient =>
+                                {
+                                    cls.style_keys.iter().map(|k| k.frame).collect()
+                                }
+                                _ => Vec::new(),
+                            }
+                        }
+                        (Some(Part::ModifierElement(m, e)), Tool::TextPlus(t)) => {
+                            match t.modifiers.get((m as usize).saturating_sub(1)) {
+                                Some(TextModifier::Follower(fl)) => {
+                                    fl.element(e).keys_of(v).iter().map(|k| k.frame).collect()
+                                }
+                                _ => Vec::new(),
+                            }
                         }
                         (Some(Part::Pattern(k)), Tool::Tracker(t)) => (t.patterns)
                             .get((k as usize).saturating_sub(1))
@@ -1490,6 +1542,40 @@ impl Workspace {
                 };
                 point[axis] = value;
                 let mut params = json!({ "element": e });
+                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
+                params
+            }
+            Key::Part(_, Part::Modifier(m), v, axis) => {
+                let Tool::TextPlus(t) = &shown.tool else {
+                    return;
+                };
+                let point = match t.modifiers.get((m as usize).saturating_sub(1)) {
+                    Some(TextModifier::TextScramble(ts)) => ts.read_point(v).map(|(p, _)| p),
+                    Some(TextModifier::Follower(fl)) => fl.read_point(v).map(|(p, _)| p),
+                    _ => None,
+                };
+                let Some(mut point) = point else {
+                    return;
+                };
+                point[axis] = value;
+                let mut params = json!({ "modifier": m });
+                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
+                params
+            }
+            Key::Part(_, Part::ModifierElement(m, e), v, axis) => {
+                let Tool::TextPlus(t) = &shown.tool else {
+                    return;
+                };
+                let Some(TextModifier::Follower(fl)) =
+                    t.modifiers.get((m as usize).saturating_sub(1))
+                else {
+                    return;
+                };
+                let Some((mut point, _)) = fl.element(e).read_point(v) else {
+                    return;
+                };
+                point[axis] = value;
+                let mut params = json!({ "modifier": m, "element": e });
                 params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
                 params
             }
@@ -1564,6 +1650,42 @@ impl Workspace {
                 let s = t.element_mut(e);
                 s.key_list_mut().retain(|x| x.value != v);
                 s.write_point(v, point);
+            }
+            Key::Part(_, Part::Modifier(m), v, axis) => {
+                let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
+                    return;
+                };
+                let idx = (m as usize).saturating_sub(1);
+                match (was.modifiers.get(idx), t.modifiers.get_mut(idx)) {
+                    (Some(TextModifier::TextScramble(w)), Some(TextModifier::TextScramble(ts))) => {
+                        let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
+                        point[axis] = h.value;
+                        ts.key_list_mut().retain(|x| x.value != v);
+                        ts.write_point(v, point);
+                    }
+                    (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) => {
+                        let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
+                        point[axis] = h.value;
+                        fl.key_list_mut().retain(|x| x.value != v);
+                        fl.write_point(v, point);
+                    }
+                    _ => {}
+                }
+            }
+            Key::Part(_, Part::ModifierElement(m, e), v, axis) => {
+                let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
+                    return;
+                };
+                let idx = (m as usize).saturating_sub(1);
+                if let (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) =
+                    (was.modifiers.get(idx), t.modifiers.get_mut(idx))
+                {
+                    let mut point = w.element(e).read_point(v).map_or([0.0; 2], |(p, _)| p);
+                    point[axis] = h.value;
+                    let s = fl.element_mut(e);
+                    s.key_list_mut().retain(|x| x.value != v);
+                    s.write_point(v, point);
+                }
             }
             Key::Effect(_, v, axis) => {
                 let Some(e) = node_effect(&shown) else {

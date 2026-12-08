@@ -3565,10 +3565,37 @@ impl Composition {
                         || f.image.has_frame_range())
             }
             Tool::TextPlus(t) => {
-                !n.pass_through && t.shading.iter().any(|s| s.on() && s.uses_clip_image())
+                !n.pass_through
+                    && (t.shading.iter().any(|s| s.on() && s.uses_clip_image())
+                        || t.modifiers_move_by_itself())
             }
             t => !n.pass_through && t.image().is_some_and(ImageFormat::has_frame_range),
         })
+    }
+
+    pub fn uses_comp_name(&self) -> bool {
+        self.nodes.iter().any(|n| match &n.tool {
+            Tool::TextPlus(t) => !n.pass_through && t.uses_comp_name(),
+            _ => false,
+        })
+    }
+
+    pub fn comp_name_tag(&self) -> Option<&str> {
+        self.nodes.iter().find_map(|n| match &n.tool {
+            Tool::TextPlus(t) if !n.pass_through && t.uses_comp_name() => t.comp_name.as_deref(),
+            _ => None,
+        })
+    }
+
+    pub fn tag_text_context(&mut self, name: Option<&str>, fps: f64) {
+        for n in &mut self.nodes {
+            if let Tool::TextPlus(t) = &mut n.tool
+                && !t.modifiers.is_empty()
+            {
+                t.comp_name = name.map(str::to_string);
+                t.comp_fps = Some(fps);
+            }
+        }
     }
 }
 

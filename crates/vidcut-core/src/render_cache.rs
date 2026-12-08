@@ -513,7 +513,19 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
 }
 
 fn plain_placed(p: &mut Placed, one: bool) {
-    p.clip.clear();
+    match p
+        .picture
+        .composition
+        .as_ref()
+        .filter(|c| c.uses_comp_name())
+    {
+        Some(c) => {
+            if let Some(name) = c.comp_name_tag() {
+                p.clip = name.to_string();
+            }
+        }
+        None => p.clip.clear(),
+    }
     p.hold(one);
     if p.ready {
         p.start = 0;

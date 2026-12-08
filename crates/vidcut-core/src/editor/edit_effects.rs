@@ -184,6 +184,7 @@ pub(super) fn try_edit(
                 clip,
                 node,
                 element,
+                modifier,
                 pattern,
                 frame,
                 value,
@@ -192,15 +193,17 @@ pub(super) fn try_edit(
                 let id = resolve_clip(p, clip, playhead)?;
                 let frame = comp_frame(p, &id, *frame, playhead)
                     .ok_or_else(|| Error::usage("comp.key needs `frame`, or a playhead"))?;
-                let part = match (element, pattern) {
-                    (Some(_), Some(_)) => {
+                let part = match (modifier, element, pattern) {
+                    (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
                         return Err(Error::usage(
-                            "comp.key takes `element` or `pattern`, not both",
+                            "comp.key cannot combine `pattern` with `element` or `modifier`",
                         ));
                     }
-                    (Some(e), None) => ops::comp::KeyPart::Element(*e),
-                    (None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
-                    (None, None) => ops::comp::KeyPart::Node,
+                    (Some(m), Some(e), None) => ops::comp::KeyPart::ModifierElement(*m, *e),
+                    (Some(m), None, None) => ops::comp::KeyPart::Modifier(*m),
+                    (None, Some(e), None) => ops::comp::KeyPart::Element(*e),
+                    (None, None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
+                    (None, None, None) => ops::comp::KeyPart::Node,
                 };
                 ops::comp::key(p, &id, (node, part), frame, (*value, *ease))?
             }

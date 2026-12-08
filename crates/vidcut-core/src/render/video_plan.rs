@@ -228,6 +228,9 @@ impl VideoPlan<'_> {
     fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
             attach_follows(self.p, c, own, span);
+            if let Some(comp) = own.picture.composition.as_mut() {
+                crate::text_modifiers::tag_clip_context(comp, self.p, c);
+            }
         }
     }
 

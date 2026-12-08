@@ -6,10 +6,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use vidcut_core::model::{
-    Appearance, Background, BorderLevel, BrushImage, ClipExtend, ColorType, CurvePoint,
-    FitCharacters, GradientStop, ImageEdges, ImageSampling, ImageSource, InterpolationSpace,
-    JoinStyle, MappingLevel, RotationOrder, ShadingElement, ShadingMapping, SortBy, TabAlignment,
-    TextLayout, TextPlus, TimelineSpace, TitlePart,
+    Appearance, Background, BorderLevel, BrushImage, CharacterShading, ClipExtend, ColorType,
+    CurvePoint, FitCharacters, GradientStop, ImageEdges, ImageSampling, ImageSource,
+    InterpolationSpace, JoinStyle, MappingLevel, ResolvedChar, RotationOrder, ShadingElement,
+    ShadingMapping, SortBy, TabAlignment, TextLayout, TextPlus, TextTransform, TimelineSpace,
+    TitlePart,
 };
 
 use super::text_plus_image::{
@@ -81,15 +82,140 @@ struct Tint {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CharShadingKey {
+    enabled: Option<bool>,
+    appearance: Option<Appearance>,
+    color: Option<[u64; 3]>,
+    opacity: Option<u64>,
+    thickness: Option<u64>,
+    outside_only: Option<bool>,
+    join_style: Option<JoinStyle>,
+    border_level: Option<BorderLevel>,
+    extend_horizontal: Option<u64>,
+    extend_vertical: Option<u64>,
+    round: Option<u64>,
+    softness_x: Option<u64>,
+    softness_y: Option<u64>,
+    softness_glow: Option<u64>,
+    softness_blend: Option<u64>,
+    softness_on_fill: Option<bool>,
+    offset: Option<[u64; 2]>,
+    offset_z: Option<u64>,
+    priority: Option<u64>,
+    moves: [Option<u64>; 10],
+    mapping_angle: Option<u64>,
+    mapping_size: Option<u64>,
+    mapping_aspect: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CharKey {
+    font: Option<String>,
+    style: Option<String>,
+    size: Option<u64>,
+    tracking: Option<u64>,
+    line_spacing: Option<u64>,
+    word_spacing: Option<u64>,
+    vertical_anchor: Option<u64>,
+    horizontal_anchor: Option<u64>,
+    underline: bool,
+    strikeout: bool,
+    offset: Option<[u64; 2]>,
+    offset_z: Option<u64>,
+    character: [Option<u64>; 10],
+    character_order: Option<RotationOrder>,
+    word: [Option<u64>; 10],
+    word_order: Option<RotationOrder>,
+    line: [Option<u64>; 10],
+    line_order: Option<RotationOrder>,
+    shading: Option<CharShadingKey>,
+}
+
+fn transform_bits(tr: &TextTransform) -> [Option<u64>; 10] {
+    [
+        tr.pivot.map(|p| p[0].to_bits()),
+        tr.pivot.map(|p| p[1].to_bits()),
+        tr.pivot_z.map(f64::to_bits),
+        tr.x_rotation.map(f64::to_bits),
+        tr.y_rotation.map(f64::to_bits),
+        tr.angle.map(f64::to_bits),
+        tr.shear_x.map(f64::to_bits),
+        tr.shear_y.map(f64::to_bits),
+        tr.size_x.map(f64::to_bits),
+        tr.size_y.map(f64::to_bits),
+    ]
+}
+
+impl CharShadingKey {
+    fn of(s: &CharacterShading) -> Self {
+        Self {
+            enabled: s.enabled,
+            appearance: s.appearance,
+            color: s.color.map(|c| c.map(f64::to_bits)),
+            opacity: s.opacity.map(f64::to_bits),
+            thickness: s.thickness.map(f64::to_bits),
+            outside_only: s.outside_only,
+            join_style: s.join_style,
+            border_level: s.border_level,
+            extend_horizontal: s.extend_horizontal.map(f64::to_bits),
+            extend_vertical: s.extend_vertical.map(f64::to_bits),
+            round: s.round.map(f64::to_bits),
+            softness_x: s.softness_x.map(f64::to_bits),
+            softness_y: s.softness_y.map(f64::to_bits),
+            softness_glow: s.softness_glow.map(f64::to_bits),
+            softness_blend: s.softness_blend.map(f64::to_bits),
+            softness_on_fill: s.softness_on_fill,
+            offset: s.offset.map(|o| o.map(f64::to_bits)),
+            offset_z: s.offset_z.map(f64::to_bits),
+            priority: s.priority.map(f64::to_bits),
+            moves: transform_bits(&s.transform),
+            mapping_angle: s.mapping_angle.map(f64::to_bits),
+            mapping_size: s.mapping_size.map(f64::to_bits),
+            mapping_aspect: s.mapping_aspect.map(f64::to_bits),
+        }
+    }
+}
+
+impl CharKey {
+    fn of(rc: &ResolvedChar, element: u8) -> Self {
+        Self {
+            font: rc.font.clone(),
+            style: rc.style.clone(),
+            size: rc.size.map(f64::to_bits),
+            tracking: rc.tracking.map(f64::to_bits),
+            line_spacing: rc.line_spacing.map(f64::to_bits),
+            word_spacing: rc.word_spacing.map(f64::to_bits),
+            vertical_anchor: rc.vertical_anchor.map(f64::to_bits),
+            horizontal_anchor: rc.horizontal_anchor.map(f64::to_bits),
+            underline: rc.underline,
+            strikeout: rc.strikeout,
+            offset: rc.offset.map(|o| o.map(f64::to_bits)),
+            offset_z: rc.offset_z.map(f64::to_bits),
+            character: transform_bits(&rc.character),
+            character_order: rc.character.rotation_order,
+            word: transform_bits(&rc.word),
+            word_order: rc.word.rotation_order,
+            line: transform_bits(&rc.line),
+            line_order: rc.line.rotation_order,
+            shading: rc.shading_for(element).map(CharShadingKey::of),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
+    element: u8,
+    enabled: bool,
+    priority: u64,
     numbers: [u64; 30],
     moves: [u64; 40],
     orders: [RotationOrder; 5],
     path: Vec<[u64; 6]>,
     tabs: Vec<(u64, TabAlignment)>,
+    char_styles: Vec<CharKey>,
     look: Appearance,
     join: JoinStyle,
     level: BorderLevel,
@@ -100,7 +226,8 @@ pub struct Lettering {
     fit: FitCharacters,
     tint: Option<Tint>,
     soft: Option<[u64; 4]>,
-    far: bool,
+    soft_raw: [u64; 4],
+    sort_by: SortBy,
     size: (u32, u32),
 }
 
@@ -224,10 +351,20 @@ impl Lettering {
                 }
             }
         };
+        let char_styles: Vec<CharKey> = t
+            .resolved_chars
+            .iter()
+            .map(|rc| CharKey::of(rc, s.element))
+            .collect();
+        let [sx, sy] = s.soft();
+        let soft_raw = [sx, sy, s.softness_glow.unwrap_or(0.0), s.soft_blend()].map(f64::to_bits);
         Self {
-            text: t.text.clone(),
+            text: t.display_text().to_string(),
             font: t.font.clone(),
             style: t.face().to_string(),
+            element: s.element,
+            enabled: s.on(),
+            priority: s.rank().to_bits(),
             numbers: numbers.map(f64::to_bits),
             moves,
             orders: [
@@ -239,6 +376,7 @@ impl Lettering {
             ],
             path,
             tabs,
+            char_styles,
             look: s.look(),
             join: s.join(),
             level: s.reach(),
@@ -249,7 +387,8 @@ impl Lettering {
             fit: t.fit(),
             tint,
             soft,
-            far: t.sorting() == SortBy::Distance,
+            soft_raw,
+            sort_by: t.sorting(),
             size,
         }
     }
@@ -306,7 +445,15 @@ impl Look {
     }
 }
 
-type Drawn = (Vec<(Shape, f64)>, Look);
+#[derive(Debug, Clone, Copy)]
+struct SortKey {
+    far: f64,
+    lift: f64,
+    priority: f64,
+    element: u8,
+}
+
+type Drawn = (Vec<(usize, Shape, SortKey)>, Vec<Look>);
 
 fn face_parts(style: &str) -> (Weight, Style, Stretch) {
     let name: String = style
@@ -427,10 +574,17 @@ struct Shaped {
     rtl: bool,
 }
 
-fn spaced(shaped: &mut [Shaped], factor: f64) {
+fn spaced(shaped: &mut [Shaped], factor: f64, chars: &[CharKey]) {
+    let factor_for = |g: &Shaped| {
+        chars
+            .get(g.chars.start)
+            .and_then(|c| c.word_spacing)
+            .map(f64::from_bits)
+            .unwrap_or(factor)
+    };
     let grown: Vec<(f64, f64)> = (shaped.iter())
         .filter(|g| g.cell.blank && !g.cell.tab)
-        .map(|g| (g.cell.pen, g.cell.advance * (factor - 1.0)))
+        .map(|g| (g.cell.pen, g.cell.advance * (factor_for(g) - 1.0)))
         .collect();
     for g in shaped.iter_mut() {
         let pen = g.cell.pen;
@@ -439,7 +593,7 @@ fn spaced(shaped: &mut [Shaped], factor: f64) {
             .map(|(_, d)| d)
             .sum::<f64>();
         if g.cell.blank && !g.cell.tab {
-            g.cell.advance *= factor;
+            g.cell.advance *= factor_for(g);
         }
     }
 }
@@ -448,14 +602,21 @@ fn lowest(cells: &[Cell]) -> f64 {
     cells.iter().map(|c| c.pen).reduce(f64::min).unwrap_or(0.0)
 }
 
-fn width(cells: &[Cell], track: f64) -> f64 {
+fn width_gaps(cells: &[Cell], gaps: &[f64]) -> f64 {
     let Some(reach) = cells.iter().map(|c| c.pen + c.advance).reduce(f64::max) else {
         return 0.0;
     };
-    reach - lowest(cells) + (cells.len() - 1) as f64 * track
+    let extra: f64 = gaps[..cells.len().saturating_sub(1)].iter().sum();
+    reach - lowest(cells) + extra
 }
 
-fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
+#[cfg(test)]
+fn width(cells: &[Cell], track: f64) -> f64 {
+    let gaps = vec![track; cells.len()];
+    width_gaps(cells, &gaps)
+}
+
+fn broken_gaps(cells: &[Cell], room: Option<f64>, gaps: &[f64]) -> Vec<Range<usize>> {
     let mut words: Vec<Range<usize>> = Vec::new();
     for (i, c) in cells.iter().enumerate() {
         match words.last_mut() {
@@ -467,7 +628,7 @@ fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
     let Some(room) = room.filter(|_| !words.is_empty()) else {
         return std::iter::once(0..cells.len()).collect();
     };
-    let fits = |r: Range<usize>| width(&cells[r], track) <= room;
+    let fits = |r: Range<usize>| width_gaps(&cells[r.clone()], &gaps[r]) <= room;
     let mut out = Vec::new();
     let (mut start, mut end) = (0, 0);
     for w in words {
@@ -493,6 +654,12 @@ fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
     }
     out.push(start..cells.len());
     out
+}
+
+#[cfg(test)]
+fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
+    let gaps = vec![track; cells.len()];
+    broken_gaps(cells, room, &gaps)
 }
 
 fn spread(cells: &[Cell], xs: &mut [f64], extra: f64) -> f64 {
@@ -529,13 +696,16 @@ fn box_baselines(
         .collect()
 }
 
-fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>, first: usize) -> Line {
+fn laid(shaped: &[Shaped], gaps: &[f64], extra: Option<f64>, first: usize) -> Line {
     let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
     let base = lowest(&cells);
-    let mut xs: Vec<f64> = (shaped.iter().enumerate())
-        .map(|(k, g)| g.cell.pen - base + g.nudge + k as f64 * track)
-        .collect();
-    let mut end = width(&cells, track);
+    let mut cum = 0.0;
+    let mut xs: Vec<f64> = Vec::with_capacity(shaped.len());
+    for (k, g) in shaped.iter().enumerate() {
+        xs.push(g.cell.pen - base + g.nudge + cum);
+        cum += gaps.get(k).copied().unwrap_or(0.0);
+    }
+    let mut end = width_gaps(&cells, gaps);
     if let Some(extra) = extra {
         end += spread(&cells, &mut xs, extra);
     }
@@ -555,23 +725,24 @@ fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>, first: usize) -> Line
 fn laid_tabbed(
     shaped: &[Shaped],
     back: bool,
-    track: f64,
+    gaps: &[f64],
     tabs: &[(u64, TabAlignment)],
     (across, boxed, frame_w, w): (f64, bool, f64, f64),
     start: usize,
 ) -> (f64, Line) {
-    let mut ordered: Vec<Shaped> = shaped.to_vec();
+    let mut ordered: Vec<(Shaped, f64)> =
+        shaped.iter().cloned().zip(gaps.iter().copied()).collect();
     if back {
         ordered.reverse();
     }
-    let mut segments: Vec<Vec<Shaped>> = vec![Vec::new()];
+    let mut segments: Vec<Vec<(Shaped, f64)>> = vec![Vec::new()];
     let mut tab_glyphs: Vec<Shaped> = Vec::new();
-    for g in ordered {
+    for (g, gap) in ordered {
         if g.cell.tab {
             tab_glyphs.push(g);
             segments.push(Vec::new());
         } else if let Some(seg) = segments.last_mut() {
-            seg.push(g);
+            seg.push((g, gap));
         }
     }
     let mut placed: Vec<(f64, Glyph)> = Vec::with_capacity(shaped.len());
@@ -580,8 +751,9 @@ fn laid_tabbed(
         if back {
             seg.reverse();
         }
-        let cells: Vec<Cell> = seg.iter().map(|g| g.cell).collect();
-        let seg_w = width(&cells, track);
+        let cells: Vec<Cell> = seg.iter().map(|(g, _)| g.cell).collect();
+        let seg_gaps: Vec<f64> = seg.iter().map(|(_, gap)| *gap).collect();
+        let seg_w = width_gaps(&cells, &seg_gaps);
         let base = lowest(&cells);
         let seg_x = if m == 0 {
             match boxed {
@@ -625,8 +797,10 @@ fn laid_tabbed(
                 },
             ));
         }
-        for (k, g) in seg.iter().enumerate() {
-            let gx = seg_x + g.cell.pen - base + g.nudge + k as f64 * track;
+        let mut cum = 0.0;
+        for (g, gap) in &seg {
+            let gx = seg_x + g.cell.pen - base + g.nudge + cum;
+            cum += *gap;
             placed.push((
                 gx,
                 Glyph {
@@ -1571,17 +1745,51 @@ impl Inks {
 pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
     let first = keys.first()?;
     let size = (f64::from(first.size.0), f64::from(first.size.1));
-    let mut all: Vec<(usize, Shape, f64)> = Vec::new();
+    let mut all: Vec<(usize, Shape, SortKey)> = Vec::new();
     let mut looks: Vec<Look> = Vec::new();
-    for (key, (shapes, look)) in
-        (keys.iter().enumerate()).filter_map(|(k, key)| shaped(key, sigmas).map(|drawn| (k, drawn)))
-    {
-        let e = looks.len();
-        all.extend(shapes.into_iter().map(|(s, far)| (e, s, far)));
-        looks.push(Look { key, ..look });
+    for (key_idx, key) in keys.iter().enumerate() {
+        let Some((shapes, own_looks)) = shaped(key, key_idx, sigmas) else {
+            continue;
+        };
+        let base = looks.len();
+        all.extend(shapes.into_iter().map(|(e, s, sk)| (base + e, s, sk)));
+        looks.extend(own_looks);
     }
-    if keys.iter().any(|k| k.far) {
-        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let has_prio = keys.iter().any(|k| {
+        k.char_styles
+            .iter()
+            .any(|c| c.shading.as_ref().is_some_and(|s| s.priority.is_some()))
+    });
+    let has_lift = keys.iter().any(|k| {
+        k.char_styles
+            .iter()
+            .any(|c| c.shading.as_ref().is_some_and(|s| s.offset_z.is_some()))
+    });
+    match first.sort_by {
+        SortBy::Distance => {
+            all.sort_by(|a, b| {
+                b.2.far
+                    .total_cmp(&a.2.far)
+                    .then_with(|| a.2.priority.total_cmp(&b.2.priority))
+                    .then_with(|| b.2.element.cmp(&a.2.element))
+            });
+        }
+        SortBy::ZPosition if has_lift => {
+            all.sort_by(|a, b| {
+                b.2.lift
+                    .total_cmp(&a.2.lift)
+                    .then_with(|| a.2.priority.total_cmp(&b.2.priority))
+                    .then_with(|| b.2.element.cmp(&a.2.element))
+            });
+        }
+        SortBy::Priority if has_prio => {
+            all.sort_by(|a, b| {
+                a.2.priority
+                    .total_cmp(&b.2.priority)
+                    .then_with(|| b.2.element.cmp(&a.2.element))
+            });
+        }
+        _ => {}
     }
     let ordered = looks.len() > 1 || looks.iter().any(Look::ordered);
     let shapes = all.into_iter().map(|(e, s, _)| (e, s)).collect();
@@ -1681,7 +1889,9 @@ struct Arranged {
     shown: Vec<(f64, f64, Line)>,
     font: [f64; 2],
     top: f64,
+    pitch: f64,
     bend: Option<Bend>,
+    hidden: Vec<bool>,
 }
 
 fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
@@ -1714,7 +1924,13 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         ..,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
-    if size <= 0.0 {
+    let max_char_size = key
+        .char_styles
+        .iter()
+        .filter_map(|c| c.size.map(f64::from_bits))
+        .fold(0.0_f64, f64::max);
+    let base_size = if size > 0.0 { size } else { max_char_size };
+    if base_size <= 0.0 {
         return None;
     }
     f.limit_glyphs();
@@ -1732,20 +1948,103 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
     let attrs = with_face_weight(&f.system, attrs);
     let [upm, ascent, descent] = heights(f, face_of(&f.system, &attrs)?, attrs.weight)?;
-    let line = LINE * size * w;
+    let line = LINE * base_size * w;
     let em = line * upm / (ascent + descent);
     let top = em - em * descent / upm;
     let pitch = line * spacing;
-    let track = (tracking - 1.0) * size * w;
+    let track = (tracking - 1.0) * base_size * w;
     let mut buffer = Buffer::new(&mut f.system, Metrics::new(em as f32, line as f32));
     buffer.set_wrap(Wrap::None);
-    let spans = emoji_split(&f.system, vec![(key.text.clone(), attrs.clone())]);
-    buffer.set_rich_text(
-        spans.iter().map(|(s, a)| (s.as_str(), a.clone())),
-        &attrs,
-        Shaping::Advanced,
-        None,
-    );
+    let mut hidden: Vec<bool> = Vec::new();
+    let has_rich = !key.char_styles.is_empty()
+        && (size <= 0.0
+            || key
+                .char_styles
+                .iter()
+                .any(|c| c.font.is_some() || c.style.is_some() || c.size.is_some()));
+    if has_rich {
+        let chars: Vec<char> = key.text.chars().collect();
+        hidden = vec![false; chars.len()];
+        type RichRun = (String, Option<String>, Option<String>, Option<u64>);
+        let mut runs: Vec<RichRun> = Vec::new();
+        for (idx, &ch) in chars.iter().enumerate() {
+            let cs = key.char_styles.get(idx);
+            let font_ovr = cs.and_then(|c| c.font.clone());
+            let style_ovr = cs.and_then(|c| c.style.clone());
+            let size_ovr = cs.and_then(|c| c.size);
+            let eff_sz = size_ovr.map(f64::from_bits).unwrap_or(size);
+            if eff_sz <= 0.0 {
+                hidden[idx] = true;
+            }
+            match runs.last_mut() {
+                Some(last) if last.1 == font_ovr && last.2 == style_ovr && last.3 == size_ovr => {
+                    last.0.push(ch);
+                }
+                _ => {
+                    let mut s = String::new();
+                    s.push(ch);
+                    runs.push((s, font_ovr, style_ovr, size_ovr));
+                }
+            }
+        }
+        let mut resolved_names: Vec<Option<String>> = Vec::with_capacity(runs.len());
+        let mut cursor = 0usize;
+        for (text, font_ovr, _, _) in &runs {
+            let count = text.chars().count();
+            let resolved = match font_ovr.as_deref() {
+                Some(n) if !n.trim().is_empty() => match installed(f, n) {
+                    Some(found) => Some(found),
+                    None => {
+                        for flag in &mut hidden[cursor..cursor + count] {
+                            *flag = true;
+                        }
+                        None
+                    }
+                },
+                _ => named.clone(),
+            };
+            resolved_names.push(resolved);
+            cursor += count;
+        }
+        let mut rich_spans: Vec<(String, Attrs<'_>)> = Vec::with_capacity(runs.len());
+        for ((text, _, style_ovr, size_ovr), fam_name) in runs.iter().zip(&resolved_names) {
+            let fam = fam_name.as_deref().map_or(Family::SansSerif, Family::Name);
+            let style_str = style_ovr.as_deref().unwrap_or(&key.style);
+            let (wt, sl, st) = face_parts(style_str);
+            let mut a = Attrs::new()
+                .family(fam)
+                .weight(wt)
+                .style(sl)
+                .stretch(st)
+                .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+            a = with_face_weight(&f.system, a);
+            let eff_sz = size_ovr.map(f64::from_bits).unwrap_or(size);
+            if eff_sz > 0.0 {
+                let [c_upm, c_asc, c_desc] = face_of(&f.system, &a)
+                    .and_then(|id| heights(f, id, a.weight))
+                    .unwrap_or([upm, ascent, descent]);
+                let c_line = LINE * eff_sz * w;
+                let c_em = (c_line * c_upm / (c_asc + c_desc)).max(1e-3);
+                a = a.metrics(Metrics::new(c_em as f32, line as f32));
+            }
+            rich_spans.push((text.clone(), a));
+        }
+        let spans = emoji_split(&f.system, rich_spans);
+        buffer.set_rich_text(
+            spans.iter().map(|(s, a)| (s.as_str(), a.clone())),
+            &attrs,
+            Shaping::Advanced,
+            None,
+        );
+    } else {
+        let spans = emoji_split(&f.system, vec![(key.text.clone(), attrs.clone())]);
+        buffer.set_rich_text(
+            spans.iter().map(|(s, a)| (s.as_str(), a.clone())),
+            &attrs,
+            Shaping::Advanced,
+            None,
+        );
+    }
     buffer.shape_until_scroll(&mut f.system, false);
     let varied = varied_layouts(f, &buffer, None, Wrap::None, None);
     let mut starts = Vec::with_capacity(buffer.lines.len());
@@ -1781,10 +2080,12 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
             });
         }
     }
-    if word_space != 1.0 {
+    let has_word_space =
+        word_space != 1.0 || key.char_styles.iter().any(|c| c.word_spacing.is_some());
+    if has_word_space {
         paragraphs
             .iter_mut()
-            .for_each(|own| spaced(own, word_space));
+            .for_each(|own| spaced(own, word_space, &key.char_styles));
     }
     let boxed = key.arrangement == TextLayout::TextBox;
     let frame = [box_w * w, box_h * h];
@@ -1805,14 +2106,26 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
             own.retain(|g| !g.cell.tab);
         }
     }
+    let gap_for = |g: &Shaped| -> f64 {
+        let Some(cs) = key.char_styles.get(g.chars.start) else {
+            return track;
+        };
+        if cs.tracking.is_none() && cs.size.is_none() {
+            return track;
+        }
+        let eff_sz = cs.size.map(f64::from_bits).unwrap_or(base_size);
+        let eff_tr = cs.tracking.map(f64::from_bits).unwrap_or(tracking);
+        (eff_tr - 1.0) * eff_sz * w
+    };
     let mut lines: Vec<(Option<f64>, Line)> = Vec::new();
     for (i, (shaped, &back)) in paragraphs.iter().zip(&backward).enumerate() {
         let start = starts.get(i).copied().unwrap_or(n);
+        let gaps: Vec<f64> = shaped.iter().map(&gap_for).collect();
         if room.is_none() && !key.tabs.is_empty() && shaped.iter().any(|g| g.cell.tab) {
             let (shift, line) = laid_tabbed(
                 shaped,
                 back,
-                track,
+                &gaps,
                 &key.tabs,
                 (across, boxed, frame[0], w),
                 start,
@@ -1821,21 +2134,25 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
             continue;
         }
         let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
-        let cut = broken(&cells, room, track);
+        let cut = broken_gaps(&cells, room, &gaps);
         let last = cut.len() - 1;
         for (j, r) in cut.into_iter().enumerate() {
-            let mut part = shaped[r].to_vec();
+            let mut part = shaped[r.clone()].to_vec();
+            let mut part_gaps = gaps[r].to_vec();
             if back {
                 part.reverse();
+                part_gaps.reverse();
             }
             let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
-            let extra = (boxed && j < last).then(|| (frame[0] - width(&cells, track)) * spread_x);
+            let extra =
+                (boxed && j < last).then(|| (frame[0] - width_gaps(&cells, &part_gaps)) * spread_x);
             let first = part.iter().map(|g| g.chars.start).min().unwrap_or(start);
-            lines.push((None, laid(&part, track, extra, first)));
+            lines.push((None, laid(&part, &part_gaps, extra, first)));
         }
     }
     let count = lines.len();
     let font = [ascent, descent].map(|v| em * v / upm);
+    let has_line_spacing_ovr = key.char_styles.iter().any(|c| c.line_spacing.is_some());
     let bases: Vec<f64> = match boxed {
         true => {
             let block = if key.wrap || key.clip {
@@ -1844,6 +2161,22 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
                 [top, 0.0]
             };
             box_baselines(count, block, (pitch, frame[1]), [down, fill_y])
+        }
+        false if has_line_spacing_ovr && count > 1 => {
+            let mut offsets = vec![0.0_f64; count];
+            for i in 1..count {
+                let first_char = lines[i].1.first;
+                let ls = key
+                    .char_styles
+                    .get(first_char)
+                    .and_then(|c| c.line_spacing)
+                    .map(f64::from_bits)
+                    .unwrap_or(spacing);
+                offsets[i] = offsets[i - 1] - line * ls;
+            }
+            let last = *offsets.last().unwrap_or(&0.0);
+            let rise = (top + last) / 2.0 - down * (top - last) / 2.0;
+            offsets.into_iter().map(|o| o - rise).collect()
         }
         false => {
             let last = -((count - 1) as f64) * pitch;
@@ -1897,7 +2230,9 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         shown,
         font,
         top,
+        pitch,
         bend,
+        hidden,
     })
 }
 
@@ -1981,13 +2316,129 @@ pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
     })
 }
 
-fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
+fn rect_path([x0, y0, x1, y1]: [f64; 4]) -> Vec<zeno::Command> {
+    use zeno::Command::{Close, LineTo, MoveTo};
+    let v = |[x, y]: [f64; 2]| zeno::Vector::new(x as f32, y as f32);
+    vec![
+        MoveTo(v([x0, y0])),
+        LineTo(v([x1, y0])),
+        LineTo(v([x1, y1])),
+        LineTo(v([x0, y1])),
+        Close,
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct LookKey {
+    outlined: bool,
+    pen: u64,
+    outside: bool,
+    join: JoinStyle,
+    ink: [u64; 3],
+    alpha: u64,
+    soft: [u64; 4],
+    soft_fill: bool,
+    mapping: Option<[u64; 3]>,
+}
+
+fn soft_params(raw: [f64; 4], w: f64) -> [f64; 4] {
+    let sx = ShadingElement::spread(raw[0], w);
+    let sy = ShadingElement::spread(raw[1], w);
+    if sx == 0.0 && sy == 0.0 {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let gain = 1.0 / (1.0 - raw[2]).max(ShadingElement::DIMMEST);
+    [sx, sy, gain, raw[3]]
+}
+
+fn merged_change(
+    base: &[f64],
+    ovr: &[Option<u64>; 10],
+    order: RotationOrder,
+    scale: f64,
+) -> Change {
+    let merged: [f64; 10] = std::array::from_fn(|j| ovr[j].map(f64::from_bits).unwrap_or(base[j]));
+    Change::of(&merged, order, scale)
+}
+
+fn build_look(
+    lk: &LookKey,
+    key_idx: usize,
+    tint: Option<&Tint>,
+    base_local: Option<&(Arc<PictureBuffer>, Imaged)>,
+    sigmas: f64,
+) -> Look {
+    let pen = f64::from_bits(lk.pen);
+    let mut stroke = zeno::Stroke::new(pen as f32);
+    stroke
+        .join(joined(lk.join))
+        .miter_limit(ShadingElement::MITER as f32);
+    let corner = match lk.join {
+        JoinStyle::Sharp => ShadingElement::MITER,
+        _ => 1.0,
+    };
+    let pad = match lk.outlined {
+        true => pen / 2.0 * corner + 1.0,
+        false => 0.0,
+    };
+    let soft = lk.soft.map(f64::from_bits);
+    let ink_f64 = lk.ink.map(f64::from_bits);
+    let ink = ink_f64.map(|c| c as f32);
+    let alpha = f64::from_bits(lk.alpha) as f32;
+    let colors = tint
+        .filter(|t| t.image.is_none() && t.local.is_none())
+        .map(|t| {
+            let stops = (t.stops.iter())
+                .map(|v| {
+                    let [position, r, g, b, a] = v.map(f64::from_bits);
+                    GradientStop {
+                        position,
+                        color: [r, g, b, a],
+                    }
+                })
+                .collect();
+            let map = lk
+                .mapping
+                .map(|m| m.map(f64::from_bits))
+                .unwrap_or_else(|| t.mapping.map(f64::from_bits));
+            (stops, map)
+        });
+    let image = tint.and_then(|t| {
+        t.image.map(|mut im| {
+            im.soft_fill = lk.soft_fill;
+            im
+        })
+    });
+    let local_image = tint.and_then(|t| {
+        let (src, mut im) = t.local.clone()?;
+        im.soft_fill = lk.soft_fill;
+        match src {
+            LocalSource::Brush(kind) => Some((brush_picture(kind, ink), im)),
+            LocalSource::Clip { .. } => base_local.map(|(pic, _)| (Arc::clone(pic), im)),
+        }
+    });
+    Look {
+        stroke: lk.outlined.then_some(stroke),
+        outside: lk.outside,
+        pad,
+        room: [soft[0], soft[1]].map(|s| (sigmas * s).ceil()),
+        ink,
+        alpha,
+        colors,
+        image,
+        local_image,
+        key: key_idx,
+        soft,
+    }
+}
+
+fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
     let [
         size,
         _,
         _,
-        _,
-        _,
+        across,
+        down,
         x,
         y,
         layout,
@@ -2015,12 +2466,43 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         lift,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
-    if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
+    let any_size = size > 0.0
+        || key
+            .char_styles
+            .iter()
+            .any(|c| c.size.is_some_and(|s| f64::from_bits(s) > 0.0));
+    if key.text.is_empty() || !any_size || layout == 0.0 {
+        return None;
+    }
+    let any_enabled = key.enabled
+        || key
+            .char_styles
+            .iter()
+            .any(|c| c.shading.as_ref().and_then(|s| s.enabled).unwrap_or(false));
+    if !any_enabled {
+        return None;
+    }
+    let any_opacity = opacity > 0.0
+        || key.char_styles.iter().any(|c| {
+            c.shading
+                .as_ref()
+                .and_then(|s| s.opacity)
+                .is_some_and(|o| f64::from_bits(o) > 0.0)
+        });
+    if !any_opacity {
         return None;
     }
     let moves = key.moves.map(f64::from_bits);
-    let unit = size * w;
-    let changes: [Change; 4] = std::array::from_fn(|i| {
+    let base_size = if size > 0.0 {
+        size
+    } else {
+        key.char_styles
+            .iter()
+            .filter_map(|c| c.size.map(f64::from_bits))
+            .fold(0.0_f64, f64::max)
+    };
+    let unit = base_size * w;
+    let base_changes: [Change; 4] = std::array::from_fn(|i| {
         let scale = if i == 0 { unit } else { w };
         Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], scale)
     });
@@ -2030,37 +2512,39 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         shown,
         font,
         top,
+        pitch,
         bend,
+        hidden,
     } = arranged(key, f)?;
     let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
     let eye = [w / 2.0, h / 2.0];
-    let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
-    let lifted = |[px, py, pz]: [f64; 3]| {
+    let shift_xy = [x * w - eye[0], (1.0 - y) * h - eye[1]];
+    let lift_with = |[rx, ry, rz]: [f64; 3], [px, py, pz]: [f64; 3]| {
         let raised = [
-            (px + right * unit) * layout,
-            (py + up * unit) * layout,
-            (pz + lift * unit) * layout,
+            (px + rx * unit) * layout,
+            (py + ry * unit) * layout,
+            (pz + rz * unit) * layout,
         ];
         let [lx, ly, lz] = turned(tilt, raised);
-        [shift[0] + lx, shift[1] - ly, lz / w + depth]
+        [shift_xy[0] + lx, shift_xy[1] - ly, lz / w + depth]
     };
-    let place = |p: [f64; 3]| {
-        let [x, y, z] = lifted(p);
-        let d = 1.0 + view * z;
+    let place_with = |off: [f64; 3], p: [f64; 3]| {
+        let [px, py, pz] = lift_with(off, p);
+        let d = 1.0 + view * pz;
         let d = if d.abs() < EDGE { f64::NAN } else { d };
-        zeno::Vector::new((eye[0] + x / d) as f32, (eye[1] + y / d) as f32)
+        zeno::Vector::new((eye[0] + px / d) as f32, (eye[1] + py / d) as f32)
     };
-    let far = |p: [f64; 3]| {
-        let [x, y, z] = lifted(p);
+    let far_with = |off: [f64; 3], p: [f64; 3]| {
+        let [px, py, pz] = lift_with(off, p);
         let k = view / w;
         match view == 0.0 {
-            true => z,
-            false => (x * k).powi(2) + (y * k).powi(2) + (1.0 + view * z).powi(2),
+            true => pz,
+            false => (px * k).powi(2) + (py * k).powi(2) + (1.0 + view * pz).powi(2),
         }
     };
     let placed: Vec<Placed<'_>> = shown.iter().map(|(s, b, own)| (*s, *b, own)).collect();
     let tint = key.tint.as_ref();
-    let local_image = tint.and_then(|t| {
+    let base_local = tint.and_then(|t| {
         let (source, imaged) = t.local.as_ref()?;
         let pic = match source {
             LocalSource::Brush(kind) => Some(brush_picture(*kind, [r, g, b].map(|v| v as f32))),
@@ -2074,197 +2558,437 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         }?;
         Some((pic, *imaged))
     });
-    let pic_size = local_image
+    let pic_size = base_local
         .as_ref()
         .map_or((w, h), |(p, _)| (f64::from(p.width), f64::from(p.height)));
     let whole_text = {
         let left = placed.iter().map(|p| p.0).reduce(f64::min).unwrap_or(0.0);
-        let right = (placed.iter().map(|p| p.0 + p.2.end))
+        let right_edge = (placed.iter().map(|p| p.0 + p.2.end))
             .reduce(f64::max)
             .unwrap_or(0.0);
-        let first = placed.first().map_or(0.0, |p| p.1);
-        let last = placed.last().map_or(0.0, |p| p.1);
-        [left, last, right, first + top]
+        let first_base = placed.first().map_or(0.0, |p| p.1);
+        let last_base = placed.last().map_or(0.0, |p| p.1);
+        [left, last_base, right_edge, first_base + top]
     };
     let picture: Turn = [[1.0 / w, 0.0, -0.5], [0.0, -1.0 / h, 0.5], [0.0, 0.0, 1.0]];
-    let mapping = tint.map(|t| t.mapping.map(f64::from_bits));
-    let seen = |b: [f64; 4], to: &dyn Fn([f64; 2]) -> zeno::Vector| {
-        let t = tint?;
-        let (boxed, sides) = match t.level {
-            MappingLevel::FullImage => (picture, [w, h]),
-            level => {
-                let [x0, y0, x1, y1] = if level == MappingLevel::Text {
-                    whole_text
-                } else {
-                    b
-                };
-                let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(to);
-                (seen_of(corners)?, [x1 - x0, y1 - y0])
+    let base_mapping = tint.map(|t| t.mapping.map(f64::from_bits));
+    let seen_with =
+        |b: [f64; 4], map_ovr: Option<[f64; 3]>, to: &dyn Fn([f64; 2]) -> zeno::Vector| {
+            let t = tint?;
+            let (boxed, sides) = match t.level {
+                MappingLevel::FullImage => (picture, [w, h]),
+                level => {
+                    let [x0, y0, x1, y1] = if level == MappingLevel::Text {
+                        whole_text
+                    } else {
+                        b
+                    };
+                    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(to);
+                    (seen_of(corners)?, [x1 - x0, y1 - y0])
+                }
+            };
+            let imaged = t.image.or_else(|| base_local.as_ref().map(|(_, i)| *i));
+            let mapping = map_ovr.or(base_mapping);
+            match (imaged, mapping) {
+                (Some(image), Some(mapping)) => {
+                    let fit = fitted((image, t.level), sides, mapping, pic_size)?;
+                    Some(times(fit, boxed))
+                }
+                _ => Some(boxed),
             }
         };
-        let imaged = t.image.or_else(|| local_image.as_ref().map(|(_, i)| *i));
-        match (imaged, mapping) {
-            (Some(image), Some(mapping)) => {
-                let fit = fitted((image, t.level), sides, mapping, pic_size)?;
-                Some(times(fit, boxed))
-            }
-            _ => Some(boxed),
+    let base_priority = f64::from_bits(key.priority);
+    let base_soft = key.softened().unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let base_soft_raw = key.soft_raw.map(f64::from_bits);
+    let base_soft_fill = tint
+        .and_then(|t| t.image.or_else(|| t.local.as_ref().map(|(_, i)| *i)))
+        .is_some_and(|i| i.soft_fill);
+    let mut look_keys: Vec<LookKey> = Vec::new();
+    let mut looks: Vec<Look> = Vec::new();
+    let mut intern_look = |lk: LookKey| -> usize {
+        if let Some(pos) = look_keys.iter().position(|k| k == &lk) {
+            return pos;
         }
+        let built = build_look(&lk, key_idx, tint, base_local.as_ref(), sigmas);
+        let idx = looks.len();
+        look_keys.push(lk);
+        looks.push(built);
+        idx
     };
-    let shapes: Vec<(Shape, f64)> = match key.look {
-        Appearance::TextFill | Appearance::TextOutline => {
-            let mut shapes = Vec::new();
-            for &(shift, base, own) in &placed {
-                let words = word_middles(own);
-                let spans = word_spans(own);
-                let boxes = character_boxes(own, font[0] + font[1]);
-                let whole = Some([shift + own.end / 2.0, base]);
-                let marked = own.glyphs.iter().zip(&words).zip(&spans).zip(&boxes);
-                for (((glyph, word), span), &cell) in marked {
-                    let [gx, gy] = glyph.at;
-                    let middle = shift + gx + glyph.advance / 2.0;
-                    let stood = match bend.as_ref().map(|b| b.stood(middle, base)) {
-                        Some(None) => continue,
-                        s => s.flatten(),
-                    };
-                    let Some(path) = f.outline_commands(glyph.key) else {
-                        continue;
-                    };
-                    let own_axis = Some([middle, base]);
-                    let axes = [own_axis, own_axis, word.map(|x| [shift + x, base]), whole];
-                    let to3 = |[x, y]: [f64; 2]| {
-                        let [x, y, z] = moved(&changes, axes, [x, y, 0.0]);
-                        let [x, y] = stood.map_or([x, y], |s| s.at([x, y]));
-                        [x, y, z]
-                    };
-                    let to = |p: [f64; 2]| place(to3(p));
-                    let at = |p: zeno::Vector| {
-                        to([shift + gx + f64::from(p.x), base + gy + f64::from(p.y)])
-                    };
-                    let [a, b] = match tint.map(|t| t.level) {
-                        Some(MappingLevel::Line) => [-font[1], own.end + font[1]],
-                        Some(MappingLevel::Word) => span
-                            .map(|[a, b]| [a - font[1], b + font[1]])
-                            .unwrap_or(cell),
-                        _ => cell,
-                    };
-                    let mapped = seen([shift + a, base - font[1], shift + b, base + font[0]], &to);
-                    if let Some(p) = finite(transformed(path, at)) {
-                        shapes.push(((straightened(&p), mapped), far(to3([middle, base]))));
-                    }
-                }
-            }
-            shapes
-        }
-        Appearance::BorderFill | Appearance::BorderOutline => {
-            let grow = [wide, high].map(|e| ShadingElement::EXTEND * e * unit);
-            let edge = |[x0, y0, x1, y1]: [f64; 4]| {
-                let b = [x0 - grow[0], y0 - grow[1], x1 + grow[0], y1 + grow[1]];
-                let fine = b[2] > b[0] && b[3] > b[1] && b[2].is_finite() && b[0].is_finite();
-                fine.then(|| {
-                    let r = (round * unit)
-                        .min((b[2] - b[0]) / 2.0)
-                        .min((b[3] - b[1]) / 2.0);
-                    rounded(b, r.max(0.0))
-                })
-            };
-            match &bend {
-                Some(bend) => {
-                    let mut shapes = Vec::new();
-                    for &(shift, base, own) in &placed {
-                        let words = word_middles(own);
-                        let whole = Some([shift + own.end / 2.0, base]);
-                        let glyphs = own.glyphs.iter().zip(&words).filter(|(g, _)| !g.blank);
-                        for (g, word) in glyphs {
-                            let x = shift + g.at[0];
-                            let middle = x + g.advance / 2.0;
-                            let Some(stood) = bend.stood(middle, base) else {
-                                continue;
-                            };
-                            let Some(path) =
-                                edge([x, base - font[1], x + g.advance, base + font[0]])
-                            else {
-                                continue;
-                            };
-                            let own_axis = Some([middle, base]);
-                            let axes = [own_axis, own_axis, word.map(|w| [shift + w, base]), whole];
-                            let to3 = |[x, y]: [f64; 2]| {
-                                let [x, y, z] = moved(&changes, axes, [x, y, 0.0]);
-                                let [x, y] = stood.at([x, y]);
-                                [x, y, z]
-                            };
-                            let to = |p: [f64; 2]| place(to3(p));
-                            let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
-                            let b = [x, base - font[1], x + g.advance, base + font[0]];
-                            let mapped = seen(b, &to);
-                            if let Some(p) = finite(transformed(&path, at)) {
-                                let axis = far(to3([middle, base]));
-                                shapes.push(((straightened(&p), mapped), axis));
-                            }
-                        }
-                    }
-                    shapes
-                }
-                None => (boxes(&placed, key.level, font).into_iter())
-                    .filter_map(|(b, axes)| {
-                        let to3 = |[x, y]: [f64; 2]| moved(&changes, axes, [x, y, 0.0]);
-                        let to = |p: [f64; 2]| place(to3(p));
-                        let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
-                        let path = straightened(&finite(transformed(&edge(b)?, at))?);
-                        let middle = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-                        let axis = far(to3(axes[0].unwrap_or(middle)));
-                        Some(((path, seen(b, &to)), axis))
-                    })
-                    .collect(),
-            }
-        }
-    };
-    let outlined = matches!(
+    let base_outlined = matches!(
         key.look,
         Appearance::TextOutline | Appearance::BorderOutline
     );
-    let pen = thickness * unit * layout.abs();
-    let mut stroke = zeno::Stroke::new(pen as f32);
-    stroke
-        .join(joined(key.join))
-        .miter_limit(ShadingElement::MITER as f32);
-    let corner = match key.join {
-        JoinStyle::Sharp => ShadingElement::MITER,
-        _ => 1.0,
-    };
-    let pad = match outlined {
-        true => pen / 2.0 * corner + 1.0,
-        false => 0.0,
-    };
-    let soft = key.softened().unwrap_or([0.0, 0.0, 1.0, 1.0]);
-    let colors = tint
-        .filter(|t| t.image.is_none() && t.local.is_none())
-        .map(|t| {
-            let stops = (t.stops.iter())
-                .map(|v| {
-                    let [position, r, g, b, a] = v.map(f64::from_bits);
-                    GradientStop {
-                        position,
-                        color: [r, g, b, a],
-                    }
-                })
-                .collect();
-            (stops, t.mapping.map(f64::from_bits))
-        });
-    let look = Look {
-        stroke: outlined.then_some(stroke),
+    let base_look_key = LookKey {
+        outlined: base_outlined,
+        pen: (thickness * unit * layout.abs()).to_bits(),
         outside: key.outside,
-        pad,
-        room: [soft[0], soft[1]].map(|s| (sigmas * s).ceil()),
-        ink: [r, g, b].map(|c| c as f32),
-        alpha: opacity as f32,
-        colors,
-        image: tint.and_then(|t| t.image),
-        local_image,
-        key: 0,
-        soft,
+        join: key.join,
+        ink: [r, g, b].map(f64::to_bits),
+        alpha: opacity.to_bits(),
+        soft: base_soft.map(f64::to_bits),
+        soft_fill: base_soft_fill,
+        mapping: base_mapping.map(|m| m.map(f64::to_bits)),
     };
-    Some((shapes, look))
+    let has_per_char_border_override = key.char_styles.iter().any(|c| {
+        c.offset.is_some()
+            || c.offset_z.is_some()
+            || c.vertical_anchor.is_some()
+            || c.horizontal_anchor.is_some()
+            || c.character.iter().any(Option::is_some)
+            || c.shading.as_ref().is_some_and(|s| {
+                s.enabled.is_some()
+                    || s.appearance.is_some()
+                    || s.color.is_some()
+                    || s.opacity.is_some()
+                    || s.thickness.is_some()
+                    || s.outside_only.is_some()
+                    || s.join_style.is_some()
+                    || s.extend_horizontal.is_some()
+                    || s.extend_vertical.is_some()
+                    || s.round.is_some()
+                    || s.softness_x.is_some()
+                    || s.softness_y.is_some()
+                    || s.softness_glow.is_some()
+                    || s.softness_blend.is_some()
+                    || s.softness_on_fill.is_some()
+                    || s.offset.is_some()
+                    || s.offset_z.is_some()
+                    || s.priority.is_some()
+                    || s.moves.iter().any(Option::is_some)
+                    || s.mapping_angle.is_some()
+                    || s.mapping_size.is_some()
+                    || s.mapping_aspect.is_some()
+            })
+    });
+    let multi_char_border = matches!(key.look, Appearance::BorderFill | Appearance::BorderOutline)
+        && bend.is_none()
+        && key.enabled
+        && opacity > 0.0
+        && (key.char_styles.is_empty()
+            || (key.level != BorderLevel::Character && !has_per_char_border_override));
+    let mut out_shapes: Vec<(usize, Shape, SortKey)> = Vec::new();
+    if multi_char_border {
+        let look_idx = intern_look(base_look_key);
+        let base_off = [right, up, lift];
+        let grow = [wide, high].map(|e| ShadingElement::EXTEND * e * unit);
+        let edge = |[x0, y0, x1, y1]: [f64; 4]| {
+            let bx = [x0 - grow[0], y0 - grow[1], x1 + grow[0], y1 + grow[1]];
+            let fine = bx[2] > bx[0] && bx[3] > bx[1] && bx[2].is_finite() && bx[0].is_finite();
+            fine.then(|| {
+                let rad = (round * unit)
+                    .min((bx[2] - bx[0]) / 2.0)
+                    .min((bx[3] - bx[1]) / 2.0);
+                rounded(bx, rad.max(0.0))
+            })
+        };
+        for (bx, axes) in boxes(&placed, key.level, font) {
+            let to3 = |[px, py]: [f64; 2]| moved(&base_changes, axes, [px, py, 0.0]);
+            let to = |p: [f64; 2]| place_with(base_off, to3(p));
+            let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
+            let Some(ed) = edge(bx) else { continue };
+            let Some(path) = finite(transformed(&ed, at)).map(|p| straightened(&p)) else {
+                continue;
+            };
+            let middle = [(bx[0] + bx[2]) / 2.0, (bx[1] + bx[3]) / 2.0];
+            let axis = far_with(base_off, to3(axes[0].unwrap_or(middle)));
+            let sk = SortKey {
+                far: axis,
+                lift,
+                priority: base_priority,
+                element: key.element,
+            };
+            out_shapes.push((look_idx, (path, seen_with(bx, None, &to)), sk));
+        }
+        return (!out_shapes.is_empty()).then_some((out_shapes, looks));
+    }
+    let block_span = top + (placed.len().saturating_sub(1) as f64) * pitch;
+    for &(line_shift, base, own) in &placed {
+        let words = word_middles(own);
+        let spans = word_spans(own);
+        let char_boxes = character_boxes(own, font[0] + font[1]);
+        let whole = Some([line_shift + own.end / 2.0, base]);
+        let marked = own.glyphs.iter().zip(&words).zip(&spans).zip(&char_boxes);
+        for (((glyph, word), span), &cell) in marked {
+            let c_idx = glyph.chars.start;
+            if hidden.get(c_idx).copied().unwrap_or(false) {
+                continue;
+            }
+            let cs = key.char_styles.get(c_idx);
+            let sh = cs.and_then(|c| c.shading.as_ref());
+            let eff_enabled = sh.and_then(|s| s.enabled).unwrap_or(key.enabled);
+            if !eff_enabled {
+                continue;
+            }
+            let eff_opacity = sh
+                .and_then(|s| s.opacity)
+                .map(f64::from_bits)
+                .unwrap_or(opacity);
+            if eff_opacity <= 0.0 {
+                continue;
+            }
+            let eff_look_kind = sh.and_then(|s| s.appearance).unwrap_or(key.look);
+            let eff_size = cs
+                .and_then(|c| c.size)
+                .map(f64::from_bits)
+                .unwrap_or(base_size);
+            let eff_line = LINE * eff_size * w;
+            let eff_color = sh
+                .and_then(|s| s.color)
+                .map(|c| c.map(f64::from_bits))
+                .unwrap_or([r, g, b]);
+            let eff_thickness = sh
+                .and_then(|s| s.thickness)
+                .map(f64::from_bits)
+                .unwrap_or(thickness);
+            let eff_outside = sh.and_then(|s| s.outside_only).unwrap_or(key.outside);
+            let eff_join = sh.and_then(|s| s.join_style).unwrap_or(key.join);
+            let eff_wide = sh
+                .and_then(|s| s.extend_horizontal)
+                .map(f64::from_bits)
+                .unwrap_or(wide);
+            let eff_high = sh
+                .and_then(|s| s.extend_vertical)
+                .map(f64::from_bits)
+                .unwrap_or(high);
+            let eff_round = sh
+                .and_then(|s| s.round)
+                .map(f64::from_bits)
+                .unwrap_or(round);
+            let eff_soft = if let Some(s) = sh
+                && (s.softness_x.is_some()
+                    || s.softness_y.is_some()
+                    || s.softness_glow.is_some()
+                    || s.softness_blend.is_some())
+            {
+                let raw = [
+                    s.softness_x.map(f64::from_bits).unwrap_or(base_soft_raw[0]),
+                    s.softness_y.map(f64::from_bits).unwrap_or(base_soft_raw[1]),
+                    s.softness_glow
+                        .map(f64::from_bits)
+                        .unwrap_or(base_soft_raw[2]),
+                    s.softness_blend
+                        .map(f64::from_bits)
+                        .unwrap_or(base_soft_raw[3]),
+                ];
+                soft_params(raw, w)
+            } else {
+                base_soft
+            };
+            let eff_soft_fill = sh
+                .and_then(|s| s.softness_on_fill)
+                .unwrap_or(base_soft_fill);
+            let eff_map = base_mapping.map(|bm| {
+                let Some(s) = sh else { return bm };
+                [
+                    s.mapping_angle.map(f64::from_bits).unwrap_or(bm[0]),
+                    s.mapping_size.map(f64::from_bits).unwrap_or(bm[1]),
+                    s.mapping_aspect.map(f64::from_bits).unwrap_or(bm[2]),
+                ]
+            });
+            let eff_priority = sh
+                .and_then(|s| s.priority)
+                .map(f64::from_bits)
+                .unwrap_or(base_priority);
+            let [sh_rx, sh_ry] = sh
+                .and_then(|s| s.offset)
+                .map(|o| o.map(f64::from_bits))
+                .unwrap_or([right, up]);
+            let sh_rz = sh
+                .and_then(|s| s.offset_z)
+                .map(f64::from_bits)
+                .unwrap_or(lift);
+            let [c_ox, c_oy] = cs
+                .and_then(|c| c.offset)
+                .map(|o| o.map(f64::from_bits))
+                .unwrap_or([0.0, 0.0]);
+            let c_oz = cs
+                .and_then(|c| c.offset_z)
+                .map(f64::from_bits)
+                .unwrap_or(0.0);
+            let ha_delta = cs
+                .and_then(|c| c.horizontal_anchor)
+                .map(f64::from_bits)
+                .map_or(0.0, |ha| -(ha - across) * 0.5 * own.end);
+            let va_delta = cs
+                .and_then(|c| c.vertical_anchor)
+                .map(f64::from_bits)
+                .map_or(0.0, |va| (va - down) * 0.5 * block_span);
+            let eff_off = [
+                sh_rx + c_ox + ha_delta / unit,
+                sh_ry + c_oy + va_delta / unit,
+                sh_rz + c_oz,
+            ];
+            let eff_changes = if cs.is_some() {
+                let mut ch = base_changes;
+                if let Some(s) = sh
+                    && s.moves.iter().any(Option::is_some)
+                {
+                    ch[0] = merged_change(&moves[0..10], &s.moves, key.orders[1], unit);
+                }
+                if let Some(c) = cs {
+                    if c.character.iter().any(Option::is_some) || c.character_order.is_some() {
+                        ch[1] = merged_change(
+                            &moves[10..20],
+                            &c.character,
+                            c.character_order.unwrap_or(key.orders[2]),
+                            w,
+                        );
+                    }
+                    if c.word.iter().any(Option::is_some) || c.word_order.is_some() {
+                        ch[2] = merged_change(
+                            &moves[20..30],
+                            &c.word,
+                            c.word_order.unwrap_or(key.orders[3]),
+                            w,
+                        );
+                    }
+                    if c.line.iter().any(Option::is_some) || c.line_order.is_some() {
+                        ch[3] = merged_change(
+                            &moves[30..40],
+                            &c.line,
+                            c.line_order.unwrap_or(key.orders[4]),
+                            w,
+                        );
+                    }
+                }
+                ch
+            } else {
+                base_changes
+            };
+            let outlined = matches!(
+                eff_look_kind,
+                Appearance::TextOutline | Appearance::BorderOutline
+            );
+            let lk = LookKey {
+                outlined,
+                pen: (eff_thickness * unit * layout.abs()).to_bits(),
+                outside: eff_outside,
+                join: eff_join,
+                ink: eff_color.map(f64::to_bits),
+                alpha: eff_opacity.to_bits(),
+                soft: eff_soft.map(f64::to_bits),
+                soft_fill: eff_soft_fill,
+                mapping: eff_map.map(|m| m.map(f64::to_bits)),
+            };
+            let [gx, gy] = glyph.at;
+            let middle = line_shift + gx + glyph.advance / 2.0;
+            let stood = match bend.as_ref().map(|b| b.stood(middle, base)) {
+                Some(None) => continue,
+                s => s.flatten(),
+            };
+            let own_axis = Some([middle, base]);
+            let axes = [
+                own_axis,
+                own_axis,
+                word.map(|wx| [line_shift + wx, base]),
+                whole,
+            ];
+            let to3 = |[px, py]: [f64; 2]| {
+                let [px, py, pz] = moved(&eff_changes, axes, [px, py, 0.0]);
+                let [px, py] = stood.map_or([px, py], |s| s.at([px, py]));
+                [px, py, pz]
+            };
+            let to = |p: [f64; 2]| place_with(eff_off, to3(p));
+            let sk = SortKey {
+                far: far_with(eff_off, to3([middle, base])),
+                lift: sh_rz,
+                priority: eff_priority,
+                element: key.element,
+            };
+            match eff_look_kind {
+                Appearance::TextFill | Appearance::TextOutline => {
+                    let [a, b_end] = match tint.map(|t| t.level) {
+                        Some(MappingLevel::Line) => [-font[1], own.end + font[1]],
+                        Some(MappingLevel::Word) => span
+                            .map(|[a, b_end]| [a - font[1], b_end + font[1]])
+                            .unwrap_or(cell),
+                        _ => cell,
+                    };
+                    let mapped = seen_with(
+                        [
+                            line_shift + a,
+                            base - font[1],
+                            line_shift + b_end,
+                            base + font[0],
+                        ],
+                        eff_map,
+                        &to,
+                    );
+                    let mut pushed = false;
+                    let mut look_idx = 0usize;
+                    if let Some(path) = f.outline_commands(glyph.key) {
+                        let at = |p: zeno::Vector| {
+                            to([line_shift + gx + f64::from(p.x), base + gy + f64::from(p.y)])
+                        };
+                        if let Some(p) = finite(transformed(path, at)) {
+                            look_idx = intern_look(lk.clone());
+                            out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                            pushed = true;
+                        }
+                    }
+                    if !glyph.blank && glyph.advance > 0.0 {
+                        let dec_at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
+                        let x0 = line_shift + gx;
+                        let x1 = x0 + glyph.advance;
+                        if cs.is_some_and(|c| c.underline) {
+                            let bar =
+                                rect_path([x0, base - 0.18 * eff_line, x1, base - 0.12 * eff_line]);
+                            if let Some(p) = finite(transformed(&bar, dec_at)) {
+                                if !pushed {
+                                    look_idx = intern_look(lk.clone());
+                                    pushed = true;
+                                }
+                                out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                            }
+                        }
+                        if cs.is_some_and(|c| c.strikeout) {
+                            let bar =
+                                rect_path([x0, base + 0.27 * eff_line, x1, base + 0.33 * eff_line]);
+                            if let Some(p) = finite(transformed(&bar, dec_at)) {
+                                if !pushed {
+                                    look_idx = intern_look(lk);
+                                }
+                                out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                            }
+                        }
+                    }
+                }
+                Appearance::BorderFill | Appearance::BorderOutline => {
+                    if glyph.blank {
+                        continue;
+                    }
+                    let grow = [eff_wide, eff_high].map(|e| ShadingElement::EXTEND * e * unit);
+                    let bx = [
+                        line_shift + gx - grow[0],
+                        base - font[1] - grow[1],
+                        line_shift + gx + glyph.advance + grow[0],
+                        base + font[0] + grow[1],
+                    ];
+                    if !(bx[2] > bx[0] && bx[3] > bx[1] && bx[2].is_finite() && bx[0].is_finite()) {
+                        continue;
+                    }
+                    let rad = (eff_round * unit)
+                        .min((bx[2] - bx[0]) / 2.0)
+                        .min((bx[3] - bx[1]) / 2.0);
+                    let path = rounded(bx, rad.max(0.0));
+                    let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
+                    let raw_box = [
+                        line_shift + gx,
+                        base - font[1],
+                        line_shift + gx + glyph.advance,
+                        base + font[0],
+                    ];
+                    let mapped = seen_with(raw_box, eff_map, &to);
+                    if let Some(p) = finite(transformed(&path, at)) {
+                        let look_idx = intern_look(lk);
+                        out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                    }
+                }
+            }
+        }
+    }
+    (!out_shapes.is_empty()).then_some((out_shapes, looks))
 }
 
 #[cfg(test)]
@@ -2823,5 +3547,148 @@ mod tests {
         .unwrap();
         let b = unwrapped.letters.iter().find(|l| l.at == 2).unwrap();
         assert!((b.x[0] - 750.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn cls_overrides_per_character_color_size_and_enables_off_element() {
+        use vidcut_core::effect_keys::Keyed;
+        use vidcut_core::model::{
+            CharacterLevelStyling, CharacterShading, CharacterStyle, Node, TextModifier, TextPlus,
+            Tool,
+        };
+
+        let cls = CharacterLevelStyling {
+            styles: vec![
+                CharacterStyle {
+                    start: 0,
+                    end: 1,
+                    shading: vec![CharacterShading {
+                        element: 1,
+                        color: Some([1.0, 0.0, 0.0]),
+                        ..CharacterShading::default()
+                    }],
+                    ..CharacterStyle::default()
+                },
+                CharacterStyle {
+                    start: 1,
+                    end: 2,
+                    size: Some(0.26),
+                    underline: Some(true),
+                    shading: vec![
+                        CharacterShading {
+                            element: 1,
+                            color: Some([0.0, 1.0, 0.0]),
+                            ..CharacterShading::default()
+                        },
+                        CharacterShading {
+                            element: 2,
+                            enabled: Some(true),
+                            color: Some([0.0, 0.0, 1.0]),
+                            ..CharacterShading::default()
+                        },
+                    ],
+                    ..CharacterStyle::default()
+                },
+            ],
+            style_keys: Vec::new(),
+        };
+        let node = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "HH".into(),
+                size: Some(0.14),
+                modifiers: vec![TextModifier::CharacterLevelStyling(Box::new(cls))],
+                ..TextPlus::default()
+            })),
+            [0.0, 0.0],
+        )
+        .sampled(0.0);
+        let Tool::TextPlus(t) = &node.tool else {
+            panic!("expected text_plus");
+        };
+        let drawn = t.drawn_with_overrides();
+        assert_eq!(drawn.len(), 2);
+        let keys: Vec<super::Lettering> = drawn
+            .iter()
+            .map(|e| super::Lettering::of(t, e, (320, 160)))
+            .collect();
+        let layers: Vec<super::Inked> = super::inked(&keys, 3.0).unwrap().drawn().collect();
+        assert!(layers.len() >= 3);
+        let has_red = layers.iter().any(|l| {
+            l.rgba
+                .iter()
+                .any(|p| p[3] > 0.5 && p[0] > 0.8 && p[1] < 0.1)
+        });
+        let has_green = layers.iter().any(|l| {
+            l.rgba
+                .iter()
+                .any(|p| p[3] > 0.5 && p[1] > 0.8 && p[0] < 0.1)
+        });
+        let has_blue = layers.iter().any(|l| {
+            l.rgba
+                .iter()
+                .any(|p| p[3] > 0.5 && p[2] > 0.8 && p[0] < 0.1)
+        });
+        assert!(has_red && has_green && has_blue);
+    }
+
+    #[test]
+    fn follower_staggers_keyed_opacity_per_character() {
+        use vidcut_core::effect_keys::Keyed;
+        use vidcut_core::model::{
+            EffectKeys, EffectValue, FollowerDelayType, FollowerModifier, Keyframe, Node,
+            ShadingElement, TextModifier, TextPlus, Tool,
+        };
+
+        let kf = |frame: i64, value: f64| Keyframe {
+            frame,
+            value,
+            in_handle: None,
+            out_handle: None,
+            step: None,
+            repeat: None,
+        };
+        let mut el1 = ShadingElement::new(1);
+        el1.keys.push(EffectKeys {
+            value: EffectValue::Opacity,
+            keys: vec![kf(0, 0.0), kf(10, 1.0)],
+            y: Vec::new(),
+        });
+        let follower = FollowerModifier {
+            delay_type: Some(FollowerDelayType::BetweenEach),
+            delay: Some(10.0),
+            shading: vec![el1],
+            ..FollowerModifier::default()
+        };
+        let node = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "H H".into(),
+                size: Some(0.2),
+                modifiers: vec![TextModifier::Follower(Box::new(follower))],
+                ..TextPlus::default()
+            })),
+            [0.0, 0.0],
+        )
+        .sampled(10.0);
+        let Tool::TextPlus(t) = &node.tool else {
+            panic!("expected text_plus");
+        };
+        let key = super::Lettering::of(t, &t.element(1), (320, 120));
+        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let left_ink = (0..layer.height).any(|y| {
+            (0..layer.width).any(|x| {
+                let gx = layer.left + x;
+                gx < 160 && layer.rgba[(y * layer.width + x) as usize][3] > 0.5
+            })
+        });
+        let right_ink = (0..layer.height).any(|y| {
+            (0..layer.width).any(|x| {
+                let gx = layer.left + x;
+                gx >= 160 && layer.rgba[(y * layer.width + x) as usize][3] > 0.5
+            })
+        });
+        assert!(left_ink);
+        assert!(!right_ink);
     }
 }

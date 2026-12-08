@@ -94,10 +94,12 @@ impl Workspace {
         size: (u32, u32),
     ) {
         let at = self.page_at();
-        let file = self
-            .project_shared()
-            .map_or(at, |p| Frames::of(&p, clip).file(at));
-        let sampled = comp.sampled(
+        let mut tagged = comp.clone();
+        let file = self.project_shared().map_or(at, |p| {
+            vidcut_core::text_modifiers::tag_clip_context(&mut tagged, &p, clip);
+            Frames::of(&p, clip).file(at)
+        });
+        let sampled = tagged.sampled(
             at as f64,
             file as f64,
             (f64::from(size.0), f64::from(size.1)),
@@ -229,5 +231,14 @@ impl Workspace {
 
     pub(super) fn typing_text_plus_text(&self) -> bool {
         self.effects_page.text.typed.is_some()
+    }
+
+    pub(super) fn text_plus_selection(&self, clip: &str, node: &str) -> Option<(usize, usize)> {
+        self.effects_page
+            .text
+            .typed
+            .as_ref()
+            .filter(|t| t.clip == clip && t.node == node)
+            .and_then(|t| t.typing.selection())
     }
 }

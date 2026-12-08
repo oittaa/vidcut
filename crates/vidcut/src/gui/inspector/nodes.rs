@@ -144,7 +144,10 @@ pub(super) fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::MappingAspect
         | EffectValue::ExtendHorizontal
         | EffectValue::ExtendVertical
-        | EffectValue::Round => 0.005,
+        | EffectValue::Round
+        | EffectValue::Randomness
+        | EffectValue::CharacterOffset
+        | EffectValue::CharacterOffsetZ => 0.005,
         EffectValue::SoftnessX | EffectValue::SoftnessY | EffectValue::Priority => 0.05,
         EffectValue::Thickness => 0.0005,
         EffectValue::ForegroundZOffset => 0.01,
@@ -194,6 +197,11 @@ pub(super) fn part_of(f: Key) -> Option<Part> {
 pub(super) fn part_keyed(f: Key, mut params: Value) -> Value {
     match part_of(f) {
         Some(Part::Element(e)) => params["element"] = json!(e),
+        Some(Part::Modifier(m)) => params["modifier"] = json!(m),
+        Some(Part::ModifierElement(m, e)) => {
+            params["modifier"] = json!(m);
+            params["element"] = json!(e);
+        }
         Some(Part::Pattern(k)) => params["pattern"] = json!(k),
         None => {}
     }
@@ -394,6 +402,10 @@ pub(super) fn keyed_row<K: Keyed>(
         };
         acts.push(match part {
             Some(Part::Element(e)) => element_set(slot, e, &v.name(), to),
+            Some(Part::Modifier(m)) => super::text_modifiers::modifier_set(slot, m, &v.name(), to),
+            Some(Part::ModifierElement(m, e)) => {
+                super::text_modifiers::modifier_element_set(slot, m, e, &v.name(), to)
+            }
             Some(Part::Pattern(_)) => Act::Put(fields[0], usual[0]),
             None => node_set(slot, &v.name(), to),
         });
@@ -524,6 +536,8 @@ pub(super) struct Hooked {
 pub(super) struct Sight {
     pub(super) trackers: Vec<Hooked>,
     pub(super) pixels: [f64; 2],
+    pub(super) frame: i64,
+    pub(super) text_selection: Option<(usize, usize)>,
 }
 
 pub(super) fn hooks(comp: &Composition) -> Vec<Hooked> {
@@ -612,9 +626,10 @@ pub(super) fn connect_menu(
 pub(super) fn text_row(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    now: &str,
+    t: &TextPlus,
     acts: &mut Vec<Act>,
 ) {
+    let now = t.text.as_str();
     label(ui, "Styled Text", !now.is_empty());
     let id = ui.make_persistent_id(("inspector-styled-text", slot, name));
     let typed = ui.data_mut(|d| d.get_temp::<String>(id));
@@ -625,6 +640,9 @@ pub(super) fn text_row(
             .desired_width(NAME_WIDTH)
             .lock_focus(true),
     );
+    field.context_menu(|ui| {
+        super::text_modifiers::add_modifier_menu(ui, slot, t, acts);
+    });
     if field.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
     } else {
