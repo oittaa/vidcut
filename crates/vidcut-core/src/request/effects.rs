@@ -636,7 +636,8 @@ patch_struct! {
         end: [f64; 2],
         /// The colors of the gradient of a `background`, a `fast_noise` or a
         /// shading element of a `text_plus`, from 2 to 64 stops. They replace all
-        /// the stops.
+        /// the stops. An empty list resets the stops and removes any gradient
+        /// keyframes.
         stops: Vec<GradientStop>,
         /// How the gradient of a `background` or a `fast_noise` blends the
         /// colors between two stops.

@@ -442,6 +442,7 @@ The Image tab (pp. 2401–2402):
   - As the Foreground of a Merge, a smaller picture goes pixel for pixel in the middle of the Background.
 - Pixel Aspect sets the horizontal and vertical pixel scale when Auto Resolution is off. With (2, 1), a pixel is two units wide for a Radial gradient.
 - Process Mode: Full Frames, NTSC Fields, PAL/HD Fields, PAL/HD Fields (Reversed) or NTSC Fields (Reversed). Usual: Full Frames.
+  - vidcut stores and persists the chosen mode, and renders full frames.
 - Depth: Default, 8bit int, 16bit int, 16bit float or 32bit float. Usual: Default.
   - Integer depths clamp to 0 and 1 and quantize to 1/255 or 1/65535. Float depths stay unclamped, and 16bit float rounds to binary16.
 - Global In and Global Out limit the active frames inclusively. Outside the range, the generator gives no picture.

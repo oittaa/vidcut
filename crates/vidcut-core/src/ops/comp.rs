@@ -836,7 +836,7 @@ fn gradient_keyed_into(
     was_keys: &[GradientKey],
     was_stops: &[GradientStop],
     next_keys: &mut Vec<GradientKey>,
-    next_stops: &mut Vec<GradientStop>,
+    next_stops: &[GradientStop],
     (name, frame): (&str, Option<i64>),
 ) -> Result<()> {
     if was_keys.is_empty() {
@@ -847,11 +847,7 @@ fn gradient_keyed_into(
             "{name}'s gradient has keyframes: give `frame` for the keyframe"
         )));
     };
-    let mut to = if next_stops.is_empty() {
-        Background::STOPS_USUAL.to_vec()
-    } else {
-        next_stops.clone()
-    };
+    let mut to = next_stops.to_vec();
     to.sort_by(|a, b| a.position.total_cmp(&b.position));
     let had = gradient_stops_at(was_keys, was_stops, frame as f64);
     if to != had {
@@ -867,7 +863,6 @@ fn gradient_keyed_into(
             }
         }
     }
-    *next_stops = was_stops.to_vec();
     Ok(())
 }
 
@@ -949,33 +944,47 @@ pub fn set(
     }
     let (named, parted) = named_values(n, change, timeline)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
-    if change.stops.is_some() {
-        match (&n.tool, &mut next.tool) {
-            (Tool::Background(was), Tool::Background(now)) => {
-                gradient_keyed_into(
-                    &was.stop_keys,
-                    was.colors(),
-                    &mut now.stop_keys,
-                    &mut now.stops,
-                    (name, frame),
-                )?;
-                if !was.stop_keys.is_empty() {
-                    now.stops = was.stops.clone();
+    if let Some(stops) = &change.stops {
+        if stops.is_empty() {
+            match &mut next.tool {
+                Tool::Background(now) => {
+                    now.stops.clear();
+                    now.stop_keys.clear();
                 }
-            }
-            (Tool::FastNoise(was), Tool::FastNoise(now)) => {
-                gradient_keyed_into(
-                    &was.stop_keys,
-                    was.colors(),
-                    &mut now.stop_keys,
-                    &mut now.stops,
-                    (name, frame),
-                )?;
-                if !was.stop_keys.is_empty() {
-                    now.stops = was.stops.clone();
+                Tool::FastNoise(now) => {
+                    now.stops.clear();
+                    now.stop_keys.clear();
                 }
+                _ => {}
             }
-            _ => {}
+        } else {
+            match (&n.tool, &mut next.tool) {
+                (Tool::Background(was), Tool::Background(now)) => {
+                    gradient_keyed_into(
+                        &was.stop_keys,
+                        was.colors(),
+                        &mut now.stop_keys,
+                        &now.stops,
+                        (name, frame),
+                    )?;
+                    if !was.stop_keys.is_empty() {
+                        now.stops = was.stops.clone();
+                    }
+                }
+                (Tool::FastNoise(was), Tool::FastNoise(now)) => {
+                    gradient_keyed_into(
+                        &was.stop_keys,
+                        was.colors(),
+                        &mut now.stop_keys,
+                        &now.stops,
+                        (name, frame),
+                    )?;
+                    if !was.stop_keys.is_empty() {
+                        now.stops = was.stops.clone();
+                    }
+                }
+                _ => {}
+            }
         }
     }
     match (&n.tool, &mut next.tool) {
@@ -1976,5 +1985,61 @@ mod tests {
             panic!("not bg");
         };
         assert_eq!(b.image.global_in, None);
+    }
+
+    #[test]
+    fn comp_gradient_reset_clears_stop_keys_and_stops_for_background_and_fast_noise() {
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let bg = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "background"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let noise = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "fast_noise"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let custom = json!([
+            {"position": 0.0, "color": [1.0, 0.0, 0.0, 1.0]},
+            {"position": 1.0, "color": [0.0, 0.0, 1.0, 1.0]}
+        ]);
+        for (node, kind_key, kind_val) in
+            [(&bg, "fill", "gradient"), (&noise, "coloring", "gradient")]
+        {
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, kind_key: kind_val, "stops": custom}}));
+            f.ok(json!({"method": "comp.key", "params": {"clip": clip, "node": node, "frame": 0, "value": "gradient"}}));
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, "frame": 10, "stops": [
+                {"position": 0.0, "color": [0.0, 1.0, 0.0, 1.0]},
+                {"position": 1.0, "color": [1.0, 1.0, 0.0, 1.0]}
+            ]}}));
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, "frame": 10, "stops": []}}));
+        }
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::Background(b) = &comp.node(&bg).unwrap().tool else {
+            panic!("not bg");
+        };
+        assert!(b.stops.is_empty());
+        assert!(b.stop_keys.is_empty());
+        let Tool::FastNoise(n) = &comp.node(&noise).unwrap().tool else {
+            panic!("not fast noise");
+        };
+        assert!(n.stops.is_empty());
+        assert!(n.stop_keys.is_empty());
     }
 }

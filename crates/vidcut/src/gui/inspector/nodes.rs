@@ -1313,7 +1313,7 @@ pub(super) fn gradient_rows(
         }
     }
     if reset(ui, set) {
-        acts.push(node_set(slot, "stops", json!(Background::STOPS_USUAL)));
+        acts.push(node_set(slot, "stops", json!([])));
     }
     ui.end_row();
     if let Some(stop) = stops.get(picked) {
@@ -1749,10 +1749,26 @@ fn image_choice_row<T: Copy + PartialEq + serde::Serialize>(
     ui.end_row();
 }
 
+pub(super) fn image_frame_default(opposite: Option<i64>, is_out: bool) -> i64 {
+    match (opposite, is_out) {
+        (Some(lo), true) => lo.max(0),
+        (Some(hi), false) => hi.min(0),
+        (None, _) => 0,
+    }
+}
+
+pub(super) fn image_frame_clamped(v: i64, opposite: Option<i64>, is_out: bool) -> i64 {
+    match (opposite, is_out) {
+        (Some(lo), true) => v.max(lo),
+        (Some(hi), false) => v.min(hi),
+        (None, _) => v,
+    }
+}
+
 fn image_frame_row(
     ui: &mut egui::Ui,
     (slot, name, field): (usize, &str, &str),
-    now: Option<i64>,
+    (now, opposite, is_out): (Option<i64>, Option<i64>, bool),
     acts: &mut Vec<Act>,
 ) {
     let set = now.is_some();
@@ -1761,18 +1777,27 @@ fn image_frame_row(
     ui.horizontal(|ui| {
         let mut on = set;
         if ui.checkbox(&mut on, "").changed() {
-            acts.push(image_set(slot, field, json!(on.then_some(0))));
+            let value = on.then(|| image_frame_default(opposite, is_out));
+            acts.push(image_set(slot, field, json!(value)));
         }
         if let Some(cur) = now {
             let mut v = ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(cur);
-            let r = ui.add(egui::DragValue::new(&mut v).speed(1.0));
+            let mut dv = egui::DragValue::new(&mut v).speed(1.0);
+            if let Some(bound) = opposite {
+                dv = match is_out {
+                    true => dv.range(bound..=i64::MAX),
+                    false => dv.range(i64::MIN..=bound),
+                };
+            }
+            let r = ui.add(dv);
             if r.dragged() {
                 ui.data_mut(|d| d.insert_temp(id, v));
             }
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
                 ui.data_mut(|d| d.remove::<i64>(id));
-                if v != cur {
-                    acts.push(image_set(slot, field, json!(v)));
+                let next = image_frame_clamped(v, opposite, is_out);
+                if next != cur {
+                    acts.push(image_set(slot, field, json!(next)));
                 }
             }
         }
@@ -1853,11 +1878,16 @@ pub(super) fn image_rows(
         depths,
         acts,
     );
-    image_frame_row(ui, (slot, "Global In", "global_in"), image.global_in, acts);
+    image_frame_row(
+        ui,
+        (slot, "Global In", "global_in"),
+        (image.global_in, image.global_out, false),
+        acts,
+    );
     image_frame_row(
         ui,
         (slot, "Global Out", "global_out"),
-        image.global_out,
+        (image.global_out, image.global_in, true),
         acts,
     );
     let spaces = (
