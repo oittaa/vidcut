@@ -293,62 +293,8 @@ pub fn timeline(
         summary["bytes"] = json!(items.iter().map(|i| i.bytes).sum::<u64>());
     }
     let mut notes = subtitle_notes(&subtitles);
-    if let Some(message) = otio::unheard_isolation(p, span) {
-        notes.push(json!({ "code": "voice_isolation_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_leveler(p, span) {
-        notes.push(json!({ "code": "dialogue_leveler_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_compressor(p, span) {
-        notes.push(json!({ "code": "compressor_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_noise_reduction(p, span) {
-        notes.push(json!({ "code": "noise_reduction_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_reverb(p, span) {
-        notes.push(json!({ "code": "reverb_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_audio_plugins(p, span) {
-        notes.push(json!({ "code": "audio_plugins_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_ducking(p, span) {
-        notes.push(json!({ "code": "ducking_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_dynamics(p, span) {
-        notes.push(json!({ "code": "track_dynamics_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_inserts(p, span) {
-        notes.push(json!({ "code": "track_effects_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_equalizer(p, span) {
-        notes.push(json!({ "code": "track_equalizer_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_leveler(p, span) {
-        notes.push(json!({ "code": "track_dialogue_leveler_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_fader(p, span) {
-        notes.push(json!({ "code": "track_fader_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_pan(p, span) {
-        notes.push(json!({ "code": "track_pan_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_track_automation(p, span) {
-        notes.push(json!({ "code": "track_automation_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_layers(p, span) {
-        notes.push(json!({ "code": "audio_layers_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_solo_safe(p, span) {
-        notes.push(json!({ "code": "solo_safe_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_bus_outputs(p, span) {
-        notes.push(json!({ "code": "bus_outputs_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_bus_sends(p, span) {
-        notes.push(json!({ "code": "bus_sends_kept", "message": message }));
-    }
-    if let Some(message) = otio::unheard_vcas(p, span) {
-        notes.push(json!({ "code": "vca_kept", "message": message }));
+    for (code, message) in otio::unheard(p, span) {
+        notes.push(json!({ "code": code, "message": message }));
     }
     let Some(writing) = write else {
         return Ok(json!({

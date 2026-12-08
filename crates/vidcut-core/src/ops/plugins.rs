@@ -387,8 +387,12 @@ mod tests {
             &cat,
         )
         .unwrap();
-        assert!(otio::unheard_audio_plugins(&p, None).is_some());
-        assert!(otio::unheard_track_inserts(&p, None).is_some());
+        let codes: Vec<&str> = otio::unheard(&p, None)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        assert!(codes.contains(&"audio_plugins_kept"));
+        assert!(codes.contains(&"track_effects_kept"));
         let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
         let imported = otio::import(&doc, None).unwrap();
         let audio_clip = imported.clips.iter().find(|c| c.audio).unwrap();
