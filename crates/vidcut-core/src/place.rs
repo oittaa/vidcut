@@ -652,6 +652,7 @@ pub struct Graining {
     pub opacity: f64,
     pub mode: BlendMode,
     pub only: bool,
+    pub skewed: bool,
 }
 
 fn between<const N: usize>(rows: &[[f64; N]], x: f64) -> [f64; N] {
@@ -667,7 +668,6 @@ impl Graining {
     const WIDE: f64 = 1920.0;
     const SOFT: f64 = 5.0;
     const DETAIL: f64 = 4.32;
-    const SHIFT: f64 = 0.13;
     const NEAR: f64 = 0.09;
     const TEXTURES: [[f64; 3]; 17] = [
         [0.0, 0.0248, 0.2626],
@@ -773,7 +773,7 @@ impl Graining {
             frame: if g.freeze { on.held } else { on.frame },
             amount: Self::AMOUNT * strong,
             saturation: g.colorful(),
-            curve: [c0 * (1.0 + Self::SHIFT * strong * strong), c1, c2, c3],
+            curve: [c0, c1, c2, c3],
             tails: [low, high, Self::NEAR],
             gains: g.gains(),
             offset: g.middle(),
@@ -783,6 +783,7 @@ impl Graining {
             opacity: g.shown(),
             mode: g.over().mode(),
             only: g.grain_only,
+            skewed: lean != FilmGrain::SYMMETRY,
         }
     }
 }
@@ -5263,6 +5264,75 @@ mod tests {
         assert_ne!(dst_size, (512, 256));
         let back_reg = masked_stage.from[0];
         assert_eq!(sizes[back_reg - 1], dst_size);
+    }
+
+    #[test]
+    fn film_grain_skewed_flag_and_curve_do_not_depend_on_strength() {
+        let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let centered = Graining::of(&FilmGrain::default(), &on);
+        let low = Graining::of(
+            &FilmGrain {
+                symmetry: Some(0.2),
+                grain_strength: Some(0.25),
+                ..FilmGrain::default()
+            },
+            &on,
+        );
+        let high = Graining::of(
+            &FilmGrain {
+                symmetry: Some(0.2),
+                grain_strength: Some(1.0),
+                ..FilmGrain::default()
+            },
+            &on,
+        );
+        assert_eq!(
+            (
+                centered.skewed,
+                centered.curve,
+                low.skewed,
+                high.skewed,
+                low.curve,
+                high.curve,
+            ),
+            (
+                false,
+                [0.0, 1.0, 0.0, 0.0],
+                true,
+                true,
+                [-0.07522, 0.71945, -0.6292, -5.30187],
+                [-0.07522, 0.71945, -0.6292, -5.30187],
+            )
+        );
+    }
+
+    #[test]
+    fn glow_spread_scales_sigma_and_grid_with_zoom() {
+        let zoomed = framed([3840.0, 2160.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let wide = Glowing::of(
+            &Glow {
+                spread: Some(3.0),
+                ..Glow::default()
+            },
+            &zoomed,
+        );
+        let wider = Glowing::of(
+            &Glow {
+                spread: Some(6.0),
+                ..Glow::default()
+            },
+            &zoomed,
+        );
+        let round = |v: f64| (v * 1e5).round() / 1e5;
+        assert_eq!(
+            (
+                round(wide.first.across[0]),
+                wide.first.grid,
+                round(wider.first.across[0]),
+                wider.first.grid,
+            ),
+            (1267.2, [32, 32], 2534.4, [64, 64])
+        );
     }
 
     fn three_merge_comp(

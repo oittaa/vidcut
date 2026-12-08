@@ -1078,7 +1078,7 @@ The draw:
     - A canvas with fewer pixels than the frame keeps the mean of the frame's pixels in each of its pixels (`grain::Shrunk`). `Screen::set_frame_size` gives the frame.
     - On such a canvas the spectrum also holds Softness, and `fs_blur` does not soften the noise. Why: a Gaussian curve of less than one pixel blurs too little.
   - `blur::Blurred` keeps two of these pictures in an `Lru` (`Tiles`). A change of the frame size clears it. Its size bounds the bytes.
-  - `fs_grain_noise` reads that picture at the shift of this frame (`grain::shift`), and gives the noise its Saturation, Symmetry and gains.
+  - `fs_grain_noise` reads that picture at the shift of this frame (`grain::shift`). It applies `grain_bent` or Symmetry per channel, then blends Saturation and applies gains.
   - `fs_blur` softens the noise. With Detail Loss, it also blurs the colors without their alpha, into two of the `Spare` pictures.
 - `vignette::cells` makes the shape of a Vignette in compute passes, before its one fragment pass:
   - The `mask` entry fills the cells. The `run` entry makes each box blur, one line at a time, with a running sum.
