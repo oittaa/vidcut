@@ -79,7 +79,12 @@ const LIBRARY: [(&str, &[ToolType]); 6] = [
     ),
     (
         "Masks",
-        &[ToolType::Rectangle, ToolType::Ellipse, ToolType::Polygon],
+        &[
+            ToolType::Rectangle,
+            ToolType::Ellipse,
+            ToolType::Polygon,
+            ToolType::Bitmap,
+        ],
     ),
     ("Tracking", &[ToolType::Tracker]),
     (
@@ -103,7 +108,12 @@ const TOOL_ROW: [&[ToolType]; 2] = [
         ToolType::Merge,
         ToolType::Blur,
     ],
-    &[ToolType::Rectangle, ToolType::Ellipse, ToolType::Polygon],
+    &[
+        ToolType::Rectangle,
+        ToolType::Ellipse,
+        ToolType::Polygon,
+        ToolType::Bitmap,
+    ],
 ];
 
 const GRADES_LEFT_KEPT: usize = 4096;
