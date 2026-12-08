@@ -73,6 +73,27 @@ pub fn usual() -> Equalizer {
     }
 }
 
+pub fn from_track(eq: &crate::model::TrackEqualizer) -> Equalizer {
+    Equalizer {
+        on: eq.on,
+        bands: std::array::from_fn(|i| {
+            let b = eq.bands[i];
+            let kind = if kinds(i).contains(&b.kind) {
+                b.kind
+            } else {
+                EqKind::Bell
+            };
+            EqBand {
+                on: b.on,
+                kind,
+                freq: b.freq.clamp(*FREQUENCY.start(), *FREQUENCY.end()),
+                gain: b.gain.clamp(*GAIN.start(), *GAIN.end()),
+                q: b.q.clamp(*Q.start(), *Q.end()),
+            }
+        }),
+    }
+}
+
 fn in_range(name: &str, v: f64, range: &RangeInclusive<f64>) -> Result<()> {
     if range.contains(&v) {
         return Ok(());
@@ -584,5 +605,40 @@ mod tests {
             problem(&eq),
             Some("equalizer band 3 has no Hi-Pass filter".to_string())
         );
+    }
+
+    #[test]
+    fn clip_and_track_equalizer_convert_within_valid_ranges() {
+        let mut clip_eq = first();
+        clip_eq.bands[0] = EqBand {
+            on: true,
+            kind: EqKind::Notch,
+            freq: 80.0,
+            gain: 0.0,
+            q: 1.0,
+        };
+        clip_eq.bands[2] = EqBand {
+            on: true,
+            kind: EqKind::Bell,
+            freq: 1000.0,
+            gain: -35.0,
+            q: 50.0,
+        };
+        let mut base = track::first();
+        base.r#type = crate::model::EqType::Air;
+        base.gain_db = 3.0;
+        let to_track = track::from_clip(&clip_eq, &base);
+        assert_eq!(track::problem(&to_track), None);
+        assert_eq!(to_track.r#type, crate::model::EqType::Air);
+        assert_eq!(to_track.gain_db, 3.0);
+        assert_eq!(to_track.bands[0].kind, EqKind::Bell);
+        assert_eq!(to_track.bands[2].gain, -20.0);
+        assert_eq!(to_track.bands[2].q, 10.3);
+
+        let to_clip = from_track(&to_track);
+        assert_eq!(problem(&to_clip), None);
+        assert!(to_clip.on);
+        assert_eq!(to_clip.bands[2].gain, -20.0);
+        assert_eq!(to_clip.bands[2].freq, 1000.0);
     }
 }

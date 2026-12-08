@@ -11,6 +11,7 @@ mod headers;
 mod menus;
 pub mod paint;
 mod pane;
+mod scrollbar;
 pub mod smart;
 pub mod stacked;
 pub mod takes;
@@ -25,13 +26,14 @@ pub use edit_points::JUMP_FRAMES;
 pub use edit_points::SentTrim;
 pub use edit_points::Side;
 pub use edit_points::ZOOM;
-pub(crate) use edit_points::all_edit_points;
 pub(crate) use edit_points::audio_at_cut;
 pub(crate) use edit_points::audio_edge;
 pub(crate) use edit_points::audio_edit_at;
-pub(crate) use edit_points::edit_at;
+pub(crate) use edit_points::edit_at_on;
 pub(crate) use edit_points::edit_exists;
+pub(crate) use edit_points::edit_points_on;
 pub(crate) use edit_points::gap_at;
+pub(crate) use edit_points::nearest_edit_on;
 pub(crate) use edit_points::repaint_in;
 pub(crate) use edit_points::ripples;
 use geometry::{NEW_TRACK_STRIP, Rows};
@@ -126,6 +128,8 @@ pub struct Options {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
+    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
+    pub offline_compare: vidcut_core::request::OfflineCompare,
 }
 
 impl Default for Options {
@@ -163,6 +167,8 @@ impl Default for Options {
             selection_follows_playhead: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
+            scrollbar_mode: vidcut_core::request::ScrollbarMode::Standard,
+            offline_compare: vidcut_core::request::OfflineCompare::Off,
         }
     }
 }
@@ -227,6 +233,7 @@ pub struct TimelineView {
     pub epoch: Instant,
     pub snap_flipped: bool,
     pub scroll: f64,
+    pub last_playhead: Option<i64>,
     pub rows_lift: f32,
     pub heights: HashMap<String, view::TrackHeights>,
     pub resizing: Option<(String, f32)>,
@@ -317,6 +324,7 @@ impl Default for TimelineView {
             epoch: Instant::now(),
             snap_flipped: false,
             scroll: 0.0,
+            last_playhead: None,
             rows_lift: 0.0,
             heights: HashMap::new(),
             resizing: None,
@@ -538,11 +546,15 @@ impl SpeedDialog {
         }
     }
 
-    pub fn params(&self, clips: &[String]) -> Value {
+    pub fn params(&self, clips: &[String], across: bool) -> Value {
         let keyframes = if self.stretch { "stretch" } else { "maintain" };
-        json!({
+        let mut params = json!({
             "clips": clips, "speed": self.speed(), "ripple": self.ripple, "keyframes": keyframes,
-        })
+        });
+        if across && self.ripple {
+            params["across"] = json!(true);
+        }
+        params
     }
 }
 

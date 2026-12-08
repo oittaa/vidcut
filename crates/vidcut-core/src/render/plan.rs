@@ -251,6 +251,7 @@ pub fn flatten_lanes_in_colors(
 ) -> Result<(RenderPlan, Vec<LaneTrack>)> {
     let (mut plan, lanes) = plan_lanes(p, a, b, false)?;
     plan.colors = colors;
+    tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok((plan, lanes))
 }
 
@@ -264,6 +265,7 @@ pub fn flatten_video(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
         TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
         _ => timeline_colors(p),
     };
+    tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok(plan)
 }
 
@@ -278,7 +280,8 @@ pub fn flatten_video_in_colors(
     }
     with_prepared(p, |p, within| {
         let s = &p.flat_settings();
-        let video = planned_video(p, within, (a, b))?;
+        let mut video = planned_video(p, within, (a, b))?;
+        tag_text_clip_colors(&mut video, colors);
         let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
             resolve_grade_follows(p, &mut g, (a, b), a, None);
             g
@@ -366,12 +369,55 @@ pub fn patch_video(
     out
 }
 
+fn tag_placed_text_clip_colors(placed: &mut [super::video::Placed], colors: TimelineSpace) {
+    for p in placed {
+        let Some(comp) = p.picture.composition.as_mut() else {
+            continue;
+        };
+        for n in &mut comp.nodes {
+            if let crate::model::Tool::TextPlus(t) = &mut n.tool {
+                for s in &mut t.shading {
+                    if s.uses_clip_image() {
+                        s.timeline_colors = colors;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn tag_text_clip_colors(pieces: &mut [VideoPiece], colors: TimelineSpace) {
+    for piece in pieces {
+        match piece {
+            VideoPiece::Source { placed, .. }
+            | VideoPiece::Generated { placed, .. }
+            | VideoPiece::Adjustment { placed, .. } => {
+                tag_placed_text_clip_colors(placed, colors);
+            }
+            VideoPiece::Flat { pieces, placed, .. } => {
+                tag_placed_text_clip_colors(placed, colors);
+                let mut inner = pieces.to_vec();
+                tag_text_clip_colors(&mut inner, colors);
+                *pieces = inner.into();
+            }
+            VideoPiece::Mix { under, over } => {
+                tag_text_clip_colors(std::slice::from_mut(under.as_mut()), colors);
+                for o in over {
+                    tag_text_clip_colors(std::slice::from_mut(&mut o.piece), colors);
+                }
+            }
+            VideoPiece::Black { .. } => {}
+        }
+    }
+}
+
 fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
     let (mut plan, lanes) = plan_lanes(p, a, b, led)?;
     plan.colors = match p.timeline_colors() {
         TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
         _ => timeline_colors(p),
     };
+    tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok((plan, lanes))
 }
 

@@ -6,7 +6,7 @@ use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
     Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
     KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming, MatteTransform, Picture, Project,
-    Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    Qualifier, SPLIT_OUTPUTS, SoftClip, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -64,10 +64,32 @@ impl GradeChange {
         put(&mut g.low_range, self.low_range);
         put(&mut g.high_range, self.high_range);
         if let Some(v) = &self.curves {
+            if self.curve_handles.is_none() {
+                for i in 0..4 {
+                    if v[i] != g.curves[i] {
+                        g.curve_handles[i].clear();
+                    }
+                }
+            }
             g.curves = v.clone();
+        }
+        if let Some(v) = &self.curve_handles {
+            g.curve_handles = v.clone();
         }
         if let Some(v) = self.curve_intensity {
             g.curve_intensity = v;
+        }
+        if let Some(v) = self.soft_clip_low {
+            g.soft_clip.low = v;
+        }
+        if let Some(v) = self.soft_clip_low_soft {
+            g.soft_clip.low_soft = v;
+        }
+        if let Some(v) = self.soft_clip_high {
+            g.soft_clip.high = v;
+        }
+        if let Some(v) = self.soft_clip_high_soft {
+            g.soft_clip.high_soft = v;
         }
         for (c, v) in HslCurve::ALL.into_iter().zip([
             &self.hue_vs_hue,
@@ -165,6 +187,10 @@ impl GradeNodeChange {
             self.qualifier_luma_high_3d,
             self.qualifier_luma_low_soft_3d,
             self.qualifier_luma_high_soft_3d,
+            self.qualifier_blur_radius,
+            self.qualifier_clean_black,
+            self.qualifier_clean_white,
+            self.qualifier_morph_radius,
         ];
         let flags = [
             self.qualifier_hue,
@@ -184,6 +210,7 @@ impl GradeNodeChange {
             || self.qualifier_space_3d.is_some()
             || self.qualifier_mode_3d.is_some()
             || self.qualifier_strokes.is_some()
+            || self.qualifier_morph_mode.is_some()
     }
 
     fn qualifier_changed(&self, q: Qualifier) -> Qualifier {
@@ -264,6 +291,11 @@ impl GradeNodeChange {
                 q.luma_high_soft_3d
             }),
             strokes: self.qualifier_strokes.clone().unwrap_or(q.strokes),
+            blur_radius: self.qualifier_blur_radius.unwrap_or(q.blur_radius),
+            clean_black: self.qualifier_clean_black.unwrap_or(q.clean_black),
+            clean_white: self.qualifier_clean_white.unwrap_or(q.clean_white),
+            morph_mode: self.qualifier_morph_mode.unwrap_or(q.morph_mode),
+            morph_radius: self.qualifier_morph_radius.unwrap_or(q.morph_radius),
             ..q
         };
         match (self.qualifier_hue_width, self.qualifier_hue_soft) {
@@ -481,11 +513,51 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
     for (curve, what) in g.curves.iter().zip(CURVE_NAMES) {
         curve_checked(curve, what)?;
     }
+    for ((handles, curve), what) in g.curve_handles.iter().zip(&g.curves).zip(CURVE_NAMES) {
+        if !handles.is_empty() {
+            if handles.len() != curve.len() {
+                return Err(Error::invalid(format!(
+                    "curve_handles of {what} must have one pair for each point"
+                )));
+            }
+            for [h_in, h_out] in handles {
+                finite(h_in, &format!("curve_handles of {what}"))?;
+                finite(h_out, &format!("curve_handles of {what}"))?;
+                if h_in[0] > 0.0 || h_out[0] < 0.0 {
+                    return Err(Error::invalid(format!(
+                        "curve_handles of {what} must keep in x <= 0 and out x >= 0"
+                    )));
+                }
+            }
+        }
+    }
     for (v, what) in g.curve_intensity.iter().zip(CURVE_NAMES) {
         within(
             *v,
             (0.0, FULL_INTENSITY),
             &format!("curve_intensity of {what}"),
+        )?;
+    }
+    for (i, what) in CURVE_NAMES[..3].iter().enumerate() {
+        within(
+            g.soft_clip.low[i],
+            (0.0, 1.0),
+            &format!("soft_clip_low of {what}"),
+        )?;
+        within(
+            g.soft_clip.low_soft[i],
+            (0.0, SoftClip::SOFT_MOST),
+            &format!("soft_clip_low_soft of {what}"),
+        )?;
+        within(
+            g.soft_clip.high[i],
+            (0.0, 1.0),
+            &format!("soft_clip_high of {what}"),
+        )?;
+        within(
+            g.soft_clip.high_soft[i],
+            (0.0, SoftClip::SOFT_MOST),
+            &format!("soft_clip_high_soft of {what}"),
         )?;
     }
     for c in HslCurve::ALL {
@@ -620,6 +692,14 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
         (0.0, 100.0),
         "qualifier_luma_high_soft_3d",
     )?;
+    within(
+        q.blur_radius,
+        (0.0, crate::model::QUALIFIER_BLUR_MAX),
+        "qualifier_blur_radius",
+    )?;
+    within(q.clean_black, (0.0, 100.0), "qualifier_clean_black")?;
+    within(q.clean_white, (0.0, 100.0), "qualifier_clean_white")?;
+    within(q.morph_radius, (0.0, 100.0), "qualifier_morph_radius")?;
     if q.strokes.len() > crate::model::MAX_QUALIFIER_STROKES {
         return Err(Error::invalid(format!(
             "qualifier_strokes holds at most {} strokes",
@@ -1413,7 +1493,9 @@ fn cleared(
         changed(g, n, frame, |c| Corrector {
             auto_color: c.auto_color.clone().filter(|_| kept),
             curves: c.curves.clone(),
+            curve_handles: c.curve_handles.clone(),
             curve_intensity: c.curve_intensity,
+            soft_clip: c.soft_clip,
             hue_vs_hue: c.hue_vs_hue.clone(),
             hue_vs_sat: c.hue_vs_sat.clone(),
             hue_vs_lum: c.hue_vs_lum.clone(),
@@ -1427,7 +1509,9 @@ fn cleared(
         let usual = Corrector::default();
         changed(g, n, frame, |c| Corrector {
             curves: usual.curves.clone(),
+            curve_handles: usual.curve_handles.clone(),
             curve_intensity: usual.curve_intensity,
+            soft_clip: usual.soft_clip,
             hue_vs_hue: usual.hue_vs_hue.clone(),
             hue_vs_sat: usual.hue_vs_sat.clone(),
             hue_vs_lum: usual.hue_vs_lum.clone(),
@@ -3196,5 +3280,195 @@ mod tests {
             ]
         );
         let _ = n1;
+    }
+
+    #[test]
+    fn qualifier_finesse_validates_blends_and_resets_via_rpc() {
+        use crate::model::{MorphMode, Qualifier};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        f.ok(json!({
+            "method": "grade.set",
+            "params": {
+                "clips": a,
+                "node": 1,
+                "qualifier_blur_radius": 20.0,
+                "qualifier_clean_black": 30.0,
+                "qualifier_clean_white": 40.0,
+                "qualifier_morph_mode": "opening",
+                "qualifier_morph_radius": 50.0
+            }
+        }));
+        let q = &super::whole(f.editor.project(), &a).unwrap().unwrap().nodes[0].qualifier;
+        assert_eq!(
+            (
+                q.blur_radius,
+                q.clean_black,
+                q.clean_white,
+                q.morph_mode,
+                q.morph_radius,
+            ),
+            (20.0, 30.0, 40.0, MorphMode::Opening, 50.0)
+        );
+        let mid = Qualifier::default().blended(q, 0.5);
+        assert_eq!(
+            (
+                mid.blur_radius,
+                mid.clean_black,
+                mid.clean_white,
+                mid.morph_mode,
+                mid.morph_radius,
+            ),
+            (10.0, 15.0, 20.0, MorphMode::Shrink, 25.0)
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "qualifier_blur_radius": 2001.0 }
+            }))
+            .message,
+            "qualifier_blur_radius must be from 0 to 2000"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "qualifier_clean_black": 101.0 }
+            }))
+            .message,
+            "qualifier_clean_black must be from 0 to 100"
+        );
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 1, "palette": "qualifier" }
+        }));
+        assert!(super::whole(f.editor.project(), &a).unwrap().is_none());
+    }
+
+    #[test]
+    fn grade_set_and_clear_handle_soft_clip_and_curve_handles() {
+        use crate::model::{GradeTool, SoftClip};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        let handles = [
+            vec![[[0.0, 0.0], [0.2, 0.4]], [[-0.2, -0.1], [0.0, 0.0]]],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ];
+        f.ok(json!({
+            "method": "grade.set",
+            "params": {
+                "clips": a,
+                "node": 1,
+                "curve_handles": handles,
+                "soft_clip_low": [0.6, 0.5, 0.5],
+                "soft_clip_low_soft": [0.5, 0.0, 0.0],
+                "soft_clip_high": [0.4, 0.5, 0.5],
+                "soft_clip_high_soft": [1.0, 0.0, 0.0]
+            }
+        }));
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 1, "palette": "primaries" }
+        }));
+        let g = super::whole(f.editor.project(), &a).unwrap().unwrap();
+        let GradeTool::Corrector(c) = &g.nodes[0].tool else {
+            panic!("corrector");
+        };
+        assert_eq!(c.curve_handles, handles);
+        assert_eq!(
+            c.soft_clip,
+            SoftClip {
+                low: [0.6, 0.5, 0.5],
+                low_soft: [0.5, 0.0, 0.0],
+                high: [0.4, 0.5, 0.5],
+                high_soft: [1.0, 0.0, 0.0],
+            }
+        );
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 1, "palette": "curves" }
+        }));
+        assert!(super::whole(f.editor.project(), &a).unwrap().is_none());
+    }
+
+    #[test]
+    fn grade_set_rejects_invalid_soft_clip_and_curve_handles() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "soft_clip_low": [1.2, 0.5, 0.5] }
+            }))
+            .message,
+            "soft_clip_low of red must be from 0 to 1"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "soft_clip_high_soft": [0.0, 2.5, 0.0] }
+            }))
+            .message,
+            "soft_clip_high_soft of green must be from 0 to 2"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": {
+                    "clips": a,
+                    "node": 1,
+                    "curve_handles": [[[[0.0, 0.0], [0.2, 0.2]]], [], [], []]
+                }
+            }))
+            .message,
+            "curve_handles of red must have one pair for each point"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": {
+                    "clips": a,
+                    "node": 1,
+                    "curve_handles": [[[[0.1, 0.0], [0.2, 0.2]], [[0.0, 0.0], [0.0, 0.0]]], [], [], []]
+                }
+            }))
+            .message,
+            "curve_handles of red must keep in x <= 0 and out x >= 0"
+        );
+    }
+
+    #[test]
+    fn corrector_blended_interpolates_soft_clip_and_custom_handles() {
+        use crate::model::{Corrector, SoftClip};
+
+        let a = Corrector::default();
+        let mut b = Corrector {
+            soft_clip: SoftClip {
+                low: [0.7, 0.5, 0.5],
+                low_soft: [0.8, 0.0, 0.0],
+                high: [0.3, 0.5, 0.5],
+                high_soft: [1.0, 0.0, 0.0],
+            },
+            ..Corrector::default()
+        };
+        b.curve_handles[0] = vec![[[0.0, 0.0], [0.2, 0.8]], [[-0.2, -0.2], [0.0, 0.0]]];
+        let mid = a.blended(&b, 0.5);
+        assert_eq!(mid.soft_clip.low, [0.6, 0.5, 0.5]);
+        assert_eq!(mid.soft_clip.low_soft, [0.4, 0.0, 0.0]);
+        assert_eq!(mid.soft_clip.high, [0.4, 0.5, 0.5]);
+        assert_eq!(mid.soft_clip.high_soft, [0.5, 0.0, 0.0]);
+        assert_eq!(mid.curves[0].len(), crate::grade::CURVE_TABLE);
+        assert!(mid.curve_handles[0].is_empty());
+        assert!(mid.curves[0][16][1] > 0.55);
     }
 }

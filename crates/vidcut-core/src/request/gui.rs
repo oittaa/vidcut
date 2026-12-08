@@ -79,6 +79,65 @@ pub enum ClipView {
     None,
 }
 
+/// How the horizontal scroll bar under the Edit page timeline displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollbarMode {
+    /// A compact horizontal scroll bar with a thumb for the visible range
+    /// and a mark when the playhead is out of view.
+    #[default]
+    Standard,
+    /// A taller scroll bar showing clip color blocks and the first frame of
+    /// each video clip across the whole timeline.
+    Thumbnail,
+    /// A taller scroll bar showing a continuous filmstrip of video frames
+    /// across the whole timeline.
+    Filmstrip,
+}
+
+impl ScrollbarMode {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Thumbnail, Self::Filmstrip];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Thumbnail => "Thumbnail",
+            Self::Filmstrip => "Filmstrip",
+        }
+    }
+}
+
+/// How the Timeline Viewer compares the timeline with its linked offline
+/// reference clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OfflineCompare {
+    /// No offline reference comparison overlay on the Timeline Viewer.
+    #[default]
+    Off,
+    /// A horizontal split wipe between the timeline and the offline
+    /// reference clip.
+    Wipe,
+    /// A blend between the timeline and the offline reference clip.
+    Mix,
+    /// The pixel difference between the timeline and the offline reference
+    /// clip.
+    Difference,
+}
+
+impl OfflineCompare {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Wipe, Self::Mix, Self::Difference];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Wipe => "Wipe",
+            Self::Mix => "Mix",
+            Self::Difference => "Difference",
+        }
+    }
+}
+
 /// The color of the clear parts in the viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -199,6 +258,9 @@ pub enum GuiPanel {
     /// Manage Render Cache: the render cache of each project that vidcut
     /// opened on this computer (`cache.list`), to clear (`cache.clear`).
     ManageRenderCache,
+    /// Media Storage browser: folders and files on disk, such as rendered
+    /// outputs revealed from the render queue.
+    MediaStorage,
     /// The Media tab. `gui.close` hides the pool, and the viewer takes
     /// its room.
     Media,
@@ -327,6 +389,10 @@ pub enum GuiPanel {
     /// waveform of each sound channel of the open clip, under a line of the
     /// whole clip. `gui.close` shows the picture again.
     AudioTrack,
+    /// The Offline mode of the Source Viewer of the Edit page: shows the
+    /// timeline's linked offline reference clip synced to the playhead, with
+    /// offset and comparison controls. `gui.close` shows the source again.
+    Offline,
 }
 
 /// The rows that the Edit Index shows.

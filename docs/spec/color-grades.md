@@ -88,7 +88,9 @@
 - vidcut:
   - `clip.paste_attributes` and `clip.remove_attributes` do it, with the names of `ClipAttribute`.
   - The GUI sends the first copied clip. A script gives `from` or `copied`.
-  - The window has the same groups, with no Flags box ([todo](../todo/gaps.md)). vidcut has no clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
+  - The window has the same groups, including Clip Color and Flags. vidcut has no clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
+  - Paste Attributes also has "Don't show until next copy". With it checked, Apply keeps the choices and later Paste Attributes apply directly until the next copy.
+  - Flags pastes the media flags of the copied clip onto each target clip's media. Remove Attributes clears those media flags.
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
   - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.
@@ -96,7 +98,7 @@
   - A clip takes only what it can have. A clip with no sound takes no volume, and a clip with no source takes no speed.
   - A clip on a track of more than 2 channels takes no Reverb.
   - A generator takes no effects, grade or composition.
-  - A copied speed with keyframes does not paste. The request gives an error.
+  - A copied speed with keyframes pastes onto target clips with Maintain Timing or Stretch to Fit, and with Ripple Timeline on or off.
   - Clip Color gives the color that the copied clip shows.
 
 ### 8.31 Gallery and Apply Grade (pp. 3050, 3332–3348, 3361–3366, 3400, 3405)

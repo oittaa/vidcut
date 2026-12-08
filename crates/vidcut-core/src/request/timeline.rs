@@ -220,6 +220,8 @@ pub struct ExportParams {
 pub enum ClipAttribute {
     /// Its own Clip Color.
     ClipColor,
+    /// The flags of its media.
+    Flags,
     /// The Composite Mode.
     CompositeMode,
     /// The Opacity and its keyframes.
@@ -268,7 +270,7 @@ pub enum ClipAttribute {
     AudioEffects,
     /// The equalizer.
     Equalizer,
-    /// The speed (Retime Effects). A speed with keyframes does not paste.
+    /// The speed (Retime Effects), including speed keyframes.
     Speed,
     /// Voice Isolation. Only `clip.remove_attributes` takes it.
     VoiceIsolation,
@@ -539,6 +541,12 @@ patch_struct! {
         /// The color of the clear parts in the viewer: `black`, `checkerboard`,
         /// `grey` or `alert_red`.
         viewer_background: ViewerBackground,
+        /// The display mode of the horizontal scroll bar under the Edit page
+        /// timeline: `standard`, `thumbnail` or `filmstrip`.
+        scrollbar_mode: ScrollbarMode,
+        /// How the Timeline Viewer compares the timeline with its linked
+        /// offline reference clip: `off`, `wipe`, `mix` or `difference`.
+        offline_compare: OfflineCompare,
         ;
         /// Heights of single tracks of the open timeline on the Edit page, 22
         /// to 300 points, by track id.
@@ -887,6 +895,14 @@ patch_struct! {
         /// the toolbar. Each timeline keeps its own. An export plays its Output
         /// Tracks instead.
         monitor: String,
+        /// The media id (`m<N>`) linked as the timeline's offline reference
+        /// clip. An empty string unlinks it.
+        offline_ref: String,
+        /// Signed frame offset added to the timecode-aligned offline reference
+        /// frame. Refused while `offline_offset_locked` is on.
+        offline_offset: i64,
+        /// Lock or unlock the offline reference clip's frame offset.
+        offline_offset_locked: bool,
     }
 
     /// Settings of a timeline. The frame rate and drop-frame change only while

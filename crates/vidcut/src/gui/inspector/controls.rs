@@ -266,6 +266,8 @@ pub struct Inspector {
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     pub(super) watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
     pub(super) timeline: vidcut_core::model::TimelineSpace,
+    pub(in crate::gui) audio_track: Option<String>,
+    pub(super) mixer_seen: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -470,7 +472,7 @@ pub(in crate::gui) fn label(ui: &mut egui::Ui, text: &str, set: bool) {
     ui.label(RichText::new(text).color(if set { c.accent } else { c.text_dim }));
 }
 
-pub(super) fn reset(ui: &mut egui::Ui, shown: bool) -> bool {
+pub(in crate::gui) fn reset(ui: &mut egui::Ui, shown: bool) -> bool {
     let r = ui.add_visible(
         shown,
         egui::Button::new(ARROW_COUNTER_CLOCKWISE).frame(false),
@@ -819,7 +821,7 @@ pub(super) fn shut_group(ui: &mut egui::Ui, name: &str) {
     });
 }
 
-pub(super) fn group<R>(
+pub(in crate::gui) fn group<R>(
     ui: &mut egui::Ui,
     name: &str,
     header: impl FnOnce(&mut egui::Ui) -> R,

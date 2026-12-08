@@ -1656,6 +1656,16 @@ pub fn ease_mark(keys: &mut Vec<Keyframe>, frame: i64, ease: Ease) {
     });
 }
 
+pub fn ease_factor(frames: [i64; 2], eases: [Option<Ease>; 2], at: f64) -> f64 {
+    let mut keys = [key_at(frames[0], 0.0), key_at(frames[1], 1.0)];
+    for (i, e) in eases.into_iter().enumerate() {
+        if let Some(e) = e.filter(|e| !e.is_linear()) {
+            ease(&mut keys, i, e);
+        }
+    }
+    between_values(&keys[0], 0.0, &keys[1], 1.0, at, ValueOffset::Zero)
+}
+
 fn key_at(frame: i64, value: f64) -> Keyframe {
     Keyframe {
         frame,

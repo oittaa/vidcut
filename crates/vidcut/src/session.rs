@@ -215,6 +215,26 @@ pub fn run_with(
             dry_run: envelope.dry_run,
         })?),
         Request::PresetsDelete { name } => answer(export::delete_preset(name, envelope.dry_run)?),
+        Request::PresetsExport {
+            name,
+            path,
+            overwrite,
+        } => answer(export::export_preset(
+            name,
+            path,
+            *overwrite,
+            envelope.dry_run,
+        )?),
+        Request::PresetsImport {
+            path,
+            name,
+            overwrite,
+        } => answer(export::import_preset(
+            path,
+            name.as_deref(),
+            *overwrite,
+            envelope.dry_run,
+        )?),
         Request::LooksList { kind } => answer(list_looks(*kind)),
         Request::LutsList {} => {
             let folders = crate::preferences::load()?.luts.folders;
@@ -476,16 +496,41 @@ pub fn run_with(
             vectorscope,
             scale,
             video_levels,
+            low_pass,
             waveform_mode,
             waveform_red,
             waveform_green,
             waveform_blue,
+            waveform_colorize,
+            waveform_extents,
+            waveform_brightness,
+            waveform_graticule,
             parade_mode,
+            parade_colorize,
+            parade_extents,
+            parade_brightness,
+            parade_graticule,
             skin_tone,
+            vectorscope_colorize,
+            vectorscope_extents,
+            vectorscope_brightness,
+            vectorscope_graticule,
+            vectorscope_zoom,
+            vectorscope_show_graticule,
+            vectorscope_tone,
+            vectorscope_low,
+            vectorscope_high,
             histogram,
             histogram_mode,
+            histogram_gain,
+            histogram_graticule,
             chromaticity,
             chromaticity_mode,
+            chromaticity_gamut,
+            chromaticity_brightness,
+            chromaticity_graticule,
+            chromaticity_zoom,
+            chromaticity_show_graticule,
         } => {
             let patch = vidcut_core::preferences::ScopesPatch {
                 waveform: *waveform,
@@ -493,16 +538,41 @@ pub fn run_with(
                 vectorscope: *vectorscope,
                 scale: *scale,
                 video_levels: *video_levels,
+                low_pass: *low_pass,
                 waveform_mode: *waveform_mode,
                 waveform_red: *waveform_red,
                 waveform_green: *waveform_green,
                 waveform_blue: *waveform_blue,
+                waveform_colorize: *waveform_colorize,
+                waveform_extents: *waveform_extents,
+                waveform_brightness: *waveform_brightness,
+                waveform_graticule: *waveform_graticule,
                 parade_mode: *parade_mode,
+                parade_colorize: *parade_colorize,
+                parade_extents: *parade_extents,
+                parade_brightness: *parade_brightness,
+                parade_graticule: *parade_graticule,
                 skin_tone: *skin_tone,
+                vectorscope_colorize: *vectorscope_colorize,
+                vectorscope_extents: *vectorscope_extents,
+                vectorscope_brightness: *vectorscope_brightness,
+                vectorscope_graticule: *vectorscope_graticule,
+                vectorscope_zoom: *vectorscope_zoom,
+                vectorscope_show_graticule: *vectorscope_show_graticule,
+                vectorscope_tone: *vectorscope_tone,
+                vectorscope_low: *vectorscope_low,
+                vectorscope_high: *vectorscope_high,
                 histogram: *histogram,
                 histogram_mode: *histogram_mode,
+                histogram_gain: *histogram_gain,
+                histogram_graticule: *histogram_graticule,
                 chromaticity: *chromaticity,
                 chromaticity_mode: *chromaticity_mode,
+                chromaticity_gamut: *chromaticity_gamut,
+                chromaticity_brightness: *chromaticity_brightness,
+                chromaticity_graticule: *chromaticity_graticule,
+                chromaticity_zoom: *chromaticity_zoom,
+                chromaticity_show_graticule: *chromaticity_show_graticule,
             };
             answer(crate::preferences::set_scopes(patch, envelope.dry_run)?)
         }
@@ -542,6 +612,7 @@ pub fn run_with(
             r
         }
         Request::ExportPlan(_)
+        | Request::RenderList { all_projects: true }
         | Request::FrameRender { .. }
         | Request::FrameScope { .. }
         | Request::StoryboardRender { .. }
@@ -839,6 +910,7 @@ pub fn render(
                 Ok(())
             })?
         }
+        Request::RenderList { all_projects: true } => answer(crate::queue::list_all(project, path)),
         Request::FrameRender {
             at,
             out,

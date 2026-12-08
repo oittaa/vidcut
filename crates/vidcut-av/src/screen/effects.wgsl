@@ -602,21 +602,12 @@ fn fs_wipe(in: Out) -> @location(0) vec4<f32> {
 struct Resample {
     map: vec4<f32>,
     origin: vec4<f32>,
-    size: vec4<f32>,
-    scale: vec4<f32>,
+    table: vec4<u32>,
     flags: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> resampling: Resample;
-
-fn stored_texel(ix: i32, iy: i32, sw: i32, sh: i32, turns: u32) -> vec2<i32> {
-    switch turns {
-        case 1u: { return vec2<i32>(iy, sw - 1 - ix); }
-        case 2u: { return vec2<i32>(sw - 1 - ix, sh - 1 - iy); }
-        case 3u: { return vec2<i32>(sh - 1 - iy, ix); }
-        default: { return vec2<i32>(ix, iy); }
-    }
-}
+@group(0) @binding(3) var<storage, read> resample_taps: array<u32>;
 
 fn sample_stored_alpha(u: vec2<f32>, turns: u32) -> f32 {
     let uc = clamp(u, vec2<f32>(0.0), vec2<f32>(1.0));
@@ -643,97 +634,34 @@ fn sample_stored_alpha(u: vec2<f32>, turns: u32) -> f32 {
 }
 
 @fragment
-fn fs_resample_h(in: Out) -> @location(0) vec4<f32> {
+fn fs_resample(in: Out) -> @location(0) vec4<f32> {
     let pos = vec2<i32>(in.position.xy);
-    let px_x = resampling.origin.x + in.position.x;
-    let u_x = resampling.map.x * px_x + resampling.map.y;
-    let sw = i32(resampling.size.x);
-    let sh = i32(resampling.size.y);
-    let iy = clamp(pos.y, 0, sh - 1);
-    let kind = resampling.flags.x;
-    let turns = resampling.flags.y;
-    let mip = i32(resampling.flags.z);
-    let scale = resampling.scale.x;
-    let t = u_x * resampling.size.x - 0.5;
-    let fl = floor(t);
-    let base = i32(fl);
-    let f = t - fl;
-    var sum = vec4<f32>(0.0);
-    var total = 0.0;
-    if kind == 4u {
-        let shrink = 1.0 / max(resampling.origin.z / scale, 1.0);
-        for (var i = 0; i < 16; i++) {
-            let w = resize_weight(f32(i - 7) - f, shrink);
-            total += w;
-            if abs(w) < 1e-6 {
-                continue;
-            }
-            let ix = clamp(base + i - 7, 0, sw - 1);
-            sum += textureLoad(blur_source, stored_texel(ix, iy, sw, sh, turns), mip) * w;
-        }
-    } else {
-        let lobes = kernel_lobes(kind);
-        let wide = clamp(resampling.origin.z / scale, 1.0, 4.0);
-        let reach = i32(ceil(lobes * wide));
-        let lo = select(1 - reach, -reach, kind == 9u);
-        for (var i = lo; i <= reach; i++) {
-            let w = weight((f32(i) - f) / wide, kind);
-            if abs(w) < 1e-6 {
-                continue;
-            }
-            let ix = clamp(base + i, 0, sw - 1);
-            sum += textureLoad(blur_source, stored_texel(ix, iy, sw, sh, turns), mip) * w;
-            total += w;
-        }
+    let mode = resampling.flags.x;
+    let out_is_y = (mode & 1u) != 0u;
+    let read_y = (mode & 2u) != 0u;
+    let single = (mode & 4u) != 0u;
+    let out_idx = u32(select(pos.x, pos.y, out_is_y));
+    let other_pos = u32(select(pos.y, pos.x, out_is_y));
+    var fixed = i32(other_pos);
+    if single {
+        fixed = i32(resample_taps[resampling.table.z + other_pos * resampling.table.w]);
     }
-    return sum / total;
-}
-
-@fragment
-fn fs_resample_v(in: Out) -> @location(0) vec4<f32> {
-    let pos = vec2<i32>(in.position.xy);
-    let px_y = resampling.origin.y + in.position.y;
-    let u_y = resampling.map.z * px_y + resampling.map.w;
-    let sh = i32(resampling.size.y);
-    let kind = resampling.flags.x;
-    let scale = resampling.scale.x;
-    let t = u_y * resampling.size.y - 0.5;
-    let fl = floor(t);
-    let base = i32(fl);
-    let f = t - fl;
+    let base = resampling.table.x + out_idx * resampling.table.y;
+    let first = i32(resample_taps[base]);
+    let count = i32(resample_taps[base + 1u]);
+    let mip = i32(resampling.flags.y);
     var sum = vec4<f32>(0.0);
-    var total = 0.0;
-    if kind == 4u {
-        let shrink = 1.0 / max(resampling.origin.w / scale, 1.0);
-        for (var j = 0; j < 16; j++) {
-            let w = resize_weight(f32(j - 7) - f, shrink);
-            total += w;
-            if abs(w) < 1e-6 {
-                continue;
-            }
-            let iy = clamp(base + j - 7, 0, sh - 1);
-            sum += textureLoad(blur_source, vec2<i32>(pos.x, iy), 0) * w;
-        }
-    } else {
-        let lobes = kernel_lobes(kind);
-        let wide = clamp(resampling.origin.w / scale, 1.0, 4.0);
-        let reach = i32(ceil(lobes * wide));
-        let lo = select(1 - reach, -reach, kind == 9u);
-        for (var j = lo; j <= reach; j++) {
-            let w = weight((f32(j) - f) / wide, kind);
-            if abs(w) < 1e-6 {
-                continue;
-            }
-            let iy = clamp(base + j, 0, sh - 1);
-            sum += textureLoad(blur_source, vec2<i32>(pos.x, iy), 0) * w;
-            total += w;
-        }
+    for (var k = 0; k < count; k++) {
+        let w = bitcast<f32>(resample_taps[base + 2u + u32(k)]);
+        let at = select(vec2<i32>(first + k, fixed), vec2<i32>(fixed, first + k), read_y);
+        sum += textureLoad(blur_source, at, mip) * w;
     }
-    var out = sum / total;
     if resampling.flags.w != 0u {
-        let px_x = resampling.origin.x + in.position.x;
-        let u_x = resampling.map.x * px_x + resampling.map.y;
-        out.a = sample_stored_alpha(vec2<f32>(u_x, u_y), resampling.flags.y);
+        let px = resampling.origin.xy + in.position.xy;
+        let swapped = (mode & 8u) != 0u;
+        let ux = resampling.map.x * select(px.x, px.y, swapped) + resampling.map.y;
+        let uy = resampling.map.z * select(px.y, px.x, swapped) + resampling.map.w;
+        sum.a = sample_stored_alpha(vec2<f32>(ux, uy), resampling.flags.z);
     }
-    return out;
+    return sum;
 }

@@ -28,6 +28,67 @@ use vidcut_core::{Error, ErrorCode, Project, Result};
 use crate::bundle;
 use crate::paths::{cache_dir, config_dir};
 
+fn read_preset_file_as(path: &Path, name_override: Option<&str>) -> Result<Preset> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    let mut value: toml::Table =
+        toml::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let resolved_name = match name_override {
+        Some(n) => {
+            let trimmed = n.trim();
+            if trimmed.is_empty() {
+                return Err(Error::usage("a preset needs a name"));
+            }
+            trimmed.to_string()
+        }
+        None => match value.get("name") {
+            Some(toml::Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(Error::usage("a preset needs a name"));
+                }
+                trimmed.to_string()
+            }
+            Some(_) => {
+                return Err(Error::usage(format!(
+                    "{}: name must be a string",
+                    path.display()
+                )));
+            }
+            None => {
+                let trimmed = stem.trim();
+                if trimmed.is_empty() {
+                    return Err(Error::usage("a preset needs a name"));
+                }
+                trimmed.to_string()
+            }
+        },
+    };
+    value.insert("name".into(), toml::Value::String(resolved_name.clone()));
+    let title_blank = match value.get("title") {
+        None => true,
+        Some(toml::Value::String(s)) => s.trim().is_empty(),
+        Some(_) => false,
+    };
+    if title_blank {
+        value.insert("title".into(), toml::Value::String(resolved_name));
+    }
+    let preset: Preset = toml::Value::Table(value)
+        .try_into()
+        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    validate(&preset.settings)
+        .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
+    Ok(preset)
+}
+
+fn read_preset_file(path: &Path) -> Result<Preset> {
+    read_preset_file_as(path, None)
+}
+
 pub fn presets() -> Result<Vec<Preset>> {
     let mut all = builtin_presets();
     let dir = config_dir().join("presets");
@@ -42,26 +103,7 @@ pub fn presets() -> Result<Vec<Preset>> {
     files.sort();
     let mut users = Vec::with_capacity(files.len());
     for path in files {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-        let mut value: toml::Table =
-            toml::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        value
-            .entry("name")
-            .or_insert_with(|| toml::Value::String(stem.clone()));
-        value
-            .entry("title")
-            .or_insert_with(|| toml::Value::String(stem.clone()));
-        let preset: Preset = toml::Value::Table(value)
-            .try_into()
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-        validate(&preset.settings)
-            .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
-        users.push(preset);
+        users.push(read_preset_file(&path)?);
     }
     users.sort_by(|a, b| a.name.cmp(&b.name));
     for preset in users {
@@ -71,7 +113,7 @@ pub fn presets() -> Result<Vec<Preset>> {
     Ok(all)
 }
 
-fn user_preset_path(name: &str) -> PathBuf {
+fn preset_file_in(dir: &Path, name: &str) -> PathBuf {
     let plain = name.is_ascii()
         && name.len() <= 64
         && name == name.to_ascii_lowercase()
@@ -81,7 +123,11 @@ fn user_preset_path(name: &str) -> PathBuf {
     } else {
         short_digest(name.as_bytes())
     };
-    config_dir().join("presets").join(format!("{stem}.toml"))
+    dir.join(format!("{stem}.toml"))
+}
+
+fn user_preset_path(name: &str) -> PathBuf {
+    preset_file_in(&config_dir().join("presets"), name)
 }
 
 pub fn is_user_preset(name: &str) -> bool {
@@ -158,6 +204,72 @@ pub fn delete_preset(name: &str, dry_run: bool) -> Result<Value> {
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
     Ok(json!({ "deleted": name, "path": path }))
+}
+
+fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -> Result<Value> {
+    if path.exists() && !overwrite {
+        return Err(Error::invalid(format!(
+            "{} exists; pass overwrite to replace it",
+            path.display()
+        )));
+    }
+    let text = toml::to_string(p).map_err(|e| Error::internal(e.to_string()))?;
+    if !dry_run {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        }
+        vidcut_core::temp::write(path, text.as_bytes())
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    }
+    Ok(json!({ "preset": p, "path": path }))
+}
+
+pub fn export_preset(name: &str, path: &Path, overwrite: bool, dry_run: bool) -> Result<Value> {
+    let p = preset(name)?;
+    export_preset_from(&p, path, overwrite, dry_run)
+}
+
+fn import_preset_into(
+    dir: &Path,
+    path: &Path,
+    name: Option<&str>,
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<Value> {
+    let p = read_preset_file_as(path, name)?;
+    let dest = preset_file_in(dir, &p.name);
+    let builtin = builtin_presets().iter().any(|b| b.name == p.name);
+    if (dest.exists() || builtin) && !overwrite {
+        return Err(Error::invalid(format!(
+            "preset {:?} exists{}; pass overwrite to replace it",
+            p.name,
+            if builtin { " (built in)" } else { "" }
+        )));
+    }
+    if dry_run {
+        return Ok(json!({ "preset": p, "path": dest }));
+    }
+    let text = toml::to_string(&p).map_err(|e| Error::internal(e.to_string()))?;
+    std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+    vidcut_core::temp::write(&dest, text.as_bytes())
+        .map_err(|e| Error::usage(format!("{}: {e}", dest.display())))?;
+    Ok(json!({ "preset": p, "path": dest }))
+}
+
+pub fn import_preset(
+    path: &Path,
+    name: Option<&str>,
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<Value> {
+    import_preset_into(
+        &config_dir().join("presets"),
+        path,
+        name,
+        overwrite,
+        dry_run,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,6 +570,7 @@ pub struct More {
     pub numbering: Numbering,
     pub asked: ExportSettings,
     pub settings: ExportSettings,
+    pub data_burn_in: vidcut_core::export::DataBurnIn,
     pub color: Option<ColorChoice>,
     pub metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
 }
@@ -1057,6 +1170,102 @@ fn single_paths(
     }
 }
 
+pub fn resolved_job_target(
+    params: &ExportParams,
+    timeline_id: &str,
+    timeline_name: Option<&str>,
+    project: Option<&Project>,
+    recorded: Option<&[PathBuf]>,
+) -> (PathBuf, bool) {
+    if let Some(first) = recorded.and_then(|r| r.first()) {
+        return (first.clone(), first.is_dir());
+    }
+    if params.per_clip {
+        let mut dir = params.output.clone();
+        let plain_root = params.source_levels == 0
+            && !params.separate_folders
+            && !params.commercial
+            && !params.reel_folders
+            && !params.clip_folders
+            && !params.version_folders;
+        if plain_root
+            && let Some(sub) = params
+                .subfolder
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            dir = dir.join(sub);
+        }
+        return (dir, true);
+    }
+    let tl = project.and_then(|p| p.timelines.iter().find(|t| t.id == timeline_id));
+    let (width, height, fps) = match (tl.and_then(|t| t.own.as_ref()), project) {
+        (Some(own), _) => (own.width, own.height, own.fps),
+        (None, Some(p)) => (p.width(), p.height(), p.fps()),
+        (None, None) => (
+            1920,
+            1080,
+            vidcut_core::time::Rational::new(24, 1).expect("24/1"),
+        ),
+    };
+    let tl_title = timeline_name
+        .or_else(|| tl.map(|t| t.name.as_str()))
+        .unwrap_or("Timeline 1");
+    let fallback_settings = || ExportSettings {
+        container: Container::Mp4,
+        video: None,
+        audio: None,
+        declick: false,
+        render_speed: None,
+    };
+    let mut settings = match (&params.settings, &params.preset) {
+        (Some(s), None) => s.clone(),
+        (None, Some(name)) => preset(name)
+            .map(|p| p.settings_for((width, height)))
+            .unwrap_or_else(|_| fallback_settings()),
+        _ => preset(usual_preset(params))
+            .map(|p| p.settings_for((width, height)))
+            .unwrap_or_else(|_| fallback_settings()),
+    };
+    let _ = apply_overrides(&mut settings, &params.set);
+    if let Some(enc) = params.encoder
+        && let Some(v) = settings.video.as_mut()
+    {
+        v.encoder = enc;
+    }
+    if let Some(c) = params
+        .output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Container::from_extension)
+    {
+        settings.container = c;
+    }
+    if params.audio_only || settings.container.audio_only() {
+        settings.video = None;
+    }
+    let (out_w, out_h) = settings
+        .video
+        .as_ref()
+        .map_or((width, height), |v| v.written_size((width, height)));
+    let codec_title = settings.video.as_ref().map_or("Audio", |v| v.codec.title());
+    let format_name = settings.container.extension().to_ascii_uppercase();
+    let tags = NameTags {
+        timeline: tl_title,
+        width: out_w,
+        height: out_h,
+        fps,
+        codec: codec_title,
+        format: &format_name,
+        source: None,
+        clip: None,
+        version: None,
+        index: None,
+    };
+    (single_paths(params, &settings, &tags).output, false)
+}
+
 pub fn kept_levels(dir: &Path, levels: u32, from: LevelsFrom) -> Result<PathBuf> {
     use std::path::{Component, Prefix};
     if levels == 0 {
@@ -1305,6 +1514,7 @@ fn more_outputs(
             numbering,
             settings: asked.clone(),
             asked,
+            data_burn_in: m.data_burn_in,
             color: None,
             metadata: None,
         });
@@ -2281,18 +2491,54 @@ fn video_encoder(v: &VideoSettings, available: &Availability) -> Value {
     }
 }
 
-fn describe_more(m: &More, timeline: (u32, u32), available: &Availability) -> Value {
+fn output_audio_channels(o: &Output, settings: &ExportSettings) -> Vec<u16> {
+    let Some(a) = &settings.audio else {
+        return Vec::new();
+    };
+    a.tracks()
+        .iter()
+        .map(|t| {
+            t.channels.unwrap_or_else(|| {
+                o.plan
+                    .buses
+                    .iter()
+                    .find(|b| b.id == t.bus)
+                    .and_then(|b| u16::try_from(b.format.channels()).ok())
+                    .unwrap_or(o.plan.channels)
+            })
+        })
+        .collect()
+}
+
+fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64) {
+    let timeline = (o.plan.width, o.plan.height);
+    let ch = output_audio_channels(o, &m.settings);
+    let est = vidcut_core::export::estimated_size_bytes(
+        &m.settings,
+        timeline,
+        o.plan.fps,
+        o.plan.frames,
+        o.plan.sample_rate,
+        &ch,
+    );
     let mut out = json!({
         "path": m.written(),
         "settings": m.settings,
         "video_encoder": m.settings.video.as_ref().map(|v| video_encoder(v, available)),
+        "data_burn_in": m.data_burn_in,
         "color": m.color,
         "metadata": m.metadata,
+        "estimated_bytes": est,
     });
+    if m.data_burn_in == vidcut_core::export::DataBurnIn::SameAsProject
+        && let Some(t) = &o.subtitles.burn
+    {
+        out["burned_in"] = json!({ "track": t.id, "cues": t.cues.len() });
+    }
     if let Some(r) = m.settings.video.as_ref().and_then(|v| v.rounded(timeline)) {
         out["rounded"] = json!(r);
     }
-    out
+    (out, est)
 }
 
 pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
@@ -2303,12 +2549,21 @@ pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
         .video
         .as_ref();
     let video_encoder = video.map(|v| video_encoder(v, available));
-    json!({
-        "preset": prepared.preset,
-        "settings": prepared.settings,
-        "video_encoder": video_encoder,
-        "notes": notes(prepared, available),
-        "outputs": prepared.outputs.iter().map(|o| {
+    let mut total_bytes: u64 = 0;
+    let outputs: Vec<Value> = prepared
+        .outputs
+        .iter()
+        .map(|o| {
+            let ch = output_audio_channels(o, &o.settings);
+            let est = vidcut_core::export::estimated_size_bytes(
+                &o.settings,
+                (o.plan.width, o.plan.height),
+                o.plan.fps,
+                o.plan.frames,
+                o.plan.sample_rate,
+                &ch,
+            );
+            total_bytes = total_bytes.saturating_add(est);
             let mut out = json!({
                 "path": o.written(),
                 "frames": o.plan.frames,
@@ -2317,18 +2572,30 @@ pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
                 "audio_lanes": o.plan.audio.len(),
                 "color": o.color,
                 "metadata": o.metadata,
+                "estimated_bytes": est,
                 "plan": o.plan,
             });
             let codec = o.settings.container.subtitle_codec();
             if !o.subtitles.streams.is_empty() {
-                out["subtitle_streams"] = json!(o.subtitles.streams.iter().map(|t| json!({
-                    "track": t.id, "codec": codec, "cues": t.cues.len(),
-                })).collect::<Vec<_>>());
+                out["subtitle_streams"] = json!(
+                    o.subtitles
+                        .streams
+                        .iter()
+                        .map(|t| json!({
+                            "track": t.id, "codec": codec, "cues": t.cues.len(),
+                        }))
+                        .collect::<Vec<_>>()
+                );
             }
             if let Some(t) = &o.subtitles.burn {
                 out["burned_in"] = json!({ "track": t.id, "cues": t.cues.len() });
             }
-            if let Some(r) = o.settings.video.as_ref().and_then(|v| v.rounded((o.plan.width, o.plan.height))) {
+            if let Some(r) = o
+                .settings
+                .video
+                .as_ref()
+                .and_then(|v| v.rounded((o.plan.width, o.plan.height)))
+            {
                 out["rounded"] = json!(r);
             }
             if let Some(n) = engine::bypass_plan(&o.plan, &o.settings, available, &o.subtitles) {
@@ -2341,11 +2608,24 @@ pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
                 }
             }
             if !o.more.is_empty() {
-                let timeline = (o.plan.width, o.plan.height);
-                out["more"] = json!(o.more.iter().map(|m| describe_more(m, timeline, available)).collect::<Vec<_>>());
+                let mut more_list = Vec::with_capacity(o.more.len());
+                for m in &o.more {
+                    let (mv, m_est) = describe_more(m, o, available);
+                    total_bytes = total_bytes.saturating_add(m_est);
+                    more_list.push(mv);
+                }
+                out["more"] = json!(more_list);
             }
             out
-        }).collect::<Vec<_>>(),
+        })
+        .collect();
+    json!({
+        "preset": prepared.preset,
+        "settings": prepared.settings,
+        "video_encoder": video_encoder,
+        "estimated_bytes": total_bytes,
+        "notes": notes(prepared, available),
+        "outputs": outputs,
     })
 }
 
@@ -2583,6 +2863,7 @@ pub fn run(
                 settings: m.settings.clone(),
                 output: m.path.clone(),
                 numbering: m.numbering.clone(),
+                data_burn_in: m.data_burn_in,
             })
             .collect();
         let made = match engine::run_decoding_on(
@@ -3523,5 +3804,136 @@ mod tests {
         let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
         let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
         assert_eq!(todo.len(), 1);
+    }
+
+    #[test]
+    fn export_and_import_preset_round_trip_and_refuse_conflicts() {
+        let dir = TempDir::new("preset-io");
+        let presets_dir = dir.0.join("presets");
+        let out_file = dir.0.join("exported.toml");
+        let base = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == "h264-master")
+            .unwrap();
+        let exported = export_preset_from(&base, &out_file, false, false).unwrap();
+        assert_eq!(exported["preset"]["name"], json!("h264-master"));
+        assert!(out_file.is_file());
+        assert!(export_preset_from(&base, &out_file, false, false).is_err());
+        assert!(import_preset_into(&presets_dir, &out_file, None, false, false).is_err());
+        let imported =
+            import_preset_into(&presets_dir, &out_file, Some("web-copy"), false, false).unwrap();
+        assert_eq!(imported["preset"]["name"], json!("web-copy"));
+        assert!(presets_dir.join("web-copy.toml").is_file());
+        assert!(
+            import_preset_into(&presets_dir, &out_file, Some("web-copy"), false, false).is_err()
+        );
+        let replaced =
+            import_preset_into(&presets_dir, &out_file, Some("web-copy"), true, false).unwrap();
+        assert_eq!(replaced["preset"]["settings"], json!(base.settings));
+    }
+
+    #[test]
+    fn describe_reports_estimated_bytes_and_additional_output_data_burn_in() {
+        let dir = TempDir::new("describe-est-burn");
+        let p = trailing_subtitle_project(true, true);
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("out.mov"),
+            "preset": "h264-master",
+            "set": ["video.bitrate=8000000", "video.passes=1", "audio.bitrate=192000"],
+            "subtitles_as": "burn",
+            "overwrite": true,
+            "more_outputs": [
+                {
+                    "container": "mov",
+                    "codec": "prores",
+                    "profile": "proxy",
+                    "data_burn_in": "none",
+                    "folder": "clean"
+                },
+                {
+                    "container": "mov",
+                    "codec": "prores",
+                    "profile": "proxy",
+                    "data_burn_in": "same_as_project",
+                    "folder": "burned"
+                }
+            ]
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let plan = describe(&prepared, &Availability::default());
+        let main = &plan["outputs"][0];
+        let clean = &main["more"][0];
+        let burned = &main["more"][1];
+        assert_eq!(main["estimated_bytes"], json!(10_295_296));
+        assert_eq!(clean["estimated_bytes"], json!(45_470_296));
+        assert_eq!(burned["estimated_bytes"], json!(45_470_296));
+        assert_eq!(plan["estimated_bytes"], json!(101_235_888));
+        assert_eq!(main["burned_in"]["cues"], json!(1));
+        assert_eq!(clean["data_burn_in"], json!("none"));
+        assert!(clean.get("burned_in").is_none());
+        assert_eq!(burned["data_burn_in"], json!("same_as_project"));
+        assert_eq!(burned["burned_in"]["cues"], json!(1));
+    }
+
+    #[test]
+    fn import_preset_defaults_title_to_name_override_and_trims_file_name() {
+        let dir = TempDir::new("preset-import-title");
+        let presets_dir = dir.0.join("presets");
+        let minimal = dir.0.join("old-stem.toml");
+        std::fs::write(
+            &minimal,
+            "[settings]\ncontainer = \"mp4\"\n[settings.video]\ncodec = \"h264\"\n",
+        )
+        .unwrap();
+        let renamed =
+            import_preset_into(&presets_dir, &minimal, Some("  web-copy  "), false, false).unwrap();
+        assert_eq!(renamed["preset"]["name"], json!("web-copy"));
+        assert_eq!(renamed["preset"]["title"], json!("web-copy"));
+
+        let explicit = dir.0.join("explicit.toml");
+        std::fs::write(
+            &explicit,
+            "name = \"  padded-name  \"\ntitle = \"Client Delivery\"\n[settings]\ncontainer = \"mp4\"\n[settings.video]\ncodec = \"h264\"\n",
+        )
+        .unwrap();
+        let trimmed = import_preset_into(&presets_dir, &explicit, None, false, false).unwrap();
+        assert_eq!(trimmed["preset"]["name"], json!("padded-name"));
+        assert_eq!(trimmed["preset"]["title"], json!("Client Delivery"));
+        assert!(presets_dir.join("padded-name.toml").is_file());
+    }
+
+    #[test]
+    fn resolved_job_target_resolves_recorded_single_and_per_clip_paths() {
+        let dir = TempDir::new("job-target");
+        let p = named_24fps_project("Main Cut");
+        let single: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("draft.mov"),
+            "preset": "h264-master",
+            "timeline_name": true,
+            "suffix": "_v2",
+            "subfolder": "deliver/day1"
+        }))
+        .unwrap();
+        let (path, is_dir) = resolved_job_target(&single, "t1", None, Some(&p), None);
+        assert!(!is_dir);
+        assert_eq!(path, dir.0.join("deliver/day1/Main Cut_v2.mov"));
+
+        let recorded = vec![dir.0.join("actual/rendered.mov")];
+        let (rec_path, rec_dir) =
+            resolved_job_target(&single, "t1", None, Some(&p), Some(&recorded));
+        assert!(!rec_dir);
+        assert_eq!(rec_path, dir.0.join("actual/rendered.mov"));
+
+        let per_clip: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("uncreated-clips"),
+            "preset": "h264-master",
+            "per_clip": true,
+            "subfolder": "vfx"
+        }))
+        .unwrap();
+        let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, "t1", None, Some(&p), None);
+        assert!(clip_is_dir);
+        assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
     }
 }

@@ -95,6 +95,11 @@ impl Recorder {
         self.hold(egui::Id::NULL, track, param, now, Some(value));
         self.hold(egui::Id::NULL, track, param, now, None);
     }
+
+    #[cfg(test)]
+    pub(super) fn moves(&self) -> &[Move] {
+        &self.moves
+    }
 }
 
 impl Workspace {

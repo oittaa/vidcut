@@ -27,6 +27,12 @@ pub(super) struct Strip {
     thumbs: Vec<Thumb>,
 }
 
+impl Strip {
+    pub(super) fn is_empty(&self) -> bool {
+        self.thumbs.is_empty()
+    }
+}
+
 struct Thumb {
     number: usize,
     track: String,
@@ -70,7 +76,7 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
             let timecode = source_timecode(p, c, c.source_in);
             let codec = match &c.compound {
                 Some(_) => Some(COMPOUND.to_string()),
-                None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec.clone()),
+                None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec_display()),
             };
             Thumb {
                 number: i + 1,

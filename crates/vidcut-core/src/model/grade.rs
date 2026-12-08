@@ -1646,9 +1646,19 @@ pub struct Corrector {
     /// white point. A curve has 1024 points at most. Usual: `[0, 0]` and
     /// `[1, 1]`.
     pub curves: CustomCurves,
+    /// Custom Bezier handle offsets of the Custom curves (`Editable Splines`).
+    /// For each channel, either empty (automatic handles) or one
+    /// `[[dx_in, dy_in], [dx_out, dy_out]]` pair per anchor in `curves`.
+    /// Left out when all channels use automatic handles.
+    #[serde(default, skip_serializing_if = "custom_handles_empty")]
+    pub curve_handles: CustomCurveHandles,
     /// The Intensity of each Custom curve, red, green, blue and luma, from 0
     /// (no change) to 100 (the whole curve). Usual: 100.
     pub curve_intensity: [f64; 4],
+    /// Soft Clip of the Custom curves for red, green and blue. Left out when
+    /// all four parameters on every channel are at their defaults.
+    #[serde(default, skip_serializing_if = "SoftClip::is_usual")]
+    pub soft_clip: SoftClip,
     /// The Hue vs Hue curve: a list of points `[hue, rotate]`, with hues
     /// that go up. A hue is from 0 to below 1: 0 red, 1/6 yellow, 1/3
     /// green, 1/2 cyan, 2/3 blue and 5/6 magenta. The rotate is from -180
@@ -1720,7 +1730,9 @@ impl Default for Corrector {
             low_range: 0.333,
             high_range: 0.55,
             curves: std::array::from_fn(|_| NEUTRAL_CURVE.to_vec()),
+            curve_handles: std::array::from_fn(|_| Vec::new()),
             curve_intensity: [FULL_INTENSITY; 4],
+            soft_clip: SoftClip::default(),
             hue_vs_hue: Vec::new(),
             hue_vs_sat: Vec::new(),
             hue_vs_lum: Vec::new(),
@@ -1733,6 +1745,64 @@ impl Default for Corrector {
 }
 
 pub type CustomCurves = [Vec<[f64; 2]>; 4];
+
+pub type CurveHandles = Vec<[[f64; 2]; 2]>;
+
+pub type CustomCurveHandles = [CurveHandles; 4];
+
+pub const DEFAULT_ANCHORS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
+
+pub fn custom_handles_empty(handles: &CustomCurveHandles) -> bool {
+    handles.iter().all(Vec::is_empty)
+}
+
+/// Soft Clip parameters of the Custom curves, per RGB channel.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SoftClip {
+    /// Low clip threshold per channel (red, green, blue), from 0 to 1.
+    /// 0.5 maps to 0.0 (full range -0.25 to 0.25). Usual: 0.5.
+    pub low: [f64; 3],
+    /// Low soft knee per channel (red, green, blue), from 0 to 2
+    /// (knee half-width 0 to 0.5). Usual: 0.
+    pub low_soft: [f64; 3],
+    /// High clip threshold per channel (red, green, blue), from 0 to 1.
+    /// 0.5 maps to 1.0 (full range 0.75 to 1.25). Usual: 0.5.
+    pub high: [f64; 3],
+    /// High soft knee per channel (red, green, blue), from 0 to 2
+    /// (knee half-width 0 to 0.5). Usual: 0.
+    pub high_soft: [f64; 3],
+}
+
+impl Default for SoftClip {
+    fn default() -> Self {
+        Self {
+            low: [Self::THRESHOLD_DEFAULT; 3],
+            low_soft: [0.0; 3],
+            high: [Self::THRESHOLD_DEFAULT; 3],
+            high_soft: [0.0; 3],
+        }
+    }
+}
+
+impl SoftClip {
+    pub const THRESHOLD_DEFAULT: f64 = 0.5;
+    pub const SOFT_MOST: f64 = 2.0;
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn channel_active(&self, c: usize) -> bool {
+        self.low[c] != Self::THRESHOLD_DEFAULT
+            || self.high[c] != Self::THRESHOLD_DEFAULT
+            || self.low_soft[c] != 0.0
+            || self.high_soft[c] != 0.0
+    }
+
+    pub fn any_active(&self) -> bool {
+        (0..3).any(|c| self.channel_active(c))
+    }
+}
 
 pub const NEUTRAL_CURVE: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 1.0]];
 

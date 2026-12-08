@@ -418,7 +418,7 @@ pub struct ViewerPrefs {
 
 /// The scopes that the viewer shows. Each reads the picture of the viewer,
 /// in the timeline color space. A scope that is off does no work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Scopes {
     /// The luma of each column of the picture.
@@ -437,6 +437,8 @@ pub struct Scopes {
     /// 64 and white at code 940 of the 10-bit scale. Off: Data Level
     /// Scopes, black at 0 and white at 1023. The picture does not change.
     pub video_levels: bool,
+    /// Low Pass Filter across all scopes to smooth high-frequency noise.
+    pub low_pass: bool,
     /// What the Waveform shows.
     pub waveform_mode: WaveformMode,
     /// In RGB mode, the Waveform shows red.
@@ -445,14 +447,62 @@ pub struct Scopes {
     pub waveform_green: bool,
     /// In RGB mode, the Waveform shows blue.
     pub waveform_blue: bool,
+    /// Colorize the Waveform trace.
+    pub waveform_colorize: bool,
+    /// Draw unfiltered peak extents on the Waveform.
+    pub waveform_extents: bool,
+    /// Waveform trace brightness, from 0 to 1.
+    pub waveform_brightness: f64,
+    /// Waveform graticule brightness, from 0 to 1.
+    pub waveform_graticule: f64,
     /// What the Parade shows side by side.
     pub parade_mode: ParadeMode,
+    /// Colorize the Parade channels.
+    pub parade_colorize: bool,
+    /// Draw unfiltered peak extents on the Parade.
+    pub parade_extents: bool,
+    /// Parade trace brightness, from 0 to 1.
+    pub parade_brightness: f64,
+    /// Parade graticule brightness, from 0 to 1.
+    pub parade_graticule: f64,
     /// The Vectorscope shows a line at the skin tone angle.
     pub skin_tone: bool,
+    /// Colorize the Vectorscope trace by chroma hue.
+    pub vectorscope_colorize: bool,
+    /// Draw unfiltered outer chroma extents on the Vectorscope.
+    pub vectorscope_extents: bool,
+    /// Vectorscope trace brightness, from 0 to 1.
+    pub vectorscope_brightness: f64,
+    /// Vectorscope graticule brightness, from 0 to 1.
+    pub vectorscope_graticule: f64,
+    /// Zoom the Vectorscope to 200%.
+    pub vectorscope_zoom: bool,
+    /// Show the Vectorscope outer circle, crosshairs and targets.
+    pub vectorscope_show_graticule: bool,
+    /// Tonal range of pixels plotted in the Vectorscope.
+    pub vectorscope_tone: VectorscopeTone,
+    /// Upper luma limit of the Vectorscope Low range, from 0 to 1.
+    pub vectorscope_low: f64,
+    /// Lower luma limit of the Vectorscope High range, from 0 to 1.
+    pub vectorscope_high: f64,
     /// The bands of the Histogram.
     pub histogram_mode: HistogramMode,
+    /// Histogram vertical gain, from 0 to 1.
+    pub histogram_gain: f64,
+    /// Histogram graticule brightness, from 0 to 1.
+    pub histogram_graticule: f64,
     /// The graph of the CIE Chromaticity scope.
     pub chromaticity_mode: ChromaticityMode,
+    /// Additional comparison gamut triangle on the CIE Chromaticity scope.
+    pub chromaticity_gamut: ChromaticityGamut,
+    /// CIE Chromaticity trace brightness, from 0 to 1.
+    pub chromaticity_brightness: f64,
+    /// CIE Chromaticity graticule brightness, from 0 to 1.
+    pub chromaticity_graticule: f64,
+    /// Zoom the CIE Chromaticity graph to 200%.
+    pub chromaticity_zoom: bool,
+    /// Show the CIE Chromaticity grid, ticks and axis labels.
+    pub chromaticity_show_graticule: bool,
 }
 
 impl Default for Scopes {
@@ -465,14 +515,39 @@ impl Default for Scopes {
             chromaticity: false,
             scale: ScopeScale::default(),
             video_levels: false,
+            low_pass: false,
             waveform_mode: WaveformMode::default(),
             waveform_red: true,
             waveform_green: true,
             waveform_blue: true,
+            waveform_colorize: true,
+            waveform_extents: false,
+            waveform_brightness: 0.5,
+            waveform_graticule: 0.5,
             parade_mode: ParadeMode::default(),
+            parade_colorize: true,
+            parade_extents: false,
+            parade_brightness: 0.5,
+            parade_graticule: 0.5,
             skin_tone: false,
+            vectorscope_colorize: true,
+            vectorscope_extents: false,
+            vectorscope_brightness: 0.5,
+            vectorscope_graticule: 0.5,
+            vectorscope_zoom: false,
+            vectorscope_show_graticule: true,
+            vectorscope_tone: VectorscopeTone::default(),
+            vectorscope_low: 0.3,
+            vectorscope_high: 0.7,
             histogram_mode: HistogramMode::default(),
+            histogram_gain: 0.5,
+            histogram_graticule: 0.5,
             chromaticity_mode: ChromaticityMode::default(),
+            chromaticity_gamut: ChromaticityGamut::default(),
+            chromaticity_brightness: 0.5,
+            chromaticity_graticule: 0.5,
+            chromaticity_zoom: false,
+            chromaticity_show_graticule: true,
         }
     }
 }
@@ -521,6 +596,79 @@ impl ChromaticityMode {
         match self {
             Self::Xy => "CIE 1931 xy",
             Self::Uv => "CIE 1976 uv",
+        }
+    }
+}
+
+/// Additional comparison gamut overlay on the CIE Chromaticity scope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChromaticityGamut {
+    #[default]
+    None,
+    Rec709,
+    P3D65,
+    P3Dci,
+    Rec2020,
+    AcesAp1,
+    AcesAp0,
+}
+
+impl ChromaticityGamut {
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::Rec709,
+        Self::P3D65,
+        Self::P3Dci,
+        Self::Rec2020,
+        Self::AcesAp1,
+        Self::AcesAp0,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Rec709 => "Rec.709 (D65)",
+            Self::P3D65 => "P3 (D65)",
+            Self::P3Dci => "P3 (DCI)",
+            Self::Rec2020 => "Rec.2020 (D65)",
+            Self::AcesAp1 => "ACEScg (AP1)",
+            Self::AcesAp0 => "ACES (AP0)",
+        }
+    }
+
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Rec709 => "Rec.709",
+            Self::P3D65 | Self::P3Dci => "P3",
+            Self::Rec2020 => "Rec.2020",
+            Self::AcesAp1 => "AP1",
+            Self::AcesAp0 => "AP0",
+        }
+    }
+}
+
+/// Which tonal range of pixels the Vectorscope plots.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorscopeTone {
+    #[default]
+    All,
+    Low,
+    Mid,
+    High,
+}
+
+impl VectorscopeTone {
+    pub const ALL: [Self; 4] = [Self::All, Self::Low, Self::Mid, Self::High];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Low => "Low",
+            Self::Mid => "Mid",
+            Self::High => "High",
         }
     }
 }
@@ -657,6 +805,55 @@ impl Scopes {
         Scope::ALL.into_iter().filter(|&s| self.has(s)).collect()
     }
 
+    pub fn reset_patch(scope: Scope) -> ScopesPatch {
+        let usual = Self::default();
+        match scope {
+            Scope::Waveform => ScopesPatch {
+                waveform_red: Some(usual.waveform_red),
+                waveform_green: Some(usual.waveform_green),
+                waveform_blue: Some(usual.waveform_blue),
+                waveform_colorize: Some(usual.waveform_colorize),
+                waveform_extents: Some(usual.waveform_extents),
+                waveform_brightness: Some(usual.waveform_brightness),
+                waveform_graticule: Some(usual.waveform_graticule),
+                ..ScopesPatch::default()
+            },
+            Scope::Parade => ScopesPatch {
+                parade_colorize: Some(usual.parade_colorize),
+                parade_extents: Some(usual.parade_extents),
+                parade_brightness: Some(usual.parade_brightness),
+                parade_graticule: Some(usual.parade_graticule),
+                ..ScopesPatch::default()
+            },
+            Scope::Vectorscope => ScopesPatch {
+                skin_tone: Some(usual.skin_tone),
+                vectorscope_colorize: Some(usual.vectorscope_colorize),
+                vectorscope_extents: Some(usual.vectorscope_extents),
+                vectorscope_brightness: Some(usual.vectorscope_brightness),
+                vectorscope_graticule: Some(usual.vectorscope_graticule),
+                vectorscope_zoom: Some(usual.vectorscope_zoom),
+                vectorscope_show_graticule: Some(usual.vectorscope_show_graticule),
+                vectorscope_tone: Some(usual.vectorscope_tone),
+                vectorscope_low: Some(usual.vectorscope_low),
+                vectorscope_high: Some(usual.vectorscope_high),
+                ..ScopesPatch::default()
+            },
+            Scope::Histogram => ScopesPatch {
+                histogram_gain: Some(usual.histogram_gain),
+                histogram_graticule: Some(usual.histogram_graticule),
+                ..ScopesPatch::default()
+            },
+            Scope::Chromaticity => ScopesPatch {
+                chromaticity_gamut: Some(usual.chromaticity_gamut),
+                chromaticity_brightness: Some(usual.chromaticity_brightness),
+                chromaticity_graticule: Some(usual.chromaticity_graticule),
+                chromaticity_zoom: Some(usual.chromaticity_zoom),
+                chromaticity_show_graticule: Some(usual.chromaticity_show_graticule),
+                ..ScopesPatch::default()
+            },
+        }
+    }
+
     pub fn patched(self, patch: &ScopesPatch) -> Self {
         Self {
             waveform: patch.waveform.unwrap_or(self.waveform),
@@ -666,20 +863,65 @@ impl Scopes {
             chromaticity: patch.chromaticity.unwrap_or(self.chromaticity),
             scale: patch.scale.unwrap_or(self.scale),
             video_levels: patch.video_levels.unwrap_or(self.video_levels),
+            low_pass: patch.low_pass.unwrap_or(self.low_pass),
             waveform_mode: patch.waveform_mode.unwrap_or(self.waveform_mode),
             waveform_red: patch.waveform_red.unwrap_or(self.waveform_red),
             waveform_green: patch.waveform_green.unwrap_or(self.waveform_green),
             waveform_blue: patch.waveform_blue.unwrap_or(self.waveform_blue),
+            waveform_colorize: patch.waveform_colorize.unwrap_or(self.waveform_colorize),
+            waveform_extents: patch.waveform_extents.unwrap_or(self.waveform_extents),
+            waveform_brightness: patch
+                .waveform_brightness
+                .unwrap_or(self.waveform_brightness),
+            waveform_graticule: patch.waveform_graticule.unwrap_or(self.waveform_graticule),
             parade_mode: patch.parade_mode.unwrap_or(self.parade_mode),
+            parade_colorize: patch.parade_colorize.unwrap_or(self.parade_colorize),
+            parade_extents: patch.parade_extents.unwrap_or(self.parade_extents),
+            parade_brightness: patch.parade_brightness.unwrap_or(self.parade_brightness),
+            parade_graticule: patch.parade_graticule.unwrap_or(self.parade_graticule),
             skin_tone: patch.skin_tone.unwrap_or(self.skin_tone),
+            vectorscope_colorize: patch
+                .vectorscope_colorize
+                .unwrap_or(self.vectorscope_colorize),
+            vectorscope_extents: patch
+                .vectorscope_extents
+                .unwrap_or(self.vectorscope_extents),
+            vectorscope_brightness: patch
+                .vectorscope_brightness
+                .unwrap_or(self.vectorscope_brightness),
+            vectorscope_graticule: patch
+                .vectorscope_graticule
+                .unwrap_or(self.vectorscope_graticule),
+            vectorscope_zoom: patch.vectorscope_zoom.unwrap_or(self.vectorscope_zoom),
+            vectorscope_show_graticule: patch
+                .vectorscope_show_graticule
+                .unwrap_or(self.vectorscope_show_graticule),
+            vectorscope_tone: patch.vectorscope_tone.unwrap_or(self.vectorscope_tone),
+            vectorscope_low: patch.vectorscope_low.unwrap_or(self.vectorscope_low),
+            vectorscope_high: patch.vectorscope_high.unwrap_or(self.vectorscope_high),
             histogram_mode: patch.histogram_mode.unwrap_or(self.histogram_mode),
+            histogram_gain: patch.histogram_gain.unwrap_or(self.histogram_gain),
+            histogram_graticule: patch
+                .histogram_graticule
+                .unwrap_or(self.histogram_graticule),
             chromaticity_mode: patch.chromaticity_mode.unwrap_or(self.chromaticity_mode),
+            chromaticity_gamut: patch.chromaticity_gamut.unwrap_or(self.chromaticity_gamut),
+            chromaticity_brightness: patch
+                .chromaticity_brightness
+                .unwrap_or(self.chromaticity_brightness),
+            chromaticity_graticule: patch
+                .chromaticity_graticule
+                .unwrap_or(self.chromaticity_graticule),
+            chromaticity_zoom: patch.chromaticity_zoom.unwrap_or(self.chromaticity_zoom),
+            chromaticity_show_graticule: patch
+                .chromaticity_show_graticule
+                .unwrap_or(self.chromaticity_show_graticule),
         }
     }
 }
 
 /// Patch for [`Scopes`]: omitted fields stay as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScopesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -693,6 +935,8 @@ pub struct ScopesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_levels: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_pass: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_mode: Option<WaveformMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_red: Option<bool>,
@@ -701,17 +945,65 @@ pub struct ScopesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_blue: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform_colorize: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform_extents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform_brightness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform_graticule: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_mode: Option<ParadeMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parade_colorize: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parade_extents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parade_brightness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parade_graticule: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin_tone: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_colorize: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_extents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_brightness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_graticule: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_zoom: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_show_graticule: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_tone: Option<VectorscopeTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_low: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectorscope_high: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram_mode: Option<HistogramMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub histogram_gain: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub histogram_graticule: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_mode: Option<ChromaticityMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromaticity_gamut: Option<ChromaticityGamut>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromaticity_brightness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromaticity_graticule: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromaticity_zoom: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromaticity_show_graticule: Option<bool>,
 }
 
 /// Framing and safe-area overlay choices for the viewer.
@@ -1760,6 +2052,42 @@ impl Preferences {
         if !(1..=30).contains(&self.render_cache.after_secs) {
             return Err(Error::usage("render_cache.after_secs must be from 1 to 30"));
         }
+        let sc = &self.viewer.scopes;
+        for (key, v) in [
+            ("viewer.scopes.waveform_brightness", sc.waveform_brightness),
+            ("viewer.scopes.waveform_graticule", sc.waveform_graticule),
+            ("viewer.scopes.parade_brightness", sc.parade_brightness),
+            ("viewer.scopes.parade_graticule", sc.parade_graticule),
+            (
+                "viewer.scopes.vectorscope_brightness",
+                sc.vectorscope_brightness,
+            ),
+            (
+                "viewer.scopes.vectorscope_graticule",
+                sc.vectorscope_graticule,
+            ),
+            ("viewer.scopes.vectorscope_low", sc.vectorscope_low),
+            ("viewer.scopes.vectorscope_high", sc.vectorscope_high),
+            ("viewer.scopes.histogram_gain", sc.histogram_gain),
+            ("viewer.scopes.histogram_graticule", sc.histogram_graticule),
+            (
+                "viewer.scopes.chromaticity_brightness",
+                sc.chromaticity_brightness,
+            ),
+            (
+                "viewer.scopes.chromaticity_graticule",
+                sc.chromaticity_graticule,
+            ),
+        ] {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(Error::usage(format!("{key} must be from 0 to 1")));
+            }
+        }
+        if sc.vectorscope_low > sc.vectorscope_high {
+            return Err(Error::usage(
+                "viewer.scopes.vectorscope_low must be at most vectorscope_high",
+            ));
+        }
         let x = &self.proxies;
         if x.larger_than.contains(&0) {
             return Err(Error::usage(
@@ -2171,6 +2499,100 @@ mod tests {
                 })
                 .unwrap_err();
             assert_eq!(err.code, crate::ErrorCode::Usage);
+        }
+    }
+
+    #[test]
+    fn scopes_defaults_patch_reset_and_serde() {
+        let usual = Scopes::default();
+        assert!(!usual.low_pass);
+        assert!(usual.waveform_colorize);
+        assert!(usual.parade_colorize);
+        assert!(usual.vectorscope_colorize);
+        assert!(!usual.waveform_extents);
+        assert_eq!(usual.waveform_brightness, 0.5);
+        assert_eq!(usual.vectorscope_low, 0.3);
+        assert_eq!(usual.vectorscope_high, 0.7);
+        assert_eq!(usual.chromaticity_gamut, ChromaticityGamut::None);
+        assert_eq!(usual.vectorscope_tone, VectorscopeTone::All);
+
+        let edited = usual.patched(&ScopesPatch {
+            low_pass: Some(true),
+            waveform_mode: Some(WaveformMode::Y),
+            waveform_colorize: Some(false),
+            waveform_extents: Some(true),
+            waveform_brightness: Some(0.8),
+            vectorscope_tone: Some(VectorscopeTone::High),
+            vectorscope_zoom: Some(true),
+            chromaticity_gamut: Some(ChromaticityGamut::P3Dci),
+            chromaticity_zoom: Some(true),
+            ..ScopesPatch::default()
+        });
+        assert!(edited.low_pass);
+        assert!(!edited.waveform_colorize);
+        assert!(edited.waveform_extents);
+        assert_eq!(edited.chromaticity_gamut, ChromaticityGamut::P3Dci);
+
+        let reset_wf = edited.patched(&Scopes::reset_patch(Scope::Waveform));
+        assert_eq!(reset_wf.waveform_mode, WaveformMode::Y);
+        assert!(reset_wf.waveform_colorize);
+        assert!(!reset_wf.waveform_extents);
+        assert_eq!(reset_wf.waveform_brightness, 0.5);
+        assert_eq!(reset_wf.chromaticity_gamut, ChromaticityGamut::P3Dci);
+
+        let reset_cie = edited.patched(&Scopes::reset_patch(Scope::Chromaticity));
+        assert_eq!(reset_cie.chromaticity_gamut, ChromaticityGamut::None);
+        assert!(!reset_cie.chromaticity_zoom);
+
+        assert_eq!(
+            serde_json::to_string(&ChromaticityGamut::P3Dci).unwrap(),
+            "\"p3_dci\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ChromaticityGamut>("\"aces_ap1\"").unwrap(),
+            ChromaticityGamut::AcesAp1
+        );
+        assert_eq!(
+            serde_json::from_str::<VectorscopeTone>("\"mid\"").unwrap(),
+            VectorscopeTone::Mid
+        );
+    }
+
+    #[test]
+    fn scopes_check_rejects_out_of_range_and_inverted_tonal_limits() {
+        let mut ok = Preferences::default();
+        ok.viewer.scopes.waveform_brightness = 0.0;
+        ok.viewer.scopes.histogram_gain = 1.0;
+        ok.viewer.scopes.vectorscope_low = 0.5;
+        ok.viewer.scopes.vectorscope_high = 0.5;
+        assert!(ok.check().is_ok());
+
+        for bad in [
+            ScopesPatch {
+                waveform_brightness: Some(-0.01),
+                ..ScopesPatch::default()
+            },
+            ScopesPatch {
+                parade_graticule: Some(1.01),
+                ..ScopesPatch::default()
+            },
+            ScopesPatch {
+                histogram_gain: Some(f64::NAN),
+                ..ScopesPatch::default()
+            },
+            ScopesPatch {
+                chromaticity_brightness: Some(f64::INFINITY),
+                ..ScopesPatch::default()
+            },
+            ScopesPatch {
+                vectorscope_low: Some(0.8),
+                vectorscope_high: Some(0.4),
+                ..ScopesPatch::default()
+            },
+        ] {
+            let mut p = Preferences::default();
+            p.viewer.scopes = p.viewer.scopes.patched(&bad);
+            assert_eq!(p.check().unwrap_err().code, crate::ErrorCode::Usage);
         }
     }
 }

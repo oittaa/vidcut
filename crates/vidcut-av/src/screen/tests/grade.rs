@@ -349,7 +349,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         &own,
         room,
         how,
-        (&atlas.texture, &places),
+        Some((&atlas.texture, &places)),
+        None,
         &mut enc,
     );
     on.gpu.submit([enc.finish()]);
@@ -767,4 +768,621 @@ fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
             pre_off[c]
         );
     }
+}
+
+fn render_qualifier_key(
+    gpu: &super::super::Gpu,
+    (w, h): (u32, u32),
+    src: crate::ffmpeg::frame::Video,
+    q: vidcut_core::model::Qualifier,
+) -> crate::ffmpeg::frame::Video {
+    use crate::ffmpeg::format::Pixel;
+    use vidcut_core::model::{AlphaOutput, Grade, GradeLink, TimelineSpace};
+
+    let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+    g.nodes[0].qualifier = q;
+    g.alpha = Some(AlphaOutput {
+        link: Some(GradeLink::key(1)),
+    });
+    let placed = [vec![placed_with_grade(Some(g))]];
+    let pic = Arc::new(crate::player::Picture::new(src, 0, None, None));
+    let mut screen = super::super::Screen::for_export();
+    screen.keep_alpha(true);
+    screen.premultiply(true);
+    screen.draw(
+        gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        w,
+        h,
+    );
+    screen
+        .encoded(
+            gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded")
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_hard_rgb_edges_match_f32_threshold_and_complement() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let vals: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+    let sliders: [f64; 11] = [
+        50.0, 52.5, 55.0, 57.5, 60.0, 62.5, 65.0, 67.5, 70.0, 72.5, 75.0,
+    ];
+    let want_high = [0.0f32, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
+    let strip = || {
+        rgba32_frame(44, 4, |x, _| {
+            let v = vals[(x as usize / 4).min(10)];
+            [v, 0.5, 0.5, 1.0]
+        })
+    };
+    for (i, &s) in sliders.iter().enumerate() {
+        let q_hi = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_high: s,
+            ..Qualifier::default()
+        };
+        let q_lo = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: s,
+            ..Qualifier::default()
+        };
+        let hi = read_rgba(
+            &render_qualifier_key(&on.gpu, (44, 4), strip(), q_hi),
+            i * 4 + 2,
+            2,
+        )[3];
+        let lo = read_rgba(
+            &render_qualifier_key(&on.gpu, (44, 4), strip(), q_lo),
+            i * 4 + 2,
+            2,
+        )[3];
+        assert_eq!(hi, want_high[i], "high slider={s}");
+        assert_eq!(lo, 1.0 - want_high[i], "low slider={s}");
+    }
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let vals: [f32; 7] = [0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9];
+    let want: [f32; 7] = [0.15625, 0.5, 0.84375, 1.0, 0.84375, 0.5, 0.15625];
+    let strip = || {
+        rgba32_frame(28, 4, |x, _| {
+            let v = vals[(x as usize / 4).min(6)];
+            [v, 0.5, 0.5, 1.0]
+        })
+    };
+    let mut results = Vec::new();
+    for (g_on, b_on) in [(true, true), (true, false), (false, true), (false, false)] {
+        let q = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 55.0,
+            red_high: 70.0,
+            red_low_soft: 10.0,
+            red_high_soft: 10.0,
+            green: g_on,
+            blue: b_on,
+            ..Qualifier::default()
+        };
+        let out = render_qualifier_key(&on.gpu, (28, 4), strip(), q);
+        let row: Vec<f32> = (0..7).map(|i| read_rgba(&out, i * 4 + 2, 2)[3]).collect();
+        assert_close_slice(&row, &want, "rgb_soft");
+        results.push(row);
+    }
+    for row in &results[1..] {
+        assert_eq!(row, &results[0]);
+    }
+    let all_off = Qualifier {
+        mode: QualifierMode::Rgb,
+        red: false,
+        green: false,
+        blue: false,
+        ..Qualifier::default()
+    };
+    let out_off = render_qualifier_key(&on.gpu, (28, 4), strip(), all_off);
+    assert_eq!(read_rgba(&out_off, 2, 2)[3], 1.0);
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let step = |w, h| {
+        rgba32_frame(w, h, move |x, _| {
+            let v = if x < w / 2 { 0.0 } else { 1.0 };
+            [v, v, v, 1.0]
+        })
+    };
+    let rgb_q = |blur| Qualifier {
+        mode: QualifierMode::Rgb,
+        red_low: 62.5,
+        blur_radius: blur,
+        ..Qualifier::default()
+    };
+    let out_1080 = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), rgb_q(20.0));
+    let out_720 = render_qualifier_key(&on.gpu, (128, 720), step(128, 720), rgb_q(20.0));
+    let a1080 = |x| read_rgba(&out_1080, x, 540)[3];
+    let a720 = |x| read_rgba(&out_720, x, 360)[3];
+    assert!((a1080(63) + a1080(64) - 1.0).abs() < 1e-4);
+    assert!(
+        (a1080(64) - 0.593_281).abs() < 1e-4,
+        "1080 r=20 x=64 {}",
+        a1080(64)
+    );
+    assert!(
+        (a1080(66) - 0.880_989).abs() < 1e-4,
+        "1080 r=20 x=66 {}",
+        a1080(66)
+    );
+    assert!(
+        (a720(64) - 0.639_921).abs() < 1e-4,
+        "720 r=20 x=64 {}",
+        a720(64)
+    );
+    let out_wide = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), rgb_q(100.0));
+    let a_wide = |x| read_rgba(&out_wide, x, 540)[3];
+    assert!(
+        (a_wide(64) - 0.518_657).abs() < 2e-4,
+        "1080 r=100 x=64 {}",
+        a_wide(64)
+    );
+    assert!(
+        (a_wide(74) - 0.837_065).abs() < 5e-4,
+        "1080 r=100 x=74 {}",
+        a_wide(74)
+    );
+    let lum_q = Qualifier {
+        mode: QualifierMode::Lum,
+        lum_low: 62.5,
+        blur_radius: 20.0,
+        ..Qualifier::default()
+    };
+    let out_lum = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), lum_q);
+    let mid = 0.5 * (read_rgba(&out_lum, 63, 540)[3] + read_rgba(&out_lum, 64, 540)[3]);
+    assert!((mid - 3.0 / 7.0).abs() < 0.015, "lum blurred mid={mid}");
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_clean_black_and_white_post_phi_and_order() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let flat_half = || rgba32_frame(64, 36, |_, _| [0.5, 0.5, 0.5, 1.0]);
+    let sample = |q| {
+        read_rgba(
+            &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q),
+            32,
+            18,
+        )[3]
+    };
+    let lum_cb = sample(Qualifier {
+        mode: QualifierMode::Lum,
+        lum_low: 62.5,
+        lum_low_soft: 20.0,
+        clean_black: 20.0,
+        ..Qualifier::default()
+    });
+    assert!(
+        (lum_cb - 0.219_011).abs() < 1e-3,
+        "lum post-phi cb={lum_cb}"
+    );
+    let rgb_cb = sample(Qualifier {
+        mode: QualifierMode::Rgb,
+        red_low: 62.5,
+        red_low_soft: 20.0,
+        clean_black: 20.0,
+        ..Qualifier::default()
+    });
+    let rgb_cw = sample(Qualifier {
+        mode: QualifierMode::Rgb,
+        red_low: 62.5,
+        red_low_soft: 20.0,
+        clean_white: 20.0,
+        ..Qualifier::default()
+    });
+    let rgb_both = sample(Qualifier {
+        mode: QualifierMode::Rgb,
+        red_low: 62.5,
+        red_low_soft: 20.0,
+        clean_black: 20.0,
+        clean_white: 20.0,
+        ..Qualifier::default()
+    });
+    assert!((rgb_cb - 0.316_634).abs() < 1e-3, "rgb cb={rgb_cb}");
+    assert!((rgb_cw - 0.683_366).abs() < 1e-3, "rgb cw={rgb_cw}");
+    assert!((rgb_both - 0.432_753).abs() < 1e-3, "cb then cw={rgb_both}");
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let (w, h) = (1920, 1080);
+    let speckles = |invert: bool| {
+        rgba32_frame(w, h, move |x, y| {
+            let hit = (x == 100 && y == 100)
+                || ((200..204).contains(&x) && (100..104).contains(&y))
+                || ((300..305).contains(&x) && (100..105).contains(&y))
+                || x >= 960;
+            let v = if hit ^ invert { 1.0 } else { 0.0 };
+            [v, v, v, 1.0]
+        })
+    };
+    let cb20 = render_qualifier_key(
+        &on.gpu,
+        (w, h),
+        speckles(false),
+        Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 62.5,
+            clean_black: 20.0,
+            ..Qualifier::default()
+        },
+    );
+    let cw20 = render_qualifier_key(
+        &on.gpu,
+        (w, h),
+        speckles(true),
+        Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 62.5,
+            clean_white: 20.0,
+            ..Qualifier::default()
+        },
+    );
+    assert_eq!(read_rgba(&cb20, 100, 100)[3], 0.0);
+    assert_eq!(read_rgba(&cb20, 50, 100)[3], 0.0);
+    assert_eq!(read_rgba(&cw20, 100, 100)[3], 1.0);
+    assert_eq!(read_rgba(&cw20, 50, 100)[3], 1.0);
+    for x in [100, 202, 302, 959, 960, 964, 968, 980] {
+        let a = read_rgba(&cb20, x, 100)[3];
+        let b = read_rgba(&cw20, x, 100)[3];
+        assert!((b - (1.0 - a)).abs() < 1e-5, "dual x={x} cb={a} cw={b}");
+    }
+    let cb100 = render_qualifier_key(
+        &on.gpu,
+        (w, h),
+        speckles(false),
+        Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 62.5,
+            clean_black: 100.0,
+            ..Qualifier::default()
+        },
+    );
+    assert_eq!(read_rgba(&cb100, 202, 102)[3], 0.0);
+    assert!(read_rgba(&cb100, 302, 102)[3] > 0.0);
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
+    use vidcut_core::model::{MorphMode, Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let (w, h) = (128, 1080);
+    let disk = || {
+        rgba32_frame(w, h, |x, y| {
+            let dx = x as f32 - 64.0;
+            let dy = y as f32 - 540.0;
+            let inside = dx * dx + dy * dy <= 30.0 * 30.0;
+            let dot = (10..13).contains(&x) && (539..542).contains(&y);
+            let hole = (63..66).contains(&x) && (539..542).contains(&y);
+            let v = if (inside && !hole) || dot { 1.0 } else { 0.0 };
+            [v, v, v, 1.0]
+        })
+    };
+    let run = |mode, radius| {
+        render_qualifier_key(
+            &on.gpu,
+            (w, h),
+            disk(),
+            Qualifier {
+                mode: QualifierMode::Rgb,
+                red_low: 62.5,
+                morph_mode: mode,
+                morph_radius: radius,
+                ..Qualifier::default()
+            },
+        )
+    };
+    let noop = run(MorphMode::Shrink, 13.0);
+    assert_eq!(read_rgba(&noop, 94, 540)[3], 1.0);
+    assert_eq!(read_rgba(&noop, 11, 540)[3], 1.0);
+    let open = run(MorphMode::Opening, 20.0);
+    assert_eq!(read_rgba(&open, 11, 540)[3], 0.0);
+    assert_eq!(read_rgba(&open, 84, 540)[3], 1.0);
+    let close = run(MorphMode::Closing, 20.0);
+    assert_eq!(read_rgba(&close, 64, 540)[3], 1.0);
+    assert_eq!(read_rgba(&close, 100, 540)[3], 0.0);
+    let pure_disk = || {
+        rgba32_frame(w, h, |x, y| {
+            let dx = x as f32 - 64.0;
+            let dy = y as f32 - 540.0;
+            let v = if dx * dx + dy * dy <= 30.0 * 30.0 {
+                1.0
+            } else {
+                0.0
+            };
+            [v, v, v, 1.0]
+        })
+    };
+    let shrunk = render_qualifier_key(
+        &on.gpu,
+        (w, h),
+        pure_disk(),
+        Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 62.5,
+            morph_mode: MorphMode::Shrink,
+            morph_radius: 50.0,
+            ..Qualifier::default()
+        },
+    );
+    assert_eq!(read_rgba(&shrunk, 81, 540)[3], 1.0);
+    assert_eq!(read_rgba(&shrunk, 82, 540)[3], 0.0);
+    assert_eq!(read_rgba(&shrunk, 76, 552)[3], 1.0);
+    assert_eq!(read_rgba(&shrunk, 77, 553)[3], 0.0);
+    let grown = render_qualifier_key(
+        &on.gpu,
+        (w, h),
+        pure_disk(),
+        Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 62.5,
+            morph_mode: MorphMode::Grow,
+            morph_radius: 20.0,
+            ..Qualifier::default()
+        },
+    );
+    assert_eq!(read_rgba(&grown, 96, 540)[3], 1.0);
+    assert_eq!(read_rgba(&grown, 97, 540)[3], 0.0);
+}
+
+fn run_grade_strip(
+    on: &super::super::Offscreen,
+    pixels: &[[f32; 4]],
+    grade: vidcut_core::model::Grade,
+) -> Vec<[f32; 4]> {
+    use crate::ffmpeg::format::Pixel;
+    use vidcut_core::model::TimelineSpace;
+
+    let w = pixels.len() as u32;
+    let h = 2;
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(w, h, |x, _| pixels[x as usize]),
+        0,
+        None,
+        None,
+    ));
+    let placed = [vec![placed_with_grade(Some(grade))]];
+    let mut screen = super::super::Screen::for_export();
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        w,
+        h,
+    );
+    let out = screen
+        .encoded(
+            &on.gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded");
+    let data = out.data(0);
+    (0..w as usize)
+        .map(|x| {
+            std::array::from_fn(|c| {
+                let off = x * 16 + c * 4;
+                f32::from_le_bytes(data[off..off + 4].try_into().unwrap())
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn bin_curve_histogram_bins_rgb_luma_hue_and_sat() {
+    let mut bytes = Vec::with_capacity(4 * 16);
+    for px in [
+        [0.0f32, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+        [0.5, 0.5, 0.5, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ] {
+        for v in px {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let bins = super::super::shots::bin_curve_histogram(&bytes, (4, 1, 64), [1, 0, 3, 1]);
+    assert_eq!(bins.rgb_y[0][127], 1.0);
+    assert_eq!(bins.rgb_y[0][64], 1.0);
+    assert_eq!(bins.rgb_y[0][0], 0.0);
+    assert_eq!(bins.hue[0], 1.0);
+    assert_eq!(bins.sat[0], 1.0);
+    assert_eq!(bins.sat[127], 1.0);
+}
+
+#[test]
+#[ignore]
+fn gpu_soft_clip_hdr_passthrough_hermite_and_channel_independence() {
+    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let xs = [-0.5f32, 0.0, 0.075, 0.5, 0.925, 1.0, 1.25, 1.5];
+    let strip: Vec<[f32; 4]> = xs.iter().map(|&x| [x, x, x, 1.0]).collect();
+
+    let mut g_pass = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_pass.nodes[0].tool {
+        c.contrast = 1.0;
+    }
+    let pass = run_grade_strip(&on, &strip, g_pass);
+    for (i, &x) in xs.iter().enumerate() {
+        assert!((pass[i][0] - x).abs() < 1e-4, "pass[{i}]={}", pass[i][0]);
+    }
+
+    let mut g_ind = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_ind.nodes[0].tool {
+        c.soft_clip = SoftClip {
+            low: [0.5, 0.5, 0.5],
+            low_soft: [1.0, 0.0, 0.0],
+            high: [0.5, 0.5, 0.5],
+            high_soft: [1.0, 0.0, 0.0],
+        };
+    }
+    let ind = run_grade_strip(&on, &strip, g_ind);
+    let want_r = [0.0f32, 0.0625, 0.105625, 0.5, 0.894375, 0.9375, 1.0, 1.0];
+    for i in 0..xs.len() {
+        assert!((ind[i][0] - want_r[i]).abs() < 1e-4, "r[{i}]={}", ind[i][0]);
+        assert!((ind[i][1] - xs[i]).abs() < 1e-4, "g[{i}]={}", ind[i][1]);
+        assert!((ind[i][2] - xs[i]).abs() < 1e-4, "b[{i}]={}", ind[i][2]);
+    }
+
+    let mut g_clamp = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_clamp.nodes[0].tool {
+        c.soft_clip = SoftClip {
+            low: [0.8; 3],
+            low_soft: [2.0; 3],
+            high: [0.2; 3],
+            high_soft: [2.0; 3],
+        };
+    }
+    let clamped = run_grade_strip(&on, &strip, g_clamp);
+    assert!((clamped[0][0] - 0.15).abs() < 1e-4);
+    assert!((clamped[2][0] - 0.21875).abs() < 1e-4);
+    assert!((clamped[3][0] - 0.5).abs() < 1e-4);
+    assert!((clamped[4][0] - 0.78125).abs() < 1e-4);
+    assert!((clamped[7][0] - 0.85).abs() < 1e-4);
+}
+
+#[test]
+#[ignore]
+fn gpu_editable_splines_and_post_primaries_soft_clip() {
+    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
+
+    let mut g_spline = Grade::usual([2.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_spline.nodes[0].tool {
+        let h = vec![[[0.0, 0.0], [0.2, 0.8]], [[-0.2, -0.2], [0.0, 0.0]]];
+        c.curve_handles = [h.clone(), h.clone(), h.clone(), h];
+    }
+    let spl = run_grade_strip(&on, &strip, g_spline);
+    assert!(
+        spl[0][0] > 0.65,
+        "custom handle raised midtone: {}",
+        spl[0][0]
+    );
+
+    let mut g_order = Grade::usual([2.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_order.nodes[0].tool {
+        c.gain = [2.0, 2.0, 2.0, 2.0];
+        c.soft_clip = SoftClip {
+            low: [0.5; 3],
+            low_soft: [0.0; 3],
+            high: [0.5; 3],
+            high_soft: [1.0; 3],
+        };
+    }
+    let ord = run_grade_strip(&on, &strip, g_order);
+    assert!((ord[0][0] - 0.9375).abs() < 1e-3, "got {}", ord[0][0]);
+}
+
+#[test]
+#[ignore]
+fn gpu_curve_histogram_taps_node_input_and_output() {
+    use vidcut_core::model::{Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let mut g = Grade::usual([64.0, 36.0]);
+    if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+        c.gain = [2.5, 2.5, 2.5, 2.5];
+    }
+    let mut n2 = GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [64.0, 36.0]);
+    if let GradeTool::Corrector(c) = &mut n2.tool {
+        c.gain = [1.6, 1.6, 1.6, 1.6];
+    }
+    g.nodes.push(n2);
+    g.output = Some(GradeLink::picture(2));
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(64, 36, |_, _| [0.2, 0.2, 0.2, 1.0]),
+        0,
+        None,
+        None,
+    ));
+    let placed = [vec![placed_with_grade(Some(g))]];
+    let mut screen = super::super::Screen::new();
+    screen.set_curve_hist(Some(super::super::CurveHistWanted {
+        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+        node: 2,
+        output: false,
+    }));
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        64,
+        36,
+    );
+    let hist_in = screen.curve_histogram().expect("input histogram");
+    let peak_in = hist_in.rgb_y[0]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!((60..=68).contains(&peak_in), "peak_in={peak_in}");
+
+    screen.set_curve_hist(Some(super::super::CurveHistWanted {
+        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+        node: 2,
+        output: true,
+    }));
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        64,
+        36,
+    );
+    let hist_out = screen.curve_histogram().expect("output histogram");
+    let peak_out = hist_out.rgb_y[0]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!((98..=106).contains(&peak_out), "peak_out={peak_out}");
 }

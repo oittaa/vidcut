@@ -114,7 +114,9 @@ Dialogue Leveler of a track:
 
 - `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A track of more than two channels has no slot.
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
-- Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
+- `Workspace::audio_track_inspector` shows the audio track controls and the track Dialogue Leveler section in the Inspector. `Workspace::inspect_audio_track` switches between Track mode and Clip mode.
+- Volume, Mute and Pan in `Workspace::audio_track_inspector` read active track automation and write to `Recorder` during recording passes.
+- Each change in the window or the Inspector is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 
 Buses:
 
@@ -410,6 +412,10 @@ The bar and the Jobs button:
 - `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
   - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
   - The waveforms come from `Snapshot::waveforms`, as on the timeline.
+- `offline_view` draws the Offline mode of the Source Viewer. `EditPage::offline` holds the mode, and `OfflineRefUi` holds the comparison state (`OfflineCompare`).
+  - It decodes the timeline's linked offline reference frame (`Project::offline_ref_frame`) with `Cells` and `Screens`, synced to the timeline playhead during scrubbing and playback.
+  - `Workspace::viewer_wipe_targets` passes `WipeSource::Frame` (`Workspace::offline_wipe_target`) to `Viewer::show_wipe` on the Edit page. `WipeStills` composites Wipe, Mix and Difference on the active or idle Timeline Viewer on the GPU.
+  - `Workspace::offline_wipe_controls` handles horizontal drag on the Timeline Viewer for Wipe and Mix. `gui.offline_ref`, `gui.show` and `gui.close` script the mode.
 - `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
 - During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.
   - `overlay_item` gives the item under the pointer. On the rest of the picture, it gives Overwrite.
@@ -558,6 +564,9 @@ The bar and the Jobs button:
 - `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
 - `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
 - `TimelineView::stacked` (`stacked::StackedTimelines`) holds the stacked timeline panes and tabs on the Edit page. `Options::stacked_timelines` and `gui.stacked_timelines` control it.
+- `Workspace::horizontal_scrollbar` draws the horizontal scroll bar below the Edit page tracks (`Workspace::scrollbar_height`, `ScrollbarGeo`).
+  - `Options::scrollbar_mode` picks `ScrollbarMode::Standard`, `ScrollbarMode::Thumbnail` or `ScrollbarMode::Filmstrip` and persists in `timeline.json`.
+  - Thumbnail and Filmstrip modes reuse `Tiles` for clip frame previews. Dragging the thumb scrolls, dragging its edges zooms, and an out-of-view playhead shows a clickable mark.
   - Each `StackedPane` keeps its own tabs, scroll, zoom and row lift. `Workspace::row_height_for` reads each timeline's own heights in `TimelineView::heights`.
   - A clip drag across panes (`CrossDrag`) shifts tracks with `shift_track_clips` and commits one `apply` with `timeline.open` and `edit.paste` (`exact_tracks`).
 
@@ -787,8 +796,8 @@ The bar and the Jobs button:
 - `Guides::overlay` builds the framing and safe-area guides in egui, not `Screen::draw`. Thus an export leaves them out ([gotchas](../gotchas.md#resolves-edits)).
 - `viewer.guides` changes `ViewerPrefs`. The snapshot carries `guides` and `show_upscale`.
 - `viewer.scopes` changes `ViewerPrefs` too, and the snapshot carries `scopes`.
-  - `Workspace::scopes_menu` is in the View menu and in the header of the viewer. Each button sends `viewer.scopes`.
-  - `Workspace::scope_options` gives the options of one scope. The submenus of `Workspace::scopes_menu` and the popup of the options button of each scope show it.
+  - `Workspace::scopes_menu` is in the View menu and in the header of the viewer. It toggles each scope, `Low Pass Filter` and the scale style via `viewer.scopes`.
+  - `Workspace::scope_options` gives the options, sliders, toggles, `ChromaticityGamut` submenu and Reset View (`Scopes::reset_patch`) of one scope. The submenus of `Workspace::scopes_menu` and the popup of the options button show it.
   - `Workspace::scope_column` takes a column at the right of the viewer's area. `Workspace::paint_scopes` paints each scope with its marks in egui ([gpu](gpu.md#the-scopes)).
 - `Workspace::picture_controls` boxes the handles through the `place::Placing` of the picture ([spec §8.15](../spec/transform.md#815-transform-and-crop-pp-766768)).
   - The handles work about the anchor point (`Shown::pivot`, from `place::anchored`).
@@ -818,18 +827,20 @@ The bar and the Jobs button:
   - In RGB and LUM, a click on the viewer sends `grade.qualifier.pick` with the place of the click on the frame (`Workspace::qualifier_controls`). `Live::measuring` renders the frame on a worker thread first, as for Auto Color.
   - The Sizing palette (`Workspace::sizing_palette`) draws the Input Sizing of the clip at the playhead, with no node (`input_sizing::body`).
     - A field sends `grade.sizing.set` at the end of a drag, or after a typed value, as the Inspector does. Reset sends `grade.clear` with `palette` `sizing`.
-  - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
-  - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
-    - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
-    - `curves::chain` makes the Bezier chain of a curve from its anchors. The editor draws it with `curves::on_chain`, and `Frame::on_curve` finds a click on it.
-    - The changed curves go into the dragged grade as the `curves` of the corrector. The sent `grade.set` has `curves` or `curve_intensity`.
-    - The shown curve and the link (`CurveEdit`) are in `EffectsPage`. A click on Y, R, G, B or the link button sends `gui.page` with `curve`.
-    - The resets and the Copy items of the menu send `curves` and `curve_intensity` together. Thus each is one undo step.
+  - The Curves palette draws a row of modes (`grade_curves::modes`), an Expand button and a Histograms menu for the Hue and Sat modes.
+    - `EffectsPage` keeps `curve_mode`, `curve`, `curve_splines`, `curve_histogram`, `curve_expanded` and `soft_clip`. Changes send `gui.page`.
+    - With `curve_expanded` on, `Workspace::expanded_curves_window` floats Curves in its own window and switches the docked palette to Qualifier.
+  - In the Custom mode, the palette draws the Custom curves, Intensity rows and Soft Clip controls (`grade_curves::custom`).
+    - The curve editor (`grade_curves::editor`) uses `curves::chain_with_handles`, `curves::added_with_handles`, `curves::removed_with_handles` and `curves::drag_handle`.
+    - Editable Splines shows collinear handles on the selected anchor. Add Default Anchors inserts anchors with `curves::add_default_anchors`.
+    - The changed curves, handles and Soft Clip values go into the dragged grade. The sent `grade.set` has `curves`, `curve_handles`, `curve_intensity`, `soft_clip_low`, `soft_clip_low_soft`, `soft_clip_high` or `soft_clip_high_soft`.
+    - The resets and Copy items send curves, handles and intensities together as one undo step.
   - In the other modes, the palette draws one Hue and Sat curve (`grade_curves::hsl`), with its patches and its two fields.
     - The editor (`grade_curves::hsl_editor`) adds a point at a click and moves a held point between its neighbors. `HslCurve` names the curve and its range.
     - The editor draws the curve with `curves::hsl_chain` and `curves::hsl_at`, as the render makes its table.
     - The changed list goes into the dragged grade as the field of that curve, for example `hue_vs_sat`.
-  - Reset in the Curves palette sends the usual list of the shown mode only (`curves_reset`). In the Custom mode it sends `curves` and `curve_intensity`.
+  - When Histograms is Input or Output, `Workspace::curve_hist_want` asks the viewer for `CurveHistogramBins` via `Viewer::sync_curve_hist`.
+  - Reset in the Curves palette sends the usual values of the shown mode (`curves_reset`). In Custom mode it resets curves, handles, intensity and Soft Clip.
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
   - A Key Input change changes the `key_input` of the node in the same way. The sent `grade.set` has the `key_input_` fields.
@@ -878,7 +889,7 @@ The bar and the Jobs button:
   - The badges of a corrector (`Badge`) come from the values that differ from the usual values (`badges`). The Keyframes badge comes from `GradeNode::is_animated`. Each grade edit keeps that state in `animated` (`edited`).
   - The Key badge comes from the Key Input, the Key Output and the Qualifier row of the node (`KeyInput::is_usual`, `KeyOutput::is_usual`, `Qualifier::row_usual`).
   - The Qualifier badge comes from the mode and the values of the qualifier of the node and of each keyframe (`Qualifier::palette_usual`).
-  - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
+  - The Curves badge comes from `curves`, `curve_handles`, `curve_intensity`, `soft_clip` and the six Hue and Sat curves of the node and its keyframes. The Primaries badge skips them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.
   - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
@@ -1007,7 +1018,8 @@ The bar and the Jobs button:
   - The Center rows of a Four Color Gradient act as the other keyed rows. A value goes with `generators.set`, and its keyframes go with `keyframes.add`. Reset removes the keyframes and sets 0.
   - The Level row of an EBU Color Bar sends one `generators.set` for each choice.
 - The Equalizer section (`Workspace::equalizer_section`) shows the equalizer of the first selected clip with sound. A clip with none shows `equalizer::usual`.
-  - Its header is the one of the other sections with a switch (`switched_fold`).
+  - Its header is the one of the other sections with a switch (`switched_fold`). Copy and Paste share `CopiedEqualizer` with `Workspace::track_equalizer_window`.
+  - `equalizer::from_track` and `equalizer::track::from_clip` convert bands between clip and track equalizers.
   - A drag on a handle of the graph or on a field keeps the changed equalizer in a `Draft`. The pointer up sends one `clip.set` with the changed values.
   - Then the `Draft` shows the sent values until the project has them (`tools::landing`).
   - While the switch is off, the graph and the bands are disabled. The curve shows the bands as with the switch on.

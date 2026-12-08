@@ -170,6 +170,7 @@ impl Workspace {
         change: impl Fn(&mut SpeedDialog, &Paced),
     ) {
         let ripple = self.ripple();
+        let across = self.effects_page.page == vidcut_core::request::Page::Edit;
         let mut groups: Vec<(SpeedDialog, Vec<String>)> = Vec::new();
         let mut sections = Vec::new();
         let mut clips = Vec::new();
@@ -190,7 +191,7 @@ impl Workspace {
                 frames
             });
             if section {
-                let Some(command) = section_speed(c, to, ripple) else {
+                let Some(command) = section_speed(c, to, ripple, across) else {
                     continue;
                 };
                 sections.push(command);
@@ -204,7 +205,7 @@ impl Workspace {
         }
         let mut commands: Vec<(&'static str, Value)> = groups
             .iter()
-            .map(|(d, ids)| ("edit.change_speed", d.params(ids)))
+            .map(|(d, ids)| ("edit.change_speed", d.params(ids, across)))
             .chain(sections)
             .collect();
         match commands.len() {
@@ -249,9 +250,17 @@ impl Workspace {
     pub(super) fn send_freeze(&mut self, paced: &[Paced], speed: f64) {
         let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
         let at = self.snap.timeline.position;
+        let ripple = self.ripple();
+        let across = self.effects_page.page == vidcut_core::request::Page::Edit;
         self.send(
             "speed.set",
-            json!({ "clips": clips, "at": at, "speed": speed }),
+            json!({
+                "clips": clips,
+                "at": at,
+                "speed": speed,
+                "ripple": ripple,
+                "across": across,
+            }),
         );
     }
 

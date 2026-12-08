@@ -582,6 +582,11 @@ impl Workspace {
     }
 
     pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+        if ui.button("Inspect Track").clicked() {
+            let _ = self.inspect_audio_track(Some(&t.id), ui.ctx());
+            ui.close();
+        }
+        ui.separator();
         if ui.button("Copy").clicked() {
             self.mixer.copied = Some(Copied::of_track(t));
             ui.close();

@@ -140,6 +140,18 @@ pub fn describe_at(
                 Some(_) => "Render In/Out Range".to_string(),
                 None if params["clip_filter"].is_object() => "Filter the clips".to_string(),
                 None if params["monitor"].is_string() => format!("Monitor {}", d.text("monitor")),
+                None if params["offline_ref"].as_str() == Some("") => {
+                    "Unlink offline reference clip".to_string()
+                }
+                None if params["offline_ref"].is_string() => {
+                    "Link offline reference clip".to_string()
+                }
+                None if params["offline_offset"].is_i64() => {
+                    "Change offline reference offset".to_string()
+                }
+                None if params["offline_offset_locked"].is_boolean() => {
+                    "Toggle offline reference offset lock".to_string()
+                }
                 None => "Change the timeline settings".to_string(),
             }
         }
@@ -487,6 +499,7 @@ pub fn describe_at(
         ),
         "marks.set" => d.marks_set("Timeline marks".into(), project.map(|p| &p.marks), None),
         "marks.clear" => "Clear the timeline marks".into(),
+        "marks.clip" => "Mark Clip".into(),
         "markers.add" if d.params["media"].is_string() => format!(
             "Marker on {} at {}{}",
             d.media("media"),

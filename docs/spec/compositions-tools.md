@@ -29,7 +29,18 @@ The controls:
 - Two menus set the family and the face of the font (p. 2383).
 - Color sets the fill color of the text (p. 2383). It is the color of shading element 1.
 - The size is relative to the width of the picture (p. 2383).
-- The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
+- The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor, H Justify and Tab Stops (pp. 2383–2385).
+  - Tab inserts a tab character in Styled Text and in the viewer edit.
+  - A Text+ takes up to 8 tab stops. Each stop has a Position in picture widths from Center and an Alignment: Left, Center or Right.
+  - A new tab stop k starts at 0.125 × k from Center.
+  - With tab stops set, the k-th tab character on a line aligns the text after it to the k-th stop.
+  - The untabbed text before the first tab stays anchored on Center by H Anchor.
+  - Left puts the start of that text on the stop. Center puts its middle there. Right puts its end there.
+  - With all 8 stops set, a 9th or later tab character on the line clamps to the 8th stop.
+  - With fewer than 8 stops set, an extra tab character advances by the default tab width.
+  - With no tab stops set, a tab character advances by the default tab width.
+  - In a Text Box with Wrap to Text Box on, tab characters collapse to zero width and lines wrap to the box.
+  - With Wrap to Text Box off, tab stops apply inside a Text Box.
 - The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters.
 - A Path also has Position on Path (p. 2387).
@@ -318,8 +329,14 @@ The shading elements:
   - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
   - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
   - The stops have no keyframes, and the bar has no Interpolation Space.
-- An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
-  - The other sources, Clip and Brush, are not in vidcut ([todo](../todo/title-nodes.md)).
+- An image fills the element with the picture of its Image Source (pp. 2391–2392). Image Source Tool is the usual source.
+  - Tool takes the picture of the node on the element's Color Image input.
+  - Clip reads a still image or video file from disk.
+  - vidcut calls the path Clip File and adds Clip Offset and Clip Extend. Clip Offset adds a frame offset to the composition frame.
+  - Clip Extend sets what shows outside a clip's frame range: Hold (usual), Loop, Ping Pong or Black.
+  - Brush fills the element with a built-in brush picture.
+  - vidcut draws 9 procedural brush pictures tinted by Color: Soft Circle, Circle, Square, Horizontal, Vertical, Cross, Checker, Stripes and Rings.
+  - vidcut shows the Color Image input of an element when its Image Source is Tool or a node is on it.
   - Mapping Level sets the box, as for a gradient.
   - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
   - The picture is centered on the middle of the box.
@@ -337,7 +354,7 @@ The shading elements:
   - With a picture of small text, Area takes the mean of a box of the picture. The box has the sides of the picture.
   - The box holds the picture under one pixel of the text. The pixel is 1920/1080 times as high as it is wide ([gotchas](../gotchas.md#resolves-fusion-page)).
   - With the Four Corner Background, Area gives the pixels of Pixel ([gotchas](../gotchas.md#resolves-fusion-page)).
-  - With no node on the input, the element draws in its Color.
+  - With no node on a Tool input, or no readable file on a Clip source, the element draws in its Color.
   - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha.
   - With it off, the sharp colors of the picture show under the blurred alpha.
   - Resolve stretches the picture by 1919/1918 ([gotchas](../gotchas.md#resolves-fusion-page)).
@@ -405,7 +422,7 @@ The Color tab (pp. 2358–2360):
   - The menu of the bar has Set Key, Animate, From Image, KeyStretcher, Perturb, Publish and Switch (p. 2360). Then it has Connect To, Edit..., Edit Control..., Remove, Paste Setting and Expression.
   - Set Key, Edit... and Remove are gray.
   - Animate puts a keyframe on the bar. A change of a stop on another frame adds a keyframe there. Between the keyframes, the colors of the stops blend.
-  - vidcut: the bar has no menu and no keyframes yet ([todo](../todo/generator-nodes.md)).
+  - vidcut: the bar has keyframes (`comp.key` with `gradient`) and a menu with Animate, Set Key and Remove Key. Mismatched stop counts pad the shorter list with its last stop.
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way.
   - Two hues half a turn apart blend in a straight line on the hue scale, from 0 (red) to 1. The hue does not go across the end of the scale.
@@ -440,11 +457,13 @@ The Image tab (pp. 2401–2402):
 - Width, Height and Pixel Aspect show the size, for example 1920, 1080 and (1, 1).
 - Without Auto Resolution, the picture has the size of Width and Height. Its blends use that size.
   - As the Foreground of a Merge, a smaller picture goes pixel for pixel in the middle of the Background.
-  - vidcut: not yet. The picture has the size of the clip's own picture ([todo](../todo/generator-nodes.md)).
-- The X field of Pixel Aspect takes a value only without Auto Resolution. With (2, 1), a pixel is two units wide for a Radial gradient.
-  - vidcut: not yet ([todo](../todo/generator-nodes.md)).
+- Pixel Aspect sets the horizontal and vertical pixel scale when Auto Resolution is off. With (2, 1), a pixel is two units wide for a Radial gradient.
 - Process Mode: Full Frames, NTSC Fields, PAL/HD Fields, PAL/HD Fields (Reversed) or NTSC Fields (Reversed). Usual: Full Frames.
-- Depth: Default, int8, int16, float16 or float32. Usual: Default.
+  - vidcut stores and persists the chosen mode, and renders full frames.
+- Depth: Default, 8bit int, 16bit int, 16bit float or 32bit float. Usual: Default.
+  - Integer depths clamp to 0 and 1 and quantize to 1/255 or 1/65535. Float depths stay unclamped, and 16bit float rounds to binary16.
+- Global In and Global Out limit the active frames inclusively. Outside the range, the generator gives no picture.
+- Color Space and Remove Curve linearize RGB with the inverse transfer curve of the chosen space. Alpha stays unchanged.
 
 #### The Fast Noise tool
 
@@ -493,7 +512,6 @@ The noise:
   - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous.
 - A mask on the Noise Detail Map multiplies Detail by the mask.
 - A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
-  - vidcut: there is no Bitmap mask yet ([todo](../todo/generator-nodes.md)).
 
 The Color tab (p. 2366):
 
@@ -505,12 +523,13 @@ The Color tab (p. 2366):
   - Gradient Type: Uni, Linear, Reflect, Square, Cross, Radial or Angle. Usual: Uni.
   - With the usual bar, a level above 1 shows the color of the end stop.
 
-vidcut makes the noise with fractal Perlin noise:
+vidcut makes the noise with unit-scaled 3D gradient Perlin noise:
 
-- The noise is improved Perlin noise in three axes. Seethe is the third axis.
-- The grid, Scale, Center, Angle, Lock X/Y, Contrast, Brightness and Inverted are as above. The values of the noise between the grid points differ.
-- Each layer of Detail has half the size and half the strength of the layer before it. A part of Detail adds a part of the next layer.
-- Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
+- Each octave uses quintic interpolation and its own gradient seed, with 2x spatial frequency and 0.5x weight. Seethe moves along the third axis.
+- At Center, the noise is 0. Across Center at Seethe 0, left and right values are odd-symmetric.
+- The grid, Scale, Center, Angle, Lock X/Y, Contrast, Brightness and Inverted are as above.
+- A fractional Detail blends the next octave linearly.
+- Discontinuous sums the absolute value of each octave. The level before Brightness is then Contrast × that sum.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
 - Seethe Rate and the two map inputs are as above.
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.

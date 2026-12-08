@@ -10,8 +10,8 @@ use vidcut_core::composition::Frames;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Background, BackgroundFill, Clip, ColorType, Composition, EffectValue, Mask, Merge, Node,
-    Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
+    Background, BackgroundFill, Clip, Composition, EffectValue, Mask, Merge, Node, Pattern,
+    PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_core::motion::Area;
 use vidcut_core::ops::grade::GradeOf;
@@ -79,7 +79,12 @@ const LIBRARY: [(&str, &[ToolType]); 6] = [
     ),
     (
         "Masks",
-        &[ToolType::Rectangle, ToolType::Ellipse, ToolType::Polygon],
+        &[
+            ToolType::Rectangle,
+            ToolType::Ellipse,
+            ToolType::Polygon,
+            ToolType::Bitmap,
+        ],
     ),
     ("Tracking", &[ToolType::Tracker]),
     (
@@ -103,7 +108,12 @@ const TOOL_ROW: [&[ToolType]; 2] = [
         ToolType::Merge,
         ToolType::Blur,
     ],
-    &[ToolType::Rectangle, ToolType::Ellipse, ToolType::Polygon],
+    &[
+        ToolType::Rectangle,
+        ToolType::Ellipse,
+        ToolType::Polygon,
+        ToolType::Bitmap,
+    ],
 ];
 
 const GRADES_LEFT_KEPT: usize = 4096;
@@ -153,6 +163,10 @@ pub(super) struct EffectsPage {
     pub(super) primaries: PrimariesView,
     pub(super) curve: vidcut_core::request::CurveEdit,
     pub(super) curve_mode: vidcut_core::request::CurveMode,
+    pub(super) curve_splines: bool,
+    pub(super) curve_histogram: vidcut_core::request::CurveHistogram,
+    pub(super) curve_expanded: bool,
+    pub(super) soft_clip: vidcut_core::request::SoftClipEdit,
     pub(super) window: usize,
     pub(super) window_name: Option<super::color_page::WindowName>,
     pub(super) window_grab: Option<super::window_overlay::WindowGrab>,
@@ -217,6 +231,10 @@ impl Default for EffectsPage {
             primaries: PrimariesView::default(),
             curve: vidcut_core::request::CurveEdit::default(),
             curve_mode: vidcut_core::request::CurveMode::default(),
+            curve_splines: false,
+            curve_histogram: vidcut_core::request::CurveHistogram::default(),
+            curve_expanded: false,
+            soft_clip: vidcut_core::request::SoftClipEdit::default(),
             window: super::grade_windows::first_of(vidcut_core::model::WindowKind::Circle),
             window_name: None,
             window_grab: None,
@@ -600,7 +618,7 @@ fn shown_inputs(n: &Node) -> impl Iterator<Item = NodeInput> + Clone + '_ {
     let image = |k: usize| {
         n.tool
             .text_plus()
-            .is_some_and(|t| t.element(k as u8 + 1).coloring() == ColorType::Image)
+            .is_some_and(|t| t.element(k as u8 + 1).uses_tool_image())
     };
     n.tool
         .inputs()

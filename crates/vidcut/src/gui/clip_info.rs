@@ -155,7 +155,7 @@ pub(super) fn glance(m: &Media) -> Vec<String> {
                 false => format!("{} fps", v.fps.decimal()),
             });
         }
-        out.push(v.codec.to_uppercase());
+        out.push(v.codec_display());
         out.push(depth(v));
         out.push(dynamic_range(v));
         if v.fields.is_some() {
@@ -177,10 +177,21 @@ pub(super) fn glance(m: &Media) -> Vec<String> {
 
 fn stream_rows(s: &StreamDetails) -> Vec<(String, String)> {
     let mut rows = Vec::new();
-    let codec = match (&s.codec_name, &s.profile) {
-        (n, Some(p)) if !n.is_empty() => format!("{n}, {p}"),
-        (n, None) if !n.is_empty() => n.clone(),
-        (_, Some(p)) => format!("{}, {p}", s.codec),
+    let display = if s.kind == "video" {
+        Some(vidcut_core::model::format_codec_display(
+            &s.codec,
+            s.profile.as_deref(),
+            s.level,
+            s.pix_fmt.as_deref(),
+        ))
+    } else {
+        None
+    };
+    let codec = match (display, &s.codec_name, &s.profile) {
+        (Some(d), _, _) => d,
+        (None, n, Some(p)) if !n.is_empty() => format!("{n}, {p}"),
+        (None, n, None) if !n.is_empty() => n.clone(),
+        (None, _, Some(p)) => format!("{}, {p}", s.codec),
         _ => s.codec.clone(),
     };
     rows.push(("Codec".into(), codec));

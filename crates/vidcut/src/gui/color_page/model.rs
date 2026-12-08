@@ -9,6 +9,7 @@ use std::time::Duration;
 use std::time::Instant;
 use vidcut_core::model::BlendMode;
 use vidcut_core::model::Corrector;
+use vidcut_core::model::CustomCurveHandles;
 use vidcut_core::model::CustomCurves;
 use vidcut_core::model::FLAT_CURVE;
 use vidcut_core::model::FULL_INTENSITY;
@@ -18,13 +19,16 @@ use vidcut_core::model::GradeTool;
 use vidcut_core::model::KeyInput;
 use vidcut_core::model::KeyOutput;
 use vidcut_core::model::MATTE_KEYS;
+use vidcut_core::model::MorphMode;
 use vidcut_core::model::NEUTRAL_CURVE;
 use vidcut_core::model::Qualifier;
 use vidcut_core::model::Qualifier3dMode;
 use vidcut_core::model::Qualifier3dSpace;
 use vidcut_core::model::QualifierMode;
 use vidcut_core::model::QualifierStroke;
+use vidcut_core::model::SoftClip;
 use vidcut_core::model::WindowKind;
+use vidcut_core::model::custom_handles_empty;
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade::corrector_checked;
 use vidcut_core::preferences::SwitchingClips;
@@ -299,12 +303,14 @@ pub(super) enum ChangeValue {
     Float(f64),
     Bool(bool),
     Wheel(Vec<f64>),
-    Curves(CustomCurves),
+    CurvesWithHandles(CustomCurves, CustomCurveHandles),
     Intensity([f64; 4]),
+    SoftClip(SoftClip),
     Points(Vec<[f64; 2]>),
     QualifierMode(QualifierMode),
     Qualifier3dSpace(Qualifier3dSpace),
     Qualifier3dMode(Qualifier3dMode),
+    MorphMode(MorphMode),
     Strokes(Vec<QualifierStroke>),
 }
 
@@ -322,11 +328,18 @@ pub(super) fn curves_reset(mode: CurveMode) -> Vec<Change> {
         None => vec![
             Change {
                 field: "curves",
-                value: ChangeValue::Curves(std::array::from_fn(|_| NEUTRAL_CURVE.to_vec())),
+                value: ChangeValue::CurvesWithHandles(
+                    std::array::from_fn(|_| NEUTRAL_CURVE.to_vec()),
+                    std::array::from_fn(|_| Vec::new()),
+                ),
             },
             Change {
                 field: "curve_intensity",
                 value: ChangeValue::Intensity([FULL_INTENSITY; 4]),
+            },
+            Change {
+                field: "soft_clip",
+                value: ChangeValue::SoftClip(SoftClip::default()),
             },
         ],
     }
@@ -391,9 +404,20 @@ pub(super) fn changed_corrector(mut g: Corrector, field: &str, value: ChangeValu
         }
         ("low_range", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.low_range, v),
         ("high_range", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.high_range, v),
-        ("curves", ChangeValue::Curves(v)) => apply_field(&mut g, |c| &mut c.curves, v),
+        ("curves", ChangeValue::CurvesWithHandles(c, h)) => {
+            let was = (
+                std::mem::replace(&mut g.curves, c),
+                std::mem::replace(&mut g.curve_handles, h),
+            );
+            if corrector_checked(&g).is_err() {
+                (g.curves, g.curve_handles) = was;
+            }
+        }
         ("curve_intensity", ChangeValue::Intensity(v)) => {
             apply_field(&mut g, |c| &mut c.curve_intensity, v);
+        }
+        ("soft_clip", ChangeValue::SoftClip(v)) => {
+            apply_field(&mut g, |c| &mut c.soft_clip, v);
         }
         ("hue_vs_hue", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.hue_vs_hue, v),
         ("hue_vs_sat", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.hue_vs_sat, v),
@@ -490,7 +514,9 @@ pub(super) fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
         low_range: _,
         high_range: _,
         curves,
+        curve_handles,
         curve_intensity,
+        soft_clip,
         hue_vs_hue,
         hue_vs_sat,
         hue_vs_lum,
@@ -518,7 +544,9 @@ pub(super) fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
         || *log_highlight != [0.0; 3];
     let auto = auto_color.is_some();
     let curved = curves.iter().any(|k| k.as_slice() != NEUTRAL_CURVE)
+        || !custom_handles_empty(curve_handles)
         || *curve_intensity != [FULL_INTENSITY; 4]
+        || !soft_clip.is_usual()
         || !hue_vs_hue.is_empty()
         || !hue_vs_sat.is_empty()
         || !hue_vs_lum.is_empty()
@@ -614,7 +642,9 @@ pub(super) fn differences(from: &Corrector, to: &Corrector) -> Map<String, Value
         low_range,
         high_range,
         curves,
+        curve_handles,
         curve_intensity,
+        soft_clip,
         hue_vs_hue,
         hue_vs_sat,
         hue_vs_lum,
@@ -657,9 +687,39 @@ pub(super) fn differences(from: &Corrector, to: &Corrector) -> Map<String, Value
     put_diff(&mut out, "curves", &from.curves, curves);
     put_diff(
         &mut out,
+        "curve_handles",
+        &from.curve_handles,
+        curve_handles,
+    );
+    put_diff(
+        &mut out,
         "curve_intensity",
         &from.curve_intensity,
         curve_intensity,
+    );
+    put_diff(
+        &mut out,
+        "soft_clip_low",
+        &from.soft_clip.low,
+        &soft_clip.low,
+    );
+    put_diff(
+        &mut out,
+        "soft_clip_low_soft",
+        &from.soft_clip.low_soft,
+        &soft_clip.low_soft,
+    );
+    put_diff(
+        &mut out,
+        "soft_clip_high",
+        &from.soft_clip.high,
+        &soft_clip.high,
+    );
+    put_diff(
+        &mut out,
+        "soft_clip_high_soft",
+        &from.soft_clip.high_soft,
+        &soft_clip.high_soft,
     );
     put_diff(&mut out, "hue_vs_hue", &from.hue_vs_hue, hue_vs_hue);
     put_diff(&mut out, "hue_vs_sat", &from.hue_vs_sat, hue_vs_sat);

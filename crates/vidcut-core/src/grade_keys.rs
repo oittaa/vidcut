@@ -4,8 +4,8 @@ use crate::curves;
 use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, WindowKey,
-    WindowMove, WindowShape,
+    HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, SoftClip,
+    WindowKey, WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -164,6 +164,9 @@ fn moved<const N: usize>(own: &[f64; N], was: &[f64; N], now: &[f64; N]) -> [f64
 impl Corrector {
     pub fn blended(&self, to: &Corrector, w: f64) -> Corrector {
         let one = |a: f64, b: f64| a + (b - a) * w;
+        let same_curve = |i: usize| {
+            self.curves[i] == to.curves[i] && self.curve_handles[i] == to.curve_handles[i]
+        };
         Corrector {
             lift: mixed(&self.lift, &to.lift, w),
             gamma: mixed(&self.gamma, &to.gamma, w),
@@ -185,8 +188,25 @@ impl Corrector {
             log_highlight: mixed(&self.log_highlight, &to.log_highlight, w),
             low_range: one(self.low_range, to.low_range),
             high_range: one(self.high_range, to.high_range),
-            curves: std::array::from_fn(|i| blended_curve(&self.curves[i], &to.curves[i], w)),
+            curves: std::array::from_fn(|i| match same_curve(i) {
+                true => self.curves[i].clone(),
+                false => blended_curve(
+                    (&self.curves[i], &self.curve_handles[i]),
+                    (&to.curves[i], &to.curve_handles[i]),
+                    w,
+                ),
+            }),
+            curve_handles: std::array::from_fn(|i| match same_curve(i) {
+                true => self.curve_handles[i].clone(),
+                false => Vec::new(),
+            }),
             curve_intensity: mixed(&self.curve_intensity, &to.curve_intensity, w),
+            soft_clip: SoftClip {
+                low: mixed(&self.soft_clip.low, &to.soft_clip.low, w),
+                low_soft: mixed(&self.soft_clip.low_soft, &to.soft_clip.low_soft, w),
+                high: mixed(&self.soft_clip.high, &to.soft_clip.high, w),
+                high_soft: mixed(&self.soft_clip.high_soft, &to.soft_clip.high_soft, w),
+            },
             hue_vs_hue: blended_hsl(&self.hue_vs_hue, &to.hue_vs_hue, w, HslCurve::HueVsHue),
             hue_vs_sat: blended_hsl(&self.hue_vs_sat, &to.hue_vs_sat, w, HslCurve::HueVsSat),
             hue_vs_lum: blended_hsl(&self.hue_vs_lum, &to.hue_vs_lum, w, HslCurve::HueVsLum),
@@ -201,6 +221,9 @@ impl Corrector {
 impl Corrector {
     pub fn carried(&self, was: &Corrector, now: &Corrector) -> Corrector {
         let one = |own: f64, was: f64, now: f64| if was == now { own } else { now };
+        let same_curve = |i: usize| {
+            was.curves[i] == now.curves[i] && was.curve_handles[i] == now.curve_handles[i]
+        };
         Corrector {
             lift: moved(&self.lift, &was.lift, &now.lift),
             gamma: moved(&self.gamma, &was.gamma, &now.gamma),
@@ -222,15 +245,37 @@ impl Corrector {
             log_highlight: moved(&self.log_highlight, &was.log_highlight, &now.log_highlight),
             low_range: one(self.low_range, was.low_range, now.low_range),
             high_range: one(self.high_range, was.high_range, now.high_range),
-            curves: std::array::from_fn(|i| match was.curves[i] == now.curves[i] {
+            curves: std::array::from_fn(|i| match same_curve(i) {
                 true => self.curves[i].clone(),
                 false => now.curves[i].clone(),
+            }),
+            curve_handles: std::array::from_fn(|i| match same_curve(i) {
+                true => self.curve_handles[i].clone(),
+                false => now.curve_handles[i].clone(),
             }),
             curve_intensity: moved(
                 &self.curve_intensity,
                 &was.curve_intensity,
                 &now.curve_intensity,
             ),
+            soft_clip: SoftClip {
+                low: moved(&self.soft_clip.low, &was.soft_clip.low, &now.soft_clip.low),
+                low_soft: moved(
+                    &self.soft_clip.low_soft,
+                    &was.soft_clip.low_soft,
+                    &now.soft_clip.low_soft,
+                ),
+                high: moved(
+                    &self.soft_clip.high,
+                    &was.soft_clip.high,
+                    &now.soft_clip.high,
+                ),
+                high_soft: moved(
+                    &self.soft_clip.high_soft,
+                    &was.soft_clip.high_soft,
+                    &now.soft_clip.high_soft,
+                ),
+            },
             hue_vs_hue: kept_list(&self.hue_vs_hue, &was.hue_vs_hue, &now.hue_vs_hue),
             hue_vs_sat: kept_list(&self.hue_vs_sat, &was.hue_vs_sat, &now.hue_vs_sat),
             hue_vs_lum: kept_list(&self.hue_vs_lum, &was.hue_vs_lum, &now.hue_vs_lum),
@@ -339,6 +384,10 @@ impl Qualifier {
             luma_high_3d: one(self.luma_high_3d, to.luma_high_3d),
             luma_low_soft_3d: one(self.luma_low_soft_3d, to.luma_low_soft_3d),
             luma_high_soft_3d: one(self.luma_high_soft_3d, to.luma_high_soft_3d),
+            blur_radius: one(self.blur_radius, to.blur_radius),
+            clean_black: one(self.clean_black, to.clean_black),
+            clean_white: one(self.clean_white, to.clean_white),
+            morph_radius: one(self.morph_radius, to.morph_radius),
             ..self.clone()
         }
     }
@@ -433,6 +482,11 @@ impl Qualifier {
             } else {
                 now.strokes.clone()
             },
+            blur_radius: p(&self.blur_radius, &was.blur_radius, &now.blur_radius),
+            clean_black: p(&self.clean_black, &was.clean_black, &now.clean_black),
+            clean_white: p(&self.clean_white, &was.clean_white, &now.clean_white),
+            morph_mode: pick(&self.morph_mode, &was.morph_mode, &now.morph_mode),
+            morph_radius: p(&self.morph_radius, &was.morph_radius, &now.morph_radius),
         }
     }
 }
@@ -479,11 +533,15 @@ fn mixed_list<const N: usize>(a: &[[f64; N]], b: &[[f64; N]], w: f64) -> Vec<[f6
     }
 }
 
-fn blended_curve(a: &[[f64; 2]], b: &[[f64; 2]], w: f64) -> Vec<[f64; 2]> {
-    if a == b {
-        return a.to_vec();
-    }
-    let (a, b) = (curves::chain(a), curves::chain(b));
+fn blended_curve(
+    (a, ah): (&[[f64; 2]], &[[[f64; 2]; 2]]),
+    (b, bh): (&[[f64; 2]], &[[[f64; 2]; 2]]),
+    w: f64,
+) -> Vec<[f64; 2]> {
+    let (a, b) = (
+        curves::chain_with_handles(a, ah),
+        curves::chain_with_handles(b, bh),
+    );
     (0..=CURVE_STEPS)
         .map(|i| {
             let u = i as f64 / CURVE_STEPS as f64;
@@ -519,6 +577,12 @@ fn blended_hsl(a: &[[f64; 2]], b: &[[f64; 2]], w: f64, c: HslCurve) -> Vec<[f64;
 fn storable(mut c: Corrector) -> Corrector {
     for p in c.curves.iter_mut().flatten() {
         p[1] = p[1].clamp(0.0, 1.0);
+    }
+    for i in 0..3 {
+        c.soft_clip.low[i] = c.soft_clip.low[i].clamp(0.0, 1.0);
+        c.soft_clip.high[i] = c.soft_clip.high[i].clamp(0.0, 1.0);
+        c.soft_clip.low_soft[i] = c.soft_clip.low_soft[i].clamp(0.0, SoftClip::SOFT_MOST);
+        c.soft_clip.high_soft[i] = c.soft_clip.high_soft[i].clamp(0.0, SoftClip::SOFT_MOST);
     }
     for k in HslCurve::ALL {
         let (low, high) = k.range();

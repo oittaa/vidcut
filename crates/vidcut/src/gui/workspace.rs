@@ -91,6 +91,8 @@ pub struct Workspace {
     pub scope_want: Vec<(Scope, [i32; 2])>,
     pub node_shots: NodeShots,
     pub shots_want: Option<vidcut_av::screen::ShotsWanted>,
+    pub curve_hist: Option<vidcut_av::screen::CurveHistogramBins>,
+    pub curve_hist_want: Option<vidcut_av::screen::CurveHistWanted>,
     pub stats: Option<live::stats::PlayerStats>,
     pub display: Option<String>,
     pub levels: Option<vidcut_av::player::Levels>,
@@ -139,6 +141,7 @@ pub struct Workspace {
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
+    pub(super) offline_ref: super::offline_ref::OfflineRefUi,
     pub(super) viewer_background: vidcut_core::request::ViewerBackground,
     pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
@@ -183,6 +186,7 @@ pub struct Workspace {
     pub(super) path_settings: super::path_settings::PathSettingsUi,
     pub(super) track_leveler: super::track_leveler::TrackLevelerUi,
     pub(super) track_equalizer: super::track_equalizer::TrackEqualizerUi,
+    pub(super) copied_equalizer: Option<super::equalizer::CopiedEqualizer>,
     pub(super) track_pan: super::track_pan::TrackPanUi,
     pub(super) transcription: super::transcription::TranscriptionUi,
     pub(super) voices: super::voices::VoicesUi,
@@ -264,6 +268,8 @@ fn decoding(hwdec: &str) -> Option<String> {
 
 impl Workspace {
     pub fn new(live: live::Handle) -> Self {
+        let options = super::timeline::Options::load();
+        let offline_compare = options.offline_compare;
         Self {
             snap: live.snapshot(),
             live,
@@ -276,6 +282,8 @@ impl Workspace {
             scope_want: Vec::new(),
             node_shots: NodeShots::default(),
             shots_want: None,
+            curve_hist: None,
+            curve_hist_want: None,
             display: None,
             levels: None,
             main_window: None,
@@ -323,8 +331,12 @@ impl Workspace {
             target: None,
             drag: None,
             timeline: TimelineView {
-                options: super::timeline::Options::load(),
+                options,
                 ..TimelineView::default()
+            },
+            offline_ref: super::offline_ref::OfflineRefUi {
+                compare: offline_compare,
+                ..Default::default()
             },
             viewer_background: load_viewer_background(),
             checker_tex: None,
@@ -368,6 +380,7 @@ impl Workspace {
             path_settings: Default::default(),
             track_leveler: Default::default(),
             track_equalizer: Default::default(),
+            copied_equalizer: None,
             track_pan: Default::default(),
             transcription: Default::default(),
             voices: Default::default(),
@@ -456,6 +469,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
+            GuiPanel::MediaStorage => self.open_media_storage(self.export_folder(), None),
             GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
             GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
@@ -487,6 +501,7 @@ impl Workspace {
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
+            | GuiPanel::Offline
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -525,14 +540,19 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
-                live::GuiChange::Show(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
-                | live::GuiChange::Close(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
-                    if self.effects_page.page != Page::Edit =>
-                {
+                live::GuiChange::Show(
+                    GuiPanel::SourceViewer | GuiPanel::AudioTrack | GuiPanel::Offline,
+                )
+                | live::GuiChange::Close(
+                    GuiPanel::SourceViewer | GuiPanel::AudioTrack | GuiPanel::Offline,
+                ) if self.effects_page.page != Page::Edit => {
                     return Err("The Source Viewer is on the Edit page".into());
                 }
                 live::GuiChange::Show(GuiPanel::AudioTrack) if !self.two_viewers() => {
                     return Err("The Audio Track mode needs the Source Viewer".into());
+                }
+                live::GuiChange::Show(GuiPanel::Offline) if !self.two_viewers() => {
+                    return Err("The Offline mode needs the Source Viewer".into());
                 }
                 live::GuiChange::Show(GuiPanel::KeyframeWindow)
                 | live::GuiChange::Close(GuiPanel::KeyframeWindow)
@@ -561,6 +581,9 @@ impl Workspace {
                 live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 live::GuiChange::Show(GuiPanel::VcaAssign) => self.open_vca_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
+                live::GuiChange::InspectTrack(track) => {
+                    self.inspect_audio_track(track.as_deref(), ctx)?
+                }
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
@@ -594,10 +617,26 @@ impl Workspace {
                 live::GuiChange::Palette(palette) => {
                     self.effects_page.palette = palette;
                     self.effects_page.window_name = None;
+                    if palette == vidcut_core::request::GradePalette::Curves {
+                        self.effects_page.curve_expanded = false;
+                    }
                 }
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
                 live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
                 live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
+                live::GuiChange::CurveSplines(on) => self.effects_page.curve_splines = on,
+                live::GuiChange::CurveHistogram(h) => self.effects_page.curve_histogram = h,
+                live::GuiChange::CurveExpanded(on) => {
+                    let was = self.effects_page.curve_expanded;
+                    self.effects_page.curve_expanded = on;
+                    if on && self.effects_page.palette == vidcut_core::request::GradePalette::Curves
+                    {
+                        self.effects_page.palette = vidcut_core::request::GradePalette::Qualifier;
+                    } else if !on && was {
+                        self.effects_page.palette = vidcut_core::request::GradePalette::Curves;
+                    }
+                }
+                live::GuiChange::SoftClip(edit) => self.effects_page.soft_clip = edit,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::TrackerFinds(finds) => {
                     self.effects_page.tracker.finds = WindowFind::ALL.map(|f| finds.contains(&f));
@@ -610,6 +649,16 @@ impl Workspace {
                 live::GuiChange::ShowStrokes(on) => self.effects_page.mask.hide_strokes = !on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
+                live::GuiChange::ShowAllProjects(on) => {
+                    self.export.show_all_projects = on;
+                    if on {
+                        self.export.refresh_wanted = true;
+                    }
+                }
+                live::GuiChange::ReviewBeforeUpload(on) => self.export.review_before_upload = on,
+                live::GuiChange::ApproveReview(job) => self.approve_review(job.as_deref())?,
+                live::GuiChange::RefreshQueue => self.export.refresh_wanted = true,
+                live::GuiChange::RevealJob(job) => self.reveal_queue_job(&job)?,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
                 live::GuiChange::ClipLabel(label) => self.export.clip_label = label,
                 live::GuiChange::EditJob(job) => self.set_edit_job(job)?,
@@ -672,6 +721,11 @@ impl Workspace {
                     reset,
                 } => self.set_keyframes(tab_filter, tray_filter, params, ruler, reset),
                 live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
+                live::GuiChange::OfflineRef {
+                    compare,
+                    position,
+                    invert,
+                } => self.set_offline_ref(compare, position, invert),
             }
         }
         Ok(())
@@ -735,6 +789,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(false),
             GuiPanel::ClipInfo => self.clip_info.open = false,
             GuiPanel::ManageRenderCache => self.cache_manager.open = false,
+            GuiPanel::MediaStorage => self.export.media_storage = None,
             GuiPanel::Transform | GuiPanel::Crop | GuiPanel::DynamicZoom => {
                 let tool = match panel {
                     GuiPanel::Crop => PictureTool::Crop,
@@ -767,6 +822,7 @@ impl Workspace {
             GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
+            | GuiPanel::Offline
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -845,6 +901,7 @@ impl Workspace {
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
             (GuiPanel::ManageRenderCache, self.cache_manager.open),
+            (GuiPanel::MediaStorage, self.export.media_storage.is_some()),
             (GuiPanel::Transform, tool == Some(PictureTool::Transform)),
             (GuiPanel::Crop, tool == Some(PictureTool::Crop)),
             (
@@ -881,6 +938,10 @@ impl Workspace {
                 self.two_viewers() && edit.is_some_and(|e| e.audio_track),
             ),
             (
+                GuiPanel::Offline,
+                self.two_viewers() && edit.is_some_and(|e| e.offline),
+            ),
+            (
                 GuiPanel::EffectsLibrary,
                 edit_open(GuiPanel::EffectsLibrary, false),
             ),
@@ -901,6 +962,10 @@ impl Workspace {
             primaries: self.effects_page.primaries,
             curve: self.effects_page.curve,
             curve_mode: self.effects_page.curve_mode,
+            curve_splines: self.effects_page.curve_splines,
+            curve_histogram: self.effects_page.curve_histogram,
+            curve_expanded: self.effects_page.curve_expanded,
+            soft_clip: self.effects_page.soft_clip,
             window: self.effects_page.window,
             tracker_finds: self.effects_page.tracker.chosen(),
             tracker_frame: self.effects_page.tracker.frame_mode,
@@ -968,6 +1033,23 @@ impl Workspace {
             hidden_overlay: (self.timeline.picture_grab.hidden()).and_then(Overlay::panel),
             jobs: self.export.selected.clone(),
             job_details: self.export.job_details,
+            show_all_projects: self.export.show_all_projects,
+            review_before_upload: self.export.review_before_upload,
+            pending_review: self
+                .export
+                .pending_review
+                .iter()
+                .map(|r| crate::live::PendingReview {
+                    job: r.job.clone(),
+                    title: r.title.clone(),
+                    outputs: r.outputs.clone(),
+                })
+                .collect(),
+            media_storage: self
+                .export
+                .media_storage
+                .as_ref()
+                .map(|m| m.selected.clone().unwrap_or_else(|| m.folder.clone())),
             clips: !self.export.hide_clips,
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
@@ -978,8 +1060,15 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            inspected_track: self.inspector.audio_track.clone().filter(|id| {
+                inspector
+                    && self
+                        .project()
+                        .is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
+            }),
             keyframes: self.keyframes_state(),
             stacked_timelines: self.stacked_state(),
+            offline_ref: self.offline_ref_state(),
         }
     }
 
@@ -1902,6 +1991,19 @@ impl Workspace {
                     }
                 }
                 ui.separator();
+                let mark_clip = egui::Button::new("Mark Clip").shortcut_text(
+                    self.snap
+                        .bindings
+                        .first(Action::MarkClip)
+                        .unwrap_or_default(),
+                );
+                let has_project = self.snap.project.is_some()
+                    && self.effects_page.page != Page::Export
+                    && !self.active_tab_empty();
+                if ui.add_enabled(has_project, mark_clip).clicked() {
+                    self.mark_clip();
+                    ui.close();
+                }
                 self.create_subclip_button(ui);
                 ui.separator();
                 ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
@@ -2485,10 +2587,31 @@ impl Workspace {
                     && self.timeline.lead_edit().is_some()
                     && let Some(e) = self
                         .shown_project()
-                        .and_then(|p| crate::gui::timeline::edit_at(&p, f))
+                        .and_then(|p| crate::gui::timeline::edit_at_on(&p, f, true))
                 {
                     self.timeline.set_edit(Some(e));
                 }
+            }
+        }
+        let gap_hop = [(Action::PreviousGap, true), (Action::NextGap, false)]
+            .into_iter()
+            .find(|(action, _)| fired.pressed(*action));
+        if let Some((_, prev)) = gap_hop
+            && id == PlayerId::Timeline
+            && self.effects_page.page != Page::Export
+            && !self.active_tab_empty()
+            && let Some(p) = self.shown_project()
+        {
+            let auto_select = self.effects_page.page == Page::Edit;
+            let gaps = vidcut_core::ops::gaps_on(&p, auto_select);
+            let at = self.drawn_playhead();
+            let target = if prev {
+                gaps.iter().rev().find(|&&(a, _)| a < at)
+            } else {
+                gaps.iter().find(|&&(a, _)| a > at)
+            };
+            if let Some(&(a, _)) = target {
+                self.seek(PlayerId::Timeline, a, false);
             }
         }
         if fired.pressed(Action::TimelineOrSource)
@@ -2515,6 +2638,9 @@ impl Workspace {
             if fired.pressed(go) {
                 self.go_to_mark(is_in);
             }
+        }
+        if self.timeline.silence.is_none() && fired.pressed(Action::MarkClip) {
+            self.mark_clip();
         }
         if fired.pressed(Action::ClearMarks) {
             self.clear_marks();
@@ -2827,10 +2953,11 @@ impl Workspace {
     }
 
     fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
+        let auto_select = self.effects_page.page == Page::Edit;
         match id {
             PlayerId::Timeline => self
                 .shown_project()
-                .map(|p| crate::gui::timeline::all_edit_points(&p))
+                .map(|p| crate::gui::timeline::edit_points_on(&p, auto_select))
                 .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
@@ -2884,6 +3011,54 @@ impl Workspace {
             PlayerId::Timeline => self.project().map(|p| p.markers.as_slice()),
         };
         markers.into_iter().flatten().map(|k| k.at).collect()
+    }
+
+    pub(super) fn mark_clip(&self) {
+        if self.effects_page.page == Page::Export {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer == ViewerMode::SourceTape {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer_marks().is_some() {
+            let frames = self.snap.source.frames;
+            if frames > 0 {
+                self.set_viewer_marks(json!({ "in": 0, "out": frames }));
+            }
+            return;
+        }
+        let (media, frame) = self.mark_target();
+        match media {
+            Some(m) => {
+                let frames = self.clip_frames(&m);
+                if frames > 0 {
+                    self.send(
+                        "media.marks.set",
+                        json!({ "media": m, "in": 0, "out": frames }),
+                    );
+                }
+            }
+            None if self.active_tab_empty() => {}
+            None => {
+                let auto_select = self.effects_page.page == Page::Edit;
+                let Some(p) = self.project() else { return };
+                if vidcut_core::ops::mark_clip_span(p, frame, auto_select).is_none() {
+                    return;
+                }
+                let params = json!({ "at": frame, "auto_select": auto_select });
+                if matches!(self.effects_page.page, Page::Cut | Page::Edit)
+                    && self.render_mode() != vidcut_core::model::RenderRange::InOut
+                {
+                    let commands = json!([
+                        { "method": "marks.clip", "params": params },
+                        { "method": "timeline.set", "params": { "render": vidcut_core::model::RenderRange::InOut } },
+                    ]);
+                    self.send("apply", json!({ "commands": commands }));
+                } else {
+                    self.send("marks.clip", params);
+                }
+            }
+        }
     }
 
     pub(super) fn mark(&self, is_in: bool) {
@@ -3124,7 +3299,12 @@ impl Workspace {
         {
             self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "lift": lift, "across": edit }),
+                json!({
+                    "range": format!("{a}f..{b}f"),
+                    "lift": lift,
+                    "across": edit,
+                    "auto_select": edit,
+                }),
             );
         } else {
             self.delete_selected(lift, edit);
@@ -3174,6 +3354,7 @@ impl Workspace {
         }
         self.snap = self.live.snapshot();
         self.shots_want = None;
+        self.curve_hist_want = None;
         self.other_want = None;
         if let Some(t) = &mut self.tiles {
             t.proxies = self.snap.proxy_dir.clone();
@@ -3397,6 +3578,7 @@ impl Workspace {
                 .response
                 .rect
                 .height();
+            self.expanded_curves_window(&ctx);
         }
         let size = match color {
             true => least,

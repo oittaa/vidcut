@@ -1407,6 +1407,52 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
             {
                 open.automation = true;
             }
+            if let Some(or) = t.offline_ref.clone() {
+                let found = p
+                    .media
+                    .iter()
+                    .find(|m| {
+                        !m.removed
+                            && m.matte.is_none()
+                            && m.info.video.is_some()
+                            && (or.paths.contains(&m.path)
+                                || (!or.file_name.is_empty()
+                                    && m.path
+                                        .file_name()
+                                        .is_some_and(|n| n == or.file_name.as_str())))
+                    })
+                    .map(|m| m.id.clone())
+                    .or_else(|| {
+                        let probed = or
+                            .paths
+                            .iter()
+                            .find_map(|path| env.probe(path).ok())
+                            .or_else(|| {
+                                (!or.file_name.is_empty())
+                                    .then(|| {
+                                        env.find_file(&dirs, std::ffi::OsStr::new(&or.file_name))
+                                            .iter()
+                                            .find_map(|path| env.probe(path).ok())
+                                    })
+                                    .flatten()
+                            })?;
+                        let still = still_secs(p, env).ok()?;
+                        let mut files = PoolFiles::of(p);
+                        let (id, _) = add_media(p, &mut files, (probed, None), still);
+                        Some(id)
+                    });
+                let to_fps = p.fps();
+                if let Some(media) = found
+                    && let Some(open) = p.timeline_mut()
+                {
+                    let offset = crate::time::rescale(or.offset, t.fps, to_fps);
+                    open.offline_ref = Some(crate::model::OfflineRef {
+                        media,
+                        offset,
+                        offset_locked: or.offset_locked,
+                    });
+                }
+            }
             p.settings.auto_format = false;
         }
     }

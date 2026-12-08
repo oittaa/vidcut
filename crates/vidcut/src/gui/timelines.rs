@@ -23,7 +23,8 @@ struct EditTimeline {
     id: String,
     use_project: bool,
     format: Format,
-    was: (bool, Format),
+    offline_ref: Option<String>,
+    was: (bool, Format, Option<String>),
 }
 
 #[derive(Default)]
@@ -88,11 +89,13 @@ impl Workspace {
         let own = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
         let format = Format::of_timeline(p, own, Some(t.start_tc));
         let use_project = t.own.is_none();
+        let offline_ref = t.offline_ref.as_ref().map(|r| r.media.clone());
         self.timelines_ui.settings = Some(EditTimeline {
             id: id.to_string(),
             use_project,
             format: format.clone(),
-            was: (use_project, format),
+            offline_ref: offline_ref.clone(),
+            was: (use_project, format, offline_ref),
         });
     }
 
@@ -112,6 +115,7 @@ impl Workspace {
             self.open_timeline_with_source_viewer(id);
             ui.close();
         }
+        self.link_offline_menu_for(ui, id);
         if ui.button("Duplicate Timeline").clicked() {
             self.send("timeline.duplicate", json!({ "timeline": id }));
             ui.close();
@@ -303,6 +307,27 @@ impl Workspace {
                 e.format.edit_scaling(ui);
                 e.format.edit_colors(ui);
             });
+            let choices: Vec<(String, String)> = super::offline_ref::eligible_offline_media(p)
+                .into_iter()
+                .map(|m| (m.id.clone(), m.name.clone()))
+                .collect();
+            let selected = e
+                .offline_ref
+                .as_deref()
+                .and_then(|id| choices.iter().find(|(cid, _)| cid == id))
+                .map_or("None", |(_, n)| n.as_str());
+            dialog::form(ui, "timeline-offline-ref", |ui| {
+                dialog::row(ui, "Offline Reference", |ui| {
+                    egui::ComboBox::from_id_salt("timeline-settings-offline-ref")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut e.offline_ref, None, "None");
+                            for (id, label) in &choices {
+                                ui.selectable_value(&mut e.offline_ref, Some(id.clone()), label);
+                            }
+                        });
+                });
+            });
             let changes = changes(&e);
             let ok = e.format.start().is_some()
                 && e.format.fps().is_some()
@@ -372,7 +397,7 @@ impl Workspace {
 fn changes(e: &EditTimeline) -> Value {
     let mut set = serde_json::Map::new();
     set.insert("timeline".into(), json!(e.id));
-    let (was_project, was) = &e.was;
+    let (was_project, was, was_offline) = &e.was;
     if !e.format.same_start(was) {
         set.insert("start_tc".into(), json!(e.format.start()));
     }
@@ -382,6 +407,12 @@ fn changes(e: &EditTimeline) -> Value {
     let own = e.format.own_changes(was);
     if !e.use_project && own.as_object().is_some_and(|o| !o.is_empty()) {
         set.insert("own".into(), own);
+    }
+    if e.offline_ref != *was_offline {
+        set.insert(
+            "offline_ref".into(),
+            json!(e.offline_ref.as_deref().unwrap_or("")),
+        );
     }
     Value::Object(set)
 }

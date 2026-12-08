@@ -35,6 +35,10 @@ use super::helpers::*;
 use super::player;
 use super::*;
 
+pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
+    track.filter(|t| !t.is_empty())
+}
+
 impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
         let request = envelope.request.clone();
@@ -82,16 +86,41 @@ impl Live {
                 vectorscope,
                 scale,
                 video_levels,
+                low_pass,
                 waveform_mode,
                 waveform_red,
                 waveform_green,
                 waveform_blue,
+                waveform_colorize,
+                waveform_extents,
+                waveform_brightness,
+                waveform_graticule,
                 parade_mode,
+                parade_colorize,
+                parade_extents,
+                parade_brightness,
+                parade_graticule,
                 skin_tone,
+                vectorscope_colorize,
+                vectorscope_extents,
+                vectorscope_brightness,
+                vectorscope_graticule,
+                vectorscope_zoom,
+                vectorscope_show_graticule,
+                vectorscope_tone,
+                vectorscope_low,
+                vectorscope_high,
                 histogram,
                 histogram_mode,
+                histogram_gain,
+                histogram_graticule,
                 chromaticity,
                 chromaticity_mode,
+                chromaticity_gamut,
+                chromaticity_brightness,
+                chromaticity_graticule,
+                chromaticity_zoom,
+                chromaticity_show_graticule,
             } => {
                 let patch = vidcut_core::preferences::ScopesPatch {
                     waveform,
@@ -99,16 +128,41 @@ impl Live {
                     vectorscope,
                     scale,
                     video_levels,
+                    low_pass,
                     waveform_mode,
                     waveform_red,
                     waveform_green,
                     waveform_blue,
+                    waveform_colorize,
+                    waveform_extents,
+                    waveform_brightness,
+                    waveform_graticule,
                     parade_mode,
+                    parade_colorize,
+                    parade_extents,
+                    parade_brightness,
+                    parade_graticule,
                     skin_tone,
+                    vectorscope_colorize,
+                    vectorscope_extents,
+                    vectorscope_brightness,
+                    vectorscope_graticule,
+                    vectorscope_zoom,
+                    vectorscope_show_graticule,
+                    vectorscope_tone,
+                    vectorscope_low,
+                    vectorscope_high,
                     histogram,
                     histogram_mode,
+                    histogram_gain,
+                    histogram_graticule,
                     chromaticity,
                     chromaticity_mode,
+                    chromaticity_gamut,
+                    chromaticity_brightness,
+                    chromaticity_graticule,
+                    chromaticity_zoom,
+                    chromaticity_show_graticule,
                 };
                 match crate::preferences::set_scopes(patch, envelope.dry_run) {
                     Ok(v) => {
@@ -709,6 +763,14 @@ impl Live {
                 Step::Now(Ok(answer(Value::Null)))
             }
             Request::GuiShow {
+                panel: GuiPanel::Inspector,
+                track,
+                ..
+            } => self.gui_change(
+                vec![GuiChange::InspectTrack(inspector_track_target(track))],
+                |s| json!(s),
+            ),
+            Request::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
                 ..
@@ -825,6 +887,10 @@ impl Live {
                 primaries,
                 curve,
                 curve_mode,
+                curve_splines,
+                curve_histogram,
+                curve_expanded,
+                soft_clip,
                 window,
                 tracker_finds,
                 tracker_frame,
@@ -838,6 +904,11 @@ impl Live {
                 clips,
                 clip_label,
                 edit_job,
+                show_all_projects,
+                review_before_upload,
+                approve_review,
+                refresh_queue,
+                reveal_job,
                 group,
             } => {
                 let mut changes: Vec<GuiChange> = (grade.map(GuiChange::Grade).into_iter())
@@ -846,6 +917,10 @@ impl Live {
                     .chain(primaries.map(GuiChange::Primaries))
                     .chain(curve.map(GuiChange::Curve))
                     .chain(curve_mode.map(GuiChange::CurveMode))
+                    .chain(curve_splines.map(GuiChange::CurveSplines))
+                    .chain(curve_histogram.map(GuiChange::CurveHistogram))
+                    .chain(curve_expanded.map(GuiChange::CurveExpanded))
+                    .chain(soft_clip.map(GuiChange::SoftClip))
                     .chain(window.map(GuiChange::Window))
                     .chain(tracker_finds.map(GuiChange::TrackerFinds))
                     .chain(tracker_frame.map(GuiChange::TrackerFrame))
@@ -856,6 +931,13 @@ impl Live {
                     .chain(show_strokes.map(GuiChange::ShowStrokes))
                     .chain(jobs.map(GuiChange::QueueJobs))
                     .chain(job_details.map(GuiChange::JobDetails))
+                    .chain(show_all_projects.map(GuiChange::ShowAllProjects))
+                    .chain(review_before_upload.map(GuiChange::ReviewBeforeUpload))
+                    .chain(
+                        refresh_queue
+                            .filter(|&on| on)
+                            .map(|_| GuiChange::RefreshQueue),
+                    )
                     .chain(clips.map(GuiChange::Clips))
                     .chain(clip_label.map(GuiChange::ClipLabel))
                     .chain(group.map(GuiChange::ColorGroup))
@@ -863,6 +945,14 @@ impl Live {
                 changes.push(GuiChange::Page(page));
                 if let Some(job) = edit_job {
                     changes.push(GuiChange::EditJob(Some(job).filter(|j| !j.is_empty())));
+                }
+                if let Some(job) = approve_review {
+                    changes.push(GuiChange::ApproveReview(
+                        Some(job).filter(|j| !j.is_empty()),
+                    ));
+                }
+                if let Some(job) = reveal_job {
+                    changes.push(GuiChange::RevealJob(job));
                 }
                 self.gui_change(changes, |s| json!(s))
             }
@@ -1042,6 +1132,21 @@ impl Live {
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
             }
+            Request::GuiOfflineRef {
+                compare,
+                position,
+                invert,
+            } => {
+                if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("position must be from 0 to 1")));
+                }
+                let change = GuiChange::OfflineRef {
+                    compare,
+                    position,
+                    invert,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
             Request::GuiWorkspace {
                 dual_screen,
                 full_screen_timeline,
@@ -1143,6 +1248,7 @@ impl Live {
             },
             Request::ExportStart(_)
             | Request::ExportPlan(_)
+            | Request::RenderList { all_projects: true }
             | Request::FrameRender { .. }
             | Request::FrameScope { .. }
             | Request::StoryboardRender { .. }
@@ -1635,7 +1741,7 @@ impl Live {
         let source = vidcut_core::ops::attributes::source(&self.clipboard);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
-            picked: vidcut_core::ops::attributes::picked_at_open(&source),
+            picked: vidcut_core::ops::attributes::picked_at_open(p, &source),
             copy: self.copies,
         }))
     }

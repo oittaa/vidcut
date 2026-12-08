@@ -250,7 +250,9 @@ pub fn query(
         Request::AutomationList { track } => ops::automation::list(p, track.as_deref())?,
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
-        Request::RenderList {} => ops::render::list(p),
+        Request::RenderList {
+            all_projects: false,
+        } => ops::render::list(p),
         Request::GradeCopy { target, node } => match node {
             Some(n) => {
                 let of = target_of(p, target, playhead)?;
@@ -959,6 +961,7 @@ pub fn query(
         | Request::Doctor {}
         | Request::ExportPlan(_)
         | Request::ExportStart(_)
+        | Request::RenderList { all_projects: true }
         | Request::RenderStart { .. }
         | Request::FrameRender { .. }
         | Request::FrameScope { .. }
@@ -967,6 +970,8 @@ pub fn query(
         | Request::PresetsGet { .. }
         | Request::PresetsSave { .. }
         | Request::PresetsDelete { .. }
+        | Request::PresetsExport { .. }
+        | Request::PresetsImport { .. }
         | Request::LooksList { .. }
         | Request::LooksSave { .. }
         | Request::LooksDelete { .. }
@@ -1618,6 +1623,9 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
     v["tracks"] = Value::Array(tracks);
     if !p.compound_path.is_empty() {
         v["compound_path"] = json!(ops::compound::breadcrumbs(p));
+    }
+    if let Some(r) = p.offline_ref() {
+        v["offline_ref"] = json!(r);
     }
     v
 }

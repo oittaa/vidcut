@@ -237,6 +237,15 @@ impl AudioCodec {
         Self::PcmS16,
         Self::PcmS24,
     ];
+
+    pub const fn default_bitrate(self) -> Option<u64> {
+        match self {
+            Self::Aac => Some(AAC_BITRATE),
+            Self::Opus => Some(OPUS_BITRATE),
+            Self::Mp3 => Some(MP3_BITRATE),
+            Self::Flac | Self::PcmS16 | Self::PcmS24 => None,
+        }
+    }
 }
 
 /// The output's dynamic range (`video.hdr`, decision D44).
@@ -1058,6 +1067,23 @@ pub struct Numbering {
     pub suffix: String,
 }
 
+/// Whether an additional output keeps burned-in overlays from output 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DataBurnIn {
+    /// Keep the same burn-in as output 1.
+    #[default]
+    SameAsProject,
+    /// Omit burned-in overlays from this output.
+    None,
+}
+
+impl DataBurnIn {
+    pub fn is_default(&self) -> bool {
+        *self == Self::SameAsProject
+    }
+}
+
 /// One more file of a render: the frames of `output` in a format of its
 /// own. It has the frame size, the frame rate and the range of `output`.
 /// It has the `quality` of `output`, and its own encoder makes it. With a
@@ -1081,6 +1107,10 @@ pub struct MoreOutput {
     /// write the same file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Whether burned-in overlays apply to this output (`same_as_project` or
+    /// `none`).
+    #[serde(default, skip_serializing_if = "DataBurnIn::is_default")]
+    pub data_burn_in: DataBurnIn,
 }
 
 impl Default for MoreOutput {
@@ -1091,6 +1121,7 @@ impl Default for MoreOutput {
             encoder: EncoderChoice::Auto,
             profile: None,
             folder: None,
+            data_burn_in: DataBurnIn::SameAsProject,
         }
     }
 }
@@ -1210,6 +1241,180 @@ pub fn written_twice(output: &Path, more: &[MoreOutput]) -> Option<PathBuf> {
     written_twice_in(output, None, more)
 }
 
+pub fn estimated_size_bytes(
+    settings: &ExportSettings,
+    timeline: (u32, u32),
+    fps: crate::time::Rational,
+    frames: i64,
+    sample_rate: u32,
+    audio_channels: &[u16],
+) -> u64 {
+    if frames <= 0 {
+        return 0;
+    }
+    let rate = fps.as_f64().max(1e-6);
+    let secs = frames as f64 / rate;
+    let video_bytes = match &settings.video {
+        Some(v) => estimated_video_bytes(v, timeline, rate, frames, secs),
+        None => 0.0,
+    };
+    let audio_bytes = match &settings.audio {
+        Some(a) => estimated_audio_bytes(a, sample_rate, audio_channels, secs),
+        None => 0.0,
+    };
+    let raw = video_bytes + audio_bytes;
+    let total = if raw <= 0.0 {
+        0.0
+    } else if settings.container.image_sequence() {
+        raw
+    } else {
+        raw * 1.005 + 4096.0
+    };
+    total.round().max(0.0) as u64
+}
+
+fn estimated_video_bytes(
+    v: &VideoSettings,
+    timeline: (u32, u32),
+    fps: f64,
+    frames: i64,
+    secs: f64,
+) -> f64 {
+    let (w, h) = v.written_size(timeline);
+    let pixels = f64::from(w) * f64::from(h);
+    let area_scale = pixels / (1920.0 * 1080.0);
+    let rate_scale = (fps / 24.0).max(0.01);
+    match v.codec {
+        VideoCodec::Tiff => {
+            let channels = if v.alpha { 4.0 } else { 3.0 };
+            let bpc = if v.image_bits() == Some(8) { 1.0 } else { 2.0 };
+            let prof = v.named_profile();
+            let factor = if prof.ends_with("_deflate") {
+                0.50
+            } else if prof.ends_with("_lzw") {
+                0.60
+            } else if prof.ends_with("_packbits") {
+                0.85
+            } else {
+                1.0
+            };
+            (pixels * channels * bpc * factor + 512.0) * frames as f64
+        }
+        VideoCodec::Exr => {
+            let channels = if v.alpha { 4.0 } else { 3.0 };
+            let bpc = if v.image_bits() == Some(32) { 4.0 } else { 2.0 };
+            let prof = v.named_profile();
+            let factor = if prof.ends_with("_dwaa") || prof.ends_with("_dwab") {
+                0.20
+            } else if prof.ends_with("_piz") {
+                0.50
+            } else if prof.ends_with("_zip1") || prof.ends_with("_zip16") {
+                0.55
+            } else if prof.ends_with("_rle") {
+                0.75
+            } else {
+                1.0
+            };
+            (pixels * channels * bpc * factor + 1024.0) * frames as f64
+        }
+        VideoCodec::Prores => {
+            let base_bps = match v.named_profile() {
+                "proxy" => 36_000_000.0,
+                "lt" => 82_000_000.0,
+                "standard" => 117_000_000.0,
+                "4444" => {
+                    if v.alpha {
+                        330_000_000.0
+                    } else {
+                        264_000_000.0
+                    }
+                }
+                "xq" => {
+                    if v.alpha {
+                        495_000_000.0
+                    } else {
+                        396_000_000.0
+                    }
+                }
+                _ => 176_000_000.0,
+            };
+            base_bps * area_scale * rate_scale * secs / 8.0
+        }
+        VideoCodec::Dnxhr => {
+            let base_bps = match v.named_profile() {
+                "lb" => 36_000_000.0,
+                "sq" => 115_000_000.0,
+                "444" => 350_000_000.0,
+                _ => 175_000_000.0,
+            };
+            base_bps * area_scale * rate_scale * secs / 8.0
+        }
+        VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9 | VideoCodec::Av1 => {
+            if let Some(bps) = v.bitrate {
+                return bps as f64 * secs / 8.0;
+            }
+            let (ref_bps, ref_q) = match v.codec {
+                VideoCodec::H264 => (12_000_000.0, 20.0),
+                VideoCodec::Hevc => (8_000_000.0, 22.0),
+                VideoCodec::Vp9 => (7_500_000.0, 28.0),
+                VideoCodec::Av1 => (6_000_000.0, 28.0),
+                _ => unreachable!(),
+            };
+            let q = v.quality.map_or(ref_q, f64::from);
+            let q_scale = 2.0_f64.powf(((ref_q - q) / 6.0).clamp(-6.0, 4.0));
+            let depth_scale = if v.bit_depth == Some(10) || v.hdr.transfer().is_some() {
+                1.10
+            } else {
+                1.0
+            };
+            ref_bps * area_scale * rate_scale.powf(0.75) * q_scale * depth_scale * secs / 8.0
+        }
+    }
+}
+
+fn estimated_audio_bytes(
+    a: &AudioSettings,
+    sample_rate: u32,
+    audio_channels: &[u16],
+    secs: f64,
+) -> f64 {
+    let tracks: &[u16] = if audio_channels.is_empty() {
+        &[2]
+    } else {
+        audio_channels
+    };
+    let sr = f64::from(a.sample_rate.unwrap_or(sample_rate).max(1));
+    tracks
+        .iter()
+        .map(|&ch| {
+            let ch = f64::from(ch.max(1));
+            match a.codec {
+                AudioCodec::PcmS16 => sr * ch * 2.0 * secs,
+                AudioCodec::PcmS24 => sr * ch * 3.0 * secs,
+                AudioCodec::Flac => sr * ch * 2.0 * 0.60 * secs,
+                AudioCodec::Aac | AudioCodec::Opus | AudioCodec::Mp3 => {
+                    let bps = a
+                        .bitrate
+                        .or_else(|| a.codec.default_bitrate())
+                        .unwrap_or(AAC_BITRATE) as f64;
+                    bps * secs / 8.0
+                }
+            }
+        })
+        .sum()
+}
+
+pub fn format_file_size(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GB", b / GIB)
+    } else {
+        format!("{:.2} MB", b / MIB)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Preset {
     pub name: String,
@@ -1295,6 +1500,8 @@ fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
 }
 
 pub const AAC_BITRATE: u64 = 320_000;
+pub const OPUS_BITRATE: u64 = 160_000;
+pub const MP3_BITRATE: u64 = 320_000;
 pub const AAC_BITRATES: std::ops::RangeInclusive<u64> = 96_000..=320_000;
 pub const AAC_RATES: [u32; 2] = [44_100, 48_000];
 
@@ -2067,6 +2274,7 @@ mod tests {
             encoder: EncoderChoice::Auto,
             profile: None,
             folder: None,
+            data_burn_in: DataBurnIn::SameAsProject,
         }];
         assert_eq!(written_twice_in(base, Some("sub_a/sub_b"), &plain), None);
         let same = [MoreOutput {
@@ -2117,6 +2325,116 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&off).unwrap(),
             r#"{"bus":"B2","normalize":false}"#
+        );
+    }
+
+    #[test]
+    fn estimated_size_bytes_handles_bitrate_pcm_and_empty_range() {
+        let fps = crate::time::Rational::new(24, 1).unwrap();
+        let mut s = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == "h264-master")
+            .unwrap()
+            .settings;
+        assert_eq!(
+            estimated_size_bytes(&s, (1920, 1080), fps, 0, 48_000, &[2]),
+            0
+        );
+        assert_eq!(format_file_size(0), "0.00 MB");
+
+        let v = s.video.as_mut().unwrap();
+        v.quality = None;
+        v.bitrate = Some(8_000_000);
+        s.audio = Some(AudioSettings {
+            codec: AudioCodec::Aac,
+            bitrate: Some(256_000),
+            sample_rate: Some(48_000),
+            tracks: Vec::new(),
+            loudness: None,
+        });
+        let ten_secs = estimated_size_bytes(&s, (1920, 1080), fps, 240, 48_000, &[2]);
+        assert_eq!(ten_secs, 10_375_696);
+        assert_eq!(format_file_size(ten_secs), "9.90 MB");
+        assert_eq!(format_file_size(2 * 1024 * 1024 * 1024), "2.00 GB");
+
+        let wav = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == "audio-wav")
+            .unwrap()
+            .settings;
+        let wav_ten = estimated_size_bytes(&wav, (1920, 1080), fps, 240, 48_000, &[2]);
+        assert_eq!(wav_ten, 2_898_496);
+    }
+
+    #[test]
+    fn more_output_data_burn_in_defaults_and_round_trips() {
+        let plain: MoreOutput =
+            serde_json::from_str(r#"{"container":"mp4","codec":"h264"}"#).unwrap();
+        assert_eq!(plain.data_burn_in, DataBurnIn::SameAsProject);
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("data_burn_in")
+        );
+        let clean: MoreOutput =
+            serde_json::from_str(r#"{"container":"mp4","codec":"h264","data_burn_in":"none"}"#)
+                .unwrap();
+        assert_eq!(clean.data_burn_in, DataBurnIn::None);
+        assert!(
+            serde_json::to_string(&clean)
+                .unwrap()
+                .contains(r#""data_burn_in":"none""#)
+        );
+    }
+
+    #[test]
+    fn estimated_audio_bytes_uses_codec_default_bitrates_for_aac_opus_and_mp3() {
+        let fps = crate::time::Rational::new(24, 1).unwrap();
+        let make = |container: Container, codec: AudioCodec| ExportSettings {
+            container,
+            video: None,
+            audio: Some(AudioSettings {
+                codec,
+                bitrate: None,
+                sample_rate: Some(48_000),
+                tracks: Vec::new(),
+                loudness: None,
+            }),
+            declick: false,
+            render_speed: None,
+        };
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::Ogg, AudioCodec::Opus),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            205_096
+        );
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::Mp3, AudioCodec::Mp3),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            406_096
+        );
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::M4a, AudioCodec::Aac),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            406_096
         );
     }
 }

@@ -1,6 +1,7 @@
 use crate::model::{
     BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
     KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
+    SoftClip, custom_handles_empty,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -216,6 +217,30 @@ pub struct LogCurve {
     pub knots: Vec<[f64; 3]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoftClipGrading {
+    pub low: [f64; 3],
+    pub high: [f64; 3],
+    pub w_low: [f64; 3],
+    pub w_high: [f64; 3],
+    pub active: [bool; 3],
+}
+
+impl SoftClipGrading {
+    fn of(s: &SoftClip) -> Option<Self> {
+        if !s.any_active() {
+            return None;
+        }
+        Some(Self {
+            low: std::array::from_fn(|i| (s.low[i] - 0.5) * 0.5),
+            high: std::array::from_fn(|i| 1.0 + (s.high[i] - 0.5) * 0.5),
+            w_low: std::array::from_fn(|i| 0.25 * s.low_soft[i]),
+            w_high: std::array::from_fn(|i| 0.25 * s.high_soft[i]),
+            active: std::array::from_fn(|i| s.channel_active(i)),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grading {
     pub tone: Option<Tone>,
@@ -232,6 +257,7 @@ pub struct Grading {
     pub auto: Option<ToolGrading>,
     pub curves: Option<[[f64; CURVE_TABLE]; 4]>,
     pub hsl: Option<[[f64; HSL_TABLE]; 6]>,
+    pub soft_clip: Option<SoftClipGrading>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,8 +355,12 @@ fn color_matrix(saturation: f64, hue: f64) -> [[f64; 3]; 3] {
     std::array::from_fn(|i| std::array::from_fn(|j| columns[j][i]))
 }
 
-fn curve_table(points: &[[f64; 2]], intensity: f64) -> [f64; CURVE_TABLE] {
-    let chain = crate::curves::chain(points);
+fn curve_table(
+    points: &[[f64; 2]],
+    handles: &[[[f64; 2]; 2]],
+    intensity: f64,
+) -> [f64; CURVE_TABLE] {
+    let chain = crate::curves::chain_with_handles(points, handles);
     let weight = intensity / FULL_INTENSITY;
     std::array::from_fn(|i| {
         let u = i as f64 / CURVE_STEPS as f64;
@@ -842,6 +872,7 @@ pub const MATTE_RADIUS_STEP: f64 = 1.0 / 1920.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Qualifying {
     pub qualifier: Qualifier,
+    pub phi: bool,
     pub output: Option<KeyOutput>,
 }
 
@@ -858,6 +889,7 @@ pub struct Graded {
     pub passes: Vec<Pass>,
     pub registers: usize,
     pub taps: Vec<Tap>,
+    pub hist_tap: Option<(usize, usize)>,
 }
 
 pub fn order(g: &Grade) -> Option<Vec<u32>> {
@@ -1021,6 +1053,7 @@ struct Uses {
     counts: Vec<usize>,
     off: Vec<bool>,
     tapped: bool,
+    hist_out: Option<usize>,
 }
 
 impl Uses {
@@ -1036,7 +1069,7 @@ impl Uses {
     }
 
     fn twice(&self, node: &GradeNode, c: &Corrector, k: usize) -> bool {
-        let seen = self.kept(k) > 0 || self.tapped;
+        let seen = self.kept(k) > 0 || self.tapped || self.hist_out == Some(k);
         node.on && node_changes(c, node) && self.over[k] > 0 && seen && self.partial(k)
     }
 
@@ -1092,13 +1125,14 @@ impl Uses {
             return Some(Key::Map(to));
         }
         let q = &node.qualifier;
-        let plain = q.all_on() && q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
+        let plain = q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
         if let [(KeySource::Qualifier, _)] = steps[..]
             && plain
         {
             let to = r.kept(count);
             let qualifying = Box::new(Qualifying {
                 qualifier: q.clone(),
+                phi: q.uses_phi(),
                 output: Some(node.key),
             });
             passes.push(Pass::Qualify {
@@ -1108,8 +1142,10 @@ impl Uses {
             });
             return Some(Key::Map(to));
         }
+        let qual_phi = q.uses_phi() && q.has_post_phi_finesse();
         let mut acc = Key::Flat(0.0);
         for (i, (source, fold)) in steps.iter().enumerate() {
+            let mut fold = *fold;
             let input = match *source {
                 KeySource::Windows => {
                     let to = r.kept(1);
@@ -1125,6 +1161,7 @@ impl Uses {
                     let to = r.kept(1);
                     let qualifying = Box::new(Qualifying {
                         qualifier: q.clone(),
+                        phi: qual_phi,
                         output: None,
                     });
                     passes.push(Pass::Qualify {
@@ -1132,6 +1169,9 @@ impl Uses {
                         to,
                         qualifying,
                     });
+                    if i == 0 && (!q.uses_phi() || qual_phi) {
+                        fold.alone = true;
+                    }
                     Key::Map(to)
                 }
                 KeySource::Mask if whole_mask(node) => Key::Flat(1.0),
@@ -1164,7 +1204,7 @@ impl Uses {
                         to,
                         acc: acc.clone(),
                         input: input.clone(),
-                        fold: *fold,
+                        fold,
                     });
                     r.used(&acc);
                     r.used(&input);
@@ -1244,7 +1284,7 @@ fn corrected(
         r.hold(whole, on, uses.over[k]);
         uses.whole[k] = whole;
         Some(mix)
-    } else if uses.all[k] == 0 && !uses.tapped {
+    } else if uses.all[k] == 0 && !uses.tapped && uses.hist_out != Some(k) {
         r.done(x);
         r.used(&key);
         None
@@ -1411,12 +1451,16 @@ impl Graded {
     }
 
     pub fn of(g: &Grade) -> Option<Self> {
-        let made = Self::made(g, false)?;
+        let made = Self::made(g, false, None)?;
         (!made.passes.iter().all(keys_only)).then_some(made)
     }
 
     pub fn tapped(g: &Grade) -> Option<Self> {
-        Self::made(g, true)
+        Self::made(g, true, None)
+    }
+
+    pub fn tapped_with_hist(g: &Grade, tapped: bool, hist: Option<(u32, bool)>) -> Option<Self> {
+        Self::made(g, tapped, hist)
     }
 
     pub fn overlaid(g: &Grade, node: u32) -> Option<Self> {
@@ -1428,7 +1472,7 @@ impl Graded {
         if !masked {
             return Self::of(g);
         }
-        let mut made = Self::made(g, true)?;
+        let mut made = Self::made(g, true, None)?;
         let tap = made.taps.iter().find(|t| t.node == node)?.clone();
         made.passes.truncate(tap.after);
         made.passes.push(Pass::Tint {
@@ -1440,7 +1484,12 @@ impl Graded {
         Some(made)
     }
 
-    fn uses(g: &Grade, (order, through): (&[u32], &[Vec<usize>]), tapped: bool) -> Option<Uses> {
+    fn uses(
+        g: &Grade,
+        (order, through): (&[u32], &[Vec<usize>]),
+        tapped: bool,
+        hist_out: Option<usize>,
+    ) -> Option<Uses> {
         let count = g.nodes.len() + 1;
         let off = switched_off(g);
         let mut shapes = vec![Shape::Flat(1.0); count];
@@ -1462,6 +1511,7 @@ impl Graded {
             counts: vec![0; KEY_SLOTS * count],
             off,
             tapped,
+            hist_out,
         };
         for &k in order {
             let node = g.node(k)?;
@@ -1528,7 +1578,7 @@ impl Graded {
         Some(uses)
     }
 
-    fn made(g: &Grade, tapped: bool) -> Option<Self> {
+    fn made(g: &Grade, tapped: bool, hist: Option<(u32, bool)>) -> Option<Self> {
         let g = &*g.stacked();
         if !complete(g) {
             return None;
@@ -1537,7 +1587,8 @@ impl Graded {
         let count = g.nodes.len() + 1;
         let out = picture_of(g.output?, count);
         let through = passed(g)?;
-        let mut uses = Self::uses(g, (&order, &through), tapped)?;
+        let hist_out = hist.and_then(|(n, is_out)| is_out.then_some(n as usize));
+        let mut uses = Self::uses(g, (&order, &through), tapped, hist_out)?;
         let mut r = Registers {
             holder: vec![0; 2 * uses.all.len()],
             left: vec![uses.all[0]],
@@ -1545,6 +1596,7 @@ impl Graded {
         };
         let mut passes = Vec::new();
         let mut taps = Vec::new();
+        let mut hist_tap = None;
         converted(0, &mut uses, &mut r, &mut passes);
         for &k in &order {
             let node = g.node(k)?;
@@ -1560,7 +1612,13 @@ impl Graded {
             };
             match &node.tool {
                 GradeTool::Corrector(c) => {
+                    if hist == Some((number, false)) {
+                        hist_tap = Some((passes.len(), r.holder[ins[0]]));
+                    }
                     let from = corrected((node, c, k, ins[0]), &mut uses, &mut r, &mut passes);
+                    if hist == Some((number, true)) {
+                        hist_tap = Some((passes.len(), r.holder[k]));
+                    }
                     if tapped {
                         let key = match node.on {
                             true => uses.keys[k].clone(),
@@ -1674,6 +1732,7 @@ impl Graded {
             passes,
             registers: r.left.len(),
             taps,
+            hist_tap,
         })
     }
 }
@@ -1692,8 +1751,9 @@ impl Grading {
             BOOST_DOWN * g.color_boost
         };
         let channel = |i: usize| [g.log_shadow[i], g.log_midtone[i], g.log_highlight[i]];
-        let tables: [[f64; CURVE_TABLE]; 4] =
-            std::array::from_fn(|i| curve_table(&g.curves[i], g.curve_intensity[i]));
+        let tables: [[f64; CURVE_TABLE]; 4] = std::array::from_fn(|i| {
+            curve_table(&g.curves[i], &g.curve_handles[i], g.curve_intensity[i])
+        });
         Self {
             tone: Tone::of(g),
             boost,
@@ -1707,14 +1767,13 @@ impl Grading {
             logs: std::array::from_fn(|i| LogCurve::of(channel(i), g.low_range, g.high_range)),
             color: color_matrix(g.saturation / 50.0, (g.hue - 50.0) / 50.0),
             auto: g.auto_tool().map(ToolGrading::of),
-            curves: g
-                .curves
-                .iter()
-                .any(|c| c[..] != NEUTRAL_CURVE[..])
-                .then_some(tables),
+            curves: (g.curves.iter().any(|c| c[..] != NEUTRAL_CURVE[..])
+                || !custom_handles_empty(&g.curve_handles))
+            .then_some(tables),
             hsl: g
                 .hsl_changed()
                 .then(|| HslCurve::ALL.map(|c| hsl_table(g.hsl(c), c))),
+            soft_clip: SoftClipGrading::of(&g.soft_clip),
         }
     }
 }
@@ -1832,5 +1891,188 @@ mod tests {
             .filter(|p| matches!(p, Pass::Gray { alpha: None, .. }))
             .count();
         assert_eq!(opaque_grays, 2);
+    }
+
+    #[test]
+    fn qualifier_blur_sigma_scales_linearly_with_frame_height() {
+        let cases = [
+            (0.0, 1080.0, 0.0),
+            (10.0, 1080.0, 1.0692),
+            (20.0, 1080.0, 2.1384),
+            (100.0, 1080.0, 10.692),
+            (20.0, 720.0, 1.4256),
+            (20.0, 1920.0, 3.8016),
+            (20.0, 2160.0, 4.2768),
+            (100.0, 2160.0, 21.384),
+        ];
+        for (radius, height, want) in cases {
+            let got = Qualifier::blur_sigma(radius, height);
+            assert!(
+                (got - want).abs() < 1e-9,
+                "r={radius} h={height} got={got} want={want}"
+            );
+        }
+    }
+
+    #[test]
+    fn qualifier_morph_radius_matches_quadratic_height_formula() {
+        let cases = [
+            (0.0, 1080.0, 0),
+            (13.0, 1080.0, 0),
+            (14.0, 1080.0, 1),
+            (20.0, 1080.0, 2),
+            (50.0, 1080.0, 13),
+            (100.0, 1080.0, 54),
+            (100.0, 720.0, 36),
+            (100.0, 1920.0, 96),
+            (10.0, 2160.0, 1),
+            (100.0, 2160.0, 108),
+        ];
+        for (radius, height, want) in cases {
+            assert_eq!(Qualifier::morph_radius_px(radius, height), want);
+        }
+    }
+
+    #[test]
+    fn qualifier_uses_phi_only_for_lum_and_hsl_with_switch_off() {
+        let hsl_all = Qualifier::default();
+        let hsl_off = Qualifier {
+            hue: false,
+            ..Qualifier::default()
+        };
+        let lum = Qualifier {
+            mode: QualifierMode::Lum,
+            ..Qualifier::default()
+        };
+        let rgb_all = Qualifier {
+            mode: QualifierMode::Rgb,
+            ..Qualifier::default()
+        };
+        let rgb_off = Qualifier {
+            mode: QualifierMode::Rgb,
+            green: false,
+            blue: false,
+            ..Qualifier::default()
+        };
+        let three_d = Qualifier {
+            mode: QualifierMode::ThreeD,
+            ..Qualifier::default()
+        };
+        assert_eq!(
+            [
+                hsl_all.uses_phi(),
+                hsl_off.uses_phi(),
+                lum.uses_phi(),
+                rgb_all.uses_phi(),
+                rgb_off.uses_phi(),
+                three_d.uses_phi(),
+            ],
+            [false, true, true, false, false, false]
+        );
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        g.nodes[0].qualifier = rgb_off;
+        let graded = Graded::of(&g).unwrap();
+        assert!(graded.passes.iter().any(|p| matches!(
+            p,
+            Pass::Qualify { qualifying, .. } if !qualifying.phi && qualifying.output.is_some()
+        )));
+        assert!(
+            !graded
+                .passes
+                .iter()
+                .any(|p| matches!(p, Pass::KeyFold { .. }))
+        );
+    }
+
+    #[test]
+    fn qualifier_clean_params_follow_sqrt_threshold_curve() {
+        let cases = [
+            (0.0, (0.0, 0.0)),
+            (20.0, (0.268_328_157, 0.785_515_673)),
+            (50.0, (0.424_264_069, 0.901_250_463)),
+            (100.0, (0.6, 1.0)),
+        ];
+        for (amount, (want_b, want_w)) in cases {
+            let (b, w) = Qualifier::clean_params(amount);
+            assert!((b - want_b).abs() < 1e-6 && (w - want_w).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn qualifier_at_first_step_sets_fold_alone_for_post_phi_and_non_phi() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].windows[0].on = true;
+        let mut n2 =
+            GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut n2.tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        n2.qualifier = Qualifier {
+            mode: QualifierMode::Lum,
+            lum_low: 40.0,
+            clean_black: 20.0,
+            ..Qualifier::default()
+        };
+        n2.key_from = Some(GradeLink::key(1));
+        g.nodes.push(n2);
+        g.output = Some(GradeLink::picture(2));
+        let graded = Graded::of(&g).unwrap();
+        let folds: Vec<&KeyFold> = graded
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(folds.len(), 2);
+        assert!(folds[0].alone);
+        assert!(!folds[1].alone);
+
+        let mut g_rgb = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g_rgb.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        g_rgb.nodes[0].qualifier = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 40.0,
+            gain: 0.5,
+            ..Qualifier::default()
+        };
+        let graded_rgb = Graded::of(&g_rgb).unwrap();
+        let rgb_folds: Vec<&KeyFold> = graded_rgb
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rgb_folds.len(), 1);
+        assert!(rgb_folds[0].alone);
+    }
+
+    #[test]
+    fn tapped_with_hist_records_input_before_and_output_after_corrector() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.2, 1.2, 1.2, 1.0];
+        }
+        let mut n2 =
+            GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut n2.tool {
+            c.soft_clip.high = [0.3, 0.3, 0.3];
+        }
+        g.nodes.push(n2);
+        g.output = Some(GradeLink::picture(2));
+        let hist_in = Graded::tapped_with_hist(&g, false, Some((2, false))).unwrap();
+        let hist_out = Graded::tapped_with_hist(&g, false, Some((2, true))).unwrap();
+        assert_eq!(hist_in.hist_tap, Some((1, 0)));
+        assert_eq!(hist_out.hist_tap, Some((2, 0)));
+        assert!(hist_in.taps.is_empty());
+        assert!(hist_out.taps.is_empty());
     }
 }

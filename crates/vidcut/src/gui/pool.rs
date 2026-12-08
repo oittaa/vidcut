@@ -2097,7 +2097,7 @@ impl Workspace {
                     ui.label(text);
                 }
                 None => {
-                    ui.label(video.map_or("-", |v| v.codec.as_str()));
+                    ui.label(video.map_or_else(|| "-".to_string(), |v| v.codec_display()));
                 }
             },
             6 => {
@@ -2273,6 +2273,22 @@ impl Workspace {
                     json!({ "media": m.id, "range": format!("{a}f..{b}f"), "keep_marks": true }),
                 );
                 ui.close();
+            }
+            if m.matte.is_none()
+                && m.info.video.is_some()
+                && let Some(p) = self.project()
+                && p.open_id().is_some()
+            {
+                let linked = p.offline_ref().is_some_and(|r| r.media == m.id);
+                let label = match linked {
+                    true => "Unlink Offline Reference",
+                    false => "Link as Offline Reference",
+                };
+                if ui.button(label).clicked() {
+                    let value = if linked { "" } else { m.id.as_str() };
+                    self.send("timeline.set", json!({ "offline_ref": value }));
+                    ui.close();
+                }
             }
             if ui
                 .add_enabled(!m.marks.is_empty(), egui::Button::new("Clear In and Out"))

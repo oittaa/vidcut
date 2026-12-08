@@ -277,6 +277,10 @@ Timelines (spec §3):
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
   - While a compound clip is open, the edits of `ops::automation` refuse.
   - An OTIO file carries `Track::automation` and `Track::automation_armed` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
+- `Timeline::offline_ref` holds the optional `OfflineRef` (media id, frame offset and offset lock) of a timeline.
+  - `Project::offline_ref_frame` aligns the linked clip by start timecode (or frame 0 without timecode) and adds `OfflineRef::offset`.
+  - `timeline.set` links, unlinks, offsets and locks it, refusing offset changes while `OfflineRef::offset_locked` is on.
+  - An OTIO export writes `offline_ref` in timeline metadata and includes the clip in `otio::used_media`. Import resolves `ImportedOfflineRef` back onto the timeline.
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
@@ -1029,7 +1033,7 @@ Writing:
   - `Tool::MediaIn` is the clip's own picture. `Tool::MediaOut` is the picture that the clip shows.
   - `Tool::is_media` tells these two apart from the tools. A composition has one of each, and Copy and Pass Through leave them out.
   - `Tool::Blur` holds a `Blur`. `Tool::Effect` holds an `EffectKind`, one of the kinds of the clip effects.
-  - `Tool::Ellipse`, `Tool::Rectangle` and `Tool::Polygon` hold a `Mask`.
+  - `Tool::Ellipse`, `Tool::Rectangle` and `Tool::Polygon` hold a `Mask`. `Tool::Bitmap` holds a `BitmapMask`.
   - `Tool::Tracker` holds a `Tracker`: its list of `Pattern` values and its Operation (`TrackerOperation`).
     - Match Move takes a `TrackerMerge`, the edges, mode, operator and slider of a Merge, three switches, a `PivotType`, a `ReferenceTime` and the fade.
     - `pivot_tracker` names a pattern by its number. A removal of an earlier pattern makes the number one less. A removal of that pattern sets it back to 1.
@@ -1041,15 +1045,17 @@ Writing:
     - It also holds the values of its depth merge (`Merge::depth_merge`). No picture has a depth channel. Thus `place::Merging` does not take them.
     - Its reference size (`Merge::reference`) gives the units that the Inspector shows its Center in. `place::Merging` does not take it. With `Merge::auto_resolution` on, it is the size that `composition_size` gives.
   - `Tool::TextPlus` holds a `TextPlus`: its text, its font and face, its spacings, its anchors, its layout (`TextLayout`) and its shading elements.
+    - It holds up to 8 tab stops (`TabStop`, `TabAlignment`).
     - It keeps only the `ShadingElement`s that are not at their usual values. `TextPlus::element` gives any element, kept or usual.
+    - An image shading element chooses `ImageSource` (`Tool`, `Clip` or `Brush`), with `ClipExtend` and `BrushImage` for clip and brush fills.
     - A `ShadingElement` has its own keyframes. `comp.set` and `comp.key` reach them with `element`.
-  - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient and its `ImageFormat`.
+  - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient (`stops` and `stop_keys` of `GradientKey`) and its `ImageFormat`.
     - `Corner` names a color and its four `EffectValue`s. Each channel of each color can have keyframes, as Start, End and Offset can.
     - A `GradientStop` is a color at a place on the gradient. `Background::color_at` gives the color between two stops. The gradient bar of the Inspector uses it.
     - `InterpolationSpace::blend` mixes two stops in RGB, HLS, HSV or LAB. `fs_background` and `fs_noise` do the same math in `space_mix`.
   - A hue difference within `InterpolationSpace::HALF_TURN_NEAR` of half a turn does not go across the end of the hue scale. Thus the CPU and the GPU turn the same way.
-    - `ImageFormat` holds Auto Resolution and the size in pixels.
-  - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient stops and its `ImageFormat`.
+    - `ImageFormat` holds `auto_resolution`, `width`, `height`, `pixel_aspect`, `process_mode` (`ProcessMode`), `depth` (`ImageDepth`), `global_in`, `global_out`, `color_space` (`ImageColorSpace`) and `remove_curve`.
+  - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient (`stops` and `stop_keys` of `GradientKey`) and its `ImageFormat`.
     - Its node has two more mask inputs, `NodeInput::DetailMap` and `NodeInput::BrightnessMap`. `Composition::masks_on` gives the masks on any mask input.
   - `Tool::Plasma` holds a `Plasma`: its Scale, its `PlasmaOperation`, four `PlasmaCircle`s, its phases and its `ImageFormat`.
     - It keeps the circles only when one of them is not at its usual values (`Plasma::circles_usual`).

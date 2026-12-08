@@ -61,7 +61,7 @@ fn with_sounds(p: &Project, ids: &[String]) -> Vec<String> {
     all
 }
 
-pub fn picked_at_open(from: &[Clip]) -> Vec<ClipAttribute> {
+pub fn picked_at_open(p: &Project, from: &[Clip]) -> Vec<ClipAttribute> {
     let Some(c) = from.first() else {
         return Vec::new();
     };
@@ -78,6 +78,7 @@ pub fn picked_at_open(from: &[Clip]) -> Vec<ClipAttribute> {
     };
     let all = [
         A::ClipColor,
+        A::Flags,
         A::CompositeMode,
         A::Opacity,
         A::Position,
@@ -106,6 +107,9 @@ pub fn picked_at_open(from: &[Clip]) -> Vec<ClipAttribute> {
     all.into_iter()
         .filter(|a| match *a {
             A::ClipColor => true,
+            A::Flags => from
+                .iter()
+                .any(|x| p.media(&x.media).is_some_and(|m| !m.flags.is_empty())),
             A::CompositeMode => picture.composite_mode.is_some(),
             A::FlipVertical => picture.flip_vertical,
             A::FlipHorizontal => picture.flip_horizontal,
@@ -284,6 +288,19 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
     Ok(())
 }
 
+fn set_flags(p: &mut Project, ids: &[String], flags: &[String]) {
+    let media_ids: Vec<String> = ids
+        .iter()
+        .filter_map(|id| p.clip(id).map(|c| c.media.clone()))
+        .filter(|m| !m.is_empty())
+        .collect();
+    for m in &mut p.media {
+        if !m.removed && media_ids.iter().any(|id| id == &m.id) {
+            m.flags = flags.to_vec();
+        }
+    }
+}
+
 pub fn paste(
     p: &mut Project,
     from: &[Clip],
@@ -300,17 +317,25 @@ pub fn paste(
     let Some(first) = from.first() else {
         return Err(Error::invalid("no clip is copied"));
     };
+    let src_flags = attributes
+        .contains(&A::Flags)
+        .then(|| {
+            from.iter()
+                .find_map(|c| p.media(&c.media).map(|m| m.flags.clone()))
+        })
+        .flatten();
     if attributes.contains(&A::Speed) && first.takes_speed() {
-        let speed = first.constant_speed().ok_or_else(|| {
-            Error::invalid("the copied clip's speed has keyframes: it does not paste")
-        })?;
-        speeds(p, ids, speed, ripple)?;
+        super::speed::paste(p, first, ids, timing, ripple)?;
     }
-    for id in with_sounds(p, ids) {
-        let (ti, ci) = locate(p, &id)?;
+    let targets = with_sounds(p, ids);
+    for id in &targets {
+        let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks[ti].clips[ci].clone();
         put(p, ti, from, &mut c, attributes, timing);
         save(p, ti, ci, c)?;
+    }
+    if let Some(flags) = src_flags {
+        set_flags(p, &targets, &flags);
     }
     Ok(())
 }
@@ -324,11 +349,275 @@ pub fn remove(
     if attributes.contains(&A::Speed) {
         speeds(p, ids, 1.0, ripple)?;
     }
-    for id in with_sounds(p, ids) {
-        let (ti, ci) = locate(p, &id)?;
+    let targets = with_sounds(p, ids);
+    for id in &targets {
+        let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks[ti].clips[ci].clone();
         cleared(p, ti, &mut c, attributes);
         save(p, ti, ci, c)?;
     }
+    if attributes.contains(&A::Flags) {
+        set_flags(p, &targets, &[]);
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::model::ElasticWave;
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn flags_attribute_picked_pasted_and_removed() {
+        let mut f = Fixture::new(&[(5.0, false), (5.0, false)]);
+        let c1 = f.append("m1", 0, 60);
+        let c2 = f.append("m2", 0, 60);
+        let p = f.editor.project();
+        let before = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+        assert!(!before.contains(&ClipAttribute::Flags));
+
+        f.ok(
+            json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "blue" } }),
+        );
+        f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "red" } }));
+        f.ok(
+            json!({ "method": "media.flags.add", "params": { "media": ["m2"], "color": "green" } }),
+        );
+        let p = f.editor.project();
+        let after = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+        assert!(after.contains(&ClipAttribute::Flags));
+
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": { "clips": [c2], "from": c1, "attributes": ["flags"] }
+        }));
+        assert_eq!(
+            f.editor.project().media("m2").unwrap().flags,
+            vec!["blue", "red"]
+        );
+
+        f.ok(json!({
+            "method": "clip.remove_attributes",
+            "params": { "clips": [c2], "attributes": ["flags"] }
+        }));
+        assert!(f.editor.project().media("m2").unwrap().flags.is_empty());
+    }
+
+    #[test]
+    fn paste_keyed_speed_maintain_timing_and_ripple() {
+        let mut f = Fixture::new(&[(12.0, false), (12.0, false), (4.0, false)]);
+        let c1 = f.append("m1", 0, 100);
+        let c2 = f.append("m2", 0, 120);
+        let c3 = f.append("m3", 0, 40);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [c1], "param": "speed", "at": "40f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [c1], "at": "40f", "speed": 2.0, "ripple": false }
+        }));
+
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [c2],
+                "from": c1,
+                "attributes": ["speed"],
+                "keyframes": "maintain",
+                "ripple": false
+            }
+        }));
+        let p = f.editor.project();
+        let g2 = p.clip(&c2).unwrap();
+        assert_eq!(g2.duration, 120);
+        assert_eq!(g2.speed_at(g2.start + 10), 1.0);
+        assert_eq!(g2.speed_at(g2.start + 40), 2.0);
+        assert_eq!(p.clip(&c3).unwrap().start, 220);
+
+        f.ok(json!({ "method": "history.undo", "params": {} }));
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [c2],
+                "from": c1,
+                "attributes": ["speed"],
+                "keyframes": "maintain",
+                "ripple": true
+            }
+        }));
+        let p = f.editor.project();
+        let g2 = p.clip(&c2).unwrap();
+        assert_eq!(g2.duration, 80);
+        assert_eq!(g2.speed_at(g2.start + 39), 1.0);
+        assert_eq!(g2.speed_at(g2.start + 40), 2.0);
+        assert_eq!(p.clip(&c3).unwrap().start, 180);
+    }
+
+    #[test]
+    fn paste_keyed_speed_stretch_to_fit_and_ripple() {
+        let mut f = Fixture::new(&[(12.0, false), (20.0, false), (4.0, false)]);
+        let c1 = f.append("m1", 0, 100);
+        let c2 = f.append("m2", 0, 200);
+        let c3 = f.append("m3", 0, 40);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [c1], "param": "speed", "at": "50f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [c1], "at": "50f", "speed": 2.0, "ripple": false }
+        }));
+
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [c2],
+                "from": c1,
+                "attributes": ["speed"],
+                "keyframes": "stretch",
+                "ripple": false
+            }
+        }));
+        let p = f.editor.project();
+        let g2 = p.clip(&c2).unwrap();
+        assert_eq!(g2.duration, 200);
+        assert_eq!(g2.speed_at(g2.start + 99), 1.0);
+        assert_eq!(g2.speed_at(g2.start + 100), 2.0);
+        assert_eq!(p.clip(&c3).unwrap().start, 300);
+
+        f.ok(json!({ "method": "history.undo", "params": {} }));
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [c2],
+                "from": c1,
+                "attributes": ["speed"],
+                "keyframes": "stretch",
+                "ripple": true
+            }
+        }));
+        let p = f.editor.project();
+        let g2 = p.clip(&c2).unwrap();
+        assert_eq!(g2.duration, 134);
+        assert_eq!(g2.speed_at(g2.start + 66), 1.0);
+        assert_eq!(g2.speed_at(g2.start + 67), 2.0);
+        assert_eq!(p.clip(&c3).unwrap().start, 234);
+    }
+
+    #[test]
+    fn paste_keyed_speed_updates_linked_audio_and_elastic_wave() {
+        let mut f = Fixture::new(&[(12.0, true), (12.0, true)]);
+        let v1 = f.append("m1", 0, 100);
+        let v2 = f.append("m2", 0, 100);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [v1], "param": "speed", "at": "40f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [v1], "at": "40f", "speed": 2.0, "ripple": false }
+        }));
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [v2],
+                "from": v1,
+                "attributes": ["speed"],
+                "keyframes": "maintain",
+                "ripple": true
+            }
+        }));
+        let p = f.editor.project();
+        assert!(crate::validate::violations(p).is_empty());
+        let a2 = &p.track("A1").unwrap().clips[1];
+        assert_eq!(a2.duration, 70);
+        assert_eq!(a2.audio.as_ref().unwrap().elastic_wave, ElasticWave::Voice);
+    }
+
+    #[test]
+    fn paste_keyed_speed_forward_curve_onto_reversed_clip_uses_low_source_in() {
+        let mut f = Fixture::new(&[(6.0, false), (6.0, false)]);
+        let c1 = f.append("m1", 0, 100);
+        let c2 = f.append("m2", 0, 100);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [c1], "param": "speed", "at": "40f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [c1], "at": "40f", "speed": 2.0, "ripple": false }
+        }));
+        f.ok(json!({
+            "method": "edit.change_speed",
+            "params": { "clips": [c2], "speed": -1.0 }
+        }));
+        assert_eq!(f.editor.project().clip(&c2).unwrap().source_in, 99);
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [c2],
+                "from": c1,
+                "attributes": ["speed"],
+                "keyframes": "maintain",
+                "ripple": true
+            }
+        }));
+        let p = f.editor.project();
+        assert!(crate::validate::violations(p).is_empty());
+        let g2 = p.clip(&c2).unwrap();
+        assert_eq!((g2.source_in, g2.duration), (0, 70));
+        assert_eq!(g2.speed_at(g2.start + 10), 1.0);
+        assert_eq!(g2.speed_at(g2.start + 40), 2.0);
+        assert_eq!(g2.source_at(g2.start), 0);
+        assert_eq!(g2.source_at(g2.end() - 1), 98);
+    }
+
+    #[test]
+    fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
+        let mut f = Fixture::new(&[(12.0, true), (12.0, true)]);
+        let v1 = f.append("m1", 0, 100);
+        f.ok(json!({
+            "method": "edit.overwrite",
+            "params": { "media": "m2", "at": "120f", "range": "20f..120f" }
+        }));
+        let v2 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        let a2 = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+        f.ok(json!({
+            "method": "edit.move",
+            "params": { "clips": [a2], "to": "100f", "alone": true }
+        }));
+        assert_eq!(f.editor.project().clip(&a2).unwrap().start, 100);
+        assert_eq!(f.editor.project().clip(&v2).unwrap().start, 120);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [v1], "param": "speed", "at": "50f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [v1], "at": "50f", "speed": 2.0, "ripple": false }
+        }));
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [v2],
+                "from": v1,
+                "attributes": ["speed"],
+                "keyframes": "stretch",
+                "ripple": true
+            }
+        }));
+        let p = f.editor.project();
+        assert!(crate::validate::violations(p).is_empty());
+        let gv = p.clip(&v2).unwrap();
+        let ga = p.clip(&a2).unwrap();
+        assert_eq!((gv.duration, ga.duration), (67, 67));
+        assert_eq!(gv.speed_at(gv.start + 33), 1.0);
+        assert_eq!(gv.speed_at(gv.start + 34), 2.0);
+        assert_eq!(ga.speed_at(ga.start + 33), 1.0);
+        assert_eq!(ga.speed_at(ga.start + 34), 2.0);
+    }
 }

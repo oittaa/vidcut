@@ -1,12 +1,13 @@
 use serde_json::{Value, json};
 
-use crate::composition::{Corner, Frames, cleaned};
+use crate::composition::{Corner, Frames, cleaned, gradient_stops_at};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
-    Mandelbrot, MotionPath, Node, NumberConnect, PathSample, Pattern, PatternKind, Plasma, Project,
-    ShadingElement, TimelineSpace, Tool, ToolType, Tracker, TrackerOperation,
+    Background, BackgroundFill, Composition, Connect, DaySky, Ease, EffectValue, FastNoise,
+    GradientKey, GradientStop, ImageFormat, Mandelbrot, MotionPath, Node, NoiseColoring,
+    NumberConnect, PathSample, Pattern, PatternKind, Plasma, Project, ShadingElement,
+    TimelineSpace, Tool, ToolType, Tracker, TrackerOperation,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
@@ -518,6 +519,15 @@ fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Nod
                 take_fields!(&mut left => m; given: corner_radius, join_style);
             }
         }
+        Tool::Bitmap(b) => {
+            take_fields!(&mut left => b;
+                given: level, soft_edge, filter, passes, paint_mode, clipping
+            );
+            take_fields!(&mut left => b;
+                map: mask_channel => channel, mask_range => range, mask_clip => clip
+            );
+            taken(&mut left.values.invert, &mut b.invert);
+        }
         Tool::Tracker(t) => {
             let k = left.pattern.take().unwrap_or(1);
             let touched = left.pattern_name.is_some()
@@ -601,7 +611,7 @@ fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Nod
                        wrap_to_box, fit_characters, layout_size, position_on_path, word_spacing,
                        x_rotation, y_rotation, rotation_order, sort_by, center_z, perspective,
                        angle;
-                taken: text, clip_to_box, path
+                taken: text, clip_to_box, path, tabs
             );
             take_fields!(&mut left => t; map:
                 character_pivot => character.pivot, character_angle => character.angle,
@@ -661,7 +671,16 @@ fn background_applied(b: &mut Background, left: &mut NodeChange) {
 
 fn image_applied(image: &mut ImageFormat, left: &mut NodeChange) {
     if let Some(mut i) = left.image.take() {
-        take_fields!(&mut i => image; given: width, height; taken: auto_resolution);
+        take_fields!(&mut i => image;
+            given: width, height, pixel_aspect, process_mode, depth, color_space;
+            taken: auto_resolution, remove_curve
+        );
+        if let Some(v) = i.global_in.take() {
+            image.global_in = v;
+        }
+        if let Some(v) = i.global_out.take() {
+            image.global_out = v;
+        }
     }
 }
 
@@ -747,11 +766,15 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
         s.color = Some([r, g, b]);
     }
     given(&mut left.values.opacity, &mut s.opacity);
+    if let Some(path) = left.image_file.take() {
+        s.image_file = Some(path.to_string_lossy().into_owned());
+    }
     take_fields!(left => s;
         given: enabled, appearance, thickness, join_style, border_level, extend_horizontal,
                extend_vertical, round, softness_x, softness_y, softness_glow, softness_blend,
                color_type, mapping_level, mapping_angle, mapping_size, mapping_aspect,
-               shading_mapping, image_sampling, image_edges, priority;
+               shading_mapping, image_sampling, image_edges, image_source,
+               clip_offset, clip_extend, brush, priority;
         taken: outside_only, softness_on_fill, stops
     );
     take_fields!(left => s; map:
@@ -811,6 +834,40 @@ fn named_values(
         _ => Vec::new(),
     };
     Ok((named(values, (&off, &on)), parted))
+}
+
+fn gradient_keyed_into(
+    was_keys: &[GradientKey],
+    was_stops: &[GradientStop],
+    next_keys: &mut Vec<GradientKey>,
+    next_stops: &[GradientStop],
+    (name, frame): (&str, Option<i64>),
+) -> Result<()> {
+    if was_keys.is_empty() {
+        return Ok(());
+    }
+    let Some(frame) = frame else {
+        return Err(Error::usage(format!(
+            "{name}'s gradient has keyframes: give `frame` for the keyframe"
+        )));
+    };
+    let mut to = next_stops.to_vec();
+    to.sort_by(|a, b| a.position.total_cmp(&b.position));
+    let had = gradient_stops_at(was_keys, was_stops, frame as f64);
+    if to != had {
+        match next_keys.iter_mut().find(|k| k.frame == frame) {
+            Some(k) => k.stops = to,
+            None => {
+                next_keys.push(GradientKey {
+                    frame,
+                    stops: to,
+                    ease: None,
+                });
+                next_keys.sort_by_key(|k| k.frame);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn keyed_into<K: Keyed>(
@@ -891,6 +948,49 @@ pub fn set(
     }
     let (named, parted) = named_values(n, change, timeline)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
+    if let Some(stops) = &change.stops {
+        if stops.is_empty() {
+            match &mut next.tool {
+                Tool::Background(now) => {
+                    now.stops.clear();
+                    now.stop_keys.clear();
+                }
+                Tool::FastNoise(now) => {
+                    now.stops.clear();
+                    now.stop_keys.clear();
+                }
+                _ => {}
+            }
+        } else {
+            match (&n.tool, &mut next.tool) {
+                (Tool::Background(was), Tool::Background(now)) => {
+                    gradient_keyed_into(
+                        &was.stop_keys,
+                        was.colors(),
+                        &mut now.stop_keys,
+                        &now.stops,
+                        (name, frame),
+                    )?;
+                    if !was.stop_keys.is_empty() {
+                        now.stops = was.stops.clone();
+                    }
+                }
+                (Tool::FastNoise(was), Tool::FastNoise(now)) => {
+                    gradient_keyed_into(
+                        &was.stop_keys,
+                        was.colors(),
+                        &mut now.stop_keys,
+                        &now.stops,
+                        (name, frame),
+                    )?;
+                    if !was.stop_keys.is_empty() {
+                        now.stops = was.stops.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     match (&n.tool, &mut next.tool) {
         (Tool::TextPlus(was), Tool::TextPlus(now)) => {
             let k = change.element.unwrap_or(1);
@@ -1301,6 +1401,10 @@ pub fn key(
     }
     let label = n.tool.label().to_string();
     let keyed = match part {
+        KeyPart::Node if value == Some(EffectValue::Gradient) => {
+            toggled_gradient(n, (name, &label), frame, ease)?
+        }
+        KeyPart::Node if value.is_none() => toggled_node(n, (name, &label), frame, ease)?,
         KeyPart::Node => toggled(n, (name, &label), frame, (value, ease))?,
         KeyPart::Element(k) => {
             let Tool::TextPlus(t) = &mut n.tool else {
@@ -1335,6 +1439,101 @@ pub fn key(
         KeyPart::Pattern(k) => answer["pattern"] = json!(k),
     }
     Ok(answer)
+}
+
+fn gradient_keys_parts(tool: &mut Tool) -> Option<(&mut Vec<GradientKey>, Vec<GradientStop>)> {
+    match tool {
+        Tool::Background(b) => {
+            let plain = b.colors().to_vec();
+            Some((&mut b.stop_keys, plain))
+        }
+        Tool::FastNoise(f) => {
+            let plain = f.colors().to_vec();
+            Some((&mut f.stop_keys, plain))
+        }
+        _ => None,
+    }
+}
+
+fn toggled_gradient(
+    n: &mut Node,
+    (name, label): (&str, &str),
+    frame: i64,
+    ease: Option<Ease>,
+) -> Result<bool> {
+    let Some((keys, plain)) = gradient_keys_parts(&mut n.tool) else {
+        return Err(Error::invalid(format!("{name} ({label}) has no gradient")));
+    };
+    let at = keys.iter().position(|k| k.frame == frame);
+    match (ease, at) {
+        (Some(ease), Some(i)) => {
+            keys[i].ease = Some(ease).filter(|e| !e.is_linear());
+            Ok(true)
+        }
+        (Some(_), None) => Err(Error::invalid(format!(
+            "{name} has no keyframes on frame {frame}"
+        ))),
+        (None, Some(i)) => {
+            keys.remove(i);
+            Ok(false)
+        }
+        (None, None) => {
+            let stops = gradient_stops_at(keys, &plain, frame as f64);
+            keys.push(GradientKey {
+                frame,
+                stops,
+                ease: None,
+            });
+            keys.sort_by_key(|k| k.frame);
+            Ok(true)
+        }
+    }
+}
+
+fn toggled_node(
+    n: &mut Node,
+    (name, label): (&str, &str),
+    frame: i64,
+    ease: Option<Ease>,
+) -> Result<bool> {
+    let gradient_on = match &n.tool {
+        Tool::Background(b) => b.filled() == BackgroundFill::Gradient || !b.stop_keys.is_empty(),
+        Tool::FastNoise(f) => f.colored() == NoiseColoring::Gradient || !f.stop_keys.is_empty(),
+        _ => false,
+    };
+    let on = n.has_key_at(frame);
+    if let Some(ease) = ease {
+        if !on {
+            return Err(Error::invalid(format!(
+                "{name} has no keyframes on frame {frame}"
+            )));
+        }
+        n.ease_keys(frame, ease);
+        if let Some((keys, _)) = gradient_keys_parts(&mut n.tool)
+            && let Some(k) = keys.iter_mut().find(|k| k.frame == frame)
+        {
+            k.ease = Some(ease).filter(|e| !e.is_linear());
+        }
+        return Ok(true);
+    }
+    if on {
+        let had_numeric = n
+            .key_list()
+            .iter()
+            .any(|k| k.keys.iter().any(|key| key.frame == frame));
+        if had_numeric {
+            n.toggle_keys(frame);
+        }
+        if let Some((keys, _)) = gradient_keys_parts(&mut n.tool) {
+            keys.retain(|k| k.frame != frame);
+        }
+        return Ok(false);
+    }
+    let keyed = toggled(n, (name, label), frame, (None, None))?;
+    if gradient_on {
+        toggled_gradient(n, (name, label), frame, None)?;
+    }
+    Ok(keyed)
 }
 
 fn toggled<K: Keyed>(
@@ -1580,5 +1779,545 @@ mod tests {
             "params": {"clip": clip, "node": name}
         }));
         assert_eq!(read(&f), (true, false, false));
+    }
+
+    #[test]
+    fn comp_bitmap_mask_supports_reverse_range_keys_and_map_inputs() {
+        use crate::effect_keys::Keyed;
+        use crate::model::{EffectValue, MaskChannel};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let bg = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "background"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let bm = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "bitmap"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let fn_node = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "fast_noise"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        f.ok(json!({"method": "comp.connect", "params": {"clip": clip, "node": bm, "input": "input", "from": bg}}));
+        f.ok(json!({"method": "comp.connect", "params": {"clip": clip, "node": fn_node, "input": "detail_map", "from": bm}}));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": bm,
+                "mask_channel": "luminance",
+                "mask_range": [0.8, 0.2],
+                "mask_clip": [true, false],
+                "invert": true,
+                "level": 0.5
+            }
+        }));
+        f.ok(json!({"method": "comp.key", "params": {"clip": clip, "node": bm, "value": "low", "frame": 0}}));
+        f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": bm, "mask_range": [0.4, 0.2], "frame": 10}}));
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let node = comp.node(&bm).unwrap();
+        let Tool::Bitmap(b) = &node.tool else {
+            panic!("not bitmap");
+        };
+        assert_eq!(b.channel(), MaskChannel::Luminance);
+        assert_eq!(b.range(), [0.8, 0.2]);
+        assert_eq!(b.clip(), [true, false]);
+        assert!(b.invert);
+        assert_eq!(b.level(), 0.5);
+        assert_eq!(node.keys_of(EffectValue::Low).len(), 2);
+        let mid = node.sampled(5.0);
+        let Tool::Bitmap(mid_b) = &mid.tool else {
+            panic!("not bitmap");
+        };
+        assert!((mid_b.range()[0] - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn comp_background_gradient_stop_keyframes_pad_mismatched_counts() {
+        use crate::effect_keys::Keyed;
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let bg = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "background"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": bg,
+                "fill": "gradient",
+                "stops": [
+                    {"position": 0.0, "color": [0.0, 0.0, 0.0, 1.0]},
+                    {"position": 1.0, "color": [1.0, 1.0, 1.0, 1.0]}
+                ]
+            }
+        }));
+        f.ok(json!({"method": "comp.key", "params": {"clip": clip, "node": bg, "value": "gradient", "frame": 0}}));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": bg,
+                "frame": 10,
+                "stops": [
+                    {"position": 0.0, "color": [0.0, 0.0, 0.0, 1.0]},
+                    {"position": 0.5, "color": [1.0, 0.0, 0.0, 1.0]},
+                    {"position": 1.0, "color": [1.0, 1.0, 1.0, 1.0]}
+                ]
+            }
+        }));
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let mid = comp.node(&bg).unwrap().sampled(5.0);
+        let Tool::Background(b) = &mid.tool else {
+            panic!("not bg");
+        };
+        assert_eq!(b.stops.len(), 3);
+        assert!((b.stops[1].position - 0.75).abs() < 1e-9);
+        assert_eq!(b.stops[1].color, [1.0, 0.5, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn comp_generator_image_tab_sets_and_validates_fields() {
+        use crate::model::{ImageColorSpace, ImageDepth, ProcessMode};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let bg = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "background"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": bg,
+                "image": {
+                    "auto_resolution": false,
+                    "width": 320,
+                    "height": 240,
+                    "pixel_aspect": [2.0, 1.0],
+                    "process_mode": "ntsc_fields",
+                    "depth": "float16",
+                    "global_in": 5,
+                    "global_out": 10,
+                    "color_space": "srgb",
+                    "remove_curve": true
+                }
+            }
+        }));
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::Background(b) = &comp.node(&bg).unwrap().tool else {
+            panic!("not bg");
+        };
+        assert_eq!(b.image.custom_size((1920.0, 1080.0)), Some((320, 240)));
+        assert_eq!(b.image.aspect(), [2.0, 1.0]);
+        assert_eq!(b.image.process(), ProcessMode::NtscFields);
+        assert_eq!(b.image.depth(), ImageDepth::Float16);
+        assert_eq!(b.image.space(), ImageColorSpace::Srgb);
+        assert!(b.image.remove_curve);
+        assert!(
+            !b.image.active_at(4)
+                && b.image.active_at(5)
+                && b.image.active_at(10)
+                && !b.image.active_at(11)
+        );
+        assert!(
+            f.err(json!({"method": "comp.set", "params": {"clip": clip, "node": bg, "image": {"global_in": 12}}}))
+                .message
+                .contains("global_in")
+        );
+        f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": bg, "image": {"global_in": null}}}));
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::Background(b) = &comp.node(&bg).unwrap().tool else {
+            panic!("not bg");
+        };
+        assert_eq!(b.image.global_in, None);
+    }
+
+    #[test]
+    fn comp_gradient_reset_clears_stop_keys_and_stops_for_background_and_fast_noise() {
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let bg = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "background"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let noise = f
+            .ok(json!({"method": "comp.add", "params": {"clip": clip, "tool": "fast_noise"}}))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let custom = json!([
+            {"position": 0.0, "color": [1.0, 0.0, 0.0, 1.0]},
+            {"position": 1.0, "color": [0.0, 0.0, 1.0, 1.0]}
+        ]);
+        for (node, kind_key, kind_val) in
+            [(&bg, "fill", "gradient"), (&noise, "coloring", "gradient")]
+        {
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, kind_key: kind_val, "stops": custom}}));
+            f.ok(json!({"method": "comp.key", "params": {"clip": clip, "node": node, "frame": 0, "value": "gradient"}}));
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, "frame": 10, "stops": [
+                {"position": 0.0, "color": [0.0, 1.0, 0.0, 1.0]},
+                {"position": 1.0, "color": [1.0, 1.0, 0.0, 1.0]}
+            ]}}));
+            f.ok(json!({"method": "comp.set", "params": {"clip": clip, "node": node, "frame": 10, "stops": []}}));
+        }
+        let comp = f
+            .editor
+            .project()
+            .clip(&clip)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::Background(b) = &comp.node(&bg).unwrap().tool else {
+            panic!("not bg");
+        };
+        assert!(b.stops.is_empty());
+        assert!(b.stop_keys.is_empty());
+        let Tool::FastNoise(n) = &comp.node(&noise).unwrap().tool else {
+            panic!("not fast noise");
+        };
+        assert!(n.stops.is_empty());
+        assert!(n.stop_keys.is_empty());
+    }
+
+    #[test]
+    fn comp_set_stores_validates_and_roundtrips_text_plus_tab_stops() {
+        use crate::model::{TabAlignment, TabStop};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "text_plus"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        let stops = vec![
+            TabStop {
+                position: -0.25,
+                alignment: TabAlignment::Left,
+            },
+            TabStop {
+                position: 0.25,
+                alignment: TabAlignment::Right,
+            },
+        ];
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": stops}
+        }));
+        let read_tabs = |p: &crate::model::Project| {
+            let comp = p
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+                panic!("not text+");
+            };
+            t.tabs.clone()
+        };
+        assert_eq!(read_tabs(f.editor.project()), stops);
+        let otio = crate::otio::export(
+            f.editor.project(),
+            "t",
+            None,
+            crate::otio::Locations::Absolute,
+        )
+        .unwrap();
+        let imported = crate::otio::import(&otio, None).unwrap();
+        let imp_comp = imported.clips[0]
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::TextPlus(imp_t) = &imp_comp.node(&name).unwrap().tool else {
+            panic!("not text+");
+        };
+        assert_eq!(imp_t.tabs, stops);
+        let too_many: Vec<TabStop> = (0..9).map(|_| TabStop::default()).collect();
+        f.err(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": too_many}
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": []}
+        }));
+        assert!(read_tabs(f.editor.project()).is_empty());
+    }
+
+    #[test]
+    fn comp_set_stores_and_normalizes_clip_and_brush_image_sources() {
+        use crate::model::{BrushImage, ClipExtend, ColorType, ImageSource};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "text_plus"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        let read = |f: &crate::test_support::Fixture| {
+            let comp = f
+                .editor
+                .project()
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+                panic!("not text+");
+            };
+            (**t).clone()
+        };
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "color_type": "image",
+                "image_source": "clip",
+                "image_file": "tex.png",
+                "clip_offset": 5,
+                "clip_extend": "loop"
+            }
+        }));
+        let s = read(&f).element(1);
+        assert_eq!(s.coloring(), ColorType::Image);
+        assert_eq!(s.source(), ImageSource::Clip);
+        assert!(!s.uses_tool_image());
+        assert_eq!(s.file(), Some("tex.png"));
+        assert_eq!(s.offset_frame(), 5);
+        assert_eq!(s.extend(), ClipExtend::Loop);
+        f.err(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "element": 1, "clip_offset": 2_000_000}
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "image_source": "brush",
+                "brush": "checker",
+                "image_file": "",
+                "clip_offset": 0,
+                "clip_extend": "hold"
+            }
+        }));
+        let s = read(&f).element(1);
+        assert_eq!(s.source(), ImageSource::Brush);
+        assert_eq!(s.brush_image(), BrushImage::Checker);
+        assert_eq!(s.file(), None);
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "color_type": "solid",
+                "image_source": "tool",
+                "brush": "soft_circle"
+            }
+        }));
+        assert!(read(&f).shading.is_empty());
+    }
+
+    #[test]
+    fn place_composed_keeps_brush_and_advances_clip_frame_without_tool_input() {
+        use crate::model::{
+            BrushImage, ColorType, Composition, ImageSource, Node, ShadingElement, TextPlus,
+        };
+        use crate::place::{Op, composed};
+
+        let mut e1 = ShadingElement::new(1);
+        e1.color_type = Some(ColorType::Image);
+        e1.image_source = Some(ImageSource::Brush);
+        e1.brush = Some(BrushImage::Rings);
+        let mut e2 = ShadingElement::new(2);
+        e2.enabled = Some(true);
+        e2.color_type = Some(ColorType::Image);
+        e2.image_source = Some(ImageSource::Clip);
+        e2.image_file = Some("clip.mp4".into());
+        e2.clip_offset = Some(10);
+        let mut e3 = ShadingElement::new(3);
+        e3.enabled = Some(true);
+        e3.color_type = Some(ColorType::Image);
+        let text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "Hi".into(),
+                shading: vec![e1, e2, e3],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        let mut out = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![text, out],
+            ..Composition::default()
+        };
+        let prog = composed(&comp, (1920.0, 1080.0), (7, 7.0), &[]);
+        let inkings: Vec<_> = prog
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Text(ink) => Some((&s.from, &ink.elements[0], &ink.images)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inkings.len(), 3);
+        let by = |k: u8| inkings.iter().find(|(_, e, _)| e.element == k).unwrap();
+        assert_eq!(by(1).1.coloring(), ColorType::Image);
+        assert_eq!(by(1).1.source(), ImageSource::Brush);
+        assert!(by(1).0.is_empty());
+        assert_eq!(by(1).2.as_slice(), &[false]);
+        assert_eq!(by(2).1.coloring(), ColorType::Image);
+        assert_eq!(by(2).1.clip_offset, Some(17));
+        assert!(by(2).0.is_empty());
+        assert_eq!(by(3).1.coloring(), ColorType::Solid);
+    }
+
+    #[test]
+    fn text_plus_clip_image_moves_by_itself_and_tags_timeline_colors() {
+        use crate::model::{
+            ColorType, Composition, ImageSource, Node, ShadingElement, TextPlus, TimelineSpace,
+        };
+        use crate::render::{VideoPiece, flatten_video_in_colors};
+
+        let mut e1 = ShadingElement::new(1);
+        e1.color_type = Some(ColorType::Image);
+        e1.image_source = Some(ImageSource::Clip);
+        e1.image_file = Some("clip.mp4".into());
+        let mut text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "Hi".into(),
+                shading: vec![e1],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        let mut out = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![text.clone(), out.clone()],
+            ..Composition::default()
+        };
+        assert!(comp.moves_by_itself());
+
+        text.pass_through = true;
+        assert!(
+            !Composition {
+                nodes: vec![text, out],
+                ..Composition::default()
+            }
+            .moves_by_itself()
+        );
+
+        let mut f = crate::test_support::Fixture::new(&[(5.0, true)]);
+        let id = f.append("m1", 0, 24);
+        let mut p = f.editor.project().clone();
+        let (ti, ci) = p.find_clip(&id).unwrap();
+        p.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(crate::model::Picture {
+            composition: Some(comp),
+            ..crate::model::Picture::default()
+        }));
+        let plan = flatten_video_in_colors(&p, 0, 10, TimelineSpace::Pq).unwrap();
+        let placed = match &plan.video[0] {
+            VideoPiece::Source { placed, .. } | VideoPiece::Generated { placed, .. } => placed,
+            VideoPiece::Mix { over, .. } => match &over[0].piece {
+                VideoPiece::Source { placed, .. } | VideoPiece::Generated { placed, .. } => placed,
+                other => panic!("unexpected over piece: {other:?}"),
+            },
+            other => panic!("unexpected piece: {other:?}"),
+        };
+        let comp = placed[0].picture.composition.as_ref().unwrap();
+        let Tool::TextPlus(t) = &comp.nodes[0].tool else {
+            panic!("expected text_plus");
+        };
+        assert_eq!(t.shading[0].timeline_colors, TimelineSpace::Pq);
     }
 }

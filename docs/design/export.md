@@ -44,6 +44,9 @@ flowchart TD
   - The GUI applies it with `PresetInfo::on` before the Export page loads a preset. Why: the form shows the size that the file gets.
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
+  - `export::export_preset` writes any preset to a TOML file. `export::import_preset` parses and validates a TOML file (`read_preset_file`) and saves it as a user preset.
+  - `estimated_size_bytes` estimates output bytes from codec, bitrate or quality, dimensions, frame rate, audio tracks (`AudioCodec::default_bitrate`) and container overhead. `format_file_size` formats bytes as MB or GB.
+  - `VideoInfo::codec_display` (`format_codec_display`) formats probed `VideoInfo.profile` and `VideoInfo.level` into names such as "H.264 High L4.0" and "Apple ProRes 422".
 - **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
 - **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip_with` for each clip.
   - `render::flatten_clip_with` takes `ClipExport`. With `source_resolution`, it calls `Project::set_open_size` with the media display size. With `timeline_effects`, it keeps overlapping adjustment clips, titles and generators on enabled tracks above the clip.
@@ -280,7 +283,7 @@ One render writes all outputs:
   - Each has its own hardware frames (`Handoff`). Why: two encoders cannot share one frames pool.
   - An additional output encodes in one pass. `encode` refuses additional outputs when output 1 encodes two runs.
 - `VideoFrames::also` gives the `MoreOut` of each additional output to the `Drawer`. The picture is drawn once.
-- `Drawer::more_frames` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
+- `Drawer::more_frames_matching` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
   - Each output has its own `Writing`: the alpha layout, the written size, the scaled picture and the `Encoded` buffers.
   - Why: the buffers of one output are not made again for each frame of another output.
 - `VideoFrames` keeps the dynamic metadata of all outputs. `dress` gives each frame only the HDR10+ and Dolby Vision of its own output.
@@ -741,7 +744,9 @@ Voice Isolation:
   - The presets of one `family` are one item. The first of them with `quick_export` gives the item, and its Resolution menu lists all of them.
 - The Export page ([spec §10.1](../spec/export.md#101-export-page-pp-41034132)) draws its panels in `export_page_ui`.
   - The render settings (`Render`) start from a preset. They send the changes as `set` overrides, with per-clip names and `overwrite`.
-  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
+  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output, including `DataBurnIn`.
+  - When burned-in subtitles are active and an additional output sets `DataBurnIn::None`, `draw_with` draws a clean pass for `Drawer::more_frames_matching` before the burned-in pass.
+  - `PresetTransfer` handles asynchronous preset update, import and export dialogs on the Export page.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
   - The default type of ProRes, DNxHR, TIFF and OpenEXR comes from `VideoCodec::fixed_profile`, not from the plan. Why: the label stays the same while a plan runs or fails. The encoders use the same default (`VideoSettings::named_profile`).
   - Before Add or Update Job, `start_render` checks the paths with `written_twice_in`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
@@ -780,6 +785,9 @@ Voice Isolation:
 The render queue:
 
 - `Project.queue` holds the jobs (`RenderJob`) in the project file. Thus a job and its status stay after a quit.
+- `queue::list_all` and `queue::all_project_queues` scan known projects (`render_caches::known_projects`), recent projects and sibling `.vidcut` files for Show All Projects (`ProjectQueue`).
+- `ReviewJob` tracks completed queue jobs when `ExportUi.review_before_upload` is on, exposed in `GuiState.pending_review` (`PendingReview`) and cleared by `approve_pending_reviews`.
+- `MediaStorage` browses a job's output folder (`export::resolved_job_target`) for Reveal in Media Storage.
 - `render.add` keeps the open timeline and the export params of the job (`ops::render::add`). It fixes the range in frames. Why: a later change of the marks does not change a job.
   - With `per_clip`, it also changes `clip_filter` into the `clips` that meet it. Why: a later change of a clip does not change a job.
 - `render.update` gives a job new export params in the same way (`ops::render::update`). `Live` and the headless session check its files as they check those of `render.add`.
@@ -1246,8 +1254,11 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
     - In `ThreeD`, `Qualifier::pack_three_d_strokes` packs enabled positive and negative `QualifierStroke` polylines into a storage buffer (`qualifier_strokes`). `fs_key_qualify` evaluates distance in `Qualifier3dSpace` (`Yuv`, `Hsl`, `Hsp` or `Lab`) with `Qualifier3dMode` falloff.
     - When `Qualifier::despill_chroma` is active in `ThreeD`, a `Pass::Despill` pass (`fs_key_despill`) suppresses spill along the keyed chroma axis while preserving luma.
-    - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
-    - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
+    - A node with only a qualifier and the Qualifier row at its usual values keeps its `Qualify` pass (`key_qualify_into`).
+    - `Qualifier::uses_phi` enables the Q remap for `Lum` and for `Hsl` with a part off. `Rgb` and `ThreeD` do not remap.
+    - Matte Finesse runs inside `key_qualify_into`: Blur Radius (`Qualifier::blur_sigma`) runs before Q, then Clean Black and Clean White (`Qualifier::clean_params`, `Qualifier::clean_sigma`, `fs_key_clean`) run after Q.
+    - Morph (`Qualifier::morph_radius_px`) runs last with `fs_key_morph_disk`, using separable `fs_key_morph_box` bounds for larger radii.
+    - Why: this matches the measured order of Blur Radius, Q, Clean Black, Clean White and Morph ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
     - A Magic Mask with no map of the frame is the flat key 1 (`unmapped`). It needs no pass.
   - A key on a key input with a Blur Radius other than 0 gets a copy and a `KeyBlur` pass. `key_blur_spread` gives the sigma of each axis from `KEY_BLUR_STEP` and the frame height.
@@ -1357,8 +1368,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
   - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
-  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
-  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `curves::chain_with_handles` builds each Custom curve chain from its anchors and optional `curve_handles`, and `curves::on_chain` evaluates it.
+  - Neutral curves with no custom handles give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `SoftClipGrading::of` converts active `SoftClip` channels into threshold and knee half-width values for `fs_grade`. Default channels stay inactive.
   - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
   - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
   - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
@@ -1388,6 +1400,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   7. The Log wheels.
   8. Saturation and Hue.
   9. The Hue and Sat curves (`grade_hsl`).
+  10. Soft Clip (`grade_soft_clip`), using `grade_hermite` on each active RGB channel.
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
 - `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
@@ -1740,6 +1753,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
   - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
+  - `ShadingElement::uses_tool_image` selects elements that read a connected node input texture. `ShadingElement::uses_clip_image` marks clip fills, which `render::tag_text_clip_colors` tags with `TimelineSpace`.
+  - `burn::inked` resolves Clip fills with `VideoReader::open_as` (`gpus::decoding`), cached readers and `ByBytes` float RGBA frames in `TimelineSpace`, and Brush fills with an `Lru`.
   - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
@@ -1814,17 +1829,17 @@ The draw:
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.
     - With the other edges, each pixel of the output reads the whole reach. A full read in one pass at a small Size can stop the GPU.
-    - Thus a read along the axes of a foreground that gets smaller goes in two passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
+    - Thus a read along the axes of a separable kernel goes in passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
     - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
-    - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
-    - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
-    - A read with a `place::Fold` also goes in one pass. Why: the work picture holds the columns of one map, and the fold breaks that map.
+    - With a turn, `fs_merge_down` also reads down into a second work picture (`merge_rows`, `down_room`). `merge_fore` then reads four pixels from it (`merge_down_at`).
+    - Without a turn, `merge_read` reads down that picture with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Wider kernels step over pixels.
+    - An axis-aligned `place::Fold` also splits into passes. A tilted fold or a corner pin stays in one 2D pass (`MERGE_FILTERED_MOST`).
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
   - `made_into` draws an `Op::Make`. `fs_background` fills the register with the colors of a `Painting` as they are. The colors are not multiplied by their alpha. Thus a Merge adds them as premultiplied colors ([spec](../spec/compositions-tools.md#the-background-tool)). The stops go to the shader in a storage buffer.
-  - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
+  - `fs_noise` sums the layers of `fast_noise_octave` in `noise_sum`. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws the shading elements of the op, with premultiplied colors. It gives only the part of the picture that they cover.

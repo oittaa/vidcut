@@ -6,9 +6,9 @@ use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_av::export::SpeechNote;
 use vidcut_core::export::{
-    AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, EncoderChoice,
-    ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec, VideoSettings,
-    apply_overrides, validate,
+    AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
+    EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
+    VideoSettings, apply_overrides, validate,
 };
 use vidcut_core::model::Bus;
 use vidcut_core::request::{
@@ -213,6 +213,13 @@ pub struct ExportUi {
     pub(super) filter_asked: Option<(String, vidcut_core::model::ClipFilter)>,
     pub(super) focus_name: bool,
     pub(super) job_details: bool,
+    pub(super) show_all_projects: bool,
+    pub(super) review_before_upload: bool,
+    pub(super) other_queues: Vec<crate::queue::ProjectQueue>,
+    pub(super) other_queues_ask: Option<Ask>,
+    pub(super) refresh_wanted: bool,
+    pub(super) pending_review: Vec<ReviewJob>,
+    pub(super) media_storage: Option<MediaStorage>,
     pub(super) hide_clips: bool,
     pub(super) clip_label: vidcut_core::request::ClipLabel,
     pub(super) strip: Option<super::thumbnail_timeline::Strip>,
@@ -264,6 +271,10 @@ impl ExportUi {
         self.filter_asked = None;
         self.queue = None;
         self.renaming = None;
+        self.other_queues.clear();
+        self.other_queues_ask = None;
+        self.refresh_wanted = self.show_all_projects;
+        self.pending_review.clear();
     }
 
     pub(super) fn asking(&self, jobs: &[JobInfo]) -> bool {
@@ -276,6 +287,9 @@ impl ExportUi {
             || self.leave_edit.is_some()
             || self.duplicate_paths
             || self.filter_prompt.is_some()
+            || self.render.as_ref().is_some_and(|r| {
+                matches!(r.preset_io, Some(PresetTransfer::ConfirmOverwrite { .. }))
+            })
             || self.starting.as_ref().is_some_and(|s| {
                 !s.offline.is_empty() || s.weights || (!s.existing.is_empty() && s.rename.is_none())
             })
@@ -285,6 +299,74 @@ impl ExportUi {
 struct Quick {
     selected: Option<String>,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ReviewJob {
+    pub(super) job: String,
+    pub(super) title: String,
+    pub(super) outputs: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StorageEntry {
+    pub(super) path: PathBuf,
+    pub(super) name: String,
+    pub(super) is_dir: bool,
+    pub(super) size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct MediaStorage {
+    pub(super) folder: PathBuf,
+    pub(super) selected: Option<PathBuf>,
+    pub(super) entries: Vec<StorageEntry>,
+    pub(super) error: Option<String>,
+}
+
+impl MediaStorage {
+    pub(super) fn open(folder: PathBuf, selected: Option<PathBuf>) -> Self {
+        let mut s = Self {
+            folder,
+            selected,
+            entries: Vec::new(),
+            error: None,
+        };
+        s.reload();
+        s
+    }
+
+    pub(super) fn reload(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        let read = match std::fs::read_dir(&self.folder) {
+            Ok(r) => r,
+            Err(_) => {
+                self.error = Some("Folder not found".into());
+                return;
+            }
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let meta = entry.metadata().ok();
+            let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+            let size = meta
+                .as_ref()
+                .map_or(0, |m| if is_dir { 0 } else { m.len() });
+            self.entries.push(StorageEntry {
+                path,
+                name,
+                is_dir,
+                size,
+            });
+        }
+        self.entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -388,6 +470,7 @@ pub(super) struct Render {
     pub(super) plan_result: Option<std::result::Result<Value, String>>,
     pub(super) error: Option<String>,
     pub(super) save: Option<SavePreset>,
+    pub(super) preset_io: Option<PresetTransfer>,
     subtitles: Option<SubtitlesAs>,
     subtitle_tracks: Vec<String>,
     subtitle_format: SubtitleFormat,
@@ -404,6 +487,15 @@ pub(super) struct SavePreset {
     overwrite: bool,
     ask: Option<Ask>,
     error: Option<String>,
+}
+
+pub(super) enum PresetTransfer {
+    PickImport(Picked),
+    Importing { ask: Ask, path: PathBuf },
+    ConfirmOverwrite { path: PathBuf, message: String },
+    PickExport(Picked, String),
+    Exporting(Ask),
+    Updating(Ask),
 }
 
 fn video_codecs(c: Container) -> &'static [VideoCodec] {
@@ -505,10 +597,7 @@ fn lossy(a: AudioCodec) -> bool {
 }
 
 fn usual_bitrate(a: AudioCodec) -> u64 {
-    match a {
-        AudioCodec::Aac => AAC_BITRATE,
-        _ => 256_000,
-    }
+    a.default_bitrate().unwrap_or(AAC_BITRATE)
 }
 
 fn fit_codecs(s: &mut ExportSettings) {
@@ -618,6 +707,49 @@ pub(super) fn clock(secs: f64) -> String {
     }
 }
 
+pub(super) fn foreign_job_target(
+    other: &crate::queue::ProjectQueue,
+    j: &vidcut_core::model::RenderJob,
+) -> (PathBuf, bool) {
+    let mut params = j.export.clone();
+    if params.output.is_relative()
+        && let Some(dir) = other.project.parent()
+    {
+        params.output = dir.join(&params.output);
+    }
+    let tl = other.timelines.get(&j.timeline).map(String::as_str);
+    crate::export::resolved_job_target(&params, &j.timeline, tl, None, None)
+}
+
+pub(super) fn show_location(path: &Path, is_dir: bool) {
+    if is_dir && !path.is_dir() {
+        let target = path.ancestors().find(|a| a.is_dir()).unwrap_or(path);
+        super::file_manager::show(target);
+    } else {
+        super::file_manager::show(path);
+    }
+}
+
+pub(super) fn approve_pending_reviews(
+    pending: &mut Vec<ReviewJob>,
+    job: Option<&str>,
+) -> std::result::Result<(), String> {
+    match job {
+        None => {
+            pending.clear();
+            Ok(())
+        }
+        Some(id) => {
+            let before = pending.len();
+            pending.retain(|r| r.job != id);
+            if pending.len() == before {
+                return Err(format!("no pending review for {id}"));
+            }
+            Ok(())
+        }
+    }
+}
+
 fn job_paths(j: &JobInfo) -> Option<&Path> {
     if j.params["per_clip"] == true {
         j.params["output"].as_str().map(Path::new)
@@ -679,6 +811,7 @@ impl Render {
             plan_result: None,
             error: None,
             save: None,
+            preset_io: None,
             subtitles: None,
             subtitle_tracks: Vec::new(),
             subtitle_format: SubtitleFormat::Srt,
@@ -1063,11 +1196,284 @@ impl Workspace {
             }
             self.export.render = Some(Box::new(render));
         }
+        if let Some(ask) = &self.export.other_queues_ask
+            && let Some(r) = ask.take()
+        {
+            self.export.other_queues_ask = None;
+            match r.and_then(|r| {
+                serde_json::from_value::<Vec<crate::queue::ProjectQueue>>(
+                    r.result["projects"].clone(),
+                )
+                .map_err(|e| Error::internal(e.to_string()))
+            }) {
+                Ok(list) => {
+                    let current = self.snap.project.as_ref().map(|p| {
+                        vidcut_core::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
+                    });
+                    self.export.other_queues = list
+                        .into_iter()
+                        .filter(|q| Some(&q.project) != current.as_ref())
+                        .collect();
+                }
+                Err(e) => self.say(format!("render queue: {}", e.message)),
+            }
+        }
+        if std::mem::take(&mut self.export.refresh_wanted) {
+            self.refresh_render_queue(ctx);
+        }
         self.quick_window(ctx);
         self.starting(ctx);
         self.jobs_window(ctx);
+        self.review_window(ctx);
+        self.media_storage_window(ctx);
         self.otio_windows(ctx);
         self.quit_window(ctx);
+    }
+
+    pub(super) fn refresh_render_queue(&mut self, ctx: &egui::Context) {
+        if self.export.show_all_projects && self.project().is_some() {
+            self.export.other_queues_ask = Some(Ask::send(
+                &self.live,
+                ctx,
+                "render.list",
+                json!({ "all_projects": true }),
+            ));
+        } else {
+            self.export.other_queues.clear();
+            self.export.other_queues_ask = None;
+        }
+        if let Some(d) = &mut self.export.render {
+            d.planned = None;
+        }
+        if let Some(ms) = &mut self.export.media_storage {
+            ms.reload();
+        }
+    }
+
+    pub(super) fn open_media_storage(&mut self, folder: PathBuf, selected: Option<PathBuf>) {
+        self.export.media_storage = Some(MediaStorage::open(folder, selected));
+    }
+
+    pub(super) fn reveal_target(&mut self, path: &Path, is_dir: bool) {
+        let (folder, selected) = if is_dir || path.is_dir() {
+            (path.to_path_buf(), None)
+        } else {
+            let dir = path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map_or_else(|| self.export_folder(), Path::to_path_buf);
+            (dir, Some(path.to_path_buf()))
+        };
+        self.open_media_storage(folder, selected);
+    }
+
+    pub(super) fn reveal_path(&mut self, path: &Path) {
+        self.reveal_target(path, path.is_dir());
+    }
+
+    pub(super) fn queue_job_target(&self, j: &vidcut_core::model::RenderJob) -> (PathBuf, bool) {
+        let recorded: Option<Vec<PathBuf>> = self
+            .snap
+            .jobs
+            .iter()
+            .rev()
+            .find(|info| info.render.as_deref() == Some(j.id.as_str()) && !info.outputs.is_empty())
+            .map(|info| info.outputs.iter().map(|o| o.path.clone()).collect());
+        let mut params = j.export.clone();
+        if params.output.is_relative()
+            && let Some(dir) = self.project_folder()
+        {
+            params.output = dir.join(&params.output);
+        }
+        crate::export::resolved_job_target(
+            &params,
+            &j.timeline,
+            None,
+            self.project(),
+            recorded.as_deref(),
+        )
+    }
+
+    pub(super) fn reveal_queue_job(&mut self, job: &str) -> std::result::Result<(), String> {
+        let Some(p) = self.project() else {
+            return Err("Open a project first".into());
+        };
+        let Some(j) = p.queue.iter().find(|j| j.id == job).cloned() else {
+            return Err(format!("no render job {job}"));
+        };
+        let (path, is_dir) = self.queue_job_target(&j);
+        self.reveal_target(&path, is_dir);
+        Ok(())
+    }
+
+    pub(super) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
+        approve_pending_reviews(&mut self.export.pending_review, job)
+    }
+
+    fn review_window(&mut self, ctx: &egui::Context) {
+        if self.export.pending_review.is_empty() {
+            return;
+        }
+        let items = self.export.pending_review.clone();
+        let mut open = true;
+        let mut close = false;
+        let mut approve: Vec<String> = Vec::new();
+        let mut approve_all = false;
+        let mut reveal: Option<PathBuf> = None;
+        super::dialog::window(ctx, "Review Before Upload", &mut open, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for item in &items {
+                        ui.group(|ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(RichText::new(&item.title).strong());
+                            for path in &item.outputs {
+                                ui.add(
+                                    egui::Label::new(dim(path.display().to_string())).truncate(),
+                                );
+                            }
+                            ui.horizontal(|ui| {
+                                if let Some(first) = item.outputs.first() {
+                                    if ui.small_button("Open Output").clicked() {
+                                        super::file_manager::open(first);
+                                    }
+                                    if ui.small_button("Reveal in Media Storage").clicked() {
+                                        reveal = Some(first.clone());
+                                    }
+                                }
+                                if ui.small_button("Approve").clicked() {
+                                    approve.push(item.job.clone());
+                                }
+                            });
+                        });
+                    }
+                });
+            super::dialog::footer(ui, |ui| {
+                approve_all = super::dialog::main_button(ui, "Approve All", true);
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if let Some(path) = reveal {
+            self.reveal_path(&path);
+        }
+        if approve_all || !open || close {
+            self.export.pending_review.clear();
+        } else if !approve.is_empty() {
+            self.export
+                .pending_review
+                .retain(|r| !approve.contains(&r.job));
+        }
+    }
+
+    fn media_storage_window(&mut self, ctx: &egui::Context) {
+        let Some(mut ms) = self.export.media_storage.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut add_path: Option<PathBuf> = None;
+        let mut close = false;
+        super::dialog::tool_window(ctx, "Media Storage", &mut open, [560.0, 440.0], |ui| {
+            ui.horizontal(|ui| {
+                let up = ms.folder.parent().map(Path::to_path_buf);
+                if ui
+                    .add_enabled(up.is_some(), egui::Button::new("Up"))
+                    .clicked()
+                    && let Some(parent) = up
+                {
+                    ms.folder = parent;
+                    ms.selected = None;
+                    ms.reload();
+                }
+                if ui.button("Refresh").clicked() {
+                    ms.reload();
+                }
+                if ui.button("Open File Location").clicked() {
+                    let target = ms.selected.as_deref().unwrap_or(ms.folder.as_path());
+                    super::file_manager::show(target);
+                }
+                ui.add(egui::Label::new(dim(ms.folder.display().to_string())).truncate());
+            });
+            ui.separator();
+            if let Some(sel) = &ms.selected
+                && !sel.exists()
+            {
+                super::dialog::note(ui, "File not rendered yet");
+            }
+            if let Some(err) = &ms.error {
+                super::dialog::warn(ui, err.clone());
+            } else if ms.entries.is_empty() {
+                super::dialog::note(ui, "Empty folder");
+            } else {
+                let mut open_dir: Option<PathBuf> = None;
+                let selected_key = ms
+                    .selected
+                    .as_ref()
+                    .map(|p| vidcut_core::dirs::canonical(p).unwrap_or_else(|_| p.clone()));
+                egui::ScrollArea::vertical()
+                    .max_height(310.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for e in &ms.entries {
+                            let is_sel = selected_key.as_ref().is_some_and(|k| {
+                                let ek = vidcut_core::dirs::canonical(&e.path)
+                                    .unwrap_or_else(|_| e.path.clone());
+                                &ek == k
+                            });
+                            let label = if e.is_dir {
+                                format!("{}/", e.name)
+                            } else {
+                                format!(
+                                    "{}  ({})",
+                                    e.name,
+                                    vidcut_core::export::format_file_size(e.size)
+                                )
+                            };
+                            let resp = ui.selectable_label(is_sel, label);
+                            if resp.clicked() {
+                                if e.is_dir {
+                                    open_dir = Some(e.path.clone());
+                                } else {
+                                    ms.selected = Some(e.path.clone());
+                                }
+                            }
+                            if resp.double_clicked() && !e.is_dir {
+                                super::file_manager::open(&e.path);
+                            }
+                        }
+                    });
+                if let Some(dir) = open_dir {
+                    ms.folder = dir;
+                    ms.selected = None;
+                    ms.reload();
+                }
+            }
+            let file_ready = ms.selected.as_ref().is_some_and(|p| p.is_file());
+            let has_project = self.project().is_some();
+            super::dialog::footer(ui, |ui| {
+                if super::dialog::main_button(ui, "Add to Media Pool", file_ready && has_project) {
+                    add_path = ms.selected.clone();
+                }
+                if ui
+                    .add_enabled(file_ready, egui::Button::new("Open"))
+                    .clicked()
+                    && let Some(p) = &ms.selected
+                {
+                    super::file_manager::open(p);
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if let Some(path) = add_path {
+            self.send("media.add", json!({ "paths": [path] }));
+        }
+        if open && !close {
+            self.export.media_storage = Some(ms);
+        }
     }
 
     fn quick_window(&mut self, ctx: &egui::Context) {
@@ -1463,14 +1869,20 @@ impl Workspace {
         d.planned = Some((params.clone(), rev));
         match local {
             Err(e) => d.plan_result = Some(Err(e)),
-            Ok(()) => d.plan = Some(Ask::send(&self.live, ctx, "export.plan", params)),
+            Ok(()) => {
+                d.plan_result = None;
+                d.plan = Some(Ask::send(&self.live, ctx, "export.plan", params));
+            }
         }
     }
 
+    pub(super) fn plan_fresh(&self, d: &Render) -> bool {
+        d.plan.is_none()
+            && d.planned.as_ref() == Some(&(d.params(), self.project().map_or(0, |p| p.rev)))
+    }
+
     pub(super) fn plan_ready(&self, d: &Render) -> bool {
-        matches!(d.plan_result, Some(Ok(_)))
-            && d.planned == Some((d.params(), self.project().map_or(0, |p| p.rev)))
-            && self.export.starting.is_none()
+        self.plan_fresh(d) && matches!(d.plan_result, Some(Ok(_))) && self.export.starting.is_none()
     }
 
     pub(super) fn save_preset_form(
@@ -1558,6 +1970,125 @@ impl Workspace {
         }
     }
 
+    pub(super) fn preset_transfer(
+        &mut self,
+        ctx: &egui::Context,
+        d: &mut Render,
+        size: (u32, u32),
+    ) {
+        let Some(state) = d.preset_io.take() else {
+            return;
+        };
+        d.preset_io = match state {
+            PresetTransfer::PickImport(p) => match p.take() {
+                None => Some(PresetTransfer::PickImport(p)),
+                Some(None) => None,
+                Some(Some(path)) => Some(PresetTransfer::Importing {
+                    ask: Ask::send(&self.live, ctx, "presets.import", json!({ "path": path })),
+                    path,
+                }),
+            },
+            PresetTransfer::Importing { ask, path } => match ask.take() {
+                None => Some(PresetTransfer::Importing { ask, path }),
+                Some(Ok(r)) => {
+                    if let Ok(p) = serde_json::from_value::<PresetInfo>(r.result["preset"].clone())
+                    {
+                        self.say(format!("Imported preset {}", p.title));
+                        d.use_preset(&p.on(size));
+                        d.error = None;
+                    }
+                    self.refresh_presets(ctx);
+                    None
+                }
+                Some(Err(e)) if e.code == vidcut_core::ErrorCode::InvalidEdit => {
+                    Some(PresetTransfer::ConfirmOverwrite {
+                        path,
+                        message: e.message,
+                    })
+                }
+                Some(Err(e)) => {
+                    d.error = Some(e.message);
+                    None
+                }
+            },
+            PresetTransfer::ConfirmOverwrite { path, message } => {
+                let mut choice = None;
+                let modal =
+                    egui::Modal::new(egui::Id::unique("preset-import-overwrite")).show(ctx, |ui| {
+                        ui.set_width(super::dialog::WIDTH);
+                        ui.heading("Replace Existing Preset?");
+                        ui.add(egui::Label::new(&message).wrap());
+                        super::dialog::footer(ui, |ui| {
+                            if super::dialog::main_button(ui, "Replace", true) {
+                                choice = Some(true);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(false);
+                            }
+                        });
+                    });
+                if choice.is_none() && escape_cancels(ctx, &modal) {
+                    choice = Some(false);
+                }
+                match choice {
+                    None => Some(PresetTransfer::ConfirmOverwrite { path, message }),
+                    Some(false) => None,
+                    Some(true) => Some(PresetTransfer::Importing {
+                        ask: Ask::send(
+                            &self.live,
+                            ctx,
+                            "presets.import",
+                            json!({ "path": path, "overwrite": true }),
+                        ),
+                        path,
+                    }),
+                }
+            }
+            PresetTransfer::PickExport(p, name) => match p.take() {
+                None => Some(PresetTransfer::PickExport(p, name)),
+                Some(None) => None,
+                Some(Some(mut path)) => {
+                    if path.extension().is_none() {
+                        path.set_extension("toml");
+                    }
+                    Some(PresetTransfer::Exporting(Ask::send(
+                        &self.live,
+                        ctx,
+                        "presets.export",
+                        json!({ "name": name, "path": path, "overwrite": true }),
+                    )))
+                }
+            },
+            PresetTransfer::Exporting(ask) => match ask.take() {
+                None => Some(PresetTransfer::Exporting(ask)),
+                Some(Ok(r)) => {
+                    let path = r.result["path"].as_str().unwrap_or_default();
+                    self.say(format!("Exported preset to {path}"));
+                    d.error = None;
+                    None
+                }
+                Some(Err(e)) => {
+                    d.error = Some(e.message);
+                    None
+                }
+            },
+            PresetTransfer::Updating(ask) => match ask.take() {
+                None => Some(PresetTransfer::Updating(ask)),
+                Some(Ok(_)) => {
+                    d.base = d.settings.clone();
+                    d.error = None;
+                    self.say(format!("Updated preset {}", d.preset));
+                    self.refresh_presets(ctx);
+                    None
+                }
+                Some(Err(e)) => {
+                    d.error = Some(e.message);
+                    None
+                }
+            },
+        };
+    }
+
     pub(super) fn watch_jobs(&mut self, now: f64) {
         let mut changed = false;
         let mut failed = false;
@@ -1566,6 +2097,27 @@ impl Workspace {
             if was != Some(j.state) && (was.is_none() || !j.unfinished()) {
                 changed = true;
                 failed |= j.state == JobState::Failed;
+                if was.is_some_and(|w| matches!(w, JobState::Queued | JobState::Running))
+                    && j.state == JobState::Done
+                    && j.render.is_some()
+                    && self.export.review_before_upload
+                {
+                    let id = j.render.clone().unwrap_or_else(|| j.id.clone());
+                    if !self.export.pending_review.iter().any(|r| r.job == id) {
+                        let outputs = j
+                            .outputs
+                            .iter()
+                            .flat_map(|o| {
+                                std::iter::once(o.path.clone()).chain(o.more.iter().cloned())
+                            })
+                            .collect();
+                        self.export.pending_review.push(ReviewJob {
+                            job: id,
+                            title: j.title.clone(),
+                            outputs,
+                        });
+                    }
+                }
             }
         }
         let jobs = self.snap.jobs.clone();
@@ -3152,6 +3704,19 @@ pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
                     });
             });
         }
+        super::dialog::row(ui, "Data Burn-In", |ui| {
+            let label = |b: DataBurnIn| match b {
+                DataBurnIn::SameAsProject => "Same as Project",
+                DataBurnIn::None => "None",
+            };
+            egui::ComboBox::from_id_salt("export-more-burn-in")
+                .selected_text(label(m.data_burn_in))
+                .show_ui(ui, |ui| {
+                    for b in [DataBurnIn::SameAsProject, DataBurnIn::None] {
+                        ui.selectable_value(&mut m.data_burn_in, b, label(b));
+                    }
+                });
+        });
         super::dialog::row(ui, "File Subfolder", |ui| {
             let mut text = m.folder.clone().unwrap_or_default();
             let edit = egui::TextEdit::singleline(&mut text).desired_width(220.0);
@@ -4222,5 +4787,56 @@ mod tests {
         .unwrap();
         r.load_job(&preset, &job, None).unwrap();
         assert_eq!(r.folder, "renders/v1.2");
+    }
+
+    #[test]
+    fn media_storage_lists_dirs_before_files_and_selects_target() {
+        let dir = std::env::temp_dir().join(format!("vidcut-media-storage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("z_dir")).unwrap();
+        std::fs::create_dir_all(dir.join("a_dir")).unwrap();
+        let target = dir.join("clip.mov");
+        std::fs::write(&target, b"123456").unwrap();
+        std::fs::write(dir.join("alpha.mp4"), b"12").unwrap();
+        let storage = super::MediaStorage::open(dir.clone(), Some(target.clone()));
+        let names: Vec<(&str, bool)> = storage
+            .entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.is_dir))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("a_dir", true),
+                ("z_dir", true),
+                ("alpha.mp4", false),
+                ("clip.mov", false),
+            ]
+        );
+        assert_eq!(storage.selected.as_deref(), Some(target.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn approve_pending_reviews_approves_one_rejects_unknown_and_clears_all() {
+        let mut pending = vec![
+            super::ReviewJob {
+                job: "r1".into(),
+                title: "Job 1".into(),
+                outputs: vec![std::path::PathBuf::from("a.mov")],
+            },
+            super::ReviewJob {
+                job: "r2".into(),
+                title: "Job 2".into(),
+                outputs: vec![std::path::PathBuf::from("b.mov")],
+            },
+        ];
+        assert!(super::approve_pending_reviews(&mut pending, Some("r9")).is_err());
+        assert_eq!(pending.len(), 2);
+        super::approve_pending_reviews(&mut pending, Some("r1")).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].job, "r2");
+        super::approve_pending_reviews(&mut pending, None).unwrap();
+        assert!(pending.is_empty());
     }
 }

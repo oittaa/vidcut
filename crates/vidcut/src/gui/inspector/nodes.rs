@@ -10,9 +10,14 @@ use vidcut_core::effect_keys::Keyed;
 use vidcut_core::model::Appearance;
 use vidcut_core::model::Background;
 use vidcut_core::model::BackgroundFill;
+use vidcut_core::model::BitmapMask;
 use vidcut_core::model::Blur;
+use vidcut_core::model::BlurClipping;
+use vidcut_core::model::BlurFilter;
 use vidcut_core::model::BorderLevel;
+use vidcut_core::model::BrushImage;
 use vidcut_core::model::CircleShape;
+use vidcut_core::model::ClipExtend;
 use vidcut_core::model::ColorType;
 use vidcut_core::model::Composition;
 use vidcut_core::model::Connect;
@@ -26,30 +31,39 @@ use vidcut_core::model::FitCharacters;
 use vidcut_core::model::GradientRepeat;
 use vidcut_core::model::GradientStop;
 use vidcut_core::model::GradientType;
+use vidcut_core::model::ImageColorSpace;
+use vidcut_core::model::ImageDepth;
 use vidcut_core::model::ImageEdges;
+use vidcut_core::model::ImageFormat;
 use vidcut_core::model::ImageSampling;
+use vidcut_core::model::ImageSource;
 use vidcut_core::model::InterpolationSpace;
 use vidcut_core::model::JoinStyle;
 use vidcut_core::model::Mandelbrot;
 use vidcut_core::model::MandelbrotGradient;
 use vidcut_core::model::MappingLevel;
+use vidcut_core::model::MaskChannel;
 use vidcut_core::model::Node;
 use vidcut_core::model::NoiseColoring;
 use vidcut_core::model::NumberConnect;
 use vidcut_core::model::NumberOutput;
+use vidcut_core::model::PaintMode;
 use vidcut_core::model::Plasma;
 use vidcut_core::model::PlasmaOperation;
 use vidcut_core::model::PointOutput;
+use vidcut_core::model::ProcessMode;
 use vidcut_core::model::RotationOrder;
 use vidcut_core::model::ShadingElement;
 use vidcut_core::model::ShadingMapping;
 use vidcut_core::model::SortBy;
 use vidcut_core::model::SubPixel;
+use vidcut_core::model::TabAlignment;
+use vidcut_core::model::TabStop;
 use vidcut_core::model::TextLayout;
 use vidcut_core::model::TextPlus;
 use vidcut_core::model::Tool;
 
-use super::controls::{Act, Inspector, Look, drag, key_acts, label, reset};
+use super::controls::{Act, Inspector, KeyMark, Look, drag, key_acts, label, reset};
 use super::effects::{check, choice_row};
 use super::fields::{FIELD_WIDTH, Key, NAME_WIDTH, Part, TEXT_SIZE_SPEED};
 
@@ -608,7 +622,8 @@ pub(super) fn text_row(
     let field = ui.add(
         egui::TextEdit::multiline(&mut text)
             .desired_rows(3)
-            .desired_width(NAME_WIDTH),
+            .desired_width(NAME_WIDTH)
+            .lock_focus(true),
     );
     if field.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
@@ -672,6 +687,114 @@ pub(super) fn ink_row(ui: &mut egui::Ui, slot: usize, s: &ShadingElement, acts: 
     }
     if reset(ui, set) {
         acts.push(element_set(slot, s.element, "color", json!(s.usual_ink())));
+    }
+    ui.end_row();
+}
+
+pub(super) fn tab_rows(
+    ui: &mut egui::Ui,
+    (slot, name): (usize, &str),
+    t: &TextPlus,
+    acts: &mut Vec<Act>,
+) {
+    let id = ui.make_persistent_id(("inspector-text-tab", slot, name));
+    let mut picked = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
+    if !t.tabs.is_empty() && picked >= t.tabs.len() {
+        picked = t.tabs.len() - 1;
+    }
+    label(ui, "Tab Stops", !t.tabs.is_empty());
+    ui.horizontal(|ui| {
+        for i in 0..t.tabs.len() {
+            if ui
+                .selectable_label(i == picked, (i + 1).to_string())
+                .clicked()
+            {
+                picked = i;
+            }
+        }
+        let can_add = t.tabs.len() < TextPlus::TABS;
+        if ui
+            .add_enabled(can_add, egui::Button::new("+"))
+            .on_hover_text("Add Tab Stop")
+            .clicked()
+        {
+            let mut next = t.tabs.clone();
+            let pos = TextPlus::usual_tab_position(next.len());
+            next.push(TabStop {
+                position: pos,
+                ..TabStop::default()
+            });
+            picked = next.len() - 1;
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+        if !t.tabs.is_empty() && ui.button("-").on_hover_text("Remove Tab Stop").clicked() {
+            let mut next = t.tabs.clone();
+            next.remove(picked);
+            picked = picked.min(next.len().saturating_sub(1));
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+    });
+    if reset(ui, !t.tabs.is_empty()) {
+        picked = 0;
+        acts.push(node_set(slot, "tabs", json!([])));
+    }
+    ui.data_mut(|d| d.insert_temp(id, picked));
+    ui.end_row();
+    let Some(stop) = t.tabs.get(picked).copied() else {
+        return;
+    };
+    let (lo, hi) = TextPlus::VALUES;
+    let usual_pos = TextPlus::usual_tab_position(picked);
+    label(ui, "Tab Position", stop.position != usual_pos);
+    let pos_id = ui.make_persistent_id(("inspector-text-tab-pos", slot, name, picked));
+    let mut pos = ui
+        .data(|d| d.get_temp::<f64>(pos_id))
+        .unwrap_or(stop.position);
+    let field = ui.add_sized(
+        [FIELD_WIDTH, 18.0],
+        egui::DragValue::new(&mut pos)
+            .speed(0.005)
+            .range(lo..=hi)
+            .fixed_decimals(3),
+    );
+    if field.dragged() {
+        ui.data_mut(|d| d.insert_temp(pos_id, pos));
+    }
+    if field.drag_stopped() || (field.changed() && !field.dragged()) {
+        ui.data_mut(|d| d.remove::<f64>(pos_id));
+        if pos != stop.position {
+            let mut next = t.tabs.clone();
+            next[picked].position = pos;
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+    }
+    if reset(ui, stop.position != usual_pos) {
+        ui.data_mut(|d| d.remove::<f64>(pos_id));
+        let mut next = t.tabs.clone();
+        next[picked].position = usual_pos;
+        acts.push(node_set(slot, "tabs", json!(next)));
+    }
+    ui.end_row();
+    label(ui, "Tab Alignment", stop.alignment != TabAlignment::Left);
+    egui::ComboBox::from_id_salt(("inspector-text-tab-align", slot, name, picked))
+        .selected_text(stop.alignment.label())
+        .show_ui(ui, |ui| {
+            for a in TabAlignment::ALL {
+                if ui
+                    .selectable_label(a == stop.alignment, a.label())
+                    .clicked()
+                    && a != stop.alignment
+                {
+                    let mut next = t.tabs.clone();
+                    next[picked].alignment = a;
+                    acts.push(node_set(slot, "tabs", json!(next)));
+                }
+            }
+        });
+    if reset(ui, stop.alignment != TabAlignment::Left) {
+        let mut next = t.tabs.clone();
+        next[picked].alignment = TabAlignment::Left;
+        acts.push(node_set(slot, "tabs", json!(next)));
     }
     ui.end_row();
 }
@@ -791,6 +914,71 @@ pub(super) fn element_name_row(
     ui.end_row();
 }
 
+fn clip_image_rows(
+    ui: &mut egui::Ui,
+    (slot, name): (usize, &str),
+    s: &ShadingElement,
+    own: &mut Vec<Act>,
+) {
+    let now = s.file().unwrap_or("");
+    let set = !now.is_empty();
+    label(ui, "Clip File", set);
+    ui.horizontal(|ui| {
+        let id = ui.make_persistent_id(("inspector-shading-clip-file", slot, name, s.element));
+        let typed = ui.data_mut(|d| d.get_temp::<String>(id));
+        let mut text = typed.unwrap_or_else(|| now.to_string());
+        let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(NAME_WIDTH - 56.0));
+        if field.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+        if field.lost_focus() && text != now {
+            own.push(node_set(slot, "image_file", json!(text)));
+        }
+        if ui.button("Browse").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title("Choose Image or Clip")
+                .pick_file()
+        {
+            own.push(node_set(slot, "image_file", json!(path.to_string_lossy())));
+        }
+    });
+    if reset(ui, set) {
+        own.push(node_set(slot, "image_file", json!("")));
+    }
+    ui.end_row();
+    let offset = s.offset_frame();
+    label(ui, "Clip Offset", offset != 0);
+    let (lo, hi) = ShadingElement::CLIP_OFFSETS;
+    let off_id = ui.make_persistent_id(("inspector-shading-clip-offset", slot, name, s.element));
+    let mut val = ui.data(|d| d.get_temp::<i64>(off_id)).unwrap_or(offset);
+    let field = ui.add_sized(
+        [FIELD_WIDTH, 18.0],
+        egui::DragValue::new(&mut val).speed(1.0).range(lo..=hi),
+    );
+    if field.dragged() {
+        ui.data_mut(|d| d.insert_temp(off_id, val));
+    }
+    if field.drag_stopped() || (field.changed() && !field.dragged()) {
+        ui.data_mut(|d| d.remove::<i64>(off_id));
+        if val != offset {
+            own.push(node_set(slot, "clip_offset", json!(val)));
+        }
+    }
+    if reset(ui, offset != 0) {
+        ui.data_mut(|d| d.remove::<i64>(off_id));
+        own.push(node_set(slot, "clip_offset", json!(0)));
+    }
+    ui.end_row();
+    let extends = (
+        &ClipExtend::ALL[..],
+        ClipExtend::label as fn(ClipExtend) -> &'static str,
+    );
+    let now = (s.extend(), ClipExtend::default());
+    choice_row(ui, (slot, "Clip Extend", "clip_extend"), now, extends, own);
+}
+
 pub(super) fn shading_rows(
     ui: &mut egui::Ui,
     i: &Inspector,
@@ -888,9 +1076,37 @@ pub(super) fn shading_rows(
         ColorType::Gradient => {
             let stops = (s.colors(), !s.stops.is_empty(), None);
             let name = format!("{} {e}", n.name);
-            gradient_rows(ui, (slot, &name), stops, &mut own);
+            gradient_rows(ui, (slot, &name), stops, None, &mut own);
         }
         ColorType::Image => {
+            let sources = (
+                &ImageSource::ALL[..],
+                ImageSource::label as fn(ImageSource) -> &'static str,
+            );
+            let now = (s.source(), ImageSource::default());
+            choice_row(
+                ui,
+                (slot, "Image Source", "image_source"),
+                now,
+                sources,
+                &mut own,
+            );
+            match s.source() {
+                ImageSource::Tool => {}
+                ImageSource::Clip => {
+                    clip_image_rows(ui, (slot, &n.name), &s, &mut own);
+                    ink_row(ui, slot, &s, &mut own);
+                }
+                ImageSource::Brush => {
+                    let brushes = (
+                        &BrushImage::ALL[..],
+                        BrushImage::label as fn(BrushImage) -> &'static str,
+                    );
+                    let now = (s.brush_image(), BrushImage::default());
+                    choice_row(ui, (slot, "Brush", "brush"), now, brushes, &mut own);
+                    ink_row(ui, slot, &s, &mut own);
+                }
+            }
             let samplings = (
                 &ImageSampling::ALL[..],
                 ImageSampling::label as fn(ImageSampling) -> &'static str,
@@ -1125,6 +1341,21 @@ pub(super) fn channels_folded(tool: &Tool, mut params: Value) -> Value {
             params[put] = json!(color);
         }
     }
+    if let Tool::Bitmap(b) = tool {
+        for (i, v) in [EffectValue::Low, EffectValue::High]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(x) = params.as_object_mut().and_then(|o| o.remove(&v.name())) else {
+                continue;
+            };
+            let mut range = (params.get("mask_range").cloned())
+                .and_then(|r| serde_json::from_value::<[f64; 2]>(r).ok())
+                .unwrap_or_else(|| b.range());
+            range[i] = x.as_f64().unwrap_or(range[i]);
+            params["mask_range"] = json!(range);
+        }
+    }
     params
 }
 
@@ -1132,6 +1363,7 @@ pub(super) fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
     (colors, set, space): (&[GradientStop], bool, Option<InterpolationSpace>),
+    keyed: Option<(Key, KeyMark)>,
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -1148,9 +1380,37 @@ pub(super) fn gradient_rows(
     let picked = ui.data(|d| d.get_temp::<usize>(picked_id)).unwrap_or(0);
     let picked = dragged.unwrap_or(picked).min(stops.len().saturating_sub(1));
     label(ui, "Gradient", set);
-    let width = ui.available_width().clamp(120.0, 240.0);
-    let size = egui::vec2(width, GRADIENT_HIGH + STOP_HIGH);
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let mut bar_rect = egui::Rect::NOTHING;
+    let mut bar_resp = None;
+    let mut width = 120.0;
+    ui.horizontal(|ui| {
+        width = ui.available_width().clamp(120.0, 200.0);
+        let size = egui::vec2(width, GRADIENT_HIGH + STOP_HIGH);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        bar_rect = rect;
+        bar_resp = Some(r);
+        if let Some((field, ref mark)) = keyed {
+            key_acts(ui, field, mark, acts);
+        }
+    });
+    let rect = bar_rect;
+    let r = bar_resp.expect("allocated above");
+    if let Some((field, ref mark)) = keyed {
+        let has = mark.on || mark.prev || mark.next;
+        r.context_menu(|ui| {
+            let text = if !has {
+                "Animate"
+            } else if mark.on {
+                "Remove Key"
+            } else {
+                "Set Key"
+            };
+            if ui.button(text).clicked() {
+                acts.push(Act::Toggle(field));
+                ui.close();
+            }
+        });
+    }
     let bar = egui::Rect::from_min_size(rect.min, egui::vec2(width, GRADIENT_HIGH));
     let painter = ui.painter_at(rect.expand(1.0));
     let columns = width.max(2.0) as usize;
@@ -1260,7 +1520,7 @@ pub(super) fn gradient_rows(
         }
     }
     if reset(ui, set) {
-        acts.push(node_set(slot, "stops", json!(Background::STOPS_USUAL)));
+        acts.push(node_set(slot, "stops", json!([])));
     }
     ui.end_row();
     if let Some(stop) = stops.get(picked) {
@@ -1332,8 +1592,15 @@ pub(super) fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty(), Some(b.space()));
-        gradient_rows(ui, (slot, &n.name), stops, acts);
+        let stops = (
+            b.colors(),
+            !b.stops.is_empty() || !b.stop_keys.is_empty(),
+            Some(b.space()),
+        );
+        let keyed = slot_node(slot)
+            .zip(i.part_mark(slot, None, V::Gradient))
+            .map(|(k, m)| (Key::Node(k, V::Gradient, 0), m));
+        gradient_rows(ui, (slot, &n.name), stops, keyed, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
             &GradientRepeat::ALL[..],
@@ -1404,8 +1671,15 @@ pub(super) fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty(), Some(f.space()));
-            gradient_rows(ui, (slot, &n.name), stops, acts);
+            let stops = (
+                f.colors(),
+                !f.stops.is_empty() || !f.stop_keys.is_empty(),
+                Some(f.space()),
+            );
+            let keyed = slot_node(slot)
+                .zip(i.part_mark(slot, None, V::Gradient))
+                .map(|(k, m)| (Key::Node(k, V::Gradient, 0), m));
+            gradient_rows(ui, (slot, &n.name), stops, keyed, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
                 &GradientRepeat::ALL[..],
@@ -1580,4 +1854,267 @@ pub(super) fn plasma_rows(
     value(ui, acts, V::BluePhase, "Blue Phase");
     value(ui, acts, V::AlphaPhase, "Alpha Phase");
     value(ui, acts, V::Blend, "Blend");
+}
+
+pub(super) fn bitmap_rows(
+    ui: &mut egui::Ui,
+    (i, trackers): (&Inspector, &[Hooked]),
+    (slot, n, b): (usize, &Node, &BitmapMask),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+    };
+    let filters = (
+        &BlurFilter::ALL[..],
+        BlurFilter::name as fn(BlurFilter) -> &'static str,
+    );
+    value(ui, acts, V::Level, "Level");
+    let filter = (b.filter(), BlurFilter::default());
+    choice_row(ui, (slot, "Filter", "filter"), filter, filters, acts);
+    if b.filter() == BlurFilter::MultiBox {
+        passes_row(ui, slot, (b.passes(), Blur::PASSES), acts);
+    }
+    value(ui, acts, V::SoftEdge, "Soft Edge");
+    if n.effect_mask.is_some() {
+        let paints = (
+            &PaintMode::ALL[..],
+            PaintMode::name as fn(PaintMode) -> &'static str,
+        );
+        let paint = (b.paint(), PaintMode::default());
+        choice_row(ui, (slot, "Paint Mode", "paint_mode"), paint, paints, acts);
+    }
+    check(ui, (slot, "Invert", b.invert, false), "invert", acts);
+    let channels = (
+        &MaskChannel::ALL[..],
+        MaskChannel::name as fn(MaskChannel) -> &'static str,
+    );
+    let channel = (b.channel(), MaskChannel::default());
+    choice_row(
+        ui,
+        (slot, "Channel", "mask_channel"),
+        channel,
+        channels,
+        acts,
+    );
+    value(ui, acts, V::Low, "Low");
+    value(ui, acts, V::High, "High");
+    let clip = b.clip();
+    label(ui, "Clip", clip != [true; 2]);
+    let mut to = clip;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut to[0], "Black");
+        ui.checkbox(&mut to[1], "White");
+    });
+    if reset(ui, clip != [true; 2]) {
+        to = [true; 2];
+    }
+    if to != clip {
+        acts.push(node_set(slot, "mask_clip", json!(to)));
+    }
+    ui.end_row();
+    let modes = (
+        &BlurClipping::MASK[..],
+        BlurClipping::name as fn(BlurClipping) -> &'static str,
+    );
+    let mode = (b.clipping(), BlurClipping::None);
+    choice_row(ui, (slot, "Clipping Mode", "clipping"), mode, modes, acts);
+}
+
+fn image_set(slot: usize, field: &str, value: Value) -> Act {
+    let mut img = json!({});
+    img[field] = value;
+    node_set(slot, "image", img)
+}
+
+fn image_choice_row<T: Copy + PartialEq + serde::Serialize>(
+    ui: &mut egui::Ui,
+    (slot, name, field): (usize, &str, &str),
+    (now, usual): (T, T),
+    (all, text): (&[T], fn(T) -> &'static str),
+    acts: &mut Vec<Act>,
+) {
+    let set = now != usual;
+    label(ui, name, set);
+    let mut next = None;
+    egui::ComboBox::from_id_salt(("inspector-image-choice", slot, field))
+        .selected_text(text(now))
+        .show_ui(ui, |ui| {
+            for &item in all {
+                if ui.selectable_label(item == now, text(item)).clicked() && item != now {
+                    next = Some(item);
+                }
+            }
+        });
+    if reset(ui, set) {
+        next = Some(usual);
+    }
+    if let Some(v) = next {
+        acts.push(image_set(slot, field, json!(v)));
+    }
+    ui.end_row();
+}
+
+pub(super) fn image_frame_default(opposite: Option<i64>, is_out: bool) -> i64 {
+    match (opposite, is_out) {
+        (Some(lo), true) => lo.max(0),
+        (Some(hi), false) => hi.min(0),
+        (None, _) => 0,
+    }
+}
+
+pub(super) fn image_frame_clamped(v: i64, opposite: Option<i64>, is_out: bool) -> i64 {
+    match (opposite, is_out) {
+        (Some(lo), true) => v.max(lo),
+        (Some(hi), false) => v.min(hi),
+        (None, _) => v,
+    }
+}
+
+fn image_frame_row(
+    ui: &mut egui::Ui,
+    (slot, name, field): (usize, &str, &str),
+    (now, opposite, is_out): (Option<i64>, Option<i64>, bool),
+    acts: &mut Vec<Act>,
+) {
+    let set = now.is_some();
+    label(ui, name, set);
+    let id = ui.scope_id().with(("image-frame", slot, field));
+    ui.horizontal(|ui| {
+        let mut on = set;
+        if ui.checkbox(&mut on, "").changed() {
+            let value = on.then(|| image_frame_default(opposite, is_out));
+            acts.push(image_set(slot, field, json!(value)));
+        }
+        if let Some(cur) = now {
+            let mut v = ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(cur);
+            let mut dv = egui::DragValue::new(&mut v).speed(1.0);
+            if let Some(bound) = opposite {
+                dv = match is_out {
+                    true => dv.range(bound..=i64::MAX),
+                    false => dv.range(i64::MIN..=bound),
+                };
+            }
+            let r = ui.add(dv);
+            if r.dragged() {
+                ui.data_mut(|d| d.insert_temp(id, v));
+            }
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                ui.data_mut(|d| d.remove::<i64>(id));
+                let next = image_frame_clamped(v, opposite, is_out);
+                if next != cur {
+                    acts.push(image_set(slot, field, json!(next)));
+                }
+            }
+        }
+    });
+    if reset(ui, set) {
+        acts.push(image_set(slot, field, Value::Null));
+    }
+    ui.end_row();
+}
+
+pub(super) fn image_rows(
+    ui: &mut egui::Ui,
+    slot: usize,
+    image: &ImageFormat,
+    pixels: [f64; 2],
+    acts: &mut Vec<Act>,
+) {
+    let auto_set = !image.auto_resolution;
+    label(ui, "Auto Resolution", auto_set);
+    let mut auto = image.auto_resolution;
+    if ui.checkbox(&mut auto, "").changed() {
+        acts.push(image_set(slot, "auto_resolution", json!(auto)));
+    }
+    if reset(ui, auto_set) {
+        acts.push(image_set(slot, "auto_resolution", json!(true)));
+    }
+    ui.end_row();
+    let dims = (
+        f64::from(ImageFormat::PIXELS.0),
+        f64::from(ImageFormat::PIXELS.1),
+    );
+    if image.auto_resolution {
+        fixed_row(ui, "Width", pixels[0]);
+        fixed_row(ui, "Height", pixels[1]);
+        fixed_row(ui, "Pixel Aspect X", 1.0);
+        fixed_row(ui, "Pixel Aspect Y", 1.0);
+    } else {
+        let w = image.width.map_or(pixels[0], f64::from);
+        let id = ui.scope_id().with(("image-width", slot));
+        if let Some(v) = number_row(ui, (id, "Width"), (w, pixels[0]), (dims, 1.0)) {
+            acts.push(image_set(slot, "width", json!(v.round() as u32)));
+        }
+        let h = image.height.map_or(pixels[1], f64::from);
+        let id = ui.scope_id().with(("image-height", slot));
+        if let Some(v) = number_row(ui, (id, "Height"), (h, pixels[1]), (dims, 1.0)) {
+            acts.push(image_set(slot, "height", json!(v.round() as u32)));
+        }
+        let aspect = image.aspect();
+        for (axis, name) in ["Pixel Aspect X", "Pixel Aspect Y"].into_iter().enumerate() {
+            let id = ui.scope_id().with(("image-aspect", slot, axis));
+            let now = (aspect[axis], ImageFormat::PIXEL_ASPECT[axis]);
+            if let Some(v) = number_row(ui, (id, name), now, (ImageFormat::PIXEL_ASPECTS, 0.01)) {
+                let mut to = aspect;
+                to[axis] = v;
+                acts.push(image_set(slot, "pixel_aspect", json!(to)));
+            }
+        }
+    }
+    let processes = (
+        &ProcessMode::ALL[..],
+        ProcessMode::label as fn(ProcessMode) -> &'static str,
+    );
+    image_choice_row(
+        ui,
+        (slot, "Process Mode", "process_mode"),
+        (image.process(), ProcessMode::default()),
+        processes,
+        acts,
+    );
+    let depths = (
+        &ImageDepth::ALL[..],
+        ImageDepth::label as fn(ImageDepth) -> &'static str,
+    );
+    image_choice_row(
+        ui,
+        (slot, "Depth", "depth"),
+        (image.depth(), ImageDepth::default()),
+        depths,
+        acts,
+    );
+    image_frame_row(
+        ui,
+        (slot, "Global In", "global_in"),
+        (image.global_in, image.global_out, false),
+        acts,
+    );
+    image_frame_row(
+        ui,
+        (slot, "Global Out", "global_out"),
+        (image.global_out, image.global_in, true),
+        acts,
+    );
+    let spaces = (
+        &ImageColorSpace::ALL[..],
+        ImageColorSpace::label as fn(ImageColorSpace) -> &'static str,
+    );
+    image_choice_row(
+        ui,
+        (slot, "Color Space", "color_space"),
+        (image.space(), ImageColorSpace::default()),
+        spaces,
+        acts,
+    );
+    label(ui, "Remove Curve", image.remove_curve);
+    let mut remove = image.remove_curve;
+    if ui.checkbox(&mut remove, "").changed() {
+        acts.push(image_set(slot, "remove_curve", json!(remove)));
+    }
+    if reset(ui, image.remove_curve) {
+        acts.push(image_set(slot, "remove_curve", json!(false)));
+    }
+    ui.end_row();
 }

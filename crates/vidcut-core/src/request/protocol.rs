@@ -263,6 +263,7 @@ impl Request {
                 | Self::GuiTimeline(_)
                 | Self::GuiStackedTimelines { .. }
                 | Self::GuiAudioZoom { .. }
+                | Self::GuiOfflineRef { .. }
                 | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
@@ -288,6 +289,8 @@ impl Request {
                 | Self::PresetsGet { .. }
                 | Self::PresetsSave { .. }
                 | Self::PresetsDelete { .. }
+                | Self::PresetsExport { .. }
+                | Self::PresetsImport { .. }
                 | Self::LooksList { .. }
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
@@ -414,7 +417,7 @@ impl Request {
                     | Self::ModelsCheck { .. }
                     | Self::ExportPlan(_)
                     | Self::ExportStart(_)
-                    | Self::RenderList {}
+                    | Self::RenderList { .. }
                     | Self::RenderStart { .. }
                     | Self::FrameRender { .. }
                     | Self::FrameScope { .. }
@@ -422,6 +425,8 @@ impl Request {
                     | Self::PresetsGet { .. }
                     | Self::PresetsSave { .. }
                     | Self::PresetsDelete { .. }
+                    | Self::PresetsExport { .. }
+                    | Self::PresetsImport { .. }
                     | Self::LooksList { .. }
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
@@ -470,6 +475,8 @@ impl Request {
             | Self::Probe { path }
             | Self::KeysExport { path, .. }
             | Self::KeysImport { path, .. }
+            | Self::PresetsExport { path, .. }
+            | Self::PresetsImport { path, .. }
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
             Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
@@ -518,6 +525,11 @@ impl Request {
                 .chain(set.video_monitor_lut.iter_mut())
                 .chain(set.color_viewer_lut.iter_mut())
                 .chain(set.scopes_lut.iter_mut())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect(),
+            Self::CompSet { change, .. } => change
+                .image_file
+                .iter_mut()
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
             _ => Vec::new(),

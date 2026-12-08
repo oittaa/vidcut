@@ -23,6 +23,8 @@ pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
         start_time: 0.0,
         video: Some(VideoInfo {
             codec: "h264".into(),
+            profile: None,
+            level: None,
             width: 1920,
             height: 1080,
             sar: [1, 1],

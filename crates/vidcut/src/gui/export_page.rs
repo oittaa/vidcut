@@ -6,8 +6,8 @@ use vidcut_core::request::ViewerMode;
 use vidcut_core::time::{RangeEnd, TimeSpec};
 
 use super::export::{
-    self, Ask, Picked, SavePreset, Tab, Update, audio_tab, file_tab, more_tab, plan_and_command,
-    subtitle_settings, video_tab,
+    self, Ask, Picked, PresetTransfer, Render, SavePreset, Tab, Update, audio_tab, file_tab,
+    more_tab, plan_and_command, subtitle_settings, video_tab,
 };
 use super::theme::{self, Deco};
 use super::workspace::{BOTTOM_SHARE, Workspace, dim, escape_cancels};
@@ -272,11 +272,10 @@ impl Workspace {
             }
         }
         let presets = self.export.presets.clone();
-        let title = presets
-            .iter()
-            .find(|p| p.name == d.preset)
-            .map_or(d.preset.clone(), |p| p.title.clone());
-        let user = presets.iter().any(|p| p.name == d.preset && p.user);
+        let active_preset = presets.iter().find(|p| p.name == d.preset);
+        let title = active_preset.map_or(d.preset.clone(), |p| p.title.clone());
+        let user = active_preset.is_some_and(|p| p.user);
+        let can_update = user && d.changed();
         ui.horizontal(|ui| {
             ui.add(
                 egui::Label::new(RichText::new(format!("Render Settings - {title}")).strong())
@@ -288,10 +287,46 @@ impl Workspace {
                         d.save = Some(SavePreset::new());
                         ui.close();
                     }
-                    let video = !d.settings.container.audio_only();
-                    let create = egui::Button::new("Create Additional Video Output");
-                    if ui.add_enabled(video, create).clicked() {
-                        d.add_output();
+                    if ui
+                        .add_enabled(can_update, egui::Button::new("Update Current Preset"))
+                        .clicked()
+                    {
+                        let (desc, quick) = active_preset
+                            .map(|p| (p.description.clone(), p.quick_export))
+                            .unwrap_or_default();
+                        d.preset_io = Some(PresetTransfer::Updating(Ask::send(
+                            &self.live,
+                            &ctx,
+                            "presets.save",
+                            json!({
+                                "name": d.preset,
+                                "title": title,
+                                "description": desc,
+                                "quick_export": quick,
+                                "settings": d.settings,
+                                "overwrite": true,
+                            }),
+                        )));
+                        ui.close();
+                    }
+                    if ui.button("Import Preset…").clicked() {
+                        let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+                        d.preset_io =
+                            Some(PresetTransfer::PickImport(Picked::ask(&ctx, move || {
+                                dialogs.pick_file("Import Preset", &folder, &["toml"])
+                            })));
+                        ui.close();
+                    }
+                    if ui.button("Export Preset…").clicked() {
+                        let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+                        let file = format!("{}.toml", d.preset);
+                        let name = d.preset.clone();
+                        d.preset_io = Some(PresetTransfer::PickExport(
+                            Picked::ask(&ctx, move || {
+                                dialogs.save_file("Export Preset", &folder, &file, &["toml"])
+                            }),
+                            name,
+                        ));
                         ui.close();
                     }
                     if ui
@@ -302,6 +337,13 @@ impl Workspace {
                         self.refresh_presets(&ctx);
                         ui.close();
                     }
+                    ui.separator();
+                    let video = !d.settings.container.audio_only();
+                    let create = egui::Button::new("Create Additional Video Output");
+                    if ui.add_enabled(video, create).clicked() {
+                        d.add_output();
+                        ui.close();
+                    }
                 });
             });
         });
@@ -309,6 +351,7 @@ impl Workspace {
         let ready = self.plan_ready(&d);
         let busy = self.export.busy();
         let editing = self.export.editing.clone();
+        let estimated = self.estimated_file_size(&d, (span_a, span_b));
         let mut add = false;
         let mut update = false;
         let mut cancel = false;
@@ -318,6 +361,12 @@ impl Workspace {
                 if let Some(e) = &d.error {
                     super::dialog::warn(ui, e.clone());
                 }
+                ui.horizontal(|ui| {
+                    ui.label(dim("Estimated File Size"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(vidcut_core::export::format_file_size(estimated));
+                    });
+                });
                 super::dialog::footer(ui, |ui| {
                     match editing.is_some() {
                         true => {
@@ -487,6 +536,7 @@ impl Workspace {
             self.export.filter_prompt = Some(FilterPrompt::SingleClip);
         }
         self.filter_prompts(&ctx, &mut d);
+        self.preset_transfer(&ctx, &mut d, size);
         self.refresh_plan(&ctx, &mut d);
         if add {
             self.start_render(&ctx, &mut d, None);
@@ -499,6 +549,68 @@ impl Workspace {
             self.export.leave_edit = None;
         }
         self.export.render = Some(d);
+    }
+
+    fn estimated_file_size(&self, d: &Render, (a, b): (i64, i64)) -> u64 {
+        if d.per_clip
+            && d.filter.is_some()
+            && self
+                .export
+                .strip
+                .as_ref()
+                .is_some_and(super::thumbnail_timeline::Strip::is_empty)
+        {
+            return 0;
+        }
+        if let Some(bytes) = plan_estimated_bytes(self.plan_fresh(d), d.plan_result.as_ref()) {
+            return bytes;
+        }
+        let frames = (b - a).max(0);
+        if frames == 0 {
+            return 0;
+        }
+        let Some(p) = self.project() else {
+            return 0;
+        };
+        let timeline = (p.width(), p.height());
+        let fps = p.fps();
+        let sample_rate = p.settings.sample_rate;
+        let buses = p.buses();
+        let channels = |settings: &vidcut_core::export::ExportSettings| -> Vec<u16> {
+            let Some(a) = &settings.audio else {
+                return Vec::new();
+            };
+            a.tracks()
+                .iter()
+                .map(|t| {
+                    t.channels.unwrap_or_else(|| {
+                        vidcut_core::model::Bus::position(&buses, &t.bus)
+                            .and_then(|i| u16::try_from(buses[i].format.channels()).ok())
+                            .unwrap_or(2)
+                    })
+                })
+                .collect()
+        };
+        let mut total = vidcut_core::export::estimated_size_bytes(
+            &d.settings,
+            timeline,
+            fps,
+            frames,
+            sample_rate,
+            &channels(&d.settings),
+        );
+        for m in &d.more {
+            let ms = m.settings(&d.settings);
+            total = total.saturating_add(vidcut_core::export::estimated_size_bytes(
+                &ms,
+                timeline,
+                fps,
+                frames,
+                sample_rate,
+                &channels(&ms),
+            ));
+        }
+        total
     }
 
     pub(super) fn edit_job(&mut self, id: &str) -> Result<(), String> {
@@ -720,7 +832,21 @@ impl Workspace {
             ui.label(RichText::new("Render Queue").strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("⋯", |ui| {
+                    if ui
+                        .checkbox(&mut self.export.show_all_projects, "Show All Projects")
+                        .changed()
+                    {
+                        self.refresh_render_queue(&ctx);
+                    }
+                    if ui.button("Refresh").clicked() {
+                        self.refresh_render_queue(&ctx);
+                        ui.close();
+                    }
                     ui.checkbox(&mut self.export.job_details, "Show Job Details");
+                    ui.checkbox(
+                        &mut self.export.review_before_upload,
+                        "Review Before Upload",
+                    );
                     ui.separator();
                     if ui.button("Clear Rendered").clicked() {
                         self.send("render.clear", json!({}));
@@ -767,7 +893,8 @@ impl Workspace {
                     }),
                 }
             });
-        if queue.is_empty() {
+        let has_others = self.export.show_all_projects && !self.export.other_queues.is_empty();
+        if queue.is_empty() && !has_others {
             ui.centered_and_justified(|ui| ui.label(dim("No jobs in queue")));
         } else {
             self.queue_rows(ui, &queue);
@@ -937,6 +1064,12 @@ impl Workspace {
                                         RichText::new(format!("Completed in {}", hms(*seconds)))
                                             .color(colors.ok),
                                     );
+                                    if self.export.pending_review.iter().any(|r| r.job == j.id) {
+                                        ui.label(
+                                            RichText::new("Ready for Review")
+                                                .color(ui.visuals().warn_fg_color),
+                                        );
+                                    }
                                 }
                                 (None, Some(RenderStatus::Cancelled)) => {
                                     ui.label(RichText::new("Job Cancelled").color(colors.error));
@@ -962,6 +1095,10 @@ impl Workspace {
                         moved = Some(((*from).clone(), i + 1));
                     }
                     r.context_menu(|ui| {
+                        if ui.button("Reveal in Media Storage").clicked() {
+                            menu = Some((j.id.clone(), QueueAction::Reveal));
+                            ui.close();
+                        }
                         if ui.button("Open File Location").clicked() {
                             menu = Some((j.id.clone(), QueueAction::Show));
                             ui.close();
@@ -973,9 +1110,100 @@ impl Workspace {
                         }
                     });
                 }
+                let mut open_project: Option<std::path::PathBuf> = None;
+                let mut other_reveal: Option<(std::path::PathBuf, bool)> = None;
+                let mut other_show: Option<(std::path::PathBuf, bool)> = None;
+                if self.export.show_all_projects {
+                    let others = self.export.other_queues.clone();
+                    for other in &others {
+                        for (oi, j) in other.jobs.iter().enumerate() {
+                            let place = egui::UiBuilder::new()
+                                .id_salt(("render-job-other", &other.project, &j.id))
+                                .sense(egui::Sense::click());
+                            let row = ui.scope_builder(place, |ui| {
+                                egui::Frame::group(ui.style()).show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(job_name(oi, j)).strong());
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("Open Project").clicked() {
+                                                    open_project = Some(other.project.clone());
+                                                }
+                                            },
+                                        );
+                                    });
+                                    let tl = other
+                                        .timelines
+                                        .get(&j.timeline)
+                                        .map_or(j.timeline.as_str(), String::as_str);
+                                    ui.add(
+                                        egui::Label::new(dim(format!("{} | {tl}", other.name)))
+                                            .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(dim(j
+                                            .export
+                                            .output
+                                            .display()
+                                            .to_string()))
+                                        .truncate(),
+                                    );
+                                    match &j.status {
+                                        Some(RenderStatus::Completed { seconds }) => {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Completed in {}",
+                                                    hms(*seconds)
+                                                ))
+                                                .color(colors.ok),
+                                            );
+                                        }
+                                        Some(RenderStatus::Cancelled) => {
+                                            ui.label(
+                                                RichText::new("Job Cancelled").color(colors.error),
+                                            );
+                                        }
+                                        Some(RenderStatus::Failed { error }) => {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!("Failed: {error}"))
+                                                        .color(colors.error),
+                                                )
+                                                .wrap(),
+                                            );
+                                        }
+                                        None => {}
+                                    }
+                                });
+                            });
+                            row.response.context_menu(|ui| {
+                                if ui.button("Reveal in Media Storage").clicked() {
+                                    other_reveal =
+                                        Some(super::export::foreign_job_target(other, j));
+                                    ui.close();
+                                }
+                                if ui.button("Open File Location").clicked() {
+                                    other_show = Some(super::export::foreign_job_target(other, j));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    }
+                }
                 let rest = ui.allocate_response(ui.available_size(), egui::Sense::click());
                 if rest.clicked() {
                     self.export.selected.clear();
+                }
+                if let Some(path) = open_project {
+                    self.send("project.open", json!({ "path": path }));
+                }
+                if let Some((path, is_dir)) = other_reveal {
+                    self.reveal_target(&path, is_dir);
+                }
+                if let Some((path, is_dir)) = other_show {
+                    super::export::show_location(&path, is_dir);
                 }
             });
         if let Some((i, keys)) = picked {
@@ -992,9 +1220,16 @@ impl Workspace {
                 self.send("render.remove", json!({ "jobs": [job] }))
             }
             Some((job, QueueAction::Edit)) => self.pencil(&job),
+            Some((job, QueueAction::Reveal)) => {
+                if let Some(j) = queue.iter().find(|j| j.id == job) {
+                    let (path, is_dir) = self.queue_job_target(j);
+                    self.reveal_target(&path, is_dir);
+                }
+            }
             Some((job, QueueAction::Show)) => {
                 if let Some(j) = queue.iter().find(|j| j.id == job) {
-                    super::file_manager::show(&j.export.output);
+                    let (path, is_dir) = self.queue_job_target(j);
+                    super::export::show_location(&path, is_dir);
                 }
             }
             Some((job, QueueAction::ClearStatus)) => {
@@ -1219,6 +1454,7 @@ pub(super) enum QueueStep {
 enum QueueAction {
     Remove,
     Edit,
+    Reveal,
     Show,
     ClearStatus,
 }
@@ -1463,4 +1699,44 @@ fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
         answer = Some(false);
     }
     answer
+}
+
+fn plan_estimated_bytes(
+    fresh: bool,
+    plan_result: Option<&std::result::Result<serde_json::Value, String>>,
+) -> Option<u64> {
+    if !fresh {
+        return None;
+    }
+    match plan_result {
+        Some(Ok(plan)) => plan["estimated_bytes"].as_u64(),
+        Some(Err(msg)) if msg.contains("no clip") || msg.contains("nothing to export") => Some(0),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::plan_estimated_bytes;
+
+    #[test]
+    fn plan_estimated_bytes_ignores_stale_plan_and_handles_singular_no_clip() {
+        let ok = Ok(json!({ "estimated_bytes": 12_345 }));
+        assert_eq!(plan_estimated_bytes(false, Some(&ok)), None);
+        assert_eq!(plan_estimated_bytes(true, Some(&ok)), Some(12_345));
+
+        let filtered: std::result::Result<serde_json::Value, String> =
+            Err("no clip in the range meets the clip filter".into());
+        assert_eq!(plan_estimated_bytes(false, Some(&filtered)), None);
+        assert_eq!(plan_estimated_bytes(true, Some(&filtered)), Some(0));
+
+        let empty_range: std::result::Result<serde_json::Value, String> =
+            Err("nothing to export in 0..0".into());
+        assert_eq!(plan_estimated_bytes(true, Some(&empty_range)), Some(0));
+
+        let other: std::result::Result<serde_json::Value, String> = Err("Choose a location".into());
+        assert_eq!(plan_estimated_bytes(true, Some(&other)), None);
+    }
 }

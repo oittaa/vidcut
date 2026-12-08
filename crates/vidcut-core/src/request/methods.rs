@@ -1537,9 +1537,12 @@ pub enum Request {
         #[serde(default)]
         across: bool,
     },
-    /// Delete a range on every unlocked track; ripples unless `lift` or
-    /// Ripple On is off. When the ripple moves the playhead, returns the
-    /// new `playhead`. When the timeline In and Out mark the range, they
+    /// Delete a range on unlocked tracks; ripples unless `lift` or Ripple On
+    /// is off. With `across` and `ripple`, ripples only tracks with Sync Lock
+    /// on (plus `track`, when deleting a selected gap). With `auto_select`,
+    /// lifts only tracks with Auto Select on and ripples tracks with Auto
+    /// Select or Sync Lock on. When the ripple moves the playhead, returns
+    /// the new `playhead`. When the timeline In and Out mark the range, they
     /// are cleared.
     #[serde(rename = "edit.delete_range")]
     EditDeleteRange {
@@ -1550,6 +1553,14 @@ pub enum Request {
         /// With `lift`, a gap is left.
         #[serde(default)]
         across: bool,
+        /// Limit the edit to unlocked tracks with Auto Select on (or Sync Lock
+        /// on too when rippling).
+        #[serde(default)]
+        auto_select: bool,
+        /// The track of a selected gap on the Edit page. That track and each
+        /// unlocked track with Sync Lock on ripple.
+        #[serde(default)]
+        track: Option<String>,
     },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
@@ -2048,6 +2059,10 @@ pub enum Request {
         /// media becomes a gap after the clip, where the edit ripples.
         #[serde(default)]
         extend: bool,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Change Clip Speed (R; decision D48): each clip plays at `speed`
     /// (2.0 twice as fast, 0.5 half, -1.0 backward, 0 a freeze frame). With
@@ -2061,6 +2076,10 @@ pub enum Request {
         speed: f64,
         #[serde(default)]
         ripple: Option<bool>,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
         #[serde(default)]
         at: Option<TimeSpec>,
         /// Where the Transform, Crop and Composite keyframes go. Default:
@@ -2100,6 +2119,10 @@ pub enum Request {
         /// Not with `ripple` true.
         #[serde(default)]
         overwrite: bool,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page. Not with `overwrite`.
+        #[serde(default)]
+        across: bool,
         /// Download the model of the Retime Process that the clips then use,
         /// if this computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.
@@ -2117,6 +2140,10 @@ pub enum Request {
         at: Option<TimeSpec>,
         #[serde(default)]
         ripple: Option<bool>,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Play the section under `at` (the playhead) in each clip backward, or
     /// forward with `backward: false`. The section turns at the speed
@@ -3570,6 +3597,17 @@ pub enum Request {
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
+    },
+    /// Mark Clip (X): set timeline In and Out around the clip (or gap) at `at`
+    /// (the playhead) on the lowest track. With `auto_select`, skips tracks
+    /// with Auto Select off.
+    #[serde(rename = "marks.clip")]
+    MarksClip {
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// Skip tracks with Auto Select off (Edit page).
+        #[serde(default)]
+        auto_select: bool,
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
@@ -6253,9 +6291,14 @@ pub enum Request {
         export: ExportParams,
     },
     /// The jobs of the render queue, from the top: the `id`, `timeline`,
-    /// `export` and `status` of each.
+    /// `export` and `status` of each. With `all_projects`, also lists queued
+    /// jobs from other known projects.
     #[serde(rename = "render.list")]
-    RenderList {},
+    RenderList {
+        /// Include render queue jobs from other known projects.
+        #[serde(default)]
+        all_projects: bool,
+    },
     /// Render jobs of the render queue, one after the other from the top.
     /// Each render is a job of `jobs.*`. Its result becomes the `status` of
     /// its queue job. With a running GUI, it returns at once with `started`:
@@ -6404,6 +6447,32 @@ pub enum Request {
     /// Delete a user preset.
     #[serde(rename = "presets.delete")]
     PresetsDelete { name: String },
+    /// Export a render preset (built-in or user) to a TOML file. Refuses an
+    /// existing file unless `overwrite` is set.
+    #[serde(rename = "presets.export")]
+    PresetsExport {
+        /// Preset name, as `presets.list` gives it.
+        name: String,
+        /// Destination `.toml` file path.
+        path: PathBuf,
+        /// Replace an existing file at `path`.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Import a render preset from a TOML file (as `presets.export` writes it)
+    /// into the user presets folder.
+    #[serde(rename = "presets.import")]
+    PresetsImport {
+        /// Source `.toml` file path.
+        path: PathBuf,
+        /// Override the preset name. Left out, uses the file's `name` field or
+        /// its file stem.
+        #[serde(default)]
+        name: Option<String>,
+        /// Replace a user preset of that name (or shadow a built-in one).
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// Looks: named styles for subtitle tracks and titles, built in and
     /// yours, `kind`'s only if given. A look file that can't be read is left
     /// out and listed in `refused` with why.
@@ -6969,6 +7038,9 @@ pub enum Request {
         /// `false` is Data Level Scopes, the default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         video_levels: Option<bool>,
+        /// Low Pass Filter across all scopes to smooth high-frequency noise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        low_pass: Option<bool>,
         /// What the Waveform shows: `y`, `cbcr` or `rgb`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waveform_mode: Option<crate::preferences::WaveformMode>,
@@ -6981,22 +7053,94 @@ pub enum Request {
         /// In RGB mode, the Waveform shows blue.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waveform_blue: Option<bool>,
+        /// Colorize the Waveform trace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_colorize: Option<bool>,
+        /// Draw unfiltered peak extents on the Waveform.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_extents: Option<bool>,
+        /// Waveform trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_brightness: Option<f64>,
+        /// Waveform graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_graticule: Option<f64>,
         /// What the Parade shows side by side: `rgb`, `yrgb` or `ycbcr`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parade_mode: Option<crate::preferences::ParadeMode>,
+        /// Colorize the Parade channels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_colorize: Option<bool>,
+        /// Draw unfiltered peak extents on the Parade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_extents: Option<bool>,
+        /// Parade trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_brightness: Option<f64>,
+        /// Parade graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_graticule: Option<f64>,
         /// The Vectorscope shows a line at the skin tone angle.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         skin_tone: Option<bool>,
+        /// Colorize the Vectorscope trace by chroma hue.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_colorize: Option<bool>,
+        /// Draw unfiltered outer chroma extents on the Vectorscope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_extents: Option<bool>,
+        /// Vectorscope trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_brightness: Option<f64>,
+        /// Vectorscope graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_graticule: Option<f64>,
+        /// Zoom the Vectorscope to 200%.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_zoom: Option<bool>,
+        /// Show the Vectorscope outer circle, crosshairs and targets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_show_graticule: Option<bool>,
+        /// Tonal range of pixels plotted in the Vectorscope: `all`, `low`, `mid` or `high`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_tone: Option<crate::preferences::VectorscopeTone>,
+        /// Upper luma limit of the Vectorscope Low range, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_low: Option<f64>,
+        /// Lower luma limit of the Vectorscope High range, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_high: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         histogram: Option<bool>,
         /// The bands of the Histogram: `rgb` or `yrgb`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         histogram_mode: Option<crate::preferences::HistogramMode>,
+        /// Histogram vertical gain, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        histogram_gain: Option<f64>,
+        /// Histogram graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        histogram_graticule: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chromaticity: Option<bool>,
         /// The graph of the CIE Chromaticity scope: `xy` or `uv`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chromaticity_mode: Option<crate::preferences::ChromaticityMode>,
+        /// Additional comparison gamut triangle on the CIE Chromaticity scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_gamut: Option<crate::preferences::ChromaticityGamut>,
+        /// CIE Chromaticity trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_brightness: Option<f64>,
+        /// CIE Chromaticity graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_graticule: Option<f64>,
+        /// Zoom the CIE Chromaticity graph to 200%.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_zoom: Option<bool>,
+        /// Show the CIE Chromaticity grid, ticks and axis labels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_show_graticule: Option<bool>,
     },
     /// Full screen or the enhanced viewer.
     /// `full_screen` fills the display with the viewer (Shift+F).
@@ -7360,9 +7504,11 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `path_settings`,
-        /// `bus_sends`, `pan`, `dialogue_leveler` or `insert` window. The
-        /// `pan` and `dynamics` windows also take a bus.
+        /// The track of the `inspector`, `equalizer`, `dynamics`,
+        /// `path_settings`, `bus_sends`, `pan`, `dialogue_leveler` or `insert`
+        /// window. With `inspector`, a track id opens Track mode on that audio
+        /// track, and leaving `track` out or empty switches to Clip mode.
+        /// The `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         /// The number of the insert of the `insert` window, from 1.
@@ -7422,6 +7568,22 @@ pub enum Request {
         /// of the Hue and Sat curves. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve_mode: Option<CurveMode>,
+        /// Show collinear Bezier handles on the selected anchor of the Custom
+        /// curves (`Editable Splines`). Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_splines: Option<bool>,
+        /// Which histogram the Curves palette draws behind the editor: `off`,
+        /// `input` (default) or `output`. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_histogram: Option<CurveHistogram>,
+        /// Open the Curves palette in its floating window (`Expand`). Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_expanded: Option<bool>,
+        /// The Soft Clip channel that the Curves palette edits, and its link.
+        /// Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soft_clip: Option<SoftClipEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7480,6 +7642,24 @@ pub enum Request {
         /// out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edit_job: Option<String>,
+        /// Show render queue jobs from all known projects on the `export`
+        /// page. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        show_all_projects: Option<bool>,
+        /// Pause completed render queue jobs for review before upload. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review_before_upload: Option<bool>,
+        /// Approve a pending Review Before Upload job by id (`r1`), or `""` to
+        /// approve and close all pending reviews. Left out, nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve_review: Option<String>,
+        /// Reload the render queue and other projects' queues from disk.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refresh_queue: Option<bool>,
+        /// Open Media Storage at this render queue job's output (`r1`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal_job: Option<String>,
         /// The current color group of the `color` page (`cg1`). Add into
         /// Current Group puts clips in it. A move of the playhead onto a
         /// clip of another group makes that group current. Left out, it
@@ -7748,6 +7928,21 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The Offline Reference Clip comparison overlay of the Edit page
+    /// Timeline Viewer. Each value left out stays. Answers what `gui.state`
+    /// does.
+    #[serde(rename = "gui.offline_ref")]
+    GuiOfflineRef {
+        /// Comparison mode: `off`, `wipe`, `mix` or `difference`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compare: Option<OfflineCompare>,
+        /// Wipe split or mix blend position, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// Swap the timeline and offline reference sides in `wipe` or `mix`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<bool>,
+    },
     /// The layout of the `edit` page, as the Workspace menu sets it.
     /// `dual_screen` shows the page on two screens: the viewers, the
     /// Inspector and the timeline on the first, and the Media Pool, the

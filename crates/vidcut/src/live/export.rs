@@ -1046,6 +1046,7 @@ impl Live {
             && matches!(
                 job.method.as_str(),
                 "export.plan"
+                    | "render.list"
                     | "presets.list"
                     | "presets.get"
                     | "looks.list"

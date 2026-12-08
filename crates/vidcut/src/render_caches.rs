@@ -21,6 +21,10 @@ fn known() -> Vec<PathBuf> {
     stored().into_iter().filter(|p| p.is_file()).collect()
 }
 
+pub fn known_projects() -> Vec<PathBuf> {
+    known()
+}
+
 pub fn remember(project: &Path) {
     let path = canonical(project);
     let mut all = stored();

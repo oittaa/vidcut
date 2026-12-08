@@ -1,11 +1,13 @@
 use vidcut_core::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
-    GradientType, InterpolationSpace, JoinStyle, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, NoiseColoring, PaintMode, PlasmaOperation, WindowMethod,
+    GradientType, ImageColorSpace, ImageDepth, InterpolationSpace, JoinStyle, MandelbrotGradient,
+    MaskChannel, MergeEdges, MergeOperator, NoiseColoring, PaintMode, PlasmaOperation,
+    WindowMethod,
 };
 use vidcut_core::place::{
-    Boxing, Escaping, Figure, Lookup, MAX_FOLDS, Making, Masks, Merging, Noising, Op, Outline,
-    Painting, Picturing, Program, Rippling, Shaping, Skying, Softening, Working,
+    Bitmaping, Boxing, Escaping, Figure, GeneratorPost, Lookup, MAX_FOLDS, Making, Masks, Merging,
+    Noising, Op, Outline, Painting, Picturing, Program, Rippling, Shaping, Skying, Softening,
+    Working,
 };
 
 use super::super::{Gpu, begin};
@@ -167,19 +169,40 @@ fn across_room<'a>(gpu: &Gpu, room: &'a mut Option<Texture>, (w, h): (u32, u32))
     room.get_or_insert_with(|| Texture::new(gpu, (w, h)))
 }
 
+fn down_room<'a>(gpu: &Gpu, room: &'a mut Option<Texture>, (w, h): (u32, u32)) -> &'a Texture {
+    if room.as_ref().is_some_and(|t| {
+        let size = t.texture.size();
+        size.width != w || size.height != h
+    }) {
+        *room = None;
+    }
+    room.get_or_insert_with(|| Texture::new(gpu, (w, h)))
+}
+
 fn axis_aligned([a, b, _, c, d, _]: [f64; 6]) -> bool {
     let scale = a.abs() + d.abs();
     b.abs() <= 1e-9 * scale && c.abs() <= 1e-9 * scale
 }
 
 pub(super) fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
-    let wide = m.widens && m.filter != FilterMethod::NearestNeighbor;
-    let Some(Lookup::Plane([[a, b, _], [c, d, _], [g, k, _]])) = m.step_map().filter(|_| wide)
-    else {
+    let Some(Lookup::Plane([[a, b, _], [c, d, _], [g, k, i]])) = m.step_map() else {
         return None;
     };
-    let flat = |v: f64| v.abs() <= 1e-9 * (a.abs() + d.abs());
-    if !(flat(b) && flat(c) && flat(g) && flat(k)) || (a.abs() <= 1.0 && d.abs() <= 1.0) {
+    let scale = a.abs() + d.abs();
+    if scale <= 1e-12 || i.abs() <= 1e-12 {
+        return None;
+    }
+    let flat = |v: f64| v.abs() <= 1e-9 * scale;
+    if !(flat(b) && flat(c) && flat(g) && flat(k)) {
+        return None;
+    }
+    let widens = m.widens && ((a / i).abs() > 1.0 || (d / i).abs() > 1.0);
+    let separable = match m.filter {
+        FilterMethod::NearestNeighbor => false,
+        FilterMethod::Box | FilterMethod::Linear => widens,
+        _ => true,
+    };
+    if !separable {
         return None;
     }
     if let Some(fold) = m.fold_map() {
@@ -204,7 +227,26 @@ pub(super) fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32
     Some((low as i32, (high - low + 1.0) as u32))
 }
 
-pub(super) fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec<u8> {
+pub(super) fn merge_rows(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
+    let [_, _, _, r, s, y] = m.turn?;
+    let (w, h) = (f64::from(w), f64::from(h));
+    let ends = [0.5, w - 0.5].map(|cx| [0.5, h - 0.5].map(|cy| r * cx + s * cy + y - 0.5));
+    let ends = ends.as_flattened();
+    let low = ends.iter().copied().fold(f64::INFINITY, f64::min).floor() - 1.0;
+    let high = ends
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        .floor()
+        + 2.0;
+    Some((low as i32, (high - low + 1.0) as u32))
+}
+
+pub(super) fn merge_bytes(
+    m: &Merging,
+    masked: bool,
+    separable: Option<(i32, Option<i32>)>,
+) -> Vec<u8> {
     let flat = |[a, b, e, c, d, f]: [f64; 6]| [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]];
     let (rows, kind, corners) = match m.step_map() {
         None => ([[0.0; 3]; 3], 0.0, [[0.0; 2]; 4]),
@@ -250,7 +292,11 @@ pub(super) fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec
         u3,
         u4,
         u5,
-        flag(across.is_some()),
+        match separable {
+            None => 0.0,
+            Some((_, None)) => 1.0,
+            Some((_, Some(_))) => 2.0,
+        },
         k0,
         k1,
         k2,
@@ -258,7 +304,7 @@ pub(super) fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec
         k3,
         k4,
         k5,
-        f64::from(across.unwrap_or_default()),
+        f64::from(separable.map_or(0, |s| s.0)),
         g,
         h,
         i,
@@ -274,7 +320,10 @@ pub(super) fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec
         ),
         None => (0.0, [0.0, 0.0], [0.0; 6], Vec::new()),
     };
-    floats.extend([fold_count, fw, fh, 0.0, q0, q1, q2, 0.0, q3, q4, q5, 0.0]);
+    let row_origin = f64::from(separable.and_then(|s| s.1).unwrap_or_default());
+    floats.extend([
+        fold_count, fw, fh, row_origin, q0, q1, q2, 0.0, q3, q4, q5, 0.0,
+    ]);
     for i in 0..MAX_FOLDS {
         match steps.get(i) {
             Some(s) => {
@@ -309,7 +358,7 @@ fn paint_bytes(p: &Painting, (w, h): (u32, u32)) -> Vec<u8> {
         f64::from(h),
         f64::from(p.samples),
         place_of(&InterpolationSpace::ALL, &p.space),
-        0.0,
+        p.aspect,
         0.0,
         0.0,
     ]);
@@ -340,6 +389,10 @@ fn noise_bytes(n: &Noising) -> Vec<u8> {
         place_of(&GradientRepeat::ALL, &n.repeat),
         f64::from(n.samples),
         place_of(&InterpolationSpace::ALL, &n.space),
+        n.aspect,
+        0.0,
+        0.0,
+        0.0,
     ]);
     float_bytes(&floats)
 }
@@ -352,7 +405,12 @@ fn ripple_bytes(r: &Rippling) -> Vec<u8> {
         })
         .collect();
     floats.extend(r.phases);
-    floats.extend([place_of(&PlasmaOperation::ALL, &r.operation), 0.0, 0.0, 0.0]);
+    floats.extend([
+        place_of(&PlasmaOperation::ALL, &r.operation),
+        r.aspect,
+        0.0,
+        0.0,
+    ]);
     float_bytes(&floats)
 }
 
@@ -389,12 +447,44 @@ fn escape_bytes(e: &Escaping) -> Vec<u8> {
         e.steps,
         place_of(&MandelbrotGradient::ALL, &e.method),
         e.curve,
-        0.0,
+        e.aspect,
         0.0,
     ];
     floats.extend(e.repeats);
     floats.extend(e.phases);
     float_bytes(&floats)
+}
+
+fn post_bytes(post: GeneratorPost) -> Vec<u8> {
+    let depth = match post.depth {
+        ImageDepth::Int8 => 1.0,
+        ImageDepth::Int16 => 2.0,
+        ImageDepth::Float16 => 3.0,
+        ImageDepth::Default | ImageDepth::Float32 => 0.0,
+    };
+    let curve = match post.remove_curve && post.space.has_curve() {
+        true => place_of(&ImageColorSpace::ALL, &post.space),
+        false => 0.0,
+    };
+    float_bytes(&[depth, curve, 0.0, 0.0])
+}
+
+fn bitmap_bytes(b: &Bitmaping, has_input: bool, pad: [u32; 2], target: (u32, u32)) -> Vec<u8> {
+    let channel = MaskChannel::ALL.iter().position(|c| *c == b.channel);
+    float_bytes(&[
+        channel.unwrap_or_default() as f64,
+        flag(b.clip[0]),
+        flag(b.clip[1]),
+        flag(has_input),
+        b.range[0],
+        b.range[1],
+        0.0,
+        0.0,
+        f64::from(pad[0]),
+        f64::from(pad[1]),
+        f64::from(target.0),
+        f64::from(target.1),
+    ])
 }
 
 fn frame_bind(
@@ -498,10 +588,12 @@ fn stops_buffer(gpu: &Gpu, storage: &mut StoragePool, stops: &[GradientStop]) ->
 fn made_into(
     gpu: &Gpu,
     worked: &mut Worked,
-    (making, to, spare, maps): (&Making, &Texture, &Texture, &[&Texture]),
+    (making, post, to, pair, maps): (&Making, GeneratorPost, &Texture, &[Texture; 2], &[&Texture]),
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let size = to.texture.size();
+    let dest = if post.needed() { &pair[1] } else { to };
+    let spare = &pair[0];
+    let size = dest.texture.size();
     match making {
         Making::Background(p) => {
             let stops = stops_buffer(gpu, &mut worked.storage, &p.stops);
@@ -514,7 +606,7 @@ fn made_into(
                 gpu,
                 (&gpu.blur().background, &bytes),
                 views,
-                &to.view,
+                &dest.view,
                 encoder,
             );
         }
@@ -522,9 +614,9 @@ fn made_into(
             let bytes = sky_bytes(s, (size.width, size.height));
             let sky = (&gpu.blur().day_sky, &bytes[..]);
             if s.exposure.is_none() {
-                draw_step(gpu, sky, Views::same(&spare.view), &to.view, encoder);
+                draw_step(gpu, sky, Views::same(&spare.view), &dest.view, encoder);
             } else {
-                draw_step(gpu, sky, Views::same(&to.view), &spare.view, encoder);
+                draw_step(gpu, sky, Views::same(&dest.view), &spare.view, encoder);
                 let light = sky_light(gpu, &mut worked.sky_light, spare, encoder);
                 let views = Views {
                     cells: Some(&light),
@@ -534,7 +626,7 @@ fn made_into(
                     gpu,
                     (&gpu.blur().sky_tone, &bytes),
                     views,
-                    &to.view,
+                    &dest.view,
                     encoder,
                 );
             }
@@ -542,7 +634,7 @@ fn made_into(
         Making::Mandelbrot(e) => {
             let bytes = escape_bytes(e);
             let level = (&gpu.blur().mandelbrot_level, &bytes[..]);
-            draw_step(gpu, level, Views::same(&to.view), &spare.view, encoder);
+            draw_step(gpu, level, Views::same(&dest.view), &spare.view, encoder);
             let span = escape_span(gpu, &mut worked.escape_span, spare, encoder);
             let views = Views {
                 cells: Some(&span),
@@ -552,7 +644,7 @@ fn made_into(
                 gpu,
                 (&gpu.blur().mandelbrot, &bytes),
                 views,
-                &to.view,
+                &dest.view,
                 encoder,
             );
         }
@@ -561,7 +653,7 @@ fn made_into(
                 gpu,
                 (&gpu.blur().plasma, &ripple_bytes(r)),
                 Views::same(&spare.view),
-                &to.view,
+                &dest.view,
                 encoder,
             );
         }
@@ -582,10 +674,19 @@ fn made_into(
                 gpu,
                 (&gpu.blur().noise, &noise_bytes(n)),
                 views,
-                &to.view,
+                &dest.view,
                 encoder,
             );
         }
+    }
+    if post.needed() {
+        draw_step(
+            gpu,
+            (&gpu.blur().generator_post, &post_bytes(post)),
+            Views::same(&dest.view),
+            &to.view,
+            encoder,
+        );
     }
 }
 
@@ -604,8 +705,18 @@ fn soft_reach(soft: Option<Softening>) -> [u32; 2] {
 
 fn mask_pads(shape: &Shaping, (w, h): (u32, u32), most: u32) -> [u32; 4] {
     let reach = soft_reach(shape.soft);
+    if !shape.beyond || reach == [0, 0] {
+        return [0; 4];
+    }
+    let size = [w, h];
+    let room = size.map(|s| most.saturating_sub(s) / 2);
+    if shape.bitmap.is_some() {
+        let px = reach[0].min(room[0]);
+        let py = reach[1].min(room[1]);
+        return [px, py, px, py];
+    }
     let points: Vec<[f64; 2]> = shape.figures.iter().flat_map(Figure::line).collect();
-    if !shape.beyond || reach == [0, 0] || points.is_empty() {
+    if points.is_empty() {
         return [0; 4];
     }
     let corner = match shape.join {
@@ -621,8 +732,6 @@ fn mask_pads(shape: &Shaping, (w, h): (u32, u32), most: u32) -> [u32; 4] {
             .fold(f64::NEG_INFINITY, f64::max)
             + near
     };
-    let size = [w, h];
-    let room = size.map(|s| most.saturating_sub(s) / 2);
     let pad = |k: usize, reaches: bool| match reaches {
         true => reach[k].min(room[k]),
         false => 0,
@@ -679,7 +788,7 @@ fn picture_bytes(p: &Picturing) -> Vec<u8> {
     ])
 }
 
-pub(super) fn mask_made<'a>(
+pub(super) fn mask_made<'a, 'b>(
     gpu: &Gpu,
     (scratch, room, padded, storage): (
         &[Texture; 2],
@@ -687,12 +796,17 @@ pub(super) fn mask_made<'a>(
         &mut Option<[Texture; 2]>,
         &mut StoragePool,
     ),
-    (masks, picture): (&Masks, Option<&wgpu::TextureView>),
+    (masks, resolve): (&Masks, &dyn Fn(usize) -> Option<&'b Texture>),
     encoder: &mut wgpu::CommandEncoder,
 ) -> &'a wgpu::TextureView {
     let size = scratch[0].texture.size();
     let most = gpu.device.limits().max_texture_dimension_2d;
     let mut kept: Option<usize> = None;
+    let picture = masks
+        .picture
+        .as_ref()
+        .and_then(|p| resolve(p.from))
+        .map(|t| &t.view);
     if let (Some(p), Some(view)) = (&masks.picture, picture) {
         let picked = (&gpu.blur().picture_mask, &picture_bytes(p)[..]);
         draw_step(gpu, picked, Views::same(view), &room[0].view, encoder);
@@ -709,21 +823,35 @@ pub(super) fn mask_made<'a>(
             }
         };
         let by = [f64::from(left), f64::from(top)];
-        let figures = match shape.figures.is_empty() {
-            true => &none[..],
-            false => &shape.figures[..],
-        };
         let mut from = 1;
-        for (i, figure) in figures.iter().enumerate() {
-            let figure = moved(figure, by);
-            let points = shape_points(gpu, storage, &figure);
-            let views = Views {
-                cells: Some(&points),
-                ..Views::same(&work[from].view)
-            };
-            let drawn = (&gpu.blur().shape, &shape_bytes(shape, &figure, i > 0)[..]);
-            draw_step(gpu, drawn, views, &work[1 - from].view, encoder);
+        if let Some(bm) = &shape.bitmap {
+            let src = bm.from.and_then(resolve);
+            let view = src.map_or(&work[from].view, |t| &t.view);
+            let bytes = bitmap_bytes(bm, src.is_some(), [left, top], (size.width, size.height));
+            draw_step(
+                gpu,
+                (&gpu.blur().bitmap_mask, &bytes),
+                Views::same(view),
+                &work[1 - from].view,
+                encoder,
+            );
             from = 1 - from;
+        } else {
+            let figures = match shape.figures.is_empty() {
+                true => &none[..],
+                false => &shape.figures[..],
+            };
+            for (i, figure) in figures.iter().enumerate() {
+                let figure = moved(figure, by);
+                let points = shape_points(gpu, storage, &figure);
+                let views = Views {
+                    cells: Some(&points),
+                    ..Views::same(&work[from].view)
+                };
+                let drawn = (&gpu.blur().shape, &shape_bytes(shape, &figure, i > 0)[..]);
+                draw_step(gpu, drawn, views, &work[1 - from].view, encoder);
+                from = 1 - from;
+            }
         }
         for (pipeline, bytes) in soft_steps(gpu.blur(), shape.soft) {
             let views = Views::same(&work[from].view);
@@ -761,10 +889,23 @@ pub(super) fn mask_made<'a>(
     &room[kept.unwrap_or(0)].view
 }
 
+fn scratch_for<'a>(
+    gpu: &Gpu,
+    base: &'a [Texture; 2],
+    sized: &'a mut Option<[Texture; 2]>,
+    want: wgpu::Extent3d,
+) -> &'a [Texture; 2] {
+    if base[0].texture.size() == want {
+        return base;
+    }
+    mask_room(gpu, sized, want)
+}
+
 #[derive(Default)]
 pub(in super::super) struct Composer {
     canvas: Option<Texture>,
     scratch: Option<[Texture; 2]>,
+    sized_scratch: Option<[Texture; 2]>,
     registers: Vec<Texture>,
     worked: Worked,
 }
@@ -797,7 +938,8 @@ impl Composer {
             .scratch
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
         let on = (canvas, &mut self.registers);
-        run(gpu, on, (scratch, &mut self.worked), program, encoder);
+        let room = (&*scratch, &mut self.sized_scratch, &mut self.worked);
+        run(gpu, on, room, program, encoder);
     }
 
     pub(in super::super) fn submitted(&mut self) {
@@ -809,7 +951,7 @@ impl Composer {
 pub(super) fn run(
     gpu: &Gpu,
     (canvas, registers): (&Texture, &mut Vec<Texture>),
-    (scratch, worked): (&[Texture; 2], &mut Worked),
+    (scratch, sized, worked): (&[Texture; 2], &mut Option<[Texture; 2]>, &mut Worked),
     program: &Program,
     encoder: &mut wgpu::CommandEncoder,
 ) {
@@ -835,8 +977,10 @@ pub(super) fn run(
         0 => canvas,
         k => &registers[k - 1],
     };
+    let resolve = |k: usize| Some(at(k));
     for stage in &program.stages {
         let to = at(stage.to);
+        let to_extent = to.texture.size();
         match &stage.op {
             Op::Clear => drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT))),
             Op::Work(working) => {
@@ -844,28 +988,35 @@ pub(super) fn run(
                     encoder.copy_texture_to_texture(
                         at(from).texture.as_image_copy(),
                         to.texture.as_image_copy(),
-                        size,
+                        to_extent,
                     );
                 }
                 let one = std::slice::from_ref(working);
-                let picture = working.masks.picture.as_ref().map(|p| &at(p.from).view);
-                effects_into(gpu, (to, picture), (scratch, worked), one, encoder);
+                let pair = scratch_for(gpu, scratch, sized, to_extent);
+                effects_into(gpu, (to, &resolve), (pair, worked), one, encoder);
             }
             Op::Merge(merging) => {
                 let (back, fore) = (at(stage.from[0]), at(stage.from[1]));
-                let picture = merging.masks.picture.as_ref().map(|p| &at(p.from).view);
                 let on = match merging.masks.is_empty() {
                     true => None,
                     false => {
-                        let room = mask_room(gpu, &mut worked.masks, size);
-                        let made = (scratch, room, &mut worked.padded, &mut worked.storage);
-                        Some(mask_made(gpu, made, (&merging.masks, picture), encoder))
+                        let pair = scratch_for(gpu, scratch, sized, to_extent);
+                        let room = mask_room(gpu, &mut worked.masks, to_extent);
+                        let made = (pair, room, &mut worked.padded, &mut worked.storage);
+                        Some(mask_made(gpu, made, (&merging.masks, &resolve), encoder))
                     }
                 };
                 let most = gpu.device.limits().max_texture_dimension_2d;
                 let to_size = (to.texture.width(), to.texture.height());
                 let columns = merge_columns(merging, to_size).filter(|&(_, count)| count <= most);
-                let bytes = merge_bytes(merging, on.is_some(), columns.map(|c| c.0));
+                let rows = columns
+                    .and_then(|_| merge_rows(merging, to_size))
+                    .filter(|&(_, count)| count <= most);
+                let bytes = merge_bytes(
+                    merging,
+                    on.is_some(),
+                    columns.map(|c| (c.0, rows.map(|r| r.0))),
+                );
                 let mut second = &fore.view;
                 if let Some((_, count)) = columns {
                     let room = across_room(gpu, &mut worked.across, (count, fore.texture.height()));
@@ -876,6 +1027,16 @@ pub(super) fn run(
                     let step = (&gpu.blur().merge_across, &bytes[..]);
                     draw_step(gpu, step, views, &room.view, encoder);
                     second = &room.view;
+                    if let Some((_, rcount)) = rows {
+                        let down = down_room(gpu, &mut worked.down, (count, rcount));
+                        let views = Views {
+                            second: &room.view,
+                            ..Views::same(&back.view)
+                        };
+                        let step = (&gpu.blur().merge_down, &bytes[..]);
+                        draw_step(gpu, step, views, &down.view, encoder);
+                        second = &down.view;
+                    }
                 }
                 let views = Views {
                     second,
@@ -892,9 +1053,10 @@ pub(super) fn run(
                 let inking = (&**text, to, &pictures[..]);
                 letters_into(gpu, worked, inking, encoder);
             }
-            Op::Make(making) => {
+            Op::Make(making, post) => {
                 let maps: Vec<&Texture> = stage.from.iter().map(|&k| at(k)).collect();
-                made_into(gpu, worked, (making, to, &scratch[0], &maps), encoder);
+                let pair = scratch_for(gpu, scratch, sized, to_extent);
+                made_into(gpu, worked, (making, *post, to, pair, &maps), encoder);
             }
         }
     }
