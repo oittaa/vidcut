@@ -31,16 +31,30 @@ fn under(p: &Project, id: &str, t: i64) -> Result<Clip> {
 }
 
 pub(super) fn latest_first(p: &Project, ids: &[String]) -> Vec<(String, bool)> {
-    let leads = linked::leads(p, ids);
-    let mut list: Vec<(i64, bool, String)> = linked::with_ties(p, ids)
+    let parts = linked::parts(p, ids);
+    let mut groups: Vec<(i64, String, Vec<String>)> = parts
+        .leads
         .into_iter()
-        .map(|id| {
-            let lead = leads.contains(&id);
-            (p.clip(&id).map_or(0, |c| c.start), lead, id)
+        .map(|lead| {
+            let start = p.clip(&lead).map_or(0, |c| c.start);
+            let rest = parts
+                .rest
+                .iter()
+                .filter(|(_, of)| *of == lead)
+                .map(|(id, _)| id.clone())
+                .collect();
+            (start, lead, rest)
         })
         .collect();
-    list.sort_by_key(|&(start, lead, _)| (std::cmp::Reverse(start), lead));
-    list.into_iter().map(|(_, lead, id)| (id, lead)).collect()
+    groups.sort_by_key(|&(start, _, _)| std::cmp::Reverse(start));
+    let mut list = Vec::new();
+    for (_, lead, rest) in groups {
+        for id in rest {
+            list.push((id, false));
+        }
+        list.push((lead, true));
+    }
+    list
 }
 
 fn sections(c: &Clip) -> (Vec<Section>, i64) {
@@ -937,7 +951,7 @@ pub(super) fn paste(
             None => last < first,
         };
         let mut n = c.clone();
-        n.source_in = if map[0].speed < 0.0 && !back {
+        n.source_in = if (map[0].speed < 0.0) != back {
             last
         } else {
             first

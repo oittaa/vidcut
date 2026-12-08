@@ -84,7 +84,7 @@ pub enum GuiChange {
     AudioZoom(f64),
     Workspace(Screens),
     Show(GuiPanel),
-    InspectTrack(String),
+    InspectTrack(Option<String>),
     Equalizer(String),
     Dynamics(String),
     PathSettings(String),

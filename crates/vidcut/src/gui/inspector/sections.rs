@@ -44,6 +44,28 @@ use super::controls::{
 use super::effects::{effects, model_needs, speed_section, tab_has, tint_bytes, with_model};
 use super::fields::{Direction, Key};
 
+pub(super) fn next_audio_track(
+    picked: Option<String>,
+    selected: &[String],
+    mixer_seen: &mut Vec<String>,
+    is_audio: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if picked.is_none() && *mixer_seen == selected {
+        return None;
+    }
+    let added = picked
+        .or_else(|| {
+            selected
+                .iter()
+                .rev()
+                .find(|id| !mixer_seen.contains(id))
+                .cloned()
+        })
+        .or_else(|| selected.last().cloned());
+    *mixer_seen = selected.to_vec();
+    added.filter(|id| is_audio(id))
+}
+
 impl Workspace {
     pub(super) fn generator_section(&mut self, ui: &mut egui::Ui, c: &Clip, acts: &mut Vec<Act>) {
         let rows = color_rows(c);
@@ -914,40 +936,43 @@ impl Workspace {
 
     pub(in crate::gui) fn inspect_audio_track(
         &mut self,
-        id: &str,
+        id: Option<&str>,
         ctx: &egui::Context,
     ) -> Result<(), String> {
-        let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
-        if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
-        }
+        let next = match id {
+            Some(id) => {
+                let p = self.project_shared().ok_or("Open a project first")?;
+                let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+                if !t.has_sound() {
+                    return Err(format!("{id} has no sound"));
+                }
+                Some(id.to_string())
+            }
+            None => None,
+        };
         self.close_track_form();
-        self.inspector.audio_track = Some(id.to_string());
+        self.inspector.audio_track = next;
         self.inspector.mixer_seen = self.mixer.selected.clone();
+        self.mixer.picked_track = None;
         self.show_panel(vidcut_core::request::GuiPanel::Inspector, ctx);
         Ok(())
     }
 
     pub(super) fn follow_selection(&mut self) {
-        if self.inspector.mixer_seen != self.mixer.selected {
-            let added = self
-                .mixer
-                .selected
-                .iter()
-                .rev()
-                .find(|id| !self.inspector.mixer_seen.contains(id))
-                .or_else(|| self.mixer.selected.last())
-                .cloned();
-            if let Some(id) = added
-                && self
+        let picked = self.mixer.picked_track.take();
+        let next = next_audio_track(
+            picked,
+            &self.mixer.selected,
+            &mut self.inspector.mixer_seen,
+            |id| {
+                self.snap
                     .project()
-                    .is_some_and(|p| p.track(&id).is_some_and(|t| t.has_sound()))
-            {
-                self.inspector.audio_track = Some(id);
-                self.close_track_form();
-            }
-            self.inspector.mixer_seen = self.mixer.selected.clone();
+                    .is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
+            },
+        );
+        if let Some(id) = next {
+            self.inspector.audio_track = Some(id);
+            self.close_track_form();
         }
         let s = &self.snap.selection;
         let now = (s.clips.clone(), s.cues.clone());

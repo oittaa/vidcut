@@ -114,7 +114,8 @@ Dialogue Leveler of a track:
 
 - `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A track of more than two channels has no slot.
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
-- `Workspace::audio_track_inspector` shows the audio track controls and the track Dialogue Leveler section in the Inspector. `Workspace::inspect_audio_track` opens it on a track.
+- `Workspace::audio_track_inspector` shows the audio track controls and the track Dialogue Leveler section in the Inspector. `Workspace::inspect_audio_track` switches between Track mode and Clip mode.
+- Volume, Mute and Pan in `Workspace::audio_track_inspector` read active track automation and write to `Recorder` during recording passes.
 - Each change in the window or the Inspector is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 
 Buses:

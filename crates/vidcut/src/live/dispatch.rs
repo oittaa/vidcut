@@ -35,6 +35,10 @@ use super::helpers::*;
 use super::player;
 use super::*;
 
+pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
+    track.filter(|t| !t.is_empty())
+}
+
 impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
         let request = envelope.request.clone();
@@ -760,9 +764,12 @@ impl Live {
             }
             Request::GuiShow {
                 panel: GuiPanel::Inspector,
-                track: Some(t),
+                track,
                 ..
-            } => self.gui_change(vec![GuiChange::InspectTrack(t)], |s| json!(s)),
+            } => self.gui_change(
+                vec![GuiChange::InspectTrack(inspector_track_target(track))],
+                |s| json!(s),
+            ),
             Request::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,

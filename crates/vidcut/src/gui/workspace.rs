@@ -576,7 +576,9 @@ impl Workspace {
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
-                live::GuiChange::InspectTrack(track) => self.inspect_audio_track(&track, ctx)?,
+                live::GuiChange::InspectTrack(track) => {
+                    self.inspect_audio_track(track.as_deref(), ctx)?
+                }
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,

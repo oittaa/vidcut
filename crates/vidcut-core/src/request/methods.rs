@@ -7421,8 +7421,9 @@ pub enum Request {
         panel: GuiPanel,
         /// The track of the `inspector`, `equalizer`, `dynamics`,
         /// `path_settings`, `bus_sends`, `pan`, `dialogue_leveler` or `insert`
-        /// window. With `inspector`, it opens the Inspector on that audio
-        /// track. The `pan` and `dynamics` windows also take a bus.
+        /// window. With `inspector`, a track id opens Track mode on that audio
+        /// track, and leaving `track` out or empty switches to Clip mode.
+        /// The `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         /// The number of the insert of the `insert` window, from 1.
