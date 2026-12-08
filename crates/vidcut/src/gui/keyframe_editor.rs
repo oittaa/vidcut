@@ -6,8 +6,8 @@ use eframe::egui::{
 };
 use egui_phosphor::regular::{
     ARROW_COUNTER_CLOCKWISE, ARROW_SQUARE_OUT, ARROWS_OUT_LINE_HORIZONTAL, BOUNDING_BOX,
-    CARET_DOWN, CARET_LEFT, CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND,
-    MAGNIFYING_GLASS_PLUS, PLUS, ROWS, SIDEBAR_SIMPLE, WAVE_SINE,
+    CARET_DOWN, CARET_LEFT, CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND, LINK_SIMPLE,
+    LINK_SIMPLE_BREAK, MAGNIFYING_GLASS_PLUS, PLUS, ROWS, SIDEBAR_SIMPLE, WAVE_SINE,
 };
 use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
@@ -21,7 +21,10 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::{EffectParam, KeyParam, LoopType, Page, StepType};
+use vidcut_core::request::{
+    EffectParam, KeyParam, KeyframeFilter, LoopType, Page, StepType, TimeRulerUnit,
+};
+use vidcut_core::shortcuts::{Action, Panel};
 use vidcut_core::validate::{GAIN, PAN};
 
 use super::inspector::{Shape as Frame, key_diamond, shape};
@@ -30,7 +33,7 @@ use super::theme;
 use super::timeline::geometry::SNAP_PX;
 use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim};
-use crate::live::PlayerId;
+use crate::live::{KeyframesState, PlayerId};
 
 const LABEL: f32 = 182.0;
 const DOT: f32 = 8.0;
@@ -274,6 +277,7 @@ struct Held {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RowAct {
     Curve,
+    Link(bool),
     Step(i64),
     Toggle,
     Reset,
@@ -461,7 +465,6 @@ enum Tool {
     Add,
 }
 
-#[derive(Default)]
 pub struct Editor {
     clip: Option<String>,
     selected: Vec<Mark>,
@@ -475,15 +478,17 @@ pub struct Editor {
     rows: Vec<KeyParam>,
     deleting: Option<Deleting>,
     boxing: Option<Boxing>,
-    seen: Vec<(Pos2, Mark)>,
+    seen: Vec<(Pos2, String, Mark)>,
     tray: bool,
     drag: Option<Drag>,
     pending: Option<Pending>,
     menu: Option<Mark>,
     menu_curve: bool,
     menu_tray: bool,
-    keyed_only: bool,
-    tray_all: bool,
+    tab_filter: KeyframeFilter,
+    tray_filter: KeyframeFilter,
+    picked_params: Vec<KeyParam>,
+    ruler: TimeRulerUnit,
     snap_off: bool,
     flat_off: bool,
     closed: Vec<Group>,
@@ -506,6 +511,56 @@ pub struct Editor {
     pub(super) window: super::window::Tool,
 }
 
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            clip: None,
+            selected: Vec::new(),
+            anchor: None,
+            tool: Tool::Pointer,
+            shape_box: None,
+            shaping: None,
+            handles_all: false,
+            tips_off: false,
+            strength: None,
+            rows: Vec::new(),
+            deleting: None,
+            boxing: None,
+            seen: Vec::new(),
+            tray: false,
+            drag: None,
+            pending: None,
+            menu: None,
+            menu_curve: false,
+            menu_tray: false,
+            tab_filter: KeyframeFilter::All,
+            tray_filter: KeyframeFilter::Keyed,
+            picked_params: Vec::new(),
+            ruler: TimeRulerUnit::Seconds,
+            snap_off: false,
+            flat_off: false,
+            closed: Vec::new(),
+            curves: Vec::new(),
+            names_off: false,
+            graph: false,
+            tray_graph: false,
+            graph_off: Vec::new(),
+            graph_active: None,
+            graph_scale: GraphScale::Normalized,
+            graph_zoom: 0.0,
+            graph_pan: None,
+            view: None,
+            held: None,
+            fresh: None,
+            grab: None,
+            tray_area: None,
+            panel_area: None,
+            focused: false,
+            window: super::window::Tool::default(),
+        }
+    }
+}
+
 impl Editor {
     pub(super) fn leave(&mut self) {
         self.drag = None;
@@ -518,6 +573,31 @@ impl Editor {
 
     pub(super) fn asking(&self) -> bool {
         self.deleting.is_some()
+    }
+
+    pub(super) fn reset_ui(&mut self) {
+        self.tab_filter = KeyframeFilter::All;
+        self.tray_filter = KeyframeFilter::Keyed;
+        self.picked_params.clear();
+        self.ruler = TimeRulerUnit::Seconds;
+        self.closed.clear();
+        self.curves.clear();
+        self.names_off = false;
+        self.graph = false;
+        self.tray_graph = false;
+        self.graph_off.clear();
+        self.graph_active = None;
+        self.graph_scale = GraphScale::Normalized;
+        self.graph_zoom = 0.0;
+        self.graph_pan = None;
+        self.view = None;
+        self.tool = Tool::Pointer;
+        self.shape_box = None;
+        self.shaping = None;
+        self.handles_all = false;
+        self.tips_off = false;
+        self.snap_off = false;
+        self.flat_off = false;
     }
 }
 
@@ -902,6 +982,63 @@ fn tick_step(ppf: f32, fps: f64) -> i64 {
         )
         .find(|&s| s >= need)
         .unwrap_or(3600.0 * fps) as i64
+}
+
+fn tick_step_frames(ppf: f32) -> i64 {
+    let need = f64::from(TICK_GAP / ppf.max(1e-3));
+    let mut base = 1.0;
+    loop {
+        for m in [1.0, 2.0, 5.0] {
+            let s = base * m;
+            if s >= need {
+                return s as i64;
+            }
+        }
+        base *= 10.0;
+        if base >= 1e9 {
+            return 1_000_000_000;
+        }
+    }
+}
+
+fn tick_step_for(ppf: f32, fps: f64, unit: TimeRulerUnit) -> i64 {
+    match unit {
+        TimeRulerUnit::Seconds => tick_step(ppf, fps),
+        TimeRulerUnit::Frames => tick_step_frames(ppf),
+    }
+}
+
+fn ruler_label(p: &Project, t: i64, unit: TimeRulerUnit) -> String {
+    match unit {
+        TimeRulerUnit::Seconds => p.timecode(t),
+        TimeRulerUnit::Frames => t.to_string(),
+    }
+}
+
+fn zoom_link_body(clip: &Clip, play: i64, on: bool) -> Value {
+    let picture = clip.picture.as_deref().cloned().unwrap_or_default();
+    let [zx, zy] = picture.sampled(clip.content_at(play) as f64).scale();
+    let mut params = json!({ "clips": [clip.id], "zoom_link": on, "at": play });
+    if on && zx != zy {
+        params["zoom"] = json!([zx, zx]);
+    }
+    params
+}
+
+fn dedup_params(params: Vec<KeyParam>) -> Vec<KeyParam> {
+    let mut out = Vec::new();
+    for p in params {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn active_tray_clip<'a>(clips: &'a [Clip], current: Option<&str>) -> Option<&'a Clip> {
+    current
+        .and_then(|id| clips.iter().find(|c| c.id == id))
+        .or_else(|| clips.first())
 }
 
 fn paired(param: KeyParam) -> bool {
@@ -1584,6 +1721,86 @@ fn lanes_of(clip: &Clip, keyed_only: bool) -> Vec<Lane> {
     out
 }
 
+fn filter_lanes(clip: &Clip, filter: KeyframeFilter, picked: &[KeyParam]) -> Vec<Lane> {
+    match filter {
+        KeyframeFilter::All => lanes_of(clip, false),
+        KeyframeFilter::Keyed => lanes_of(clip, true),
+        KeyframeFilter::Video => lanes_of(clip, false)
+            .into_iter()
+            .filter(|l| group_of(l.param) != Group::Audio)
+            .collect(),
+        KeyframeFilter::Selected => lanes_of(clip, false)
+            .into_iter()
+            .filter(|l| picked.contains(&l.param))
+            .collect(),
+    }
+}
+
+struct ParamMenu {
+    video: Vec<Vec<KeyParam>>,
+    audio: Vec<KeyParam>,
+    effects: Vec<(String, Vec<KeyParam>)>,
+}
+
+impl ParamMenu {
+    fn is_empty(&self) -> bool {
+        self.video.is_empty() && self.audio.is_empty() && self.effects.is_empty()
+    }
+}
+
+fn param_menu(clips: &[Clip]) -> ParamMenu {
+    let all: Vec<Vec<Lane>> = clips.iter().map(|c| lanes_of(c, false)).collect();
+    let mut video = Vec::new();
+    for group in GROUPS {
+        if group == Group::Audio {
+            continue;
+        }
+        let mut params = Vec::new();
+        for lane in all.iter().flatten().filter(|l| group_of(l.param) == group) {
+            if !params.contains(&lane.param) {
+                params.push(lane.param);
+            }
+        }
+        if !params.is_empty() {
+            video.push(params);
+        }
+    }
+    let mut audio = Vec::new();
+    for lane in all
+        .iter()
+        .flatten()
+        .filter(|l| group_of(l.param) == Group::Audio)
+    {
+        if !audio.contains(&lane.param) {
+            audio.push(lane.param);
+        }
+    }
+    let mut effects: Vec<(String, Vec<KeyParam>)> = Vec::new();
+    for (clip, lanes) in clips.iter().zip(&all) {
+        let count = clip.picture.as_ref().map_or(0, |p| p.effects.len());
+        for n in 0..count {
+            let name = effect_name(clip, n);
+            let params: Vec<KeyParam> = lanes
+                .iter()
+                .filter(|l| group_of(l.param) == Group::Effect(n))
+                .map(|l| l.param)
+                .collect();
+            if !params.is_empty()
+                && !effects
+                    .iter()
+                    .any(|(seen, ps)| *seen == name && *ps == params)
+            {
+                effects.push((name, params));
+            }
+        }
+    }
+    ParamMenu {
+        video,
+        audio,
+        effects,
+    }
+}
+
 fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
     let param = match v {
         PictureValue::Position => KeyParam::Position,
@@ -1765,35 +1982,68 @@ fn playhead(painter: &egui::Painter, map: TimeMap, rect: Rect, plot: Plot) {
 }
 
 impl Workspace {
+    pub(super) fn set_keyframes(
+        &mut self,
+        tab_filter: Option<KeyframeFilter>,
+        tray_filter: Option<KeyframeFilter>,
+        params: Option<Vec<KeyParam>>,
+        ruler: Option<TimeRulerUnit>,
+        reset: bool,
+    ) {
+        if reset {
+            self.key_editor.reset_ui();
+        }
+        if let Some(f) = tab_filter {
+            self.key_editor.tab_filter = f;
+        }
+        if let Some(f) = tray_filter {
+            self.key_editor.tray_filter = f;
+        }
+        if let Some(p) = params {
+            self.key_editor.picked_params = dedup_params(p);
+        }
+        if let Some(r) = ruler {
+            self.key_editor.ruler = r;
+        }
+    }
+
+    pub(super) fn keyframes_state(&self) -> KeyframesState {
+        KeyframesState {
+            tab_filter: self.key_editor.tab_filter,
+            tray_filter: self.key_editor.tray_filter,
+            params: self.key_editor.picked_params.clone(),
+            ruler: self.key_editor.ruler,
+        }
+    }
+
     fn first_clip(&self, p: &Project) -> Option<Clip> {
         let order = &self.snap.selection.order;
         order.iter().find_map(|id| p.key_holder(id))
     }
 
-    fn editor_clip(&mut self, p: &Project, tray: bool) -> Option<Clip> {
-        let clip = self.first_clip(p)?;
-        self.key_editor.tray = tray;
-        self.key_editor.seen.clear();
-        if self.key_editor.clip.as_deref() != Some(clip.id.as_str()) {
-            self.key_editor.clip = Some(clip.id.clone());
-            self.key_editor.selected.clear();
-            self.key_editor.anchor = None;
-            self.key_editor.strength = None;
-            self.key_editor.shape_box = None;
-            self.key_editor.shaping = None;
-            self.key_editor.rows.clear();
-            self.key_editor.boxing = None;
-            self.key_editor.drag = None;
-            self.key_editor.pending = None;
-            self.key_editor.menu = None;
-            self.key_editor.menu_curve = false;
-            self.key_editor.graph_active = None;
-            self.key_editor.view = None;
-            self.key_editor.held = None;
-            self.key_editor.fresh = None;
-            self.key_editor.grab = None;
+    fn switch_clip(&mut self, id: &str) {
+        if self.key_editor.clip.as_deref() == Some(id) {
+            return;
         }
-        Some(clip)
+        self.key_editor.clip = Some(id.to_string());
+        self.key_editor.selected.clear();
+        self.key_editor.anchor = None;
+        self.key_editor.strength = None;
+        self.key_editor.shape_box = None;
+        self.key_editor.shaping = None;
+        self.key_editor.rows.clear();
+        self.key_editor.boxing = None;
+        self.key_editor.drag = None;
+        self.key_editor.pending = None;
+        self.key_editor.menu = None;
+        self.key_editor.menu_curve = false;
+        self.key_editor.graph_active = None;
+        if !self.key_editor.tray {
+            self.key_editor.view = None;
+        }
+        self.key_editor.held = None;
+        self.key_editor.fresh = None;
+        self.key_editor.grab = None;
     }
 
     fn tray_clips(&self, p: &Project) -> Vec<Clip> {
@@ -1809,11 +2059,12 @@ impl Workspace {
         if self.key_editor.tray_graph {
             return TRAY_ROWS as f32 * (TRACK_H + gap) + gap;
         }
-        let keyed = !self.key_editor.tray_all;
+        let filter = self.key_editor.tray_filter;
+        let picked = &self.key_editor.picked_params;
         let rows: usize = self.project_shared().map_or(0, |p| {
             (self.tray_clips(&p).iter())
                 .map(|c| {
-                    let lanes = lanes_of(c, keyed);
+                    let lanes = filter_lanes(c, filter, picked);
                     let groups = groups_of(c)
                         .into_iter()
                         .filter(|g| lanes.iter().any(|l| group_of(l.param) == *g))
@@ -1856,14 +2107,21 @@ impl Workspace {
             snap: None,
             tray: true,
         };
-        let Some(clip) = self.editor_clip(&p, true) else {
+        self.key_editor.tray = true;
+        self.key_editor.seen.clear();
+        let Some(clip) = active_tray_clip(&clips, self.key_editor.clip.as_deref()).cloned() else {
             self.tray_header(ui, &clips, base, None);
             ui.label(dim(SELECT_ONE));
             return;
         };
-        let keyed = !self.key_editor.tray_all;
-        let lanes = lanes_of(&clip, keyed);
+        self.switch_clip(&clip.id);
+        let filter = self.key_editor.tray_filter;
+        let picked = self.key_editor.picked_params.clone();
+        let lanes = filter_lanes(&clip, filter, &picked);
         self.tray_header(ui, &clips, base, Some((&clip, &lanes)));
+        let filter = self.key_editor.tray_filter;
+        let picked = self.key_editor.picked_params.clone();
+        let lanes = filter_lanes(&clip, filter, &picked);
         self.select_fresh(&clip, &lanes);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
@@ -1902,18 +2160,33 @@ impl Workspace {
                 .id_salt("keyframe-tray")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    self.name_row(ui, &p, &clip, plot);
-                    self.key_rows(ui, &clip, &lanes, plot, &frame, shift.as_ref());
-                    for other in clips.iter().filter(|c| c.id != clip.id) {
-                        self.name_row(ui, &p, other, plot);
-                        self.passive_rows(ui, other, &lanes_of(other, keyed), plot);
+                    for c in &clips {
+                        let is_active = self.key_editor.clip.as_deref() == Some(c.id.as_str());
+                        let c_lanes = if c.id == clip.id {
+                            lanes.clone()
+                        } else {
+                            filter_lanes(c, filter, &picked)
+                        };
+                        let c_frame = shape(&p, c);
+                        let c_shift = is_active.then_some(shift.as_ref()).flatten();
+                        ui.push_id(&c.id, |ui| {
+                            self.name_row(ui, &p, c, plot);
+                            self.key_rows(ui, c, &c_lanes, plot, &c_frame, c_shift);
+                        });
                     }
                 });
         }
-        self.box_select(ui, rect, &clip);
-        let live = live_marks(&lanes, shift.as_ref());
+        let active_after =
+            active_tray_clip(&clips, self.key_editor.clip.as_deref()).unwrap_or(&clip);
+        let (active_lanes, active_shift) = if active_after.id == clip.id {
+            (lanes, shift)
+        } else {
+            (filter_lanes(active_after, filter, &picked), None)
+        };
+        self.box_select(ui, rect, active_after);
+        let live = live_marks(&active_lanes, active_shift.as_ref());
         self.key_editor.selected.retain(|m| live.contains(m));
-        self.finish_drag(ui, &clip, &lanes, p.rev);
+        self.finish_drag(ui, active_after, &active_lanes, p.rev);
     }
 
     fn tray_header(
@@ -1944,7 +2217,11 @@ impl Workspace {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.menu_button(DOTS_THREE, |ui| match &state {
-                        Some(state) if graph => curve_menu(ui, editor, state, &mut acts),
+                        Some(state) if graph => {
+                            curve_menu(ui, editor, state, &mut acts);
+                            ui.separator();
+                            reset_ui_item(ui, editor);
+                        }
                         _ => tray_display_menu(ui, editor, clips),
                     });
                 });
@@ -1974,81 +2251,65 @@ impl Workspace {
         playhead(&painter, map, rect, plot);
     }
 
-    fn passive_rows(&mut self, ui: &mut egui::Ui, clip: &Clip, lanes: &[Lane], plot: Plot) {
-        let all = lanes_of(clip, false);
-        for group in groups_of(clip) {
-            let members: Vec<&Lane> = lanes
-                .iter()
-                .filter(|l| group_of(l.param) == group)
-                .collect();
-            if members.is_empty() {
-                continue;
-            }
-            let open = !self.key_editor.closed.contains(&group);
-            let mut flip = false;
-            let (rect, _) = row(ui, GROUP_H, plot, |ui| {
-                let icon = if open { CARET_DOWN } else { CARET_RIGHT };
-                let text = RichText::new(format!("{icon} {}", group_name(group, clip))).small();
-                flip = ui.add(egui::Button::new(text).frame(false)).clicked();
-            });
-            let times: Vec<f64> = (members.iter())
-                .flat_map(|l| l.keys.iter().map(|k| clip.key_time(k.frame)))
-                .collect();
-            passive_keys(ui, clip, rect, plot, &times, theme::colors().text);
-            if flip {
-                if open {
-                    self.key_editor.closed.push(group);
-                } else {
-                    self.key_editor.closed.retain(|g| *g != group);
-                }
-            }
-            if !open {
-                continue;
-            }
-            for lane in members {
-                let color = hue(&all, lane.param);
-                let (rect, _) = row(ui, TRACK_H, plot, |ui| {
-                    let (dot_at, _) = ui.allocate_exact_size(vec2(DOT, DOT), Sense::hover());
-                    ui.painter()
-                        .circle_filled(dot_at.center(), DOT / 2.0 - 1.0, color);
-                    ui.add(
-                        egui::Label::new(RichText::new(lane_name(lane.param)).small())
-                            .selectable(false),
-                    );
-                });
-                let times: Vec<f64> = lane.keys.iter().map(|k| clip.key_time(k.frame)).collect();
-                passive_keys(ui, clip, rect, plot, &times, theme::colors().text_dim);
-            }
-        }
-    }
-
     pub(super) fn keyframe_panel(&mut self, ui: &mut egui::Ui) {
         self.key_editor.panel_area = Some(ui.max_rect());
         let Some(p) = self.project_shared() else {
             ui.label(dim(SELECT_ONE));
             return;
         };
-        let Some(clip) = self.editor_clip(&p, false) else {
+        let Some(clip) = self.first_clip(&p) else {
             ui.label(dim(SELECT_ONE));
             return;
         };
-        let lanes = lanes_of(&clip, self.key_editor.keyed_only);
-        self.select_fresh(&clip, &lanes);
+        self.key_editor.tray = false;
+        self.key_editor.seen.clear();
+        let tray_keeps = self.key_tray
+            && self
+                .key_editor
+                .clip
+                .as_deref()
+                .is_some_and(|id| self.tray_clips(&p).iter().any(|c| c.id == id));
+        if !tray_keeps {
+            self.switch_clip(&clip.id);
+        }
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let lanes = filter_lanes(
+            &clip,
+            self.key_editor.tab_filter,
+            &self.key_editor.picked_params,
+        );
+        if active {
+            self.select_fresh(&clip, &lanes);
+        }
         let rev = p.rev;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
             self.key_editor.boxing = None;
             self.key_editor.shaping = None;
         }
-        self.expire_pending(&clip, rev);
+        if active {
+            self.expire_pending(&clip, rev);
+        }
         let play = self.snap.timeline.position;
         let view = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
         self.key_header(ui, &p, (&clip, &lanes), view, play);
+        let lanes = filter_lanes(
+            &clip,
+            self.key_editor.tab_filter,
+            &self.key_editor.picked_params,
+        );
         if lanes.is_empty() {
-            ui.label(dim("No Keyframes"));
+            let msg = match self.key_editor.tab_filter {
+                KeyframeFilter::Video => "No Video Parameters",
+                KeyframeFilter::Selected => "No Selected Parameters",
+                _ => "No Keyframes",
+            };
+            ui.label(dim(msg));
             return;
         }
-        let shift = self.shown_shift(ui, &clip, &lanes);
+        let shift = active
+            .then(|| self.shown_shift(ui, &clip, &lanes))
+            .flatten();
         let (lo, hi) = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
         let frame = shape(&p, &clip);
         let area = ui.available_rect_before_wrap();
@@ -2099,13 +2360,18 @@ impl Workspace {
                     self.key_rows(ui, &clip, &lanes, plot, &frame, shift.as_ref());
                 });
         }
-        self.box_select(ui, area, &clip);
-        let live = live_marks(&lanes, shift.as_ref());
-        self.key_editor.selected.retain(|m| live.contains(m));
+        let active_after = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        if active_after {
+            self.box_select(ui, area, &clip);
+            let live = live_marks(&lanes, shift.as_ref());
+            self.key_editor.selected.retain(|m| live.contains(m));
+        }
         self.key_scroll(ui, &clip, &lanes, plot);
         self.key_bar(ui, &p, &clip, &lanes, &frame);
         self.zoom_view(ui, area, &clip, plot);
-        self.finish_drag(ui, &clip, &lanes, rev);
+        if active_after {
+            self.finish_drag(ui, &clip, &lanes, rev);
+        }
     }
 
     fn key_rows(
@@ -2163,18 +2429,54 @@ impl Workspace {
     }
 
     fn keys_in_view(&self) -> bool {
-        self.tab_shown() || self.key_tray
+        matches!(self.effects_page.page, Page::Cut | Page::Edit)
+            && (self.tab_shown() || self.key_tray)
     }
 
     fn tab_shown(&self) -> bool {
         match self.effects_page.page {
             Page::Edit => self.edit_page.keyframes,
-            _ => self.left == LeftTab::Keyframes,
+            Page::Cut => self.left == LeftTab::Keyframes,
+            _ => false,
         }
     }
 
     fn tab_docked(&self) -> bool {
         self.tab_shown() && !(self.effects_page.page == Page::Edit && self.edit_page.key_window)
+    }
+
+    pub(super) fn keyframe_keys(&mut self, ctx: &egui::Context) {
+        if self.snap.project.is_none() || !self.key_editor.focused || !self.keys_in_view() {
+            return;
+        }
+        let bindings = self.snap.bindings.clone();
+        let mut mine: Vec<Action> = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let Some((action, repeat)) =
+                    super::shortcuts::owner(&bindings, Panel::Keyframes, e)
+                else {
+                    return true;
+                };
+                if !repeat {
+                    mine.push(action);
+                }
+                false
+            });
+        });
+        let struck = |a: Action| mine.contains(&a);
+        if struck(Action::CopyKeyframes) {
+            self.copy_editor_keys(false);
+        }
+        if struck(Action::CutKeyframes) {
+            self.copy_editor_keys(true);
+        }
+        if struck(Action::PasteKeyframes) {
+            self.paste_editor_keys();
+        }
+        if struck(Action::DeleteKeyframes) {
+            self.delete_editor_keys();
+        }
     }
 
     pub(super) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
@@ -2223,12 +2525,12 @@ impl Workspace {
         true
     }
 
-    pub(super) fn copy_editor_keys(&mut self, cut: bool) -> bool {
-        if !self.key_editor.focused || self.key_editor.selected.is_empty() {
-            return false;
+    fn copy_editor_keys(&mut self, cut: bool) {
+        if self.key_editor.selected.is_empty() {
+            return;
         }
         let Some(id) = self.key_editor.clip.clone() else {
-            return false;
+            return;
         };
         let marks = &self.key_editor.selected;
         let keys: Vec<Value> = unique_params(marks)
@@ -2237,7 +2539,7 @@ impl Workspace {
             .map(|param| json!({ "param": param, "frames": frames_of(marks, param) }))
             .collect();
         if keys.is_empty() {
-            return true;
+            return;
         }
         let method = if cut {
             self.key_editor.selected.retain(|m| fixed(m.param));
@@ -2247,18 +2549,14 @@ impl Workspace {
         };
         self.send(method, json!({ "clip": id, "keys": keys }));
         self.timeline.keys_copied = None;
-        true
     }
 
-    pub(super) fn paste_editor_keys(&mut self) -> bool {
-        if !self.key_editor.focused {
-            return self.paste_line_keys() || self.snap.key_clipboard > 0;
-        }
+    fn paste_editor_keys(&mut self) {
         if self.snap.key_clipboard == 0 {
-            return true;
+            return;
         }
         let Some(p) = self.project_shared() else {
-            return true;
+            return;
         };
         let selection = &self.snap.selection;
         let clips: Vec<&String> = selection
@@ -2268,7 +2566,6 @@ impl Workspace {
             .filter(|id| p.key_holder(id).is_some())
             .collect();
         self.send("keyframes.paste", json!({ "clips": clips }));
-        true
     }
 
     pub(super) fn nudge_keys(&mut self, step: Nudge) {
@@ -2345,6 +2642,7 @@ impl Workspace {
     }
 
     fn start_box(&mut self, ui: &egui::Ui, clip: &Clip, pos: Pos2) {
+        self.switch_clip(&clip.id);
         let origin = ui.input(|i| i.pointer.press_origin().unwrap_or(pos));
         self.key_editor.boxing = Some(Boxing {
             clip: clip.id.clone(),
@@ -2383,8 +2681,8 @@ impl Workspace {
             return;
         }
         let mut chosen = Vec::new();
-        for (at, m) in &self.key_editor.seen {
-            if rect.contains(*at) && !chosen.contains(m) {
+        for (at, id, m) in &self.key_editor.seen {
+            if id == &clip.id && rect.contains(*at) && !chosen.contains(m) {
                 chosen.push(*m);
             }
         }
@@ -2392,7 +2690,7 @@ impl Workspace {
         self.key_editor.boxing = None;
     }
 
-    pub(super) fn delete_editor_keys(&mut self) -> bool {
+    fn delete_editor_keys(&mut self) -> bool {
         if !self.keys_in_view() || self.key_editor.selected.is_empty() {
             return false;
         }
@@ -2417,17 +2715,30 @@ impl Workspace {
 
     fn key_target(&self) -> Result<Target, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let clip = self
-            .first_clip(&p)
-            .ok_or("Select a clip or a subtitle first")?;
+        let clips = self.tray_clips(&p);
+        let clip = if self.key_tray {
+            active_tray_clip(&clips, self.key_editor.clip.as_deref()).cloned()
+        } else {
+            None
+        }
+        .or_else(|| self.first_clip(&p))
+        .ok_or("Select a clip or a subtitle first")?;
         let e = &self.key_editor;
         let mine = e.clip.as_deref() == Some(clip.id.as_str());
         let mut shown = Vec::new();
         if self.key_tray {
-            shown.extend(lanes_of(&clip, true).into_iter().map(|l| l.param));
+            shown.extend(
+                filter_lanes(&clip, e.tray_filter, &e.picked_params)
+                    .into_iter()
+                    .map(|l| l.param),
+            );
         }
         if self.tab_shown() {
-            shown.extend(lanes_of(&clip, e.keyed_only).into_iter().map(|l| l.param));
+            shown.extend(
+                filter_lanes(&clip, e.tab_filter, &e.picked_params)
+                    .into_iter()
+                    .map(|l| l.param),
+            );
         }
         let rows = e
             .rows
@@ -2598,7 +2909,14 @@ impl Workspace {
         if t.rows.is_empty() {
             return Some(match cmd {
                 KeyCmd::Add if self.tab_shown() => "Click a parameter name, such as Opacity",
-                KeyCmd::Add if lanes_of(&t.clip, true).is_empty() => {
+                KeyCmd::Add
+                    if filter_lanes(
+                        &t.clip,
+                        self.key_editor.tray_filter,
+                        &self.key_editor.picked_params,
+                    )
+                    .is_empty() =>
+                {
                     "Click a parameter name in Timeline > Keyframes"
                 }
                 KeyCmd::Add => "Click a parameter name in the keyframe tray",
@@ -2747,7 +3065,11 @@ impl Workspace {
         let mut fit = false;
         let mut detail = false;
         let mut open = None;
-        let marks = self.key_editor.selected.clone();
+        let marks = if self.key_editor.clip.as_deref() == Some(clip.id.as_str()) {
+            self.key_editor.selected.clone()
+        } else {
+            Vec::new()
+        };
         let state = curve_state(clip, lanes, &marks);
         let mut acts = CurveActs::default();
         let edit = self.effects_page.page == Page::Edit;
@@ -2757,11 +3079,22 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(DOTS_THREE, |ui| {
-                    ui.radio_value(&mut editor.keyed_only, false, "Display All Parameters");
                     ui.radio_value(
-                        &mut editor.keyed_only,
-                        true,
-                        "Display Parameters with Keyframes",
+                        &mut editor.ruler,
+                        TimeRulerUnit::Seconds,
+                        "Display Time Ruler in Seconds",
+                    );
+                    ui.radio_value(
+                        &mut editor.ruler,
+                        TimeRulerUnit::Frames,
+                        "Display Time Ruler in Frames",
+                    );
+                    ui.separator();
+                    filter_menu(
+                        ui,
+                        &mut editor.tab_filter,
+                        &mut editor.picked_params,
+                        std::slice::from_ref(clip),
                     );
                     ui.separator();
                     if ui.button("Expand All Parameters").clicked() {
@@ -2774,6 +3107,8 @@ impl Workspace {
                     }
                     ui.separator();
                     curve_menu(ui, editor, &state, &mut acts);
+                    ui.separator();
+                    reset_ui_item(ui, editor);
                 });
                 if edit
                     && ui
@@ -2907,7 +3242,8 @@ impl Workspace {
     }
 
     fn ruler(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Clip, plot: Plot) {
-        let now = p.timecode(plot.play);
+        let unit = self.key_editor.ruler;
+        let now = ruler_label(p, plot.play, unit);
         let (rect, resp) = row(ui, RULER_H, plot, |ui| {
             ui.label(RichText::new(now).small().color(theme::colors().text_dim));
         });
@@ -2916,7 +3252,7 @@ impl Workspace {
         let colors = theme::colors();
         painter.rect_filled(rect, 2.0, colors.panel_dark);
         painter.rect_filled(clip_band(map, clip, rect), 0.0, colors.track);
-        let step = tick_step(map.ppf(), p.fps().as_f64()).max(1);
+        let step = tick_step_for(map.ppf(), p.fps().as_f64(), unit).max(1);
         let font = TextStyle::Small.resolve(ui.style());
         let mut t = (map.lo / step as f64).ceil() as i64 * step;
         while (t as f64) <= map.hi {
@@ -2928,7 +3264,7 @@ impl Workspace {
             painter.text(
                 pos2(x + 2.0, rect.top() + 1.0),
                 Align2::LEFT_TOP,
-                p.timecode(t),
+                ruler_label(p, t, unit),
                 font.clone(),
                 colors.text_dim,
             );
@@ -3182,7 +3518,9 @@ impl Workspace {
         }
         edge_arrows(&painter, rect, &shown, map);
         for (at, marks) in &spots {
-            self.key_editor.seen.extend(marks.iter().map(|m| (*at, *m)));
+            self.key_editor
+                .seen
+                .extend(marks.iter().map(|m| (*at, clip.id.clone(), *m)));
         }
         self.poke_group(ui, &resp, clip, map, &spots);
     }
@@ -3214,6 +3552,7 @@ impl Workspace {
         if marks.iter().any(|m| fixed(m.param)) {
             return;
         }
+        self.switch_clip(&clip.id);
         self.key_editor.drag = Some(Drag {
             snap: self.drag_snap(),
             ..Drag::new(clip, Kind::Group, pos, map, marks)
@@ -3248,7 +3587,13 @@ impl Workspace {
             self.key_editor.curves.contains(&lane.param)
         };
         let keyed = !lane.keys.is_empty();
-        let picked = self.key_editor.rows.contains(&lane.param);
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let picked = active && self.key_editor.rows.contains(&lane.param);
+        let zoom_link = (lane.param == KeyParam::ZoomX && !is_cue(clip)).then(|| {
+            clip.picture
+                .as_ref()
+                .is_none_or(|p| p.zoom_link != Some(false))
+        });
         let mut act = None;
         let mut named = false;
         let label = |ui: &mut egui::Ui| {
@@ -3280,6 +3625,18 @@ impl Workspace {
             ui.add(
                 egui::Label::new(RichText::new(lane_name(lane.param)).small()).selectable(false),
             );
+            if let Some(lit) = zoom_link {
+                let icon = if lit { LINK_SIMPLE } else { LINK_SIMPLE_BREAK };
+                let b = ui
+                    .add(egui::Button::selectable(lit, icon).frame(false))
+                    .on_hover_text("Link Zoom");
+                b.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, lit, "Link Zoom")
+                });
+                if b.clicked() {
+                    act = Some(RowAct::Link(!lit));
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add_enabled(
@@ -3330,6 +3687,9 @@ impl Workspace {
                     list.push(lane.param);
                 }
             }
+            Some(RowAct::Link(on)) => {
+                self.send("picture.set", zoom_link_body(clip, play, on));
+            }
             Some(RowAct::Step(dir)) => {
                 let to = if dir < 0 {
                     times
@@ -3349,6 +3709,7 @@ impl Workspace {
                 }
             }
             Some(RowAct::Toggle) => {
+                self.switch_clip(&clip.id);
                 let method = if on_key {
                     "keyframes.remove"
                 } else {
@@ -3363,6 +3724,7 @@ impl Workspace {
                 }
             }
             Some(RowAct::Reset) => {
+                self.switch_clip(&clip.id);
                 self.send(
                     "keyframes.remove",
                     json!({ "clips": [clip.id], "param": lane.param }),
@@ -3371,6 +3733,7 @@ impl Workspace {
             None => {}
         }
         if named {
+            self.switch_clip(&clip.id);
             self.activate(lane.param);
         }
         let Some((rect, resp)) = lane_area else {
@@ -3412,16 +3775,18 @@ impl Workspace {
         let map = TimeMap::of(plot.lo, plot.hi, rect);
         let painter = ui.painter_at(rect);
         lane_back(&painter, clip, rect, plot, picked);
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
         let mut spots = Vec::new();
         let mut shown = Vec::new();
         for row in rows {
             let t = clip.key_time(row.key.frame);
             let at = pos2(map.x(t), rect.center().y);
-            let on = self
-                .key_editor
-                .selected
-                .iter()
-                .any(|m| m.param == lane.param && m.frame == row.from);
+            let on = active
+                && self
+                    .key_editor
+                    .selected
+                    .iter()
+                    .any(|m| m.param == lane.param && m.frame == row.from);
             let color = if on {
                 theme::colors().accent
             } else {
@@ -3435,13 +3800,14 @@ impl Workspace {
         self.key_editor.seen.extend(spots.iter().map(|(at, frame)| {
             (
                 *at,
+                clip.id.clone(),
                 Mark {
                     param: lane.param,
                     frame: *frame,
                 },
             )
         }));
-        self.open_menu(resp, lane.param, &spots, false);
+        self.open_menu(resp, clip, lane.param, &spots, false);
         let range = self.graphing(plot);
         self.poke_keys(
             Press {
@@ -3495,6 +3861,7 @@ impl Workspace {
         if t >= clip.end() || (t < clip.start && !before) {
             return false;
         }
+        self.switch_clip(&clip.id);
         self.send(
             "keyframes.add",
             json!({ "clips": [clip.id], "param": param, "at": t }),
@@ -3592,6 +3959,7 @@ impl Workspace {
         if resp.drag_started()
             && let Some(pos) = resp.interact_pointer_pos()
         {
+            self.switch_clip(&clip.id);
             let from = pressed_at(ui, resp, pos);
             match (side_at(from), self.key_editor.shape_box.clone()) {
                 (Some(side), Some(b)) => {
@@ -3859,6 +4227,7 @@ impl Workspace {
                 self.activate(param);
             }
         } else if let Some(param) = click.and_then(|at| dim_at(&dims, at)) {
+            self.switch_clip(&clip.id);
             self.activate(param);
             self.key_editor.selected.clear();
         } else {
@@ -4002,16 +4371,18 @@ impl Workspace {
             });
         }
         playhead(&painter, map, rect, plot);
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
         let mut handles = Vec::new();
         let mut spots = Vec::new();
         for (i, row) in rows.iter().enumerate() {
             let x = map.x(clip.key_time(row.key.frame));
             let at = pos2(x, values.y(row.key.value));
-            let on = self
-                .key_editor
-                .selected
-                .iter()
-                .any(|m| m.param == lane.param && m.frame == row.from);
+            let on = active
+                && self
+                    .key_editor
+                    .selected
+                    .iter()
+                    .any(|m| m.param == lane.param && m.frame == row.from);
             let handled = on || self.key_editor.handles_all;
             for (out, handle) in [(false, row.key.in_handle), (true, row.key.out_handle)] {
                 let Some(handle) = handle.filter(|_| handled) else {
@@ -4115,6 +4486,7 @@ impl Workspace {
         self.key_editor.seen.extend(flat.iter().map(|(at, frame)| {
             (
                 *at,
+                clip.id.clone(),
                 Mark {
                     param: lane.param,
                     frame: *frame,
@@ -4127,12 +4499,15 @@ impl Workspace {
             .chain(at.handles.iter().map(|(at, frame, ..)| (*at, *frame)))
             .collect();
         self.empty_press(ui, resp, clip, lane.param, at.map, &all);
-        self.open_menu(resp, lane.param, &flat, true);
+        self.open_menu(resp, clip, lane.param, &flat, true);
         self.show_menu(resp, clip, lane, true);
     }
 
     fn key_bar(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Clip, lanes: &[Lane], f: &Frame) {
         ui.separator();
+        if self.key_editor.clip.as_deref() != Some(clip.id.as_str()) {
+            return;
+        }
         let marks = self.key_editor.selected.clone();
         let mut gone = false;
         match marks.as_slice() {
@@ -4436,6 +4811,7 @@ impl Workspace {
             frame: *frame,
         });
         if (resp.drag_started() || resp.clicked()) && hit.is_some() {
+            self.switch_clip(&clip.id);
             self.key_editor.graph_active = Some(lane.param);
             if !self.key_editor.rows.contains(&lane.param) {
                 self.key_editor.rows.push(lane.param);
@@ -4509,11 +4885,13 @@ impl Workspace {
                 frame: *frame,
             };
             if resp.clicked() {
+                self.switch_clip(&clip.id);
                 self.key_editor.selected = choose(&self.key_editor.selected, mark, toggle);
             }
             if !resp.drag_started() {
                 return;
             }
+            self.switch_clip(&clip.id);
             let row_value = lane
                 .keys
                 .iter()
@@ -4543,6 +4921,7 @@ impl Workspace {
             if ui.input(|i| i.modifiers.alt) || fixed(lane.param) {
                 return;
             }
+            self.switch_clip(&clip.id);
             let marks: Vec<Mark> = lane.keys[i..=i + 1]
                 .iter()
                 .map(|k| Mark {
@@ -4581,6 +4960,7 @@ impl Workspace {
     fn open_menu(
         &mut self,
         resp: &egui::Response,
+        clip: &Clip,
         param: KeyParam,
         spots: &[(Pos2, i64)],
         curve: bool,
@@ -4592,6 +4972,7 @@ impl Workspace {
             return;
         };
         if let Some((_, frame)) = closest(spots, pos, |(at, _)| *at) {
+            self.switch_clip(&clip.id);
             let mark = Mark {
                 param,
                 frame: *frame,
@@ -4607,9 +4988,10 @@ impl Workspace {
 
     fn show_menu(&mut self, resp: &egui::Response, clip: &Clip, lane: &Lane, curve: bool) {
         let e = &self.key_editor;
-        let open = e.menu.is_some_and(|m| {
-            m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
-        });
+        let open = e.clip.as_deref() == Some(clip.id.as_str())
+            && e.menu.is_some_and(|m| {
+                m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
+            });
         if !open {
             return;
         }
@@ -4641,13 +5023,99 @@ impl Workspace {
     }
 }
 
-fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, clips: &[Clip]) {
+fn filter_menu(
+    ui: &mut egui::Ui,
+    filter: &mut KeyframeFilter,
+    picked: &mut Vec<KeyParam>,
+    clips: &[Clip],
+) {
+    ui.radio_value(filter, KeyframeFilter::All, "Display All Parameters");
     ui.radio_value(
-        &mut editor.tray_all,
-        false,
+        filter,
+        KeyframeFilter::Keyed,
         "Display Parameters with Keyframes",
     );
-    ui.radio_value(&mut editor.tray_all, true, "Display All Parameters");
+    ui.radio_value(
+        filter,
+        KeyframeFilter::Video,
+        "Display All Video Parameters",
+    );
+    let menu = param_menu(clips);
+    let label = if *filter == KeyframeFilter::Selected {
+        RichText::new("Display Selected Parameters").strong()
+    } else {
+        RichText::new("Display Selected Parameters")
+    };
+    let r = ui.menu_button(label, |ui| {
+        if menu.is_empty() {
+            ui.label(dim("No Parameters"));
+            return;
+        }
+        if !menu.video.is_empty() {
+            ui.menu_button("Video", |ui| {
+                for (i, group) in menu.video.iter().enumerate() {
+                    if i > 0 {
+                        ui.separator();
+                    }
+                    for &param in group {
+                        param_toggle(ui, filter, picked, param);
+                    }
+                }
+            });
+        }
+        if !menu.audio.is_empty() {
+            ui.menu_button("Audio", |ui| {
+                for &param in &menu.audio {
+                    param_toggle(ui, filter, picked, param);
+                }
+            });
+        }
+        for (name, params) in &menu.effects {
+            ui.menu_button(name, |ui| {
+                for &param in params {
+                    param_toggle(ui, filter, picked, param);
+                }
+            });
+        }
+    });
+    if r.response.clicked() {
+        *filter = KeyframeFilter::Selected;
+    }
+}
+
+fn param_toggle(
+    ui: &mut egui::Ui,
+    filter: &mut KeyframeFilter,
+    picked: &mut Vec<KeyParam>,
+    param: KeyParam,
+) {
+    let mut on = picked.contains(&param);
+    if ui.checkbox(&mut on, lane_name(param)).changed() {
+        if on {
+            if !picked.contains(&param) {
+                picked.push(param);
+            }
+        } else {
+            picked.retain(|p| *p != param);
+        }
+        *filter = KeyframeFilter::Selected;
+    }
+}
+
+fn reset_ui_item(ui: &mut egui::Ui, editor: &mut Editor) {
+    if ui.button("Reset Keyframe UI").clicked() {
+        editor.reset_ui();
+        ui.close();
+    }
+}
+
+fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, clips: &[Clip]) {
+    filter_menu(
+        ui,
+        &mut editor.tray_filter,
+        &mut editor.picked_params,
+        clips,
+    );
     ui.separator();
     if ui.button("Expand All Parameters").clicked() {
         editor.closed.clear();
@@ -4662,6 +5130,8 @@ fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, clips: &[Clip]) {
         }
         ui.close();
     }
+    ui.separator();
+    reset_ui_item(ui, editor);
 }
 
 struct CurveState {
@@ -5041,16 +5511,6 @@ fn graphed<'a>(clip: &Clip, lanes: &'a [Lane], off: &[KeyParam]) -> Vec<(&'a Lan
 fn hue(all: &[Lane], param: KeyParam) -> Color32 {
     let i = all.iter().position(|l| l.param == param).unwrap_or(0);
     HUES[i % HUES.len()]
-}
-
-fn passive_keys(ui: &egui::Ui, clip: &Clip, rect: Rect, plot: Plot, times: &[f64], color: Color32) {
-    let map = TimeMap::of(plot.lo, plot.hi, rect);
-    let painter = ui.painter_at(rect);
-    lane_back(&painter, clip, rect, plot, false);
-    for &t in times {
-        diamond(&painter, pos2(map.x(t), rect.center().y), 4.5, color);
-    }
-    edge_arrows(&painter, rect, times, map);
 }
 
 fn lane_back(painter: &egui::Painter, clip: &Clip, rect: Rect, plot: Plot, picked: bool) {
@@ -5690,5 +6150,158 @@ mod tests {
         }
         assert!(shown_value(KeyParam::ShadowOffset, 0.0, true, &frame).is_sign_positive());
         assert!(stored_value(KeyParam::ShadowOffset, 0.0, true, &frame).is_sign_positive());
+    }
+
+    #[test]
+    fn filter_lanes_separates_keyed_video_and_selected() {
+        let c: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
+            "picture": {
+                "opacity_keys": [{ "frame": 10, "value": 0.5 }],
+                "effects": [{ "kind": "gaussian_blur" }]
+            }
+        }))
+        .unwrap();
+        let keyed: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Keyed, &[])
+            .into_iter()
+            .map(|l| l.param)
+            .collect();
+        assert_eq!(keyed, vec![KeyParam::Opacity]);
+        let video: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Video, &[])
+            .into_iter()
+            .map(|l| l.param)
+            .collect();
+        assert!(!video.contains(&KeyParam::Volume));
+        assert!(!video.contains(&KeyParam::Pan));
+        assert!(video.contains(&KeyParam::Opacity));
+        assert!(video.contains(&KeyParam::Effect(EffectParam {
+            effect: 0,
+            value: EffectValue::Strength,
+        })));
+        let picked = [KeyParam::Opacity, KeyParam::Volume];
+        let selected: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Selected, &picked)
+            .into_iter()
+            .map(|l| l.param)
+            .collect();
+        assert_eq!(selected, vec![KeyParam::Opacity, KeyParam::Volume]);
+    }
+
+    #[test]
+    fn param_menu_groups_video_audio_and_effects() {
+        let c: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
+            "picture": { "effects": [{ "kind": "gaussian_blur" }] }
+        }))
+        .unwrap();
+        let menu = param_menu(&[c]);
+        assert_eq!(menu.audio, vec![KeyParam::Volume, KeyParam::Pan]);
+        assert!(menu.video.iter().flatten().any(|p| *p == KeyParam::ZoomX));
+        assert!(menu.video.iter().flatten().any(|p| *p == KeyParam::Opacity));
+        assert_eq!(menu.effects.len(), 1);
+        assert_eq!(menu.effects[0].0, "Gaussian Blur");
+        assert!(menu.effects[0].1.contains(&KeyParam::Effect(EffectParam {
+            effect: 0,
+            value: EffectValue::Strength,
+        })));
+    }
+
+    #[test]
+    fn tick_step_frames_uses_clean_decimal_steps() {
+        assert_eq!(tick_step_frames(100.0), 1);
+        assert_eq!(tick_step_frames(10.0), 10);
+        assert_eq!(tick_step_frames(2.0), 50);
+        assert_eq!(tick_step_frames(0.5), 200);
+    }
+
+    #[test]
+    fn ruler_label_switches_between_timecode_and_frames() {
+        let p = Project::new(vidcut_core::model::Settings::default());
+        assert_eq!(ruler_label(&p, 48, TimeRulerUnit::Seconds), "01:00:01:18");
+        assert_eq!(ruler_label(&p, 48, TimeRulerUnit::Frames), "48");
+    }
+
+    #[test]
+    fn zoom_link_body_matches_zoom_y_only_when_relinking_unequal_axes() {
+        let unequal: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "picture": { "zoom": [1.5, 2.0], "zoom_link": false }
+        }))
+        .unwrap();
+        assert_eq!(
+            zoom_link_body(&unequal, 10, true),
+            json!({"clips":["c1"],"zoom_link":true,"at":10,"zoom":[1.5,1.5]})
+        );
+        assert_eq!(
+            zoom_link_body(&unequal, 10, false),
+            json!({"clips":["c1"],"zoom_link":false,"at":10})
+        );
+        let equal: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "picture": { "zoom": [1.5, 1.5], "zoom_link": false }
+        }))
+        .unwrap();
+        assert_eq!(
+            zoom_link_body(&equal, 10, true),
+            json!({"clips":["c1"],"zoom_link":true,"at":10})
+        );
+    }
+
+    #[test]
+    fn reset_ui_restores_tab_and_tray_defaults() {
+        let mut editor = Editor {
+            tab_filter: KeyframeFilter::Video,
+            tray_filter: KeyframeFilter::All,
+            picked_params: vec![KeyParam::Opacity],
+            ruler: TimeRulerUnit::Frames,
+            graph: true,
+            tray_graph: true,
+            names_off: true,
+            snap_off: true,
+            flat_off: true,
+            handles_all: true,
+            tips_off: true,
+            tool: Tool::Hand,
+            closed: vec![Group::Transform],
+            ..Editor::default()
+        };
+        editor.reset_ui();
+        assert_eq!(editor.tab_filter, KeyframeFilter::All);
+        assert_eq!(editor.tray_filter, KeyframeFilter::Keyed);
+        assert!(editor.picked_params.is_empty());
+        assert_eq!(editor.ruler, TimeRulerUnit::Seconds);
+        assert!(!editor.graph);
+        assert!(!editor.tray_graph);
+        assert!(!editor.names_off);
+        assert!(!editor.snap_off);
+        assert!(!editor.flat_off);
+        assert!(!editor.handles_all);
+        assert!(!editor.tips_off);
+        assert!(editor.tool == Tool::Pointer);
+        assert!(editor.closed.is_empty());
+    }
+
+    #[test]
+    fn active_tray_clip_keeps_later_selected_clip_until_deselected() {
+        let c1 = clip();
+        let mut c2 = clip();
+        c2.id = "c2".to_string();
+        assert_eq!(
+            active_tray_clip(&[c1.clone(), c2.clone()], Some("c2")).map(|c| c.id.as_str()),
+            Some("c2")
+        );
+        assert_eq!(
+            active_tray_clip(std::slice::from_ref(&c1), Some("c2")).map(|c| c.id.as_str()),
+            Some("c1")
+        );
+        assert_eq!(
+            active_tray_clip(&[c1, c2], None).map(|c| c.id.as_str()),
+            Some("c1")
+        );
     }
 }

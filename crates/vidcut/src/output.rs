@@ -1780,7 +1780,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
         }
         "gui.state" | "gui.show" | "gui.close" | "gui.viewer_overlay" | "gui.target"
         | "gui.timeline" | "gui.audio_zoom" | "gui.workspace" | "gui.page" | "gui.nodes"
-        | "gui.grade_nodes" | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
+        | "gui.grade_nodes" | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time"
+        | "gui.keyframes" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()

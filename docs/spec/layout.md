@@ -30,7 +30,7 @@
     - The Transform group has these tracks, in this order: Zoom X, Zoom Y, Position X, Position Y, Rotation Angle, Anchor Point, Pitch and Yaw. 
       - Zoom X and Zoom Y are two tracks. Position X and Position Y are two tracks. Each track shows only its own keyframes.
       - The anchor point is one track for X and Y.
-      - Resolve shows a link icon on the Zoom X track. vidcut does not show it ([todo](../todo/keyframes.md)).
+      - The Zoom X track of a clip shows a link icon. A click toggles `zoom_link`, and turning it on matches Zoom Y to Zoom X.
     - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness), Composite (Opacity) and Lens Correction (Distortion).
     - An effect adds a group with one track for each of its values.
     - A clip that plays from a sequence has a Speed group. A still has none ([todo](../todo/keyframes.md)).
@@ -39,8 +39,10 @@
     - Dynamic Zoom has no track in the tab or in the tray. Its boxes stay at the ends of the clip.
       - Display Selected Parameters > Video in the tray has no Dynamic Zoom item either.
     - Volume and Pan are tracks in an Audio group.
-    - The ⋯ menu has Display All Parameters and Display Parameters with Keyframes. All is the default.
-    - A click on the name of a group opens or closes it. The ⋯ menu also has Expand All Parameters and Collapse All Parameters.
+    - The ⋯ menu has Display Time Ruler in Seconds and Display Time Ruler in Frames. Seconds is the default.
+    - The ⋯ menu has Display All Parameters, Display Parameters with Keyframes, Display All Video Parameters and Display Selected Parameters. All is the default.
+    - Display Selected Parameters has Video and Audio submenus, and a submenu for each effect. Each submenu has a check item for each value.
+    - A click on the name of a group opens or closes it. The ⋯ menu also has Expand All Parameters, Collapse All Parameters and Reset Keyframe UI.
   - **Track controls** (p. 1257):
     - The curve button shows the curve of the value under its track.
     - A small dot before the name has the color of the value's line in the graph.
@@ -93,7 +95,7 @@
     - On the Speed row, the button adds a keyframe only inside the clip, after its first frame. The arrows go only to keyframes inside the clip.
     - Reset Keyframes removes all keyframes of the track.
   - **Time** (p. 1258):
-    - The time ruler shows timecode. A click or a drag on it moves the playhead.
+    - The time ruler shows timecode in Seconds mode and frame numbers in Frames mode. A click or a drag on it moves the playhead.
     - The tracks start at the range of the clip. Full Extend Zoom goes back to that range.
     - Detail Zoom zooms in four times, around the playhead.
     - The zoom slider sets the zoom, around the middle of the range.
@@ -259,11 +261,15 @@
     - The tray has one block for each selected clip, in the order of the selection. 
       - A block has a row with the name of the clip, then the groups and their tracks, as in the Keyframes tab.
       - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
-    - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
-      - vidcut: the blocks of the other clips show their keyframes. A click on a keyframe there changes nothing ([todo](../todo/keyframes.md)).
-    - The ⋯ menu of the tracks has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
+    - All blocks in the tray work as the tracks of the Keyframes tab, with Reset Keyframes and without inline curves.
+      - Clicking or dragging in another block edits that clip's keyframes. The first clip keeps sharing selection with the tab.
+    - The ⋯ menu of the tracks has Display All Parameters, Display Parameters with Keyframes, Display All Video Parameters and Display Selected Parameters.
       - Display Parameters with Keyframes shows only the tracks that have keyframes. vidcut starts with it.
       - Display All Parameters shows all the tracks, also the groups of the effects.
+      - Display All Video Parameters hides the Audio group.
+      - Display Selected Parameters shows only the checked values. Its submenus list Video, Audio and each effect on the selected clips.
+      - The ⋯ menu also has Expand All Parameters, Collapse All Parameters and Reset Keyframe UI.
+      - Reset Keyframe UI restores the filter, ruler unit, graph options and open groups without changing keyframes.
       - The tray and the tab share the open and closed groups.
     - The header of the tray has two mode buttons: the tracks and the curve view.
     - The curve view shows the curves in a graph, with the controls of the graph of the Keyframes tab (p. 1260).
@@ -280,11 +286,8 @@
       - vidcut: the curve view has the greatest height of the tray.
       - vidcut: the tray and the tab share the tool, the active curve and the curves that show.
         - They also share Flat Handle Mode and the items of the ⋯ menu of the curve view.
-    - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it.
-    - Resolve's tray has more. vidcut does not have these parts ([todo](../todo/keyframes.md)):
-      - A divider that changes the height of the tray.
-      - In the ⋯ menu: Display Selected Parameters and Reset Keyframe UI.
-        - Display Selected Parameters has a Video submenu and a submenu for each effect. Each has a check item for each value.
+    - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it. `gui.keyframes` sets the filter, selected parameters, ruler unit and reset.
+    - Resolve's tray also has a divider that changes the height of the tray. vidcut does not have it.
   - The Sync Bin tab ([§7.4](edit-functions.md#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.

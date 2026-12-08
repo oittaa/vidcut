@@ -17,11 +17,12 @@ pub enum Group {
     Trim,
     Nodes,
     Color,
+    Keyframes,
     App,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 9] = [
         Group::Play,
         Group::Mark,
         Group::Edit,
@@ -29,6 +30,7 @@ impl Group {
         Group::Trim,
         Group::Nodes,
         Group::Color,
+        Group::Keyframes,
         Group::App,
     ];
 
@@ -41,6 +43,7 @@ impl Group {
             Group::Trim => "Select and trim",
             Group::Nodes => "Effects page",
             Group::Color => "Color page",
+            Group::Keyframes => "Keyframes",
             Group::App => "Project and app",
         }
     }
@@ -49,6 +52,7 @@ impl Group {
         match self {
             Group::Nodes => Some(Panel::Effects),
             Group::Color => Some(Panel::Color),
+            Group::Keyframes => Some(Panel::Keyframes),
             _ => None,
         }
     }
@@ -60,14 +64,16 @@ pub enum Panel {
     Transcription,
     Effects,
     Color,
+    Keyframes,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 4] = [
+    pub const ALL: [Panel; 5] = [
         Panel::App,
         Panel::Transcription,
         Panel::Effects,
         Panel::Color,
+        Panel::Keyframes,
     ];
 
     pub fn name(self) -> &'static str {
@@ -76,6 +82,7 @@ impl Panel {
             Panel::Transcription => "transcription",
             Panel::Effects => "effects",
             Panel::Color => "color",
+            Panel::Keyframes => "keyframes",
         }
     }
 
@@ -85,6 +92,7 @@ impl Panel {
             Panel::Transcription => "Transcription",
             Panel::Effects => "Effects Page",
             Panel::Color => "Color Page",
+            Panel::Keyframes => "Keyframes",
         }
     }
 }
@@ -226,6 +234,10 @@ actions! {
     PreviousKeyframe "previous_keyframe",
     AddKeyframe "add_keyframe",
     DeleteKeyframe "delete_keyframe",
+    CopyKeyframes "copy_keyframes",
+    CutKeyframes "cut_keyframes",
+    PasteKeyframes "paste_keyframes",
+    DeleteKeyframes "delete_keyframes",
     KeepStripe "keep_stripe",
     SelectAll "select_all",
     SelectNothing "select_nothing",
@@ -437,6 +449,10 @@ impl Action {
             | Action::TrackStop
             | Action::TrackOneForward
             | Action::TrackOneReverse => Panel::Color,
+            Action::CopyKeyframes
+            | Action::CutKeyframes
+            | Action::PasteKeyframes
+            | Action::DeleteKeyframes => Panel::Keyframes,
             _ => Panel::App,
         }
     }
@@ -1063,7 +1079,7 @@ const fn pointer(
     }
 }
 
-use Group::{App, Clips, Color, Edit, Mark, Nodes, Play, Trim};
+use Group::{App, Clips, Color, Edit, Keyframes, Mark, Nodes, Play, Trim};
 
 pub const SHORTCUTS: &[Shortcut] = &[
     own(
@@ -1523,18 +1539,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::Copy,
         &["Ctrl+C"],
         "Copy",
-        Some(
-            "Copies the selected clips. After a click in the Keyframes tab or the keyframe tray, it copies the selected keyframes. Keyframes and clips share one clipboard.",
-        ),
+        Some("Copies the selected clips."),
     ),
     own(
         Clips,
         Action::Cut,
         &["Ctrl+X"],
         "Cut",
-        Some(
-            "Copies the selected clips and removes them. On Track 1 the gap closes. After a click in the Keyframes tab or the keyframe tray, it cuts the selected keyframes.",
-        ),
+        Some("Copies the selected clips and removes them. On Track 1 the gap closes."),
     ),
     own(
         Clips,
@@ -1551,9 +1563,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::Paste,
         &["Ctrl+V"],
         "Paste",
-        Some(
-            "Pastes copied clips at the playhead on the clips' own track, over what is there. After a click in the Keyframes tab or the keyframe tray, it pastes copied keyframes on the selected clips: the first at the playhead, the others at their distance.",
-        ),
+        Some("Pastes copied clips at the playhead on the clips' own track, over what is there."),
     ),
     own(
         Clips,
@@ -2781,8 +2791,117 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Track one frame in reverse",
         None,
     ),
+    own(
+        Keyframes,
+        Action::CopyKeyframes,
+        &["Ctrl+C"],
+        "Copy keyframes",
+        Some(
+            "Copies the selected keyframes in the Keyframes tab, the Keyframe Editor window or the keyframe tray. Keyframes and clips share one clipboard.",
+        ),
+    ),
+    own(
+        Keyframes,
+        Action::CutKeyframes,
+        &["Ctrl+X"],
+        "Cut keyframes",
+        Some("Copies the selected keyframes and removes them."),
+    ),
+    own(
+        Keyframes,
+        Action::PasteKeyframes,
+        &["Ctrl+V"],
+        "Paste keyframes",
+        Some(
+            "Pastes copied keyframes on the selected clips: the first at the playhead, the others at their distance.",
+        ),
+    ),
+    own(
+        Keyframes,
+        Action::DeleteKeyframes,
+        &["Delete", "Backspace", "Shift+Backspace"],
+        "Delete keyframes",
+        Some("Removes the selected keyframes."),
+    ),
     own(App, Action::NewBin, &["Ctrl+Shift+N"], "New bin", None),
     own(App, Action::NewTimeline, &["Ctrl+N"], "New timeline", None),
     own(App, Action::Preferences, &["Ctrl+,"], "Preferences", None),
     own(App, Action::Help, &["F1"], "Help", None),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyframes_actions_sit_on_keyframes_panel_without_app_conflicts() {
+        let b = Bindings::of(&Custom::new()).unwrap();
+        assert!(b.conflicts().is_empty());
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Ctrl+C".parse().unwrap()),
+            Some(Action::CopyKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Ctrl+X".parse().unwrap()),
+            Some(Action::CutKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Ctrl+V".parse().unwrap()),
+            Some(Action::PasteKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Delete".parse().unwrap()),
+            Some(Action::DeleteKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Backspace".parse().unwrap()),
+            Some(Action::DeleteKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::Keyframes, "Shift+Backspace".parse().unwrap()),
+            Some(Action::DeleteKeyframes)
+        );
+        assert_eq!(
+            b.owner(Panel::App, "Ctrl+C".parse().unwrap()),
+            Some(Action::Copy)
+        );
+        assert_eq!(
+            b.owner(Panel::App, "Delete".parse().unwrap()),
+            Some(Action::Delete)
+        );
+    }
+
+    #[test]
+    fn rebinding_copy_keyframes_leaves_app_copy_unchanged() {
+        let b = Bindings::of(&Custom::new()).unwrap();
+        let alt_c: Combo = "Alt+C".parse().unwrap();
+        let ctrl_c: Combo = "Ctrl+C".parse().unwrap();
+        let custom = b.set(Action::CopyKeyframes, &[alt_c]).unwrap();
+        let updated = Bindings::of(&custom).unwrap();
+        assert_eq!(
+            updated.owner(Panel::Keyframes, alt_c),
+            Some(Action::CopyKeyframes)
+        );
+        assert_eq!(updated.owner(Panel::Keyframes, ctrl_c), None);
+        assert_eq!(updated.owner(Panel::App, ctrl_c), Some(Action::Copy));
+    }
+
+    #[test]
+    fn key_file_round_trips_rebound_keyframe_actions() {
+        let base = crate::key_sets::built_in()
+            .into_iter()
+            .find(|s| s.name == crate::key_sets::OWN)
+            .unwrap();
+        let mut custom = Custom::new();
+        custom.insert(Action::CopyKeyframes, vec!["Alt+C".parse().unwrap()]);
+        custom.insert(
+            Action::DeleteKeyframes,
+            vec!["Shift+Delete".parse().unwrap()],
+        );
+        let exported = crate::key_file::text(&custom, &base).unwrap();
+        assert!(exported.contains("#vidcut copy_keyframes := Alt+C"));
+        assert!(exported.contains("#vidcut delete_keyframes := Shift+Del"));
+        let parsed = crate::key_file::parse(&exported, |_| Ok(Custom::new())).unwrap();
+        assert_eq!(parsed.keys, custom);
+    }
+}

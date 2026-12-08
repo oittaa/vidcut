@@ -1106,8 +1106,9 @@ The bar and the Jobs button:
   - Its ease menu has Linear and Ease In and Out (`key_eases`, `ops::speed::key_ease`). It sends `keyframes.set`.
   - The value field is off when the section is frozen or plays backward. Why: `speed.set` changes only a forward section.
   - Why: a speed keyframe is a cut between two sections. Its frame and its value come from the sections.
-- A press in the tab or the tray gives them the keys. A press in another place takes the keys away (`Workspace::key_focus`, `Editor::focused`).
-- With the keys, Ctrl+C and Ctrl+X send `keyframes.copy` or `keyframes.cut`. The core keeps the keyframes that come back as its clipboard, in place of the clips.
+- A press in the tab, the Keyframe Editor window or the tray gives them the keys. A press in another place takes the keys away (`Workspace::key_focus`, `Editor::focused`).
+- `Workspace::keyframe_keys` reads `Panel::Keyframes` for `Action::CopyKeyframes`, `Action::CutKeyframes`, `Action::PasteKeyframes` and `Action::DeleteKeyframes`.
+- With the keys, Copy and Cut send `keyframes.copy` or `keyframes.cut`. The core keeps the keyframes that come back as its clipboard, in place of the clips.
 - Reverse Keyframes sends `keyframes.reverse` with the selected keyframes. The selection moves to their new frames at once (`reverse_editor_keys`).
   - `ops::keyframes::reverse` copies the keyframes, removes them and pastes them back in the opposite order, with each handle on the other side.
 - Step In and Step Out send `keyframes.step`, and Loop Type sends `keyframes.loop`, with the selected keyframes of the values that take them (`ops::keyframes::takes_shape`).
@@ -1131,8 +1132,10 @@ The bar and the Jobs button:
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.
   - `Workspace::attributes_window` keeps the last choices for the same copy (`PasteChoice`).
 - The keyframe tray (`Workspace::keyframe_tray`) draws the same track rows under the lower timeline, on its `Scale`.
-  - It draws a block for each selected clip (`Workspace::tray_clips`). The block of the clip selected first has the rows of the tab. The other blocks only draw their keys (`Workspace::passive_rows`).
-  - `Editor::tray_all` keeps the choice of the tray's ⋯ menu (`Workspace::tray_header`).
+  - It draws an editable block for each selected clip (`Workspace::tray_clips`). Any edit in a block calls `Workspace::switch_clip` so `Editor::clip` follows that clip (`active_tray_clip`).
+  - `Editor::tab_filter`, `Editor::tray_filter` and `Editor::picked_params` keep the parameter filters (`KeyframeFilter`, `filter_lanes`, `param_menu`). `Editor::ruler` keeps the time ruler unit (`TimeRulerUnit`, `tick_step_frames`, `ruler_label`).
+  - `Editor::reset_ui` restores the filter, ruler unit, graph options and open groups. `gui.keyframes` and `KeyframesState` expose these options.
+  - The `Zoom X` row of a clip shows a link toggle button. A click sends `picture.set` with `zoom_link_body`.
   - `Editor::tray_graph` holds the mode of the tray. In the curve view, the tray draws the graph of the tab (`Workspace::curve_graph`) on its `Scale`.
   - `Workspace::graphing` tells whether the tab or the tray that draws shows the graph.
   - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
@@ -1367,6 +1370,7 @@ Order:
 - The windows and panels take their keys first: `TranscriptionUi::take_keys`, `Workspace::sync_clips_keys`, `Workspace::history_keys`, `Workspace::sync_numbers` and `Workspace::multi_numbers`.
 - `TranscriptionUi::take_keys` also reads `Panel::Transcription`. Thus a key can have one action in that window and another action in the main window.
 - Then `Workspace::color_keys` takes the keys of `Panel::Color` on the Color page. Thus a key can act on the nodes there and do another action on the other pages.
+- Then `Workspace::keyframe_keys` takes the keys of `Panel::Keyframes` while a keyframe view has the focus. Thus Copy, Cut, Paste and Delete bind apart from the main window.
 - Delete, Delete Selected, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
 - On the Edit page, `Workspace::delete_key` sends `edit.delete` with `across`. Delete Selected (`Action::DeleteSelected`) sends `lift` there. On the other pages, it acts as Delete.
   - With edits selected, `Workspace::delete_edit` tries `ops::join` for each edit with both sides on a copy of the project. It sends the joins that work, as one step.

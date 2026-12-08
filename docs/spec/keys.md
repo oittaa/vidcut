@@ -29,6 +29,7 @@
   - This occurs only while the Media tab is on the screen. The Effects page and the Export page do not show it.
   - The Transcription window has its own level. There, X selects the sentence, and a key of that level can also have an action in the main window.
   - The Color page has its own level too. There, its keys go first.
+  - The keyframe views have their own level too. Their Copy, Cut, Paste and Delete keys bind apart from the main window.
   - On the Color page, Ctrl+[, Alt+] and the Mark menu act on the keyframes of the grade ([§8.22](color-nodes.md#822-color-page-keyframes-pp-34533465)).
   - The manual: on the Edit page, a key of a node action and of another action does the other action. The node actions do not apply there (p. 125).
 - The on-screen keyboard is under the dropdown of the key sets (p. 122):
@@ -149,7 +150,7 @@
 | Alt+click on an angle of the multicam grid | Switch the part at the playhead to that angle, with no cut (§3) |
 | Alt+Shift+Left / Alt+Shift+Right | Previous / next page of angles in the multicam grid (§3) |
 | Alt+Delete | Lift the selection (D9) |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2); the selected volume keyframes of the timeline (§9) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut or paste clips and timeline volume keyframes (§9). Keyframe views have their own Copy, Cut, Paste and Delete keys (§2). |
 | Alt+V | Paste Attributes (§8.26) |
 | Alt+A | Voice Isolation of the selected clips on or off (§9) |
 | Alt+Shift+D / Alt+Shift+G | Fade In / Fade Out to Playhead on the selected clips (§9) |

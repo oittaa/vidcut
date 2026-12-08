@@ -640,6 +640,13 @@ impl Workspace {
                 }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
+                live::GuiChange::Keyframes {
+                    tab_filter,
+                    tray_filter,
+                    params,
+                    ruler,
+                    reset,
+                } => self.set_keyframes(tab_filter, tray_filter, params, ruler, reset),
             }
         }
         Ok(())
@@ -936,6 +943,7 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            keyframes: self.keyframes_state(),
         }
     }
 
@@ -2210,6 +2218,7 @@ impl Workspace {
         self.sync_numbers(ctx);
         self.multi_numbers(ctx);
         self.color_keys(ctx);
+        self.keyframe_keys(ctx);
         let input = ctx.input(|i| i.clone());
         let fired = Fired::of(&bindings, &input);
         for combo in super::shortcuts::conflicted(&bindings, Panel::App, &input) {
@@ -2251,16 +2260,16 @@ impl Workspace {
 
         for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
             let cut = how == Clipping::Cut;
-            if !fired.pressed(action)
-                || self.copy_editor_keys(cut)
-                || self.copy_line_keys(cut)
-                || self.copy_automation(cut)
-            {
+            if !fired.pressed(action) || self.copy_line_keys(cut) || self.copy_automation(cut) {
                 continue;
             }
             self.clip_selection(ctx, how);
         }
-        if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
+        if fired.pressed(Action::Paste)
+            && !self.paste_line_keys()
+            && self.snap.key_clipboard == 0
+            && !self.paste_automation()
+        {
             self.paste_clips(false);
         }
         if self.effects_page.page == Page::Edit {
@@ -2536,10 +2545,7 @@ impl Workspace {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
-            } else if !self.delete_automation_points(!gap && !lift)
-                && !self.delete_editor_keys()
-                && !self.delete_keys()
-            {
+            } else if !self.delete_automation_points(!gap && !lift) && !self.delete_keys() {
                 self.delete_key(lift, gap);
             }
         }
