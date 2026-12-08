@@ -553,7 +553,12 @@ Nested timelines:
 - `timeline.delete` calls `ops::nested::offline`. It makes each nested clip of a deleted timeline a clip with no media: `Generator::Carried` with a `MissingReference` that has the name of the timeline.
 - `ops::compound::open_clip` opens the timeline of a nested clip with `ops::timelines::open`.
 - `put_back` gives the clips of a nested timeline new ids, as `timeline.duplicate` does.
-- In the GUI, `Gesture::Compound` with `nested` sends `timeline`. `pooled_timelines` starts the drag of a timeline from the Media tab.
+- `TakeAdd` accepts `timeline`, and `ops::nested::offline` drops inactive takes of a deleted timeline.
+- `TimelineNew` takes `clips` (`TimelineSource`) and `use_marks` so `ops::timelines::new` builds a timeline from mixed media, compound clips and timelines.
+- `ops::mark_clip_timeline` marks the clip or gap under a frame of any timeline. `ops::match_frame::Source` carries `timeline` for nested timelines.
+- `ops::nested::shown_subtitles` and `ops::nested::shown_subtitles_of` gather shown host and nested subtitles without grading them. `ops::compound::spread` also decomposes nested subtitles.
+- `ops::nested::active_grade` returns the active timeline grade of a nested timeline for `VideoPiece::Flat`.
+- In the GUI, `Gesture::Compound` with `nested` sends `timeline`. `pooled_timelines` starts the drag of a timeline from the Media tab and renders timeline strips in Filmstrip mode.
 
 Media fields:
 

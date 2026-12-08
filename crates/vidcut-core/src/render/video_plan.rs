@@ -7,8 +7,9 @@ use crate::model::{
 use crate::otio::transitions;
 
 use super::expand::{
-    EVERY_FRAME, Edge, Inner, Nest, Nesting, Shown, Within, flat_pieces, mode_at, nest_in,
-    outer_at, placed_of, sides_at, visible, whole, widened, without_mode,
+    EVERY_FRAME, Edge, Inner, Nest, Nesting, Shown, Within, flat_pieces, graded_nested, mode_at,
+    nest_in, nested_flat_pieces, outer_at, placed_of, sides_at, visible, whole, widened,
+    without_mode,
 };
 use super::follow::attach_follows;
 use super::pace::{Pace, per_frame};
@@ -146,7 +147,7 @@ pub(super) fn cuts_of(p: &Project, lanes: &[VideoLane], (a, b): (i64, i64)) -> V
         for c in t
             .clips
             .iter()
-            .filter(|c| c.end() > from && c.start < to && visible(t, c))
+            .filter(|c| c.end() > from && c.start < to && visible(p, t, c))
         {
             cuts.push(c.start.max(from));
             cuts.push(c.end().min(to));
@@ -235,6 +236,25 @@ impl VideoPlan<'_> {
     }
 
     fn picture(&self, c: &Clip, (nest, crossed): Nesting, x: i64, y: i64) -> Result<VideoPiece> {
+        if graded_nested(self.p, c) {
+            let (pieces, grade, grade_from, grade_pace) = nested_flat_pieces(self.p, c, (x, y))?;
+            let mut placed = placed_of(c, nest, true, crossed, x);
+            if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
+                let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
+                own.mattes = mattes_of(self.p, g);
+                attach_follows(self.p, c, own, (x, y));
+            }
+            return Ok(VideoPiece::Flat {
+                frames: y - x,
+                pieces,
+                skip: 0,
+                placed,
+                excluded: false,
+                timeline_grade: Some(Box::new(grade)),
+                grade_from,
+                grade_pace,
+            });
+        }
         if c.adjustment {
             let mut placed = placed_of(c, nest, false, crossed, x);
             self.finish_placed(c, &mut placed, (x, y));
@@ -350,7 +370,8 @@ impl<'a> Span<'a> {
         let mut piece = self.plan.picture(c, (nest, crossed), self.x, self.y)?;
         if let VideoPiece::Source { excluded: e, .. }
         | VideoPiece::Generated { excluded: e, .. }
-        | VideoPiece::Adjustment { excluded: e, .. } = &mut piece
+        | VideoPiece::Adjustment { excluded: e, .. }
+        | VideoPiece::Flat { excluded: e, .. } = &mut piece
         {
             *e = !self.lane.track.render_cache;
         }
@@ -415,6 +436,9 @@ impl<'a> Span<'a> {
             skip: 0,
             placed: self.outer_of(c),
             excluded,
+            timeline_grade: None,
+            grade_from: 0,
+            grade_pace: Pace::default(),
         }))
     }
 
@@ -431,7 +455,7 @@ impl<'a> Span<'a> {
         d: &transitions::Playing,
     ) -> Result<Option<(VideoPiece, VideoPiece, Smooth)>> {
         let (p, t, x) = (self.plan.p, self.lane.track, self.x);
-        let shows = |c: &&Clip| visible(t, c);
+        let shows = |c: &&Clip| visible(p, t, c);
         let fills = |c: &Clip| self.plan.fills(c);
         let Some((smooth, mode)) = Smooth::of(p, d) else {
             return Ok(None);
@@ -472,6 +496,29 @@ impl<'a> Span<'a> {
                         *picture = picture.after(at - x).held();
                     }
                 }
+                VideoPiece::Flat {
+                    pieces,
+                    skip,
+                    timeline_grade,
+                    grade_from,
+                    grade_pace,
+                    ..
+                } => {
+                    if mode == SmoothMode::Faster {
+                        let hold_at = match self.held {
+                            true => self.now,
+                            false => at,
+                        }
+                        .max(0);
+                        let (held, grade, from, _) =
+                            nested_flat_pieces(p, drawn, (hold_at, hold_at + 1))?;
+                        *pieces = held;
+                        *skip = 0;
+                        *timeline_grade = Some(Box::new(grade));
+                        *grade_from = from;
+                        *grade_pace = Pace::default();
+                    }
+                }
                 _ => return Ok(None),
             }
             Ok(Some(piece))
@@ -485,6 +532,9 @@ impl<'a> Span<'a> {
                 .or(d.after)
                 .map_or_else(Vec::new, |c| self.outer_of(c)),
             excluded: false,
+            timeline_grade: None,
+            grade_from: 0,
+            grade_pace: Pace::default(),
         };
         let either = |c: Option<&Clip>, at: i64| match c {
             Some(c) => side(c, at),
@@ -541,8 +591,8 @@ impl<'a> Span<'a> {
     }
 
     fn crossing(&self, d: &transitions::Playing) -> Result<Drawn> {
-        let (t, (x, y), now) = (self.lane.track, (self.x, self.y), self.now);
-        let shows = |c: &&Clip| visible(t, c);
+        let (p, t, (x, y), now) = (self.plan.p, self.lane.track, (self.x, self.y), self.now);
+        let shows = |c: &&Clip| visible(p, t, c);
         let fills = |c: &Clip| self.plan.fills(c);
         let excluded = !t.render_cache;
         let sides = sides_at(d, now);
@@ -597,9 +647,9 @@ impl<'a> Span<'a> {
     }
 
     fn plain(&self) -> Result<Drawn> {
-        let (t, now) = (self.lane.track, self.now);
+        let (p, t, now) = (self.plan.p, self.lane.track, self.now);
         let covering = t.clip_covering(now).map(|ci| &t.clips[ci]);
-        let Some(c) = covering.filter(|c| visible(t, c)) else {
+        let Some(c) = covering.filter(|c| visible(p, t, c)) else {
             return Ok(Drawn::default());
         };
         let piece = self.laid(c, self.nest_of(c), &[])?;

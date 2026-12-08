@@ -167,7 +167,192 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     for _ in 0..audio {
         super::add_track(p, TrackKind::Audio);
     }
+    super::nested::synced(p);
+    if let Some(items) = n.clips.as_deref()
+        && !items.is_empty()
+    {
+        let use_marks = n.use_marks.unwrap_or(true);
+        for item in items {
+            let src = source_for_new(p, item, use_marks)?;
+            super::append_block(p, &[src], 0, true)?;
+        }
+        super::nested::synced(p);
+    }
     Ok(id)
+}
+
+fn source_for_new(
+    p: &Project,
+    item: &crate::request::TimelineSource,
+    use_marks: bool,
+) -> Result<super::Source> {
+    let given = [
+        !item.media.is_empty(),
+        item.compound.is_some(),
+        item.timeline.is_some(),
+    ]
+    .into_iter()
+    .filter(|&g| g)
+    .count();
+    if given != 1 {
+        return Err(Error::usage(
+            "each clip in timeline.new needs exactly one of media, compound or timeline",
+        ));
+    }
+    if let Some(query) = &item.timeline {
+        let tid = super::nested::id_of(p, query)?;
+        let k = p
+            .compound(&tid)
+            .ok_or_else(|| Error::not_found(format!("no timeline {query}")))?;
+        let open = super::compound::open_ids(p);
+        let seq = super::compound::open_sequence_ids(p);
+        if p.open_id() == Some(tid.as_str())
+            || super::compound::holds_compound(p, &tid, &open, &seq)
+        {
+            return Err(Error::invalid(format!(
+                "{} cannot go into this timeline",
+                k.name
+            )));
+        }
+        let end = super::compound::end_of(p.compound_tracks(k));
+        if end < 1 {
+            return Err(Error::invalid(format!("{} is empty", k.name)));
+        }
+        let span = match use_marks {
+            true => super::nested::span(p, k),
+            false => (0, end),
+        };
+        if span.0 >= span.1 {
+            return Err(Error::invalid(format!(
+                "the In of {} is past its end",
+                k.name
+            )));
+        }
+        let range = super::compound::host_span(p, k, span);
+        if range.1 <= range.0 {
+            return Err(Error::invalid(format!(
+                "{} is shorter than one timeline frame",
+                k.name
+            )));
+        }
+        return Ok(super::Source {
+            media: String::new(),
+            range,
+            phase: 0.0,
+            video_only: false,
+            audio_only: false,
+            track: None,
+            generator: None,
+            compound: Some(tid),
+            decompose: false,
+            inner_tracks: std::collections::BTreeMap::new(),
+            adjustment: false,
+            sound_rows: std::collections::BTreeMap::new(),
+            lead_sound: 0,
+            fixed_tracks: false,
+            backtime: false,
+            parts: None,
+        });
+    }
+    if let Some(query) = &item.compound {
+        let cid = super::compound::pooled_id(p, query)?;
+        super::compound::placeable(p, &cid)?;
+        let k = p.pooled_compound(&cid).expect("placeable finds it");
+        let span = match use_marks {
+            true => super::compound::marked(p, k),
+            false => (0, super::compound::length(p, k)),
+        };
+        if span.0 >= span.1 {
+            return Err(Error::invalid(format!(
+                "the In of {} is past its end",
+                k.name
+            )));
+        }
+        let range = super::compound::host_span(p, k, span);
+        if range.1 <= range.0 {
+            return Err(Error::invalid(format!(
+                "{} is shorter than one timeline frame",
+                k.name
+            )));
+        }
+        return Ok(super::Source {
+            media: String::new(),
+            range,
+            phase: 0.0,
+            video_only: false,
+            audio_only: false,
+            track: None,
+            generator: None,
+            compound: Some(cid),
+            decompose: false,
+            inner_tracks: std::collections::BTreeMap::new(),
+            adjustment: false,
+            sound_rows: std::collections::BTreeMap::new(),
+            lead_sound: 0,
+            fixed_tracks: false,
+            backtime: false,
+            parts: None,
+        });
+    }
+    let m = p
+        .pooled(&item.media)
+        .ok_or_else(|| Error::not_found(format!("no media {}", item.media)))?;
+    if m.subtitles.is_some() || m.matte.is_some() {
+        return Err(Error::invalid(format!(
+            "{} cannot go on a video or audio track",
+            m.name
+        )));
+    }
+    let frames = p.clip_frames(m);
+    let (marked, split) = if use_marks && !m.marks.is_empty() {
+        let span = m.marks.span();
+        let all = (span.mark_in.unwrap_or(0), span.mark_out.unwrap_or(frames));
+        let split = m.marks.audio.map(|pair| {
+            let v = (
+                m.marks.mark_in.unwrap_or(0),
+                m.marks.mark_out.unwrap_or(frames),
+            );
+            let a = (pair.mark_in.unwrap_or(0), pair.mark_out.unwrap_or(frames));
+            (v, a)
+        });
+        (all, split)
+    } else {
+        ((0, frames), None)
+    };
+    let ((first, end), phase) = p.on_timeline(m, marked);
+    if marked.1 > marked.0 && end <= first {
+        return Err(Error::invalid(
+            "the marked range is shorter than one timeline frame",
+        ));
+    }
+    let limit = p.media_limit(m);
+    let range = (first, end.min(limit));
+    let on = |r: (i64, i64)| {
+        let ((x, y), _) = p.on_timeline(m, r);
+        (x, y.min(limit))
+    };
+    let parts = split.map(|(v, a)| super::parts::Parts {
+        video: on(v),
+        audio: on(a),
+    });
+    Ok(super::Source {
+        media: m.id.clone(),
+        range,
+        phase,
+        video_only: false,
+        audio_only: false,
+        track: None,
+        generator: None,
+        compound: None,
+        decompose: false,
+        inner_tracks: std::collections::BTreeMap::new(),
+        adjustment: false,
+        sound_rows: std::collections::BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts,
+    })
 }
 
 pub fn open(p: &mut Project, timeline: &str) -> Result<String> {

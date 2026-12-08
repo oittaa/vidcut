@@ -402,13 +402,12 @@
     - On macOS, the upscalers are AI and Classic. AI Fast and AI Slow are off there: exports and the viewer refuse them.
     - AI on macOS is the super-resolution scaler of macOS 26 and later. It takes SDR and HDR pictures up to 1920×1080, the limit of macOS for video.
     - macOS downloads its models only when the user agrees. macOS does not give their size.
-    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting.
+    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting. It takes SDR and HDR pictures.
     - AI Fast is the video model NanoVSR 5.4M, on the GPU. It has no Noise Reduction and no other setting. It takes SDR and HDR pictures of any size.
     - The weights of AI Slow (7.0 GB) and AI Fast (25 MB) download at their first use. vidcut does not ship them.
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
   - The first time that a change needs an AI upscaler, vidcut asks to download its weights.
   - AI takes the picture in the timeline color space (§13). In an SDR timeline, HDR media is tone-mapped first.
-  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X16).
   - vidcut refuses a picture when the picture needs enlarging and the upscaler cannot take it.
     - The viewer and an export use one rule and one message. The message names the file and the reason.
     - An export refuses before it starts. The viewer shows the same message over its picture.

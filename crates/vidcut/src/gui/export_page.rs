@@ -393,6 +393,9 @@ impl Workspace {
             || (48_000, vec![vidcut_core::model::Bus::first()]),
             |p| (p.settings.sample_rate, p.buses().into_owned()),
         );
+        let has_nested_subtitles = self
+            .project()
+            .is_some_and(|p| !vidcut_core::ops::nested::nested_subtitles(p).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
                 .iter()
@@ -517,7 +520,7 @@ impl Workspace {
                     match d.tab {
                         Tab::Video => {
                             video_tab(ui, &mut d, &can, size);
-                            subtitle_settings(ui, &mut d, &tracks);
+                            subtitle_settings(ui, &mut d, &tracks, has_nested_subtitles);
                         }
                         Tab::Audio => audio_tab(ui, &mut d, &can, (audio.0, &audio.1)),
                         Tab::File => file_tab(ui, &mut d),

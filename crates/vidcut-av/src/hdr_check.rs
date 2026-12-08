@@ -337,7 +337,12 @@ fn upscaled_pictures_at(
         let sink: crate::upscale::Sink = Box::new(move |outs| {
             let _ = tx.send(outs);
         });
-        let mut run = crate::upscale::open(u, from, made, first as i64, sink)?;
+        let space = small
+            .first()
+            .map_or(vidcut_core::model::TimelineSpace::Sdr, |f| {
+                crate::color::Source::of(f).timeline_space()
+            });
+        let mut run = crate::upscale::open(u, from, made, space, first as i64, sink)?;
         let mut outs = Vec::new();
         for (i, f) in small.iter().enumerate().take(last + 1).skip(first) {
             outs.extend(run.push(i as i64, Some(i as i64), f)?);

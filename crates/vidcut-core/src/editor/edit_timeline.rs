@@ -661,12 +661,14 @@ pub(super) fn try_edit(
                 clip,
                 media,
                 compound,
+                timeline,
                 range,
             } => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let params: SourceParams = serde_json::from_value(json!({
                     "media": media,
                     "compound": compound,
+                    "timeline": timeline,
                     "range": range,
                 }))
                 .map_err(|e| Error::usage(e.to_string()))?;

@@ -32,7 +32,6 @@ pub enum Measure {
     GpuGb,
     Scale,
     ChunkFrames,
-    HdrPictures,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +102,6 @@ impl Measure {
             Self::GpuGb => "gpu_gb",
             Self::Scale => "scale",
             Self::ChunkFrames => "chunk_frames",
-            Self::HdrPictures => "hdr_pictures",
         }
     }
 }
@@ -849,15 +847,12 @@ pub static FLASHVSR: Model = Model {
     files: &FLASHVSR_FILES,
     service: None,
     languages: &[],
-    limits: &[
-        limit(
-            Measure::Scale,
-            FLASHVSR_SCALE as f64,
-            Kind::Hard,
-            Source::Vidcut,
-        ),
-        limit(Measure::HdrPictures, 0.0, Kind::Hard, Source::Vidcut),
-    ],
+    limits: &[limit(
+        Measure::Scale,
+        FLASHVSR_SCALE as f64,
+        Kind::Hard,
+        Source::Vidcut,
+    )],
     price: None,
 };
 

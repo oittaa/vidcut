@@ -141,14 +141,23 @@ pub(super) struct Unshuffle<'a> {
     pub(super) wt: u32,
     pub(super) count: u32,
     pub(super) wm: u32,
-    pub(super) plane: u32,
     pub(super) slot: u32,
     pub(super) frame: u32,
+    pub(super) plane: u32,
+    pub(super) space: u32,
+}
+
+fn unshuffle_source() -> String {
+    format!(
+        "{}\n{}",
+        include_str!("space.wgsl"),
+        include_str!("unshuffle.wgsl")
+    )
 }
 
 pub(super) fn unshuffle(gpu: &Gpu, pass: &mut wgpu::ComputePass, u: &Unshuffle) {
-    let pipe = gpu.pipe("unshuffle", || include_str!("unshuffle.wgsl").into());
-    let p = gpu.uniform(&[u.wt, u.count, u.wm, u.slot, u.frame, u.plane, 0, 0]);
+    let pipe = gpu.pipe("unshuffle", unshuffle_source);
+    let p = gpu.uniform(&[u.wt, u.count, u.wm, u.slot, u.frame, u.plane, u.space, 0]);
     gpu.dispatch(
         pass,
         &pipe,
@@ -167,14 +176,23 @@ pub(super) struct DecInput<'a> {
     pub(super) wm: u32,
     pub(super) plane: u32,
     pub(super) f: u32,
+    pub(super) space: u32,
     pub(super) slots: [u32; 4],
 }
 
+fn dec_input_source() -> String {
+    format!(
+        "{}\n{}",
+        include_str!("space.wgsl"),
+        include_str!("decinput.wgsl")
+    )
+}
+
 pub(super) fn dec_input(gpu: &Gpu, pass: &mut wgpu::ComputePass, d: &DecInput) {
-    let pipe = gpu.pipe("decinput", || include_str!("decinput.wgsl").into());
+    let pipe = gpu.pipe("decinput", dec_input_source);
     let s = d.slots;
     let p = gpu.uniform(&[
-        d.w8, d.h8, d.wm, d.plane, d.f, 0, 0, 0, s[0], s[1], s[2], s[3],
+        d.w8, d.h8, d.wm, d.plane, d.f, d.space, 0, 0, s[0], s[1], s[2], s[3],
     ]);
     gpu.dispatch(
         pass,
@@ -981,7 +999,10 @@ pub(super) fn last(gpu: &Gpu, pass: &mut wgpu::ComputePass, l: &Last) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttendCoop, attend_coop_source, attend_half_source, last_source, norm_source};
+    use super::{
+        AttendCoop, attend_coop_source, attend_half_source, dec_input_source, last_source,
+        norm_source, unshuffle_source,
+    };
 
     fn compiles(full: &str) {
         let module = naga::front::wgsl::parse_str(full).unwrap();
@@ -1004,5 +1025,7 @@ mod tests {
         compiles(&last_source(true));
         compiles(&norm_source(false));
         compiles(&norm_source(true));
+        compiles(&unshuffle_source());
+        compiles(&dec_input_source());
     }
 }

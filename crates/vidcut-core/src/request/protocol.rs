@@ -216,6 +216,7 @@ impl Request {
                 | Self::ViewerFrame { .. }
                 | Self::ViewerLoad { .. }
                 | Self::ViewerMatchFrame { .. }
+                | Self::ViewerSwap {}
                 | Self::PlayerPlay { .. }
                 | Self::PlayerPause { .. }
                 | Self::PlayerToggle { .. }

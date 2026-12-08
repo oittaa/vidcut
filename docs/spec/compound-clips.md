@@ -283,7 +283,7 @@ The Edit page has them (p. 1050).
   - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
   - `take.add` makes a plain clip a take selector. The new take goes in use.
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
-  - A take is media or a compound clip of the Media Pool.
+  - A take is media, a compound clip, or a timeline of the Media Pool.
   - At a switch, the clip and its linked sound keep their clip color.
   - At a switch, the keyframes of the clip and of its linked sound keep their place in the take selector.
   - Ripple Take on after a shorter take closes the gap after the clip. The clips after it move on the tracks of the clip and on the tracks with Sync Lock.
@@ -340,4 +340,14 @@ The Edit page has them (p. 1050).
   - `edit.decompose` and Decompose Compound Clips On Edit give the clips new ids.
   - OTIO export writes a nested timeline as Resolve does. The `vidcut` metadata of the clip names its timeline.
   - OTIO import makes a timeline from each `Stack` with the `Sequence Type` `Timeline Clip`, and nests it.
+  - `take.add` takes `timeline`. A timeline also works as a take on a clip with linked sound.
+  - Dragging a timeline into the Source Viewer loads it. Double-clicking a nested timeline clip opens it in the Source Viewer to trim it.
+  - `viewer.swap` (Ctrl+Page Up) swaps the timeline in the Source Viewer and the open timeline.
+  - The Filmstrip of the Media Pool sets and clears the shared In and Out of a timeline.
+  - `timeline.new` takes `clips` and `use_marks`. Create Timeline Using Selected Clips places timelines, compound clips and media in pool sort order.
+  - `marks.clip` takes `timeline`. `viewer.match_frame` matches nested timelines, and `inner` finds the source clip inside.
+  - Nested timeline sound renders its own mix to Main 1, then passes through the host clip and track.
+  - `edit.decompose` also places the subtitles of a nested timeline onto subtitle tracks.
+  - A nested timeline applies its own timeline grade before host effects and shows its subtitles ungraded. Exports burn nested subtitles in only with burn-in on.
+  - Inner clips render at the host timeline's frame size, so a nested timeline of another size fills a UHD frame with no bars.
   - The badge is a film strip.

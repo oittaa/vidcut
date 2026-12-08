@@ -236,16 +236,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The AI of vidcut needs no paid version. Thus slow motion gets it by default.
   - Other speeds and frame rates gain less from made frames. Thus Auto keeps the speed of Nearest for them.
 
-## X16. In an HDR timeline, AI Slow works before the conversion
-
-- **Resolve:** the input goes into the timeline color space before Super Scale and before Speed Effects (§13, p. 3407).
-- **vidcut:**
-  - In an HDR timeline, AI Slow takes SDR media as SDR. The draw then converts its result into the timeline color space.
-  - AI Slow refuses HDR media in an HDR timeline ([X13](#x13-upscale-is-on-or-off-with-ai-by-default)).
-- **Why:**
-  - In the test of `hdr_models` ([tools](tools.md)), AI Slow in PQ and HLG came far from the real frames, also with its color fix.
-  - SDR goes into an HDR timeline with no clipping. Thus the conversion after the stage keeps all of the picture.
-
 ## X17. A new Smooth Cut is 0.2 seconds long
 
 - **Resolve:**

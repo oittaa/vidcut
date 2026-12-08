@@ -135,8 +135,11 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
         (Some(cid), false) => {
             let k = p
                 .compound(cid)
-                .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-            (k.has_picture(), k.has_sound())
+                .ok_or_else(|| Error::not_found(format!("no compound clip or timeline {cid}")))?;
+            (
+                k.has_picture(),
+                k.has_sound() || super::nested::is_nested(p, cid),
+            )
         }
         (None, false) => {
             let m = p
@@ -192,8 +195,17 @@ fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
 pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
     if src.generator.is_some() || src.adjustment {
         return Err(Error::invalid(
-            "a take is media or a compound clip of the Media Pool",
+            "a take is media, a compound clip or a timeline of the Media Pool",
         ));
+    }
+    if let Some(cid) = src.compound.as_deref() {
+        let open = super::compound::open_ids(p);
+        let seq = super::compound::open_sequence_ids(p);
+        if p.open_id() == Some(cid) || super::compound::holds_compound(p, cid, &open, &seq) {
+            return Err(Error::invalid(
+                "a timeline or compound clip cannot hold itself",
+            ));
+        }
     }
     if p.clip(id).is_some_and(|c| c.takes.is_none()) {
         create(p, id)?;

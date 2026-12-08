@@ -300,6 +300,9 @@ impl Workspace {
     }
 
     pub(super) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
+        if self.effects_page.page != Page::Edit {
+            self.source_viewer_area = None;
+        }
         self.viewer_keys(ui.ctx());
         let frame = self.snap.viewer_frame;
         super::window::show_fullscreen(ui.ctx(), frame == ViewerFrame::FullScreen);
@@ -686,6 +689,9 @@ impl Workspace {
         };
         if one_picture && mode == ViewerMode::Timeline && self.effects_page.page == Page::Edit {
             self.overlay_area = Some(area);
+        }
+        if mode.is_source() {
+            self.source_viewer_area = Some(area);
         }
         let picture = {
             use eframe::emath::GuiRounding;

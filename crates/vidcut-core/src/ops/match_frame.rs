@@ -7,6 +7,7 @@ use crate::time::{Rational, rescale};
 pub struct Source {
     pub media: String,
     pub compound: Option<String>,
+    pub timeline: Option<String>,
     pub frame: i64,
     pub marks: Marks,
 }
@@ -64,6 +65,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     Source {
         media: m.id.clone(),
         compound: None,
+        timeline: None,
         frame: media_frame(p, m, fps, c.source_at(at)).clamp(0, end - 1),
         marks: Marks {
             mark_in: Some(mark_in),
@@ -79,9 +81,14 @@ fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     let mark_out = to(hi).clamp(mark_in + 1, end);
+    let (compound, timeline) = match super::nested::is_nested(p, &k.id) {
+        true => (None, Some(k.id.clone())),
+        false => (Some(k.id.clone()), None),
+    };
     Source {
         media: String::new(),
-        compound: Some(k.id.clone()),
+        compound,
+        timeline,
         frame: to(c.source_at(at)).clamp(0, end - 1),
         marks: Marks {
             mark_in: Some(mark_in),
@@ -98,7 +105,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
             .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
         return Ok(file_source(p, c, m, fps, at));
     };
-    if depth > p.compounds.len() {
+    if depth > p.compounds.len() + p.nested.len() {
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
     let inner = rescale(c.source_at(at), fps, k.fps);
@@ -112,7 +119,9 @@ pub fn source_of(p: &Project, id: &str, at: i64, inner: bool) -> Result<Source> 
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let pooled = (p.clip_compound(c)).filter(|k| !inner && p.pooled_compound(&k.id).is_some());
+    let pooled = (p.clip_compound(c)).filter(|k| {
+        !inner && (p.pooled_compound(&k.id).is_some() || super::nested::is_nested(p, &k.id))
+    });
     match pooled {
         Some(k) => Ok(compound_source(p, c, k, at)),
         None => source_in(p, c, p.fps(), at, 0),
@@ -136,6 +145,17 @@ fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
 }
 
 fn showing(p: &Project, tracks: &[Track], fps: Rational, s: &Source) -> Vec<i64> {
+    if let Some(cid) = s.compound.as_deref().or(s.timeline.as_deref()) {
+        let Some(k) = p.compound(cid) else {
+            return Vec::new();
+        };
+        let host = rescale(s.frame, k.fps, fps);
+        return (ranked(tracks).into_iter())
+            .flat_map(|t| t.clips.iter())
+            .filter(|c| c.compound.as_deref() == Some(cid))
+            .filter_map(|c| first_at(c, |x| x == host))
+            .collect();
+    }
     let Some(m) = p.media(&s.media) else {
         return Vec::new();
     };
