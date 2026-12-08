@@ -375,7 +375,17 @@ pub fn describe_at(
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
         "bus.remove" => format!("Delete Bus {}", d.text("bus")),
-        "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "send.add" => {
+            let target = match params.get("bus") {
+                Some(Value::Array(list)) => list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+                _ => d.text("bus"),
+            };
+            format!("Add Bus Send {} to {target}", d.text("track"))
+        }
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
         "insert.add" => format!(

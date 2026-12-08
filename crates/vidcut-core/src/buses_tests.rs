@@ -33,7 +33,7 @@ fn a_new_timeline_has_one_stereo_bus() {
         json!([{
             "id": "B1", "name": "Bus 1", "format": "stereo", "channels": 2,
             "volume_db": 0.0, "muted": false, "outputs": [], "pan": 0.0,
-            "tracks": ["A1"], "sends": [], "vca": null,
+            "tracks": ["A1"], "sends": [], "bus_sends": [], "vca": null,
             "inserts": [], "effects_in": true, "effects_order": "fx_dy_eq",
             "dynamics": null,
         }])
@@ -327,4 +327,205 @@ fn an_otio_file_brings_back_the_buses_and_outputs() {
     other.ok(req("timeline.import", json!({"otio": doc})));
     assert_eq!(outputs(&other, "A1"), ["B1", "B2"]);
     assert_eq!(names(&mut other)[1], "\"B2\" \"Dialog\" \"mono\"");
+}
+
+#[test]
+fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_undo() {
+    let mut f = with_sound();
+    for _ in 0..3 {
+        f.ok(req("bus.add", json!({})));
+    }
+    f.ok(req(
+        "send.add",
+        json!({"track": "A1", "bus": ["B3", "B4"], "level_db": -6.0}),
+    ));
+    let p = f.editor.project();
+    let buses = p.buses();
+    let s = &p.track("A1").unwrap().sends[0];
+    assert_eq!(s.buses, ["B3", "B4"]);
+    assert_eq!(s.label(&buses), "Bus 3 + Bus 4");
+    assert_eq!(s.strip_label(&buses), "+ Bus 3");
+    let plan = crate::render::flatten(p, 0, 50).unwrap();
+    let targets: Vec<(usize, f64)> = plan.strips[0]
+        .sends
+        .iter()
+        .map(|s| (s.bus, s.gain_db))
+        .collect();
+    assert_eq!(targets, [(2, -6.0), (3, -6.0)]);
+
+    f.ok(req(
+        "send.set",
+        json!({"track": "A1", "bus": "B4", "level_db": -3.0}),
+    ));
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().sends[0].level_db,
+        -3.0
+    );
+
+    f.ok(req(
+        "send.remove",
+        json!({"track": "A1", "bus": "B3", "only": true}),
+    ));
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().sends[0].buses,
+        ["B4"]
+    );
+    f.ok(req("history.undo", json!({})));
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().sends[0].buses,
+        ["B3", "B4"]
+    );
+
+    f.ok(req("send.remove", json!({"track": "A1", "bus": "B3"})));
+    assert!(f.editor.project().track("A1").unwrap().sends.is_empty());
+    f.ok(req("history.undo", json!({})));
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().sends[0].buses,
+        ["B3", "B4"]
+    );
+
+    f.ok(req("bus.remove", json!({"bus": "B3"})));
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().sends[0].buses,
+        ["B4"]
+    );
+    f.ok(req("bus.remove", json!({"bus": "B4"})));
+    assert!(f.editor.project().track("A1").unwrap().sends.is_empty());
+}
+
+#[test]
+fn bus_sends_of_a_bus_route_refuse_cycles_and_roundtrip_in_otio() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({"format": "mono"})));
+    f.ok(req("bus.add", json!({"format": "stereo"})));
+    f.ok(req("track.set", json!({"track": "A1", "outputs": ["B2"]})));
+    f.ok(req(
+        "send.add",
+        json!({"track": "B2", "bus": "B3", "level_db": -6.0, "pan": -50.0, "pre": true}),
+    ));
+    let listed = f.ok(req("bus.list", json!({}))).result;
+    assert_eq!(listed[1]["bus_sends"][0]["buses"], json!(["B3"]));
+    assert_eq!(listed[2]["sends"], json!(["B2"]));
+
+    assert_eq!(
+        f.err(req("bus.set", json!({"bus": "B3", "outputs": ["B2"]})))
+            .message,
+        "the buses output to each other in a loop"
+    );
+    assert_eq!(
+        f.err(req("send.add", json!({"track": "B3", "bus": "B2"})))
+            .message,
+        "the buses output to each other in a loop"
+    );
+    assert_eq!(
+        f.err(req("send.add", json!({"track": "B2", "bus": "B2"})))
+            .message,
+        "B2 cannot send to itself"
+    );
+    assert_eq!(
+        f.err(req("bus.set", json!({"bus": "B2", "outputs": ["B3"]})))
+            .message,
+        "B2 sends to B3: it cannot also output to it"
+    );
+    assert_eq!(
+        f.err(req(
+            "send.add",
+            json!({"track": "B3", "bus": "B1", "pan": 20.0})
+        ))
+        .message,
+        "only a send of a Mono track or bus has a pan"
+    );
+
+    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let send = &plan.buses[1].sends[0];
+    assert_eq!(
+        (send.bus, send.gain_db, send.pan, send.pre),
+        (2, -6.0, Some(-50.0), true)
+    );
+
+    let doc = crate::otio::export(
+        f.editor.project(),
+        "t",
+        None,
+        crate::otio::Locations::Absolute,
+    )
+    .unwrap();
+    let notes = crate::otio::unheard(f.editor.project(), None);
+    assert!(notes.iter().any(|(k, _)| *k == "bus_sends_kept"));
+    let mut other = Fixture::new(&[(4.0, true)]);
+    other.ok(req("timeline.import", json!({"otio": doc})));
+    let back = &other.editor.project().buses()[1].sends;
+    assert_eq!(back.len(), 1);
+    assert_eq!(
+        (
+            back[0].buses.as_slice(),
+            back[0].level_db,
+            back[0].pan,
+            back[0].pre
+        ),
+        (&["B3".to_string()][..], -6.0, -50.0, true)
+    );
+}
+
+#[test]
+fn vca_automation_edits_plans_and_roundtrips_in_otio() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({"format": "stereo"})));
+    f.ok(req("track.set", json!({"track": "A1", "outputs": ["B2"]})));
+    f.ok(req("vca.assign", json!({"strip": "A1", "vca": "VCA1"})));
+    f.ok(req("vca.assign", json!({"strip": "B2", "vca": "VCA1"})));
+    f.ok(req("vca.assign", json!({"strip": "VCA1", "vca": "VCA2"})));
+    f.ok(req("automation.button", json!({"on": true, "at": "0f"})));
+    f.ok(req(
+        "vca.set",
+        json!({"vca": "VCA1", "automation_armed": true}),
+    ));
+    f.ok(req(
+        "automation.add",
+        json!({"track": "VCA1", "param": "fader", "at": "10f", "value": -6.0}),
+    ));
+    f.ok(req(
+        "automation.add",
+        json!({"track": "VCA1", "param": "fader", "at": "30f", "value": -12.0}),
+    ));
+    f.ok(req(
+        "automation.add",
+        json!({"track": "VCA1", "param": "mute", "at": "20f", "value": 1.0}),
+    ));
+    assert_eq!(
+        f.err(req(
+            "automation.add",
+            json!({"track": "VCA1", "param": "pan", "at": "10f", "value": 0.0}),
+        ))
+        .message,
+        "VCA1 has no pan: a VCA automates fader and mute"
+    );
+
+    let listed = f
+        .ok(req("automation.list", json!({"track": "VCA1"})))
+        .result;
+    assert_eq!(listed[0]["fader"].as_array().unwrap().len(), 2);
+    assert_eq!(listed[0]["mute"].as_array().unwrap().len(), 1);
+    assert!(listed[0].get("pan").is_none());
+
+    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    assert_eq!(plan.strips[0].vca_faders.len(), 1);
+    assert_eq!(plan.strips[0].vca_mutes.len(), 1);
+    assert_eq!(plan.buses[1].vca_faders.len(), 1);
+    assert_eq!(plan.buses[1].vca_mutes.len(), 1);
+
+    let doc = crate::otio::export(
+        f.editor.project(),
+        "t",
+        None,
+        crate::otio::Locations::Absolute,
+    )
+    .unwrap();
+    let notes = crate::otio::unheard(f.editor.project(), None);
+    assert!(notes.iter().any(|(k, _)| *k == "track_automation_kept"));
+    let mut other = Fixture::new(&[(4.0, true)]);
+    other.ok(req("timeline.import", json!({"otio": doc})));
+    let vca1 = other.editor.project().vca("VCA1").unwrap();
+    assert_eq!(vca1.automation.fader.len(), 2);
+    assert_eq!(vca1.automation.mute.len(), 1);
 }

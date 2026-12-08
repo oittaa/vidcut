@@ -542,28 +542,54 @@ impl Live {
     }
 
     pub(super) fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
-        use vidcut_core::model::{Vca, VcaLevel};
+        use vidcut_core::automation::Param;
+        use vidcut_core::model::Vca;
+        let at = self.player.position(TIMELINE) as f64;
         let p = self.project.as_ref()?.project();
         let vcas = p.vcas();
         let Some(i) = Vca::position(vcas, vca) else {
             return Some(false);
         };
-        let above = VcaLevel::of(vcas, vcas[i].vca.as_deref()).volume_db;
-        let moved = volume_db - (vcas[i].volume_db + above);
+        let above = p.vca_level_at(vcas[i].vca.as_deref(), at).volume_db;
+        let own = p
+            .followed_vca(&vcas[i])
+            .at(Param::Fader, at)
+            .unwrap_or(vcas[i].volume_db);
+        let silent = vidcut_core::validate::fader_silent(volume_db);
+        let moved = volume_db - (own + above);
+        let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
         let tracks: Vec<(String, f64)> = (p.tracks.iter())
             .filter(|t| under(&t.vca))
-            .map(|t| (t.id.clone(), p.fader_db(t) + moved))
+            .map(|t| {
+                let db = if silent {
+                    volume_db
+                } else {
+                    p.fader_db(t) + moved
+                };
+                (t.id.clone(), db)
+            })
             .collect();
         let buses: Vec<(String, f64)> = (p.buses().iter())
             .filter(|b| under(&b.vca))
-            .map(|b| (b.id(), p.bus_db(b) + moved))
+            .map(|b| {
+                let db = if silent {
+                    volume_db
+                } else {
+                    p.bus_db_at(b, at) + moved
+                };
+                (b.id(), db)
+            })
             .collect();
         for (id, db) in tracks {
             self.player.preview_fader(&id, db)?;
         }
         for (id, db) in buses {
-            self.player.preview_bus(&id, db)?;
+            if restored {
+                self.player.clear_bus_preview(&id)?;
+            } else {
+                self.player.preview_bus(&id, db)?;
+            }
         }
         Some(true)
     }

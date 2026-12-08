@@ -946,12 +946,20 @@ impl Words<'_> {
         let old = self.project.and_then(|pr| {
             let vcas = pr.vcas();
             let v = &vcas[crate::model::Vca::position(vcas, &id)?];
-            Some(json!({ "volume_db": v.volume_db, "muted": v.muted, "solo": v.solo }))
+            Some(json!({
+                "volume_db": v.volume_db,
+                "muted": v.muted,
+                "solo": v.solo,
+                "automation_armed": v.automation_armed,
+            }))
         });
         let mut s = Set::new(Fields::new(id, "VCA"), old.iter().collect(), self.params);
         s.put("volume_db", "Volume", &decibels, |v| v["volume_db"].clone());
         s.put("muted", "Mute", &raw, |v| v["muted"].clone());
         s.put("solo", "Solo", &raw, |v| v["solo"].clone());
+        s.put("automation_armed", "Arm", &raw, |v| {
+            v["automation_armed"].clone()
+        });
         s.f.text()
     }
 
