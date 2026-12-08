@@ -328,7 +328,12 @@ impl Decoder for VideoDecoder {
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(video.as_mut_ptr(), frame.as_mut_ptr());
             }
-            let _ = crate::dovi::adapt_decoded_frame(&mut video, self.stream_dv);
+            if let Err(err) = crate::dovi::adapt_decoded_frame(&mut video, self.stream_dv) {
+                return Err(match err {
+                    Error::Ffmpeg { source, .. } => source,
+                    _ => ffmpeg::Error::InvalidData,
+                });
+            }
             // SAFETY: moves adapted frame back into caller's frame.
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), video.as_mut_ptr());

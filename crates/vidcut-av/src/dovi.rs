@@ -16,15 +16,15 @@ const C2: f64 = 2413.0 / 4096.0 * 32.0;
 const C3: f64 = 2392.0 / 4096.0 * 32.0;
 
 const LMS_TO_BT2020: [f64; 9] = [
-    3.436_606_694_333_079_3,
-    -2.506_452_118_656_270_5,
-    0.069_845_424_323_191_2,
-    -0.791_329_555_598_928_9,
-    1.983_600_451_795_579_5,
-    -0.192_270_896_196_650_6,
-    -0.025_949_899_690_592_7,
-    -0.098_913_714_711_726_5,
-    1.124_863_614_402_319_2,
+    3.064_396_767_855_625,
+    -2.165_961_226_711_146,
+    0.101_564_458_855_521,
+    -0.656_131_305_402_615_5,
+    1.785_569_412_983_412,
+    -0.129_438_107_580_796_6,
+    0.017_360_633_500_538_5,
+    -0.047_244_531_564_539_9,
+    1.029_883_898_064_001_4,
 ];
 
 const AV_DOVI_MAPPING_POLYNOMIAL: c_int = 0;
@@ -229,6 +229,12 @@ struct AvDoviDmLevel11 {
     content_type: u8,
     whitepoint: u8,
     reference_mode_flag: u8,
+    sharpness: u8,
+    noise_reduction: u8,
+    mpeg_noise_reduction: u8,
+    frame_rate_conversion: u8,
+    brightness: u8,
+    color: u8,
 }
 
 #[repr(C)]
@@ -767,17 +773,40 @@ struct YuvNorm {
     h: usize,
 }
 
-fn sample_yuv_norm(f: &frame::Video, bits: u32) -> Option<YuvNorm> {
+fn sample_yuv_norm(f: &frame::Video) -> Option<YuvNorm> {
+    use ffi::AVPixelFormat as F;
     let (w, h) = (f.width() as usize, f.height() as usize);
-    let max_code = f64::from((1u32 << bits) - 1);
-    let (semi, shift, wide) = match f.format() {
-        format::Pixel::P010LE => (true, 6u32, true),
-        format::Pixel::YUV420P10LE => (false, 0u32, true),
-        format::Pixel::YUV420P12LE => (false, 0u32, true),
-        format::Pixel::NV12 => (true, 0u32, false),
-        format::Pixel::YUV420P | format::Pixel::YUVJ420P => (false, 0u32, false),
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let (semi, shift, wide, x_sub, y_sub, fmt_bits) = match ffi::AVPixelFormat::from(f.format()) {
+        F::AV_PIX_FMT_NV12 => (true, 0u32, false, 2usize, 2usize, 8u32),
+        F::AV_PIX_FMT_NV16 => (true, 0, false, 2, 1, 8),
+        F::AV_PIX_FMT_NV24 => (true, 0, false, 1, 1, 8),
+        F::AV_PIX_FMT_P010LE => (true, 6, true, 2, 2, 10),
+        F::AV_PIX_FMT_P210LE => (true, 6, true, 2, 1, 10),
+        F::AV_PIX_FMT_P410LE => (true, 6, true, 1, 1, 10),
+        F::AV_PIX_FMT_P012LE => (true, 4, true, 2, 2, 12),
+        F::AV_PIX_FMT_P212LE => (true, 4, true, 2, 1, 12),
+        F::AV_PIX_FMT_P412LE => (true, 4, true, 1, 1, 12),
+        F::AV_PIX_FMT_P016LE => (true, 0, true, 2, 2, 16),
+        F::AV_PIX_FMT_P216LE => (true, 0, true, 2, 1, 16),
+        F::AV_PIX_FMT_P416LE => (true, 0, true, 1, 1, 16),
+        F::AV_PIX_FMT_YUV420P | F::AV_PIX_FMT_YUVJ420P => (false, 0, false, 2, 2, 8),
+        F::AV_PIX_FMT_YUV422P | F::AV_PIX_FMT_YUVJ422P => (false, 0, false, 2, 1, 8),
+        F::AV_PIX_FMT_YUV444P | F::AV_PIX_FMT_YUVJ444P => (false, 0, false, 1, 1, 8),
+        F::AV_PIX_FMT_YUV420P10LE => (false, 0, true, 2, 2, 10),
+        F::AV_PIX_FMT_YUV422P10LE => (false, 0, true, 2, 1, 10),
+        F::AV_PIX_FMT_YUV444P10LE => (false, 0, true, 1, 1, 10),
+        F::AV_PIX_FMT_YUV420P12LE => (false, 0, true, 2, 2, 12),
+        F::AV_PIX_FMT_YUV422P12LE => (false, 0, true, 2, 1, 12),
+        F::AV_PIX_FMT_YUV444P12LE => (false, 0, true, 1, 1, 12),
+        F::AV_PIX_FMT_YUV420P16LE => (false, 0, true, 2, 2, 16),
+        F::AV_PIX_FMT_YUV422P16LE => (false, 0, true, 2, 1, 16),
+        F::AV_PIX_FMT_YUV444P16LE => (false, 0, true, 1, 1, 16),
         _ => return None,
     };
+    let max_code = f64::from((1u32 << fmt_bits) - 1);
     let read_plane = |plane: usize, x: usize, y: usize| -> f32 {
         let data = f.data(plane);
         let stride = f.stride(plane);
@@ -812,27 +841,37 @@ fn sample_yuv_norm(f: &frame::Video, bits: u32) -> Option<YuvNorm> {
             (read_plane(1, cx, cy), read_plane(2, cx, cy))
         }
     };
-    let cw = w.div_ceil(2);
-    let ch = h.div_ceil(2);
+    let cw = w.div_ceil(x_sub);
+    let ch = h.div_ceil(y_sub);
     let mut y_out = Vec::with_capacity(w * h);
     let mut u_out = Vec::with_capacity(w * h);
     let mut v_out = Vec::with_capacity(w * h);
     for y in 0..h {
-        let cy0 = (y / 2).min(ch.saturating_sub(1));
-        let cy1 = (cy0 + usize::from(y % 2 == 1)).min(ch.saturating_sub(1));
-        let fy = if y % 2 == 1 && cy1 != cy0 {
-            0.25f32
+        let (cy0, cy1, fy) = if y_sub == 1 {
+            (y, y, 0.0f32)
         } else {
-            0.0f32
+            let cy0 = (y / y_sub).min(ch.saturating_sub(1));
+            let cy1 = (cy0 + usize::from(y % y_sub == 1)).min(ch.saturating_sub(1));
+            let fy = if y % y_sub == 1 && cy1 != cy0 {
+                0.25f32
+            } else {
+                0.0f32
+            };
+            (cy0, cy1, fy)
         };
         for x in 0..w {
             y_out.push(read_plane(0, x, y));
-            let cx0 = (x / 2).min(cw.saturating_sub(1));
-            let cx1 = (cx0 + usize::from(x % 2 == 1)).min(cw.saturating_sub(1));
-            let fx = if x % 2 == 1 && cx1 != cx0 {
-                0.5f32
+            let (cx0, cx1, fx) = if x_sub == 1 {
+                (x, x, 0.0f32)
             } else {
-                0.0f32
+                let cx0 = (x / x_sub).min(cw.saturating_sub(1));
+                let cx1 = (cx0 + usize::from(x % x_sub == 1)).min(cw.saturating_sub(1));
+                let fx = if x % x_sub == 1 && cx1 != cx0 {
+                    0.5f32
+                } else {
+                    0.0f32
+                };
+                (cx0, cx1, fx)
             };
             let (u00, v00) = read_uv(cx0, cy0);
             let (u10, v10) = read_uv(cx1, cy0);
@@ -884,12 +923,15 @@ fn reshape_profile5(
         v: tp,
         w,
         h,
-    }) = sample_yuv_norm(&cpu, bits)
+    }) = sample_yuv_norm(&cpu)
     else {
-        return Ok(cpu);
+        return Err(Error::Invalid(format!(
+            "unsupported pixel format {:?} for Dolby Vision Profile 5 reshaping",
+            cpu.format()
+        )));
     };
     let pivot_scale = 1.0 / f64::from((1u32 << bits) - 1);
-    let coef_scale = 1.0 / (1u64 << header.coef_log2_denom.min(31)) as f64;
+    let coef_scale = 1.0 / (1u64 << header.coef_log2_denom.min(32)) as f64;
     let y2r: [f64; 9] = color.ycc_to_rgb_matrix.map(q2f);
     let off: [f64; 3] = color.ycc_to_rgb_offset.map(q2f);
     let r2l: [f64; 9] = color.rgb_to_lms_matrix.map(q2f);
@@ -970,12 +1012,13 @@ pub fn adapt_decoded_frame(f: &mut frame::Video, stream_dv: Option<DolbyVision>)
         if !is_profile5 && !is_profile7 {
             return Ok(());
         }
-        let (adapted, size) = clone_metadata_as_profile81((*sd).data as *const u8, (*sd).size)?;
         if is_profile5 {
             let mut rgb = reshape_profile5(f, header, mapping, color)?;
+            let (adapted, size) = clone_metadata_as_profile81((*sd).data as *const u8, (*sd).size)?;
             attach_dovi_metadata(&mut rgb, adapted, size)?;
             *f = rgb;
         } else {
+            let (adapted, size) = clone_metadata_as_profile81((*sd).data as *const u8, (*sd).size)?;
             attach_dovi_metadata(f, adapted, size)?;
         }
     }
@@ -1068,11 +1111,28 @@ fn crc32_mpeg2(data: &[u8]) -> u32 {
     crc
 }
 
-fn put_fixed_coef(w: &mut BitWriter, value: i64, denom: u32) {
-    let ipart = (value >> denom) as i32;
-    let fpart = (value as u64) & ((1u64 << denom) - 1);
+fn rescale_coef(value: i64, src_denom: u32, dst_denom: u32) -> i64 {
+    if src_denom > dst_denom {
+        let shift = src_denom - dst_denom;
+        let half = 1i64 << (shift - 1);
+        if value >= 0 {
+            value.saturating_add(half) >> shift
+        } else {
+            value.saturating_sub(half) / (1i64 << shift)
+        }
+    } else if dst_denom > src_denom {
+        value.saturating_mul(1i64 << (dst_denom - src_denom))
+    } else {
+        value
+    }
+}
+
+fn put_fixed_coef(w: &mut BitWriter, value: i64, src_denom: u32, dst_denom: u32) {
+    let scaled = rescale_coef(value, src_denom, dst_denom);
+    let ipart = (scaled >> dst_denom) as i32;
+    let fpart = (scaled as u64) & ((1u64 << dst_denom) - 1);
     w.put_se(ipart);
-    w.put(fpart, denom);
+    w.put(fpart, dst_denom);
 }
 
 fn put_primaries(w: &mut BitWriter, desc: &AvColorPrimariesDesc) {
@@ -1170,11 +1230,17 @@ fn encode_ext_block(block: &AvDoviDmData) -> Option<(u8, Vec<u8>)> {
             }
             11 => {
                 let d = block.u.l11;
-                b.put(u64::from(d.content_type & 0x0F), 4);
+                b.put(u64::from(d.content_type), 8);
                 b.put(u64::from(d.whitepoint & 0x0F), 4);
-                b.put(0, 8);
                 b.put(u64::from(d.reference_mode_flag & 1), 1);
-                b.put(0, 15);
+                b.put(0, 3);
+                b.put(u64::from(d.sharpness & 0x03), 2);
+                b.put(u64::from(d.noise_reduction & 0x03), 2);
+                b.put(u64::from(d.mpeg_noise_reduction & 0x03), 2);
+                b.put(u64::from(d.frame_rate_conversion & 0x03), 2);
+                b.put(u64::from(d.brightness & 0x03), 2);
+                b.put(u64::from(d.color & 0x03), 2);
+                b.put(0, 4);
             }
             254 => {
                 let d = block.u.l254;
@@ -1214,7 +1280,8 @@ pub fn rpu_from_frame(f: &frame::Video) -> Option<Vec<u8>> {
         let bl_bits = u32::from(header.bl_bit_depth.clamp(8, 16));
         let el_bits = u32::from(header.el_bit_depth.clamp(8, 16));
         let vdr_bits = u32::from(header.vdr_bit_depth.clamp(8, 16));
-        let denom = u32::from(header.coef_log2_denom.clamp(1, 23));
+        let src_denom = u32::from(header.coef_log2_denom.min(32));
+        let denom = src_denom.clamp(1, 23);
 
         let mut w = BitWriter::new();
         w.put(2, 6);
@@ -1222,10 +1289,7 @@ pub fn rpu_from_frame(f: &frame::Video) -> Option<Vec<u8>> {
         w.put(u64::from(header.vdr_rpu_profile), 4);
         w.put(u64::from(header.vdr_rpu_level), 4);
         w.put(1, 1);
-        w.put(
-            u64::from(header.chroma_resampling_explicit_filter_flag & 1),
-            1,
-        );
+        w.put(0, 1);
         w.put(0, 2);
         w.put_ue(denom);
         w.put(u64::from(header.vdr_rpu_normalized_idc & 3), 2);
@@ -1233,9 +1297,9 @@ pub fn rpu_from_frame(f: &frame::Video) -> Option<Vec<u8>> {
         w.put_ue(bl_bits - 8);
         w.put_ue(el_bits - 8);
         w.put_ue(vdr_bits - 8);
-        w.put(u64::from(header.spatial_resampling_filter_flag & 1), 1);
+        w.put(0, 1);
         w.put(0, 3);
-        w.put(u64::from(header.el_spatial_resampling_filter_flag & 1), 1);
+        w.put(0, 1);
         w.put(1, 1);
         w.put(1, 1);
         w.put(0, 1);
@@ -1262,10 +1326,10 @@ pub fn rpu_from_frame(f: &frame::Video) -> Option<Vec<u8>> {
                 if is_mmr {
                     let order = usize::from(curve.mmr_order[p].clamp(1, 3));
                     w.put((order - 1) as u64, 2);
-                    put_fixed_coef(&mut w, curve.mmr_constant[p], denom);
+                    put_fixed_coef(&mut w, curve.mmr_constant[p], src_denom, denom);
                     for row in curve.mmr_coef[p].iter().take(order) {
                         for &c in row {
-                            put_fixed_coef(&mut w, c, denom);
+                            put_fixed_coef(&mut w, c, src_denom, denom);
                         }
                     }
                 } else {
@@ -1275,7 +1339,7 @@ pub fn rpu_from_frame(f: &frame::Video) -> Option<Vec<u8>> {
                         w.put(0, 1);
                     }
                     for &c in curve.poly_coef[p].iter().take(order + 1) {
-                        put_fixed_coef(&mut w, c, denom);
+                        put_fixed_coef(&mut w, c, src_denom, denom);
                     }
                 }
             }
@@ -1688,6 +1752,193 @@ mod tests {
                 .collect();
             levels.sort_unstable();
             assert_eq!(levels, vec![1, 5, 6, 254]);
+        }
+    }
+
+    #[test]
+    fn profile5_iptpqc2_reshapes_chromatic_sample_and_denom32() {
+        let mut f = frame::Video::new(format::Pixel::YUV444P10LE, 2, 2);
+        let codes: [u16; 3] = [557, 696, 750];
+        for (plane, &val) in codes.iter().enumerate() {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..2 {
+                for x in 0..2 {
+                    data[y * stride + 2 * x..y * stride + 2 * x + 2]
+                        .copy_from_slice(&val.to_le_bytes());
+                }
+            }
+        }
+        // SAFETY: constructs a Profile 5 AVDOVIMetadata with denom 32 and IPTPQc2 matrices.
+        unsafe {
+            let mut size = 0usize;
+            let meta = av_dovi_metadata_alloc(&mut size);
+            fill_identity_profile8(
+                &mut *dovi_header_mut(meta),
+                &mut *dovi_mapping_mut(meta),
+                &mut *dovi_color_mut(meta),
+                Hdr::Pq,
+                None,
+            );
+            let h = &mut *dovi_header_mut(meta);
+            h.vdr_rpu_profile = 2;
+            h.bl_video_full_range_flag = 1;
+            h.coef_log2_denom = 32;
+            let m = &mut *dovi_mapping_mut(meta);
+            m.mapping_color_space = 1;
+            for curve in &mut m.curves {
+                curve.poly_coef[0][1] = 1i64 << 32;
+            }
+            let c = &mut *dovi_color_mut(meta);
+            let y2r = [8192, 799, 1681, 8192, -933, 1091, 8192, 267, -5545];
+            c.ycc_to_rgb_matrix = y2r.map(|num| ffi::AVRational { num, den: 8192 });
+            c.ycc_to_rgb_offset = [
+                ffi::AVRational { num: 0, den: 1 },
+                ffi::AVRational { num: 1, den: 2 },
+                ffi::AVRational { num: 1, den: 2 },
+            ];
+            let r2l = [17081, -349, -349, -349, 17081, -349, -349, -349, 17081];
+            c.rgb_to_lms_matrix = r2l.map(|num| ffi::AVRational { num, den: 16_384 });
+            (*meta).num_ext_blocks = 0;
+            attach_dovi_metadata(&mut f, meta, size).unwrap();
+        }
+        adapt_decoded_frame(
+            &mut f,
+            Some(DolbyVision {
+                profile: 5,
+                compatibility: 0,
+            }),
+        )
+        .unwrap();
+        assert_eq!(f.format(), format::Pixel::GBRPF32LE);
+        let g = f32::from_ne_bytes(f.data(0)[0..4].try_into().unwrap());
+        let b = f32::from_ne_bytes(f.data(1)[0..4].try_into().unwrap());
+        let r = f32::from_ne_bytes(f.data(2)[0..4].try_into().unwrap());
+        assert!((r - 0.677_014_1).abs() < 1e-3, "r={r}");
+        assert!((g - 0.508_254_3).abs() < 1e-3, "g={g}");
+        assert!((b - 0.357_062_5).abs() < 1e-3, "b={b}");
+    }
+
+    #[test]
+    fn profile5_rejects_unsupported_pixel_format() {
+        let mut f = frame::Video::new(format::Pixel::RGB24, 4, 4);
+        // SAFETY: constructs minimal Profile 5 AVDOVIMetadata for error propagation test.
+        unsafe {
+            let mut size = 0usize;
+            let meta = av_dovi_metadata_alloc(&mut size);
+            fill_identity_profile8(
+                &mut *dovi_header_mut(meta),
+                &mut *dovi_mapping_mut(meta),
+                &mut *dovi_color_mut(meta),
+                Hdr::Pq,
+                None,
+            );
+            (*dovi_header_mut(meta)).vdr_rpu_profile = 2;
+            (*dovi_mapping_mut(meta)).mapping_color_space = 1;
+            attach_dovi_metadata(&mut f, meta, size).unwrap();
+        }
+        let err = adapt_decoded_frame(
+            &mut f,
+            Some(DolbyVision {
+                profile: 5,
+                compatibility: 0,
+            }),
+        );
+        assert!(err.is_err());
+        assert_eq!(f.format(), format::Pixel::RGB24);
+        assert!(!matches_output(&f, Hdr::Pq));
+    }
+
+    #[test]
+    fn rpu_roundtrips_level11_denom32_and_explicit_filter_flags() {
+        let mut f = frame::Video::new(format::Pixel::YUV420P10LE, 64, 64);
+        // SAFETY: builds Profile 8.1 AVDOVIMetadata with denom 32, explicit filter flags, and DMv2 L11.
+        unsafe {
+            let mut size = 0usize;
+            let meta = av_dovi_metadata_alloc(&mut size);
+            fill_identity_profile8(
+                &mut *dovi_header_mut(meta),
+                &mut *dovi_mapping_mut(meta),
+                &mut *dovi_color_mut(meta),
+                Hdr::Pq,
+                None,
+            );
+            let h = &mut *dovi_header_mut(meta);
+            h.coef_log2_denom = 32;
+            h.chroma_resampling_explicit_filter_flag = 1;
+            h.spatial_resampling_filter_flag = 1;
+            h.el_spatial_resampling_filter_flag = 1;
+            let m = &mut *dovi_mapping_mut(meta);
+            m.curves[0].poly_coef[0][0] = -(1i64 << 30);
+            m.curves[0].poly_coef[0][1] = (1i64 << 32) + (1i64 << 30);
+            m.curves[1].poly_coef[0][1] = 1i64 << 32;
+            m.curves[2].poly_coef[0][1] = 1i64 << 32;
+            let e0 = &mut *dovi_ext_mut(meta, 0);
+            e0.level = 1;
+            e0.u.l1 = AvDoviDmLevel1 {
+                min_pq: 10,
+                max_pq: 3000,
+                avg_pq: 1400,
+            };
+            let e1 = &mut *dovi_ext_mut(meta, 1);
+            e1.level = 254;
+            e1.u.l254 = AvDoviDmLevel254 {
+                dm_mode: 0,
+                dm_version_index: 2,
+            };
+            let e2 = &mut *dovi_ext_mut(meta, 2);
+            e2.level = 11;
+            e2.u.l11 = AvDoviDmLevel11 {
+                content_type: 0xA5,
+                whitepoint: 0xB,
+                reference_mode_flag: 1,
+                sharpness: 0,
+                noise_reduction: 0,
+                mpeg_noise_reduction: 0,
+                frame_rate_conversion: 0,
+                brightness: 0,
+                color: 0,
+            };
+            let e3 = &mut *dovi_ext_mut(meta, 3);
+            e3.level = 11;
+            e3.u.l11 = AvDoviDmLevel11 {
+                content_type: 3,
+                whitepoint: 4,
+                reference_mode_flag: 0,
+                sharpness: 3,
+                noise_reduction: 3,
+                mpeg_noise_reduction: 3,
+                frame_rate_conversion: 3,
+                brightness: 3,
+                color: 3,
+            };
+            (*meta).num_ext_blocks = 4;
+            attach_dovi_metadata(&mut f, meta, size).unwrap();
+        }
+        let rpu = rpu_from_frame(&f).unwrap();
+        let decoded = encode_one("libx265", codec::Id::HEVC, &rpu).unwrap();
+        assert_eq!(read_l1(&decoded), Some((10, 3000, 1400)));
+        // SAFETY: reads decoded RPU header, curve coefficients, and DMv2 Level 11 blocks from FFmpeg.
+        unsafe {
+            let sd = ffi::av_frame_get_side_data(decoded.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);
+            assert!(!sd.is_null());
+            let meta = (*sd).data as *const AvDoviMetadata;
+            let h = &*dovi_header(meta);
+            assert_eq!(h.coef_log2_denom, 23);
+            assert_eq!(h.chroma_resampling_explicit_filter_flag, 0);
+            let m = &*dovi_mapping(meta);
+            assert_eq!(m.curves[0].poly_coef[0][0], -(1i64 << 21));
+            assert_eq!(m.curves[0].poly_coef[0][1], (1i64 << 23) + (1i64 << 21));
+            assert_eq!(m.curves[1].poly_coef[0][1], 1i64 << 23);
+            let l11s: Vec<(u8, u8, u8)> = (0..(*meta).num_ext_blocks.max(0) as usize)
+                .map(|i| &*dovi_ext(meta, i))
+                .filter(|e| e.level == 11)
+                .map(|e| {
+                    let d = e.u.l11;
+                    (d.content_type, d.whitepoint, d.reference_mode_flag)
+                })
+                .collect();
+            assert_eq!(l11s, vec![(0xA5, 0xB, 1), (3, 4, 0)]);
         }
     }
 }

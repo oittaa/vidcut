@@ -335,7 +335,6 @@ struct Reversed {
     at: Option<i64>,
     frame: frame::Video,
     matte: Option<Matte>,
-    dolby_vision: frame::Video,
     woven: Option<Weave>,
     how: Made,
     upscaled: Option<Upscaled>,
@@ -1906,7 +1905,6 @@ pub struct VideoFrames {
     dynamic: crate::hdr::Dynamic,
     light:
         std::collections::HashMap<std::path::PathBuf, std::sync::Arc<crate::light::LightAnalysis>>,
-    last_dolby_vision: frame::Video,
     sources: Vec<super::SourceNote>,
     out: (format::Pixel, TimelineSpace),
     timeline: TimelineSpace,
@@ -2526,7 +2524,6 @@ impl VideoFrames {
             gpu_decoded: 0,
             dynamic: Default::default(),
             light: Default::default(),
-            last_dolby_vision: frame::Video::empty(),
             sources: Vec::new(),
             out: (pixel, target),
             timeline: TimelineSpace::Sdr,
@@ -2897,18 +2894,7 @@ impl VideoFrames {
     }
 
     fn prepare_ready(&mut self, layers: Vec<Layer>) -> Result<Ready> {
-        let shown = heaviest(&layers);
-        let dv = self
-            .dynamic
-            .dolby_vision
-            .then(|| {
-                let from = layers[shown]
-                    .frame
-                    .as_ref()
-                    .unwrap_or(&self.last_dolby_vision);
-                dolby_vision(from)
-            })
-            .transpose()?;
+        let dv = shown_dolby_vision(&layers, self.dynamic)?;
         let light = self
             .dynamic
             .hdr10plus
@@ -3372,13 +3358,6 @@ impl VideoFrames {
                 .hdr10plus()
                 .attach(out)?;
         }
-        if self.dynamic.dolby_vision {
-            let dv = crate::hdr::Dynamic {
-                hdr10plus: false,
-                dolby_vision: true,
-            };
-            crate::hdr::copy_dynamic(&self.last_dolby_vision, out, dv)?;
-        }
         Ok(())
     }
 
@@ -3811,7 +3790,6 @@ impl VideoFrames {
                         }
                         None => self.frame_at(i, s, p, layer)?,
                     };
-                    let dolby_vision = dolby_vision(&self.last_dolby_vision)?;
                     let woven = self.open[s].woven.as_ref().map(weave_ref).transpose()?;
                     let src = &mut self.open[s];
                     let (how, upscaled) = (src.how, src.upscaled);
@@ -3823,7 +3801,6 @@ impl VideoFrames {
                         at: j,
                         frame,
                         matte,
-                        dolby_vision,
                         woven,
                         how,
                         upscaled,
@@ -3837,7 +3814,6 @@ impl VideoFrames {
             .iter()
             .find(|r| made(r))
             .expect("just made");
-        self.last_dolby_vision = dolby_vision(&r.dolby_vision)?;
         let (frame, woven) = (frame_ref(&r.frame)?, r.woven.as_ref().map(weave_ref));
         let (how, upscaled, lut_in) = (r.how, r.upscaled, r.lut_in);
         let matte = r.matte.as_ref().map(Matte::again).transpose()?;
@@ -4544,8 +4520,18 @@ impl VideoFrames {
     fn finished_layer(&mut self, s: usize, mut out: frame::Video) -> Result<frame::Video> {
         let src = &mut self.open[s];
         crate::hdr::strip(&mut out);
-        if self.dynamic != crate::hdr::Dynamic::default() {
-            crate::hdr::copy_dynamic(&src.dynamic, &mut out, self.dynamic)?;
+        let mut dynamic = self.dynamic;
+        if dynamic.dolby_vision
+            && src
+                .current
+                .as_ref()
+                .and_then(|(f, _)| crate::color::hdr_of(f))
+                != self.out.1.hdr()
+        {
+            dynamic.dolby_vision = false;
+        }
+        if dynamic != crate::hdr::Dynamic::default() {
+            crate::hdr::copy_dynamic(&src.dynamic, &mut out, dynamic)?;
         }
         if self.dynamic.hdr10plus
             && !crate::hdr::has_hdr10plus(&out)
@@ -4558,16 +4544,26 @@ impl VideoFrames {
         {
             l.hdr10plus().attach(&mut out)?;
         }
-        if self.dynamic.dolby_vision {
-            self.last_dolby_vision = frame::Video::empty();
-            let dv = crate::hdr::Dynamic {
-                hdr10plus: false,
-                dolby_vision: true,
-            };
-            crate::hdr::copy_dynamic(&src.dynamic, &mut self.last_dolby_vision, dv)?;
-        }
         Ok(out)
     }
+}
+
+fn shown_dolby_vision(
+    layers: &[Layer],
+    dynamic: crate::hdr::Dynamic,
+) -> Result<Option<frame::Video>> {
+    let shown = heaviest(layers);
+    dynamic
+        .dolby_vision
+        .then(|| {
+            layers[shown]
+                .frame
+                .as_ref()
+                .filter(|f| crate::dovi::has_dolby_vision(f))
+                .map(dolby_vision)
+        })
+        .flatten()
+        .transpose()
 }
 
 fn dolby_vision(f: &frame::Video) -> Result<frame::Video> {
@@ -4892,5 +4888,61 @@ mod tests {
             vec![2.0, 1.9, 1.8, 1.7]
         );
         assert_eq!(sample_gains(5, Pace::of(0.0, 0)), vec![1.5, 1.5, 1.5, 1.5]);
+    }
+
+    #[test]
+    fn shown_dolby_vision_ignores_covered_layer_when_top_has_no_dv() {
+        use super::{Layer, Sampling, frame_ref, shown_dolby_vision};
+        use crate::player::AlphaUse;
+        use vidcut_core::model::{AlphaMode, Hdr};
+
+        let make_layer = |frame: Option<frame::Video>, weight: Option<u32>| Layer {
+            frame,
+            weight,
+            rotation: 0,
+            sampling: Sampling::Own,
+            decoder: None,
+            decoding: None,
+            went: None,
+            share: 1.0,
+            woven: None,
+            second: false,
+            lut: None,
+            origin: None,
+            alpha_mode: AlphaMode::Straight,
+            alpha_use: AlphaUse::Shown,
+            matte: None,
+            mattes: Vec::new(),
+        };
+        let mut under = frame::Video::new(Pixel::YUV420P10LE, 8, 8);
+        crate::dovi::synthesize(
+            &mut under,
+            crate::light::FrameLight::default(),
+            Hdr::Pq,
+            None,
+        )
+        .unwrap();
+        let dv_on = crate::hdr::Dynamic {
+            hdr10plus: false,
+            dolby_vision: true,
+        };
+        let with_none_top = vec![
+            make_layer(Some(frame_ref(&under).unwrap()), None),
+            make_layer(None, None),
+        ];
+        assert!(shown_dolby_vision(&with_none_top, dv_on).unwrap().is_none());
+
+        let gen_top = frame::Video::new(Pixel::RGBAF32LE, 8, 8);
+        let with_gen_top = vec![
+            make_layer(Some(frame_ref(&under).unwrap()), None),
+            make_layer(Some(gen_top), None),
+        ];
+        assert!(shown_dolby_vision(&with_gen_top, dv_on).unwrap().is_none());
+
+        let with_hidden_top = vec![make_layer(Some(under), None), make_layer(None, Some(0))];
+        let kept = shown_dolby_vision(&with_hidden_top, dv_on)
+            .unwrap()
+            .expect("dv from visible source");
+        assert!(crate::dovi::has_dolby_vision(&kept));
     }
 }

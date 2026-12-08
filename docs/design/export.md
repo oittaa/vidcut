@@ -175,7 +175,7 @@ The plan:
 - `hdr` puts HDR10+ into each HEVC or AV1 frame. Why: the FFmpeg encoders do not do this.
 - With `HdrValues::Manual` and `ManualHdr::hdr10plus`, `output_hdr10plus_shots` measures rendered frames per shot (`primary_shots`, `light::made_shots`). `Feed` writes each shot's `ShotHdr10Plus` payload into its frames.
 - `dovi` writes Dolby Vision for all HEVC and AV1 encoders, including GPU encoders.
-  - `dovi::adapt_decoded_frame` reshapes Profile 5 frames to `GBRPF32LE` PQ BT.2020 and adapts Profile 5 and Profile 7 metadata to Profile 8.1.
+  - `dovi::adapt_decoded_frame` reshapes Profile 5 frames to `GBRPF32LE` PQ BT.2020 and adapts Profile 5 and Profile 7 metadata to Profile 8.1. Profile 5 hardware frames transfer to memory for reshaping while Profiles 7, 8 and 10 stay on the GPU.
   - `Feed::fed` keeps valid source metadata on matching frames and synthesizes Level 1 metadata (`dovi::synthesize`) for gaps, generators and other clips.
   - `libx265` and `libsvtav1` write Dolby Vision natively (`encode::native_dolby_vision`). Other HEVC and AV1 encoders write the stream configuration (`dovi::attach_stream_config`) and packet RPU (`dovi::insert_dolby_vision`).
 
