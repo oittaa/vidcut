@@ -5997,19 +5997,24 @@ pub enum Request {
     },
     /// The Keyframe button of one value of a node of a clip's composition,
     /// or of all its values without `value`. With `element`, the values are
-    /// those of that shading element of a `text_plus`. With `pattern`, they
-    /// are those of that pattern of a `tracker`, from 1. With a keyframe on
-    /// `frame`, it removes the keyframes of those values on that frame.
-    /// Without one, it puts a keyframe on `frame` on each of those values.
-    /// With `ease`, it only gives the keyframes on `frame` that ease. A
-    /// `frame` is a frame of the composition, as `comp.set` takes it.
-    /// Without it, it is the frame at the playhead.
+    /// those of that shading element of a `text_plus`. With `modifier`, they
+    /// are those of that 1-based text modifier of a `text_plus` (and with
+    /// both `modifier` and `element`, that shading element of a `follower`
+    /// modifier). With `pattern`, they are those of that pattern of a
+    /// `tracker`, from 1. With a keyframe on `frame`, it removes the keyframes
+    /// of those values on that frame. Without one, it puts a keyframe on
+    /// `frame` on each of those values. With `ease`, it only gives the
+    /// keyframes on `frame` that ease. A `frame` is a frame of the
+    /// composition, as `comp.set` takes it. Without it, it is the frame at the
+    /// playhead.
     #[serde(rename = "comp.key")]
     CompKey {
         clip: ClipRef,
         node: String,
         #[serde(default)]
         element: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pattern: Option<u32>,
         #[serde(default)]

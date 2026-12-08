@@ -1757,8 +1757,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
   - `ShadingElement::uses_tool_image` selects elements that read a connected node input texture. `ShadingElement::uses_clip_image` marks clip fills, which `render::tag_text_clip_colors` tags with `TimelineSpace`.
   - `burn::inked` resolves Clip fills with `VideoReader::open_as` (`gpus::decoding`), cached readers and `ByBytes` float RGBA frames in `TimelineSpace`, and Brush fills with an `Lru`.
-  - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
-  - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
+  - With `SortBy::Distance`, or with per-character order overrides (`TextPlus::has_char_order_override`), one `Op::Text` holds all the elements.
+  - `TextPlus::drawn_with_overrides` gives the order and includes elements enabled on any character. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
@@ -1870,7 +1870,7 @@ The draw:
       - `tinted` then draws the place in the picture in the place of a color. Red and green hold it, multiplied by the alpha (`picture_at`).
       - Two shapes of an image that meet go into different layers, unless they have the same `Turn`.
       - Why: the blend of two places in the picture is not the place of the blend of their colors.
-    - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
+    - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, font, text values, element values, `CharKey` overrides, and picture size. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
     - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
