@@ -86,6 +86,7 @@
     - Moving or copying an insert between a track and a bus is refused.
   - vidcut: `plugins.list`, `plugins.params` and `plugins.rescan` inspect installed audio plugins. `plugins.add`, `plugins.set`, `plugins.reset`, `plugins.remove` and `plugins.move` change clip audio plugins.
   - vidcut: clip audio plugins run after the clip equalizer and compressor, before clip gain and pan.
+    - Clip FX stop at the last sample of the clip. Their tails do not ring into a gap after the clip.
   - vidcut: Preferences > Audio Plugins manages plugin formats, scan folders, enabled status, categories and rescanning.
   - vidcut: plugin scanning and audio processing run in isolated worker processes. A crashing or missing plugin bypasses with a warning.
   - vidcut: Controls on a plugin opens the floating plugin window with parameters, Reset, On/Off and native Plugin UI when supported.
@@ -107,8 +108,8 @@
     - Paste is enabled when the clipboard holds settings of the same effect or plugin.
   - vidcut: a track of more than 2 channels takes no Reverb insert that is on. A track that changes to more channels keeps its Reverb insert, but it is not heard.
     - An export with such a Reverb tells that it is not heard. It names the media of the track.
-  - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
-  - vidcut: a render of In to Out starts the inserts before In, for the time that they keep the sound.
+  - vidcut: the inserts run on the mix of the track or bus, across clip edges and gaps. Reverb and plugin tails decay naturally after a clip.
+  - vidcut: a render of In to Out runs a pre-roll before In. Audio plugins and clip FX pre-roll strictly under one second; built-in inserts use their settling time.
   - vidcut: the Effects Order menu of a track or bus strip picks from all six orders. The default is FX DY EQ.
     - A bus runs its inserts and its Dynamics in the relative order of FX and DY, before its fader.
   - vidcut: an OTIO file keeps track inserts, `effects_in`, `effects_order`, `trim_db` and `polarity` in vidcut metadata. Bus inserts stay in bus metadata.
