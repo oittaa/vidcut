@@ -673,3 +673,84 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
         }
     ));
 }
+
+fn send_req(
+    f: &mut crate::test_support::Fixture,
+    method: &str,
+    params: serde_json::Value,
+) -> crate::error::Result<crate::request::Response> {
+    let req = crate::request::Envelope::from_json(serde_json::json!({
+        "method": method,
+        "params": params
+    }))
+    .unwrap();
+    f.editor.apply(req, &f.env, None)
+}
+
+#[test]
+fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let open = f.editor.project().open_id().unwrap().to_string();
+    send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
+    let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
+    assert_eq!(info.result["used_by"], json!([open]));
+
+    send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
+    assert!(f.editor.project().is_used("m1"));
+    assert!(f.editor.project().media("m1").unwrap().removed);
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+
+    send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
+    assert!(f.editor.project().is_used("m1"));
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+
+    send_req(
+        &mut f,
+        "timeline.set",
+        json!({ "timeline": open, "offline_ref": "" }),
+    )
+    .unwrap();
+    assert!(f.editor.project().media("m1").is_none());
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+}
+
+#[test]
+fn otio_import_offline_ref_skips_matte_pool_items() {
+    use crate::editor::{Editor, History};
+    use crate::model::{Matte, OfflineRef};
+    use crate::otio::{self, Locations};
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+    let _ = f.append("m1", 0, 60);
+    send_req(&mut f, "timeline.set", json!({ "offline_ref": "m2" })).unwrap();
+    let exported =
+        otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
+
+    let mut dest = Fixture::new(&[(10.0, true), (10.0, true)]);
+    let mut p = dest.editor.project().clone();
+    let mut matte = p.media("m2").unwrap().clone();
+    matte.id = "m0".into();
+    matte.matte = Some(Matte { of: None });
+    p.media.insert(0, matte);
+    dest.editor = Editor::new(p, History::default());
+
+    send_req(
+        &mut dest,
+        "timeline.import",
+        json!({ "otio": exported, "name": "Imported" }),
+    )
+    .unwrap();
+    assert_eq!(
+        dest.editor.project().offline_ref(),
+        Some(&OfflineRef {
+            media: "m2".into(),
+            offset: 0,
+            offset_locked: false,
+        })
+    );
+}

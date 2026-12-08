@@ -61,6 +61,31 @@ pub(super) fn eligible_offline_media(p: &Project) -> Vec<&Media> {
         .collect()
 }
 
+pub(super) fn offline_ref_piece(p: &Project, m: &Media, frame: i64) -> (VideoPiece, bool) {
+    let total = p.media_frames(m);
+    let in_range = frame >= 0 && frame < total;
+    let piece = match in_range {
+        true => vidcut_core::render::media_frame(p, m, frame),
+        false => VideoPiece::black(1),
+    };
+    (piece, in_range)
+}
+
+pub(super) fn route_edit_wipe(
+    viewer: ViewerMode,
+    two_viewers: bool,
+    want: [i32; 2],
+    other_want: Option<[i32; 2]>,
+) -> (Option<[i32; 2]>, Option<[i32; 2]>) {
+    if viewer == ViewerMode::Timeline {
+        (Some(want), None)
+    } else if two_viewers {
+        (None, Some(other_want.unwrap_or(want)))
+    } else {
+        (None, None)
+    }
+}
+
 pub(super) fn offline_wipe_size(timeline: (u32, u32), want: [i32; 2]) -> (u32, u32) {
     let (tw, th) = (timeline.0.max(2), timeline.1.max(2));
     let (ww, wh) = (want[0].max(2) as u32, want[1].max(2) as u32);
@@ -72,6 +97,8 @@ pub(super) fn offline_wipe_size(timeline: (u32, u32), want: [i32; 2]) -> (u32, u
     let h = ((f64::from(th) * scale).round() as u32).max(2);
     (w, h)
 }
+
+pub(super) type WipeTarget = (WipeSource, WipeParams);
 
 impl Workspace {
     pub(super) fn offline_on(&self, mode: ViewerMode) -> bool {
@@ -110,18 +137,31 @@ impl Workspace {
         self.offline_ref.state()
     }
 
-    pub(super) fn viewer_wipe_target(&self) -> Option<(WipeSource, WipeParams)> {
+    pub(super) fn viewer_wipe_targets(&self) -> (Option<WipeTarget>, Option<WipeTarget>) {
         match self.effects_page.page {
-            Page::Color => self
-                .wipe_target()
-                .map(|(path, params)| (WipeSource::Still(path), params)),
-            Page::Edit => self.offline_wipe_target(),
-            _ => None,
+            Page::Color => (
+                self.wipe_target()
+                    .map(|(path, params)| (WipeSource::Still(path), params)),
+                None,
+            ),
+            Page::Edit => {
+                let (active, other) = route_edit_wipe(
+                    self.snap.viewer,
+                    self.two_viewers(),
+                    self.want,
+                    self.other_want,
+                );
+                (
+                    active.and_then(|w| self.offline_wipe_target(w)),
+                    other.and_then(|w| self.offline_wipe_target(w)),
+                )
+            }
+            _ => (None, None),
         }
     }
 
-    pub(super) fn offline_wipe_target(&self) -> Option<(WipeSource, WipeParams)> {
-        if self.effects_page.page != Page::Edit || self.snap.viewer != ViewerMode::Timeline {
+    pub(super) fn offline_wipe_target(&self, want: [i32; 2]) -> Option<WipeTarget> {
+        if self.effects_page.page != Page::Edit {
             return None;
         }
         let params = self.offline_ref.wipe_params()?;
@@ -130,13 +170,8 @@ impl Workspace {
         if m.removed || self.snap.missing.contains(&m.id) {
             return None;
         }
-        let total = p.clip_frames(m);
-        let in_range = frame >= 0 && frame < total;
-        let piece = match in_range {
-            true => vidcut_core::render::media_clip_frame(p, m, frame),
-            false => VideoPiece::black(1),
-        };
-        let size = offline_wipe_size((p.width(), p.height()), self.want);
+        let (piece, in_range) = offline_ref_piece(p, m, frame);
+        let size = offline_wipe_size((p.width(), p.height()), want);
         let colors = self.timeline_colors();
         let key = OfflineWipeKey {
             media: m.id.clone(),
@@ -159,13 +194,8 @@ impl Workspace {
         ))
     }
 
-    pub(super) fn offline_wipe_controls(
-        &mut self,
-        ui: &egui::Ui,
-        resp: &Response,
-        picture: Rect,
-    ) -> bool {
-        if self.effects_page.page != Page::Edit || self.offline_wipe_target().is_none() {
+    pub(super) fn paint_offline_wipe_guide(&self, ui: &egui::Ui, picture: Rect) -> bool {
+        if self.effects_page.page != Page::Edit || self.offline_wipe_target(self.want).is_none() {
             return false;
         }
         let painter = ui.painter_at(picture);
@@ -174,6 +204,7 @@ impl Workspace {
             OfflineCompare::Wipe => {
                 let x = picture.left() + self.offline_ref.position as f32 * picture.width();
                 painter.line_segment([pos2(x, picture.top()), pos2(x, picture.bottom())], line);
+                true
             }
             OfflineCompare::Mix => {
                 let pct = (self.offline_ref.position * 100.0).round() as i32;
@@ -186,8 +217,20 @@ impl Workspace {
                     FontId::proportional(11.0),
                     Color32::WHITE,
                 );
+                true
             }
-            OfflineCompare::Difference | OfflineCompare::Off => return false,
+            OfflineCompare::Difference | OfflineCompare::Off => false,
+        }
+    }
+
+    pub(super) fn offline_wipe_controls(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &Response,
+        picture: Rect,
+    ) -> bool {
+        if !self.paint_offline_wipe_guide(ui, picture) {
+            return false;
         }
         let hover = ui.input(|i| i.pointer.hover_pos());
         if hover.is_some_and(|p| picture.contains(p)) {
@@ -207,7 +250,7 @@ impl Workspace {
     pub(super) fn offline_body(&mut self, ui: &mut egui::Ui, area: Rect, id: PlayerId, idle: bool) {
         self.offline_view(ui, area, idle);
         ui.add_space(4.0);
-        self.offline_controls_row(ui, idle);
+        self.offline_controls_row(ui);
         self.transport(ui, id, None);
     }
 
@@ -254,12 +297,7 @@ impl Workspace {
             );
             return;
         }
-        let total = p.clip_frames(m);
-        let in_range = frame >= 0 && frame < total;
-        let piece = match in_range {
-            true => vidcut_core::render::media_clip_frame(&p, m, frame),
-            false => VideoPiece::black(1),
-        };
+        let (piece, _) = offline_ref_piece(&p, m, frame);
         let speed = match self.snap.timeline.playing {
             true => self.snap.timeline.speed,
             false => 0.0,
@@ -339,81 +377,79 @@ impl Workspace {
         }
     }
 
-    pub(super) fn offline_controls_row(&mut self, ui: &mut egui::Ui, idle: bool) {
+    pub(super) fn offline_controls_row(&mut self, ui: &mut egui::Ui) {
         let linked = self.project().and_then(|p| p.offline_ref().cloned());
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(!idle, |ui| {
-                ui.menu_button("Link", |ui| {
-                    if let Some(id) = self.project().and_then(|p| p.open_id()).map(str::to_string) {
-                        self.link_offline_items(ui, &id);
+            ui.menu_button("Link", |ui| {
+                if let Some(id) = self.project().and_then(|p| p.open_id()).map(str::to_string) {
+                    self.link_offline_items(ui, &id);
+                }
+            })
+            .response
+            .on_hover_text("Link Offline Reference");
+            if let Some(r) = linked {
+                ui.label("Offset");
+                let mut off = r.offset;
+                let drag = ui
+                    .add_enabled(
+                        !r.offset_locked,
+                        egui::DragValue::new(&mut off).speed(1).suffix(" f"),
+                    )
+                    .on_hover_text("Offline Offset");
+                if drag.changed() && !r.offset_locked {
+                    self.send_drag("timeline.set", json!({ "offline_offset": off }));
+                }
+                let lock_icon = match r.offset_locked {
+                    true => egui_phosphor::regular::LOCK,
+                    false => egui_phosphor::regular::LOCK_OPEN,
+                };
+                if ui
+                    .selectable_label(r.offset_locked, lock_icon)
+                    .on_hover_text("Lock Offset")
+                    .clicked()
+                {
+                    self.send(
+                        "timeline.set",
+                        json!({ "offline_offset_locked": !r.offset_locked }),
+                    );
+                }
+                if ui
+                    .add_enabled(!r.offset_locked && r.offset != 0, egui::Button::new("0"))
+                    .on_hover_text("Reset Offset")
+                    .clicked()
+                {
+                    self.send("timeline.set", json!({ "offline_offset": 0 }));
+                }
+                ui.separator();
+                let mut mode = self.offline_ref.compare;
+                egui::ComboBox::from_id_salt("offline-compare")
+                    .selected_text(mode.label())
+                    .width(82.0)
+                    .show_ui(ui, |ui| {
+                        for m in OfflineCompare::ALL {
+                            ui.selectable_value(&mut mode, m, m.label());
+                        }
+                    });
+                if mode != self.offline_ref.compare {
+                    self.set_offline_ref(Some(mode), None, None);
+                }
+                if matches!(mode, OfflineCompare::Wipe | OfflineCompare::Mix) {
+                    let mut pct = self.offline_ref.position * 100.0;
+                    let slider = egui::Slider::new(&mut pct, 0.0..=100.0)
+                        .show_value(false)
+                        .trailing_fill(true);
+                    if ui.add_sized(vec2(72.0, 18.0), slider).changed() {
+                        self.offline_ref.position = (pct / 100.0).clamp(0.0, 1.0);
                     }
-                })
-                .response
-                .on_hover_text("Link Offline Reference");
-                if let Some(r) = linked {
-                    ui.label("Offset");
-                    let mut off = r.offset;
-                    let drag = ui
-                        .add_enabled(
-                            !r.offset_locked,
-                            egui::DragValue::new(&mut off).speed(1).suffix(" f"),
-                        )
-                        .on_hover_text("Offline Offset");
-                    if drag.changed() && !r.offset_locked {
-                        self.send_drag("timeline.set", json!({ "offline_offset": off }));
-                    }
-                    let lock_icon = match r.offset_locked {
-                        true => egui_phosphor::regular::LOCK,
-                        false => egui_phosphor::regular::LOCK_OPEN,
-                    };
                     if ui
-                        .selectable_label(r.offset_locked, lock_icon)
-                        .on_hover_text("Lock Offset")
+                        .selectable_label(self.offline_ref.invert, "Swap")
+                        .on_hover_text("Swap Sides")
                         .clicked()
                     {
-                        self.send(
-                            "timeline.set",
-                            json!({ "offline_offset_locked": !r.offset_locked }),
-                        );
-                    }
-                    if ui
-                        .add_enabled(!r.offset_locked && r.offset != 0, egui::Button::new("0"))
-                        .on_hover_text("Reset Offset")
-                        .clicked()
-                    {
-                        self.send("timeline.set", json!({ "offline_offset": 0 }));
-                    }
-                    ui.separator();
-                    let mut mode = self.offline_ref.compare;
-                    egui::ComboBox::from_id_salt("offline-compare")
-                        .selected_text(mode.label())
-                        .width(82.0)
-                        .show_ui(ui, |ui| {
-                            for m in OfflineCompare::ALL {
-                                ui.selectable_value(&mut mode, m, m.label());
-                            }
-                        });
-                    if mode != self.offline_ref.compare {
-                        self.set_offline_ref(Some(mode), None, None);
-                    }
-                    if matches!(mode, OfflineCompare::Wipe | OfflineCompare::Mix) {
-                        let mut pct = self.offline_ref.position * 100.0;
-                        let slider = egui::Slider::new(&mut pct, 0.0..=100.0)
-                            .show_value(false)
-                            .trailing_fill(true);
-                        if ui.add_sized(vec2(72.0, 18.0), slider).changed() {
-                            self.offline_ref.position = (pct / 100.0).clamp(0.0, 1.0);
-                        }
-                        if ui
-                            .selectable_label(self.offline_ref.invert, "Swap")
-                            .on_hover_text("Swap Sides")
-                            .clicked()
-                        {
-                            self.offline_ref.invert = !self.offline_ref.invert;
-                        }
+                        self.offline_ref.invert = !self.offline_ref.invert;
                     }
                 }
-            });
+            }
         });
     }
 
@@ -555,5 +591,76 @@ mod tests {
         assert!(e.show(GuiPanel::Offline));
         assert!(e.close(GuiPanel::Offline));
         assert_eq!(e.open(GuiPanel::Offline), Some(false));
+    }
+
+    #[test]
+    fn offline_ref_piece_uses_timeline_fps_bounds_without_double_scaling() {
+        use vidcut_core::model::{Project, Settings};
+        use vidcut_core::time::Rational;
+
+        let p = Project::new(Settings {
+            fps: Rational::new(24, 1).unwrap(),
+            ..Settings::default()
+        });
+        let m: Media = serde_json::from_value(json!({
+            "id": "m1",
+            "path": "/ref60.mov",
+            "name": "ref60.mov",
+            "size": 1,
+            "mtime_ns": 0,
+            "info": {
+                "format": "mov",
+                "duration": 2.0,
+                "start_time": 0.0,
+                "video": {
+                    "codec": "h264",
+                    "width": 1920,
+                    "height": 1080,
+                    "sar": [1, 1],
+                    "pix_fmt": "yuv420p",
+                    "fps": "60/1",
+                    "vfr": false,
+                    "first_pts": 0.0,
+                    "duration": 2.0,
+                    "rotation": 0
+                },
+                "audio": []
+            }
+        }))
+        .unwrap();
+        let (piece, in_range) = offline_ref_piece(&p, &m, 24);
+        assert!(in_range);
+        match piece {
+            VideoPiece::Source {
+                source_frame,
+                phase,
+                per_frame,
+                ..
+            } => {
+                assert_eq!(source_frame, 24);
+                assert_eq!(phase, 0.0);
+                assert_eq!(per_frame, Rational::new(5, 2).unwrap());
+            }
+            other => panic!("expected source piece, got {other:?}"),
+        }
+        let (past, in_range_past) = offline_ref_piece(&p, &m, 48);
+        assert!(!in_range_past);
+        assert_eq!(past, VideoPiece::black(1));
+    }
+
+    #[test]
+    fn route_edit_wipe_keeps_timeline_overlay_active_in_two_viewers_mode() {
+        assert_eq!(
+            route_edit_wipe(ViewerMode::Timeline, true, [960, 540], Some([480, 270])),
+            (Some([960, 540]), None)
+        );
+        assert_eq!(
+            route_edit_wipe(ViewerMode::SourceClip, true, [480, 270], Some([960, 540])),
+            (None, Some([960, 540]))
+        );
+        assert_eq!(
+            route_edit_wipe(ViewerMode::SourceClip, false, [960, 540], None),
+            (None, None)
+        );
     }
 }

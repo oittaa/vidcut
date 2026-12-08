@@ -86,13 +86,21 @@ pub(super) fn geometry(
     }
 }
 
-pub(super) fn zoom_from_edges(content_width: f32, start_frame: f64, end_frame: f64) -> (f64, f64) {
+pub(super) fn zoom_from_edges(
+    content_width: f32,
+    start_frame: f64,
+    end_frame: f64,
+    anchor_right: bool,
+) -> (f64, f64) {
     let w = f64::from(content_width.max(1.0));
     let min_span = w / *ZOOM.end();
     let max_span = w / *ZOOM.start();
     let span = (end_frame - start_frame).clamp(min_span, max_span);
     let ppf = (w / span).clamp(*ZOOM.start(), *ZOOM.end());
-    let scroll = start_frame.max(0.0);
+    let scroll = match anchor_right {
+        true => (end_frame - span).max(0.0),
+        false => start_frame.max(0.0),
+    };
     (ppf, scroll)
 }
 
@@ -359,7 +367,8 @@ impl Workspace {
                 }
                 Grab::LeftEdge { anchor_end } => {
                     let target_start = bar_frame_at(bar, geo.total_frames, pos.x);
-                    let (ppf, scroll) = zoom_from_edges(content.width(), target_start, anchor_end);
+                    let (ppf, scroll) =
+                        zoom_from_edges(content.width(), target_start, anchor_end, true);
                     self.timeline.options.ppf = ppf;
                     if !self.timeline.options.fixed_playhead {
                         self.timeline.scroll = scroll;
@@ -367,7 +376,8 @@ impl Workspace {
                 }
                 Grab::RightEdge { anchor_start } => {
                     let target_end = bar_frame_at(bar, geo.total_frames, pos.x);
-                    let (ppf, scroll) = zoom_from_edges(content.width(), anchor_start, target_end);
+                    let (ppf, scroll) =
+                        zoom_from_edges(content.width(), anchor_start, target_end, false);
                     self.timeline.options.ppf = ppf;
                     if !self.timeline.options.fixed_playhead {
                         self.timeline.scroll = scroll;
@@ -498,11 +508,18 @@ mod tests {
         assert_eq!(height(ScrollbarMode::Thumbnail), 28.0);
         assert_eq!(height(ScrollbarMode::Filmstrip), 28.0);
 
-        let (ppf, scroll) = zoom_from_edges(400.0, 100.0, 300.0);
+        let (ppf, scroll) = zoom_from_edges(400.0, 100.0, 300.0, false);
         assert!((ppf - 2.0).abs() < 1e-6);
         assert_eq!(scroll, 100.0);
 
-        let (max_ppf, _) = zoom_from_edges(400.0, 100.0, 100.0);
+        let (max_ppf, right_scroll) = zoom_from_edges(400.0, 100.0, 100.0, false);
         assert_eq!(max_ppf, *ZOOM.end());
+        assert_eq!(right_scroll, 100.0);
+
+        let min_span = 400.0 / *ZOOM.end();
+        let (left_ppf, left_scroll) = zoom_from_edges(400.0, 250.0, 200.0, true);
+        assert_eq!(left_ppf, *ZOOM.end());
+        assert!((left_scroll - (200.0 - min_span)).abs() < 1e-6);
+        assert!(((left_scroll + 400.0 / left_ppf) - 200.0).abs() < 1e-6);
     }
 }

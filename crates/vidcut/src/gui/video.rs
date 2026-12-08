@@ -86,6 +86,7 @@ struct State {
     shots_shown: Option<ShotsShown>,
     overlay: Option<(String, u32)>,
     wipe: Option<(WipeSource, WipeParams)>,
+    other_wipe: Option<(WipeSource, WipeParams)>,
     background: ViewerBackground,
     luts: Asked,
     lut_why: Option<String>,
@@ -307,10 +308,15 @@ impl Viewer {
         }
     }
 
-    pub fn show_wipe(&self, wipe: Option<(WipeSource, WipeParams)>) {
+    pub fn show_wipe(
+        &self,
+        wipe: Option<(WipeSource, WipeParams)>,
+        other_wipe: Option<(WipeSource, WipeParams)>,
+    ) {
         let mut s = self.shared.lock();
-        if s.wipe != wipe {
+        if s.wipe != wipe || s.other_wipe != other_wipe {
             s.wipe = wipe;
+            s.other_wipe = other_wipe;
             s.woken = true;
             self.shared.wake.notify_all();
         }
@@ -674,7 +680,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             shots,
             asked,
             overlay,
-            wipe,
+            (wipe, other_wipe),
             background,
         ) = {
             let mut s = shared.lock();
@@ -704,7 +710,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 s.shots.clone(),
                 s.luts.clone(),
                 s.overlay.clone(),
-                s.wipe.clone(),
+                (s.wipe.clone(), s.other_wipe.clone()),
                 s.background,
             )
         };
@@ -713,6 +719,11 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             shared.lock().lut_why = Some(why);
         }
         let wipe_overlay = wipe.and_then(|(source, params)| {
+            wipes
+                .get(gpu, &source, shared)
+                .map(|still| WipeOverlay { still, params })
+        });
+        let other_wipe_overlay = other_wipe.and_then(|(source, params)| {
             wipes
                 .get(gpu, &source, shared)
                 .map(|still| WipeOverlay { still, params })
@@ -776,9 +787,15 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         );
         drop(counting);
         let other_drawn = match (other_want, &engine) {
-            (Some(size), Some(e)) if e.prepares() => {
-                draw_prepared(&mut other, gpu, e, upscale, alpha, &luts, size)
-            }
+            (Some(size), Some(e)) if e.prepares() => draw_prepared(
+                &mut other,
+                gpu,
+                e,
+                (upscale, alpha),
+                &luts,
+                other_wipe_overlay,
+                size,
+            ),
             _ => None,
         };
         if other_drawn == Some(Drawn::Target) {
@@ -861,9 +878,9 @@ fn draw_prepared(
     screen: &mut Screen,
     gpu: &Gpu,
     engine: &Engine,
-    upscale: bool,
-    alpha: bool,
+    (upscale, alpha): (bool, bool),
     luts: &MonitorLuts,
+    wipe: Option<WipeOverlay>,
     [w, h]: [i32; 2],
 ) -> Option<Drawn> {
     let shown = engine.present_prepared()?;
@@ -873,6 +890,7 @@ fn draw_prepared(
             .collect(),
         false => Vec::new(),
     };
+    screen.set_wipe(wipe);
     screen.set_alpha(alpha);
     screen.set_output_lut(shown.output_lut.clone());
     screen.set_display_lut(luts.shown[0].clone());

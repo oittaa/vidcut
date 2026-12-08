@@ -409,7 +409,7 @@ The bar and the Jobs button:
   - The waveforms come from `Snapshot::waveforms`, as on the timeline.
 - `offline_view` draws the Offline mode of the Source Viewer. `EditPage::offline` holds the mode, and `OfflineRefUi` holds the comparison state (`OfflineCompare`).
   - It decodes the timeline's linked offline reference frame (`Project::offline_ref_frame`) with `Cells` and `Screens`, synced to the timeline playhead during scrubbing and playback.
-  - `Workspace::viewer_wipe_target` passes `WipeSource::Frame` (`Workspace::offline_wipe_target`) to `Viewer::show_wipe` on the Edit page so `WipeStills` composites Wipe, Mix and Difference on the GPU.
+  - `Workspace::viewer_wipe_targets` passes `WipeSource::Frame` (`Workspace::offline_wipe_target`) to `Viewer::show_wipe` on the Edit page. `WipeStills` composites Wipe, Mix and Difference on the active or idle Timeline Viewer on the GPU.
   - `Workspace::offline_wipe_controls` handles horizontal drag on the Timeline Viewer for Wipe and Mix. `gui.offline_ref`, `gui.show` and `gui.close` script the mode.
 - `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
 - During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.

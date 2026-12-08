@@ -1932,11 +1932,16 @@ impl Project {
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
         let open = self.checked_out_timeline();
-        (self.timelines.iter())
-            .filter(move |t| Some(t.id.as_str()) != open)
-            .filter(move |t| {
-                (t.tracks.iter().flat_map(|t| t.every_clip())).any(|c| self.clip_uses(c, media))
-            })
+        (self.timelines.iter()).filter(move |t| {
+            let has_offline = t.offline_ref.as_ref().is_some_and(|r| r.media == media);
+            if Some(t.id.as_str()) == open {
+                has_offline
+            } else {
+                has_offline
+                    || (t.tracks.iter().flat_map(|t| t.every_clip()))
+                        .any(|c| self.clip_uses(c, media))
+            }
+        })
     }
 
     pub fn pool(&self) -> HashMap<&str, &Media> {

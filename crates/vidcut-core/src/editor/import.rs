@@ -1405,6 +1405,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
                     .iter()
                     .find(|m| {
                         !m.removed
+                            && m.matte.is_none()
                             && m.info.video.is_some()
                             && (or.paths.contains(&m.path)
                                 || (!or.file_name.is_empty()

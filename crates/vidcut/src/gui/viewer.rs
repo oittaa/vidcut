@@ -707,6 +707,9 @@ impl Workspace {
             self.other_want = Some(want);
             ui.allocate_rect(area, Sense::hover());
             self.paint_picture(ui, area, picture, self.other_picture);
+            if mode == ViewerMode::Timeline {
+                self.paint_offline_wipe_guide(ui, picture);
+            }
             ui.add_space(4.0);
             match mode.is_source() {
                 true => self.source_scroll_row(ui),
