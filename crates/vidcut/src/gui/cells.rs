@@ -203,6 +203,7 @@ fn plan(
                 lead: 0,
                 name: "still".into(),
                 colors,
+                output_colors: None,
             },
             0,
         ),

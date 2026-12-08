@@ -9,6 +9,7 @@ use vidcut_core::model::{AudioPlugin, Insert, PluginFormat, Project};
 use vidcut_core::plugins::{CATEGORIES, PluginCatalog, PluginInfo};
 use vidcut_core::preferences::AudioPluginPrefs;
 
+use super::inserts::CopiedEffect;
 use super::theme;
 use super::workspace::{Workspace, dim};
 
@@ -641,6 +642,37 @@ impl PluginDialog {
         self.spec.format == other.format && self.spec.id.eq_ignore_ascii_case(&other.id)
     }
 
+    fn paste_settings(
+        &mut self,
+        copied: &AudioPlugin,
+    ) -> Option<(&'static str, serde_json::Value)> {
+        if !self.same_plugin(copied) {
+            return None;
+        }
+        self.spec.params = copied.params.clone();
+        self.spec.state = copied.state.clone();
+        self.dirty_params.clear();
+        self.dirty_state = None;
+        self.last_edit = None;
+        self.pending_commit = None;
+        if let Some(tx) = &self.cmd_tx {
+            if self.spec.params.is_empty() && self.spec.state.is_none() {
+                let title = format!(
+                    "{} ({})",
+                    self.spec.display_name(),
+                    self.spec.format.label()
+                );
+                let _ = tx.send(UiCmd::Reset {
+                    spec: self.spec.clone(),
+                    title,
+                });
+            } else {
+                let _ = tx.send(UiCmd::Sync(self.spec.clone()));
+            }
+        }
+        Some(self.commit_request(None, &self.spec.params, self.spec.state.as_deref(), true))
+    }
+
     fn sync_from_project(&mut self, latest: &AudioPlugin) {
         if self.dragging
             || self.pending_commit.is_some()
@@ -835,6 +867,12 @@ impl Workspace {
         let mut do_reset = false;
         let mut toggle_native = false;
         let mut finished_drag = false;
+        let mut do_copy = false;
+        let mut do_paste = false;
+        let can_paste = matches!(
+            &self.mixer.copied_effect,
+            Some(CopiedEffect::Plugin(copied)) if d.same_plugin(copied)
+        );
 
         egui::Window::new(&title)
             .id(egui::Id::unique("audio-plugin-window"))
@@ -862,16 +900,31 @@ impl Workspace {
                             toggle_native = true;
                         }
                     }
-                    if let Some(vendor) = d
-                        .info
-                        .as_ref()
-                        .map(|i| i.vendor.as_str())
-                        .filter(|v| !v.is_empty())
-                    {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
+                            if ui.button("Copy").clicked() {
+                                do_copy = true;
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(can_paste, egui::Button::new("Paste"))
+                                .clicked()
+                            {
+                                do_paste = true;
+                                ui.close();
+                            }
+                        })
+                        .response
+                        .on_hover_text("Options");
+                        if let Some(vendor) = d
+                            .info
+                            .as_ref()
+                            .map(|i| i.vendor.as_str())
+                            .filter(|v| !v.is_empty())
+                        {
                             ui.label(dim(vendor));
-                        });
-                    }
+                        }
+                    });
                 });
 
                 if d.disabled {
@@ -1001,6 +1054,15 @@ impl Workspace {
                 }
             });
 
+        if do_copy {
+            self.mixer.copied_effect = Some(CopiedEffect::Plugin(d.spec.clone()));
+        }
+        if do_paste
+            && let Some(CopiedEffect::Plugin(copied)) = self.mixer.copied_effect.clone()
+            && let Some(commit) = d.paste_settings(&copied)
+        {
+            commits.push(commit);
+        }
         if let Some(on) = toggle_on {
             commits.push(d.commit_request(Some(on), &BTreeMap::new(), None, false));
         }
@@ -1081,5 +1143,99 @@ pub(super) fn plugin_category_menu(
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dialog_for(target: PluginTarget, id: &str, format: PluginFormat) -> PluginDialog {
+        let spec = AudioPlugin {
+            format,
+            id: id.into(),
+            name: "Test".into(),
+            on: true,
+            params: BTreeMap::from([(1, 0.25)]),
+            state: Some("b2xk".into()),
+        };
+        PluginDialog::open(
+            target,
+            spec,
+            None,
+            &AudioPluginPrefs::default(),
+            48_000,
+            2,
+            None,
+        )
+    }
+
+    #[test]
+    fn plugin_paste_settings_replaces_same_plugin_and_rejects_mismatch() {
+        let mut dst = dialog_for(
+            PluginTarget::Insert {
+                track: "A2".into(),
+                n: 1,
+            },
+            "com.example.eq",
+            PluginFormat::Vst3,
+        );
+        let other = AudioPlugin {
+            format: PluginFormat::Clap,
+            id: "com.example.eq".into(),
+            name: "Test".into(),
+            on: true,
+            params: BTreeMap::from([(2, 0.9)]),
+            state: None,
+        };
+        assert!(dst.paste_settings(&other).is_none());
+
+        let copied = AudioPlugin {
+            format: PluginFormat::Vst3,
+            id: "COM.EXAMPLE.EQ".into(),
+            name: "Test".into(),
+            on: false,
+            params: BTreeMap::from([(2, 0.75)]),
+            state: Some("bmV3".into()),
+        };
+        let (method, body) = dst.paste_settings(&copied).unwrap();
+        assert_eq!(method, "insert.set");
+        assert_eq!(
+            body,
+            json!({
+                "track": "A2",
+                "insert": 1,
+                "plugin": {
+                    "reset": true,
+                    "params": { "2": 0.75 },
+                    "state": "bmV3",
+                },
+            })
+        );
+        assert_eq!(dst.spec.params, BTreeMap::from([(2, 0.75)]));
+        assert_eq!(dst.spec.state.as_deref(), Some("bmV3"));
+    }
+
+    #[test]
+    fn plugin_paste_default_clip_settings_resets_clip_plugin() {
+        let mut dst = dialog_for(
+            PluginTarget::Clip {
+                clip: "c1".into(),
+                index: 0,
+            },
+            "com.example.comp",
+            PluginFormat::Clap,
+        );
+        let empty = AudioPlugin {
+            format: PluginFormat::Clap,
+            id: "com.example.comp".into(),
+            name: "Comp".into(),
+            on: true,
+            params: BTreeMap::new(),
+            state: None,
+        };
+        let (method, body) = dst.paste_settings(&empty).unwrap();
+        assert_eq!(method, "plugins.reset");
+        assert_eq!(body, json!({ "clip": "c1", "plugin": 0 }));
     }
 }

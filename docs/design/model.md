@@ -20,7 +20,7 @@ classDiagram
     drop_frame
     ripple_on
     auto_format, use_proxies, render_cache
-    fillers, timeline_colors
+    fillers, timeline_colors, output_colors
     scaling, retime, upscaler
   }
   class Timeline {
