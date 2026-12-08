@@ -2125,6 +2125,10 @@ pub struct Heard {
     /// The channels of its track. Left out when stereo.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
+    /// Target track channel slots for each entry in `channels`, when remapped
+    /// across streams. Left out when slots are `0..channels.len()`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<u32>,
 }
 
 impl Heard {
@@ -2133,6 +2137,7 @@ impl Heard {
         Self {
             channels: (0..u32::from(channels)).collect(),
             format: TrackFormat::Adaptive(channels.clamp(1, most) as u8),
+            slots: Vec::new(),
         }
     }
 }
@@ -3874,13 +3879,72 @@ fn slated(clips: &mut [Clip], gone: &HashSet<&str>) {
     }
 }
 
+fn push_sound_channels(
+    out: &Project,
+    y: Clip,
+    nest: Nest,
+    channels: &[u32],
+    passes: &mut Vec<Vec<(Clip, Nest)>>,
+) {
+    if channels.is_empty() {
+        if passes.is_empty() {
+            passes.push(Vec::new());
+        }
+        passes[0].push((y, nest));
+        return;
+    }
+    let Some(m) = out.media(&y.media) else {
+        if passes.is_empty() {
+            passes.push(Vec::new());
+        }
+        passes[0].push((y, nest));
+        return;
+    };
+    let mut by_stream: Vec<(u32, Vec<u32>, Vec<u32>)> = Vec::new();
+    for (slot, &ch) in channels.iter().enumerate() {
+        if let Some((s, sc)) = m.info.of_embedded(ch + 1) {
+            if let Some((_, list, slots)) = by_stream.iter_mut().find(|(id, _, _)| *id == s) {
+                list.push(sc);
+                slots.push(slot as u32);
+            } else {
+                by_stream.push((s, vec![sc], vec![slot as u32]));
+            }
+        }
+    }
+    let multi = by_stream.len() > 1;
+    for (pi, (stream, chs, slots)) in by_stream.into_iter().enumerate() {
+        if passes.len() <= pi {
+            passes.push(Vec::new());
+        }
+        let mut cp = y.clone();
+        if let Some(au) = cp.audio.as_mut() {
+            au.stream = stream;
+            au.channels = chs;
+        }
+        let sequential = slots.iter().enumerate().all(|(i, &s)| s == i as u32);
+        cp.sound_channels = if multi || !sequential {
+            slots
+        } else {
+            Vec::new()
+        };
+        passes[pi].push((cp, nest.clone()));
+    }
+}
+
 fn expanded(p: &Project) -> Option<(Project, Within)> {
     let holds = |p: &Project| {
         p.tracks
             .iter()
             .any(|t| t.clips.iter().any(|c| plays_inside(p, c)))
     };
-    if !holds(p) {
+    let has_open_multi = p.open_compound().is_some_and(|k| k.multicam)
+        && p.tracks.iter().any(|t| {
+            t.kind == TrackKind::Audio
+                && t.clips
+                    .iter()
+                    .any(|c| c.audio.is_some() && !c.sound_channels.is_empty())
+        });
+    if !holds(p) && !has_open_multi {
         return None;
     }
     let mut out = p.clone();
@@ -3920,6 +3984,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             markers: Vec::new(),
             kept_otio: None,
             multicam: false,
+            multicam_audio: Default::default(),
         });
         hollows.insert(cid, hid);
     }
@@ -4027,24 +4092,42 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     v.solo_safe = t.solo_safe;
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
+                    if k.multicam && t.kind == TrackKind::Audio {
+                        v.format = t.format;
+                    }
                     let laid = inner_layout(&out, n, part);
-                    v.transitions = laid.transitions;
-                    let mut clips: Vec<(Clip, Nest)> = laid
-                        .clips
-                        .into_iter()
-                        .map(|(y, run)| {
+                    let mut passes: Vec<Vec<(Clip, Nest)>> = Vec::new();
+                    if k.multicam && t.kind == TrackKind::Audio {
+                        for (y, run) in laid.clips {
                             let nest = Nest {
                                 outer: chain.clone(),
                                 run: Some(run),
                                 flat: None,
                                 opened: 0,
                             };
-                            (y, nest)
-                        })
-                        .collect();
-                    clips.sort_by_key(|(y, _)| y.start);
-                    let (clips, nests) = clips.into_iter().unzip();
-                    v.clips = clips;
+                            let chs: Vec<u32> = if !c.sound_channels.is_empty() {
+                                c.sound_channels.clone()
+                            } else {
+                                y.sound_channels.clone()
+                            };
+                            push_sound_channels(&out, y, nest, &chs, &mut passes);
+                        }
+                    } else {
+                        let clips: Vec<(Clip, Nest)> = laid
+                            .clips
+                            .into_iter()
+                            .map(|(y, run)| {
+                                let nest = Nest {
+                                    outer: chain.clone(),
+                                    run: Some(run),
+                                    flat: None,
+                                    opened: 0,
+                                };
+                                (y, nest)
+                            })
+                            .collect();
+                        passes.push(clips);
+                    }
                     let held = laid.held.then_some(part.start).or(w.shown.held);
                     let shown = match w.shown.held {
                         Some(_) => Shown { held, ..w.shown },
@@ -4055,16 +4138,24 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                         },
                     };
                     let fades: Vec<Fading> = w.fades.iter().chain(&fading).copied().collect();
-                    inner.push((
-                        v,
-                        Inner {
-                            nests,
-                            shown,
-                            fades,
-                            host: Some(at),
-                            quiet: !n.in_mix(n.muted, VcaLevel::default(), inner_solo),
-                        },
-                    ));
+                    let quiet = !n.in_mix(n.muted, VcaLevel::default(), inner_solo);
+                    for mut clips in passes {
+                        let mut track_pass = v.clone();
+                        track_pass.transitions = laid.transitions.clone();
+                        clips.sort_by_key(|(y, _)| y.start);
+                        let (clips, nests) = clips.into_iter().unzip();
+                        track_pass.clips = clips;
+                        inner.push((
+                            track_pass,
+                            Inner {
+                                nests,
+                                shown,
+                                fades: fades.clone(),
+                                host: Some(at),
+                                quiet,
+                            },
+                        ));
+                    }
                 }
             }
             tracks.push(host);
@@ -4078,6 +4169,68 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             for (v, chains) in inner {
                 tracks.push(v);
                 placed.push(chains);
+            }
+        }
+        out.tracks = tracks.into();
+        within = placed;
+    }
+    if has_open_multi {
+        let mut tracks = Vec::new();
+        let mut placed = Vec::new();
+        let mut moved = vec![0usize; out.tracks.len()];
+        for (ti, t) in out.tracks.iter().enumerate() {
+            let w = &within[ti];
+            let at = tracks.len();
+            moved[ti] = at;
+            if w.host.is_some()
+                || t.kind != TrackKind::Audio
+                || !t
+                    .clips
+                    .iter()
+                    .any(|c| c.audio.is_some() && !c.sound_channels.is_empty())
+            {
+                tracks.push(t.clone());
+                placed.push(Inner {
+                    host: w.host.map(|h| moved[h]),
+                    ..w.clone()
+                });
+                continue;
+            }
+            let mut passes: Vec<Vec<(Clip, Nest)>> = Vec::new();
+            for (ci, y) in t.clips.iter().enumerate() {
+                let nest = w.nests.get(ci).cloned().unwrap_or_default();
+                let chs = y.sound_channels.clone();
+                push_sound_channels(&out, y.clone(), nest, &chs, &mut passes);
+            }
+            let mut host = t.clone();
+            host.clips.clear();
+            let mut iter = passes.into_iter();
+            let mut host_nests = Vec::new();
+            if let Some(mut first) = iter.next() {
+                first.sort_by_key(|(y, _)| y.start);
+                let (clips, nests) = first.into_iter().unzip();
+                host.clips = clips;
+                host_nests = nests;
+            }
+            tracks.push(host);
+            placed.push(Inner {
+                nests: host_nests,
+                host: None,
+                ..w.clone()
+            });
+            for mut extra in iter {
+                extra.sort_by_key(|(y, _)| y.start);
+                let (clips, nests) = extra.into_iter().unzip();
+                let mut tr = t.clone();
+                tr.clips = clips;
+                tracks.push(tr);
+                placed.push(Inner {
+                    nests,
+                    shown: w.shown,
+                    fades: w.fades.clone(),
+                    host: Some(at),
+                    quiet: w.quiet,
+                });
             }
         }
         out.tracks = tracks.into();
@@ -5865,12 +6018,36 @@ fn strip_for(
     strips.len() - 1
 }
 
-fn played(m: &Media, audio: &crate::model::ClipAudio, format: TrackFormat) -> Option<Box<Heard>> {
+fn played(
+    m: &Media,
+    c: &Clip,
+    audio: &crate::model::ClipAudio,
+    format: TrackFormat,
+) -> Option<Box<Heard>> {
     let mut channels = m.info.heard(audio);
+    if !c.sound_channels.is_empty() {
+        let cap = format.channels() as u32;
+        let (chs, slots): (Vec<u32>, Vec<u32>) = channels
+            .into_iter()
+            .zip(c.sound_channels.iter().copied())
+            .filter(|&(_, slot)| slot < cap)
+            .unzip();
+        return Some(Box::new(Heard {
+            channels: chs,
+            format,
+            slots,
+        }));
+    }
     channels.truncate(format.channels());
     let all = u32::from(m.info.stream_channels(audio.stream).max(1));
     let whole = channels.len() <= 2 && channels == (0..all).collect::<Vec<_>>();
-    (!whole || !format.spreads_mono()).then(|| Box::new(Heard { channels, format }))
+    (!whole || !format.spreads_mono()).then(|| {
+        Box::new(Heard {
+            channels,
+            format,
+            slots: Vec::new(),
+        })
+    })
 }
 
 fn source_audio(
@@ -5882,7 +6059,7 @@ fn source_audio(
     samples: i64,
 ) -> AudioPiece {
     let audio = c.audio.as_ref().expect("has audio");
-    let heard = played(m, audio, format);
+    let heard = played(m, c, audio, format);
     let (path, origin) = origin_of(m);
     let (fps, rate) = (p.fps(), p.settings.sample_rate);
     let speed = c.speed_at(x);

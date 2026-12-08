@@ -1,8 +1,9 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_core::model::{AngleSync, Settings};
+use vidcut_core::model::{AngleSync, MulticamAudio, Settings};
 use vidcut_core::time::{Rational, TimeSpec, format_timecode};
 
+use super::export::Ask;
 use super::workspace::Workspace;
 
 #[derive(Debug)]
@@ -89,6 +90,7 @@ pub(super) struct NewMulticam {
     media: Vec<String>,
     name: String,
     sync: AngleSync,
+    audio: MulticamAudio,
     full_extents: bool,
     focus: bool,
 }
@@ -99,6 +101,7 @@ impl NewMulticam {
             media,
             name: String::new(),
             sync: AngleSync::Timecode,
+            audio: MulticamAudio::Source,
             full_extents: false,
             focus: true,
         }
@@ -111,6 +114,13 @@ const ANGLE_SYNCS: [(AngleSync, &str); 5] = [
     (AngleSync::In, "In"),
     (AngleSync::Out, "Out"),
     (AngleSync::Marker, "Marker"),
+];
+
+const MULTICAM_AUDIOS: [(MulticamAudio, &str); 4] = [
+    (MulticamAudio::Source, "Source"),
+    (MulticamAudio::Reference, "Reference"),
+    (MulticamAudio::Adaptive, "Adaptive"),
+    (MulticamAudio::All, "All"),
 ];
 
 pub(super) fn parse_start_tc(text: &str, fps: Rational, drop_frame: bool) -> Option<i64> {
@@ -191,7 +201,39 @@ impl Workspace {
         }
     }
 
+    fn multicam_answer(&mut self) {
+        let Some(result) = self.multicam_ask.as_ref().and_then(Ask::take) else {
+            return;
+        };
+        self.multicam_ask = None;
+        match result {
+            Ok(answer) => {
+                let any = answer.result["unmatched"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|v| v.as_str().is_some()));
+                if any {
+                    self.multicam_sync_failed = true;
+                }
+            }
+            Err(e) => self.say(e.message),
+        }
+    }
+
     pub(super) fn multicam_window_tick(&mut self, ctx: &egui::Context) {
+        self.multicam_answer();
+        if self.multicam_sync_failed {
+            let mut open = true;
+            let mut done = false;
+            super::dialog::window(ctx, "Auto Sync Failed", &mut open, |ui| {
+                ui.label("No match was found when attempting to align these clips");
+                super::dialog::footer(ui, |ui| {
+                    done = super::dialog::main_button(ui, "OK", true);
+                });
+            });
+            if !open || done {
+                self.multicam_sync_failed = false;
+            }
+        }
         let Some(mut d) = self.new_multicam.take() else {
             return;
         };
@@ -221,6 +263,19 @@ impl Workspace {
                             }
                         });
                 });
+                super::dialog::row(ui, "Audio", |ui| {
+                    let shown = MULTICAM_AUDIOS
+                        .iter()
+                        .find(|(a, _)| *a == d.audio)
+                        .map_or("", |(_, label)| label);
+                    egui::ComboBox::from_id_salt("multicam-audio")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (audio, label) in MULTICAM_AUDIOS {
+                                ui.selectable_value(&mut d.audio, audio, label);
+                            }
+                        });
+                });
                 super::dialog::row(ui, "", |ui| {
                     ui.checkbox(&mut d.full_extents, "Use Full Clip Extents")
                 });
@@ -234,6 +289,7 @@ impl Workspace {
             let mut params = json!({
                 "media": d.media,
                 "sync": d.sync,
+                "audio": d.audio,
                 "full_extents": d.full_extents,
                 "bin": self.snap.pool.bin,
             });
@@ -241,7 +297,14 @@ impl Workspace {
             if !name.is_empty() {
                 params["name"] = json!(name);
             }
-            self.send("multicam.clip", params);
+            if d.sync == AngleSync::Sound {
+                if let Some(old) = self.multicam_ask.take() {
+                    old.stop();
+                }
+                self.multicam_ask = Some(Ask::send(&self.live, ctx, "multicam.clip", params));
+            } else {
+                self.send("multicam.clip", params);
+            }
         } else if open && !cancel {
             self.new_multicam = Some(d);
         }

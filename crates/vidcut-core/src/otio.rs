@@ -1137,6 +1137,14 @@ fn export_with(
                     );
                     let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
                     tie(&mut it, k, group);
+                    if !c.sound_channels.is_empty() {
+                        it["metadata"][EDITOR]["Channels"] = json!(
+                            c.sound_channels
+                                .iter()
+                                .map(|&ch| json!({ "Source Channel ID": ch, "Source Track ID": 0 }))
+                                .collect::<Vec<_>>()
+                        );
+                    }
                     own_pace(&mut it["metadata"][VIDCUT], c, s);
                     audio.push(it);
                     if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
@@ -1447,6 +1455,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let compound_id = item["metadata"][VIDCUT]["compound"]
         .as_str()
         .map(str::to_string);
+    let multicam_audio = read_json(&item["metadata"][VIDCUT]["multicam_audio"]).unwrap_or_default();
     let stack = clean_stack(item);
     let sequence_id = sequence_id.unwrap_or_else(|| stack_id(&stack));
     ImportedCompound {
@@ -1459,6 +1468,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         sequence_id,
         compound_id,
         drop_frame,
+        multicam_audio,
     }
 }
 
@@ -1474,12 +1484,21 @@ fn clean_stack(item: &Value) -> Value {
         .and_then(Value::as_object_mut)
     {
         m.remove("Link Group ID");
+        m.remove("Channels");
     }
     if let Some(m) = stack
         .pointer_mut(&format!("/metadata/{VIDCUT}"))
         .and_then(Value::as_object_mut)
     {
-        for key in ["markers", "start_tc", "drop_frame", "compound", "fps"] {
+        for key in [
+            "markers",
+            "start_tc",
+            "drop_frame",
+            "compound",
+            "fps",
+            "multicam_audio",
+            "sound_channels",
+        ] {
             m.remove(key);
         }
     }
@@ -1609,6 +1628,12 @@ fn compound_item(
     }
     if let Some(n) = c.angle {
         v["metadata"][VIDCUT]["angle"] = json!(n);
+    }
+    if k.multicam && k.multicam_audio != crate::model::MulticamAudio::Source {
+        v["metadata"][VIDCUT]["multicam_audio"] = json!(k.multicam_audio);
+    }
+    if !c.sound_channels.is_empty() {
+        v["metadata"][VIDCUT]["sound_channels"] = json!(c.sound_channels);
     }
     if let Some(x) = c.linked_at {
         v["metadata"][VIDCUT]["linked_at"] = json!(x);
@@ -1753,6 +1778,7 @@ pub struct ImportedCompound {
     pub sequence_id: String,
     pub compound_id: Option<String>,
     pub drop_frame: bool,
+    pub multicam_audio: crate::model::MulticamAudio,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -1789,6 +1815,7 @@ pub struct ImportedClip {
     pub audio: bool,
     pub stream: Option<u32>,
     pub channels: Vec<u32>,
+    pub sound_channels: Vec<u32>,
     pub sources: Vec<(u32, u32)>,
     pub gain_db: f64,
     pub gain_keys: Vec<Keyframe>,
@@ -1900,6 +1927,8 @@ impl ImportedClip {
             audio: false,
             stream: None,
             channels: Vec::new(),
+            sound_channels: read_json(&item["metadata"][VIDCUT]["sound_channels"])
+                .unwrap_or_default(),
             sources: Vec::new(),
             gain_db: 0.0,
             gain_keys: Vec::new(),
