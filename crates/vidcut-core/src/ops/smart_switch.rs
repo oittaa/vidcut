@@ -393,6 +393,7 @@ fn active_candidates(
     thresholds: &[f32],
     faces: Option<&[AngleFaces]>,
     frame: usize,
+    wide: Option<usize>,
 ) -> Vec<(usize, f32)> {
     let mut active: Vec<(usize, f32)> = smooth
         .iter()
@@ -412,6 +413,11 @@ fn active_candidates(
             Some((a, v))
         })
         .collect();
+    if let Some(w) = wide
+        && active.iter().any(|&(a, _)| a != w)
+    {
+        active.retain(|&(a, _)| a != w);
+    }
     active.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     active
 }
@@ -446,19 +452,11 @@ pub fn solve(
     let default_angle = (0..n).find(|&a| Some(a) != wide).unwrap_or(0);
     let mut states = vec![FrameState::Silent; total_frames];
     for (f, slot) in states.iter_mut().enumerate() {
-        let active = active_candidates(&smooth, &thresholds, faces, f);
+        let active = active_candidates(&smooth, &thresholds, faces, f, wide);
         *slot = match active.as_slice() {
             [] => FrameState::Silent,
             [(a, _)] => FrameState::Solo(*a),
             [(a, av), (_, bv), ..] if *av >= *bv * DOMINANCE_RATIO => FrameState::Solo(*a),
-            [(a, _), (b, _)]
-                if wide.is_some()
-                    && (!visual || settings.wide_frequency != SmartSwitchFrequency::High)
-                    && (Some(*a) == wide || Some(*b) == wide) =>
-            {
-                let closeup = if Some(*a) == wide { *b } else { *a };
-                FrameState::Solo(closeup)
-            }
             _ => FrameState::Overlap,
         };
     }
@@ -520,12 +518,7 @@ pub fn solve(
                 let mut hold = (0..o_start).rev().find_map(|i| resolved[i]);
                 for (i, slot) in resolved[o_start..o_end].iter_mut().enumerate() {
                     let frame = o_start + i;
-                    let mut active = active_candidates(&smooth, &thresholds, faces, frame);
-                    if let Some(w) = wide
-                        && active.iter().any(|&(a, _)| a != w)
-                    {
-                        active.retain(|&(a, _)| a != w);
-                    }
+                    let active = active_candidates(&smooth, &thresholds, faces, frame, wide);
                     if active.is_empty() {
                         *slot = hold.or(Some(default_angle));
                         continue;
@@ -910,7 +903,7 @@ fn sample_faces(
             af.frames_checked += 1;
             let src_t = media.origin() + vc.source_at(inner) as f64 / k_fps;
             let good: Vec<_> = det
-                .shown(src_t)
+                .shown(src_t - 0.5 * every)
                 .iter()
                 .filter(|b| b.score >= FACE_SCORE)
                 .collect();
@@ -933,26 +926,13 @@ fn sample_faces(
     Ok(results)
 }
 
-fn is_through_edit_pair(t: &Track, a: &Clip, b: &Clip) -> bool {
-    let between = |x: &crate::model::Transition| {
-        x.from.as_deref() == Some(a.id.as_str()) && x.to.as_deref() == Some(b.id.as_str())
-    };
-    if a.compound.is_none()
-        || a.compound != b.compound
-        || a.end() != b.start
-        || t.transitions.iter().any(between)
-    {
-        return false;
+fn joined_multicam(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
+    if a.compound.is_none() || a.compound != b.compound {
+        return None;
     }
-    let mut whole = a.clone();
-    whole.duration += b.duration;
-    let mut rest = whole.clone();
-    rest.move_head(a.duration);
-    rest.id.clone_from(&b.id);
-    rest.link = b.link;
-    rest.linked_at = b.linked_at;
-    rest.angle = b.angle;
-    rest == *b
+    let mut b_norm = b.clone();
+    b_norm.angle = a.angle;
+    ops::joined(t, a, &b_norm)
 }
 
 fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks) -> Vec<String> {
@@ -975,7 +955,7 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
                 continue;
             }
             for w in t.clips.windows(2) {
-                if !is_through_edit_pair(t, &w[0], &w[1]) {
+                if joined_multicam(t, &w[0], &w[1]).is_none() {
                     continue;
                 }
                 if wanted.contains(&w[0].id) && wanted.insert(w[1].id.clone()) {
@@ -1030,56 +1010,48 @@ fn target_groups(
             (kind, c.start)
         })
     });
-    type SpanList = Vec<(i64, i64, String)>;
-    let mut by_compound: Vec<(String, SpanList)> = Vec::new();
-    for id in eligible {
-        let Some(c) = p.clip(&id) else {
-            continue;
-        };
-        let Some(cid) = c.compound.clone() else {
-            continue;
-        };
-        let entry = (c.start, c.end(), id);
-        if let Some((_, list)) = by_compound.iter_mut().find(|(k, _)| *k == cid) {
-            list.push(entry);
-        } else {
-            by_compound.push((cid, vec![entry]));
-        }
-    }
+    let eligible_set: HashSet<String> = eligible.iter().cloned().collect();
+    let mut visited: HashSet<String> = HashSet::new();
     let mut groups: Vec<(i64, TargetGroup)> = Vec::new();
-    for (compound_id, mut items) in by_compound {
-        items.sort_by_key(|(s, e, _)| (*s, *e));
-        let mut cur_start = items[0].0;
-        let mut cur_end = items[0].1;
-        let mut cur_ids = vec![items[0].2.clone()];
-        for (s, e, id) in items.into_iter().skip(1) {
-            if s <= cur_end {
-                cur_end = cur_end.max(e);
-                cur_ids.push(id);
-            } else {
-                groups.push((
-                    cur_start,
-                    TargetGroup {
-                        compound_id: compound_id.clone(),
-                        clips: std::mem::take(&mut cur_ids),
-                    },
-                ));
-                cur_start = s;
-                cur_end = e;
-                cur_ids.push(id);
+    for seed in &eligible {
+        if !visited.insert(seed.clone()) {
+            continue;
+        }
+        let Some(compound_id) = p.clip(seed).and_then(|c| c.compound.clone()) else {
+            continue;
+        };
+        let mut queue = std::collections::VecDeque::from([seed.clone()]);
+        let mut component = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            component.push(cur.clone());
+            for tied in p.tied(&cur) {
+                if eligible_set.contains(&tied)
+                    && p.clip(&tied)
+                        .is_some_and(|c| c.compound.as_deref() == Some(compound_id.as_str()))
+                    && visited.insert(tied.clone())
+                {
+                    queue.push_back(tied);
+                }
+            }
+            if let Some((ti, ci)) = p.find_clip(&cur) {
+                let t = &p.tracks[ti];
+                if ci > 0
+                    && joined_multicam(t, &t.clips[ci - 1], &t.clips[ci]).is_some()
+                    && eligible_set.contains(&t.clips[ci - 1].id)
+                    && visited.insert(t.clips[ci - 1].id.clone())
+                {
+                    queue.push_back(t.clips[ci - 1].id.clone());
+                }
+                if ci + 1 < t.clips.len()
+                    && joined_multicam(t, &t.clips[ci], &t.clips[ci + 1]).is_some()
+                    && eligible_set.contains(&t.clips[ci + 1].id)
+                    && visited.insert(t.clips[ci + 1].id.clone())
+                {
+                    queue.push_back(t.clips[ci + 1].id.clone());
+                }
             }
         }
-        groups.push((
-            cur_start,
-            TargetGroup {
-                compound_id,
-                clips: cur_ids,
-            },
-        ));
-    }
-    groups.sort_by_key(|(s, _)| *s);
-    for (_, g) in &mut groups {
-        g.clips.sort_by_key(|id| {
+        component.sort_by_key(|id| {
             p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
                 let kind = match p.tracks[ti].kind {
                     TrackKind::Video => 0,
@@ -1088,7 +1060,20 @@ fn target_groups(
                 (kind, p.tracks[ti].clips[ci].start)
             })
         });
+        let earliest = component
+            .iter()
+            .filter_map(|id| p.clip(id).map(|c| c.start))
+            .min()
+            .unwrap_or(0);
+        groups.push((
+            earliest,
+            TargetGroup {
+                compound_id,
+                clips: component,
+            },
+        ));
     }
+    groups.sort_by_key(|(s, _)| *s);
     Ok(groups.into_iter().map(|(_, g)| g).collect())
 }
 
@@ -1097,17 +1082,27 @@ fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
     for ti in 0..p.tracks.len() {
         let mut ci = 0;
         while ci + 1 < p.tracks[ti].clips.len() {
-            let pair = wanted.contains(&p.tracks[ti].clips[ci].id)
+            let whole = if wanted.contains(&p.tracks[ti].clips[ci].id)
                 && wanted.contains(&p.tracks[ti].clips[ci + 1].id)
-                && is_through_edit_pair(
+            {
+                joined_multicam(
                     &p.tracks[ti],
                     &p.tracks[ti].clips[ci],
                     &p.tracks[ti].clips[ci + 1],
-                );
-            if pair {
+                )
+            } else {
+                None
+            };
+            if let Some(whole) = whole {
+                let left_id = p.tracks[ti].clips[ci].id.clone();
                 let right = p.tracks[ti].clips.remove(ci + 1);
                 wanted.remove(&right.id);
-                p.tracks[ti].clips[ci].duration += right.duration;
+                p.tracks[ti].clips[ci] = whole;
+                for x in &mut p.tracks[ti].transitions {
+                    if x.from.as_deref() == Some(right.id.as_str()) {
+                        x.from = Some(left_id.clone());
+                    }
+                }
             } else {
                 ci += 1;
             }
@@ -1451,25 +1446,7 @@ mod tests {
         assert_eq!(wide, Some(2));
         assert_eq!(
             seg_tuples(&segs),
-            vec![
-                (0, 36, 3),
-                (36, 120, 1),
-                (120, 222, 2),
-                (222, 276, 3),
-                (276, 348, 3),
-                (348, 384, 3),
-            ]
-            .into_iter()
-            .fold(Vec::new(), |mut acc: Vec<(i64, i64, u32)>, seg| {
-                if let Some(last) = acc.last_mut()
-                    && last.2 == seg.2
-                {
-                    last.1 = seg.1;
-                } else {
-                    acc.push(seg);
-                }
-                acc
-            })
+            vec![(0, 36, 3), (36, 120, 1), (120, 222, 2), (222, 384, 3)]
         );
     }
 
@@ -2070,5 +2047,86 @@ mod tests {
             "method": "multicam.smart_switch",
             "params": { "at": "0f", "wide_angle": "missing_cam", "audio_only": true }
         }));
+    }
+
+    #[test]
+    fn board_mix_on_wide_does_not_override_closeup_or_trigger_high_overlap() {
+        let total = 144;
+        let mut a0 = vec![0.001f32; total];
+        let a1 = vec![0.001f32; total];
+        let mut wide = vec![0.001f32; total];
+        a0[..72].fill(0.30);
+        wide[..72].fill(0.90);
+        wide[72..144].fill(0.80);
+        let names = vec!["Cam 1".into(), "Cam 2".into(), "Wide".into()];
+        let settings = SmartSwitchSettings {
+            min_duration: 1.0,
+            delay: 0.0,
+            quality: SmartSwitchQuality::Faster,
+            wide_frequency: SmartSwitchFrequency::High,
+            wide_intro_outro: false,
+            wide_silence: false,
+            ..Default::default()
+        };
+        let (detected, segs) = solve(&[a0, a1, wide], None, &names, FPS, &settings, Some(2));
+        assert_eq!(detected, Some(2));
+        assert_eq!(seg_tuples(&segs), vec![(0, 72, 1), (72, 144, 3)]);
+    }
+
+    #[test]
+    fn abutting_jump_cut_clips_form_separate_target_groups() {
+        let mut f = multicam_fixture(false);
+        let cid = f.editor.project().compounds[0].id.clone();
+        let v1_id = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+        f.ok(json!({ "method": "edit.split", "params": { "at": "72f" } }));
+        let second_v1 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        f.ok(json!({ "method": "edit.delete", "params": { "clips": [second_v1], "lift": true } }));
+        f.ok(json!({
+            "method": "edit.append",
+            "params": { "compound": cid, "range": "200f..272f" }
+        }));
+        let all_v1: Vec<String> = f
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(all_v1.len(), 2);
+        assert_eq!(all_v1[0], v1_id);
+        let groups =
+            target_groups(f.editor.project(), &all_v1, None, SmartSwitchTracks::Both).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].clips[0], all_v1[0]);
+        assert_eq!(groups[1].clips[0], all_v1[1]);
+    }
+
+    #[test]
+    fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
+        let mut f = multicam_fixture(false);
+        f.ok(json!({ "method": "edit.split", "params": { "at": "120f" } }));
+        let mut p = f.editor.project().clone();
+        let (left_v, right_v) = {
+            let v1 = p.track("V1").unwrap();
+            (v1.clips[0].id.clone(), v1.clips[1].id.clone())
+        };
+        let v1 = p.track_mut("V1").unwrap();
+        v1.clips[1].angle = Some(2);
+        v1.transitions.push(crate::model::Transition {
+            id: "tr1".into(),
+            from: Some(right_v.clone()),
+            to: None,
+            before: 12,
+            after: 0,
+            otio: json!({ "OTIO_SCHEMA": "Transition.1" }).into(),
+        });
+        let kept = heal_group(&mut p, &[left_v.clone(), right_v]);
+        assert_eq!(kept, vec![left_v.clone()]);
+        let v1 = p.track("V1").unwrap();
+        assert_eq!(v1.clips.len(), 1);
+        assert_eq!(v1.clips[0].duration, 250);
+        assert_eq!(v1.transitions[0].from.as_deref(), Some(left_v.as_str()));
     }
 }

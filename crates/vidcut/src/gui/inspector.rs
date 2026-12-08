@@ -5851,6 +5851,7 @@ fn with_model(method: &str, params: &mut Value) {
             | "motion.track"
             | "edit.close_up"
             | "picture.reframe"
+            | "multicam.smart_switch"
             | "grade.mask.click"
             | "grade.mask.set"
             | "grade.mask.clear"
