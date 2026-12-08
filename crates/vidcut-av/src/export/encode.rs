@@ -53,7 +53,11 @@ pub fn hdr_metadata(v: &VideoSettings) -> (crate::hdr::Static, crate::hdr::Dynam
         return Default::default();
     }
     let pq = transfer == vidcut_core::model::Hdr::Pq;
-    let stat = crate::hdr::Static {
+    let dynamic = crate::hdr::Dynamic {
+        hdr10plus: pq && v.hdr_metadata.hdr10plus(),
+        dolby_vision: v.hdr_metadata.dolby_vision(),
+    };
+    let mut stat = crate::hdr::Static {
         mastering: v
             .mastering_display
             .as_deref()
@@ -65,16 +69,23 @@ pub fn hdr_metadata(v: &VideoSettings) -> (crate::hdr::Static, crate::hdr::Dynam
             .filter(|_| pq)
             .and_then(|l| metadata::parse_light(l).ok()),
     };
-    let dynamic = crate::hdr::Dynamic {
-        hdr10plus: pq && v.hdr_metadata.hdr10plus(),
-        dolby_vision: v.hdr_metadata.dolby_vision(),
-    };
+    if pq && dynamic.dolby_vision && stat.mastering.is_none() {
+        stat.mastering = Some(vidcut_core::model::MasteringDisplay {
+            primaries: [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
+            white: [0.3127, 0.3290],
+            min_nits: 0.0001,
+            max_nits: 1000.0,
+        });
+    }
     (stat, dynamic)
 }
 
 pub fn writes_dolby_vision(v: &VideoSettings) -> bool {
-    matches!(v.encoder, EncoderChoice::Auto | EncoderChoice::Cpu)
-        && matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1)
+    matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1)
+}
+
+pub(crate) fn native_dolby_vision(name: &str) -> bool {
+    matches!(name, "libx265" | "libsvtav1")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -391,10 +402,7 @@ pub fn resolve_video(v: &VideoSettings, available: &Availability) -> Result<Vide
 }
 
 pub fn video_encoders(v: &VideoSettings, available: &Availability) -> Vec<Result<VideoEncoder>> {
-    let kinds = match v.encoder {
-        EncoderChoice::Auto if v.hdr_metadata.dolby_vision() => vec![EncoderChoice::Cpu],
-        k => kinds(k),
-    };
+    let kinds = kinds(v.encoder);
     let fallback = VideoSettings {
         speed: None,
         ..v.clone()
@@ -664,9 +672,9 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
     let Some(name) = crate::parts::first(part) else {
         return Err(crate::parts::part_missing(part));
     };
-    if dynamic.dolby_vision && !matches!(name, "libx265" | "libsvtav1") {
+    if dynamic.dolby_vision && !matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1) {
         return Err(Error::Invalid(format!(
-            "{name} writes no Dolby Vision (libx265 and libsvtav1 do)"
+            "{name} writes no Dolby Vision (HEVC and AV1 do)"
         )));
     }
     let deep = if ten {

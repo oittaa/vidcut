@@ -378,6 +378,178 @@ pub fn choose_metadata(
     ))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotHdr10Plus {
+    pub start: i64,
+    pub end: i64,
+    pub t35: Vec<u8>,
+}
+
+pub fn shot_ranges_from_plan(video: &[VideoPiece]) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    let mut at = 0i64;
+    for piece in video {
+        let n = piece.frames();
+        if n > 0 {
+            out.push((at, at + n));
+            at += n;
+        }
+    }
+    out
+}
+
+fn shot_t35(shots: &[ShotHdr10Plus], j: i64) -> Option<Vec<u8>> {
+    let idx = shots.partition_point(|s| s.end <= j);
+    shots
+        .get(idx)
+        .filter(|s| j >= s.start && j < s.end)
+        .map(|s| s.t35.clone())
+}
+
+fn in_ranges(ranges: &[(i64, i64)], j: i64) -> bool {
+    let idx = ranges.partition_point(|&(_, end)| end <= j);
+    ranges
+        .get(idx)
+        .is_some_and(|&(start, end)| j >= start && j < end)
+}
+
+fn usable_dv_for_hdr(dv: vidcut_core::model::DolbyVision, hdr: Hdr) -> bool {
+    match hdr {
+        Hdr::Pq => matches!(
+            (dv.profile, dv.compatibility),
+            (8, 1) | (10, 1) | (5, 0) | (7, 6)
+        ),
+        Hdr::Hlg => matches!((dv.profile, dv.compatibility), (8, 4) | (10, 4)),
+    }
+}
+
+fn piece_has_usable_dv(piece: &VideoPiece, usable: &std::collections::HashSet<PathBuf>) -> bool {
+    piece
+        .with_flat_pieces()
+        .into_iter()
+        .flat_map(VideoPiece::layers)
+        .any(|(layer, _)| matches!(layer, VideoPiece::Source { path, .. } if usable.contains(path)))
+}
+
+fn dv_source_ranges(
+    plan: &RenderPlan,
+    hdr: Hdr,
+    decoder: Option<&crate::hw::GpuDecoder>,
+) -> Vec<(i64, i64)> {
+    let mut probe = probed_files(decoder);
+    let mut usable = std::collections::HashSet::new();
+    for piece in plan.video.iter().flat_map(VideoPiece::with_flat_pieces) {
+        for (layer, _) in piece.layers() {
+            if let VideoPiece::Source { path, .. } = layer
+                && !usable.contains(path)
+                && probe(layer)
+                    .dolby_vision
+                    .is_some_and(|d| usable_dv_for_hdr(d, hdr))
+            {
+                usable.insert(path.clone());
+            }
+        }
+    }
+    if usable.is_empty() {
+        return Vec::new();
+    }
+    let mut ranges: Vec<(i64, i64)> = Vec::new();
+    let mut at = 0i64;
+    for piece in &plan.video {
+        let n = piece.frames();
+        if n > 0 && piece_has_usable_dv(piece, &usable) {
+            if let Some(last) = ranges.last_mut().filter(|r| r.1 == at) {
+                last.1 = at + n;
+            } else {
+                ranges.push((at, at + n));
+            }
+        }
+        at += n;
+    }
+    ranges
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn output_hdr10plus_shots(
+    plan: &RenderPlan,
+    settings: &ExportSettings,
+    shots: &[(i64, i64)],
+    available: &Availability,
+    decoder: Option<&crate::hw::GpuDecoder>,
+    subs: &Subtitles,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f64),
+) -> Result<Vec<ShotHdr10Plus>> {
+    let Some(v) = settings.video.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let ranges: Vec<(i64, i64)> = shots
+        .iter()
+        .filter_map(|&(a, b)| {
+            let s = a.clamp(0, plan.frames);
+            let e = b.clamp(0, plan.frames);
+            (e > s).then_some((s, e))
+        })
+        .collect();
+    if ranges.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(mut enc) = encode::resolve_video(v, available) else {
+        return Ok(Vec::new());
+    };
+    enc.output_space = plan.output_space(enc.hdr);
+    enc.dynamic = Default::default();
+    let timeline = (plan.width, plan.height);
+    let sizes = (v.drawn_size(timeline), v.written_size(timeline));
+    let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
+        .writing_alpha(v.alpha.then_some(v.alpha_mode));
+    let mut painter = frames.take_painter()?;
+    let total = plan.frames;
+    let ranges_for_worker = ranges.clone();
+    let mut drawing = Worker::spawn_named(
+        "vidcut-draw",
+        worker::DRAW_AHEAD,
+        move |mut ready: Inbox<(i64, video::Ready)>| {
+            crate::light::made_shots(&ranges_for_worker, |give| {
+                while let Some((j, item)) = ready.recv()? {
+                    let (mut f, _) = painter.draw(item)?;
+                    crate::screen::filled(&mut f)?;
+                    if !give((j, f)) {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })
+        },
+    )?;
+    let made = (|| -> Result<()> {
+        for j in 0..total {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Invalid(CANCELLED.into()));
+            }
+            let ready = frames.next_ready()?.ok_or_else(|| {
+                Error::Invalid("plan has fewer video frames than expected".into())
+            })?;
+            drawing.send((j, ready))?;
+            progress((j + 1) as f64 / total as f64);
+        }
+        Ok(())
+    })();
+    let measured = match made {
+        Ok(()) => drawing.finish()?,
+        Err(e) => return Err(drawing.abandon(e)),
+    };
+    Ok(ranges
+        .into_iter()
+        .zip(measured)
+        .map(|((start, end), h)| ShotHdr10Plus {
+            start,
+            end,
+            t35: h.t35(),
+        })
+        .collect())
+}
+
 pub fn output_light(
     plan: &RenderPlan,
     settings: &ExportSettings,
@@ -619,13 +791,21 @@ pub struct More {
     pub output: PathBuf,
     pub numbering: Numbering,
     pub data_burn_in: DataBurnIn,
+    pub hdr10plus_shots: Option<Vec<ShotHdr10Plus>>,
 }
 
-type Chosen = (ExportSettings, Option<ColorChoice>, Option<MetadataChoice>);
+type Chosen = (
+    ExportSettings,
+    Option<ColorChoice>,
+    Option<MetadataChoice>,
+    Option<Vec<ShotHdr10Plus>>,
+);
 
+#[allow(clippy::too_many_arguments)]
 fn chosen_colors(
     plan: &RenderPlan,
     settings: &ExportSettings,
+    given_shots: Option<&[ShotHdr10Plus]>,
     available: &Availability,
     decoder: Option<&crate::hw::GpuDecoder>,
     subtitles: &Subtitles,
@@ -643,6 +823,7 @@ fn chosen_colors(
         chosen = Some(c);
     }
     let mut metadata_chosen = None;
+    let mut shots = given_shots.map(<[ShotHdr10Plus]>::to_vec);
     if settings
         .video
         .as_ref()
@@ -666,9 +847,26 @@ fn chosen_colors(
             c.measured(light);
             c.apply(settings.video.as_mut().expect("checked"));
         }
+        if shots.is_none()
+            && c.values == vidcut_core::export::HdrValues::Manual
+            && c.mode.hdr10plus()
+        {
+            let clock = Instant::now();
+            let ranges = shot_ranges_from_plan(&plan.video);
+            shots = Some(output_hdr10plus_shots(
+                plan,
+                &settings,
+                &ranges,
+                available,
+                decoder,
+                subtitles,
+                cancel,
+                &mut |share| progress(Progress::measuring(share, clock.elapsed())),
+            )?);
+        }
         metadata_chosen = Some(c);
     }
-    Ok((settings, chosen, metadata_chosen))
+    Ok((settings, chosen, metadata_chosen, shots))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -677,6 +875,26 @@ pub fn run_decoding_on(
     settings: &ExportSettings,
     output: &Path,
     numbering: Numbering,
+    more: &[More],
+    available: &Availability,
+    decoder: Option<&crate::hw::GpuDecoder>,
+    subtitles: &Subtitles,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Vec<Report>> {
+    run_decoding_on_with_shots(
+        plan, settings, output, numbering, None, more, available, decoder, subtitles, cancel,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_decoding_on_with_shots(
+    plan: &RenderPlan,
+    settings: &ExportSettings,
+    output: &Path,
+    numbering: Numbering,
+    hdr10plus_shots: Option<&[ShotHdr10Plus]>,
     more: &[More],
     available: &Availability,
     decoder: Option<&crate::hw::GpuDecoder>,
@@ -710,8 +928,15 @@ pub fn run_decoding_on(
     }
     let copies = std::sync::Arc::new(crate::copies::Copies::default());
     let _counting = crate::copies::Guard::set(copies.clone());
-    let (settings, chosen, metadata_chosen) = chosen_colors(
-        plan, settings, available, decoder, subtitles, cancel, progress,
+    let (settings, chosen, metadata_chosen, first_shots) = chosen_colors(
+        plan,
+        settings,
+        hdr10plus_shots,
+        available,
+        decoder,
+        subtitles,
+        cancel,
+        progress,
     )?;
     if chosen.is_some() || metadata_chosen.is_some() {
         crate::progress::note(Note::Color {
@@ -724,6 +949,7 @@ pub fn run_decoding_on(
         more_chosen.push(chosen_colors(
             plan,
             &m.settings,
+            m.hdr10plus_shots.as_deref(),
             available,
             decoder,
             subtitles,
@@ -753,6 +979,7 @@ pub fn run_decoding_on(
             output: &m.output,
             numbering: &m.numbering,
             data_burn_in: m.data_burn_in,
+            hdr10plus_shots: c.3.as_deref(),
         })
         .collect();
     let first = Target {
@@ -761,6 +988,7 @@ pub fn run_decoding_on(
         output,
         numbering: &numbering,
         data_burn_in: DataBurnIn::SameAsProject,
+        hdr10plus_shots: first_shots.as_deref(),
     };
     let mut reports = encode(
         plan,
@@ -775,14 +1003,14 @@ pub fn run_decoding_on(
     if !settings.container.image_sequence() {
         part.keep(output)?;
     }
-    for ((part, m), (s, _, _)) in parts.into_iter().zip(more).zip(&more_chosen) {
+    for ((part, m), (s, _, _, _)) in parts.into_iter().zip(more).zip(&more_chosen) {
         if !s.container.image_sequence() {
             part.keep(&m.output)?;
         }
     }
     let counted = copies.counted();
     let choices = std::iter::once((chosen, metadata_chosen))
-        .chain(more_chosen.into_iter().map(|(_, c, m)| (c, m)));
+        .chain(more_chosen.into_iter().map(|(_, c, m, _)| (c, m)));
     for (r, (color, metadata)) in reports.iter_mut().zip(choices) {
         r.color = color;
         r.metadata = metadata;
@@ -1071,22 +1299,51 @@ struct VideoIn {
     more: Vec<Feed>,
 }
 
-type Fed = (frame::Video, Option<Vec<u8>>);
+type Fed = (frame::Video, Option<Vec<u8>>, Option<Vec<u8>>);
+
+struct DvFeed {
+    hdr: Hdr,
+    mastering: Option<vidcut_core::model::MasteringDisplay>,
+    extract_rpu: bool,
+    source_ranges: Vec<(i64, i64)>,
+}
 
 struct Feed {
     vaapi: Option<Upload>,
     metadata: crate::hdr::Static,
     hdr10plus: bool,
+    hdr10plus_shots: Option<Vec<ShotHdr10Plus>>,
+    dolby_vision: Option<DvFeed>,
+    meter: Option<crate::light::Meter>,
 }
 
 impl Feed {
-    fn fed(&self, mut f: frame::Video, j: i64) -> Result<Fed> {
+    fn fed(&mut self, mut f: frame::Video, j: i64) -> Result<Fed> {
         f.set_pts(Some(j));
         f.set_kind(ffmpeg::picture::Type::None);
-        let t35 = self
-            .hdr10plus
-            .then(|| crate::hdr::hdr10plus_t35(&f))
-            .flatten();
+        let t35 = if let Some(shots) = &self.hdr10plus_shots {
+            shot_t35(shots, j)
+        } else if self.hdr10plus {
+            crate::hdr::hdr10plus_t35(&f)
+        } else {
+            None
+        };
+        let mut rpu = None;
+        if let Some(dv) = &self.dolby_vision {
+            let expects_source = in_ranges(&dv.source_ranges, j);
+            if !expects_source || !crate::dovi::matches_output(&f, dv.hdr) {
+                crate::screen::filled(&mut f)?;
+                crate::cuda::share::wait_for(&f)?;
+                let light = self
+                    .meter
+                    .get_or_insert_with(crate::light::Meter::new)
+                    .measure(&f)?;
+                crate::dovi::synthesize(&mut f, light, dv.hdr, dv.mastering)?;
+            }
+            if dv.extract_rpu {
+                rpu = crate::dovi::rpu_from_frame(&f);
+            }
+        }
         let mut f = match &self.vaapi {
             Some(hw) if !crate::hw::on_gpu(&f) => {
                 crate::screen::filled(&mut f)?;
@@ -1097,7 +1354,7 @@ impl Feed {
         if !self.metadata.is_empty() {
             crate::hdr::attach(&mut f, &self.metadata)?;
         }
-        Ok((f, t35))
+        Ok((f, t35, rpu))
     }
 }
 
@@ -1202,8 +1459,8 @@ impl Pipeline {
 fn draw_loop(
     mut items: Inbox<DrawIn>,
     mut painter: video::Painter,
-    first: Feed,
-    more: Vec<Feed>,
+    mut first: Feed,
+    mut more: Vec<Feed>,
     mut writing: Worker<Out, Spent>,
     mut also: Vec<(Worker<Out, Spent>, bool)>,
     gpu_frames: Arc<AtomicI64>,
@@ -1222,18 +1479,28 @@ fn draw_loop(
                     let (picture, more_pictures) = painter.draw(ready)?;
                     gpu_frames.store(painter.gpu_frames(), Ordering::Relaxed);
                     let clock = Instant::now();
-                    let (picture, t35) = first.fed(picture, j)?;
+                    let (picture, t35, rpu) = first.fed(picture, j)?;
                     let more_fed = more_pictures
                         .into_iter()
-                        .zip(&more)
+                        .zip(&mut more)
                         .map(|(f, feed)| feed.fed(f, j))
                         .collect::<Result<Vec<_>>>()?;
                     feeding += clock.elapsed();
                     let clock = Instant::now();
-                    for ((w, _), (picture, t35)) in also.iter_mut().zip(more_fed) {
-                        w.send(Out::Picture { j, picture, t35 })?;
+                    for ((w, _), (picture, t35, rpu)) in also.iter_mut().zip(more_fed) {
+                        w.send(Out::Picture {
+                            j,
+                            picture,
+                            t35,
+                            rpu,
+                        })?;
                     }
-                    writing.send(Out::Picture { j, picture, t35 })?;
+                    writing.send(Out::Picture {
+                        j,
+                        picture,
+                        t35,
+                        rpu,
+                    })?;
                     handing += clock.elapsed();
                 }
                 DrawIn::Sound(j, samples) => {
@@ -1295,6 +1562,7 @@ struct VideoOut {
     name: String,
     metadata: crate::hdr::Static,
     hdr10plus: Option<(ffmpeg::codec::Id, std::collections::HashMap<i64, Vec<u8>>)>,
+    dolby_vision: Option<(ffmpeg::codec::Id, std::collections::HashMap<i64, Vec<u8>>)>,
     codec: ffmpeg::codec::Id,
     kind: EncoderChoice,
     files: Option<FrameFiles>,
@@ -1363,6 +1631,7 @@ impl VideoOut {
         j: i64,
         mut f: frame::Video,
         t35: Option<Vec<u8>>,
+        rpu: Option<Vec<u8>>,
         spent: &mut Spent,
     ) -> Result<()> {
         if self.encoder.is_none() {
@@ -1380,6 +1649,9 @@ impl VideoOut {
         }
         if let (Some((_, waiting)), Some(t35)) = (self.hdr10plus.as_mut(), t35) {
             waiting.insert(j, t35);
+        }
+        if let (Some((_, waiting)), Some(rpu)) = (self.dolby_vision.as_mut(), rpu) {
+            waiting.insert(j, rpu);
         }
         let clock = Instant::now();
         let (gpu, copy) = crate::screen::filled(&mut f)?;
@@ -1413,6 +1685,11 @@ impl VideoOut {
                 && let Some(t35) = p.pts().and_then(|pts| waiting.remove(&pts))
             {
                 crate::hdr::insert_hdr10plus(&mut p, *id, &t35)?;
+            }
+            if let Some((id, waiting)) = self.dolby_vision.as_mut()
+                && let Some(rpu) = p.pts().and_then(|pts| waiting.remove(&pts))
+            {
+                crate::dovi::insert_dolby_vision(&mut p, *id, &rpu)?;
             }
             crate::hdr::insert_static(&mut p, self.codec, &self.metadata)?;
             p.set_stream(0);
@@ -1539,6 +1816,7 @@ enum Out {
         j: i64,
         picture: frame::Video,
         t35: Option<Vec<u8>>,
+        rpu: Option<Vec<u8>>,
     },
     Sound(i64, Vec<Vec<f32>>),
     Cut,
@@ -1584,10 +1862,15 @@ impl Writer {
                 break;
             };
             match out {
-                Out::Picture { j, picture, t35 } => {
+                Out::Picture {
+                    j,
+                    picture,
+                    t35,
+                    rpu,
+                } => {
                     self.subtitles_until(j)?;
                     let v = self.video.as_mut().expect("a video encoder");
-                    v.encode(&mut self.octx, j, picture, t35, &mut spent)?;
+                    v.encode(&mut self.octx, j, picture, t35, rpu, &mut spent)?;
                 }
                 Out::Sound(j, tracks) => {
                     let clock = Instant::now();
@@ -1685,6 +1968,7 @@ fn encode(
         part,
         output,
         numbering,
+        hdr10plus_shots,
         ..
     } = first;
     let started = Instant::now();
@@ -1772,8 +2056,9 @@ fn encode(
                 let made = open_more(plan, t, available, decoder, subs, drawn);
                 opened_more.push(made.map_err(|e| about(t.output, e))?);
             }
+            let first_source_hdr10plus = enc.dynamic.hdr10plus && hdr10plus_shots.is_none();
             let hdr10plus =
-                enc.dynamic.hdr10plus || opened_more.iter().any(|(_, _, o)| o.dynamic.hdr10plus);
+                first_source_hdr10plus || opened_more.iter().any(|(_, _, o)| o.dynamic.hdr10plus);
             let light = made_hdr10plus_light(plan, hdr10plus, decoder, cancel)?;
             let (encoder, vaapi) = match &pass_files {
                 Some(files) if enc.passes.runs() == 2 => {
@@ -1825,6 +2110,16 @@ fn encode(
                 .add_stream(encoder::find_by_name(&enc.name))
                 .ctx(|| "adding video stream".into())?;
             ost.set_parameters(&encoder);
+            let inject_dv = enc.dynamic.dolby_vision
+                && !encode::native_dolby_vision(&enc.name)
+                && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1);
+            if inject_dv && let Some(hdr) = enc.hdr {
+                let rate = f64::from(fps.numerator()) / f64::from(fps.denominator().max(1));
+                // SAFETY: `ost` is a newly added video stream before `write_header`.
+                unsafe {
+                    crate::dovi::attach_stream_config(ost.as_mut_ptr(), id, hdr, (w, h), rate)?;
+                }
+            }
             match &copying {
                 Some(c) => {
                     ost.set_time_base(c.time_base());
@@ -1870,7 +2165,11 @@ fn encode(
                 feeds.push(feed);
                 outs.push(out);
             }
-            let frames = frames_of(plan, &enc, pixel, (drawn, (w, h)), burn, decoder)?
+            let mut frames_enc = enc.clone();
+            if hdr10plus_shots.is_some() {
+                frames_enc.dynamic.hdr10plus = false;
+            }
+            let frames = frames_of(plan, &frames_enc, pixel, (drawn, (w, h)), burn, decoder)?
                 .encode_on(handoff)
                 .with_light(light)
                 .writing_alpha(v.alpha.then_some(v.alpha_mode))
@@ -1878,6 +2177,18 @@ fn encode(
             let hdr10plus = (enc.dynamic.hdr10plus
                 && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
             .then(|| (id, std::collections::HashMap::new()));
+            let dolby_vision_out = inject_dv.then(|| (id, std::collections::HashMap::new()));
+            let dv_feed = (enc.dynamic.dolby_vision
+                && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
+            .then(|| {
+                enc.hdr.map(|hdr| DvFeed {
+                    hdr,
+                    mastering: enc.metadata.mastering,
+                    extract_rpu: inject_dv,
+                    source_ranges: dv_source_ranges(plan, hdr, decoder),
+                })
+            })
+            .flatten();
             let made = VideoIn {
                 frames,
                 name: enc.name.clone(),
@@ -1887,6 +2198,9 @@ fn encode(
                     vaapi,
                     metadata: enc.metadata,
                     hdr10plus: hdr10plus.is_some(),
+                    hdr10plus_shots: hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),
+                    dolby_vision: dv_feed,
+                    meter: None,
                 },
                 more: feeds,
             };
@@ -1899,6 +2213,7 @@ fn encode(
                 name: enc.name.clone(),
                 metadata: enc.metadata,
                 hdr10plus,
+                dolby_vision: dolby_vision_out,
                 codec: id,
                 kind: enc.kind,
                 files: match settings.container.image_sequence() {
@@ -2035,6 +2350,9 @@ fn encode(
                     vaapi: None,
                     metadata: Default::default(),
                     hdr10plus: false,
+                    hdr10plus_shots: None,
+                    dolby_vision: None,
+                    meter: None,
                 },
             );
             let more = std::mem::take(&mut v.more);
@@ -2272,6 +2590,7 @@ struct Target<'a> {
     output: &'a Path,
     numbering: &'a Numbering,
     data_burn_in: DataBurnIn,
+    hdr10plus_shots: Option<&'a [ShotHdr10Plus]>,
 }
 
 fn none_opened(mut failed: Vec<(Option<String>, Error)>) -> Error {
@@ -2510,6 +2829,16 @@ fn open_more(
         .add_stream(encoder::find_by_name(&enc.name))
         .ctx(|| "adding video stream".into())?;
     ost.set_parameters(&encoder);
+    let inject_dv = enc.dynamic.dolby_vision
+        && !encode::native_dolby_vision(&enc.name)
+        && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1);
+    if inject_dv && let Some(hdr) = enc.hdr {
+        let rate = f64::from(fps.numerator()) / f64::from(fps.denominator().max(1));
+        // SAFETY: `ost` is a newly added video stream before `write_header`.
+        unsafe {
+            crate::dovi::attach_stream_config(ost.as_mut_ptr(), id, hdr, (w, h), rate)?;
+        }
+    }
     ost.set_time_base(fps.invert());
     ost.set_avg_frame_rate(fps);
     let pixel = match handoff {
@@ -2519,18 +2848,37 @@ fn open_more(
     let hdr10plus = (enc.dynamic.hdr10plus
         && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
     .then(|| (id, std::collections::HashMap::new()));
+    let dolby_vision_out = inject_dv.then(|| (id, std::collections::HashMap::new()));
+    let dv_feed = (enc.dynamic.dolby_vision
+        && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
+    .then(|| {
+        enc.hdr.map(|hdr| DvFeed {
+            hdr,
+            mastering: enc.metadata.mastering,
+            extract_rpu: inject_dv,
+            source_ranges: dv_source_ranges(plan, hdr, decoder),
+        })
+    })
+    .flatten();
     let feed = Feed {
         vaapi,
         metadata: enc.metadata,
         hdr10plus: hdr10plus.is_some(),
+        hdr10plus_shots: t.hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),
+        dolby_vision: dv_feed,
+        meter: None,
     };
+    let mut out_dynamic = enc.dynamic;
+    if t.hdr10plus_shots.is_some() {
+        out_dynamic.hdr10plus = false;
+    }
     let out = video::MoreOut {
         pixel,
         target: enc.output_space,
         written: ((w, h) != drawn).then_some((w, h)),
         alpha: v.alpha.then_some(v.alpha_mode),
         handoff,
-        dynamic: enc.dynamic,
+        dynamic: out_dynamic,
         burn_in: t.data_burn_in != DataBurnIn::None,
     };
     let files = match t.settings.container.image_sequence() {
@@ -2552,6 +2900,7 @@ fn open_more(
         name: enc.name.clone(),
         metadata: enc.metadata,
         hdr10plus,
+        dolby_vision: dolby_vision_out,
         codec: id,
         kind: enc.kind,
         files,
@@ -2907,5 +3256,151 @@ mod tests {
         assert_eq!(applied.true_peak, Some(-4.0));
         assert_eq!(track_loudness(Some(-14.0), false, Some(&measured)), None);
         assert_eq!(track_loudness(None, true, Some(&measured)), None);
+    }
+
+    #[test]
+    fn manual_hdr10plus_writes_one_set_per_shot_and_display_preset() {
+        use vidcut_core::export::{DolbyVisionDisplay, HdrMode, HdrValues};
+        use vidcut_core::model::TimelineSpace;
+        use vidcut_core::render::Generated;
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("shots.mp4");
+        let solid = |color| VideoPiece::Generated {
+            frames: 2,
+            picture: Generated::SolidColor { color },
+            placed: Vec::new(),
+            excluded: false,
+        };
+        let plan = RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 256,
+            height: 256,
+            sample_rate: 48000,
+            channels: 2,
+            frames: 4,
+            video: vec![solid([40, 40, 40]), solid([220, 220, 220])],
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 4),
+            lead: 0,
+            name: "shots".into(),
+            colors: TimelineSpace::Pq,
+            output_colors: Some(TimelineSpace::Pq),
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+            resize_filter: Default::default(),
+        };
+        let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
+        let v = settings.video.as_mut().unwrap();
+        v.width = None;
+        v.height = None;
+        v.hdr = HdrMode::Pq;
+        v.hdr_values = HdrValues::Manual;
+        v.manual_hdr.embed = true;
+        v.manual_hdr.dolby_vision_display = Some(DolbyVisionDisplay::P3_4000);
+        v.manual_hdr.hdr10plus = true;
+        run(
+            &plan,
+            &settings,
+            &out,
+            &Availability::default(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+
+        let probed = crate::probe::probe(&out, None).unwrap().video.unwrap();
+        let mastering = probed.hdr.mastering.unwrap();
+        assert!((mastering.max_nits - 4000.0).abs() < 1e-3);
+        assert!((mastering.min_nits - 0.005).abs() < 1e-4);
+
+        let mut reader = crate::decode::VideoReader::open(&out).unwrap();
+        let mut frames = Vec::new();
+        while let Some(f) = reader.next_frame().unwrap() {
+            frames.push(crate::hdr::Hdr10Plus::of_frame(&f).unwrap());
+        }
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[0], frames[1]);
+        assert_eq!(frames[2], frames[3]);
+        assert!(frames[2].average_maxrgb > frames[0].average_maxrgb);
+    }
+
+    #[test]
+    fn dolby_vision_synthesizes_leading_black_and_generated_frames() {
+        use vidcut_core::export::{HdrMetadata, HdrMode};
+        use vidcut_core::model::{DolbyVision, TimelineSpace};
+        use vidcut_core::render::Generated;
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("dv.mp4");
+        let plan = RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 256,
+            height: 256,
+            sample_rate: 48000,
+            channels: 2,
+            frames: 4,
+            video: vec![
+                VideoPiece::Black { frames: 2 },
+                VideoPiece::Generated {
+                    frames: 2,
+                    picture: Generated::SolidColor {
+                        color: [180, 180, 180],
+                    },
+                    placed: Vec::new(),
+                    excluded: false,
+                },
+            ],
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 4),
+            lead: 0,
+            name: "dv".into(),
+            colors: TimelineSpace::Pq,
+            output_colors: Some(TimelineSpace::Pq),
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+            resize_filter: Default::default(),
+        };
+        let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
+        let v = settings.video.as_mut().unwrap();
+        v.width = None;
+        v.height = None;
+        v.hdr = HdrMode::Pq;
+        v.hdr_metadata = HdrMetadata::DolbyVision;
+        run(
+            &plan,
+            &settings,
+            &out,
+            &Availability::default(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+
+        let probed = crate::probe::probe(&out, None).unwrap().video.unwrap();
+        assert_eq!(
+            probed.hdr.dolby_vision,
+            Some(DolbyVision {
+                profile: 8,
+                compatibility: 1
+            })
+        );
+        let mut reader = crate::decode::VideoReader::open(&out).unwrap();
+        let mut count = 0;
+        while let Some(f) = reader.next_frame().unwrap() {
+            assert!(crate::dovi::matches_output(&f, Hdr::Pq));
+            count += 1;
+        }
+        assert_eq!(count, 4);
     }
 }

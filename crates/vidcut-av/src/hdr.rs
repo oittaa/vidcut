@@ -520,7 +520,7 @@ pub fn insert_static(packet: &mut ffmpeg::Packet, id: codec::Id, s: &Static) -> 
     Ok(())
 }
 
-fn unescape(nal: &[u8]) -> Vec<u8> {
+pub(crate) fn unescape(nal: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(nal.len());
     let mut zeros = 0;
     for &b in nal {
@@ -534,8 +534,8 @@ fn unescape(nal: &[u8]) -> Vec<u8> {
     out
 }
 
-fn sei_types(rbsp: &[u8]) -> Vec<usize> {
-    let mut types = Vec::new();
+fn sei_messages(rbsp: &[u8]) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
     let mut at = 0;
     let ff = |at: &mut usize| -> Option<usize> {
         let mut v = 0;
@@ -552,10 +552,67 @@ fn sei_types(rbsp: &[u8]) -> Vec<usize> {
         let (Some(t), Some(size)) = (ff(&mut at), ff(&mut at)) else {
             break;
         };
-        types.push(t);
-        at += size;
+        let end = at.saturating_add(size).min(rbsp.len());
+        out.push((t, at, end));
+        at = end;
     }
-    types
+    out
+}
+
+fn sei_types(rbsp: &[u8]) -> Vec<usize> {
+    sei_messages(rbsp).into_iter().map(|(t, _, _)| t).collect()
+}
+
+pub fn hevc_nal_length_size(extradata: &[u8]) -> Option<usize> {
+    if extradata.len() < 23 || extradata[0] != 1 {
+        return None;
+    }
+    match usize::from(extradata[21] & 0x03) + 1 {
+        n @ (1 | 2 | 4) => Some(n),
+        _ => None,
+    }
+}
+
+fn length_prefixed_nals(data: &[u8], len_size: usize) -> Option<Vec<Unit>> {
+    let mut units = Vec::new();
+    let mut i = 0;
+    while i < data.len() {
+        if i + len_size > data.len() {
+            return None;
+        }
+        let mut n = 0usize;
+        for &b in &data[i..i + len_size] {
+            n = (n << 8) | usize::from(b);
+        }
+        if n == 0 || i + len_size + n > data.len() {
+            return None;
+        }
+        units.push((i, i + len_size, i + len_size + n));
+        i += len_size + n;
+    }
+    Some(units)
+}
+
+pub fn hevc_packet_has_hdr10plus(data: &[u8], nal_length_size: Option<usize>) -> bool {
+    let units = nal_length_size
+        .and_then(|n| length_prefixed_nals(data, n))
+        .or_else(|| nal_units(data).map(|(_, u)| u));
+    let Some(units) = units else {
+        return false;
+    };
+    units.iter().any(|&(_, s, e)| {
+        if e <= s + 2 {
+            return false;
+        }
+        let kind = (data[s] >> 1) & 0x3F;
+        if kind != 39 && kind != 40 {
+            return false;
+        }
+        let rbsp = unescape(&data[s + 2..e]);
+        sei_messages(&rbsp)
+            .into_iter()
+            .any(|(t, a, b)| t == 4 && rbsp[a..b].starts_with(&HDR10PLUS_T35))
+    })
 }
 
 fn hevc_has_static(data: &[u8]) -> bool {
@@ -613,7 +670,7 @@ fn hevc_with_static(data: &[u8], s: &Static) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn obus(data: &[u8]) -> Option<Vec<(u8, usize, usize, usize)>> {
+pub(crate) fn obus(data: &[u8]) -> Option<Vec<(u8, usize, usize, usize)>> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < data.len() {
@@ -679,7 +736,7 @@ fn av1_with_static(data: &[u8], s: &Static) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn escape(rbsp: &[u8]) -> Vec<u8> {
+pub(crate) fn escape(rbsp: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rbsp.len() + rbsp.len() / 64 + 4);
     let mut zeros = 0;
     for &b in rbsp {
@@ -712,9 +769,9 @@ fn hevc_sei(t35: &[u8], tid1: u8) -> Vec<u8> {
     nal
 }
 
-type Unit = (usize, usize, usize);
+pub(crate) type Unit = (usize, usize, usize);
 
-fn nal_units(data: &[u8]) -> Option<(bool, Vec<Unit>)> {
+pub(crate) fn nal_units(data: &[u8]) -> Option<(bool, Vec<Unit>)> {
     let annex_b = data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]);
     let mut units = Vec::new();
     if annex_b {
@@ -765,7 +822,7 @@ fn hevc_with_sei(data: &[u8], t35: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn leb128(mut v: usize, out: &mut Vec<u8>) {
+pub(crate) fn leb128(mut v: usize, out: &mut Vec<u8>) {
     loop {
         let b = (v & 0x7F) as u8;
         v >>= 7;
@@ -777,7 +834,7 @@ fn leb128(mut v: usize, out: &mut Vec<u8>) {
     }
 }
 
-fn read_leb128(data: &[u8], at: &mut usize) -> Option<usize> {
+pub(crate) fn read_leb128(data: &[u8], at: &mut usize) -> Option<usize> {
     let mut v = 0usize;
     for i in 0..8 {
         let b = *data.get(*at)?;
@@ -856,5 +913,36 @@ mod tests {
             a.brightest(&b),
             light([100.0, 200.0, 50.0], 40.0, &[(50, 25.0), (99, 150.0)])
         );
+    }
+
+    #[test]
+    fn hevc_packet_hdr10plus_detects_prefix_suffix_and_absence() {
+        let t35 = light([400.0, 400.0, 400.0], 100.0, &[(50, 80.0)]).t35();
+        let slice = [0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xAA];
+        let with_prefix = super::hevc_with_sei(&slice, &t35).unwrap();
+        assert!(super::hevc_packet_has_hdr10plus(&with_prefix, None));
+        assert!(!super::hevc_packet_has_hdr10plus(&slice, None));
+
+        let mut hvcc_slice = Vec::new();
+        hvcc_slice.extend_from_slice(&3u32.to_be_bytes());
+        hvcc_slice.extend_from_slice(&[0x26, 0x01, 0xAA]);
+        let hvcc_with = super::hevc_with_sei(&hvcc_slice, &t35).unwrap();
+        assert!(super::hevc_packet_has_hdr10plus(&hvcc_with, Some(4)));
+        assert!(!super::hevc_packet_has_hdr10plus(&hvcc_slice, Some(4)));
+
+        let mut suffix_nal = super::hevc_sei(&t35, 1);
+        suffix_nal[0] = 40 << 1;
+        let mut with_suffix = hvcc_slice;
+        with_suffix.extend_from_slice(&(suffix_nal.len() as u32).to_be_bytes());
+        with_suffix.extend_from_slice(&suffix_nal);
+        assert!(super::hevc_packet_has_hdr10plus(&with_suffix, Some(4)));
+
+        let mut extradata = [0u8; 23];
+        extradata[0] = 1;
+        extradata[21] = 0xFF;
+        assert_eq!(super::hevc_nal_length_size(&extradata), Some(4));
+        extradata[21] = 0xFD;
+        assert_eq!(super::hevc_nal_length_size(&extradata), Some(2));
+        assert_eq!(super::hevc_nal_length_size(&[0, 0, 0, 1]), None);
     }
 }

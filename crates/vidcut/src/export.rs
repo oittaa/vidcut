@@ -561,6 +561,7 @@ pub struct Output {
     pub settings: ExportSettings,
     pub color: Option<ColorChoice>,
     pub metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
+    pub hdr10plus_shots: Option<Vec<engine::ShotHdr10Plus>>,
     pub subtitles: engine::subtitles::Subtitles,
     pub more: Vec<More>,
 }
@@ -573,6 +574,7 @@ pub struct More {
     pub data_burn_in: vidcut_core::export::DataBurnIn,
     pub color: Option<ColorChoice>,
     pub metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
+    pub hdr10plus_shots: Option<Vec<engine::ShotHdr10Plus>>,
 }
 
 impl More {
@@ -1517,6 +1519,7 @@ fn more_outputs(
             data_burn_in: m.data_burn_in,
             color: None,
             metadata: None,
+            hdr10plus_shots: None,
         });
     }
     Ok(out)
@@ -1823,6 +1826,7 @@ pub fn prepare(
                     settings: settings.clone(),
                     color: None,
                     metadata: None,
+                    hdr10plus_shots: None,
                     subtitles: Default::default(),
                     more: Vec::new(),
                 });
@@ -1880,6 +1884,7 @@ pub fn prepare(
             settings: settings.clone(),
             color: None,
             metadata: None,
+            hdr10plus_shots: None,
             subtitles: Default::default(),
             more: Vec::new(),
         });
@@ -2022,57 +2027,143 @@ pub fn choose_colors(
         measure_spans(&todo, &lights, &mut m)?;
         choose_once(prepared, p, available, &lights, true);
     }
-    measure_outputs(prepared, available, &mut m)
+    measure_outputs(prepared, p, available, &mut m)
+}
+
+fn primary_shots(p: &Project, range: (i64, i64)) -> Vec<(i64, i64)> {
+    let (start, end) = range;
+    if end <= start {
+        return Vec::new();
+    }
+    let len = end - start;
+    let mut cuts = vec![0i64, len];
+    for t in &p.tracks {
+        if t.kind != vidcut_core::model::TrackKind::Video || !t.video_enabled {
+            continue;
+        }
+        for c in &t.clips {
+            if !c.enabled || c.adjustment || c.title.is_some() {
+                continue;
+            }
+            if c.end() <= start || c.start >= end {
+                continue;
+            }
+            cuts.push((c.start - start).clamp(0, len));
+            cuts.push((c.end() - start).clamp(0, len));
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| (w[0], w[1]))
+        .collect()
 }
 
 fn measure_outputs(
     prepared: &mut Prepared,
+    p: &Project,
     available: &Availability,
     m: &mut Measuring<'_>,
 ) -> Result<()> {
-    let needs = |plan: &RenderPlan, s: &ExportSettings, c: bool| {
+    enum Work {
+        Light,
+        Shots,
+    }
+    let needs_light = |plan: &RenderPlan, s: &ExportSettings, c: bool| {
         c && s
             .video
             .as_ref()
             .is_some_and(|v| engine::needs_output_light(plan, v))
     };
-    let mut todo: Vec<(usize, Option<usize>)> = Vec::new();
+    let needs_shots = |meta: Option<&vidcut_core::export::metadata::MetadataChoice>| {
+        meta.is_some_and(|c| {
+            c.values == vidcut_core::export::HdrValues::Manual && c.mode.hdr10plus()
+        })
+    };
+    let mut todo: Vec<(usize, Option<usize>, Work)> = Vec::new();
     for (i, o) in prepared.outputs.iter().enumerate() {
-        if needs(&o.plan, &o.settings, o.metadata.is_some()) {
-            todo.push((i, None));
+        if needs_light(&o.plan, &o.settings, o.metadata.is_some()) {
+            todo.push((i, None, Work::Light));
+        }
+        if needs_shots(o.metadata.as_ref()) {
+            todo.push((i, None, Work::Shots));
         }
         for (k, more) in o.more.iter().enumerate() {
-            if needs(&o.plan, &more.settings, more.metadata.is_some()) {
-                todo.push((i, Some(k)));
+            if needs_light(&o.plan, &more.settings, more.metadata.is_some()) {
+                todo.push((i, Some(k), Work::Light));
+            }
+            if needs_shots(more.metadata.as_ref()) {
+                todo.push((i, Some(k), Work::Shots));
             }
         }
     }
     let count = todo.len() as f64;
-    for (done, (i, k)) in todo.into_iter().enumerate() {
+    for (done, (i, k, work)) in todo.into_iter().enumerate() {
         let o = &mut prepared.outputs[i];
-        let (settings, metadata, path) = match k {
-            None => (&mut o.settings, &mut o.metadata, &o.path),
+        let plan = &o.plan;
+        let subtitles = &o.subtitles;
+        let clip_mode = o.clip.is_some();
+        let range = o.range;
+        let (settings, metadata, hdr10plus_shots, path) = match k {
+            None => (
+                &mut o.settings,
+                &mut o.metadata,
+                &mut o.hdr10plus_shots,
+                &o.path,
+            ),
             Some(k) => {
                 let more = &mut o.more[k];
-                (&mut more.settings, &mut more.metadata, &more.path)
+                (
+                    &mut more.settings,
+                    &mut more.metadata,
+                    &mut more.hdr10plus_shots,
+                    &more.path,
+                )
             }
         };
-        let light = engine::output_light(
-            &o.plan,
-            settings,
-            available,
-            m.decoder,
-            &o.subtitles,
-            m.cancel,
-            &mut |share| (m.progress)((done as f64 + share) / count),
-        )
-        .map_err(|e| match engine::is_cancelled(&e) {
-            true => Error::new(ErrorCode::Cancelled, "export cancelled"),
-            false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
-        })?;
-        if let (Some(c), Some(v)) = (metadata.as_mut(), settings.video.as_mut()) {
-            c.measured(light);
-            c.apply(v);
+        match work {
+            Work::Light => {
+                let light = engine::output_light(
+                    plan,
+                    settings,
+                    available,
+                    m.decoder,
+                    subtitles,
+                    m.cancel,
+                    &mut |share| (m.progress)((done as f64 + share) / count),
+                )
+                .map_err(|e| match engine::is_cancelled(&e) {
+                    true => Error::new(ErrorCode::Cancelled, "export cancelled"),
+                    false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
+                })?;
+                if let (Some(c), Some(v)) = (metadata.as_mut(), settings.video.as_mut()) {
+                    c.measured(light);
+                    c.apply(v);
+                }
+            }
+            Work::Shots => {
+                let ranges = if clip_mode {
+                    vec![(0, plan.frames)]
+                } else {
+                    primary_shots(p, range)
+                };
+                let measured = engine::output_hdr10plus_shots(
+                    plan,
+                    settings,
+                    &ranges,
+                    available,
+                    m.decoder,
+                    subtitles,
+                    m.cancel,
+                    &mut |share| (m.progress)((done as f64 + share) / count),
+                )
+                .map_err(|e| match engine::is_cancelled(&e) {
+                    true => Error::new(ErrorCode::Cancelled, "export cancelled"),
+                    false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
+                })?;
+                *hdr10plus_shots = Some(measured);
+            }
         }
     }
     Ok(())
@@ -2281,9 +2372,14 @@ fn choose_once(
             continue;
         }
         let fps = o.plan.fps;
-        let videos: Vec<&VideoSettings> = std::iter::once(&o.settings)
-            .chain(o.more.iter().map(|m| &m.settings))
-            .filter_map(|s| s.video.as_ref())
+        let is_manual = |meta: &Option<vidcut_core::export::metadata::MetadataChoice>| {
+            meta.as_ref()
+                .is_some_and(|c| c.values == vidcut_core::export::HdrValues::Manual)
+        };
+        let videos: Vec<&VideoSettings> = std::iter::once((&o.settings, &o.metadata))
+            .chain(o.more.iter().map(|m| (&m.settings, &m.metadata)))
+            .filter(|(_, meta)| !is_manual(meta))
+            .filter_map(|(s, _)| s.video.as_ref())
             .collect();
         for (piece, _) in o.plan.video.iter().flat_map(render::VideoPiece::layers) {
             let meta = choose_piece_meta(p, &filled, probed.files, piece);
@@ -2864,13 +2960,15 @@ pub fn run(
                 output: m.path.clone(),
                 numbering: m.numbering.clone(),
                 data_burn_in: m.data_burn_in,
+                hdr10plus_shots: m.hdr10plus_shots.clone(),
             })
             .collect();
-        let made = match engine::run_decoding_on(
+        let made = match engine::run_decoding_on_with_shots(
             &o.plan,
             &o.settings,
             &o.path,
             o.numbering.clone(),
+            o.hdr10plus_shots.as_deref(),
             &more,
             available,
             decoder,
@@ -3935,5 +4033,45 @@ mod tests {
         let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, "t1", None, Some(&p), None);
         assert!(clip_is_dir);
         assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
+    }
+
+    #[test]
+    fn primary_shots_splits_by_video_cuts_and_ignores_titles() {
+        let mut p = named_24fps_project("Shots");
+        let base = p.tracks[0].clips[0].clone();
+        p.tracks[0].clips.clear();
+        let clip_a = Clip {
+            id: "c1".into(),
+            start: 0,
+            duration: 48,
+            ..base.clone()
+        };
+        let clip_b = Clip {
+            id: "c2".into(),
+            start: 72,
+            duration: 48,
+            ..base.clone()
+        };
+        p.tracks[0].clips.push(clip_a);
+        p.tracks[0].clips.push(clip_b);
+        let mut title = Clip {
+            id: "t1".into(),
+            start: 10,
+            duration: 30,
+            ..base
+        };
+        title.title = Some(vidcut_core::model::Title::new("Hi"));
+        let mut v2 = vidcut_core::model::Track::new("V2", vidcut_core::model::TrackKind::Video);
+        v2.clips.push(title);
+        p.tracks.push(v2);
+
+        assert_eq!(
+            primary_shots(&p, (0, 120)),
+            vec![(0, 48), (48, 72), (72, 120)]
+        );
+        assert_eq!(
+            primary_shots(&p, (10, 90)),
+            vec![(0, 38), (38, 62), (62, 80)]
+        );
     }
 }

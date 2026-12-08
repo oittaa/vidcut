@@ -67,7 +67,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's HEVC decoder puts the last HDR10+ it read on every frame after it** (8.0, 9.0), in decode order.
   - A frame without its own HDR10+ looks like a frame with it.
   - libdav1d's AV1 frames carry only their own HDR10+.
-  - A test that reads HDR10+ back from HEVC sees a missing one as the one before ([todo](todo/hdr-metadata-more.md)).
+  - `VideoDecoder` checks each HEVC packet (`hdr::hevc_packet_has_hdr10plus`) and strips stale `AV_FRAME_DATA_DYNAMIC_HDR_PLUS` side data when the frame's packet had none.
 - **FFmpeg's decoders lend a frame what an earlier frame left in their context** (8.0, `fill_frame_props` in decode.c).
   - This includes colors and pixel aspect: PNG's cHRM, gAMA, sRGB and pHYs, and MJPEG's JFIF aspect.
   - It also includes the time guess (`guess_correct_pts`).

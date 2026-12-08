@@ -4011,9 +4011,14 @@ fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, 
     }
 }
 
-fn manual_hdr_rows(ui: &mut egui::Ui, m: &mut vidcut_core::export::ManualHdr) {
+fn manual_hdr_rows(
+    ui: &mut egui::Ui,
+    m: &mut vidcut_core::export::ManualHdr,
+    carries_hdr10plus: bool,
+) {
     use vidcut_core::export::{
-        LIGHT_LEVELS, MASTERING_BLACKS, MASTERING_PEAKS, MasteringPrimaries as P,
+        DolbyVisionDisplay, LIGHT_LEVELS, MASTERING_BLACKS, MASTERING_PEAKS,
+        MasteringPrimaries as P,
     };
     super::dialog::row(ui, "Embed HDR10 Metadata", |ui| {
         ui.add(egui::Checkbox::without_text(&mut m.embed))
@@ -4021,32 +4026,61 @@ fn manual_hdr_rows(ui: &mut egui::Ui, m: &mut vidcut_core::export::ManualHdr) {
     if !m.embed {
         return;
     }
+    super::dialog::row(ui, "Mastering Display", |ui| {
+        let selected = m
+            .dolby_vision_display
+            .map_or("Custom", DolbyVisionDisplay::label);
+        egui::ComboBox::from_id_salt("export-dv-display")
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut m.dolby_vision_display, None, "Custom");
+                for d in DolbyVisionDisplay::ALL {
+                    ui.selectable_value(&mut m.dolby_vision_display, Some(d), d.label());
+                }
+            });
+    });
+    let custom_display = m.dolby_vision_display.is_none();
     let mut primaries = m.primaries();
     super::dialog::row(ui, "Primaries", |ui| {
-        super::dialog::switch(ui, |ui| {
-            ui.selectable_value(&mut primaries, P::Output, "Output Colors");
-            ui.selectable_value(&mut primaries, P::P3, "P3 D65");
+        ui.add_enabled_ui(custom_display, |ui| {
+            super::dialog::switch(ui, |ui| {
+                ui.selectable_value(&mut primaries, P::Output, "Output Colors");
+                ui.selectable_value(&mut primaries, P::P3, "P3 D65");
+            })
         })
     });
-    if primaries != m.primaries() {
+    if custom_display && primaries != m.primaries() {
         m.primaries = Some(primaries);
     }
     let nits = " cd/m²";
-    let whole =
-        |ui: &mut egui::Ui, label: &str, value: u32, range: std::ops::RangeInclusive<u32>| {
-            let mut n = value;
-            let changed = super::dialog::row(ui, label, |ui| {
-                ui.add(egui::DragValue::new(&mut n).range(range).suffix(nits))
-                    .changed()
-            });
-            changed.then_some(n)
-        };
-    if let Some(n) = whole(ui, "Max Luminance", m.max_nits(), MASTERING_PEAKS) {
+    let whole = |ui: &mut egui::Ui,
+                 label: &str,
+                 value: u32,
+                 range: std::ops::RangeInclusive<u32>,
+                 enabled: bool| {
+        let mut n = value;
+        let changed = super::dialog::row(ui, label, |ui| {
+            ui.add_enabled(
+                enabled,
+                egui::DragValue::new(&mut n).range(range).suffix(nits),
+            )
+            .changed()
+        });
+        (enabled && changed).then_some(n)
+    };
+    if let Some(n) = whole(
+        ui,
+        "Max Luminance",
+        m.max_nits(),
+        MASTERING_PEAKS,
+        custom_display,
+    ) {
         m.max_nits = Some(n);
     }
     let mut least = m.min_nits();
     let changed = super::dialog::row(ui, "Min Luminance", |ui| {
-        ui.add(
+        ui.add_enabled(
+            custom_display,
             egui::DragValue::new(&mut least)
                 .range(MASTERING_BLACKS)
                 .speed(0.0001)
@@ -4055,18 +4089,23 @@ fn manual_hdr_rows(ui: &mut egui::Ui, m: &mut vidcut_core::export::ManualHdr) {
         )
         .changed()
     });
-    if changed {
+    if custom_display && changed {
         m.min_nits = Some(least);
     }
-    if let Some(n) = whole(ui, "MaxCLL", m.max_cll(), LIGHT_LEVELS) {
+    if let Some(n) = whole(ui, "MaxCLL", m.max_cll(), LIGHT_LEVELS, true) {
         m.max_cll = Some(n);
         if m.max_fall() > n {
             m.max_fall = Some(n);
         }
     }
     let fall = *LIGHT_LEVELS.start()..=m.max_cll();
-    if let Some(n) = whole(ui, "MaxFALL", m.max_fall(), fall) {
+    if let Some(n) = whole(ui, "MaxFALL", m.max_fall(), fall, true) {
         m.max_fall = Some(n);
+    }
+    if carries_hdr10plus {
+        super::dialog::row(ui, "Analyze Shots for HDR10+", |ui| {
+            ui.add(egui::Checkbox::without_text(&mut m.hdr10plus))
+        });
     }
 }
 
@@ -4119,7 +4158,8 @@ fn video_advanced(
                 v.manual_hdr = Default::default();
             }
             if values == HdrValues::Manual {
-                manual_hdr_rows(ui, &mut v.manual_hdr);
+                let carries_hdr10plus = matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1);
+                manual_hdr_rows(ui, &mut v.manual_hdr, carries_hdr10plus);
             } else {
                 automatic_hdr_rows(ui, v, picked, drops);
             }

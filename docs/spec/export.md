@@ -640,7 +640,7 @@
     - HLG and SDR output get none.
     - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
       - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
-      - Dolby Vision when every picture has it, in one profile.
+      - Dolby Vision when any picture has it (profiles 5, 7, 8 or 10 in PQ; 8 or 10 in HLG). Other pictures get Level 1 metadata from measured light.
     - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
       - A mastering display and light levels that the user gives stay as given.
       - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
@@ -652,6 +652,7 @@
     - With Embed HDR10 Metadata off, the export has no HDR metadata. Off is the default, as in Resolve.
     - The mastering display has the primaries of the output colors and a D65 white. The primaries of an HDR output are BT.2020.
     - The primaries can also be P3 with a D65 white.
+    - A preset from the Dolby Vision display list (`video.manual_hdr.dolby_vision_display`) sets the primaries, peak and least luminance.
     - The defaults are a peak of 4000 cd/m², a least luminance of 0.0001 cd/m², MaxCLL 1000 and MaxFALL 400.
     - The peak takes 100 to 10000 cd/m², and the least luminance 0.0001 to 5 cd/m².
     - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
@@ -660,7 +661,8 @@
     - The SEI of the stream and the boxes of the file hold the same values.
     - A grade or a LUT does not change the values.
     - HLG and SDR output get none.
-    - Manual writes no HDR10+ and no Dolby Vision.
+    - With Analyze Shots for HDR10+ (`video.manual_hdr.hdr10plus`) on, HEVC and AV1 PQ exports analyze each shot on the output frames. They write one HDR10+ set per shot.
+    - Manual writes no Dolby Vision.
   - **Resolve's export**:
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
@@ -672,7 +674,7 @@
     - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
     - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis.
     - The SEI of the stream and the `clli` box of an MP4 hold the same values.
-    - vidcut: Manual has no HDR10+ analysis. MaxCLL and MaxFALL are the typed values ([todo](../todo/hdr-metadata-more.md)).
+    - vidcut: Manual writes typed MaxCLL and MaxFALL even with shot HDR10+ analysis on ([todo](../todo/hdr-metadata-more.md)).
     - The HDR10+ of a source never reaches a render.
     - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
     - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.
