@@ -104,7 +104,27 @@ impl Workspace {
         let rows = egui::CentralPanel::default()
             .frame(theme::card(panel))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| {
+                    let vca_count = self
+                        .project()
+                        .filter(|p| p.compound_path.is_empty())
+                        .map_or(0, |p| p.vcas().len());
+                    if vca_count > 0 {
+                        let default_h = (vca_count as f32 * super::vca_tracks::ROW_HEIGHT + 4.0)
+                            .min(super::vca_tracks::PANEL_MAX);
+                        egui::Panel::bottom("audio-vca-tracks")
+                            .resizable(true)
+                            .default_size(default_h)
+                            .min_size(super::vca_tracks::ROW_HEIGHT + 4.0)
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| self.vca_tracks_panel(ui));
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| self.timeline_panel(ui));
+                    } else {
+                        self.timeline_panel(ui);
+                    }
+                })
             })
             .response
             .rect;

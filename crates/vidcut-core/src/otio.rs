@@ -1311,7 +1311,19 @@ fn export_with(
         ours["monitor"] = json!(m);
     }
     if !p.vcas().is_empty() {
-        ours["vcas"] = json!(p.vcas());
+        let vcas: Vec<crate::model::Vca> = match span {
+            Some(s) => p
+                .vcas()
+                .iter()
+                .map(|v| {
+                    let mut v = v.clone();
+                    v.automation = v.automation.cut(s);
+                    v
+                })
+                .collect(),
+            None => p.vcas().to_vec(),
+        };
+        ours["vcas"] = json!(vcas);
     }
     if p.automation_on() && p.compound_path.is_empty() {
         ours["automation"] = json!(true);
@@ -3373,11 +3385,30 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             ("track_pan_kept", "The track pan", |_, t| {
                 t.heard_pan() != 0.0
             }),
-            ("track_automation_kept", "The track automation", |p, t| {
-                !p.followed(t).is_empty()
-            }),
         ],
     );
+    let mut auto_named: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| !p.followed(t).is_empty())
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.audio.is_some() && exported(c, a, b))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    if has_audio {
+        for v in p.vcas() {
+            if !p.followed_vca(v).is_empty() {
+                auto_named.push(v.id());
+            }
+        }
+    }
+    let auto_refs: Vec<&str> = auto_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("The track automation", &auto_refs) {
+        notes.push(("track_automation_kept", message));
+    }
     let layered: Vec<&str> = p
         .tracks
         .iter()
@@ -3402,9 +3433,33 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             ("bus_outputs_kept", "Bus Outputs", |_, t| {
                 t.outputs != [FIRST_BUS]
             }),
-            ("bus_sends_kept", "Bus Sends", |_, t| !t.sends.is_empty()),
-            ("vca_kept", "The VCA", |_, t| t.vca.is_some()),
         ],
+    );
+    let mut send_named: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| !t.sends.is_empty())
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.audio.is_some() && exported(c, a, b))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    if has_audio {
+        for bus in p.buses().iter() {
+            if !bus.sends.is_empty() {
+                send_named.push(bus.id());
+            }
+        }
+    }
+    let send_refs: Vec<&str> = send_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("Bus Sends", &send_refs) {
+        notes.push(("bus_sends_kept", message));
+    }
+    push_tracks(
+        &mut notes,
+        &[("vca_kept", "The VCA", |_, t| t.vca.is_some())],
     );
     notes
 }

@@ -740,7 +740,7 @@ impl Live {
                 ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::BusSends(t)], |s| json!(s)),
-                None => Step::Now(Err(Error::usage("give the track of Bus Sends"))),
+                None => Step::Now(Err(Error::usage("give the track or bus of Bus Sends"))),
             },
             Request::GuiShow {
                 panel: GuiPanel::Pan,
@@ -797,6 +797,9 @@ impl Live {
             }
             Request::GuiAutomation { tracks, pencil } => {
                 self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
+            }
+            Request::GuiMixer { vca } => {
+                self.gui_change(vec![GuiChange::MixerVca(vca)], |s| json!(s))
             }
             Request::GuiElasticView { clip } => {
                 self.gui_change(vec![GuiChange::ElasticView(clip)], |s| json!(s))

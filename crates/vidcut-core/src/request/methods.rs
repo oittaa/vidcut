@@ -2613,61 +2613,68 @@ pub enum Request {
         /// The id of the bus (`B1`).
         bus: String,
     },
-    /// Add a Bus Send to an audio track of the open timeline: its sound to
-    /// one more bus, at a level and a pan of its own. A track has 10 sends
-    /// at most, one to each bus at most, and none to a bus that it outputs
-    /// to. A new send is at -inf, at the middle, after the fader, not
-    /// muted.
+    /// Add a Bus Send to an audio track (`A1`) or bus (`B1`) of the open
+    /// timeline: its sound to one or more buses, at one level and one pan. A
+    /// strip sends to 10 buses at most, once to each bus at most, and never to
+    /// itself or a bus that it outputs to. A new send is at -inf, at the
+    /// middle, after the fader, not muted.
     #[serde(rename = "send.add")]
     SendAdd {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
-        /// The bus that the send goes to (`B2`).
-        bus: String,
+        /// The bus (`B2`) or buses (`["B3", "B4"]`) that one shared send goes
+        /// to.
+        bus: OneOrMany<String>,
         /// The level, in dB, from -100 to 10. -100 is -inf: the send is
         /// silent. Left out, -100.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level_db: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way
-        /// right). Only a send of a Mono track has a pan. Left out, 0.
+        /// right). Only a send of a Mono track or Mono bus has a pan. Left
+        /// out, 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pan: Option<f64>,
         /// Pre: the send takes the sound before the fader and the mute of
-        /// the track. Left out, it takes the sound after them.
+        /// the strip. Left out, it takes the sound after them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre: Option<bool>,
     },
-    /// Change a Bus Send of an audio track: its level, its pan, Pre and
-    /// Mute.
+    /// Change a Bus Send of an audio track (`A1`) or bus (`B1`): its level,
+    /// its pan, Pre and Mute.
     #[serde(rename = "send.set")]
     SendSet {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
-        /// The bus of the send (`B2`).
+        /// A bus targeted by the send (`B2`). For a shared send, the change
+        /// applies to all of its buses.
         bus: String,
         /// The level, in dB, from -100 to 10. -100 is -inf: the send is
         /// silent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level_db: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way
-        /// right). Only a send of a Mono track has a pan.
+        /// right). Only a send of a Mono track or Mono bus has a pan.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pan: Option<f64>,
         /// Pre: the send takes the sound before the fader and the mute of
-        /// the track. A solo of another track does not silence it.
+        /// the strip. On a track, a solo of another track does not silence it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre: Option<bool>,
         /// Mute: the send is silent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mute: Option<bool>,
     },
-    /// Remove a Bus Send of an audio track.
+    /// Remove a Bus Send of an audio track (`A1`) or bus (`B1`).
     #[serde(rename = "send.remove")]
     SendRemove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
-        /// The bus of the send (`B2`).
+        /// A bus targeted by the send (`B2`).
         bus: String,
+        /// True removes only `bus` from a shared send, keeping its other
+        /// buses. Left out or false removes the whole send.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only: bool,
     },
     /// Add an effect to the inserts of the Mixer strip of an audio track or
     /// bus, with its usual values and its switch on. A strip has 6 inserts at
@@ -2751,12 +2758,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         copy: bool,
     },
-    /// The automation of the audio tracks of the open timeline: the points
-    /// of the fader, the pan and the mute of each track, with their frames
-    /// and values.
+    /// The automation of the audio tracks and VCAs of the open timeline: the
+    /// points of the fader, the pan and the mute of each track, and the fader
+    /// and mute of each VCA, with their frames and values.
     #[serde(rename = "automation.list")]
     AutomationList {
-        /// The audio track (`A1`). Left out, each audio track.
+        /// The audio track (`A1`) or VCA (`VCA1`). Left out, each audio track
+        /// and each VCA.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
@@ -3004,7 +3012,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         vca: Option<String>,
     },
-    /// Change a VCA of the open timeline: its fader, its mute and its solo.
+    /// Change a VCA of the open timeline: its fader, its mute, its solo and
+    /// its automation arm button.
     #[serde(rename = "vca.set")]
     VcaSet {
         /// The id of the VCA (`VCA1`).
@@ -3020,6 +3029,10 @@ pub enum Request {
         /// Solo all its members.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         solo: Option<bool>,
+        /// The automation arm button of the VCA. With Touch off, a control of
+        /// an armed VCA writes in a pass of automation recording.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation_armed: Option<bool>,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
     /// Reverb, fades, name, Clip Color, Voice Isolation, Retime Process, Render Cache and Elastic Wave. The sound
@@ -7669,19 +7682,27 @@ pub enum Request {
         rows: Option<BTreeMap<String, String>>,
     },
     /// The automation rows of the timeline of the `audio` page: the
-    /// control that the row of each audio track shows while the Automation
-    /// button is on, and the Pencil. Answers what `gui.state` does.
+    /// control that the row of each audio track or VCA shows while the
+    /// Automation button is on, and the Pencil. Answers what `gui.state` does.
     #[serde(rename = "gui.automation")]
     GuiAutomation {
-        /// The control that the row of each audio track shows, as
-        /// `{"A1": "fader"}`. `none` shows the clips only. A track left
-        /// out keeps its control.
+        /// The control that the row of each audio track (`A1`) or VCA (`VCA1`)
+        /// shows, as `{"A1": "fader", "VCA1": "fader"}`. `none` shows the
+        /// clips only. A track left out keeps its control.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tracks: BTreeMap<String, AutomationRow>,
         /// The Pencil: on, a drag on a row draws points. Left out, it
         /// keeps its state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pencil: Option<bool>,
+    },
+    /// Mixer display options kept between runs (the VCA row toggle). Answers
+    /// what `gui.state` does.
+    #[serde(rename = "gui.mixer")]
+    GuiMixer {
+        /// Show the VCA row on Mixer strips. Left out, it keeps its state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vca: Option<bool>,
     },
     /// Elastic View: the one clip that shows its Elastic Wave controls on
     /// the timeline of the `audio` page, as a pick of a mode or the close

@@ -1,0 +1,405 @@
+use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
+use serde_json::{Value, json};
+use vidcut_core::model::{Bus, Project, Track, VCAS_MOST, Vca};
+
+use super::dialog;
+use super::theme;
+use super::workspace::Workspace;
+
+const WIDTH: f32 = 540.0;
+const VCAS_HEIGHT: f32 = 150.0;
+const TRACKS_HEIGHT: f32 = 240.0;
+const TILE_WIDTH: f32 = 120.0;
+const VCA_COLUMNS: usize = 6;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AssignView {
+    #[default]
+    List,
+    Icon,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcaAssign {
+    vca: String,
+    view: AssignView,
+}
+
+impl Default for VcaAssign {
+    fn default() -> Self {
+        Self {
+            vca: Vca::id_of(1),
+            view: AssignView::List,
+        }
+    }
+}
+
+pub(super) fn can_assign_vca_strip(p: &Project, strip: &str, target: Option<&str>) -> bool {
+    let Some(target) = target else {
+        return true;
+    };
+    if Vca::number_of(target).is_none() {
+        return false;
+    }
+    if strip == target {
+        return false;
+    }
+    if Vca::number_of(strip).is_none() {
+        return true;
+    }
+    let mut cur = p.vca(target).and_then(|v| v.vca.as_deref());
+    for _ in 0..=VCAS_MOST {
+        let Some(id) = cur else {
+            return true;
+        };
+        if id == strip {
+            return false;
+        }
+        cur = p.vca(id).and_then(|v| v.vca.as_deref());
+    }
+    false
+}
+
+fn current_vca(p: &Project, strip: &str) -> Option<String> {
+    if let Some(t) = p.track(strip) {
+        return t.vca.clone();
+    }
+    let buses = p.buses();
+    if let Some(i) = Bus::position(&buses, strip) {
+        return buses[i].vca.clone();
+    }
+    p.vca(strip).and_then(|v| v.vca.clone())
+}
+
+pub(super) fn toggle_vca_command(
+    p: &Project,
+    strip: &str,
+    vca: &str,
+) -> Option<(&'static str, Value)> {
+    let on = current_vca(p, strip).as_deref() == Some(vca);
+    let next = (!on).then_some(vca);
+    if !can_assign_vca_strip(p, strip, next) {
+        return None;
+    }
+    Some(("vca.assign", json!({ "strip": strip, "vca": next })))
+}
+
+pub(super) fn unassign_all_vca_commands(p: &Project, vca: &str) -> Vec<Value> {
+    let mut commands = Vec::new();
+    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+        if t.vca.as_deref() == Some(vca) {
+            commands.push(json!({
+                "method": "vca.assign",
+                "params": { "strip": t.id, "vca": Value::Null },
+            }));
+        }
+    }
+    for b in p.buses().iter() {
+        if b.vca.as_deref() == Some(vca) {
+            commands.push(json!({
+                "method": "vca.assign",
+                "params": { "strip": b.id(), "vca": Value::Null },
+            }));
+        }
+    }
+    for v in p.vcas() {
+        if v.vca.as_deref() == Some(vca) {
+            commands.push(json!({
+                "method": "vca.assign",
+                "params": { "strip": v.id(), "vca": Value::Null },
+            }));
+        }
+    }
+    commands
+}
+
+pub(super) fn vca_badge(vca: Option<&str>) -> String {
+    match vca.and_then(Vca::number_of) {
+        Some(n) => Vca::new(n).name(),
+        None => "—".into(),
+    }
+}
+
+struct StripRow {
+    id: String,
+    name: String,
+    kind: &'static str,
+    vca: Option<String>,
+    accent: Option<egui::Color32>,
+}
+
+fn available_strips(p: &Project) -> Vec<StripRow> {
+    let mut rows = Vec::new();
+    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+        rows.push(StripRow {
+            id: t.id.clone(),
+            name: track_label(t),
+            kind: "Track",
+            vca: t.vca.clone(),
+            accent: None,
+        });
+    }
+    for b in p.buses().iter() {
+        let accent =
+            theme::clip_color(vidcut_core::ops::bus_color(b)).unwrap_or(theme::colors().accent);
+        rows.push(StripRow {
+            id: b.id(),
+            name: format!("{} {}", b.id(), b.name),
+            kind: "Bus",
+            vca: b.vca.clone(),
+            accent: Some(accent),
+        });
+    }
+    for v in p.vcas() {
+        rows.push(StripRow {
+            id: v.id(),
+            name: v.name(),
+            kind: "VCA",
+            vca: v.vca.clone(),
+            accent: Some(theme::colors().ok),
+        });
+    }
+    rows
+}
+
+fn track_label(t: &Track) -> String {
+    match t.name.as_deref().filter(|n| !n.is_empty()) {
+        Some(name) => format!("{} {name}", t.id),
+        None => t.id.clone(),
+    }
+}
+
+fn strip_tile(ui: &mut egui::Ui, row: &StripRow, on: bool, can: bool) -> egui::Response {
+    let badge = vca_badge(row.vca.as_deref());
+    let content = format!("{}\n{badge}", row.name);
+    let label = if on {
+        RichText::new(content).color(theme::colors().ok)
+    } else {
+        RichText::new(content)
+    };
+    let button = egui::Button::selectable(on, label).min_size(vec2(TILE_WIDTH, 38.0));
+    let r = ui.add_enabled(can, button);
+    if let Some(c) = row.accent {
+        let bar = Rect::from_min_max(
+            r.rect.left_top(),
+            egui::pos2(r.rect.right(), r.rect.top() + 3.0),
+        );
+        ui.painter().rect_filled(bar, egui::CornerRadius::ZERO, c);
+    }
+    r
+}
+
+impl Workspace {
+    pub(super) fn open_vca_assign(&mut self) -> Result<(), String> {
+        let p = self.project().ok_or("Open a project first")?;
+        if !p.compound_path.is_empty() {
+            return Err("Close the compound clip first".into());
+        }
+        if self.mixer.vca_assign.is_none() {
+            let first = p.vcas().first().map_or_else(|| Vca::id_of(1), Vca::id);
+            self.mixer.vca_assign = Some(VcaAssign {
+                vca: first,
+                view: AssignView::List,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_vca_assign(&mut self) {
+        self.mixer.vca_assign = None;
+    }
+
+    pub(super) fn vca_assign_open(&self) -> bool {
+        self.mixer.vca_assign.is_some()
+    }
+
+    pub(super) fn vca_assign_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.mixer.vca_assign.take() else {
+            return;
+        };
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        if Vca::number_of(&d.vca).is_none() {
+            d.vca = Vca::id_of(1);
+        }
+        let mut asked: Option<(&'static str, Value)> = None;
+        let mut batch: Option<(Vec<Value>, &'static str)> = None;
+        let mut open = true;
+        let mut done = false;
+        dialog::window_of(ctx, "VCA Assign", &mut open, WIDTH, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("VCAs");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    dialog::switch(ui, |ui| {
+                        ui.selectable_value(&mut d.view, AssignView::Icon, "Icon");
+                        ui.selectable_value(&mut d.view, AssignView::List, "List");
+                    });
+                });
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("vca-assign-vcas")
+                .max_height(VCAS_HEIGHT)
+                .show(ui, |ui| {
+                    egui::Grid::new("vca-assign-vca-grid")
+                        .num_columns(VCA_COLUMNS)
+                        .spacing(vec2(4.0, 4.0))
+                        .show(ui, |ui| {
+                            for n in 1..=VCAS_MOST {
+                                let id = Vca::id_of(n);
+                                let selected = d.vca == id;
+                                let used = p.vca(&id).is_some();
+                                let label = Vca::new(n).name();
+                                let text = match (selected, used) {
+                                    (true, _) => RichText::new(label).strong(),
+                                    (false, true) => RichText::new(label).color(theme::colors().ok),
+                                    (false, false) => RichText::new(label).weak(),
+                                };
+                                let btn = egui::Button::selectable(selected, text)
+                                    .min_size(vec2(74.0, 22.0));
+                                if ui.add(btn).clicked() {
+                                    d.vca = id;
+                                }
+                                if n % VCA_COLUMNS == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            ui.separator();
+            ui.strong("Available Tracks");
+            let strips = available_strips(&p);
+            egui::ScrollArea::vertical()
+                .id_salt("vca-assign-tracks")
+                .max_height(TRACKS_HEIGHT)
+                .show(ui, |ui| match d.view {
+                    AssignView::List => {
+                        egui::Grid::new("vca-assign-track-list")
+                            .num_columns(3)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.strong("Track");
+                                ui.strong("Type");
+                                ui.strong("VCA");
+                                ui.end_row();
+                                for row in &strips {
+                                    let on = row.vca.as_deref() == Some(d.vca.as_str());
+                                    let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
+                                    let btn = egui::Button::selectable(on, &row.name);
+                                    if ui.add_enabled(can, btn).clicked() {
+                                        asked = toggle_vca_command(&p, &row.id, &d.vca);
+                                    }
+                                    ui.label(row.kind);
+                                    ui.label(vca_badge(row.vca.as_deref()));
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    AssignView::Icon => {
+                        ui.horizontal_wrapped(|ui| {
+                            for row in &strips {
+                                let on = row.vca.as_deref() == Some(d.vca.as_str());
+                                let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
+                                if strip_tile(ui, row, on, can).clicked() {
+                                    asked = toggle_vca_command(&p, &row.id, &d.vca);
+                                }
+                            }
+                        });
+                    }
+                });
+            ui.separator();
+            let to_unassign = unassign_all_vca_commands(&p, &d.vca);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!to_unassign.is_empty(), egui::Button::new("Unassign All"))
+                    .clicked()
+                {
+                    batch = Some((to_unassign, "Unassign All"));
+                }
+            });
+            dialog::footer(ui, |ui| {
+                if dialog::main_button(ui, "Close", true) {
+                    done = true;
+                }
+            });
+        });
+        if let Some((method, params)) = asked {
+            self.send(method, params);
+        }
+        if let Some((commands, label)) = batch {
+            self.send("apply", json!({ "commands": commands, "label": label }));
+        }
+        if !open || done {
+            return;
+        }
+        self.mixer.vca_assign = Some(d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::{Settings, TrackFormat, TrackKind};
+    use vidcut_core::ops::{buses, vcas};
+
+    fn project() -> Project {
+        let mut p = Project::new(Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(Track::new("A1", TrackKind::Audio));
+        }
+        buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
+        vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
+        vcas::assign(&mut p, "B1", Some("VCA1")).unwrap();
+        vcas::assign(&mut p, "VCA1", Some("VCA2")).unwrap();
+        p
+    }
+
+    #[test]
+    fn can_assign_blocks_self_and_nested_cycles() {
+        let p = project();
+        assert!(can_assign_vca_strip(&p, "A1", Some("VCA2")));
+        assert!(can_assign_vca_strip(&p, "B2", Some("VCA1")));
+        assert!(!can_assign_vca_strip(&p, "VCA1", Some("VCA1")));
+        assert!(!can_assign_vca_strip(&p, "VCA2", Some("VCA1")));
+        assert!(can_assign_vca_strip(&p, "VCA2", Some("VCA3")));
+        assert!(can_assign_vca_strip(&p, "VCA2", None));
+    }
+
+    #[test]
+    fn toggle_and_unassign_all_build_expected_commands() {
+        let p = project();
+        assert_eq!(
+            toggle_vca_command(&p, "A1", "VCA1"),
+            Some(("vca.assign", json!({ "strip": "A1", "vca": Value::Null })))
+        );
+        assert_eq!(
+            toggle_vca_command(&p, "B2", "VCA1"),
+            Some(("vca.assign", json!({ "strip": "B2", "vca": "VCA1" })))
+        );
+        assert_eq!(toggle_vca_command(&p, "VCA2", "VCA1"), None);
+        assert_eq!(
+            unassign_all_vca_commands(&p, "VCA1"),
+            vec![
+                json!({ "method": "vca.assign", "params": { "strip": "A1", "vca": Value::Null } }),
+                json!({ "method": "vca.assign", "params": { "strip": "B1", "vca": Value::Null } }),
+            ]
+        );
+        assert_eq!(
+            unassign_all_vca_commands(&p, "VCA2"),
+            vec![
+                json!({ "method": "vca.assign", "params": { "strip": "VCA1", "vca": Value::Null } })
+            ]
+        );
+    }
+
+    #[test]
+    fn vca_badge_formats_name_or_dash() {
+        assert_eq!(vca_badge(Some("VCA1")), "VCA 1");
+        assert_eq!(vca_badge(Some("VCA12")), "VCA 12");
+        assert_eq!(vca_badge(None), "—");
+    }
+}

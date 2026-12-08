@@ -104,6 +104,8 @@ mod transition_browser;
 mod trim_strips;
 mod trim_views;
 mod upscale;
+mod vca_assign;
+mod vca_tracks;
 mod versions;
 mod video;
 mod viewer;

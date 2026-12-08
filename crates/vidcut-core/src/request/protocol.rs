@@ -256,6 +256,7 @@ impl Request {
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
                 | Self::GuiAutomation { .. }
+                | Self::GuiMixer { .. }
                 | Self::GuiElasticView { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }

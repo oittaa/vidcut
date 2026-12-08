@@ -174,6 +174,9 @@ pub enum GuiPanel {
     /// The Bus Assign window: routes audio tracks and buses to bus outputs
     /// and sends.
     BusAssign,
+    /// The VCA Assign window: assigns audio tracks, buses and VCAs to VCA
+    /// groups (`VCA1` to `VCA128`).
+    VcaAssign,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -282,8 +285,8 @@ pub enum GuiPanel {
     /// The Path Settings window of an audio track (`A1`): input Trim gain,
     /// Polarity invert, and the Insert bypass switch.
     PathSettings,
-    /// The Bus Sends window of an audio track (`A1`): Mute, Pre, Send Level
-    /// and Pan for each send of the track.
+    /// The Bus Sends window of an audio track (`A1`) or bus (`B1`): Mute, Pre,
+    /// Send Level and Pan for each send of the strip.
     BusSends,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right

@@ -345,6 +345,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.close", &["panel"]),
     ("gui.viewer_overlay", &["on"]),
     ("gui.automation", &[]),
+    ("gui.mixer", &[]),
     ("gui.elastic_view", &["clip"]),
     ("gui.page", &["page"]),
     ("gui.nodes", &["nodes"]),

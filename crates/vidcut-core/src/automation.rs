@@ -175,10 +175,10 @@ impl CopiedLine {
     }
 }
 
-/// A control of an audio track that a pass of automation recording moved.
+/// A control of an audio track or VCA that a pass of automation recording moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Move {
-    /// The audio track (`A1`).
+    /// The audio track (`A1`) or VCA (`VCA1`).
     pub track: String,
     /// The control.
     pub param: Param,

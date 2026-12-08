@@ -470,17 +470,51 @@ fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
 }
 
 fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Option<&[f32]>) {
+    add_converted_scaled(from, ins, into, outs, m, 1.0);
+}
+
+fn add_converted_scaled(
+    from: &[f32],
+    ins: usize,
+    into: &mut [f32],
+    outs: usize,
+    m: Option<&[f32]>,
+    gain: f32,
+) {
     let Some(m) = m else {
-        for (o, s) in into.iter_mut().zip(from) {
-            *o += s;
+        if gain == 1.0 {
+            for (o, s) in into.iter_mut().zip(from) {
+                *o += s;
+            }
+        } else {
+            for (o, s) in into.iter_mut().zip(from) {
+                *o += s * gain;
+            }
         }
         return;
     };
     for (frame, mixed) in from.chunks_exact(ins).zip(into.chunks_exact_mut(outs)) {
         for (o, row) in mixed.iter_mut().zip(m.chunks_exact(ins)) {
-            *o += row.iter().zip(frame).map(|(w, s)| w * s).sum::<f32>();
+            *o += row.iter().zip(frame).map(|(w, s)| w * s).sum::<f32>() * gain;
         }
     }
+}
+
+fn bus_send_matrix(
+    from: u64,
+    to: u64,
+    format: TrackFormat,
+    bus_pan: f64,
+    send_pan: Option<f64>,
+) -> Option<Vec<f32>> {
+    if from == FRONT && to == ffi::AV_CH_FRONT_CENTER {
+        return Some(vec![HALF as f32, HALF as f32]);
+    }
+    let pan = match format {
+        TrackFormat::Mono => send_pan.unwrap_or(0.0),
+        _ => bus_pan,
+    };
+    aimed(from, to, PanLaw::of(format), pan)
 }
 
 fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
@@ -1985,10 +2019,13 @@ struct Mixed {
     law: PanLaw,
     mask: u64,
     channels: usize,
+    gain_db: f64,
     gain: f32,
     fader: Option<Curve>,
     pan_curve: Option<Curve>,
     mute: Option<Curve>,
+    vca_faders: Vec<Curve>,
+    vca_mutes: Vec<Curve>,
     adc: bool,
     last_in_peak: f32,
     last_out_peak: f32,
@@ -2033,10 +2070,13 @@ impl Mixed {
             law: bus.law,
             mask,
             channels: usize::from(channels),
+            gain_db: bus.gain_db,
             gain: decibels(bus.gain_db),
             fader: bus.fader.clone(),
             pan_curve: bus.pan_curve.clone(),
             mute: bus.mute.clone(),
+            vca_faders: bus.vca_faders.clone(),
+            vca_mutes: bus.vca_mutes.clone(),
             adc: bus.adc,
             last_in_peak: 0.0,
             last_out_peak: 0.0,
@@ -2056,24 +2096,45 @@ impl Mixed {
     }
 
     fn automate(&self, sum: &mut [f32], from: i64) {
-        if self.fader.is_none() && self.mute.is_none() {
+        let has_fader = self.fader.is_some() || !self.vca_faders.is_empty();
+        let has_mute = self.mute.is_some() || !self.vca_mutes.is_empty();
+        if !has_fader && !has_mute {
             return;
         }
         let ch = self.channels.max(1);
         let n = sum.len() / ch;
         let mut faders = self.fader.as_ref().map(|f| f.values(from, n));
+        let mut vca_faders: Vec<_> = (self.vca_faders.iter())
+            .map(|c| c.values(from, n))
+            .collect();
         let mut mutes = self.mute.as_ref().map(|m| m.values(from, n));
+        let mut vca_mutes: Vec<_> = (self.vca_mutes.iter()).map(|c| c.values(from, n)).collect();
         let mut last = (f64::NAN, 1.0f32);
         for frame in sum.chunks_exact_mut(ch) {
             let mut g = 1.0f32;
-            if let Some(db) = faders.as_mut().and_then(Iterator::next) {
+            if has_fader {
+                let mut db = self.gain_db;
+                if let Some(v) = faders.as_mut().and_then(Iterator::next) {
+                    db += v;
+                }
+                for vf in &mut vca_faders {
+                    if let Some(v) = vf.next() {
+                        db += v;
+                    }
+                }
                 if db != last.0 {
                     let silent = vidcut_core::validate::fader_silent(db);
                     last = (db, if silent { 0.0 } else { decibels(db) });
                 }
                 g = last.1;
             }
-            if mutes.as_mut().and_then(Iterator::next) == Some(1.0) {
+            let mut muted = mutes.as_mut().and_then(Iterator::next) == Some(1.0);
+            for vm in &mut vca_mutes {
+                if vm.next() == Some(1.0) {
+                    muted = true;
+                }
+            }
+            if muted {
                 g = 0.0;
             }
             if g != 1.0 {
@@ -2403,14 +2464,27 @@ fn decibels(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
 
+struct BusSent {
+    to: usize,
+    matrix: Option<Vec<f32>>,
+    gain: f32,
+    pre: bool,
+}
+
 struct Routed {
     id: String,
     format: TrackFormat,
     mask: u64,
     channels: usize,
     silent: bool,
+    gain_db: f64,
     gain: f32,
+    preview_db: Option<f64>,
     outputs: Vec<(usize, Option<Vec<f32>>)>,
+    sends: Vec<BusSent>,
+    vca_faders: Vec<Curve>,
+    vca_mutes: Vec<Curve>,
+    at: i64,
     effects_order: EffectsOrder,
     inserts: Vec<Inserted>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
@@ -2432,8 +2506,14 @@ impl Routed {
             mask,
             channels: usize::from(channels),
             silent: b.silent,
+            gain_db: b.gain_db,
             gain: if b.silent { 0.0 } else { decibels(b.gain_db) },
+            preview_db: None,
             outputs: Vec::new(),
+            sends: Vec::new(),
+            vca_faders: b.vca_faders.clone(),
+            vca_mutes: b.vca_mutes.clone(),
+            at: 0,
             effects_order: b.effects_order,
             inserts: (b.inserts.iter())
                 .map(|i| Inserted::new(i.clone(), rate, channels, true))
@@ -2452,6 +2532,53 @@ impl Routed {
             last_meter: DynamicsMeter::default(),
             last_post_fader: 0.0,
             last_post_fader_left: 0.0,
+        }
+    }
+
+    fn apply_level(&self, sum: &mut [f32], from: i64) {
+        if self.silent {
+            sum.fill(0.0);
+            return;
+        }
+        if self.preview_db.is_some() || (self.vca_faders.is_empty() && self.vca_mutes.is_empty()) {
+            scale(sum, self.gain);
+            return;
+        }
+        let ch = self.channels.max(1);
+        let n = sum.len() / ch;
+        let has_fader = !self.vca_faders.is_empty();
+        let mut vca_faders: Vec<_> = (self.vca_faders.iter())
+            .map(|c| c.values(from, n))
+            .collect();
+        let mut vca_mutes: Vec<_> = (self.vca_mutes.iter()).map(|c| c.values(from, n)).collect();
+        let mut last = (f64::NAN, self.gain);
+        for frame in sum.chunks_exact_mut(ch) {
+            let mut g = self.gain;
+            if has_fader {
+                let mut db = self.gain_db;
+                for vf in &mut vca_faders {
+                    if let Some(v) = vf.next() {
+                        db += v;
+                    }
+                }
+                if db != last.0 {
+                    let silent = vidcut_core::validate::fader_silent(db);
+                    last = (db, if silent { 0.0 } else { decibels(db) });
+                }
+                g = last.1;
+            }
+            let mut muted = false;
+            for vm in &mut vca_mutes {
+                if vm.next() == Some(1.0) {
+                    muted = true;
+                }
+            }
+            if muted {
+                g = 0.0;
+            }
+            if g != 1.0 {
+                frame.iter_mut().for_each(|s| *s *= g);
+            }
         }
     }
 
@@ -2587,9 +2714,14 @@ impl AudioMix {
                             ins.update(next);
                         }
                         kept.silent = b.silent;
+                        kept.gain_db = b.gain_db;
                         kept.gain = if b.silent { 0.0 } else { decibels(b.gain_db) };
+                        kept.preview_db = None;
+                        kept.vca_faders.clone_from(&b.vca_faders);
+                        kept.vca_mutes.clone_from(&b.vca_mutes);
                         kept.key_bus = b.key_bus.filter(|&src| src < buses.len() && src != k);
                         kept.outputs.clear();
+                        kept.sends.clear();
                         kept
                     }
                     None => Routed::of(b, self.rate, mask, self.declick, k, buses.len()),
@@ -2604,9 +2736,31 @@ impl AudioMix {
                     (t, aimed(from, to, PanLaw::of(b.format), b.pan))
                 })
                 .collect();
+            self.buses[k].sends = (b.sends.iter())
+                .filter(|s| s.bus < buses.len() && s.bus != k)
+                .map(|s| {
+                    let (from, to) = (self.buses[k].mask, self.buses[s.bus].mask);
+                    BusSent {
+                        to: s.bus,
+                        matrix: bus_send_matrix(from, to, b.format, b.pan, s.pan),
+                        gain: decibels(s.gain_db),
+                        pre: s.pre,
+                    }
+                })
+                .collect();
         }
         let mut targets: Vec<Vec<usize>> = (self.buses.iter())
-            .map(|b| b.outputs.iter().map(|o| o.0).collect())
+            .map(|b| {
+                let mut list: Vec<usize> = b
+                    .outputs
+                    .iter()
+                    .map(|o| o.0)
+                    .chain(b.sends.iter().map(|s| s.to))
+                    .collect();
+                list.sort_unstable();
+                list.dedup();
+                list
+            })
             .collect();
         for (k, b) in self.buses.iter().enumerate() {
             if let Some(src) = b.key_bus
@@ -2715,16 +2869,37 @@ impl AudioMix {
                         ins.process_slice(&mut sum);
                     }
                 }
-                let gain = self.buses[k].gain;
-                scale(&mut sum, gain);
+                let bus_ch = self.buses[k].channels;
+                for i in 0..self.buses[k].sends.len() {
+                    if !self.buses[k].sends[i].pre {
+                        continue;
+                    }
+                    let t = self.buses[k].sends[i].to;
+                    let gain = self.buses[k].sends[i].gain;
+                    let into = self.buses[t].channels;
+                    let m = self.buses[k].sends[i].matrix.as_deref();
+                    add_converted_scaled(&sum, bus_ch, &mut self.scratch.sums[t], into, m, gain);
+                }
+                let from = self.buses[k].at;
+                self.buses[k].at += n as i64;
+                self.buses[k].apply_level(&mut sum, from);
                 self.buses[k].last_post_fader = peak_all(&sum);
                 self.buses[k].last_post_fader_left = peak_channel(&sum, self.buses[k].channels, 0);
-                let bus_ch = self.buses[k].channels;
                 for i in 0..self.buses[k].outputs.len() {
                     let t = self.buses[k].outputs[i].0;
                     let into = self.buses[t].channels;
                     let m = self.buses[k].outputs[i].1.as_deref();
                     add_converted(&sum, bus_ch, &mut self.scratch.sums[t], into, m);
+                }
+                for i in 0..self.buses[k].sends.len() {
+                    if self.buses[k].sends[i].pre {
+                        continue;
+                    }
+                    let t = self.buses[k].sends[i].to;
+                    let gain = self.buses[k].sends[i].gain;
+                    let into = self.buses[t].channels;
+                    let m = self.buses[k].sends[i].matrix.as_deref();
+                    add_converted_scaled(&sum, bus_ch, &mut self.scratch.sums[t], into, m, gain);
                 }
                 self.scratch.sums[k] = sum;
             }
@@ -2776,12 +2951,15 @@ impl AudioMix {
                         }
                         kept.track.clone_from(&b.track);
                         kept.trim = trim_of(b);
+                        kept.gain_db = b.gain_db;
                         kept.gain = decibels(b.gain_db);
                         kept.pan = b.pan;
                         kept.law = b.law;
                         kept.fader.clone_from(&b.fader);
                         kept.pan_curve.clone_from(&b.pan_curve);
                         kept.mute.clone_from(&b.mute);
+                        kept.vca_faders.clone_from(&b.vca_faders);
+                        kept.vca_mutes.clone_from(&b.vca_mutes);
                         kept
                     }
                     None => Mixed::of(b, self.rate, mask, self.declick),
@@ -2792,7 +2970,9 @@ impl AudioMix {
         for (m, b) in self.strips.iter_mut().zip(strips) {
             m.routed = routed;
             m.muted = b.muted;
-            m.silent = vidcut_core::validate::fader_silent(b.gain_db);
+            m.silent = b.fader.is_none()
+                && b.vca_faders.is_empty()
+                && vidcut_core::validate::fader_silent(b.gain_db);
             let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| match adaptive {
@@ -2888,6 +3068,7 @@ impl AudioMix {
         let Some(b) = self.buses.get_mut(bus) else {
             return Err(Error::Invalid(format!("no bus {bus}")));
         };
+        b.preview_db = Some(db);
         b.gain = match b.silent || vidcut_core::validate::fader_silent(db) {
             true => 0.0,
             false => decibels(db),
@@ -2909,6 +3090,7 @@ impl AudioMix {
         }
         for bus in &mut self.buses {
             bus.seek_key(sample);
+            bus.at = sample;
         }
         self.clear_strips();
     }
@@ -2977,6 +3159,7 @@ impl AudioMix {
         }
         for bus in &mut self.buses {
             bus.seek_key(sample);
+            bus.at = sample;
         }
         if at != Some(sample) {
             self.clear_strips();
@@ -3066,7 +3249,11 @@ impl AudioMix {
             if strip.muted || (strip.silent && self.scratch.trims[strip.top] == 1.0) {
                 continue;
             }
-            scale(sum, gain);
+            if strip.fader.is_none() && strip.vca_faders.is_empty() {
+                scale(sum, gain);
+            } else {
+                scale(sum, self.scratch.trims[strip.top]);
+            }
             strip.automate(sum, from);
             let strip_peaks = &mut self.scratch.tops[b * ch..(b + 1) * ch];
             if self.scratch.sums.is_empty() {
@@ -3280,6 +3467,8 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            vca_faders: Vec::new(),
+            vca_mutes: Vec::new(),
             adc: true,
         };
         let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
@@ -3311,6 +3500,8 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            vca_faders: Vec::new(),
+            vca_mutes: Vec::new(),
             adc: true,
         }
     }
@@ -3322,7 +3513,10 @@ mod tests {
             gain_db,
             silent,
             outputs,
+            sends: Vec::new(),
             pan: 0.0,
+            vca_faders: Vec::new(),
+            vca_mutes: Vec::new(),
             inserts: Vec::new(),
             effects_order: Default::default(),
             dynamics: None,
@@ -3598,6 +3792,8 @@ mod tests {
                 fader: None,
                 pan_curve: None,
                 mute: None,
+                vca_faders: Vec::new(),
+                vca_mutes: Vec::new(),
                 adc: true,
             };
             let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
@@ -3659,6 +3855,8 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            vca_faders: Vec::new(),
+            vca_mutes: Vec::new(),
             adc: true,
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
@@ -3770,6 +3968,8 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            vca_faders: Vec::new(),
+            vca_mutes: Vec::new(),
             adc: true,
         };
         let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
@@ -4265,5 +4465,110 @@ mod tests {
         let out = mix.read(4_000).unwrap();
         assert_eq!(out[500 * 2], 0.25);
         assert!(out[2_000 * 2..4_000 * 2].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn stereo_bus_send_to_mono_bus_gives_minus_3_db_per_channel_ignoring_pan() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("left_only.wav");
+        wav_lr(&src, 0.5, 0.0);
+        let strip = routed(TrackFormat::Stereo, vec![1]);
+        let buses = [
+            bus(TrackFormat::Mono, 0.0, false, vec![]),
+            BusMix {
+                id: "B2".into(),
+                pan: 100.0,
+                sends: vec![vidcut_core::render::StripSend {
+                    bus: 0,
+                    gain_db: 0.0,
+                    pre: false,
+                    pan: None,
+                }],
+                ..bus(TrackFormat::Stereo, 0.0, false, vec![])
+            },
+        ];
+        let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 1, 0);
+        mix.arrange(&[strip], &buses, 0);
+        let out = mix.read(1_000).unwrap();
+        let got = (out[500] * 10_000.0).round() / 10_000.0;
+        assert_eq!(got, 0.3536);
+    }
+
+    #[test]
+    fn bus_send_pre_runs_after_dynamics_and_ignores_bus_fader_and_mute() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("tone.wav");
+        wav(&src, 2, 0.5);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let run = |pre: bool| {
+            let strip = routed(TrackFormat::Stereo, vec![1]);
+            let buses = [
+                bus(TrackFormat::Stereo, 0.0, false, vec![]),
+                BusMix {
+                    id: "B2".into(),
+                    dynamics: Some(dynamics.clone()),
+                    sends: vec![vidcut_core::render::StripSend {
+                        bus: 0,
+                        gain_db: 0.0,
+                        pre,
+                        pan: None,
+                    }],
+                    ..bus(TrackFormat::Stereo, -12.0, true, vec![])
+                },
+            ];
+            let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+            mix.arrange(&[strip], &buses, 0);
+            let out = mix.read(RATE as usize).unwrap();
+            (out[out.len() - 1] * 10_000.0).round() / 10_000.0
+        };
+        assert_eq!(run(false), 0.0);
+        assert_eq!(run(true), 0.0631);
+    }
+
+    #[test]
+    fn vca_fader_and_mute_automation_modulate_tracks_and_buses_sample_accurately() {
+        use vidcut_core::automation::{Curve, Ramp};
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("vca_auto.wav");
+        wav(&src, 2, 0.5);
+        let drop6 = -20.0 * 2.0f64.log10();
+        let strip = Strip {
+            vca_faders: vec![Curve {
+                ramp: Ramp::Fader,
+                points: vec![(0, 0.0), (1_000, 0.0), (1_001, drop6)],
+            }],
+            vca_mutes: vec![Curve {
+                ramp: Ramp::Step,
+                points: vec![(0, 0.0), (2_000, 1.0)],
+            }],
+            ..routed(TrackFormat::Stereo, vec![1])
+        };
+        let buses = [
+            bus(TrackFormat::Stereo, 0.0, false, vec![]),
+            BusMix {
+                id: "B2".into(),
+                vca_faders: vec![Curve {
+                    ramp: Ramp::Fader,
+                    points: vec![(0, drop6)],
+                }],
+                ..bus(TrackFormat::Stereo, 0.0, false, vec![0])
+            },
+        ];
+        let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+        mix.arrange(&[strip], &buses, 0);
+        let out = mix.read(3_000).unwrap();
+        let at = |s: usize| (out[s * 2] * 1_000.0).round() / 1_000.0;
+        assert_eq!(at(500), 0.25);
+        assert_eq!(at(1_500), 0.125);
+        assert_eq!(at(2_500), 0.0);
     }
 }

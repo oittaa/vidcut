@@ -1704,8 +1704,20 @@ impl Project {
         Ok(&mut t.vcas)
     }
 
+    pub fn vca(&self, id: &str) -> Option<&Vca> {
+        Vca::position(self.vcas(), id).map(|i| &self.vcas()[i])
+    }
+
     pub fn vca_level(&self, on: Option<&str>) -> VcaLevel {
         VcaLevel::of(self.vcas(), on)
+    }
+
+    pub fn vca_level_at(&self, on: Option<&str>, frame: f64) -> VcaLevel {
+        VcaLevel::of_at(self.vcas(), on, self.automation_on(), frame)
+    }
+
+    pub fn vca_static_level(&self, on: Option<&str>) -> (VcaLevel, bool, bool) {
+        VcaLevel::static_of(self.vcas(), on, self.automation_on())
     }
 
     pub fn fader_db(&self, t: &Track) -> f64 {
@@ -1713,11 +1725,8 @@ impl Project {
     }
 
     pub fn in_mix(&self, t: &Track, any_solo: bool) -> bool {
-        t.in_mix(
-            self.held_muted(t),
-            self.vca_level(t.vca.as_deref()),
-            any_solo,
-        )
+        let (vca, _, _) = self.vca_static_level(t.vca.as_deref());
+        t.in_mix(self.held_muted(t), vca, any_solo)
     }
 
     pub fn automation_on(&self) -> bool {
@@ -1732,6 +1741,14 @@ impl Project {
         }
     }
 
+    pub fn followed_vca<'a>(&self, v: &'a Vca) -> &'a crate::automation::Automation {
+        static NONE: crate::automation::Automation = crate::automation::Automation::NONE;
+        match self.automation_on() {
+            true => &v.automation,
+            false => &NONE,
+        }
+    }
+
     pub fn held_muted(&self, t: &Track) -> bool {
         t.muted && self.followed(t).mute.is_empty()
     }
@@ -1742,21 +1759,26 @@ impl Project {
 
     pub fn fader_db_at(&self, t: &Track, frame: f64) -> f64 {
         let own = self.followed(t).at(crate::automation::Param::Fader, frame);
-        own.unwrap_or(t.volume_db) + self.vca_level(t.vca.as_deref()).volume_db
+        own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca.as_deref(), frame).volume_db
     }
 
     pub fn audible_at(&self, t: &Track, any_solo: bool, frame: f64) -> bool {
         let muted = self.followed(t).at(crate::automation::Param::Mute, frame) == Some(1.0);
+        let vca = self.vca_level_at(t.vca.as_deref(), frame);
         self.in_mix(t, any_solo)
             && !muted
+            && !vca.muted
             && !crate::validate::fader_silent(self.fader_db_at(t, frame))
     }
 
     pub fn fader_silent(&self, t: &Track) -> bool {
-        let vca = self.vca_level(t.vca.as_deref()).volume_db;
+        let (vca, has_fader, _) = self.vca_static_level(t.vca.as_deref());
+        if has_fader {
+            return false;
+        }
         match self.followed(t).fader.is_empty() {
-            true => crate::validate::fader_silent(t.volume_db + vca),
-            false => crate::validate::fader_silent(vca),
+            true => crate::validate::fader_silent(t.volume_db + vca.volume_db),
+            false => crate::validate::fader_silent(vca.volume_db),
         }
     }
 
@@ -1764,12 +1786,25 @@ impl Project {
         b.volume_db + self.vca_level(b.vca.as_deref()).volume_db
     }
 
+    pub fn bus_db_at(&self, b: &Bus, frame: f64) -> f64 {
+        b.volume_db + self.vca_level_at(b.vca.as_deref(), frame).volume_db
+    }
+
     pub fn bus_muted(&self, b: &Bus) -> bool {
-        b.muted || self.vca_level(b.vca.as_deref()).muted
+        let (vca, _, _) = self.vca_static_level(b.vca.as_deref());
+        b.muted || vca.muted
+    }
+
+    pub fn bus_muted_at(&self, b: &Bus, frame: f64) -> bool {
+        b.muted || self.vca_level_at(b.vca.as_deref(), frame).muted
     }
 
     pub fn bus_heard(&self, b: &Bus) -> bool {
-        !self.bus_muted(b) && !crate::validate::fader_silent(self.bus_db(b))
+        let (vca, has_fader, _) = self.vca_static_level(b.vca.as_deref());
+        if b.muted || vca.muted {
+            return false;
+        }
+        has_fader || !crate::validate::fader_silent(b.volume_db + vca.volume_db)
     }
 
     pub fn track(&self, id: &str) -> Option<&Track> {
