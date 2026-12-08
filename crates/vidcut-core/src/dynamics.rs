@@ -321,6 +321,14 @@ pub fn user_preset_of<'a>(
         .map(|u| u.name.as_str())
 }
 
+pub fn user_preset_exists(dir: &Path, name: &str) -> bool {
+    let Ok(clean) = crate::looks::checked_name("preset", name) else {
+        return false;
+    };
+    !is_builtin_name(&clean)
+        && (find_user_file(dir, &clean).is_some() || preset_file(dir, &clean).exists())
+}
+
 pub fn save_user_preset(
     dir: &Path,
     name: &str,
@@ -1116,6 +1124,15 @@ mod tests {
         proc_l.run_keyed_with(&mut left_only_out, Some((&key_left, 2, true)));
         let gain_db = 20.0 * f64::from(left_only_out[left_only_out.len() - 1] / 0.25).log10();
         assert_eq!((gain_db * 1000.0).round() / 1000.0, -17.985);
+    }
+
+    #[test]
+    fn user_preset_exists_matches_saved_case_insensitively_and_excludes_builtins() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!user_preset_exists(dir.path(), "Voice Punch"));
+        save_user_preset(dir.path(), "Voice Punch", &first(), false, false).unwrap();
+        assert!(user_preset_exists(dir.path(), "voice punch"));
+        assert!(!user_preset_exists(dir.path(), "Dialog - Basic"));
     }
 
     #[test]

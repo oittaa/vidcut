@@ -5723,7 +5723,7 @@ impl Live {
     }
 
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
-        if plan.ducking.is_empty() {
+        if !vidcut_core::duck::any(plan) {
             trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }

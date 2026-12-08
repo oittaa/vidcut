@@ -3,7 +3,8 @@ use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
 use vidcut_core::equalizer::track as equalizer;
 use vidcut_core::model::{
-    Bus, EffectsOrder, Insert, InsertEffect, Project, Track, TrackDynamics, TrackEqualizer,
+    Bus, EffectsOrder, Insert, InsertEffect, Project, Sidechain, Track, TrackDynamics,
+    TrackEqualizer,
 };
 use vidcut_core::ops::inserts::INSERTS_MOST;
 
@@ -78,6 +79,63 @@ pub struct CopiedBus {
     dynamics: Option<TrackDynamics>,
 }
 
+fn dynamics_request(
+    p: Option<&Project>,
+    target: &str,
+    bus: bool,
+    copied: Option<&TrackDynamics>,
+    had: bool,
+) -> Option<Value> {
+    let Some(copied) = copied else {
+        return had.then_some(Value::Null);
+    };
+    let mut to = copied.clone();
+    if bus {
+        to.expander.on = false;
+    }
+    if let Some(p) = p {
+        let valid = match bus {
+            false => {
+                vidcut_core::dynamics::checked_source(p, target, to.sidechain.source.as_deref())
+                    .is_ok()
+            }
+            true => {
+                let mut buses = p.buses().into_owned();
+                let ok = vidcut_core::dynamics::checked_bus_source(
+                    p,
+                    &buses,
+                    target,
+                    to.sidechain.source.as_deref(),
+                )
+                .is_ok();
+                if ok && let Some(i) = Bus::position(&buses, target) {
+                    buses[i].dynamics = Some(to.clone());
+                    vidcut_core::ops::buses::order(&buses).is_some()
+                } else {
+                    ok
+                }
+            }
+        };
+        if !valid {
+            to.sidechain = Sidechain::default();
+        }
+    }
+    let mut v = json!({
+        "on": to.on,
+        "compressor": to.compressor,
+        "limiter": to.limiter,
+        "makeup_db": to.makeup_db,
+        "sidechain": {
+            "on": to.sidechain.on,
+            "source": to.sidechain.source,
+        },
+    });
+    if !bus {
+        v["expander"] = json!(to.expander);
+    }
+    Some(v)
+}
+
 impl Copied {
     fn of_track(t: &Track) -> Self {
         Self::Track(Box::new(CopiedTrack {
@@ -103,7 +161,7 @@ impl Copied {
         }))
     }
 
-    fn track_request(&self, t: &Track) -> Option<Value> {
+    fn track_request(&self, p: Option<&Project>, t: &Track) -> Option<Value> {
         let Self::Track(c) = self else {
             return None;
         };
@@ -116,8 +174,12 @@ impl Copied {
             "volume_db": c.volume_db,
             "pan": c.pan,
             "pan_on": c.pan_on,
-            "dynamics": c.dynamics,
         });
+        if let Some(d) =
+            dynamics_request(p, &t.id, false, c.dynamics.as_ref(), t.dynamics.is_some())
+        {
+            v["dynamics"] = d;
+        }
         match (&c.equalizer, &t.equalizer) {
             (None, None) => {}
             (None, Some(_)) => v["equalizer"] = Value::Null,
@@ -133,18 +195,22 @@ impl Copied {
         Some(v)
     }
 
-    fn bus_request(&self, b: &Bus) -> Option<Value> {
+    fn bus_request(&self, p: Option<&Project>, b: &Bus) -> Option<Value> {
         let Self::Bus(c) = self else {
             return None;
         };
-        Some(json!({
-            "bus": b.id(),
+        let id = b.id();
+        let mut v = json!({
+            "bus": id,
             "inserts": c.inserts,
             "effects_order": c.effects_order,
             "volume_db": c.volume_db,
             "pan": c.pan,
-            "dynamics": c.dynamics,
-        }))
+        });
+        if let Some(d) = dynamics_request(p, &id, true, c.dynamics.as_ref(), b.dynamics.is_some()) {
+            v["dynamics"] = d;
+        }
+        Some(v)
     }
 }
 
@@ -469,7 +535,12 @@ impl Workspace {
             self.mixer.copied = Some(Copied::of_track(t));
             ui.close();
         }
-        let pasted = self.mixer.copied.as_ref().and_then(|c| c.track_request(t));
+        let project = self.project_shared();
+        let pasted = self
+            .mixer
+            .copied
+            .as_ref()
+            .and_then(|c| c.track_request(project.as_deref(), t));
         if ui
             .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
             .clicked()
@@ -486,7 +557,12 @@ impl Workspace {
             self.mixer.copied = Some(Copied::of_bus(b));
             ui.close();
         }
-        let pasted = self.mixer.copied.as_ref().and_then(|c| c.bus_request(b));
+        let project = self.project_shared();
+        let pasted = self
+            .mixer
+            .copied
+            .as_ref()
+            .and_then(|c| c.bus_request(project.as_deref(), b));
         if ui
             .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
             .clicked()
@@ -496,5 +572,86 @@ impl Workspace {
             }
             ui.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Copied;
+    use serde_json::json;
+    use vidcut_core::model::{
+        Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind,
+    };
+
+    #[test]
+    fn pasting_track_without_sidechain_explicitly_clears_target_sidechain() {
+        let mut p = Project::new(Settings::default());
+        p.tracks.push(Track::new("A1", TrackKind::Audio));
+        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        let mut src = Track::new("A1", TrackKind::Audio);
+        src.dynamics = Some(vidcut_core::dynamics::first());
+        let mut dst = Track::new("A2", TrackKind::Audio);
+        dst.dynamics = Some(TrackDynamics {
+            sidechain: Sidechain {
+                on: true,
+                source: Some("A1".into()),
+            },
+            ..vidcut_core::dynamics::first()
+        });
+        let req = Copied::of_track(&src)
+            .track_request(Some(&p), &dst)
+            .unwrap();
+        assert_eq!(
+            req["dynamics"]["sidechain"],
+            json!({ "on": false, "source": null })
+        );
+    }
+
+    #[test]
+    fn pasting_track_clears_self_sidechain_instead_of_failing() {
+        let mut p = Project::new(Settings::default());
+        p.tracks.push(Track::new("A1", TrackKind::Audio));
+        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        let mut src = Track::new("A1", TrackKind::Audio);
+        src.dynamics = Some(TrackDynamics {
+            sidechain: Sidechain {
+                on: true,
+                source: Some("A2".into()),
+            },
+            ..vidcut_core::dynamics::first()
+        });
+        let dst = Track::new("A2", TrackKind::Audio);
+        let req = Copied::of_track(&src)
+            .track_request(Some(&p), &dst)
+            .unwrap();
+        assert_eq!(
+            req["dynamics"]["sidechain"],
+            json!({ "on": false, "source": null })
+        );
+    }
+
+    #[test]
+    fn pasting_bus_clears_cyclic_sidechain_instead_of_failing() {
+        let mut p = Project::new(Settings::default());
+        let b1 = Bus::first();
+        let mut b2 = Bus::new(2, TrackFormat::Stereo);
+        b2.outputs = vec!["B1".into()];
+        let mut b3 = Bus::new(3, TrackFormat::Stereo);
+        b3.dynamics = Some(TrackDynamics {
+            sidechain: Sidechain {
+                on: true,
+                source: Some("B1".into()),
+            },
+            ..vidcut_core::dynamics::first()
+        });
+        let mut tl = p.new_timeline("Timeline 1".into(), String::new());
+        tl.buses = Some(vec![b1, b2.clone(), b3.clone()]);
+        p.add_timeline(tl);
+        let req = Copied::of_bus(&b3).bus_request(Some(&p), &b2).unwrap();
+        assert_eq!(
+            req["dynamics"]["sidechain"],
+            json!({ "on": false, "source": null })
+        );
+        assert!(req["dynamics"].get("expander").is_none());
     }
 }

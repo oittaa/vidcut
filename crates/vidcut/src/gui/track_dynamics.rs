@@ -35,6 +35,7 @@ pub struct TrackDynamicsUi {
     draft: Option<Draft<TrackDynamics>>,
     users: Vec<DynamicsUserPreset>,
     save_prompt: Option<(String, bool)>,
+    confirm_replace: Option<(String, TrackDynamics)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -522,6 +523,7 @@ impl Workspace {
             draft: None,
             users,
             save_prompt: None,
+            confirm_replace: None,
         };
         Ok(())
     }
@@ -656,6 +658,7 @@ impl Workspace {
         match preset_action {
             PresetAction::None => {}
             PresetAction::Save => {
+                self.track_dynamics.confirm_replace = None;
                 self.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
@@ -677,22 +680,43 @@ impl Workspace {
             };
             match dialog::name_window(ctx, prompt, &mut preset_name, &mut focus, |_, _| {}) {
                 Some(true) => {
-                    match dynamics::save_user_preset(
-                        &dynamics::presets_dir(),
-                        &preset_name,
-                        &d,
-                        true,
-                        false,
-                    ) {
-                        Ok(_) => {
-                            self.track_dynamics.users =
-                                dynamics::list_user_presets(&dynamics::presets_dir());
+                    let dir = dynamics::presets_dir();
+                    if dynamics::user_preset_exists(&dir, &preset_name) {
+                        self.track_dynamics.confirm_replace =
+                            Some((preset_name.trim().to_string(), d.clone()));
+                    } else {
+                        match dynamics::save_user_preset(&dir, &preset_name, &d, false, false) {
+                            Ok(_) => {
+                                self.track_dynamics.users = dynamics::list_user_presets(&dir);
+                            }
+                            Err(e) => self.say(e.to_string()),
                         }
-                        Err(e) => self.say(e.to_string()),
                     }
                 }
                 Some(false) => {}
                 None => self.track_dynamics.save_prompt = Some((preset_name, focus)),
+            }
+        }
+        if let Some((replace_name, snap)) = self.track_dynamics.confirm_replace.take() {
+            let (mut keep, mut replace) = (true, false);
+            let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            dialog::window(ctx, "Replace Preset", &mut keep, |ui| {
+                ui.label(format!("Replace {replace_name}?"));
+                dialog::footer(ui, |ui| {
+                    replace = dialog::main_button(ui, "Replace", true);
+                    cancel |= ui.button("Cancel").clicked();
+                });
+            });
+            if replace {
+                let dir = dynamics::presets_dir();
+                match dynamics::save_user_preset(&dir, &replace_name, &snap, true, false) {
+                    Ok(_) => {
+                        self.track_dynamics.users = dynamics::list_user_presets(&dir);
+                    }
+                    Err(e) => self.say(e.to_string()),
+                }
+            } else if keep && !cancel {
+                self.track_dynamics.confirm_replace = Some((replace_name, snap));
             }
         }
         let send_dynamics = |ws: &mut Workspace, set: Value| {

@@ -1,14 +1,18 @@
+use std::time::Instant;
+
 use eframe::egui;
 use serde_json::json;
 use vidcut_core::validate::TRIM_DB;
 
 use super::dialog;
+use super::equalizer::Draft;
+use super::timeline::tools::landing;
 use super::workspace::Workspace;
 
 #[derive(Debug, Clone, Default)]
 pub struct PathSettingsUi {
     open: Option<String>,
-    trim: Option<(String, f64)>,
+    trim: Option<Draft<f64>>,
 }
 
 impl Workspace {
@@ -45,10 +49,13 @@ impl Workspace {
             return;
         };
         let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-        let mut trim = match &self.path_settings.trim {
-            Some((k, v)) if *k == id => *v,
-            _ => t.trim_db,
-        };
+        let draft = self.path_settings.trim.take().filter(|d| {
+            d.owners == [id.clone()]
+                && d.since
+                    .is_none_or(|s| landing(d.to, s.elapsed(), d.from, t.trim_db).is_some())
+        });
+        let shown = draft.as_ref().map_or(t.trim_db, |d| d.to);
+        let mut trim = shown;
         let mut polarity = t.polarity;
         let mut insert_on = t.effects_in;
         let mut open = true;
@@ -98,8 +105,15 @@ impl Workspace {
                     .clicked();
             });
         });
+        let draft_of = |from: f64, to: f64, since| Draft {
+            owners: vec![id.clone()],
+            from,
+            to,
+            since,
+        };
         if reset {
-            self.path_settings.trim = None;
+            self.path_settings.trim =
+                (t.trim_db != 0.0).then(|| draft_of(t.trim_db, 0.0, Some(Instant::now())));
             self.send(
                 "track.set",
                 json!({
@@ -117,14 +131,21 @@ impl Workspace {
                 self.send("track.set", json!({ "track": id, "effects_in": insert_on }));
             }
             let rounded = (trim * 10.0).round() / 10.0;
-            if held_trim {
-                self.path_settings.trim = Some((id.clone(), rounded));
-            } else if commit_trim {
-                self.path_settings.trim = None;
+            let rounded = if rounded == 0.0 { 0.0 } else { rounded };
+            self.path_settings.trim = if held_trim {
+                Some(draft_of(t.trim_db, rounded, None))
+            } else if commit_trim
+                && (rounded != shown || draft.as_ref().is_some_and(|d| d.since.is_none()))
+            {
                 if rounded != t.trim_db {
                     self.send("track.set", json!({ "track": id, "trim_db": rounded }));
+                    Some(draft_of(t.trim_db, rounded, Some(Instant::now())))
+                } else {
+                    None
                 }
-            }
+            } else {
+                draft
+            };
         }
         if !open || close {
             self.path_settings = PathSettingsUi::default();

@@ -2137,6 +2137,10 @@ impl Mixed {
                         dynamics.run_keyed(sum, key);
                         self.last_out_peak = self.last_out_peak.max(peak_all(sum));
                         merge_dynamics_meter(&mut self.last_meter, dynamics.take_meter());
+                    } else {
+                        let peak = peak_all(sum);
+                        self.last_in_peak = self.last_in_peak.max(peak);
+                        self.last_out_peak = self.last_out_peak.max(peak);
                     }
                 }
                 StripStage::Eq => {
@@ -2150,12 +2154,7 @@ impl Mixed {
     }
 
     fn finish_pan(&mut self, sum: &mut [f32]) {
-        let peak = peak_all(sum);
-        self.last_pre_fader = peak;
-        if self.dynamics.is_none() {
-            self.last_in_peak = peak;
-            self.last_out_peak = peak;
-        }
+        self.last_pre_fader = peak_all(sum);
         let (left, right) = self.law.track_gains(self.pan);
         if !self.routed && self.channels >= 2 && (left, right) != (1.0, 1.0) {
             pan_sides(sum, self.mask, (left, right));
@@ -3932,5 +3931,26 @@ mod tests {
         let a1 = metered.strips.iter().find(|s| s.id == "A1").unwrap();
         assert_eq!((f64::from(a1.gr_db[1]) * 10.0).round() / 10.0, -18.0);
         assert_eq!(a1.sidechain, 0.5);
+    }
+
+    #[test]
+    fn bypassed_track_dynamics_meter_reads_at_dy_stage_before_post_dy_eq() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.wav");
+        wav(&target, 2, 0.25);
+        let mut eq = vidcut_core::equalizer::track::first();
+        eq.gain_db = -12.0;
+        let strip = Strip {
+            track: Some("A1".into()),
+            effects_order: vidcut_core::model::EffectsOrder::FxDyEq,
+            dynamics: None,
+            equalizer: Some(eq),
+            ..routed(TrackFormat::Stereo, vec![])
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
+        let metered = mix.read_metered(RATE as usize).unwrap();
+        let a1 = metered.strips.iter().find(|s| s.id == "A1").unwrap();
+        assert_eq!((a1.input * 100.0).round() / 100.0, 0.25);
+        assert_eq!((a1.output * 100.0).round() / 100.0, 0.25);
     }
 }
