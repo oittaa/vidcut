@@ -45,6 +45,7 @@ pub struct ProbedMedia {
     pub sequence: Option<ImageSequence>,
     pub fingerprint: Option<String>,
     pub subtitles: Option<crate::model::SubtitleFile>,
+    pub tags: crate::model::MediaTags,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3831,10 +3832,11 @@ fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
         return (true, 0);
     }
     if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
-        return (
-            k.has_picture() || !k.has_sound(),
-            usize::from(k.has_sound()),
-        );
+        let audio = match k.multicam {
+            true => crate::multicam::audio_layout(p, k).len(),
+            false => usize::from(k.has_sound()),
+        };
+        return (k.has_picture() || audio == 0, audio);
     }
     p.media(&s.media).map_or((false, 0), |m| {
         (m.info.video.is_some(), m.info.sound_tracks().len())
@@ -4819,12 +4821,14 @@ fn edited(
             full_extents,
             name,
             bin,
+            audio,
         } => {
             let new = crate::multicam::NewClip {
                 sync: *sync,
                 full_extents: *full_extents,
                 name: name.as_deref(),
                 bin: bin.as_deref().unwrap_or_default(),
+                audio: *audio,
             };
             let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
             let mut v = json!({ "compound": made.id });
@@ -9708,12 +9712,12 @@ fn add_media(
         proxy: None,
         color: None,
         flags: Vec::new(),
-        camera: None,
+        camera: probed.tags.camera,
         created: None,
-        scene: None,
+        scene: probed.tags.scene,
         shot: None,
-        take: None,
-        comment: None,
+        take: probed.tags.take,
+        comment: probed.tags.comment,
         fingerprint: probed.fingerprint,
         subtitles: probed.subtitles,
         subclip: None,
@@ -10289,6 +10293,10 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
         if scaled {
             c.gain_keys = crate::keyframes::scaled(&c.gain_keys, conv, ratio);
             c.pan_keys = crate::keyframes::scaled(&c.pan_keys, conv, ratio);
+            for k in &mut c.markers {
+                k.at = conv(k.at);
+                k.duration = conv(k.duration).max(1);
+            }
             if let Some(picture) = c.picture.as_mut() {
                 picture.scale_times(&conv, &|_| ratio);
             }
@@ -10444,6 +10452,7 @@ fn register_imported_compound(
         markers: ic.markers.clone(),
         kept_otio: Some(ic.stack.clone()),
         multicam: ic.angle.is_some(),
+        multicam_audio: ic.multicam_audio,
     });
     seen.insert(key.clone(), id.clone());
     id
@@ -10616,6 +10625,7 @@ fn place_imported(
                 camera_raw: None,
                 rendered: false,
                 grade_modified: None,
+                sound_channels: c.sound_channels.clone(),
                 markers: clip_markers,
             };
             clip.linked_at = clip.link.and(c.linked_at);
@@ -10805,6 +10815,7 @@ fn place_imported(
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
             markers: clip_markers,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
@@ -11037,7 +11048,7 @@ fn unpack_compound(
     let tracks: Vec<Track> = inner
         .tracks
         .into_iter()
-        .filter(|tr| !tr.clips.is_empty())
+        .filter(|tr| k.multicam || !tr.clips.is_empty())
         .collect();
     let inner_end = ops::compound::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {

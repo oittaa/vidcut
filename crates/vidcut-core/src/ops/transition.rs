@@ -998,6 +998,7 @@ mod tests {
             markers: Vec::new(),
             kept_otio: None,
             multicam: false,
+            multicam_audio: Default::default(),
         });
         p.tracks[0].clips[1].compound = Some(cid);
         p

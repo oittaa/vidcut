@@ -31,6 +31,7 @@ pub mod isolate;
 pub mod lens;
 pub mod light;
 pub mod mask;
+pub mod media_tags;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
 pub mod models;

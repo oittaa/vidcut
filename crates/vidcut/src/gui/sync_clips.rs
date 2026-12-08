@@ -532,7 +532,7 @@ impl Workspace {
         let mut open = true;
         let mut done = false;
         dialog::window(ctx, "Auto Sync Failed", &mut open, |ui| {
-            ui.label("No match was found when attempting to align these clips.");
+            ui.label("No match was found when attempting to align these clips");
             for name in &names {
                 ui.label(dim(name.clone()));
             }
