@@ -366,6 +366,11 @@ const GROUPS: &[(&str, &str)] = &[
         "The nodes of a clip's composition: tools and masks on its own picture, before its transform",
     ),
     ("decoders", "Hardware decoders that work here"),
+    ("dynamics", "Audio Dynamics settings and presets"),
+    (
+        "dynamics.presets",
+        "Built-in and user presets for audio Dynamics",
+    ),
     ("edit", "Edit the timeline"),
     (
         "effects",

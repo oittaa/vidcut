@@ -51,7 +51,7 @@ The Audio page follows the Fairlight page of the manual.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
   - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number.
   - The name of a new bus can be the same as the name of another bus. The track headers show each bus as its id and its name.
-  - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
+  - `bus.set` changes the name, format, fader, mute, outputs, `effects_in`, `effects_order`, `inserts` and `dynamics` of a bus. A name of 80 characters stays whole.
   - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
   - The other buses keep their names and their ids.
@@ -79,7 +79,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the window has no Color, selection of several rows and question before Remove yet ([todo](../todo/audio-page.md)).
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
-  - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](../todo/audio-page.md)).
+  - vidcut: a bus strip has the name, fader, mute, format, Effects Order, inserts, Dynamics, Bus Outputs and VCA. It has no strip meter yet ([todo](../todo/audio-page.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
@@ -113,7 +113,7 @@ The Audio page follows the Fairlight page of the manual.
   - A new send is at -inf, at C, with Mute off and Pre off.
   - The level of the send adds in dB to the sound at the tap. At -inf, the bus gets no sound.
   - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
-  - A send with Pre takes the sound after the EQ. vidcut: also after the Dynamics.
+  - A send with Pre takes the sound after the EQ. vidcut: it takes the sound after FX, Dynamics and EQ.
   - A send after the fader follows the fader and the mute of the track.
   - A send with Pre follows neither the fader nor the mute. A solo of another track does not silence it.
   - A solo of another track silences a send after the fader, as it silences the outputs.

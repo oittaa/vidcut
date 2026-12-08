@@ -142,6 +142,10 @@ fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
 /// order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Strip {
+    /// The track that this strip belongs to, as `A1`. Left out for compound
+    /// strips and sidechains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
     /// The lanes of the plan's `audio` that it mixes: its track's own.
     pub lanes: Vec<usize>,
     /// The earlier strip that it is mixed into: that of the track that holds
@@ -169,6 +173,21 @@ pub struct Strip {
     /// The equalizer of its track. Left out when it is not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<crate::model::TrackEqualizer>,
+    /// The order of the inserts, the Dynamics and the equalizer of its track.
+    /// Left out for `fx_dy_eq`, the usual order.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::EffectsOrder::is_default"
+    )]
+    pub effects_order: crate::model::EffectsOrder,
+    /// The input trim of its track, in dB, before the inserts, the Dynamics
+    /// and the equalizer. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_centered")]
+    pub trim_db: f64,
+    /// Flips the polarity of its track before the inserts, the Dynamics and
+    /// the equalizer. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polarity: bool,
     /// The pan of its track as heard, from -100 to 100: 0 when its switch
     /// is off. The pan of each clip of its lanes adds to it. Left out at 0.
     #[serde(default, skip_serializing_if = "is_centered")]
@@ -237,7 +256,7 @@ pub struct StripSend {
 }
 
 /// A bus of the timeline: it mixes the strips and the buses that go to
-/// it. Its fader comes after the mix.
+/// it. Its inserts and Dynamics run on the mix before its fader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusMix {
     /// Its id, as `B2`.
@@ -257,6 +276,28 @@ pub struct BusMix {
     /// 100, by the pan law of a track of its `format`. Left out at 0.
     #[serde(default, skip_serializing_if = "is_centered")]
     pub pan: f64,
+    /// The effects on its inserts that are heard, in their order. Left out
+    /// when there are none, and while Effects In is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<crate::model::Insert>,
+    /// The order of its inserts and its Dynamics. Left out for `fx_dy_eq`,
+    /// the usual order.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::EffectsOrder::is_default"
+    )]
+    pub effects_order: crate::model::EffectsOrder,
+    /// Its Dynamics. Left out when they are not heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<crate::model::TrackDynamics>,
+    /// The sound of a track that its Compressor reads, the Sidechain. Left
+    /// out without a track Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SidechainMix>,
+    /// The bus that its Compressor reads, as an index of the plan's `buses`.
+    /// Left out without a bus Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_bus: Option<usize>,
 }
 
 fn is_first(bus: &usize) -> bool {
@@ -310,6 +351,7 @@ impl SidechainMix {
         Self {
             audio,
             strips: vec![Strip {
+                track: None,
                 lanes,
                 into: None,
                 leveler: None,
@@ -317,6 +359,9 @@ impl SidechainMix {
                 dynamics: None,
                 key: None,
                 equalizer: None,
+                effects_order: Default::default(),
+                trim_db: 0.0,
+                polarity: false,
                 pan: 0.0,
                 law: PanLaw::Stereo,
                 gain_db: 0.0,
@@ -1350,7 +1395,7 @@ pub fn resolve_grade_follows(
     let cap = crate::ops::grade_windows::MATRICES_KEPT as i64;
     let end = span.0 + (span.1 - span.0).min(cap);
     let default_ref = target.map(|(c, _)| c.start);
-    for d in grade.every_node_mut() {
+    grade.visit_nodes_mut(&mut |d| {
         for w in &mut d.windows {
             let Some(follow) = w.follow.as_ref().filter(|f| f.active()) else {
                 continue;
@@ -1377,7 +1422,7 @@ pub fn resolve_grade_follows(
                 });
             }
         }
-    }
+    });
 }
 
 pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64)) {
@@ -4690,8 +4735,11 @@ fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<La
     Ok((plan, lanes))
 }
 
-fn lead_of(strips: &[Strip], fps: Rational) -> i64 {
-    let secs = (strips.iter().flat_map(|s| &s.inserts))
+fn lead_of(strips: &[Strip], buses: &[BusMix], fps: Rational) -> i64 {
+    let secs = strips
+        .iter()
+        .flat_map(|s| &s.inserts)
+        .chain(buses.iter().flat_map(|b| &b.inserts))
         .map(crate::ops::inserts::memory_secs)
         .fold(0.0, f64::max);
     (secs * fps.as_f64()).ceil() as i64
@@ -4725,14 +4773,15 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
         let s = &p.flat_settings();
         let video = planned_video(p, within, (a, b))?;
         let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
+        let mut buses = planned_buses(p, within, (a, b))?;
         let lead = match led {
-            true => lead_of(&strips, s.fps).min(a),
+            true => lead_of(&strips, &buses, s.fps).min(a),
             false => 0,
         };
         if lead > 0 {
             (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+            buses = planned_buses(p, within, (a - lead, b))?;
         }
-        let buses = planned_buses(p);
         let ducking = crate::duck::planned(p, &lanes, a - lead, b);
         let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
             resolve_grade_follows(p, &mut g, (a, b), a, None);
@@ -5588,10 +5637,27 @@ fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
     strip.mute = curve(Param::Mute);
 }
 
-fn planned_buses(p: &Project) -> Vec<BusMix> {
+fn planned_buses(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Result<Vec<BusMix>> {
     let buses = p.buses();
-    (buses.iter())
-        .map(|b| BusMix {
+    let mut out = Vec::with_capacity(buses.len());
+    for b in buses.iter() {
+        let dynamics = b
+            .dynamics
+            .clone()
+            .filter(crate::model::TrackDynamics::bus_heard);
+        let source = dynamics
+            .as_ref()
+            .filter(|d| d.compressor.on)
+            .and_then(|d| d.sidechain.source())
+            .map(str::to_string);
+        let (key, key_bus) = match source.as_deref() {
+            Some(src) => match crate::model::Bus::position(&buses, src) {
+                Some(idx) => (None, Some(idx)),
+                None => (Some(sidechain_of(p, within, src, span)?), None),
+            },
+            None => (None, None),
+        };
+        out.push(BusMix {
             id: b.id(),
             format: b.format,
             gain_db: p.bus_db(b),
@@ -5600,8 +5666,17 @@ fn planned_buses(p: &Project) -> Vec<BusMix> {
                 .filter_map(|o| crate::model::Bus::position(&buses, o))
                 .collect(),
             pan: b.pan,
-        })
-        .collect()
+            inserts: (b.inserts.iter())
+                .filter(|i| b.effects_in && i.heard())
+                .cloned()
+                .collect(),
+            effects_order: b.effects_order,
+            dynamics,
+            key,
+            key_bus,
+        });
+    }
+    Ok(out)
 }
 
 fn sidechain_of(
@@ -5678,6 +5753,7 @@ fn strip_for(
         .map(|h| strip_for(p, within, (h, own), strips, strip_of));
     let t = &p.tracks[ti];
     strips.push(Strip {
+        track: own.then(|| t.id.clone()),
         lanes: Vec::new(),
         into,
         leveler: t
@@ -5694,6 +5770,9 @@ fn strip_for(
             .filter(crate::model::TrackDynamics::heard),
         key: None,
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
+        effects_order: t.effects_order,
+        trim_db: t.trim_db,
+        polarity: t.polarity,
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
         gain_db: p.fader_db(t),
@@ -5937,16 +6016,55 @@ fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
     Ok(plan)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClipExport {
+    pub timeline_effects: bool,
+    pub source_resolution: bool,
+}
+
 pub fn flatten_clip(p: &Project, clip: &str) -> Result<RenderPlan> {
+    flatten_clip_with(p, clip, ClipExport::default())
+}
+
+pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
     let parts: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+    let owner = p
+        .tracks
+        .iter()
+        .position(|t| t.kind == TrackKind::Video && t.clips.iter().any(|x| parts.contains(&x.id)));
     let mut alone = p.clone();
-    for t in &mut alone.tracks {
-        t.clips.retain(|x| parts.contains(&x.id));
-        t.transitions.clear();
+    if opts.source_resolution
+        && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
+    {
+        alone.set_open_size(v.display_size());
+    }
+    for (ti, t) in alone.tracks.iter_mut().enumerate() {
+        let upper_video = opts.timeline_effects
+            && t.kind == TrackKind::Video
+            && t.video_enabled
+            && owner.is_some_and(|at| ti > at);
+        t.clips.retain(|x| {
+            parts.contains(&x.id)
+                || (upper_video
+                    && (x.adjustment || x.title.is_some() || x.generates())
+                    && x.start < c.end()
+                    && x.end() > c.start)
+        });
+        if upper_video {
+            let kept: HashSet<&str> = t.clips.iter().map(|x| x.id.as_str()).collect();
+            let has = |id: &Option<String>| id.as_deref().is_some_and(|id| kept.contains(id));
+            t.transitions.retain(|tr| {
+                (tr.from.is_none() || has(&tr.from))
+                    && (tr.to.is_none() || has(&tr.to))
+                    && (has(&tr.from) || has(&tr.to))
+            });
+        } else {
+            t.transitions.clear();
+        }
     }
     let (rates, fields) = own_rates(p, &c).unwrap_or_default();
     if let Some(r) = rates {
@@ -5987,8 +6105,10 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::confor
     alone.set_open_fps(r.to);
     for t in &mut alone.tracks {
         for q in &mut t.clips {
-            let at = (q.source_in as f64 + q.phase - lead).max(0.0);
-            (q.source_in, q.phase) = (at.floor() as i64, at - at.floor());
+            if !q.is_block() {
+                let at = (q.source_in as f64 + q.phase - lead).max(0.0);
+                (q.source_in, q.phase) = (at.floor() as i64, at - at.floor());
+            }
         }
         crate::ops::conform::track(p, t, r);
     }
@@ -6077,6 +6197,9 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.duck = None;
         t.inserts.clear();
         t.effects_in = true;
+        t.effects_order = Default::default();
+        t.trim_db = 0.0;
+        t.polarity = false;
         t.dynamics = None;
         t.equalizer = None;
         t.pan = 0.0;
@@ -7551,5 +7674,134 @@ mod tests {
         assert_eq!(plan.name, "Selects");
         assert_eq!(plan.frames, 25);
         assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
+    }
+
+    #[test]
+    fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        let c = f.append("m1", 0, 24);
+        req(
+            &mut f,
+            "picture.set",
+            json!({"clips": [c], "zoom": [0.5, 0.5]}),
+        );
+        let mut p = f.editor.project().clone();
+        let v = p.media[0].info.video.as_mut().unwrap();
+        v.width = 320;
+        v.height = 180;
+        let timeline_plan = flatten_clip_with(
+            &p,
+            &c,
+            ClipExport {
+                timeline_effects: false,
+                source_resolution: false,
+            },
+        )
+        .unwrap();
+        assert_eq!((timeline_plan.width, timeline_plan.height), (1920, 1080));
+        let source_plan = flatten_clip_with(
+            &p,
+            &c,
+            ClipExport {
+                timeline_effects: false,
+                source_resolution: true,
+            },
+        )
+        .unwrap();
+        assert_eq!((source_plan.width, source_plan.height), (320, 180));
+        match &source_plan.video[0] {
+            VideoPiece::Mix { over, .. } => match &over[0].piece {
+                VideoPiece::Source { placed, .. } => {
+                    assert_eq!(placed[0].picture.zoom, Some([0.5, 0.5]));
+                }
+                other => panic!("unexpected over piece {other:?}"),
+            },
+            other => panic!("unexpected piece {other:?}"),
+        }
+    }
+
+    #[test]
+    fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_grade() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        let c = f.append("m1", 0, 48);
+        req(&mut f, "track.add", json!({"kind": "video"}));
+        req(
+            &mut f,
+            "adjustment.add",
+            json!({"track": "V2", "at": "12f", "duration": "24f"}),
+        );
+        let adj = f.editor.project().track("V2").unwrap().clips[0].id.clone();
+        req(
+            &mut f,
+            "grade.set",
+            json!({"clips": [adj], "gain": [1.2, 1.0, 1.0, 1.0]}),
+        );
+        let mut p = f.editor.project().clone();
+        let mut tl_grade = Grade::usual([1920.0, 1080.0]);
+        if let crate::model::GradeTool::Corrector(c) = &mut tl_grade.nodes[0].tool {
+            c.gain = [1.0, 1.1, 1.0, 1.0];
+        }
+        p.timelines[0].grade = Some(tl_grade);
+        let off = flatten_clip_with(
+            &p,
+            &c,
+            ClipExport {
+                timeline_effects: false,
+                source_resolution: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(shown(&off), vec!["m1@0+48"]);
+        assert!(off.timeline_grade.is_some());
+        let on = flatten_clip_with(
+            &p,
+            &c,
+            ClipExport {
+                timeline_effects: true,
+                source_resolution: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shown(&on),
+            vec!["m1@0+12", "adjustment+24 over m1@12+24", "m1@36+12"]
+        );
+        assert!(on.timeline_grade.is_some());
+    }
+
+    #[test]
+    fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let _v = f.append("m1", 0, 48);
+        let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+        req(&mut f, "track.add", json!({"kind": "video"}));
+        req(
+            &mut f,
+            "adjustment.add",
+            json!({"track": "V2", "at": "12f", "duration": "24f"}),
+        );
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({"track": "V2", "at": 12, "before": 0, "after": 6}),
+        );
+        let plan = flatten_clip_with(
+            f.editor.project(),
+            &a,
+            ClipExport {
+                timeline_effects: true,
+                source_resolution: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shown(&plan),
+            vec![
+                "m1@0+12",
+                "adjustment+6 at 0/6 over m1@12+6",
+                "adjustment+18 over m1@18+18",
+                "m1@36+12",
+            ]
+        );
     }
 }

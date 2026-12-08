@@ -627,7 +627,9 @@ impl PluginDialog {
                 .and_then(|a| a.plugins.get(*index)),
             PluginTarget::Insert { track, n } => p
                 .track(track)
-                .and_then(|t| n.checked_sub(1).and_then(|k| t.inserts.get(k)))
+                .map(|t| t.inserts.as_slice())
+                .or_else(|| p.stored_bus(track).map(|b| b.inserts.as_slice()))
+                .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
                 .and_then(|i| match i {
                     Insert::Plugin(plug) => Some(plug),
                     _ => None,

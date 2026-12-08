@@ -5,7 +5,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{MarkPart, Marks, Media, Project, TrackKind};
+use vidcut_core::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
 use vidcut_core::ops::implied::retimed;
 use vidcut_core::request::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
@@ -735,6 +735,25 @@ impl Workspace {
         let video = self.picture;
         let (played, offline) =
             self.paint_picture(ui, area, picture, video.texture.filter(|_| video.has_frame));
+        if self.effects_page.page == Page::Color && mode == ViewerMode::Timeline {
+            if area_resp
+                .dnd_hover_payload::<super::gallery::Dragged>()
+                .is_some()
+            {
+                let stroke = Stroke::new(2.0, theme::colors().accent);
+                ui.painter_at(area).rect_stroke(
+                    picture,
+                    CornerRadius::ZERO,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if let Some(dragged) = area_resp.dnd_release_payload::<super::gallery::Dragged>()
+                && let Some(still) = dragged.0.first()
+            {
+                self.apply_still(still);
+            }
+        }
         self.sync_close_button(ui, picture);
         if mode == ViewerMode::MultiSource {
             let at = Rect::from_min_size(picture.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
@@ -776,6 +795,26 @@ impl Workspace {
                 {
                     self.grab_still();
                     ui.close();
+                }
+                if self.gallery.wipe_on
+                    && let Some(still) = self.active_wipe_still_id()
+                {
+                    ui.menu_button("Apply Grade", |ui| {
+                        for (label, keys) in [
+                            ("Without Keyframes", ApplyKeys::None),
+                            (
+                                "Align Keyframes Using Source Timecode",
+                                ApplyKeys::SourceTimecode,
+                            ),
+                            ("Align Keyframes Using Start Frames", ApplyKeys::StartFrames),
+                            ("Align Keyframes to Current Frame", ApplyKeys::CurrentFrame),
+                        ] {
+                            if ui.button(label).clicked() {
+                                self.apply_still_keys(&still, keys);
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 let key = (self.snap.bindings.first(Action::ImageWipe)).unwrap_or_default();
                 if ui

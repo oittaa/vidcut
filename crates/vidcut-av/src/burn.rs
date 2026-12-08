@@ -46,6 +46,7 @@ const LINKED: &[&str] = &[
     "Segoe UI Symbol",
 ];
 const EMOJI: &str = "Segoe UI Emoji";
+const MISSING_FONT: &str = "Tahoma";
 const FAMILY_NAME_MOST: usize = 31;
 const STYLE_WORDS: [&str; 3] = ["Regular", "Bold", "Italic"];
 
@@ -618,7 +619,11 @@ impl Rules<'_> {
             Rules::Plain { .. } => None,
             Rules::Title(t) => face_of(system, attrs).and_then(|id| {
                 if t.title.moves() {
-                    let em = Title::scroll_em(f64::from(px), t.pixel);
+                    let em = Title::scroll_metrics_em(
+                        f64::from(px),
+                        t.pixel,
+                        t.title.style.size_in_points,
+                    );
                     let screen = screen_height(system, id, attrs.weight, em)?;
                     return Some(Title::scroll_gap(screen, t.pixel) as f32);
                 }
@@ -880,12 +885,28 @@ fn installed(f: &Fonts, name: &str) -> Option<String> {
 }
 
 fn installed_in(system: &FontSystem, name: &str) -> Option<String> {
-    system.db().faces().find_map(|face| {
+    installed_in_db(system.db(), name)
+}
+
+fn installed_in_db(db: &fontdb::Database, name: &str) -> Option<String> {
+    db.faces().find_map(|face| {
         face.families
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(n, _)| n.clone())
     })
+}
+
+fn resolve_family_in_db(
+    db: &fontdb::Database,
+    requested: Option<&str>,
+    title: bool,
+) -> Option<String> {
+    let name = requested?;
+    if let Some(found) = installed_in_db(db, name) {
+        return Some(found);
+    }
+    title.then(|| installed_in_db(db, MISSING_FONT)).flatten()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1838,7 +1859,8 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
     let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
     let f = &mut *held;
     f.limit_glyphs();
-    let installed_family = look.font.and_then(|name| installed(f, name));
+    let is_title = matches!(look.rules, Rules::Title(_));
+    let installed_family = resolve_family_in_db(f.system.db(), look.font, is_title);
     let family = match installed_family.as_deref() {
         Some(name) => Family::Name(name),
         None => Family::SansSerif,
@@ -1856,7 +1878,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
     };
     let faces: Vec<Option<String>> = runs
         .iter()
-        .map(|r| r.look.face.as_deref().and_then(|n| installed(f, n)))
+        .map(|r| resolve_family_in_db(f.system.db(), r.look.face.as_deref(), is_title))
         .collect();
     let word_faces: Vec<Option<String>> = match look.markup {
         Markup::Pieces(pieces) => pieces
@@ -2626,7 +2648,7 @@ fn upright_block(
     let pixel = h / f64::from(timeline.max(1));
     let exact = h * t.text_fraction(timeline) * zoom;
     let drawn = match t.kind {
-        TitleKind::Scroll => Title::scroll_size(exact, pixel),
+        TitleKind::Scroll => Title::scroll_drawn(exact, pixel, t.style.size_in_points),
         TitleKind::Text | TitleKind::LowerThird => Title::whole_size(exact, pixel * zoom),
     };
     let size = drawn.max(1.0) as f32;
@@ -2706,10 +2728,13 @@ fn upright_block(
     let [left, top] =
         seated.unwrap_or([((px + 0.5 - across) * w) as f32 - lined * look.wrap, exact]);
     let (lift, travel) = match t.moves() {
-        true => (
-            (0.5 - down as f32) * tall - (first - sprite.y as f32),
-            Title::scroll_travel(h, f64::from(gap), f64::from(lines)) as f32,
-        ),
+        true => {
+            let shift = if t.style.size_in_points { 1.0 } else { 0.5 };
+            (
+                (shift - down as f32) * tall - (first - sprite.y as f32),
+                Title::scroll_travel(h, f64::from(gap), f64::from(lines)) as f32,
+            )
+        }
         false => (0.0, 0.0),
     };
     let sprite = Sprite {
@@ -2948,5 +2973,101 @@ mod tests {
             assert_eq!((d.lines.len(), d.pops.len()), (1, 1));
             assert_eq!(d.lines, results[0].lines);
         }
+    }
+
+    #[test]
+    fn missing_title_font_falls_back_to_tahoma_when_installed() {
+        use cosmic_text::{Stretch, Style, Weight, fontdb};
+        let mut db = fontdb::Database::new();
+        let make = |name: &str| fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(std::sync::Arc::new(Vec::new())),
+            index: 0,
+            families: vec![(name.into(), fontdb::Language::English_UnitedStates)],
+            post_script_name: name.into(),
+            style: Style::Normal,
+            weight: Weight::NORMAL,
+            stretch: Stretch::Normal,
+            monospaced: false,
+        };
+        db.push_face_info(make("Arial"));
+        db.push_face_info(make("Tahoma"));
+
+        assert_eq!(
+            super::resolve_family_in_db(&db, Some("NoSuchFontXYZ"), true),
+            Some("Tahoma".into())
+        );
+        assert_eq!(
+            super::resolve_family_in_db(&db, Some("Arial"), true),
+            Some("Arial".into())
+        );
+        assert_eq!(super::resolve_family_in_db(&db, None, true), None);
+        assert_eq!(
+            super::resolve_family_in_db(&db, Some("NoSuchFontXYZ"), false),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_title_font_draws_tahoma_when_tahoma_is_installed() {
+        use vidcut_core::model::{Title, TitleStyle};
+        let has_tahoma = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            super::installed(&f, super::MISSING_FONT).is_some()
+        };
+        if !has_tahoma {
+            return;
+        }
+        let mut missing = Title::new("Missing Font");
+        missing.style = TitleStyle {
+            font: Some("NoSuchFontXYZ".into()),
+            ..TitleStyle::default()
+        };
+        let mut tahoma = Title::new("Missing Font");
+        tahoma.style = TitleStyle {
+            font: Some("Tahoma".into()),
+            ..TitleStyle::default()
+        };
+        assert_eq!(
+            super::title(&missing, 640, 360, 1080),
+            super::title(&tahoma, 640, 360, 1080)
+        );
+    }
+
+    #[test]
+    fn scroll_in_points_keeps_travel_and_shifts_start_down() {
+        use vidcut_core::model::{Title, TitleKind, TitleStyle};
+        let mut px = Title::new("HHHH\nHHHH\nHHHH");
+        px.kind = TitleKind::Scroll;
+        px.style = TitleStyle {
+            size: Some(60.0 / 1080.0),
+            ..TitleStyle::default()
+        };
+        let mut pt = px.clone();
+        pt.style.size_in_points = true;
+
+        let s_px = &super::title(&px, 1920, 1080, 1080)[0];
+        let s_pt = &super::title(&pt, 1920, 1080, 1080)[0];
+        assert_eq!(s_pt.travel, s_px.travel);
+        assert!(s_pt.height > s_px.height);
+        assert!(s_pt.lift > s_px.lift);
+    }
+
+    #[test]
+    fn text_plus_uninstalled_font_draws_nothing_and_empty_draws_default() {
+        use vidcut_core::model::TextPlus;
+        let ok = TextPlus {
+            text: "Hi".into(),
+            font: None,
+            ..TextPlus::default()
+        };
+        let missing = TextPlus {
+            text: "Hi".into(),
+            font: Some("NoSuchFontXYZ".into()),
+            ..TextPlus::default()
+        };
+
+        assert!(super::text_plus_letters(&super::Arrangement::of(&ok, (640, 360))).is_some());
+        assert!(super::text_plus_letters(&super::Arrangement::of(&missing, (640, 360))).is_none());
     }
 }

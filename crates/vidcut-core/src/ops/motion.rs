@@ -897,11 +897,11 @@ pub fn available_paths(p: &Project) -> Vec<PathOption> {
 }
 
 fn each_grade_follow_mut(g: &mut Grade, f: &mut impl FnMut(&mut Option<PathFollow>)) {
-    for d in g.every_node_mut() {
+    g.visit_nodes_mut(&mut |d| {
         for w in &mut d.windows {
             f(&mut w.follow);
         }
-    }
+    });
 }
 
 fn each_clip_follow_mut(c: &mut Clip, f: &mut impl FnMut(&mut Option<PathFollow>)) {
