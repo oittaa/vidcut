@@ -583,7 +583,7 @@
   - vidcut: G adds a flag of the current flag color. The current flag color is Blue at first.
   - vidcut: the Flag button is after Position Lock on the toolbar of the Edit page. It shows the current color.
   - vidcut: the dropdown has Clear All, then the colors. The current color is marked.
-  - vidcut: the Edit Index has no Show Flags filter yet ([todo](../todo/edit-page.md)).
+  - vidcut: the Edit Index has a Show Flags filter in its option menu and in `timeline.index`.
 
 ### 8.10 Undo (pp. 651–652)
 - Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.

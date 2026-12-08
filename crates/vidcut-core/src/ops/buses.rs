@@ -334,10 +334,17 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
     None
 }
 
-pub fn monitor_problem(buses: &[Bus], monitor: Option<&str>) -> Option<String> {
+pub fn monitor_problem(buses: &[Bus], tracks: &[Track], monitor: Option<&str>) -> Option<String> {
     match monitor {
         Some(FIRST_BUS) => Some(format!("the monitor {FIRST_BUS} is left out")),
-        Some(id) if Bus::position(buses, id).is_none() => Some(format!("no bus {id} to monitor")),
+        Some(id)
+            if Bus::position(buses, id).is_none()
+                && !tracks
+                    .iter()
+                    .any(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id) =>
+        {
+            Some(format!("no monitor source {id}"))
+        }
         _ => None,
     }
 }

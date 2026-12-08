@@ -1,12 +1,15 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Marker, Project, Track, TrackFormat, TrackKind};
-use vidcut_core::ops::index::{IndexColumn, IndexFilter, IndexRow};
+use vidcut_core::model::{Project, Track, TrackFormat, TrackKind};
+use vidcut_core::ops::index::{IndexColumn, IndexFilter, IndexRow, MarkerRow};
+use vidcut_core::preferences::IndexColumnLayout;
 
+use super::dialog::{self, NamePrompt};
 use super::export::Picked;
 use super::folders::Kind;
 use super::theme;
@@ -21,10 +24,53 @@ pub enum IndexTab {
     Markers,
 }
 
-const ROW_HEIGHT: f32 = 20.0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum MarkerMode {
+    #[default]
+    List,
+    Thumbnails,
+}
+
+const ROW_HEIGHT: f32 = 22.0;
 const BORDER_GRAB: f32 = 4.0;
-const NARROWEST: f32 = 24.0;
+const NARROWEST: f32 = 20.0;
+const WIDEST: f32 = 2000.0;
 const CELL_PAD: f32 = 4.0;
+
+type MarkerKey = (Option<String>, String);
+
+fn marker_key(k: &MarkerRow) -> MarkerKey {
+    (k.clip.clone(), k.id.clone())
+}
+
+fn track_drop_target(src_slot: usize, target_slot: usize, above_center: bool) -> Option<usize> {
+    let gap = if above_center {
+        target_slot
+    } else {
+        target_slot + 1
+    };
+    if gap == src_slot || gap == src_slot + 1 {
+        None
+    } else if gap < src_slot {
+        Some(gap)
+    } else {
+        Some(gap - 1)
+    }
+}
+
+fn marker_thumb(
+    tiles: Option<&super::tiles::Tiles>,
+    ctx: &egui::Context,
+    p: &Project,
+    row: &MarkerRow,
+    px: f32,
+) -> Option<egui::TextureId> {
+    let tiles = tiles?;
+    let mid = row.media.as_deref()?;
+    let frame = row.source_frame?;
+    let m = p.media(mid)?;
+    super::pool::tile_picture(tiles, ctx, p, m, frame, px, 24)
+}
 
 #[derive(Debug, Clone)]
 pub struct Columns {
@@ -51,6 +97,27 @@ impl Columns {
             .filter(|&c| !self.hidden[c])
             .collect()
     }
+
+    fn apply_edit_layout(&mut self, layout: &IndexColumnLayout) {
+        self.widths = EDIT_WIDTHS.to_vec();
+        self.hidden = vec![true; IndexColumn::ALL.len()];
+        let mut order: Vec<usize> = Vec::with_capacity(IndexColumn::ALL.len());
+        for (i, col) in layout.columns.iter().enumerate() {
+            if let Some(idx) = IndexColumn::ALL.iter().position(|c| c == col) {
+                self.hidden[idx] = false;
+                if let Some(&w) = layout.widths.get(i) {
+                    self.widths[idx] = w.clamp(NARROWEST, WIDEST);
+                }
+                order.push(idx);
+            }
+        }
+        for idx in 0..IndexColumn::ALL.len() {
+            if !order.contains(&idx) {
+                order.push(idx);
+            }
+        }
+        self.order = order;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -58,6 +125,7 @@ pub struct Out {
     pub clicked: Option<usize>,
     pub doubled: Option<usize>,
     pub header: Option<usize>,
+    pub rows_rect: Option<Rect>,
 }
 
 pub struct Table<'a> {
@@ -69,20 +137,32 @@ pub struct Table<'a> {
 }
 
 type RowMenu<'a> = &'a mut dyn FnMut(&mut egui::Ui, usize);
+type HeadMenu<'a> = &'a mut dyn FnMut(&mut egui::Ui);
 
 pub fn table(
     ui: &mut egui::Ui,
     t: Table,
     cols: &mut Columns,
     cell: &mut dyn FnMut(&mut egui::Ui, usize, usize),
+    row_menu: Option<RowMenu<'_>>,
+) -> Out {
+    table_with_head(ui, t, cols, cell, row_menu, None)
+}
+
+fn table_with_head(
+    ui: &mut egui::Ui,
+    t: Table,
+    cols: &mut Columns,
+    cell: &mut dyn FnMut(&mut egui::Ui, usize, usize),
     mut row_menu: Option<RowMenu<'_>>,
+    extra_head: Option<HeadMenu<'_>>,
 ) -> Out {
     let mut out = Out::default();
     egui::ScrollArea::horizontal()
         .id_salt((t.id, "across"))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            header(ui, &t, cols, &mut out);
+            header(ui, &t, cols, &mut out, extra_head);
             let shown = cols.shown();
             let width: f32 = shown.iter().map(|&c| cols.widths[c]).sum();
             let mut area = egui::ScrollArea::vertical()
@@ -97,6 +177,10 @@ pub fn table(
                 for r in range {
                     let (rect, resp) =
                         ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+                    out.rows_rect = Some(match out.rows_rect {
+                        Some(prev) => prev.union(rect),
+                        None => rect,
+                    });
                     let colors = theme::colors();
                     if (t.picked)(r) {
                         ui.painter().rect_filled(rect, 0.0, colors.selection);
@@ -107,7 +191,8 @@ pub fn table(
                     for &c in &shown {
                         let w = cols.widths[c];
                         let place = Rect::from_min_size(pos2(x, rect.top()), vec2(w, ROW_HEIGHT));
-                        let inner = place.shrink2(vec2(CELL_PAD, 0.0));
+                        let pad = if w <= 22.0 { 0.0 } else { CELL_PAD };
+                        let inner = place.shrink2(vec2(pad, 0.0));
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
                                 .max_rect(inner)
@@ -133,7 +218,13 @@ pub fn table(
     out
 }
 
-fn header(ui: &mut egui::Ui, t: &Table, cols: &mut Columns, out: &mut Out) {
+fn header(
+    ui: &mut egui::Ui,
+    t: &Table,
+    cols: &mut Columns,
+    out: &mut Out,
+    mut extra: Option<&mut dyn FnMut(&mut egui::Ui)>,
+) {
     let shown = cols.shown();
     let width: f32 = shown.iter().map(|&c| cols.widths[c]).sum();
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
@@ -175,7 +266,13 @@ fn header(ui: &mut egui::Ui, t: &Table, cols: &mut Columns, out: &mut Out) {
         {
             drop = Some(at.x);
         }
-        resp.context_menu(|ui| column_menu(ui, t.titles, cols));
+        resp.context_menu(|ui| {
+            column_menu(ui, t.titles, cols);
+            if let Some(menu) = extra.as_deref_mut() {
+                ui.separator();
+                menu(ui);
+            }
+        });
     }
     for &(c, place) in &places {
         let grab = Rect::from_min_max(
@@ -187,7 +284,7 @@ fn header(ui: &mut egui::Ui, t: &Table, cols: &mut Columns, out: &mut Out) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         if edge.dragged() {
-            cols.widths[c] = (cols.widths[c] + edge.drag_delta().x).max(NARROWEST);
+            cols.widths[c] = (cols.widths[c] + edge.drag_delta().x).clamp(NARROWEST, WIDEST);
         }
     }
     if cols.moving.is_some()
@@ -264,16 +361,22 @@ const INDEX_ROWS_KEPT: usize = 4;
 
 type RowsKey = (usize, u64, usize, IndexFilter, Vec<String>);
 
-const EDIT_WIDTHS: [f32; 18] = [
-    36.0, 34.0, 24.0, 36.0, 92.0, 92.0, 100.0, 92.0, 92.0, 160.0, 92.0, 92.0, 100.0, 64.0, 70.0,
-    84.0, 64.0, 180.0,
+const EDIT_WIDTHS: [f32; 19] = [
+    38.0, 34.0, 24.0, 36.0, 92.0, 92.0, 100.0, 92.0, 92.0, 160.0, 92.0, 92.0, 100.0, 64.0, 70.0,
+    84.0, 64.0, 180.0, 140.0,
 ];
 
-const TRACK_TITLES: [&str; 7] = ["#", "Name", "Lock", "Enable", "Solo", "Mute", "Format"];
-const TRACK_WIDTHS: [f32; 7] = [36.0, 140.0, 40.0, 52.0, 40.0, 40.0, 96.0];
+const TRACK_TITLES: [&str; 11] = [
+    "Color", "#", "Name", "Lock", "Enable", "Solo", "Mute", "Format", "Monitor", "ADC", "VCA",
+];
+const TRACK_WIDTHS: [f32; 11] = [
+    20.0, 36.0, 130.0, 40.0, 50.0, 40.0, 40.0, 84.0, 56.0, 74.0, 56.0,
+];
 
-const MARKER_TITLES: [&str; 5] = ["Color", "Name", "Record In", "Duration", "Notes"];
-const MARKER_WIDTHS: [f32; 5] = [44.0, 140.0, 92.0, 92.0, 220.0];
+const MARKER_TITLES: [&str; 9] = [
+    "#", "Frame", "Name", "Start TC", "End TC", "Duration", "Color", "Notes", "Keyword",
+];
+const MARKER_WIDTHS: [f32; 9] = [32.0, 44.0, 130.0, 88.0, 88.0, 80.0, 76.0, 180.0, 130.0];
 
 const FILTERS: [(&str, IndexFilter); 8] = [
     ("Show Through Edits", IndexFilter::ThroughEdits),
@@ -286,6 +389,13 @@ const FILTERS: [(&str, IndexFilter); 8] = [
     ("Show Compound Clips", IndexFilter::Compounds),
 ];
 
+#[derive(Debug, Clone)]
+enum LayoutAction {
+    Use(Option<String>),
+    Create,
+    Delete(String),
+}
+
 pub struct IndexView {
     filter: IndexFilter,
     active: bool,
@@ -295,12 +405,18 @@ pub struct IndexView {
     kept: Lru<RowsKey, Arc<Vec<IndexRow>>, INDEX_ROWS_KEPT>,
     kinds: [bool; 3],
     picked_tracks: Vec<String>,
+    dragging_track: Option<(String, usize)>,
     renaming: Option<(String, String)>,
     marker_color: Option<String>,
+    marker_mode: MarkerMode,
+    picked_marker: Option<MarkerKey>,
     search: String,
     sort: Option<(usize, bool)>,
-    editing: Option<(String, usize, String)>,
+    editing: Option<(MarkerKey, usize, String)>,
     saving: Option<Picked>,
+    saving_pdf: Option<Picked>,
+    creating_layout: Option<(String, bool)>,
+    applied_layout: Option<(Option<String>, Option<IndexColumnLayout>)>,
     followed: Option<String>,
 }
 
@@ -315,12 +431,18 @@ impl Default for IndexView {
             kept: Lru::default(),
             kinds: [true; 3],
             picked_tracks: Vec::new(),
+            dragging_track: None,
             renaming: None,
             marker_color: None,
+            marker_mode: MarkerMode::List,
+            picked_marker: None,
             search: String::new(),
             sort: None,
             editing: None,
             saving: None,
+            saving_pdf: None,
+            creating_layout: None,
+            applied_layout: None,
             followed: None,
         }
     }
@@ -329,48 +451,76 @@ impl Default for IndexView {
 struct TrackRow {
     id: String,
     kind: usize,
+    color: Option<String>,
+    bar_color: Color32,
     name: String,
     locked: bool,
     enabled: Option<bool>,
     solo: Option<bool>,
     muted: Option<bool>,
     format: Option<TrackFormat>,
+    monitor: Option<bool>,
+    adc: Option<bool>,
+    adc_latency: u32,
+    vca: Option<String>,
 }
 
 fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
     let mut out = Vec::new();
+    let sample_rate = p.flat_settings().sample_rate;
     for want in [TrackKind::Video, TrackKind::Audio] {
         let kind = usize::from(want == TrackKind::Audio);
         if !kinds[kind] {
             continue;
         }
         let mut tracks: Vec<&Track> = p.tracks.iter().filter(|t| t.kind == want).collect();
-        tracks.sort_by_key(|t| t.number());
+        if want == TrackKind::Video {
+            tracks.sort_by_key(|t| std::cmp::Reverse(t.number()));
+        } else {
+            tracks.sort_by_key(|t| t.number());
+        }
         for t in tracks {
             let audio = t.kind == TrackKind::Audio;
+            let bar_color = theme::clip_color(vidcut_core::ops::track_color(t))
+                .unwrap_or_else(|| theme::colors().accent);
             out.push(TrackRow {
                 id: t.id.clone(),
                 kind,
+                color: t.color.clone(),
+                bar_color,
                 name: t.name.clone().unwrap_or_default(),
                 locked: t.locked,
                 enabled: (!audio).then_some(t.video_enabled),
                 solo: audio.then_some(t.solo),
                 muted: audio.then_some(t.muted),
                 format: audio.then_some(t.format),
+                monitor: audio.then_some(t.monitor),
+                adc: audio.then_some(t.adc),
+                adc_latency: vidcut_core::ops::track_latency_samples(t, sample_rate),
+                vca: audio.then(|| t.vca.clone()).flatten(),
             });
         }
     }
     if kinds[2] {
-        for s in p.subtitles.iter() {
+        let mut subs: Vec<_> = p.subtitles.iter().collect();
+        subs.sort_by_key(|s| std::cmp::Reverse(s.id[1..].parse::<usize>().unwrap_or(0)));
+        let bar_color = theme::colors().text_dim;
+        for s in subs {
             out.push(TrackRow {
                 id: s.id.clone(),
                 kind: 2,
+                color: None,
+                bar_color,
                 name: s.name.clone().unwrap_or_default(),
                 locked: s.locked,
                 enabled: Some(s.shown),
                 solo: None,
                 muted: None,
                 format: None,
+                monitor: None,
+                adc: None,
+                adc_latency: 0,
+                vca: None,
             });
         }
     }
@@ -398,15 +548,64 @@ fn removal_order(ids: &mut [String]) {
     });
 }
 
+fn column_layouts_submenu(
+    ui: &mut egui::Ui,
+    active: Option<&str>,
+    layouts: &BTreeMap<String, IndexColumnLayout>,
+) -> Option<LayoutAction> {
+    let mut act = None;
+    ui.menu_button("Column Layouts", |ui| {
+        if ui.selectable_label(active.is_none(), "Default").clicked() {
+            act = Some(LayoutAction::Use(None));
+            ui.close();
+        }
+        if !layouts.is_empty() {
+            ui.separator();
+            for name in layouts.keys() {
+                if ui
+                    .selectable_label(active == Some(name.as_str()), name)
+                    .clicked()
+                {
+                    act = Some(LayoutAction::Use(Some(name.clone())));
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
+        if ui.button("Create Column Layout...").clicked() {
+            act = Some(LayoutAction::Create);
+            ui.close();
+        }
+        ui.add_enabled_ui(!layouts.is_empty(), |ui| {
+            ui.menu_button("Delete Column Layout", |ui| {
+                for name in layouts.keys() {
+                    if ui.button(name).clicked() {
+                        act = Some(LayoutAction::Delete(name.clone()));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    act
+}
+
 impl Workspace {
     pub(super) fn index_panel(&mut self, ui: &mut egui::Ui) {
         self.pool_focus = false;
         self.index_export_done();
+        self.marker_pdf_done();
+        self.sync_column_layout();
+        self.column_layout_window(ui.ctx());
         let Some(p) = self.project_shared() else {
             ui.label(dim("Open a project to see its index"));
             return;
         };
-        let mut export = false;
+        let mut export_csv = false;
+        let mut export_pdf = false;
+        let mut layout_act = None;
+        let active_layout = self.snap.index_layout.clone();
+        let saved_layouts = self.snap.index_layouts.clone();
         ui.horizontal(|ui| {
             for (tab, label) in [
                 (IndexTab::Edits, "Edit Index"),
@@ -422,15 +621,43 @@ impl Workspace {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("Options", |ui| match self.edit_page.index {
-                    IndexTab::Edits => export = self.edit_index_menu(ui),
+                    IndexTab::Edits => {
+                        let (exp, act) =
+                            self.edit_index_menu(ui, active_layout.as_deref(), &saved_layouts);
+                        export_csv = exp;
+                        layout_act = act;
+                    }
                     IndexTab::Tracks => self.track_index_menu(ui),
-                    IndexTab::Markers => self.marker_index_menu(ui),
+                    IndexTab::Markers => export_pdf = self.marker_index_menu(ui),
                 });
+                if self.edit_page.index == IndexTab::Markers {
+                    if ui
+                        .selectable_label(
+                            self.index_view.marker_mode == MarkerMode::Thumbnails,
+                            "Thumbnails",
+                        )
+                        .clicked()
+                    {
+                        self.index_view.marker_mode = MarkerMode::Thumbnails;
+                    }
+                    if ui
+                        .selectable_label(self.index_view.marker_mode == MarkerMode::List, "List")
+                        .clicked()
+                    {
+                        self.index_view.marker_mode = MarkerMode::List;
+                    }
+                }
             });
         });
         ui.separator();
-        if export {
+        if let Some(act) = layout_act {
+            self.run_layout_action(act);
+        }
+        if export_csv {
             self.export_edit_index(ui.ctx());
+        }
+        if export_pdf {
+            self.export_markers_pdf(ui.ctx());
         }
         match self.edit_page.index {
             IndexTab::Edits => self.edit_index(ui, &p),
@@ -439,7 +666,84 @@ impl Workspace {
         }
     }
 
-    fn edit_index_menu(&mut self, ui: &mut egui::Ui) -> bool {
+    fn sync_column_layout(&mut self) {
+        let active = self.snap.index_layout.clone();
+        let layout = active
+            .as_deref()
+            .and_then(|n| self.snap.index_layouts.get(n))
+            .cloned();
+        let want = (active, layout);
+        if self.index_view.applied_layout.as_ref() == Some(&want) {
+            return;
+        }
+        match &want.1 {
+            Some(l) => self.index_view.edit_cols.apply_edit_layout(l),
+            None => self.index_view.edit_cols = Columns::new(&EDIT_WIDTHS),
+        }
+        self.index_view.applied_layout = Some(want);
+    }
+
+    fn run_layout_action(&mut self, act: LayoutAction) {
+        match act {
+            LayoutAction::Use(name) => {
+                if name.is_none() {
+                    self.index_view.edit_cols = Columns::new(&EDIT_WIDTHS);
+                } else if let Some(l) = name
+                    .as_deref()
+                    .and_then(|n| self.snap.index_layouts.get(n))
+                    .cloned()
+                {
+                    self.index_view.edit_cols.apply_edit_layout(&l);
+                }
+                self.send("index.layouts.use", json!({ "name": name }));
+            }
+            LayoutAction::Create => {
+                self.index_view.creating_layout = Some((String::new(), true));
+            }
+            LayoutAction::Delete(name) => {
+                self.send("index.layouts.delete", json!({ "name": name }));
+            }
+        }
+    }
+
+    fn column_layout_window(&mut self, ctx: &egui::Context) {
+        let Some((mut name, mut focus)) = self.index_view.creating_layout.take() else {
+            return;
+        };
+        let prompt = NamePrompt {
+            title: "Create Column Layout",
+            form_id: "create-column-layout",
+            ok: "Create",
+            empty_why: Some("Enter a name"),
+        };
+        match dialog::name_window(ctx, prompt, &mut name, &mut focus, |_, _| {}) {
+            Some(true) => {
+                let cols = &self.index_view.edit_cols;
+                let shown = cols.shown();
+                let columns: Vec<IndexColumn> =
+                    shown.iter().map(|&c| IndexColumn::ALL[c]).collect();
+                let widths: Vec<f32> = shown.iter().map(|&c| cols.widths[c]).collect();
+                self.send(
+                    "index.layouts.save",
+                    json!({
+                        "name": name.trim(),
+                        "columns": columns,
+                        "widths": widths,
+                        "overwrite": true,
+                    }),
+                );
+            }
+            Some(false) => {}
+            None => self.index_view.creating_layout = Some((name, focus)),
+        }
+    }
+
+    fn edit_index_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        active_layout: Option<&str>,
+        saved_layouts: &BTreeMap<String, IndexColumnLayout>,
+    ) -> (bool, Option<LayoutAction>) {
         let v = &mut self.index_view;
         let mut pick = |ui: &mut egui::Ui, label: &str, f: IndexFilter, active: bool| {
             let on = v.filter == f && v.active == active;
@@ -453,6 +757,18 @@ impl Workspace {
         pick(ui, "Show Active Track Items", IndexFilter::All, true);
         pick(ui, "Show Video Track Items", IndexFilter::Video, false);
         pick(ui, "Show Audio Track Items", IndexFilter::Audio, false);
+        ui.menu_button("Show Flags", |ui| {
+            pick(ui, "All", IndexFilter::Flags { color: None }, false);
+            for name in vidcut_core::ops::MARKER_COLORS {
+                let color = Some(name.to_string());
+                pick(
+                    ui,
+                    &theme::color_title(name),
+                    IndexFilter::Flags { color },
+                    false,
+                );
+            }
+        });
         ui.menu_button("Show Markers", |ui| {
             pick(ui, "All", IndexFilter::Markers { color: None }, false);
             for name in vidcut_core::ops::MARKER_COLORS {
@@ -481,11 +797,13 @@ impl Workspace {
             pick(ui, label, f, false);
         }
         ui.separator();
+        let layout_act = column_layouts_submenu(ui, active_layout, saved_layouts);
+        ui.separator();
         let export = ui.button("Export Edit Index...").clicked();
         if export {
             ui.close();
         }
-        export
+        (export, layout_act)
     }
 
     fn track_index_menu(&mut self, ui: &mut egui::Ui) {
@@ -495,7 +813,7 @@ impl Workspace {
         ui.checkbox(&mut kinds[2], "Subtitle Tracks");
     }
 
-    fn marker_index_menu(&mut self, ui: &mut egui::Ui) {
+    fn marker_index_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let v = &mut self.index_view;
         if ui
             .selectable_label(v.marker_color.is_none(), "Show All")
@@ -513,6 +831,12 @@ impl Workspace {
                 }
             }
         });
+        ui.separator();
+        let pdf = ui.button("Export as PDF...").clicked();
+        if pdf {
+            ui.close();
+        }
+        pdf
     }
 
     fn active_tracks(&self, p: &Project) -> Vec<String> {
@@ -553,37 +877,52 @@ impl Workspace {
         let tracks = self.active_tracks(p);
         let rows = self.index_rows(p, &tracks);
         let at = self.snap.timeline.position;
-        let under = (self.index_view.filter != IndexFilter::Audio)
-            .then(|| p.shown_clip(at))
-            .flatten();
-        let track = under
-            .and_then(|c| p.find_clip(&c.id))
-            .map(|(ti, _)| p.tracks[ti].id.clone());
-        let shown: Vec<&IndexRow> = (rows.iter())
-            .filter(|r| track.as_ref().is_none_or(|t| r.track == *t))
-            .collect();
-        let current =
-            under.and_then(|c| (shown.iter()).position(|r| r.clip.as_ref() == Some(&c.id)));
-        let now = under.map(|c| c.id.clone());
+        let current = if self.index_view.filter == IndexFilter::Audio {
+            rows.iter()
+                .position(|r| r.clip.is_some() && r.start <= at && at < r.end)
+                .or_else(|| rows.iter().position(|r| r.start <= at && at < r.end))
+        } else {
+            p.shown_clip(at)
+                .and_then(|c| rows.iter().position(|r| r.clip.as_ref() == Some(&c.id)))
+                .or_else(|| {
+                    rows.iter()
+                        .position(|r| r.clip.is_some() && r.start <= at && at < r.end)
+                })
+                .or_else(|| rows.iter().position(|r| r.start <= at && at < r.end))
+        };
+        let now = current.and_then(|i| rows[i].clip.clone().or_else(|| rows[i].transition.clone()));
         let scroll_to = current.filter(|_| self.index_view.followed != now);
         self.index_view.followed = now;
         let titles: Vec<&str> = IndexColumn::ALL.iter().map(|c| c.title()).collect();
         let picked = |r: usize| Some(r) == current;
-        let out = table(
+        let active_layout = self.snap.index_layout.clone();
+        let saved_layouts = self.snap.index_layouts.clone();
+        let mut layout_act = None;
+        let out = table_with_head(
             ui,
             Table {
                 id: "edit-index",
                 titles: &titles,
-                rows: shown.len(),
+                rows: rows.len(),
                 picked: &picked,
                 scroll_to,
             },
             &mut self.index_view.edit_cols,
-            &mut |ui, r, c| cell_text(ui, &shown[r].cell(IndexColumn::ALL[c])),
+            &mut |ui, r, c| cell_text(ui, &rows[r].cell(IndexColumn::ALL[c])),
             None,
+            Some(&mut |ui| {
+                if let Some(act) =
+                    column_layouts_submenu(ui, active_layout.as_deref(), &saved_layouts)
+                {
+                    layout_act = Some(act);
+                }
+            }),
         );
-        if let Some(r) = out.clicked {
-            self.seek(PlayerId::Timeline, shown[r].start, false);
+        if let Some(act) = layout_act {
+            self.run_layout_action(act);
+        }
+        if let Some(r) = out.clicked.or(out.doubled) {
+            self.seek(PlayerId::Timeline, rows[r].start, false);
         }
     }
 
@@ -627,15 +966,55 @@ impl Workspace {
         self.send("timeline.index", params);
     }
 
+    fn export_markers_pdf(&mut self, ctx: &egui::Context) {
+        let stem = (self.snap.project.as_ref())
+            .and_then(|s| s.path.file_stem())
+            .map_or("timeline".into(), |s| s.to_string_lossy().into_owned());
+        let file = format!("{stem} Markers Report.pdf");
+        let dialogs = self.dialogs.clone();
+        let folder = (self.folders.get(Kind::Exports))
+            .or_else(|| self.project_folder())
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.index_view.saving_pdf = Some(Picked::ask(ctx, move || {
+            dialogs.save_file("Export Markers Report", &folder, &file, &["pdf"])
+        }));
+    }
+
+    fn marker_pdf_done(&mut self) {
+        let Some(picked) = &self.index_view.saving_pdf else {
+            return;
+        };
+        let Some(path) = picked.take() else {
+            return;
+        };
+        self.index_view.saving_pdf = None;
+        let Some(path) = path else {
+            return;
+        };
+        let mut params = json!({
+            "out": path,
+            "clips": true,
+            "overwrite": true,
+        });
+        if let Some(color) = &self.index_view.marker_color {
+            params["color"] = json!(color);
+        }
+        self.send("markers.export", params);
+    }
+
     fn track_index(&mut self, ui: &mut egui::Ui, p: &Arc<Project>) {
         let rows = track_rows(p, self.index_view.kinds);
         let mut sets: Vec<Value> = Vec::new();
         let mut menu_sets: Vec<Value> = Vec::new();
         let mut renamed = None;
         let mut removed = None;
+        let mut moved: Option<(String, String)> = None;
+        let mut clicked_row: Option<usize> = None;
+        let mut row_rects: Vec<(usize, Rect)> = Vec::new();
         let IndexView {
             track_cols,
             picked_tracks,
+            dragging_track,
             renaming,
             ..
         } = &mut self.index_view;
@@ -654,8 +1033,30 @@ impl Workspace {
                 let row = &rows[r];
                 let set = |key: &str, on: bool| json!({ "track": row.id, key: on });
                 match c {
-                    0 => cell_text(ui, &row.id),
-                    1 => match renaming.as_mut().filter(|(id, _)| *id == row.id) {
+                    0 => {
+                        let rect = ui.max_rect();
+                        let bar = Rect::from_min_max(
+                            pos2(rect.left() + 2.0, rect.top() + 1.0),
+                            pos2(rect.left() + 7.0, rect.bottom() - 1.0),
+                        );
+                        ui.painter().rect_filled(bar, 1.0, row.bar_color);
+                    }
+                    1 => {
+                        let rect = ui.max_rect();
+                        row_rects.push((r, rect));
+                        cell_text(ui, &row.id);
+                        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+                        if resp.hovered() || resp.dragged() {
+                            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                        }
+                        if resp.clicked() {
+                            clicked_row = Some(r);
+                        }
+                        if resp.drag_started() {
+                            *dragging_track = Some((row.id.clone(), row.kind));
+                        }
+                    }
+                    2 => match renaming.as_mut().filter(|(id, _)| *id == row.id) {
                         Some((_, text)) => {
                             let (done, gone) = text_cell(ui, text);
                             if done {
@@ -671,12 +1072,12 @@ impl Workspace {
                             }
                         }
                     },
-                    2 => {
+                    3 => {
                         if let Some(on) = switch(ui, Some(row.locked)) {
                             sets.push(set("locked", on));
                         }
                     }
-                    3 => {
+                    4 => {
                         let key = if row.kind == 2 {
                             "shown"
                         } else {
@@ -686,28 +1087,58 @@ impl Workspace {
                             sets.push(set(key, on));
                         }
                     }
-                    4 => {
+                    5 => {
                         if let Some(on) = switch(ui, row.solo) {
                             sets.push(set("solo", on));
                         }
                     }
-                    5 => {
+                    6 => {
                         if let Some(on) = switch(ui, row.muted) {
                             sets.push(set("muted", on));
                         }
                     }
-                    _ => cell_text(ui, &row.format.map(TrackFormat::label).unwrap_or_default()),
+                    7 => cell_text(ui, &row.format.map(TrackFormat::label).unwrap_or_default()),
+                    8 => {
+                        if let Some(on) = switch(ui, row.monitor) {
+                            sets.push(set("monitor", on));
+                        }
+                    }
+                    9 => {
+                        if let Some(on) = switch(ui, row.adc) {
+                            sets.push(set("adc", on));
+                        }
+                        if row.adc.is_some() && row.adc_latency > 0 {
+                            ui.label(dim(row.adc_latency.to_string()));
+                        }
+                    }
+                    _ => cell_text(ui, row.vca.as_deref().unwrap_or_default()),
                 }
             },
             Some(&mut |ui, r| {
                 let row = &rows[r];
-                if ui.button("Delete Tracks").clicked() {
-                    let mut ids = picked_tracks.clone();
-                    if !ids.contains(&row.id) {
-                        ids = vec![row.id.clone()];
-                    }
-                    removed = Some(ids);
-                    ui.close();
+                if row.kind != 2 {
+                    ui.menu_button("Change Track Color", |ui| {
+                        if let Some(color) =
+                            super::timeline::track_color_menu(ui, row.color.as_deref())
+                        {
+                            let mut targets: Vec<String> = if picked_tracks.contains(&row.id) {
+                                picked_tracks
+                                    .iter()
+                                    .filter(|id| !id.starts_with('S'))
+                                    .cloned()
+                                    .collect()
+                            } else {
+                                vec![row.id.clone()]
+                            };
+                            if targets.is_empty() {
+                                targets.push(row.id.clone());
+                            }
+                            for id in targets {
+                                menu_sets.push(json!({ "track": id, "color": color }));
+                            }
+                            ui.close();
+                        }
+                    });
                 }
                 if row.format.is_some() {
                     ui.menu_button("Change Track Type To", |ui| {
@@ -722,9 +1153,61 @@ impl Workspace {
                         }
                     });
                 }
+                if ui.button("Delete Tracks").clicked() {
+                    let mut ids = picked_tracks.clone();
+                    if !ids.contains(&row.id) {
+                        ids = vec![row.id.clone()];
+                    }
+                    removed = Some(ids);
+                    ui.close();
+                }
             }),
         );
-        if let Some(r) = out.clicked {
+        if let Some((from_id, kind)) = dragging_track.clone() {
+            let down = ui.input(|i| i.pointer.primary_down());
+            let ptr = ui.input(|i| i.pointer.interact_pos());
+            let same_kind: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.kind == kind)
+                .map(|(i, _)| i)
+                .collect();
+            let src_slot = same_kind.iter().position(|&r| rows[r].id == from_id);
+            let target = ptr.and_then(|pos| {
+                row_rects
+                    .iter()
+                    .filter(|&&(r, _)| rows[r].kind == kind)
+                    .min_by(|(_, a), (_, b)| {
+                        (a.center().y - pos.y)
+                            .abs()
+                            .total_cmp(&(b.center().y - pos.y).abs())
+                    })
+                    .and_then(|&(r, trect)| {
+                        let slot = same_kind.iter().position(|&i| i == r)?;
+                        Some((slot, trect))
+                    })
+            });
+            let resolved = src_slot.zip(target).and_then(|(s, (t, trect))| {
+                let above = ptr.is_some_and(|p| p.y < trect.center().y);
+                let dest = track_drop_target(s, t, above)?;
+                Some((dest, trect, above))
+            });
+            if down {
+                if let (Some((_, trect, above)), Some(table_rect)) = (resolved, out.rows_rect) {
+                    let y = if above { trect.top() } else { trect.bottom() };
+                    ui.painter().line_segment(
+                        [pos2(table_rect.left(), y), pos2(table_rect.right(), y)],
+                        Stroke::new(2.0, theme::colors().accent),
+                    );
+                }
+            } else {
+                *dragging_track = None;
+                if let Some((dest, _, _)) = resolved {
+                    moved = Some((from_id, rows[same_kind[dest]].id.clone()));
+                }
+            }
+        }
+        if let Some(r) = out.clicked.or(clicked_row) {
             let id = rows[r].id.clone();
             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             match (add, picked_tracks.iter().position(|t| *t == id)) {
@@ -740,6 +1223,9 @@ impl Workspace {
         }
         sets.extend(menu_sets);
         self.send_each("track.set", sets);
+        if let Some((from, to)) = moved {
+            self.send("track.move", json!({ "track": from, "to": to }));
+        }
         if let Some(mut ids) = removed {
             removal_order(&mut ids);
             self.index_view.picked_tracks.clear();
@@ -755,71 +1241,126 @@ impl Workspace {
             ui.label(dim("Search"));
             ui.add(egui::TextEdit::singleline(&mut self.index_view.search).desired_width(160.0));
         });
-        let v = &mut self.index_view;
-        let search = v.search.to_lowercase();
-        let mut rows: Vec<&Marker> = (p.markers.iter())
-            .filter(|k| v.marker_color.as_ref().is_none_or(|c| k.color == *c))
-            .filter(|k| k.name.to_lowercase().contains(&search))
-            .collect();
-        if let Some((c, down)) = v.sort {
+        let search = self.index_view.search.to_lowercase();
+        let mut rows: Vec<MarkerRow> =
+            vidcut_core::ops::index::marker_rows(p, self.index_view.marker_color.as_deref(), true)
+                .into_iter()
+                .filter(|k| k.name.to_lowercase().contains(&search))
+                .collect();
+        if let Some((c, down)) = self.index_view.sort {
             rows.sort_by(|a, b| {
                 let order = match c {
-                    0 => a.color.cmp(&b.color),
-                    1 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                    3 => a.duration.cmp(&b.duration),
-                    4 => a.note.cmp(&b.note),
+                    0 => a.number.cmp(&b.number),
+                    1 => a.at.cmp(&b.at),
+                    2 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                    3 => a.at.cmp(&b.at),
+                    4 => a.end.cmp(&b.end),
+                    5 => a.duration.cmp(&b.duration),
+                    6 => a.color.cmp(&b.color),
+                    7 => a.note.cmp(&b.note),
+                    8 => a.keywords.join(", ").cmp(&b.keywords.join(", ")),
                     _ => a.at.cmp(&b.at),
                 };
                 if down { order.reverse() } else { order }
             });
         }
+        match self.index_view.marker_mode {
+            MarkerMode::List => self.marker_list(ui, p, &rows),
+            MarkerMode::Thumbnails => self.marker_grid(ui, p, &rows),
+        }
+    }
+
+    fn marker_list(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
+        let ctx = ui.ctx().clone();
+        let tiles = self.tiles.as_ref();
         let mut sets: Vec<Value> = Vec::new();
         let IndexView {
             marker_cols,
             editing,
             sort,
+            picked_marker,
             ..
-        } = v;
-        let none = |_: usize| false;
+        } = &mut self.index_view;
+        let picked = |r: usize| picked_marker.as_ref() == Some(&marker_key(&rows[r]));
         let out = table(
             ui,
             Table {
                 id: "marker-index",
                 titles: &MARKER_TITLES,
                 rows: rows.len(),
-                picked: &none,
+                picked: &picked,
                 scroll_to: None,
             },
             marker_cols,
             &mut |ui, r, c| {
-                let k = rows[r];
+                let k = &rows[r];
                 match c {
-                    0 => swatch(ui, marker_color(&k.color)),
-                    2 => cell_text(ui, &p.timecode(k.at)),
-                    3 => cell_text(ui, &p.length_timecode(k.duration)),
-                    _ => {
-                        let key = if c == 1 { "name" } else { "note" };
-                        let now = if c == 1 { &k.name } else { &k.note };
+                    0 => cell_text(ui, &k.number.to_string()),
+                    1 => {
+                        let (rect, _) = ui.allocate_exact_size(vec2(32.0, 18.0), Sense::hover());
+                        if let Some(tex) = marker_thumb(tiles, &ctx, p, k, 20.0) {
+                            ui.painter().image(
+                                tex,
+                                rect,
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter()
+                                .rect_filled(rect, 2.0, theme::colors().panel_dark);
+                            let stripe = Rect::from_min_max(
+                                rect.left_top(),
+                                pos2(rect.left() + 3.0, rect.bottom()),
+                            );
+                            ui.painter()
+                                .rect_filled(stripe, 1.0, marker_color(&k.color));
+                        }
+                    }
+                    3 => cell_text(ui, &k.start_tc),
+                    4 => cell_text(ui, &k.end_tc),
+                    5 => cell_text(ui, &k.duration_tc),
+                    6 => {
+                        swatch(ui, marker_color(&k.color));
+                        ui.label(theme::color_title(&k.color));
+                    }
+                    2 | 7 | 8 => {
+                        let key = marker_key(k);
+                        let now = match c {
+                            2 => k.name.clone(),
+                            7 => k.note.clone(),
+                            _ => k.keywords.join(", "),
+                        };
                         match editing
                             .as_mut()
-                            .filter(|(id, col, _)| *id == k.id && *col == c)
+                            .filter(|(ek, col, _)| *ek == key && *col == c)
                         {
                             Some((_, _, text)) => {
                                 let (done, gone) = text_cell(ui, text);
-                                if done && text != now {
-                                    sets.push(json!({ "marker": k.id, key: text }));
+                                if done && *text != now {
+                                    let payload = match c {
+                                        2 => json!({ "marker": k.id, "name": text }),
+                                        7 => json!({ "marker": k.id, "note": text }),
+                                        _ => {
+                                            let kw = vidcut_core::ops::clean_keywords(vec![
+                                                text.clone(),
+                                            ]);
+                                            json!({ "marker": k.id, "keywords": kw })
+                                        }
+                                    };
+                                    sets.push(payload);
                                 }
                                 if done || gone {
                                     *editing = None;
                                 }
                             }
                             None => {
-                                if click_cell(ui, now) {
-                                    *editing = Some((k.id.clone(), c, now.clone()));
+                                if click_cell(ui, &now) {
+                                    *editing = Some((key, c, now));
                                 }
                             }
                         }
                     }
+                    _ => {}
                 }
             },
             None,
@@ -830,10 +1371,154 @@ impl Workspace {
                 _ => Some((c, false)),
             };
         }
+        if let Some(r) = out.clicked {
+            *picked_marker = Some(marker_key(&rows[r]));
+        }
         let seek = out.doubled.map(|r| rows[r].at);
         self.send_each("markers.set", sets);
         if let Some(at) = seek {
             self.seek(PlayerId::Timeline, at, false);
         }
+    }
+
+    fn marker_grid(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
+        let ctx = ui.ctx().clone();
+        let tiles = self.tiles.as_ref();
+        let mut seek = None;
+        let avail = ui.available_width().max(160.0);
+        let card_w = 164.0f32;
+        let cols = ((avail / (card_w + 8.0)).floor() as usize).max(1);
+        let row_count = rows.len().div_ceil(cols);
+        let colors = theme::colors();
+        let picked_marker = &mut self.index_view.picked_marker;
+        egui::ScrollArea::vertical()
+            .id_salt("marker-grid")
+            .auto_shrink([false, false])
+            .show_rows(ui, 146.0, row_count, |ui, range| {
+                for chunk_i in range {
+                    let start = chunk_i * cols;
+                    let end = (start + cols).min(rows.len());
+                    ui.horizontal(|ui| {
+                        for k in &rows[start..end] {
+                            let key = marker_key(k);
+                            let selected = picked_marker.as_ref() == Some(&key);
+                            let (rect, resp) =
+                                ui.allocate_exact_size(vec2(card_w, 142.0), Sense::click());
+                            let bg = if selected {
+                                colors.selection
+                            } else {
+                                colors.panel_dark
+                            };
+                            ui.painter().rect_filled(rect, 4.0, bg);
+                            ui.painter().rect_stroke(
+                                rect,
+                                4.0,
+                                Stroke::new(1.0, colors.track),
+                                egui::StrokeKind::Inside,
+                            );
+                            let pic = Rect::from_min_size(
+                                pos2(rect.left() + 6.0, rect.top() + 6.0),
+                                vec2(card_w - 12.0, 86.0),
+                            );
+                            let tex = ui
+                                .is_rect_visible(rect)
+                                .then(|| marker_thumb(tiles, &ctx, p, k, 90.0))
+                                .flatten();
+                            if let Some(tex) = tex {
+                                ui.painter().image(
+                                    tex,
+                                    pic,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            } else {
+                                ui.painter().rect_filled(pic, 2.0, colors.track);
+                                ui.painter().text(
+                                    pic.center(),
+                                    Align2::CENTER_CENTER,
+                                    &k.start_tc,
+                                    egui::TextStyle::Small.resolve(ui.style()),
+                                    colors.text_dim,
+                                );
+                            }
+                            let bar = Rect::from_min_size(pic.left_top(), vec2(pic.width(), 3.0));
+                            ui.painter().rect_filled(bar, 1.0, marker_color(&k.color));
+                            let mut ty = pic.bottom() + 4.0;
+                            let title = if k.name.is_empty() {
+                                format!("#{}", k.number)
+                            } else {
+                                format!("#{} {}", k.number, k.name)
+                            };
+                            let text_clip = Rect::from_min_max(
+                                pos2(rect.left() + 6.0, ty),
+                                pos2(rect.right() - 6.0, rect.bottom() - 4.0),
+                            );
+                            ui.painter().with_clip_rect(text_clip).text(
+                                pos2(rect.left() + 6.0, ty),
+                                Align2::LEFT_TOP,
+                                title,
+                                egui::TextStyle::Body.resolve(ui.style()),
+                                colors.text,
+                            );
+                            ty += 15.0;
+                            let sub = match &k.track {
+                                Some(t) => format!("{}  {}f  {t}", k.start_tc, k.duration),
+                                None => format!("{}  {}f", k.start_tc, k.duration),
+                            };
+                            ui.painter().with_clip_rect(text_clip).text(
+                                pos2(rect.left() + 6.0, ty),
+                                Align2::LEFT_TOP,
+                                sub,
+                                egui::TextStyle::Small.resolve(ui.style()),
+                                colors.text_dim,
+                            );
+                            ty += 13.0;
+                            let detail = if !k.note.is_empty() {
+                                k.note.clone()
+                            } else {
+                                k.keywords.join(", ")
+                            };
+                            if !detail.is_empty() {
+                                ui.painter().with_clip_rect(text_clip).text(
+                                    pos2(rect.left() + 6.0, ty),
+                                    Align2::LEFT_TOP,
+                                    detail,
+                                    egui::TextStyle::Small.resolve(ui.style()),
+                                    colors.text_dim,
+                                );
+                            }
+                            if resp.clicked() {
+                                *picked_marker = Some(key);
+                            }
+                            if resp.double_clicked() {
+                                seek = Some(k.at);
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        if let Some(at) = seek {
+            self.seek(PlayerId::Timeline, at, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_drop_target;
+
+    #[test]
+    fn track_drop_target_matches_visual_gap_for_ascending_and_descending() {
+        assert_eq!(track_drop_target(0, 0, true), None);
+        assert_eq!(track_drop_target(0, 0, false), None);
+        assert_eq!(track_drop_target(0, 1, true), None);
+        assert_eq!(track_drop_target(0, 1, false), Some(1));
+        assert_eq!(track_drop_target(0, 2, true), Some(1));
+        assert_eq!(track_drop_target(0, 2, false), Some(2));
+        assert_eq!(track_drop_target(2, 0, true), Some(0));
+        assert_eq!(track_drop_target(2, 0, false), Some(1));
+        assert_eq!(track_drop_target(2, 1, true), Some(1));
+        assert_eq!(track_drop_target(2, 1, false), None);
     }
 }

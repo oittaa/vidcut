@@ -94,6 +94,9 @@ pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Pla
     clip.audio = None;
     clip.effects = None;
     clip.link = None;
+    for m in &mut clip.markers {
+        m.id = p.alloc_marker_id();
+    }
     let grade = clip.picture.as_ref().and_then(|x| x.grade.clone());
     clip.picture = super::picture::checked(&Picture {
         zoom: Some([framing.zoom; 2]),

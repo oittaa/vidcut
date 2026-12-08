@@ -848,8 +848,22 @@ fn sheet_since(before: Sheet<'_>, after: Sheet<'_>) -> Since {
         dissolves: Counts::of(transitions(before, false), transitions(after, false)),
         fades: Counts::of(transitions(before, true), transitions(after, true)),
         markers: Counts::of(
-            before.markers.iter().map(|k| (k.id.as_str(), k)),
-            after.markers.iter().map(|k| (k.id.as_str(), k)),
+            before.markers.iter().map(|k| (k.id.as_str(), k)).chain(
+                before
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.every_clip())
+                    .flat_map(|c| c.markers.iter())
+                    .map(|k| (k.id.as_str(), k)),
+            ),
+            after.markers.iter().map(|k| (k.id.as_str(), k)).chain(
+                after
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.every_clip())
+                    .flat_map(|c| c.markers.iter())
+                    .map(|k| (k.id.as_str(), k)),
+            ),
         ),
         tracks: Counts::of(
             bare(before).iter().map(|t| (t.id.as_str(), t)),

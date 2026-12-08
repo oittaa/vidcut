@@ -3617,6 +3617,14 @@ pub struct Track {
     /// (video tracks only). Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub render_cache: bool,
+    /// Monitor: this audio track appears in the Monitor source list. Left out
+    /// when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monitor: bool,
+    /// Automatic Delay Compensation: aligns the latency of this audio track's
+    /// inserts in playback and export. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub adc: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -4392,6 +4400,10 @@ pub struct Clip {
     /// out before its first grade change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade_modified: Option<u64>,
+    /// Clip markers on this clip, in project frames from its source start.
+    /// Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
 }
 
 /// The takes of a take selector. The clip shows the take in use, with the
@@ -15727,6 +15739,9 @@ pub struct Marker {
     pub name: String,
     pub color: String,
     pub note: String,
+    /// Keywords attached to this marker. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
 }
 
 fn one_frame() -> i64 {
@@ -16340,6 +16355,7 @@ impl Cue {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: Vec::new(),
         }
     }
 
@@ -16881,6 +16897,17 @@ impl Project {
             .unwrap_or(0)
     }
 
+    pub fn monitor_track(&self) -> Option<&str> {
+        if !self.compound_path.is_empty() {
+            return None;
+        }
+        let id = self.timeline()?.monitor.as_deref()?;
+        self.tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id)
+            .map(|t| t.id.as_str())
+    }
+
     pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
         if !self.compound_path.is_empty() {
             return Err(crate::error::Error::invalid(
@@ -17338,6 +17365,12 @@ impl Project {
         self.markers
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
+            .chain(
+                self.tracks
+                    .iter()
+                    .flat_map(|t| t.every_clip())
+                    .flat_map(|c| &c.markers),
+            )
             .find(|k| k.id == id)
     }
 
@@ -17548,6 +17581,8 @@ impl Track {
             position_lock: false,
             transitions: Vec::new(),
             render_cache: true,
+            monitor: false,
+            adc: true,
         }
     }
 
