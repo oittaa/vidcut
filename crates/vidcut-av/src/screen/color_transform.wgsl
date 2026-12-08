@@ -128,42 +128,34 @@ fn curve_encoded(l: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
 }
 
 fn decoded(c: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>, e: vec4<f32>) -> vec3<f32> {
-    switch kind {
-        case 7u: {
-            return decode(min(c, vec3<f32>(1.0)), 1u, a.x);
-        }
-        case 8u: {
-            let s = hlg_scene(c);
-            let y = max(dot(s, b.xyz), a.z);
-            return s * pow(y, a.y - 1.0) * a.x;
-        }
-        default: {
-            return vec3<f32>(
-                curve_decoded(c.r, kind, a, b, e),
-                curve_decoded(c.g, kind, a, b, e),
-                curve_decoded(c.b, kind, a, b, e),
-            );
-        }
+    if kind == 7u {
+        return decode(min(c, vec3<f32>(1.0)), 1u, a.x);
+    } else if kind == 8u {
+        let s = hlg_scene(c);
+        let y = max(dot(s, b.xyz), a.z);
+        return s * pow(y, a.y - 1.0) * a.x;
+    } else {
+        return vec3<f32>(
+            curve_decoded(c.r, kind, a, b, e),
+            curve_decoded(c.g, kind, a, b, e),
+            curve_decoded(c.b, kind, a, b, e),
+        );
     }
 }
 
 fn encoded(l: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
-    switch kind {
-        case 7u: {
-            return clamp(encode(min(l, vec3<f32>(a.y)) * a.z, 1u), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        case 8u: {
-            let d = l / a.x;
-            let y = max(dot(d, b.xyz), a.w);
-            return hlg_signal(d * pow(y, (1.0 - a.y) / a.y));
-        }
-        default: {
-            return vec3<f32>(
-                curve_encoded(l.r, kind, a, b),
-                curve_encoded(l.g, kind, a, b),
-                curve_encoded(l.b, kind, a, b),
-            );
-        }
+    if kind == 7u {
+        return clamp(encode(min(l, vec3<f32>(a.y)) * a.z, 1u), vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if kind == 8u {
+        let d = l / a.x;
+        let y = max(dot(d, b.xyz), a.w);
+        return hlg_signal(d * pow(y, (1.0 - a.y) / a.y));
+    } else {
+        return vec3<f32>(
+            curve_encoded(l.r, kind, a, b),
+            curve_encoded(l.g, kind, a, b),
+            curve_encoded(l.b, kind, a, b),
+        );
     }
 }
 
