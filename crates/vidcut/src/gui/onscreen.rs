@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Clip, Project, Title, TitleKind, TrackKind};
+use vidcut_core::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_core::render::Run;
 
 use super::placing::Side;
@@ -39,6 +39,7 @@ pub struct Grab {
     held: Option<Held>,
     typing: Option<Typing>,
     typed_shown: Option<Shown>,
+    typed_outline: Option<[Pos2; 4]>,
     landing: Option<(String, Title, std::time::Instant, Title)>,
     sent: Option<(String, Title)>,
     boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
@@ -149,6 +150,104 @@ fn rounded(v: f64, places: i32) -> f64 {
 
 fn angle_of(v: Vec2) -> f32 {
     (-v.y).atan2(v.x)
+}
+
+fn line_bounds(
+    letters: &vidcut_av::burn::Letters,
+    picture: Rect,
+    (w, h): (f32, f32),
+) -> Option<(Rect, Pos2, f32, f32, f32)> {
+    let scale = vec2(picture.width() / w, picture.height() / h);
+    let on = |[x, y]: [f32; 2]| picture.min + vec2(x * scale.x, y * scale.y);
+    let spread =
+        |b: Option<(f32, f32)>, v: f32| Some(b.map_or((v, v), |(a, z)| (a.min(v), z.max(v))));
+    let (x0, x1) = letters
+        .letters
+        .iter()
+        .flat_map(|l| l.x)
+        .fold(None, spread)?;
+    let (y0, y1) = letters
+        .letters
+        .iter()
+        .flat_map(|l| l.y)
+        .fold(None, spread)?;
+    let rect = Rect::from_min_max(on([x0, y0]), on([x1, y1]));
+    let pivot = on(letters.pivot);
+    let (sin, cos) = (letters.turn.to_radians() as f32).sin_cos();
+    Some((rect, pivot, letters.stretch, sin, cos))
+}
+
+fn line_outline(
+    letters: &vidcut_av::burn::Letters,
+    picture: Rect,
+    size: (f32, f32),
+) -> Option<[Pos2; 4]> {
+    let (rect, pivot, stretch, sin, cos) = line_bounds(letters, picture, size)?;
+    let turned = |p: Pos2| {
+        let d = p - pivot;
+        let across = d.x * stretch;
+        pivot + vec2(across * cos + d.y * sin, -across * sin + d.y * cos)
+    };
+    Some(
+        [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ]
+        .map(turned),
+    )
+}
+
+fn line_unturned(p: Pos2, pivot: Pos2, stretch: f32, sin: f32, cos: f32) -> Pos2 {
+    let d = p - pivot;
+    let across = if stretch.abs() > 1e-6 {
+        (d.x * cos - d.y * sin) / stretch
+    } else {
+        0.0
+    };
+    pivot + vec2(across, d.x * sin + d.y * cos)
+}
+
+fn inside_line(
+    letters: &vidcut_av::burn::Letters,
+    picture: Rect,
+    size: (f32, f32),
+    p: Pos2,
+) -> bool {
+    let Some((rect, pivot, stretch, sin, cos)) = line_bounds(letters, picture, size) else {
+        return false;
+    };
+    let q = line_unturned(p, pivot, stretch, sin, cos);
+    rect.expand(GRAB).contains(q)
+}
+
+fn pick_part(
+    letters: &[vidcut_av::burn::Letters],
+    picture: Rect,
+    size: (f32, f32),
+    p: Pos2,
+) -> Option<TitlePart> {
+    letters
+        .iter()
+        .filter_map(|b| {
+            let (rect, pivot, stretch, sin, cos) = line_bounds(b, picture, size)?;
+            let q = line_unturned(p, pivot, stretch, sin, cos);
+            let dx = (rect.min.x - q.x).max(q.x - rect.max.x).max(0.0);
+            let dy = (rect.min.y - q.y).max(q.y - rect.max.y).max(0.0);
+            let outside = dx.hypot(dy);
+            let center_dy = (q.y - rect.center().y).abs();
+            let rank = if b.part == TitlePart::Upper { 0u8 } else { 1u8 };
+            Some((b.part, outside, center_dy, rank))
+        })
+        .min_by(|a, b| {
+            (a.1 > 0.0)
+                .cmp(&(b.1 > 0.0))
+                .then_with(|| a.1.total_cmp(&b.1))
+                .then_with(|| a.2.total_cmp(&b.2))
+                .then_with(|| a.3.cmp(&b.3))
+        })
+        .map(|(part, ..)| part)
 }
 
 fn axis(t: &Title, side: Side) -> Vec2 {
@@ -471,11 +570,15 @@ impl Workspace {
         }
         if resp.double_clicked()
             && let Some(p) = pointer
-            && let Some(id) = shapes.iter().find(|s| s.inside(p)).map(|s| s.clip.clone())
+            && let Some((id, part)) = self.hit_title_text(&shapes, picture, p)
             && Some(&id) != typed.as_ref()
         {
             self.show_title(&id, false);
-            self.timeline.title_grab.typing = Some(Typing::new(&id, Some(p)));
+            self.timeline.title_grab.typed_outline = None;
+            self.timeline.title_grab.typing = Some(match part {
+                Some(part) => Typing::line(&id, part, Some(p)),
+                None => Typing::new(&id, Some(p)),
+            });
         }
         let typing = self.title_typing(ui, &shapes, picture);
         if let Some(h) = &self.timeline.title_grab.held
@@ -495,13 +598,50 @@ impl Workspace {
         match typing {
             Some((laid, outline, fresh)) => {
                 let shapes = fresh.unwrap_or(shapes);
-                self.paint_title_controls(ui, picture, &shapes, pointer);
+                self.paint_title_controls(ui, picture, &shapes, pointer, Some(outline));
                 if let Some(t) = &self.timeline.title_grab.typing {
                     t.paint(ui, &laid, outline, picture);
                 }
             }
-            None => self.paint_title_controls(ui, picture, &shapes, pointer),
+            None => self.paint_title_controls(ui, picture, &shapes, pointer, None),
         }
+    }
+
+    fn title_letters_for(&mut self, title: &Title) -> (Vec<vidcut_av::burn::Letters>, (u32, u32)) {
+        let size = self
+            .project_shared()
+            .map_or((1, 1), |p| (p.width(), p.height()));
+        let key = (title.clone(), size);
+        let letters = match self.timeline.title_grab.letters.get(&key) {
+            Some(l) => l.clone(),
+            None => {
+                let l = vidcut_av::burn::title_letters(title, size.0, size.1, size.1);
+                self.timeline.title_grab.letters.insert(key, l.clone());
+                l
+            }
+        };
+        (letters, size)
+    }
+
+    fn hit_title_text(
+        &mut self,
+        shapes: &[Shown],
+        picture: Rect,
+        p: Pos2,
+    ) -> Option<(String, Option<TitlePart>)> {
+        for s in shapes {
+            if s.title.kind == TitleKind::LowerThird {
+                let (letters, size) = self.title_letters_for(&s.title);
+                let frame = (size.0 as f32, size.1 as f32);
+                if letters.iter().any(|b| inside_line(b, picture, frame, p)) || s.inside(p) {
+                    let part = pick_part(&letters, picture, frame, p).unwrap_or(TitlePart::Lower);
+                    return Some((s.clip.clone(), Some(part)));
+                }
+            } else if s.inside(p) {
+                return Some((s.clip.clone(), None));
+            }
+        }
+        None
     }
 
     fn typed_title(&self) -> Option<String> {
@@ -519,6 +659,12 @@ impl Workspace {
         picture: Rect,
     ) -> Option<(Laid, [Pos2; 4], Option<Vec<Shown>>)> {
         let clip = self.typed_title()?;
+        let part = self
+            .timeline
+            .title_grab
+            .typing
+            .as_ref()
+            .and_then(Typing::part);
         let text = self
             .timeline
             .title_dialog
@@ -532,26 +678,27 @@ impl Workspace {
             self.stop_title_text();
             return None;
         };
-        let laid = self.typed_laid(&s, picture);
+        let (laid, outline) = self.typed_laid(&s, part, picture);
         let mut typing = self.timeline.title_grab.typing.take()?;
-        let (changed, done) = typing.frame(ui, &text, &laid, s.corners, None);
+        let (changed, done) = typing.frame(ui, &text, &laid, outline, None);
         let fresh = changed.clone();
         if let Some(t) = changed {
             self.retype_title(t);
         }
         if done {
             self.timeline.title_grab.typed_shown = None;
+            self.timeline.title_grab.typed_outline = None;
             self.commit_title_form(typing.passed());
             return None;
         }
         self.timeline.title_grab.typing = Some(typing);
         let Some(text) = fresh else {
-            return Some((laid, s.corners, None));
+            return Some((laid, outline, None));
         };
         let shapes = self.title_shapes(picture);
         let s = self.typed_shape(&shapes, &clip, &text)?;
-        let laid = self.typed_laid(&s, picture);
-        Some((laid, s.corners, Some(shapes)))
+        let (laid, outline) = self.typed_laid(&s, part, picture);
+        Some((laid, outline, Some(shapes)))
     }
 
     fn typed_shape(&mut self, shapes: &[Shown], clip: &str, text: &str) -> Option<Shown> {
@@ -570,25 +717,14 @@ impl Workspace {
         }
     }
 
-    fn typed_laid(&mut self, s: &Shown, picture: Rect) -> Laid {
-        let size = self
-            .project_shared()
-            .map_or((1, 1), |p| (p.width(), p.height()));
-        let key = (s.title.clone(), size);
-        let letters = match self.timeline.title_grab.letters.get(&key) {
-            Some(l) => l.clone(),
-            None => {
-                let l = vidcut_av::burn::title_letters(&s.title, size.0, size.1, size.1);
-                self.timeline.title_grab.letters.insert(key, l.clone());
-                l
-            }
-        };
+    fn typed_laid(
+        &mut self,
+        s: &Shown,
+        part: Option<TitlePart>,
+        picture: Rect,
+    ) -> (Laid, [Pos2; 4]) {
+        let (letters, size) = self.title_letters_for(&s.title);
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let tall = (s.title.text_fraction(size.1) * s.title.scale()[1]) as f32 * picture.height();
-        let home = [
-            s.pivot - vec2(0.0, tall / 2.0),
-            s.pivot + vec2(0.0, tall / 2.0),
-        ];
         let run = s.run;
         let drop = |b: &vidcut_av::burn::Letters| match run {
             Some(r) => {
@@ -596,7 +732,30 @@ impl Workspace {
             }
             None => 0.0,
         };
-        Laid::new(&letters, picture, (w, h), drop, home)
+        if let Some(part) = part {
+            let picked: Vec<vidcut_av::burn::Letters> =
+                letters.into_iter().filter(|b| b.part == part).collect();
+            let outline = picked
+                .first()
+                .and_then(|b| line_outline(b, picture, (w, h)))
+                .inspect(|&box4| {
+                    self.timeline.title_grab.typed_outline = Some(box4);
+                })
+                .or(self.timeline.title_grab.typed_outline)
+                .unwrap_or(s.corners);
+            let along = s.title.align().fraction() as f32;
+            let home = [
+                outline[0].lerp(outline[1], along),
+                outline[3].lerp(outline[2], along),
+            ];
+            return (Laid::new(&picked, picture, (w, h), drop, home), outline);
+        }
+        let tall = (s.title.text_fraction(size.1) * s.title.scale()[1]) as f32 * picture.height();
+        let home = [
+            s.pivot - vec2(0.0, tall / 2.0),
+            s.pivot + vec2(0.0, tall / 2.0),
+        ];
+        (Laid::new(&letters, picture, (w, h), drop, home), s.corners)
     }
 
     pub(super) fn type_title_text(&mut self) -> Result<(), String> {
@@ -605,29 +764,40 @@ impl Workspace {
             return Err("The viewer does not show the timeline".into());
         }
         let at = self.snap.player(crate::live::PlayerId::Timeline).position;
-        let shown: Vec<String> = showing(&p, at)
+        let shown: Vec<(String, Title)> = showing(&p, at)
             .into_iter()
-            .map(|(c, _)| c.id.clone())
+            .map(|(c, t)| (c.id.clone(), t))
             .collect();
-        let id = self
+        let (id, title) = self
             .snap
             .selection
             .clips
             .iter()
-            .find(|id| shown.contains(id))
+            .find_map(|id| shown.iter().find(|(s, _)| s == id))
             .or(shown.first())
             .cloned()
             .ok_or("No title at the playhead")?;
         self.timeline.picture_grab.tool = None;
         self.timeline.title_grab.selected = Some(id.clone());
+        self.timeline.title_grab.typed_outline = None;
         self.show_title(&id, false);
-        self.timeline.title_grab.typing = Some(Typing::new(&id, None));
+        self.timeline.title_grab.typing = Some(if title.kind == TitleKind::LowerThird {
+            let part = if vidcut_core::rich::plain(&title.text).contains('\n') {
+                TitlePart::Upper
+            } else {
+                TitlePart::Lower
+            };
+            Typing::line(&id, part, None)
+        } else {
+            Typing::new(&id, None)
+        });
         Ok(())
     }
 
     pub(super) fn stop_title_text(&mut self) {
         let g = &mut self.timeline.title_grab;
         g.typed_shown = None;
+        g.typed_outline = None;
         if let Some(t) = g.typing.take() {
             self.commit_title_form(t.passed());
         }
@@ -643,6 +813,7 @@ impl Workspace {
         picture: Rect,
         shapes: &[Shown],
         pointer: Option<Pos2>,
+        typed_outline: Option<[Pos2; 4]>,
     ) {
         let painter = ui.painter_at(picture);
         let accent = super::theme::colors().accent;
@@ -661,8 +832,13 @@ impl Workspace {
             } else {
                 Stroke::new(if chosen { 1.5 } else { 1.0 }, accent)
             };
+            let corners = if typing {
+                typed_outline.unwrap_or(s.corners)
+            } else {
+                s.corners
+            };
             for i in 0..4 {
-                painter.line_segment([s.corners[i], s.corners[(i + 1) % 4]], stroke);
+                painter.line_segment([corners[i], corners[(i + 1) % 4]], stroke);
             }
             if s.title.kind != TitleKind::Scroll && !typing {
                 for c in s.corners {
@@ -710,4 +886,73 @@ fn changed(held: &Held, at: i64) -> Option<Value> {
     }
     params["at"] = json!(at);
     Some(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{line_outline, pick_part};
+    use eframe::egui::{Pos2, Rect, pos2};
+    use vidcut_av::burn::{Letter, Letters};
+    use vidcut_core::model::TitlePart;
+
+    fn block(part: TitlePart, x: [f32; 2], y: [f32; 2]) -> Letters {
+        Letters {
+            part,
+            letters: vec![Letter {
+                at: 0,
+                x,
+                y,
+                rtl: false,
+            }],
+            pivot: [50.0, (y[0] + y[1]) / 2.0],
+            stretch: 1.0,
+            turn: 0.0,
+            top: y[0] as i32,
+            height: (y[1] - y[0]) as u32,
+            lift: 0.0,
+            travel: 0.0,
+        }
+    }
+
+    #[test]
+    fn pick_part_chooses_clicked_lower_third_line() {
+        let picture = Rect::from_min_max(Pos2::ZERO, pos2(200.0, 200.0));
+        let lines = vec![
+            block(TitlePart::Lower, [20.0, 120.0], [135.0, 175.0]),
+            block(TitlePart::Upper, [20.0, 100.0], [100.0, 140.0]),
+        ];
+        assert_eq!(
+            pick_part(&lines, picture, (200.0, 200.0), pos2(50.0, 110.0)),
+            Some(TitlePart::Upper)
+        );
+        assert_eq!(
+            pick_part(&lines, picture, (200.0, 200.0), pos2(50.0, 165.0)),
+            Some(TitlePart::Lower)
+        );
+        assert_eq!(
+            pick_part(&lines, picture, (200.0, 200.0), pos2(50.0, 136.0)),
+            Some(TitlePart::Upper)
+        );
+        assert_eq!(
+            pick_part(&lines, picture, (200.0, 200.0), pos2(50.0, 139.0)),
+            Some(TitlePart::Lower)
+        );
+    }
+
+    #[test]
+    fn line_outline_stretches_about_the_line_pivot() {
+        let picture = Rect::from_min_max(Pos2::ZERO, pos2(200.0, 200.0));
+        let mut line = block(TitlePart::Upper, [40.0, 60.0], [100.0, 140.0]);
+        line.stretch = 2.0;
+        let corners = line_outline(&line, picture, (200.0, 200.0)).unwrap();
+        assert_eq!(
+            corners,
+            [
+                pos2(30.0, 100.0),
+                pos2(70.0, 100.0),
+                pos2(70.0, 140.0),
+                pos2(30.0, 140.0),
+            ]
+        );
+    }
 }
