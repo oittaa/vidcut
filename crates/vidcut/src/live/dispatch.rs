@@ -709,6 +709,11 @@ impl Live {
                 Step::Now(Ok(answer(Value::Null)))
             }
             Request::GuiShow {
+                panel: GuiPanel::Inspector,
+                track: Some(t),
+                ..
+            } => self.gui_change(vec![GuiChange::InspectTrack(t)], |s| json!(s)),
+            Request::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
                 ..
@@ -1632,7 +1637,7 @@ impl Live {
         let source = vidcut_core::ops::attributes::source(&self.clipboard);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
-            picked: vidcut_core::ops::attributes::picked_at_open(&source),
+            picked: vidcut_core::ops::attributes::picked_at_open(p, &source),
             copy: self.copies,
         }))
     }

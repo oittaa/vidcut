@@ -912,11 +912,50 @@ impl Workspace {
         self.inspector.seen = Some((s.clips.clone(), s.cues.clone()));
     }
 
+    pub(in crate::gui) fn inspect_audio_track(
+        &mut self,
+        id: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let p = self.project_shared().ok_or("Open a project first")?;
+        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        if !t.has_sound() {
+            return Err(format!("{id} has no sound"));
+        }
+        self.close_track_form();
+        self.inspector.audio_track = Some(id.to_string());
+        self.inspector.mixer_seen = self.mixer.selected.clone();
+        self.show_panel(vidcut_core::request::GuiPanel::Inspector, ctx);
+        Ok(())
+    }
+
     pub(super) fn follow_selection(&mut self) {
+        if self.inspector.mixer_seen != self.mixer.selected {
+            let added = self
+                .mixer
+                .selected
+                .iter()
+                .rev()
+                .find(|id| !self.inspector.mixer_seen.contains(id))
+                .or_else(|| self.mixer.selected.last())
+                .cloned();
+            if let Some(id) = added
+                && self
+                    .project()
+                    .is_some_and(|p| p.track(&id).is_some_and(|t| t.has_sound()))
+            {
+                self.inspector.audio_track = Some(id);
+                self.close_track_form();
+            }
+            self.inspector.mixer_seen = self.mixer.selected.clone();
+        }
         let s = &self.snap.selection;
         let now = (s.clips.clone(), s.cues.clone());
         if self.inspector.seen.as_ref() == Some(&now) {
             return;
+        }
+        if self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
+            self.inspector.audio_track = None;
         }
         let title = self.project_shared().and_then(|p| {
             let is_title = |id: &String| p.clip(id).is_some_and(|c| c.title.is_some());
@@ -979,6 +1018,16 @@ impl Workspace {
         let mut acts = Vec::new();
         self.settle_tabs(&chosen, &sounds);
         let shared = self.project_shared();
+        if self.timeline.track_dialog.is_some() {
+            self.inspector.audio_track = None;
+        }
+        if let Some(id) = &self.inspector.audio_track
+            && !shared
+                .as_ref()
+                .is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
+        {
+            self.inspector.audio_track = None;
+        }
         let first = shared.as_ref().and_then(|p| {
             let top = chosen.first().map(|c| &c.id);
             let id = top
@@ -986,12 +1035,75 @@ impl Workspace {
                 .or(paced.first().map(|c| &c.id))?;
             p.clip(id)
         });
+        let clip_audio_track = shared.as_ref().and_then(|p| {
+            let id = sounds
+                .first()
+                .map(|s| s.id.as_str())
+                .or_else(|| first.map(|c| c.id.as_str()))?;
+            let (ti, _) = p.find_clip(id)?;
+            p.tracks[ti].has_sound().then(|| p.tracks[ti].id.clone())
+        });
+        let audio_tracks: Vec<(String, String)> = shared
+            .as_ref()
+            .map(|p| {
+                p.tracks
+                    .iter()
+                    .filter(|t| t.has_sound())
+                    .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let (Some(p), Some(tid)) = (&shared, self.inspector.audio_track.clone())
+            && let Some(track) = p.track(&tid).cloned()
+        {
+            let mut next_track: Option<Option<String>> = None;
+            ui.horizontal(|ui| {
+                dialog::switch(ui, |ui| {
+                    if ui
+                        .add_enabled(first.is_some(), egui::Button::selectable(false, "Clip"))
+                        .clicked()
+                    {
+                        next_track = Some(None);
+                    }
+                    let _ = ui.add(egui::Button::selectable(true, "Track"));
+                });
+                let shown_name = track.name.clone().unwrap_or_else(|| track.id.clone());
+                egui::ComboBox::from_id_salt("inspector-audio-track-pick")
+                    .selected_text(format!("{shown_name} · {}", track.format.title()))
+                    .show_ui(ui, |ui| {
+                        for (id, label) in &audio_tracks {
+                            if ui.selectable_label(*id == tid, label).clicked() && *id != tid {
+                                next_track = Some(Some(id.clone()));
+                            }
+                        }
+                    });
+            });
+            if let Some(target) = next_track {
+                self.inspector.audio_track = target;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("inspector-audio-track")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
+                    self.audio_track_inspector(ui, p, &track);
+                });
+            return;
+        }
         let has = |t: Tab| tab_has(t, &chosen, &sounds);
         let tab = Some(self.inspector.tab)
             .filter(|t| has(*t))
             .unwrap_or(Tab::Video);
         if let (Some(p), Some(first)) = (&shared, first) {
             ui.horizontal(|ui| {
+                if let Some(tid) = clip_audio_track.as_ref() {
+                    dialog::switch(ui, |ui| {
+                        let _ = ui.add(egui::Button::selectable(true, "Clip"));
+                        if ui.add(egui::Button::selectable(false, "Track")).clicked() {
+                            self.inspector.audio_track = Some(tid.clone());
+                        }
+                    });
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if chosen.len() > 1 {
                         ui.label(dim(format!("{} clips selected", chosen.len())));
@@ -1023,7 +1135,18 @@ impl Workspace {
                     titled | self.cue_form(ui) | self.track_form(ui) | self.transition_form(ui);
                 let (Some(p), Some(first)) = (&shared, first) else {
                     if shared.is_some() && !forms {
-                        ui.label(dim("Select a clip with a picture or sound"));
+                        ui.label(dim("Select a clip or audio track"));
+                        if !audio_tracks.is_empty() {
+                            ui.add_space(4.0);
+                            ui.menu_button("Inspect Audio Track", |ui| {
+                                for (id, label) in &audio_tracks {
+                                    if ui.button(label).clicked() {
+                                        self.inspector.audio_track = Some(id.clone());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                     }
                     return;
                 };

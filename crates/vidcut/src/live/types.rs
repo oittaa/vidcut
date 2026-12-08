@@ -84,6 +84,7 @@ pub enum GuiChange {
     AudioZoom(f64),
     Workspace(Screens),
     Show(GuiPanel),
+    InspectTrack(String),
     Equalizer(String),
     Dynamics(String),
     PathSettings(String),
@@ -354,6 +355,7 @@ pub struct GuiState {
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
     pub automation_pencil: bool,
     pub elastic_view: Option<String>,
+    pub inspected_track: Option<String>,
     pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
 }

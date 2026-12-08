@@ -114,7 +114,8 @@ Dialogue Leveler of a track:
 
 - `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A track of more than two channels has no slot.
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
-- Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
+- `Workspace::audio_track_inspector` shows the audio track controls and the track Dialogue Leveler section in the Inspector. `Workspace::inspect_audio_track` opens it on a track.
+- Each change in the window or the Inspector is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 
 Buses:
 
@@ -1004,7 +1005,8 @@ The bar and the Jobs button:
   - The Center rows of a Four Color Gradient act as the other keyed rows. A value goes with `generators.set`, and its keyframes go with `keyframes.add`. Reset removes the keyframes and sets 0.
   - The Level row of an EBU Color Bar sends one `generators.set` for each choice.
 - The Equalizer section (`Workspace::equalizer_section`) shows the equalizer of the first selected clip with sound. A clip with none shows `equalizer::usual`.
-  - Its header is the one of the other sections with a switch (`switched_fold`).
+  - Its header is the one of the other sections with a switch (`switched_fold`). Copy and Paste share `CopiedEqualizer` with `Workspace::track_equalizer_window`.
+  - `equalizer::from_track` and `equalizer::track::from_clip` convert bands between clip and track equalizers.
   - A drag on a handle of the graph or on a field keeps the changed equalizer in a `Draft`. The pointer up sends one `clip.set` with the changed values.
   - Then the `Draft` shows the sent values until the project has them (`tools::landing`).
   - While the switch is off, the graph and the bands are disabled. The curve shows the bands as with the switch on.

@@ -183,6 +183,7 @@ pub struct Workspace {
     pub(super) path_settings: super::path_settings::PathSettingsUi,
     pub(super) track_leveler: super::track_leveler::TrackLevelerUi,
     pub(super) track_equalizer: super::track_equalizer::TrackEqualizerUi,
+    pub(super) copied_equalizer: Option<super::equalizer::CopiedEqualizer>,
     pub(super) track_pan: super::track_pan::TrackPanUi,
     pub(super) transcription: super::transcription::TranscriptionUi,
     pub(super) voices: super::voices::VoicesUi,
@@ -368,6 +369,7 @@ impl Workspace {
             path_settings: Default::default(),
             track_leveler: Default::default(),
             track_equalizer: Default::default(),
+            copied_equalizer: None,
             track_pan: Default::default(),
             transcription: Default::default(),
             voices: Default::default(),
@@ -557,6 +559,7 @@ impl Workspace {
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
+                live::GuiChange::InspectTrack(track) => self.inspect_audio_track(&track, ctx)?,
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
@@ -965,6 +968,12 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            inspected_track: self.inspector.audio_track.clone().filter(|id| {
+                inspector
+                    && self
+                        .project()
+                        .is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
+            }),
             keyframes: self.keyframes_state(),
             stacked_timelines: self.stacked_state(),
         }

@@ -7344,9 +7344,10 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `path_settings`,
-        /// `bus_sends`, `pan`, `dialogue_leveler` or `insert` window. The
-        /// `pan` and `dynamics` windows also take a bus.
+        /// The track of the `inspector`, `equalizer`, `dynamics`,
+        /// `path_settings`, `bus_sends`, `pan`, `dialogue_leveler` or `insert`
+        /// window. With `inspector`, it opens the Inspector on that audio
+        /// track. The `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         /// The number of the insert of the `insert` window, from 1.
