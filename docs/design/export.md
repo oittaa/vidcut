@@ -572,8 +572,8 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
-  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first (`Feed::levelled`), then its inserts (`Feed::inserted`).
-  - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
+  - `AudioMix::planned` mixes the lanes of each strip apart. `Feed::levelled` runs the `Leveler`, and `Feed::pre_fx` applies Trim, Polarity and pre-FX stages.
+  - `Feed::inserted` runs the inserts, then `Mixed::run_stages` runs post-FX stages in `EffectsOrder`, and `Mixed::finish_pan` applies unrouted pan.
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
@@ -582,7 +582,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The Dynamics of that first strip have no `key`. Thus its Compressor reads its own sound.
   - The `ducking` of the `SidechainMix` dips its lanes as the ducking of the source track does (`duck::planned`). `duck::hear` measures it with the ducking of the plan.
   - Why: the measured Source comes after the equalizer, the Dynamics and the Ducker of its track, and before its fader.
-  - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
+  - `Mixed::run_stages` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its strip (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.
   - The pan of a strip is the pan of its track as heard (`Track::heard_pan`). In a mix with no buses, `AudioMix::arrange` gives it to each lane of the strip too.
@@ -625,7 +625,10 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - An Adaptive track into a bus, by an output or by a send, is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
   - Why not `placed`: the speakers of an Adaptive type are only the usual layout of its channels. The bus takes the channels by number.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
-  - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
+  - `AudioMix::through_buses` processes buses in topological order (`render::bus_order`) across outputs and bus sidechain edges.
+    - Each bus runs its inserts (`Inserted::process_slice`, including `Denoiser::process_slice`) and `Dynamics::bus` (`AudioMix::run_bus_dynamics`) in `EffectsOrder` before its fader.
+    - A bus sidechain reads the source bus after its fader. A Stereo source bus keys off channel 0 only (`Dynamics::run_keyed_with`).
+    - `AudioMix::read_metered` collects `StripMeter` peaks and `DynamicsMeter` gain reductions for `Levels::strips`.
   - `aimed` puts the pan of the bus (`BusMix`) into the matrix of each of its outputs, once, in `AudioMix::route`. The pan of a bus has no keyframes, so the mix of a block does not change.
     - A bus of two channels or more multiplies its left and right columns by the gains of its pan law. An output to a mono bus keeps its matrix.
     - A mono bus into a bus with L and R takes its gains from `mono_gains`, as a mono strip does.
@@ -673,7 +676,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.
-  - `AudioMix` applies the preview one time, at the top strip, after the Dynamics and the equalizer of that strip (`Mixed::process`).
+  - `AudioMix` applies the preview one time, at the top strip, after the Dynamics and the equalizer of that strip (`Mixed::run_stages`).
   - Why: a fader preview ([playback](playback.md#sound)) can raise the lane with no new plan.
 - A clip with speed keyframes gives a sound piece for each section. A piece that plays on into the next section is `joined`.
   - `AudioMix` plays a run of joined pieces through one `Stretch`, with the speeds of all their sections (`Paced::mapped`).

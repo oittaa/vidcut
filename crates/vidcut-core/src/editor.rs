@@ -1035,6 +1035,7 @@ impl Editor {
                         request,
                         Request::SubtitlesExport { .. }
                             | Request::TimelineIndex { out: Some(_), .. }
+                            | Request::DynamicsPresetsSave { .. }
                     ),
                 via: String::new(),
                 warnings: Vec::new(),
@@ -6701,6 +6702,9 @@ fn edited(
             format: None,
             outputs: None,
             effects_in: None,
+            effects_order: None,
+            trim_db: None,
+            polarity: None,
             inserts: None,
             automation_armed: None,
             video_enabled: None,
@@ -6770,6 +6774,9 @@ fn edited(
             format,
             outputs,
             effects_in,
+            effects_order,
+            trim_db,
+            polarity,
             inserts,
             automation_armed,
             download,
@@ -6814,6 +6821,9 @@ fn edited(
                 pan_on: *pan_on,
                 format: *format,
                 effects_in: *effects_in,
+                effects_order: *effects_order,
+                trim_db: *trim_db,
+                polarity: *polarity,
                 inserts: inserts.clone(),
                 automation_armed: *automation_armed,
                 video_enabled: *video_enabled,
@@ -6841,6 +6851,10 @@ fn edited(
             muted,
             outputs,
             pan,
+            effects_in,
+            effects_order,
+            inserts,
+            dynamics,
         } => {
             let props = ops::buses::BusProps {
                 name: name.clone(),
@@ -6849,6 +6863,10 @@ fn edited(
                 muted: *muted,
                 outputs: outputs.clone(),
                 pan: *pan,
+                effects_in: *effects_in,
+                effects_order: *effects_order,
+                inserts: inserts.clone(),
+                dynamics: dynamics.clone(),
             };
             ops::buses::set(p, bus, &props)?;
             Value::Null
@@ -11439,6 +11457,9 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.duck = s.duck.clone();
                 track.inserts.clone_from(&s.inserts);
                 track.effects_in = s.effects_in;
+                track.effects_order = s.effects_order;
+                track.trim_db = s.trim_db;
+                track.polarity = s.polarity;
                 track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
@@ -14502,6 +14523,9 @@ pub fn query(
                         v["pan_on"] = json!(t.pan_on);
                         v["inserts"] = json!(t.inserts);
                         v["effects_in"] = json!(t.effects_in);
+                        v["effects_order"] = json!(t.effects_order);
+                        v["trim_db"] = json!(t.trim_db);
+                        v["polarity"] = json!(t.polarity);
                         v["automation_armed"] = json!(t.automation_armed);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
@@ -15122,6 +15146,9 @@ pub fn query(
         | Request::LooksList { .. }
         | Request::LooksSave { .. }
         | Request::LooksDelete { .. }
+        | Request::DynamicsPresetsList {}
+        | Request::DynamicsPresetsSave { track: None, .. }
+        | Request::DynamicsPresetsDelete { .. }
         | Request::LutsList {}
         | Request::PluginsList { .. }
         | Request::PluginsParams { .. }
@@ -15137,6 +15164,39 @@ pub fn query(
                 "{} is answered by the session, not the editor",
                 request.method()
             )));
+        }
+        Request::DynamicsPresetsSave {
+            name,
+            track: Some(target),
+            dynamics,
+            overwrite,
+        } => {
+            if dynamics.is_some() {
+                return Err(Error::usage(
+                    "dynamics.presets.save takes `track` or `dynamics`, not both",
+                ));
+            }
+            let current = if let Some(b) = p.bus(target) {
+                b.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+            } else {
+                let t = p
+                    .track(target)
+                    .ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
+                if !t.has_sound() {
+                    return Err(Error::invalid(format!(
+                        "{target} is a video track: it has no Dynamics"
+                    )));
+                }
+                t.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+            };
+            let (preset, path) = crate::dynamics::save_user_preset(
+                &crate::dynamics::presets_dir(),
+                name,
+                &current,
+                *overwrite,
+                dry_run,
+            )?;
+            json!({ "preset": preset, "path": path })
         }
         Request::VoicesSave {
             person,
@@ -16363,6 +16423,15 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.effects_in {
                 v["effects_in"] = json!(false);
+            }
+            if t.kind == crate::model::TrackKind::Audio && !t.effects_order.is_default() {
+                v["effects_order"] = json!(t.effects_order);
+            }
+            if t.kind == crate::model::TrackKind::Audio && t.trim_db != 0.0 {
+                v["trim_db"] = json!(t.trim_db);
+            }
+            if t.kind == crate::model::TrackKind::Audio && t.polarity {
+                v["polarity"] = json!(true);
             }
             if t.automation_armed {
                 v["automation_armed"] = json!(true);
