@@ -750,3 +750,54 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
             .any(|v| v.contains(&format!("duplicate id {id}")))
     );
 }
+
+#[test]
+fn compound_track_edits_preserve_parent_timeline_monitor() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let c = f.append("m1", 0, 40);
+    f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
+    f.ok(req("timeline.set", json!({ "monitor": "A1" })));
+    let cc = f.ok(req("edit.compound", json!({ "clips": [c] }))).result["clips"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.ok(req("compound.open", json!({ "clip": cc })));
+    f.ok(req("track.add", json!({ "kind": "audio" })));
+    f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
+    assert_eq!(
+        f.editor
+            .project()
+            .timeline()
+            .and_then(|tl| tl.monitor.as_deref()),
+        Some("A1")
+    );
+    f.ok(req("track.remove", json!({ "track": "A1", "force": true })));
+    assert_eq!(
+        f.editor
+            .project()
+            .timeline()
+            .and_then(|tl| tl.monitor.as_deref()),
+        Some("A1")
+    );
+    assert_eq!(
+        f.err(req("track.set", json!({ "track": "A1", "monitor": false })))
+            .message,
+        "close the open compound clip first: monitoring is on the tracks of a timeline"
+    );
+    let mut cloned = f.editor.project().clone();
+    let a1_idx = cloned.track_index("A1").unwrap();
+    crate::ops::insert_track_at(&mut cloned, crate::model::TrackKind::Audio, a1_idx);
+    assert_eq!(
+        cloned.timeline().and_then(|tl| tl.monitor.as_deref()),
+        Some("A1")
+    );
+    assert!(crate::validate::violations(&cloned).is_empty());
+    f.ok(req("compound.close", json!({})));
+    assert_eq!(
+        f.editor
+            .project()
+            .timeline()
+            .and_then(|tl| tl.monitor.as_deref()),
+        Some("A1")
+    );
+}

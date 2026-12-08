@@ -76,7 +76,8 @@ pub(crate) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
             (id, p.tracks[now].id.clone())
         })
         .collect();
-    if let Some(tl) = p.timeline_mut()
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
         && let Some(mon) = tl.monitor.as_deref()
         && let Some(next) = names.get(mon)
     {
@@ -124,7 +125,8 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
         .map(|(_, id)| id)
         .zip(p.tracks.iter().map(|t| t.id.clone()))
         .collect();
-    if let Some(tl) = p.timeline_mut()
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
         && let Some(mon) = tl.monitor.as_deref()
         && mon.starts_with('A')
     {
@@ -170,7 +172,8 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
         .enumerate()
         .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks[new_i].id.clone()))
         .collect();
-    if let Some(tl) = p.timeline_mut()
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
         && let Some(mon) = tl.monitor.as_deref()
         && let Some(next) = names.get(mon)
     {
@@ -273,6 +276,11 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     if props.automation_armed.is_some() && !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
+    if props.monitor.is_some() && !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: monitoring is on the tracks of a timeline",
         ));
     }
     let t = p
@@ -393,6 +401,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         t.adc = a;
     }
     if props.monitor == Some(false)
+        && p.compound_path.is_empty()
         && let Some(tl) = p.timeline_mut()
         && tl.monitor.as_deref() == Some(id)
     {

@@ -1166,25 +1166,28 @@ impl Workspace {
         if let Some((from_id, kind)) = dragging_track.clone() {
             let down = ui.input(|i| i.pointer.primary_down());
             let ptr = ui.input(|i| i.pointer.interact_pos());
-            let same_kind: Vec<(usize, Rect)> = row_rects
+            let same_kind: Vec<usize> = rows
                 .iter()
-                .filter(|&&(r, _)| rows[r].kind == kind)
-                .copied()
+                .enumerate()
+                .filter(|(_, r)| r.kind == kind)
+                .map(|(i, _)| i)
                 .collect();
-            let src_slot = same_kind.iter().position(|&(r, _)| rows[r].id == from_id);
-            let target_slot = ptr.and_then(|pos| {
-                same_kind
+            let src_slot = same_kind.iter().position(|&r| rows[r].id == from_id);
+            let target = ptr.and_then(|pos| {
+                row_rects
                     .iter()
-                    .enumerate()
-                    .min_by(|(_, (_, a)), (_, (_, b))| {
+                    .filter(|&&(r, _)| rows[r].kind == kind)
+                    .min_by(|(_, a), (_, b)| {
                         (a.center().y - pos.y)
                             .abs()
                             .total_cmp(&(b.center().y - pos.y).abs())
                     })
-                    .map(|(i, _)| i)
+                    .and_then(|&(r, trect)| {
+                        let slot = same_kind.iter().position(|&i| i == r)?;
+                        Some((slot, trect))
+                    })
             });
-            let resolved = src_slot.zip(target_slot).and_then(|(s, t)| {
-                let trect = same_kind[t].1;
+            let resolved = src_slot.zip(target).and_then(|(s, (t, trect))| {
                 let above = ptr.is_some_and(|p| p.y < trect.center().y);
                 let dest = track_drop_target(s, t, above)?;
                 Some((dest, trect, above))
@@ -1200,7 +1203,7 @@ impl Workspace {
             } else {
                 *dragging_track = None;
                 if let Some((dest, _, _)) = resolved {
-                    moved = Some((from_id, rows[same_kind[dest].0].id.clone()));
+                    moved = Some((from_id, rows[same_kind[dest]].id.clone()));
                 }
             }
         }
