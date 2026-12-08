@@ -671,3 +671,71 @@ fn separable_resample_checks_both_endpoints_before_snapping_axis() {
         )
     );
 }
+
+#[test]
+fn uniform_ring_cursor_wraps_circularly_and_protects_concurrent_batches() {
+    use super::{RingCursor, RingStep};
+
+    let mut ring = RingCursor::new(256, 1024);
+    let b1 = [
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+    ];
+    let flush1 = ring.finish_batch(true, 0);
+    let b2 = [
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+        ring.allocate(100, 256, false),
+    ];
+    let flush2 = ring.finish_batch(true, 0);
+    let mut overlap = RingCursor::new(256, 1024);
+    let o1 = overlap.allocate(100, 256, true);
+    let o_flush = overlap.finish_batch(false, 0);
+    let o2 = overlap.allocate(600, 256, true);
+    let o3 = overlap.allocate(100, 256, true);
+    overlap.sync_epoch(1);
+    let o4 = overlap.allocate(600, 256, false);
+    let o5 = overlap.allocate(100, 256, false);
+    assert_eq!(
+        (b1, flush1, b2, flush2, (o1, o_flush, o2, o3, o4, o5)),
+        (
+            [
+                RingStep::Write(0),
+                RingStep::Write(256),
+                RingStep::Write(512),
+            ],
+            (0, 768),
+            [
+                RingStep::Write(768),
+                RingStep::Wrap {
+                    flush: (768, 1024),
+                    at: 0,
+                },
+                RingStep::Write(256),
+                RingStep::Write(512),
+                RingStep::Grow {
+                    flush: (0, 768),
+                    cap: 2048,
+                },
+            ],
+            (0, 256),
+            (
+                RingStep::Write(0),
+                (0, 256),
+                RingStep::Write(256),
+                RingStep::Grow {
+                    flush: (256, 1024),
+                    cap: 1024,
+                },
+                RingStep::Write(256),
+                RingStep::Wrap {
+                    flush: (0, 1024),
+                    at: 0,
+                },
+            ),
+        )
+    );
+}

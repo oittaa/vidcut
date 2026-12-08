@@ -535,6 +535,10 @@ fn packed_words(encoded: &wgpu::Texture) -> u64 {
     (u64::from(encoded.width()) * u64::from(encoded.height()) * 3).div_ceil(per_word)
 }
 
+const HELD_BINDS_KEPT: usize = 32;
+
+type HeldBindKey = (u8, wgpu::Texture, wgpu::Buffer);
+
 pub(super) struct Pipes {
     pub(super) deep: wgpu::TextureFormat,
     pack: wgpu::ComputePipeline,
@@ -546,6 +550,8 @@ pub(super) struct Pipes {
     luma: wgpu::ComputePipeline,
     luma16: wgpu::ComputePipeline,
     luma_f32: wgpu::ComputePipeline,
+    luma_sizes: Mutex<wgpu::Buffer>,
+    binds: Mutex<Lru<HeldBindKey, wgpu::BindGroup, HELD_BINDS_KEPT>>,
 }
 
 impl Pipes {
@@ -576,6 +582,12 @@ impl Pipes {
                 cache: None,
             })
         };
+        let luma_sizes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut small luma"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             deep,
             pack: made("pack"),
@@ -587,7 +599,16 @@ impl Pipes {
             luma: made("luma"),
             luma16: made("luma16"),
             luma_f32: made("luma_f32"),
+            luma_sizes: Mutex::new(luma_sizes),
+            binds: Mutex::new(Lru::default()),
         }
+    }
+
+    pub(super) fn clear_binds(&self) {
+        self.binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     pub(super) fn pack(
@@ -615,27 +636,39 @@ impl Pipes {
         encoded: &wgpu::Texture,
         buffer: &wgpu::Buffer,
     ) {
-        let view = encoded.create_view(&Default::default());
-        let pipeline = self.packer(encoded);
-        let (b_tex, b_buf) = if float_texture(encoded) {
-            (7, 8)
+        let (kind, pipeline, b_tex, b_buf) = if float_texture(encoded) {
+            (2u8, &self.pack_f32, 7, 8)
+        } else if sixteen_bit(encoded) {
+            (1u8, &self.pack16, 0, 1)
         } else {
-            (0, 1)
+            (0u8, &self.pack, 0, 1)
         };
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vidcut rgb"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: b_tex,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: b_buf,
-                    resource: buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let key: HeldBindKey = (kind, encoded.clone(), buffer.clone());
+        let bind = {
+            let mut cache = self.binds.lock().unwrap_or_else(PoisonError::into_inner);
+            match cache.get(&key) {
+                Some(bind) => bind.clone(),
+                None => {
+                    let view = encoded.create_view(&Default::default());
+                    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("vidcut rgb"),
+                        layout: &pipeline.get_bind_group_layout(0),
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: b_tex,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: b_buf,
+                                resource: buffer.as_entire_binding(),
+                            },
+                        ],
+                    });
+                    cache.insert(key, bind.clone());
+                    bind
+                }
+            }
+        };
         let (x, y) = if float_texture(encoded) {
             (encoded.width().div_ceil(16), encoded.height().div_ceil(16))
         } else {
@@ -659,27 +692,37 @@ impl Pipes {
         picture: &wgpu::Texture,
         depth: Depth,
     ) {
-        let view = picture.create_view(&Default::default());
-        let pipeline = self.unpacker(depth);
-        let (b_buf, b_tex) = match depth {
-            Depth::Float => (9, 10),
-            Depth::Sixteen => (2, 6),
-            Depth::Eight => (2, 3),
+        let (kind, pipeline, b_buf, b_tex) = match depth {
+            Depth::Float => (5u8, &self.unpack_f32, 9, 10),
+            Depth::Sixteen => (4u8, &self.unpack16, 2, 6),
+            Depth::Eight => (3u8, &self.unpack, 2, 3),
         };
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vidcut rgb"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: b_buf,
-                    resource: rgb.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: b_tex,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-            ],
-        });
+        let key: HeldBindKey = (kind, picture.clone(), rgb.clone());
+        let bind = {
+            let mut cache = self.binds.lock().unwrap_or_else(PoisonError::into_inner);
+            match cache.get(&key) {
+                Some(bind) => bind.clone(),
+                None => {
+                    let view = picture.create_view(&Default::default());
+                    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("vidcut rgb"),
+                        layout: &pipeline.get_bind_group_layout(0),
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: b_buf,
+                                resource: rgb.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: b_tex,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                        ],
+                    });
+                    cache.insert(key, bind.clone());
+                    bind
+                }
+            }
+        };
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
@@ -688,24 +731,6 @@ impl Pipes {
             picture.height().div_ceil(16),
             1,
         );
-    }
-
-    fn packer(&self, encoded: &wgpu::Texture) -> &wgpu::ComputePipeline {
-        if float_texture(encoded) {
-            &self.pack_f32
-        } else if sixteen_bit(encoded) {
-            &self.pack16
-        } else {
-            &self.pack
-        }
-    }
-
-    fn unpacker(&self, depth: Depth) -> &wgpu::ComputePipeline {
-        match depth {
-            Depth::Float => &self.unpack_f32,
-            Depth::Sixteen => &self.unpack16,
-            Depth::Eight => &self.unpack,
-        }
     }
 
     fn lumas(&self, depth: Depth) -> &wgpu::ComputePipeline {
@@ -730,12 +755,10 @@ impl Pipes {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let sizes = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vidcut small luma"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let sizes = self
+            .luma_sizes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         queue.write_buffer(&sizes, 0, &[w, h, ow, oh].map(u32::to_le_bytes).concat());
         let pipeline = self.lumas(depth);
         let b_rgb = if depth == Depth::Float { 9 } else { 2 };
@@ -765,6 +788,7 @@ impl Pipes {
             pass.dispatch_workgroups(words.div_ceil(64) as u32, 1, 1);
         }
         queue.submit([encoder.finish()]);
+        drop(sizes);
         small
     }
 }

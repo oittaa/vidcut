@@ -5,13 +5,12 @@ use std::sync::{Arc, PoisonError};
 use crate::cuda::PlaneCopy;
 use crate::hw::Kind;
 use crate::player::{Layout, Picture, Sampling};
-use vidcut_core::lru::Lru;
 use vidcut_core::model::TimelineSpace;
 use vidcut_core::place::{Placing, Program};
 
 #[cfg(any(target_os = "linux", windows))]
 use super::acquire;
-use super::gpu::{Gpu, MAX_SHARED, PictureBind, SLOT_BINDS_KEPT};
+use super::gpu::{Gpu, MAX_SHARED, PictureBind};
 #[cfg(target_os = "macos")]
 use super::import::videotoolbox_formats;
 #[cfg(windows)]
@@ -38,8 +37,8 @@ pub(super) struct Planes {
     pub(super) u: wgpu::Texture,
     v: wgpu::Texture,
     a: wgpu::Texture,
-    y_view: wgpu::TextureView,
-    u_view: wgpu::TextureView,
+    pub(super) y_view: wgpu::TextureView,
+    pub(super) u_view: wgpu::TextureView,
     v_view: wgpu::TextureView,
     a_view: wgpu::TextureView,
 }
@@ -77,19 +76,9 @@ pub(super) struct Converted {
     key: (u32, u32, u32),
 }
 
-type SlotBindKey = (
-    wgpu::Buffer,
-    wgpu::TextureView,
-    wgpu::TextureView,
-    wgpu::TextureView,
-    wgpu::TextureView,
-    wgpu::TextureView,
-);
-
 #[derive(Default)]
 pub(super) struct Slot {
     pub(super) planes: Option<Planes>,
-    pub(super) params: Option<wgpu::Buffer>,
     pub(super) shared: Vec<shared::Shared>,
     pub(super) filled: Option<usize>,
     pub(super) unshared: bool,
@@ -117,10 +106,8 @@ pub(super) struct Slot {
     pub(super) converted: Option<Converted>,
     pub(super) converted_from: Option<ConvertedFrom>,
     pub(super) composer: Option<blur::Composer>,
-    pub(super) composed_params: Option<wgpu::Buffer>,
     pub(super) own: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(super) around: Option<Box<[Slot; 2]>>,
-    pub(super) binds: Lru<SlotBindKey, wgpu::BindGroup, SLOT_BINDS_KEPT>,
     pub(super) resampler: blur::ResampleScratch,
     pub(super) resampled_key: Option<(
         std::sync::Weak<Picture>,
@@ -186,14 +173,6 @@ impl Slot {
     ) -> PictureBind {
         self.filled = None;
         self.upload(gpu, picture, encoder);
-        let params = self.params.get_or_insert_with(|| {
-            gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("vidcut picture"),
-                size: PARAMS as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        });
         let cover = self.views.as_ref().map_or((1.0, 1.0), |&(_, _, (w, h))| {
             (
                 f64::from(picture.width()) / f64::from(w),
@@ -278,25 +257,15 @@ impl Slot {
             (halvings, alpha),
             origin,
         );
-        gpu.queue.write_buffer(params, 0, &bytes);
-        let params_buf = params.clone();
-        let composed_buf = match plan.is_plain() {
+        let (params_buf, params_off) = gpu.write_uniform(&bytes, PARAMS as u64);
+        let composed_at = match plan.is_plain() {
             true => None,
             false => {
-                let buffer = self.composed_params.get_or_insert_with(|| {
-                    gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("vidcut composed"),
-                        size: PARAMS as u64,
-                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    })
-                });
-                let mut bytes = bytes.clone();
+                let mut bytes = bytes;
                 bytes[COMPOSED_ALPHA..COMPOSED_ALPHA + 4].copy_from_slice(&3_u32.to_le_bytes());
                 bytes[COMPOSED_MODE..COMPOSED_MODE + 4].copy_from_slice(&2.0_f32.to_le_bytes());
                 bytes[PARAMS - 4..PARAMS].copy_from_slice(&0.0_f32.to_le_bytes());
-                gpu.queue.write_buffer(buffer, 0, &bytes);
-                Some(buffer.clone())
+                Some(gpu.write_uniform(&bytes, PARAMS as u64))
             }
         };
         let planes = self.planes.as_ref().expect("uploaded");
@@ -314,7 +283,7 @@ impl Slot {
         );
         if inline_convert {
             if self.converted.take().is_some() {
-                self.binds.clear();
+                gpu.clear_picture_binds();
             }
             self.converted_from = None;
             if self.resampled_key.is_some() {
@@ -355,66 +324,14 @@ impl Slot {
             });
             self.converted_from = None;
             self.resampled_key = None;
-            self.binds.clear();
+            gpu.clear_picture_binds();
         }
-        let mut bound = |params: &wgpu::Buffer, halved: &wgpu::TextureView| -> PictureBind {
-            let key: SlotBindKey = (
-                params.clone(),
-                y.clone(),
-                u.clone(),
-                v.clone(),
-                a.clone(),
-                halved.clone(),
-            );
-            let group = match self.binds.get(&key) {
-                Some(group) => group.clone(),
-                None => {
-                    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("vidcut picture"),
-                        layout: &gpu.layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                    buffer: params,
-                                    offset: 0,
-                                    size: std::num::NonZeroU64::new(PARAMS as u64),
-                                }),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(&y),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::TextureView(&u),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::TextureView(&v),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 4,
-                                resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 7,
-                                resource: wgpu::BindingResource::TextureView(&a),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 8,
-                                resource: wgpu::BindingResource::TextureView(halved),
-                            },
-                        ],
-                    });
-                    self.binds.insert(key, group.clone());
-                    group
-                }
-            };
-            PictureBind { group, offset: 0 }
+        let bound = |at: (&wgpu::Buffer, u32), halved: &wgpu::TextureView| -> PictureBind {
+            gpu.picture_bind_at(at, [&y, &u, &v, &a, halved])
         };
+        let params_at = (&params_buf, params_off);
         if inline_convert {
-            return bound(&params_buf, &gpu.blank);
+            return bound(params_at, &gpu.blank);
         }
         let alpha_out = (how.1 & ALPHA_OUT) != 0;
         let composed_lens = if plan.is_plain() {
@@ -455,7 +372,7 @@ impl Slot {
                     pass.set_bind_group(1, &table, &[]);
                     pass.draw(0..3, 0..1);
                 };
-            let blank_bind = bound(&params_buf, &gpu.blank);
+            let blank_bind = bound(params_at, &gpu.blank);
             match picture.woven().filter(|_| weave) {
                 Some(woven) => {
                     if self
@@ -492,51 +409,16 @@ impl Slot {
                         .after
                         .as_ref()
                         .map(|p| last.converted_view(gpu, p, how.2, encoder));
-                    let three = PictureBind {
-                        group: gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("vidcut weave"),
-                            layout: &gpu.layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                        buffer: &params_buf,
-                                        offset: 0,
-                                        size: std::num::NonZeroU64::new(PARAMS as u64),
-                                    }),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::TextureView(
-                                        before.as_ref().unwrap_or(&own),
-                                    ),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 2,
-                                    resource: wgpu::BindingResource::TextureView(&own),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 3,
-                                    resource: wgpu::BindingResource::TextureView(
-                                        after.as_ref().unwrap_or(&own),
-                                    ),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 4,
-                                    resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 7,
-                                    resource: wgpu::BindingResource::TextureView(&a),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 8,
-                                    resource: wgpu::BindingResource::TextureView(&gpu.blank),
-                                },
-                            ],
-                        }),
-                        offset: 0,
-                    };
+                    let three = gpu.picture_bind_at(
+                        params_at,
+                        [
+                            before.as_ref().unwrap_or(&own),
+                            &own,
+                            after.as_ref().unwrap_or(&own),
+                            &a,
+                            &gpu.blank,
+                        ],
+                    );
                     draw(encoder, &mips[0], &gpu.weaving, &three);
                 }
                 None => convert(encoder, &mips[0], &blank_bind),
@@ -547,17 +429,17 @@ impl Slot {
                     1 => (h, w),
                     _ => (w, h),
                 };
-                let mip0_bind = bound(&params_buf, &mips[0]);
+                let mip0_bind = bound(params_at, &mips[0]);
                 let composer = self.composer.get_or_insert_with(Default::default);
                 let canvas = composer.canvas(gpu, upright_c);
                 draw(encoder, canvas, &gpu.composing_in, &mip0_bind);
                 composer.compose(gpu, plan, encoder);
                 let canvas_view = composer.canvas(gpu, upright_c).clone();
-                let canvas_bind = bound(&params_buf, &canvas_view);
+                let canvas_bind = bound(params_at, &canvas_view);
                 draw(encoder, &mips[0], &gpu.composing_out, &canvas_bind);
             }
             for k in 1..wanted.2 as usize {
-                let prev_bind = bound(&params_buf, &mips[k - 1]);
+                let prev_bind = bound(params_at, &mips[k - 1]);
                 draw(encoder, &mips[k], &gpu.halving, &prev_bind);
             }
             self.converted_from = Some((
@@ -569,7 +451,9 @@ impl Slot {
             ));
             self.resampled_key = None;
         }
-        let shown_params = composed_buf.as_ref().unwrap_or(&params_buf);
+        let shown_at = composed_at
+            .as_ref()
+            .map_or(params_at, |(buf, off)| (buf, *off));
         match resample_spec {
             Some(spec) => {
                 let resampled_hit = converted_hit
@@ -595,14 +479,14 @@ impl Slot {
                         view
                     }
                 };
-                bound(shown_params, &view)
+                bound(shown_at, &view)
             }
             None => {
                 if self.resampled_key.is_some() {
                     self.resampled_key = None;
                     self.resampler.clear();
                 }
-                bound(shown_params, &converted_view)
+                bound(shown_at, &converted_view)
             }
         }
     }
@@ -1084,7 +968,7 @@ impl Slot {
         let key = (layout, w, h, wide, alpha, matte);
         if self.planes.as_ref().is_none_or(|p| p.key != key) {
             self.written = None;
-            self.binds.clear();
+            gpu.clear_picture_binds();
             let (one, two, four) = if wide {
                 (
                     wgpu::TextureFormat::R16Unorm,

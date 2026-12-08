@@ -258,6 +258,7 @@ impl Screen {
                 .chain([pending.encoder.finish()])
                 .chain(pending.released),
         );
+        drop(pending.batch);
         self.blurred.submitted();
         self.shots.submitted(gpu, submission.clone());
         let count = pending.layers.min(self.slots.len());
@@ -361,6 +362,7 @@ impl Screen {
                 }
             }
         }
+        let batch = gpu.begin_batch();
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -906,6 +908,7 @@ impl Screen {
             acquired,
             released,
             layers: layer_count,
+            batch,
         };
         if defer {
             self.pending = Some(pending);
@@ -958,6 +961,7 @@ impl Screen {
         {
             self.wide = Some(Wide::new(gpu, size, colors));
         }
+        let batch = gpu.begin_batch();
         self.lettered(gpu, titles, size, colors);
         self.keep_after(gpu, size, colors);
         let mut encoder = gpu
@@ -1003,6 +1007,7 @@ impl Screen {
             acquired: Vec::new(),
             released: Vec::new(),
             layers: 0,
+            batch,
         };
         if defer {
             self.pending = Some(pending);
@@ -1058,7 +1063,7 @@ impl Screen {
                 self.letters.push(Letters::new(gpu, &t.picture, t.nth));
             }
         }
-        for l in &self.letters {
+        for l in &mut self.letters {
             if let Some(t) = titles.iter().find(|t| l.shows(t)) {
                 l.place(gpu, size, t, colors);
             }

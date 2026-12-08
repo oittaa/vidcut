@@ -1,4 +1,5 @@
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use vidcut_core::lru::Lru;
 use vidcut_core::place::{Level, Placing, Program, Work, Working};
@@ -62,32 +63,170 @@ const BLUR_LARGE_BIND: u64 = 16384;
 
 const STEP_BINDS_KEPT: usize = 128;
 
+const COMPUTE_BINDS_KEPT: usize = 16;
+
 const STORAGE_SLOTS: usize = 32;
+
+pub(super) struct BatchTracker {
+    state: AtomicU64,
+}
+
+impl BatchTracker {
+    pub(super) fn new() -> Self {
+        Self {
+            state: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn begin(self: &Arc<Self>) -> UniformBatch {
+        self.state.fetch_add(1, Ordering::AcqRel);
+        UniformBatch {
+            tracker: Arc::clone(self),
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> (u32, u32) {
+        let v = self.state.load(Ordering::Acquire);
+        ((v & 0xffff_ffff) as u32, (v >> 32) as u32)
+    }
+
+    fn end(&self) {
+        let mut cur = self.state.load(Ordering::Acquire);
+        loop {
+            let open = cur & 0xffff_ffff;
+            let epoch = cur >> 32;
+            let next = if open <= 1 {
+                epoch.wrapping_add(1) << 32
+            } else {
+                (epoch << 32) | (open - 1)
+            };
+            match self
+                .state
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+}
+
+pub(super) struct UniformBatch {
+    tracker: Arc<BatchTracker>,
+}
+
+impl Drop for UniformBatch {
+    fn drop(&mut self) {
+        self.tracker.end();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RingStep {
+    Write(usize),
+    Wrap { flush: (usize, usize), at: usize },
+    Grow { flush: (usize, usize), cap: usize },
+}
+
+pub(super) struct RingCursor {
+    align: usize,
+    cap: usize,
+    cursor: usize,
+    dirty: usize,
+    batch: usize,
+    epoch: u32,
+}
+
+impl RingCursor {
+    pub(super) fn new(align: usize, capacity: usize) -> Self {
+        let align = align.max(256);
+        let cap = capacity.next_multiple_of(align).max(align);
+        Self {
+            align,
+            cap,
+            cursor: 0,
+            dirty: 0,
+            batch: 0,
+            epoch: 0,
+        }
+    }
+
+    pub(super) fn cap(&self) -> usize {
+        self.cap
+    }
+
+    pub(super) fn sync_epoch(&mut self, epoch: u32) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.batch = 0;
+        }
+    }
+
+    pub(super) fn allocate(&mut self, len: usize, bind_size: usize, concurrent: bool) -> RingStep {
+        let need = len.next_multiple_of(self.align).max(self.align);
+        let window = bind_size.max(need);
+        if self.cursor + window > self.cap || self.batch + window > self.cap {
+            let flush = (self.dirty, self.cursor);
+            let gap = self.cap - self.cursor;
+            if self.batch + gap + window <= self.cap {
+                self.batch += gap + need;
+                self.cursor = need;
+                self.dirty = 0;
+                return RingStep::Wrap { flush, at: 0 };
+            }
+            let next_cap = if concurrent {
+                self.cap.max(window * 4)
+            } else {
+                (self.cap * 2).max(window * 4)
+            }
+            .next_multiple_of(self.align);
+            self.cap = next_cap;
+            self.cursor = need;
+            self.dirty = 0;
+            self.batch = need;
+            return RingStep::Grow {
+                flush,
+                cap: next_cap,
+            };
+        }
+        let at = self.cursor;
+        self.cursor += need;
+        self.batch += need;
+        RingStep::Write(at)
+    }
+
+    pub(super) fn finish_batch(&mut self, reset: bool, epoch: u32) -> (usize, usize) {
+        let flush = (self.dirty, self.cursor);
+        self.dirty = self.cursor;
+        if reset || self.epoch != epoch {
+            self.batch = 0;
+            self.epoch = epoch;
+        }
+        flush
+    }
+}
 
 pub(super) struct UniformRing {
     buffer: wgpu::Buffer,
     mirror: Vec<u8>,
-    align: usize,
-    cursor: usize,
-    dirty: usize,
+    state: RingCursor,
 }
 
 impl UniformRing {
     pub(super) fn new(device: &wgpu::Device, label: &'static str, capacity: usize) -> Self {
-        let align = device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
-        let capacity = capacity.next_multiple_of(align);
+        let align = device.limits().min_uniform_buffer_offset_alignment as usize;
+        let state = RingCursor::new(align, capacity);
+        let cap = state.cap();
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
-            size: capacity as u64,
+            size: cap as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {
             buffer,
-            mirror: vec![0; capacity],
-            align,
-            cursor: 0,
-            dirty: 0,
+            mirror: vec![0; cap],
+            state,
         }
     }
 
@@ -98,44 +237,54 @@ impl UniformRing {
         label: &'static str,
         bytes: &[u8],
         bind_size: u64,
+        tracker: &BatchTracker,
     ) -> (wgpu::Buffer, u32, bool) {
-        let need = bytes.len().next_multiple_of(self.align).max(self.align);
-        let window = (bind_size as usize).max(need);
+        let (open, epoch) = tracker.snapshot();
+        self.state.sync_epoch(epoch);
         let mut rotated = false;
-        if self.cursor + window > self.mirror.len() {
-            self.flush(queue);
-            let next_cap = self
-                .mirror
-                .len()
-                .max(window * 4)
-                .next_multiple_of(self.align);
-            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: next_cap as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            if self.mirror.len() < next_cap {
-                self.mirror.resize(next_cap, 0);
+        let at = match self
+            .state
+            .allocate(bytes.len(), bind_size as usize, open > 1)
+        {
+            RingStep::Write(at) => at,
+            RingStep::Wrap {
+                flush: (lo, hi),
+                at,
+            } => {
+                if hi > lo {
+                    queue.write_buffer(&self.buffer, lo as u64, &self.mirror[lo..hi]);
+                }
+                at
             }
-            self.cursor = 0;
-            self.dirty = 0;
-            rotated = true;
-        }
-        let at = self.cursor;
+            RingStep::Grow {
+                flush: (lo, hi),
+                cap,
+            } => {
+                if hi > lo {
+                    queue.write_buffer(&self.buffer, lo as u64, &self.mirror[lo..hi]);
+                }
+                self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: cap as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                if self.mirror.len() < cap {
+                    self.mirror.resize(cap, 0);
+                }
+                rotated = true;
+                0
+            }
+        };
         self.mirror[at..at + bytes.len()].copy_from_slice(bytes);
-        self.cursor += need;
         (self.buffer.clone(), at as u32, rotated)
     }
 
-    pub(super) fn flush(&mut self, queue: &wgpu::Queue) {
-        if self.cursor > self.dirty {
-            queue.write_buffer(
-                &self.buffer,
-                self.dirty as u64,
-                &self.mirror[self.dirty..self.cursor],
-            );
-            self.dirty = self.cursor;
+    pub(super) fn flush(&mut self, queue: &wgpu::Queue, tracker: &BatchTracker) {
+        let (open, epoch) = tracker.snapshot();
+        let (lo, hi) = self.state.finish_batch(open == 0, epoch);
+        if hi > lo {
+            queue.write_buffer(&self.buffer, lo as u64, &self.mirror[lo..hi]);
         }
     }
 }
@@ -184,6 +333,8 @@ impl StoragePool {
         self.next = 0;
     }
 }
+
+type ComputeBindKey = (u8, Option<wgpu::TextureView>, wgpu::Buffer);
 
 type StepBindKey = (
     wgpu::Buffer,
@@ -258,6 +409,7 @@ pub(super) struct Pipes {
     escape_init: wgpu::Buffer,
     ring: Mutex<UniformRing>,
     binds: Mutex<Lru<StepBindKey, wgpu::BindGroup, STEP_BINDS_KEPT>>,
+    compute_binds: Mutex<Lru<ComputeBindKey, wgpu::BindGroup, COMPUTE_BINDS_KEPT>>,
     resample_tables: Mutex<ResampleTables>,
 }
 
@@ -420,21 +572,26 @@ impl Pipes {
             escape_init,
             ring: Mutex::new(UniformRing::new(device, "vidcut blur", BLUR_RING_BYTES)),
             binds: Mutex::new(Lru::default()),
+            compute_binds: Mutex::new(Lru::default()),
             resample_tables: Mutex::new(Lru::default()),
             layout,
             reading,
         }
     }
 
-    pub(super) fn flush(&self, queue: &wgpu::Queue) {
+    pub(super) fn flush(&self, queue: &wgpu::Queue, tracker: &BatchTracker) {
         self.ring
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .flush(queue);
+            .flush(queue, tracker);
     }
 
     pub(super) fn clear_binds(&self) {
         self.binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.compute_binds
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
@@ -492,14 +649,34 @@ fn flag(on: bool) -> f64 {
     if on { 1.0 } else { 0.0 }
 }
 
-fn pass_bytes(pass: &Pass, down: bool, border: u32, more: [f64; 4], window: [f64; 4]) -> Vec<u8> {
-    let mut out = float_bytes(&pass.spread);
-    for v in [u32::from(down), pass.step, pass.taps, border] {
-        out.extend_from_slice(&v.to_le_bytes());
+fn pass_bytes_arr(
+    pass: &Pass,
+    down: bool,
+    border: u32,
+    more: [f64; 4],
+    window: [f64; 4],
+) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (k, v) in pass.spread.into_iter().enumerate() {
+        out[4 * k..4 * k + 4].copy_from_slice(&(v as f32).to_le_bytes());
     }
-    out.extend(float_bytes(&more));
-    out.extend(float_bytes(&window));
+    for (k, v) in [u32::from(down), pass.step, pass.taps, border]
+        .into_iter()
+        .enumerate()
+    {
+        out[16 + 4 * k..20 + 4 * k].copy_from_slice(&v.to_le_bytes());
+    }
+    for (k, v) in more.into_iter().enumerate() {
+        out[32 + 4 * k..36 + 4 * k].copy_from_slice(&(v as f32).to_le_bytes());
+    }
+    for (k, v) in window.into_iter().enumerate() {
+        out[48 + 4 * k..52 + 4 * k].copy_from_slice(&(v as f32).to_le_bytes());
+    }
     out
+}
+
+fn pass_bytes(pass: &Pass, down: bool, border: u32, more: [f64; 4], window: [f64; 4]) -> Vec<u8> {
+    pass_bytes_arr(pass, down, border, more, window).to_vec()
 }
 
 pub(super) struct Texture {
@@ -987,7 +1164,14 @@ fn draw_step_in(
         .ring
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .write(&gpu.device, &gpu.queue, "vidcut blur", bytes, bind_size);
+        .write(
+            &gpu.device,
+            &gpu.queue,
+            "vidcut blur",
+            bytes,
+            bind_size,
+            &gpu.batches,
+        );
     let key: StepBindKey = (
         params.clone(),
         bind_size,
@@ -1008,7 +1192,7 @@ fn draw_step_in(
                 binding,
                 resource: wgpu::BindingResource::TextureView(view),
             };
-            let mut entries = vec![
+            let base = [
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -1022,19 +1206,31 @@ fn draw_step_in(
                 texture(14, views.second),
                 texture(15, views.mask),
             ];
-            entries.extend(views.cells.map(|buffer| wgpu::BindGroupEntry {
-                binding: 3,
-                resource: buffer.as_entire_binding(),
-            }));
-            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("vidcut blur"),
-                layout: if views.cells.is_some() {
-                    &pipes.reading
-                } else {
-                    &pipes.layout
-                },
-                entries: &entries,
-            });
+            let bind = match views.cells {
+                Some(buffer) => {
+                    let entries = [
+                        base[0].clone(),
+                        base[1].clone(),
+                        base[2].clone(),
+                        base[3].clone(),
+                        base[4].clone(),
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: buffer.as_entire_binding(),
+                        },
+                    ];
+                    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("vidcut blur"),
+                        layout: &pipes.reading,
+                        entries: &entries,
+                    })
+                }
+                None => gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut blur"),
+                    layout: &pipes.layout,
+                    entries: &base,
+                }),
+            };
             cache.insert(key, bind.clone());
             bind
         }
@@ -1067,19 +1263,24 @@ fn blurred_between<'a>(
     gpu: &Gpu,
     (ways, border): (&[(Pass, bool)], u32),
     (first, window): ([f64; 4], [f64; 4]),
-    textures: (&'a Texture, &'a Texture),
+    (a, b): (&'a Texture, &'a Texture),
     encoder: &mut wgpu::CommandEncoder,
 ) -> &'a Texture {
-    let bytes: Vec<Vec<u8>> = ways
-        .iter()
-        .enumerate()
-        .map(|(j, (pass, down))| {
-            let more = if j == 0 { first } else { [0.0; 4] };
-            pass_bytes(pass, *down, border, more, window)
-        })
-        .collect();
-    let steps: Vec<_> = bytes.iter().map(|b| (&gpu.blur().blur, &b[..])).collect();
-    stepped_between(gpu, &steps, textures, encoder)
+    let (mut from, mut to) = (a, b);
+    let pipe = &gpu.blur().blur;
+    for (j, &(pass, down)) in ways.iter().enumerate() {
+        let more = if j == 0 { first } else { [0.0; 4] };
+        let bytes = pass_bytes_arr(&pass, down, border, more, window);
+        draw_step(
+            gpu,
+            (pipe, &bytes),
+            Views::same(&from.view),
+            &to.view,
+            encoder,
+        );
+        std::mem::swap(&mut from, &mut to);
+    }
+    from
 }
 
 fn landed(
