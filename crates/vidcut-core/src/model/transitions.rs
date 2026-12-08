@@ -298,6 +298,163 @@ pub const WHITE: [u8; 3] = [255, 255, 255];
 
 pub const MAX_BORDER: f64 = 0.25;
 
+/// A gain curve for an audio cross fade (decision D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeGain {
+    /// Equal power (`sqrt(x)`): +3 dB at the middle.
+    #[serde(rename = "plus_3_db")]
+    Plus3Db,
+    /// Equal gain (`x`): 0 dB at the middle.
+    #[default]
+    #[serde(rename = "zero_db")]
+    ZeroDb,
+    /// Dipped (`x^1.5`): -3 dB at the middle.
+    #[serde(rename = "minus_3_db")]
+    Minus3Db,
+}
+
+impl FadeGain {
+    pub const ALL: [Self; 3] = [Self::Plus3Db, Self::Minus3Db, Self::ZeroDb];
+    pub const CHOICES: [Self; 3] = [Self::ZeroDb, Self::Plus3Db, Self::Minus3Db];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Plus3Db => "+3 dB",
+            Self::ZeroDb => "0 dB",
+            Self::Minus3Db => "-3 dB",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Plus3Db => "Cross Fade +3 dB",
+            Self::ZeroDb => "Cross Fade 0 dB",
+            Self::Minus3Db => "Cross Fade -3 dB",
+        }
+    }
+
+    pub const fn render_curve(self) -> crate::render::Curve {
+        match self {
+            Self::Plus3Db => crate::render::Curve::Plus3Db,
+            Self::ZeroDb => crate::render::Curve::ZeroDb,
+            Self::Minus3Db => crate::render::Curve::Minus3Db,
+        }
+    }
+}
+
+/// How the sounds of an audio transition cross fade (decision D50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AudioTransition {
+    /// A cross fade whose preset curve is `curve` (`plus_3_db`, `zero_db` or
+    /// `minus_3_db`). `fade_in` and `fade_out` override the incoming and
+    /// outgoing curves independently; left out, each follows `curve`.
+    CrossFade {
+        #[serde(default)]
+        curve: FadeGain,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fade_in: Option<FadeGain>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fade_out: Option<FadeGain>,
+    },
+}
+
+impl Default for AudioTransition {
+    fn default() -> Self {
+        Self::cross_fade(FadeGain::ZeroDb)
+    }
+}
+
+impl AudioTransition {
+    pub const fn cross_fade(curve: FadeGain) -> Self {
+        Self::CrossFade {
+            curve,
+            fade_in: None,
+            fade_out: None,
+        }
+    }
+
+    pub const fn curve(self) -> FadeGain {
+        match self {
+            Self::CrossFade { curve, .. } => curve,
+        }
+    }
+
+    pub const fn in_curve(self) -> FadeGain {
+        match self {
+            Self::CrossFade { curve, fade_in, .. } => match fade_in {
+                Some(g) => g,
+                None => curve,
+            },
+        }
+    }
+
+    pub const fn out_curve(self) -> FadeGain {
+        match self {
+            Self::CrossFade {
+                curve, fade_out, ..
+            } => match fade_out {
+                Some(g) => g,
+                None => curve,
+            },
+        }
+    }
+
+    pub const fn with_fade_in(self, gain: FadeGain) -> Self {
+        let Self::CrossFade {
+            curve, fade_out, ..
+        } = self;
+        Self::CrossFade {
+            curve,
+            fade_in: Some(gain),
+            fade_out,
+        }
+        .normalized()
+    }
+
+    pub const fn with_fade_out(self, gain: FadeGain) -> Self {
+        let Self::CrossFade { curve, fade_in, .. } = self;
+        Self::CrossFade {
+            curve,
+            fade_in,
+            fade_out: Some(gain),
+        }
+        .normalized()
+    }
+
+    pub const fn normalized(self) -> Self {
+        const fn same(a: FadeGain, b: FadeGain) -> bool {
+            matches!(
+                (a, b),
+                (FadeGain::Plus3Db, FadeGain::Plus3Db)
+                    | (FadeGain::ZeroDb, FadeGain::ZeroDb)
+                    | (FadeGain::Minus3Db, FadeGain::Minus3Db)
+            )
+        }
+        let Self::CrossFade {
+            curve,
+            fade_in,
+            fade_out,
+        } = self;
+        Self::CrossFade {
+            curve,
+            fade_in: match fade_in {
+                Some(g) if !same(g, curve) => Some(g),
+                _ => None,
+            },
+            fade_out: match fade_out {
+                Some(g) if !same(g, curve) => Some(g),
+                _ => None,
+            },
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        self.curve().title()
+    }
+}
+
 /// How a wipe, a Push, a Slide or a Smooth Cut goes over its frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

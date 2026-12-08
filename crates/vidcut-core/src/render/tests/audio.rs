@@ -467,3 +467,38 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
     let ended = flatten_led(&p, 40, 80).unwrap();
     assert_eq!(ended.lead, 0);
 }
+
+#[test]
+fn a_cross_fade_with_mixed_fade_in_and_fade_out_applies_each_curve() {
+    let mut f = fixture();
+    f.append("m1", 0, 50);
+    f.append("m2", 10, 60);
+    req(
+        &mut f,
+        "edit.dissolve",
+        json!({
+            "at": 50,
+            "track": "A1",
+            "picture": false,
+            "sound": true,
+            "audio_transition": {
+                "type": "cross_fade",
+                "curve": "plus_3_db",
+                "fade_in": "zero_db",
+                "fade_out": "minus_3_db"
+            }
+        }),
+    );
+    let p = f.editor.project();
+    let plan = flatten(p, 0, p.end()).unwrap();
+    let fades: Vec<(bool, Curve)> = plan
+        .audio
+        .iter()
+        .flat_map(|t| t.iter())
+        .filter_map(|p| match p {
+            AudioPiece::Source { fade: Some(fd), .. } => Some((fd.falling, fd.curve)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fades, vec![(true, Curve::Minus3Db), (false, Curve::ZeroDb)]);
+}

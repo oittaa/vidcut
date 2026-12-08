@@ -971,11 +971,15 @@ fn row_lanes(
         let tail = out_of.map_or(end, |f| f.frames.0).max(head);
         let abs = |t: i64| s.fps.frame_to_sample(t, s.sample_rate);
         let fade = |f: Option<&transitions::Playing>, x: i64, falling: bool| {
-            f.map(|f| Fade {
-                at: abs(a) + sample(x) - abs(f.frames.0),
-                of: abs(f.frames.1) - abs(f.frames.0),
-                falling,
-                curve: transitions::cross_fade(f.transition).expect("plays"),
+            f.map(|f| {
+                let (out_curve, in_curve) =
+                    transitions::cross_fade_curves(f.transition).expect("plays");
+                Fade {
+                    at: abs(a) + sample(x) - abs(f.frames.0),
+                    of: abs(f.frames.1) - abs(f.frames.0),
+                    falling,
+                    curve: if falling { out_curve } else { in_curve },
+                }
             })
         };
         let mut own = clip_fades(c, s.fps, s.sample_rate);

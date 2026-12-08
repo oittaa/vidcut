@@ -892,7 +892,7 @@ impl Workspace {
         p: &Project,
         e: EditSel,
     ) -> Option<vidcut_core::model::Transition> {
-        geometry::picture_transition(p, p.track(&e.track.id())?, e.at).cloned()
+        geometry::track_transition(p, p.track(&e.track.id())?, e.at).cloned()
     }
 
     pub(super) fn cut_media(&self, p: &Project, moved: Option<i64>) -> (bool, bool) {
@@ -990,7 +990,12 @@ impl Workspace {
             p.track(&track).and_then(|tr| {
                 tr.clips
                     .iter()
-                    .map(|c| c.end())
+                    .flat_map(|c| {
+                        transition
+                            .then_some(c.start)
+                            .into_iter()
+                            .chain(Some(c.end()))
+                    })
                     .min_by_key(|&e| ((e - at).abs(), e))
             })
         };

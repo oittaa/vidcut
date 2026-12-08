@@ -7,6 +7,7 @@ use super::workspace::{Workspace, dim};
 pub enum Bin {
     Toolbox,
     VideoTransitions,
+    AudioTransitions,
     Titles,
     Generators,
     Effects,
@@ -15,9 +16,10 @@ pub enum Bin {
     AudioFx,
 }
 
-const BINS: [(Bin, &str, bool); 8] = [
+const BINS: [(Bin, &str, bool); 9] = [
     (Bin::Toolbox, "Toolbox", false),
     (Bin::VideoTransitions, "Video Transitions", true),
+    (Bin::AudioTransitions, "Audio Transitions", true),
     (Bin::Titles, "Titles", true),
     (Bin::Generators, "Generators", true),
     (Bin::Effects, "Effects", true),
@@ -34,12 +36,14 @@ impl Bin {
         match self {
             Bin::Toolbox => &[
                 Bin::VideoTransitions,
+                Bin::AudioTransitions,
                 Bin::Titles,
                 Bin::Generators,
                 Bin::Effects,
             ],
             Bin::OpenFx | Bin::Filters => &[Bin::Filters],
             Bin::VideoTransitions => &[Bin::VideoTransitions],
+            Bin::AudioTransitions => &[Bin::AudioTransitions],
             Bin::Titles => &[Bin::Titles],
             Bin::Generators => &[Bin::Generators],
             Bin::Effects => &[Bin::Effects],
@@ -134,6 +138,12 @@ impl Workspace {
                 }
                 self.transitions_cards(ui, flat);
             }
+            Bin::AudioTransitions => {
+                if flat {
+                    ui.label(RichText::new("Audio Transitions").strong());
+                }
+                self.audio_transitions_cards(ui, flat);
+            }
             Bin::Titles => self.titles_cards(ui, flat),
             Bin::Generators => self.generators_cards(ui, flat),
             Bin::Effects => self.effect_cards(ui, flat, (true, false)),
@@ -141,5 +151,23 @@ impl Workspace {
             Bin::AudioFx => self.audio_plugin_cards(ui, flat),
             Bin::Toolbox | Bin::OpenFx => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::request::GuiPanel;
+
+    use super::Bin;
+    use crate::gui::edit_page::EditPage;
+
+    #[test]
+    fn audio_transitions_panel_opens_its_bin_inside_toolbox() {
+        assert!(Bin::Toolbox.parts().contains(&Bin::AudioTransitions));
+        let mut page = EditPage::default();
+        assert!(page.show(GuiPanel::AudioTransitions));
+        assert_eq!(page.bin, Bin::AudioTransitions);
+        assert_eq!(page.open(GuiPanel::AudioTransitions), Some(true));
+        assert_eq!(page.open(GuiPanel::Transitions), Some(false));
     }
 }
