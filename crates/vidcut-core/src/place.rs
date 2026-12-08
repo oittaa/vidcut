@@ -1578,11 +1578,19 @@ fn rows([a, b, e, c, d, f]: [f64; 6]) -> [[f64; 3]; 3] {
     [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]]
 }
 
+pub const MAX_FOLDS: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Fold {
+pub struct FoldStep {
     pub place: [f64; 6],
     pub edges: MergeEdges,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fold {
+    pub steps: Vec<FoldStep>,
     pub after: [f64; 6],
+    pub frame: [f64; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1699,13 +1707,14 @@ impl Merging {
         })
     }
 
-    pub fn fold_map(&self) -> Option<([f64; 6], MergeEdges, [f64; 6])> {
-        let f = self.fold.as_deref()?;
-        let place = match self.turn {
-            Some(t) => Lookup::Plane(product(&rows(f.place), &rows(unturn(t)))).flat()?,
-            None => f.place,
-        };
-        Some((place, f.edges, f.after))
+    pub fn fold_map(&self) -> Option<Fold> {
+        let mut f = self.fold.as_deref()?.clone();
+        if let Some(t) = self.turn
+            && let Some(first) = f.steps.first_mut()
+        {
+            first.place = after(first.place, unturn(t));
+        }
+        Some(f)
     }
 }
 
@@ -2150,7 +2159,7 @@ fn expand(
     let mask_map = map.or_else(|| (custom && !m.masks.is_empty()).then_some(to_ch));
     let wants_back = !(m.replaces && m.blend == 1.0 && m.masks.is_empty());
     let back = match (wants_back, by) {
-        (true, Some(p)) if map.is_some() || custom => {
+        (true, Some(p)) if map.is_some() || custom || fold.is_some() => {
             let to = regs.taken_sized(target_size);
             let plain = Merging {
                 replaces: true,
@@ -2159,7 +2168,7 @@ fn expand(
                 ..Merging::of(&Merge::default(), 1.0, size, Masks::default())
             };
             let read = Merging {
-                fold: fold.map(Box::new),
+                fold: fold.clone().map(Box::new),
                 ..plain.read_through(Some(to_ch), (p.filter, p.steps), size)
             };
             stages.push(Stage {
@@ -2192,9 +2201,9 @@ fn expand(
         None => own,
         Some(l) => own.map(|b| after(b, l)),
     };
-    let carried = fold.zip(own).map(|(f, b)| Fold {
-        after: after(b, f.after),
-        ..f
+    let carried = fold.zip(own).map(|(mut f, b)| {
+        f.after = after(b, f.after);
+        f
     });
     let shifted_self = |lookup: Option<[f64; 6]>| Merging {
         back: lookup.map(Lookup::affine),
@@ -2205,10 +2214,11 @@ fn expand(
         mask_map,
         ..m.clone()
     };
-    let (fore, merging, temp) = match (&ch.fore, map) {
-        (Fore::Reg(f), None) => (*f, shifted_self(own), false),
-        (Fore::Reg(f), Some(_)) if by.is_none() => (*f, shifted_self(lookup), false),
-        (Fore::Reg(f), Some(_)) => {
+    let (fore, merging, temp) = match &ch.fore {
+        Fore::Reg(f) if by.is_none() || (map.is_none() && carried.is_none()) => {
+            (*f, shifted_self(lookup), false)
+        }
+        Fore::Reg(f) => {
             let read = m.read_through(lookup, (ch.filter, ch.steps), size);
             let merging = Merging {
                 mask_map,
@@ -2217,7 +2227,7 @@ fn expand(
             };
             (*f, merging, false)
         }
-        (Fore::Chain(inner), _) if inner.flattened => match lookup {
+        Fore::Chain(inner) if inner.flattened => match lookup {
             None => {
                 let merging = Merging {
                     back: None,
@@ -2228,7 +2238,7 @@ fn expand(
                 (ch.back, merging, false)
             }
             Some(l) => {
-                let needed = match carried {
+                let needed = match carried.as_ref() {
                     Some(cf) => needed_bounds(frame, cf.after, l, ch.filter),
                     None => {
                         let src = Bounds {
@@ -2283,9 +2293,9 @@ fn expand(
                     );
                     let unshift = inner_box.unshift();
                     let shifted_l = after(unshift, l);
-                    let shifted_fold = carried.map(|cf| Fold {
-                        after: after(unshift, cf.after),
-                        ..cf
+                    let shifted_fold = carried.map(|mut cf| {
+                        cf.after = after(unshift, cf.after);
+                        cf
                     });
                     let merging = if by.is_none() && shifted_fold.is_none() {
                         shifted_self(Some(shifted_l))
@@ -2301,7 +2311,7 @@ fn expand(
                 }
             }
         },
-        (Fore::Chain(inner), _) => match lookup {
+        Fore::Chain(inner) => match lookup {
             None => {
                 let merging = Merging {
                     back: None,
@@ -2311,7 +2321,10 @@ fn expand(
                 };
                 (ch.back, merging, false)
             }
-            Some(_) if (carried.is_some() || custom) && m.edges != MergeEdges::Canvas => {
+            Some(_)
+                if m.edges != MergeEdges::Canvas
+                    && carried.as_ref().is_some_and(|f| f.steps.len() >= MAX_FOLDS) =>
+            {
                 let f = expand(stages, regs, inner, (None, None, None), frame, size);
                 let merging = if by.is_none() && carried.is_none() {
                     shifted_self(lookup)
@@ -2326,13 +2339,35 @@ fn expand(
                 (f, merging, true)
             }
             Some(l) => {
-                let made = (m.edges != MergeEdges::Canvas).then_some(Fold {
-                    place: l,
-                    edges: m.edges,
-                    after: UNMOVED,
-                });
-                let fold = carried.or(made);
-                let f = expand(stages, regs, inner, (Some(l), Some(ch), fold), target, size);
+                let next_fold = match (carried, m.edges != MergeEdges::Canvas) {
+                    (Some(mut f), true) => {
+                        let place = f.after;
+                        f.steps.push(FoldStep {
+                            place,
+                            edges: m.edges,
+                        });
+                        f.after = UNMOVED;
+                        Some(f)
+                    }
+                    (Some(f), false) => Some(f),
+                    (None, true) => Some(Fold {
+                        steps: vec![FoldStep {
+                            place: l,
+                            edges: m.edges,
+                        }],
+                        after: UNMOVED,
+                        frame: [size.0, size.1],
+                    }),
+                    (None, false) => None,
+                };
+                let f = expand(
+                    stages,
+                    regs,
+                    inner,
+                    (Some(l), Some(ch), next_fold),
+                    target,
+                    size,
+                );
                 let merging = Merging {
                     back: Some(Lookup::affine(UNMOVED)),
                     turn: None,
@@ -5210,5 +5245,201 @@ mod tests {
         assert_ne!(dst_size, (512, 256));
         let back_reg = masked_stage.from[0];
         assert_eq!(sizes[back_reg - 1], dst_size);
+    }
+
+    fn three_merge_comp(
+        mut a: serde_json::Value,
+        mut b: serde_json::Value,
+        mut c: serde_json::Value,
+    ) -> crate::model::Composition {
+        a["place"] = serde_json::json!([1.0, 0.0]);
+        b["place"] = serde_json::json!([2.0, 0.0]);
+        c["place"] = serde_json::json!([3.0, 0.0]);
+        serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                a,
+                b,
+                c,
+                {"name": "MediaOut1", "tool": "media_out", "place": [4.0, 0.0], "input": "Merge3"}
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn three_merge_edges_chain_concatenates_into_two_fold_steps() {
+        let comp = three_merge_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "center": [0.5 - 100.0 / 512.0, 0.5],
+                "edges": "canvas",
+                "filter_method": "nearest_neighbor"
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 - 100.0 / 512.0, 0.5],
+                "edges": "wrap",
+                "filter_method": "nearest_neighbor"
+            }),
+            serde_json::json!({
+                "name": "Merge3",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge2",
+                "center": [0.5 - 100.0 / 512.0, 0.5],
+                "edges": "duplicate",
+                "filter_method": "nearest_neighbor"
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let reads_media: Vec<&Merging> = program
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Merge(m) if s.from[1] == 0 => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reads_media.len(), 1);
+        let fold = reads_media[0].fold_map().expect("two-step fold");
+        assert_eq!(
+            (reads_media[0].edges, fold.frame, fold.after),
+            (
+                MergeEdges::Canvas,
+                [512.0, 256.0],
+                [1.0, 0.0, 100.0, 0.0, 1.0, 0.0]
+            )
+        );
+        assert_eq!(
+            fold.steps,
+            vec![
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Duplicate,
+                },
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Wrap,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn canceling_shifts_in_three_merge_edges_chain_keep_folds_and_back_resample() {
+        let comp = three_merge_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "edges": "canvas",
+                "filter_method": "nearest_neighbor"
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 + 100.0 / 512.0, 0.5],
+                "edges": "wrap",
+                "filter_method": "nearest_neighbor"
+            }),
+            serde_json::json!({
+                "name": "Merge3",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge2",
+                "center": [0.5 - 100.0 / 512.0, 0.5],
+                "edges": "duplicate",
+                "filter_method": "nearest_neighbor"
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let reads_media: Vec<&Merging> = program
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Merge(m) if s.from[1] == 0 => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reads_media.len(), 1);
+        assert_eq!(
+            reads_media[0].fold_map().expect("fg fold").steps,
+            vec![
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Duplicate,
+                },
+                FoldStep {
+                    place: [1.0, 0.0, -100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Wrap,
+                },
+            ]
+        );
+        let back_folds = program
+            .stages
+            .iter()
+            .filter(|s| matches!(&s.op, Op::Merge(m) if m.replaces && m.fold.as_ref().is_some_and(|f| f.steps.len() == 2)))
+            .count();
+        assert_eq!(back_folds, 1);
+    }
+
+    #[test]
+    fn flattened_outer_merge_with_inner_edges_chain_keeps_folds_on_custom_register() {
+        let comp = three_merge_comp(
+            serde_json::json!({
+                "name": "Merge1",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "MediaIn1",
+                "center": [0.5 + 100.0 / 512.0, 0.5],
+                "edges": "canvas",
+                "filter_method": "nearest_neighbor"
+            }),
+            serde_json::json!({
+                "name": "Merge2",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge1",
+                "center": [0.5 + 100.0 / 512.0, 0.5],
+                "edges": "wrap",
+                "filter_method": "nearest_neighbor",
+                "flatten_transform": true
+            }),
+            serde_json::json!({
+                "name": "Merge3",
+                "tool": "merge",
+                "input": "Background1",
+                "foreground": "Merge2",
+                "center": [0.5 - 200.0 / 512.0, 0.5],
+                "edges": "canvas",
+                "filter_method": "nearest_neighbor"
+            }),
+        );
+        let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+        let sizes = program.register_sizes((512, 256));
+        let fg_stage = program
+            .stages
+            .iter()
+            .find(|s| matches!(&s.op, Op::Merge(_) if s.from[1] == 0))
+            .expect("inner fg stage");
+        let Op::Merge(inner) = &fg_stage.op else {
+            panic!("merge");
+        };
+        let fold = inner.fold_map().expect("custom register fold");
+        assert_eq!(fold.frame, [512.0, 256.0]);
+        assert_eq!(fold.steps.len(), 1);
+        assert_eq!(fold.steps[0].edges, MergeEdges::Wrap);
+        assert_ne!(sizes[fg_stage.to - 1], (512, 256));
     }
 }

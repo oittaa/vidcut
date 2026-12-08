@@ -175,11 +175,11 @@ The transform of the foreground (pp. 2213, 2218):
   - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results.
     - Example: Wrap on B and Canvas on A, each with a move of −100 pixels. Pixel 1868 of B reads place 1968 of A.
     - That place wraps to 48, and A reads place 148 of its foreground.
+    - Duplicate and Mirror on B, and chains of three or more Merges, follow the same rule.
     - The Canvas of B does not clear the places outside the frame of A. There, A gives the picture of its own Edges.
   - The picture of A outside its frame stays also with Flatten Transform on.
-  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as above.
-    - vidcut: Duplicate and Mirror on B act by the same rule.
-    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first.
+  - vidcut: B reads the foreground of A once, through the joined transforms, with the filter of A. The Edges act as above.
+    - vidcut: a chain keeps up to eight folds of Edges other than Canvas before the inner node draws its picture first.
   - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B.
   - vidcut: with Flatten Transform on, A draws the pixel box that B reads, keeping A's picture outside its frame.
   - vidcut: a node joins its transform only when each node that takes its picture moves it.
@@ -236,10 +236,9 @@ The transform of the foreground (pp. 2213, 2218):
     - Wrap: pixel i reads pixel i mod n. Duplicate: pixel i reads the nearest pixel of the frame.
     - Mirror: pixel −1 reads pixel 0, and pixel −2 reads pixel 1. At the far side, pixel n reads pixel n − 1.
   - vidcut: the read uses the full kernel, with no band.
-    - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
+    - vidcut: an axis-aligned foreground that gets smaller is read across, then down, for all Edges modes and axis-aligned fold chains. Each pass reads 4096 pixels at most.
     - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
-    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down.
-    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas.
+    - vidcut: a non-separable read with Wrap, Duplicate or Mirror reads 512 pixels at most across and down.
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
