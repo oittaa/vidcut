@@ -2,14 +2,15 @@ use std::hash::Hash;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
-use vidcut_core::model::{EffectType, GeneratorKind, PictureTransition, PluginFormat};
+use vidcut_core::model::{
+    AudioTransition, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
+};
 
 use super::edit_page::EditLeft;
 use super::theme;
 use super::workspace::{Workspace, dim};
 
 pub(super) const ADJUSTMENT_KEY: &str = "adjustment";
-pub(super) const AUDIO_TRANSITION_KEY: &str = "transition:cross_fade";
 pub(super) const AUDIO_NR_KEY: &str = "audio:noise_reduction";
 pub(super) const AUDIO_REVERB_KEY: &str = "audio:reverb";
 
@@ -52,6 +53,14 @@ pub(super) fn transition_key(kind: &PictureTransition) -> &'static str {
         PictureTransition::Wipe { .. } => "transition:wipe",
         PictureTransition::Push { .. } => "transition:push",
         PictureTransition::Slide { .. } => "transition:slide",
+    }
+}
+
+pub(super) fn audio_transition_key(kind: AudioTransition) -> &'static str {
+    match kind.curve() {
+        FadeGain::Plus3Db => "audio_transition:cross_fade_plus_3db",
+        FadeGain::Minus3Db => "audio_transition:cross_fade_minus_3db",
+        FadeGain::ZeroDb => "audio_transition:cross_fade_0db",
     }
 }
 
@@ -261,6 +270,7 @@ impl Workspace {
         let mut any = false;
         cards_area(ui, flat, |ui| {
             any |= self.transitions_cards_filtered(ui, true, true);
+            any |= self.audio_transitions_cards_filtered(ui, true, true);
             any |= self.titles_cards_filtered(ui, true, true);
             any |= self.generators_cards_filtered(ui, true, true);
             any |= self.effect_cards_filtered(ui, true, (true, true), true);
@@ -287,5 +297,24 @@ mod tests {
         assert_eq!(page.bin, Bin::AudioTransitions);
         assert_eq!(page.open(GuiPanel::AudioTransitions), Some(true));
         assert_eq!(page.open(GuiPanel::Transitions), Some(false));
+    }
+
+    #[test]
+    fn audio_transition_keys_are_distinct_per_preset() {
+        use super::audio_transition_key;
+        use vidcut_core::model::{AudioTransition, FadeGain};
+
+        assert_eq!(
+            audio_transition_key(AudioTransition::cross_fade(FadeGain::Plus3Db)),
+            "audio_transition:cross_fade_plus_3db"
+        );
+        assert_eq!(
+            audio_transition_key(AudioTransition::cross_fade(FadeGain::Minus3Db)),
+            "audio_transition:cross_fade_minus_3db"
+        );
+        assert_eq!(
+            audio_transition_key(AudioTransition::cross_fade(FadeGain::ZeroDb)),
+            "audio_transition:cross_fade_0db"
+        );
     }
 }

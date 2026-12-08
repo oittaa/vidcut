@@ -1,7 +1,8 @@
 use eframe::egui;
 use serde_json::json;
 use vidcut_core::model::{
-    Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat, TrackKind,
+    AudioTransition, Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat,
+    TrackKind,
 };
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::plugins::PluginInfo;
@@ -11,12 +12,14 @@ use super::dialog;
 use super::effect_browser::GROUPS as EFFECT_GROUPS;
 use super::generator_browser::CARDS as GENERATOR_CARDS;
 use super::library::{
-    ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, AUDIO_TRANSITION_KEY, effect_key,
+    ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, audio_transition_key, effect_key,
     generator_key, plugin_key, transition_key,
 };
 use super::theme;
 use super::timeline::Side;
-use super::transition_browser::GROUPS as TRANSITION_GROUPS;
+use super::transition_browser::{
+    AUDIO_GROUPS as AUDIO_TRANSITION_GROUPS, GROUPS as TRANSITION_GROUPS,
+};
 use super::workspace::Workspace;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +28,7 @@ enum SearchHit {
     Generator(String, GeneratorKind),
     Adjustment(String),
     VideoTransition(String, PictureTransition),
-    AudioTransition(String),
+    AudioTransition(String, AudioTransition),
     BuiltInAudio(String, &'static str),
     AudioPlugin(String, PluginFormat, String),
 }
@@ -37,7 +40,7 @@ impl SearchHit {
             | Self::Generator(label, _)
             | Self::Adjustment(label)
             | Self::VideoTransition(label, _)
-            | Self::AudioTransition(label)
+            | Self::AudioTransition(label, _)
             | Self::BuiltInAudio(label, _)
             | Self::AudioPlugin(label, _, _) => label,
         }
@@ -49,7 +52,7 @@ impl SearchHit {
             Self::Generator(_, kind) => generator_key(*kind).to_string(),
             Self::Adjustment(_) => ADJUSTMENT_KEY.to_string(),
             Self::VideoTransition(_, kind) => transition_key(kind).to_string(),
-            Self::AudioTransition(_) => AUDIO_TRANSITION_KEY.to_string(),
+            Self::AudioTransition(_, kind) => audio_transition_key(*kind).to_string(),
             Self::BuiltInAudio(_, "reverb") => AUDIO_REVERB_KEY.to_string(),
             Self::BuiltInAudio(_, _) => AUDIO_NR_KEY.to_string(),
             Self::AudioPlugin(_, format, id) => plugin_key(*format, id),
@@ -129,11 +132,15 @@ fn found(
         }
     }
     if scope.audio_transitions {
-        push_if(
-            "Cross Fade",
-            "audio transition dissolve fade",
-            SearchHit::AudioTransition("Cross Fade".to_string()),
-        );
+        for (group, cards) in AUDIO_TRANSITION_GROUPS {
+            for &(label, kind) in cards {
+                push_if(
+                    label,
+                    &format!("audio transition dissolve fade {group}"),
+                    SearchHit::AudioTransition(label.to_string(), kind),
+                );
+            }
+        }
     }
     if scope.audio_nr {
         push_if(
@@ -246,27 +253,25 @@ impl Workspace {
             .collect()
     }
 
-    fn audio_dissolve_params(&self, audio_clips: &[String]) -> serde_json::Value {
-        if let Some(e) = self.timeline.edit
-            && (e.side == Side::Audio || e.track.audio)
-        {
-            let mut p = self.dissolve_target();
-            p["picture"] = json!(false);
-            p["sound"] = json!(true);
-            return p;
-        }
+    fn audio_dissolve_params(
+        &self,
+        audio_clips: &[String],
+        kind: AudioTransition,
+    ) -> serde_json::Value {
         if !audio_clips.is_empty() {
             return json!({
                 "at": self.snap.timeline.position,
                 "clips": audio_clips,
                 "picture": false,
                 "sound": true,
+                "audio_transition": kind,
             });
         }
         json!({
             "at": self.snap.timeline.position,
             "picture": false,
             "sound": true,
+            "audio_transition": kind,
         })
     }
 
@@ -473,8 +478,10 @@ impl Workspace {
                     .unwrap_or_else(|| json!({ "at": at, "transition": kind, "sound": false }));
                 self.send_asking("edit.dissolve", p);
             }
-            Some(SearchHit::AudioTransition(_)) => {
-                let p = self.audio_dissolve_params(&audio_clips);
+            Some(SearchHit::AudioTransition(_, kind)) => {
+                let p = self
+                    .selected_audio_transition_params(kind)
+                    .unwrap_or_else(|| self.audio_dissolve_params(&audio_clips, kind));
                 self.send_asking("edit.dissolve", p);
             }
             Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
@@ -524,10 +531,21 @@ mod tests {
             h,
             SearchHit::VideoTransition(_, PictureTransition::Dissolve)
         )));
-        assert!(
-            all.iter()
-                .any(|h| matches!(h, SearchHit::AudioTransition(_)))
-        );
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Plus3Db)
+        )));
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::ZeroDb)
+        )));
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Minus3Db)
+        )));
         assert!(
             all.iter()
                 .any(|h| matches!(h, SearchHit::BuiltInAudio(_, "noise_reduction")))
@@ -544,7 +562,7 @@ mod tests {
             video_effects: true,
             generators: true,
             video_transitions: true,
-            audio_transitions: false,
+            audio_transitions: true,
             audio_nr: false,
             audio_reverb: false,
             favorites_only: false,
@@ -552,10 +570,12 @@ mod tests {
         let favs = vec![
             "effect:vignette".to_string(),
             "generator:window".to_string(),
+            "audio_transition:cross_fade_0db".to_string(),
         ];
         let all = found("", &scope, &[], &favs);
         assert_eq!(all[0].key(), "effect:vignette");
         assert_eq!(all[1].key(), "generator:window");
+        assert_eq!(all[2].key(), "audio_transition:cross_fade_0db");
 
         let only_fav = SearchScope {
             favorites_only: true,
@@ -563,7 +583,14 @@ mod tests {
         };
         let filtered = found("", &only_fav, &[], &favs);
         let keys: Vec<String> = filtered.iter().map(SearchHit::key).collect();
-        assert_eq!(keys, vec!["effect:vignette", "generator:window"]);
+        assert_eq!(
+            keys,
+            vec![
+                "effect:vignette",
+                "generator:window",
+                "audio_transition:cross_fade_0db"
+            ]
+        );
     }
 
     #[test]
