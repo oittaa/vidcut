@@ -665,17 +665,17 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
   - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
   - A `Reverberator` runs in place on each block. A `HostedPlugin` reads ahead by its `latency_samples` (`HostedPlugin::read`).
-  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` via `run_clip_plugins` after `Filter` and `Dynamics`, before clip gain and pan.
+  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` via `run_clip_plugins` after `Filter` and `Dynamics`, before clip gain and pan. They stop at the clip's last sample.
   - Each `HostedPlugin` runs VST3, AU or CLAP processing in a child process (`run_host_worker`).
   - `worker_exe` locates `VIDCUT_PLUGIN_WORKER` or `vidcut` next to the executable, and falls back to `LocalPlugin` in process when absent.
   - A missing, disabled or crashed plugin passes dry audio and reports via `AudioMix::unheard`.
-  - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
+  - Track and bus inserts run on across clip edges and gaps. So Reverb and plugin tails decay after a clip.
   - A new plan restarts each look-ahead insert (`Mixed::restart_look_ahead`) and updates unchanged `HostedPlugin` instances in place. A seek resets each insert (`Mixed::clear`).
   - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
   - So the effects of a strip act on the whole track, also between its clips.
 - An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
-  - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
-  - `memory_secs` is the time for a Reverb or `Denoiser` to settle by `FORGOTTEN_DB`, or `PLUGIN_MEMORY_SECS` for an enabled `Insert::Plugin`.
+  - `lead_for` takes the longest pre-roll of heard track inserts, bus inserts and spanning clip FX, capped at the range start.
+  - `ops::inserts::lead_frames` uses `memory_secs` (`FORGOTTEN_DB`) for Reverb and `Denoiser`, and `plugin_lead_frames` (strictly under `PLUGIN_MEMORY_SECS`) for plugins and clip FX.
   - The lanes, the strips and the ducking cover the lead. The picture does not.
   - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
   - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.
