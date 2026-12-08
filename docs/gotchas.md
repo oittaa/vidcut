@@ -855,6 +855,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Ctrl+Z does not take back Change Label of a still.**
   - Change Label set the label of a still to "lbl1". Ctrl+Z after it kept "lbl1".
   - vidcut: `gallery.label` is one undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
+- **Align Keyframes to Current Frame gives no change for a still with different keyframe spans on two nodes.**
+  - A still grabbed at frame 30 had keyframes on frames 20 and 40 on node 1, and frames 25 and 35 on node 2.
+  - Align Keyframes to Current Frame from the viewer menu gave no change on the target clip.
+  - On single-node stills, Resolve shifts every keyframe by the distance from the grabbed frame to the playhead.
+  - vidcut shifts every node by the distance from the grabbed frame to the playhead ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
 - **A typed Soft of the HSL qualifier shows 0.1 more.**
   - A typed Hue Soft of 10, 20, 30, 40 and 80 shows 10.1, 20.1, 30.1, 40.1 and 80.1 after a clip switch.
   - Grade copies and Gallery stills show the same values. A typed Width shows as typed.

@@ -29,16 +29,16 @@ fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
 }
 
 pub fn fit(p: &Project, c: &Clip, g: &mut Grade) {
-    for d in g.every_node_mut() {
+    g.visit_nodes_mut(&mut |d| {
         let GradeTool::Matte(m) = &mut d.tool else {
-            continue;
+            return;
         };
         let from = p.media(&m.media).filter(|f| !belongs(c, f));
         if let Some(to) = from.and_then(|f| moved(p, c, f)) {
             m.media = to.id.clone();
             d.label = to.name.clone();
         }
-    }
+    });
 }
 
 pub struct Item {
