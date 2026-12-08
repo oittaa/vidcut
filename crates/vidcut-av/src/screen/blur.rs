@@ -19,9 +19,9 @@ use vidcut_core::model::{
 };
 use vidcut_core::place::{
     Blurring, Boxing, Converting, Escaping, Figure, GamutMapping, GlowSpread, Glowing, GrainTile,
-    Graining, Inking, Level, Lookup, Making, Masks, Merging, Noising, Op, Outline, Painting,
-    Picturing, Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling,
-    Work, Working,
+    Graining, Inking, Level, Lookup, MAX_FOLDS, Making, Masks, Merging, Noising, Op, Outline,
+    Painting, Picturing, Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying,
+    Softening, Tiling, Work, Working,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -749,11 +749,13 @@ fn across_room<'a>(gpu: &Gpu, room: &'a mut Option<Texture>, (w, h): (u32, u32))
     room.get_or_insert_with(|| Texture::new(gpu, (w, h)))
 }
 
+fn axis_aligned([a, b, _, c, d, _]: [f64; 6]) -> bool {
+    let scale = a.abs() + d.abs();
+    b.abs() <= 1e-9 * scale && c.abs() <= 1e-9 * scale
+}
+
 fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
-    let wide = m.widens
-        && m.fold.is_none()
-        && m.edges != MergeEdges::Canvas
-        && m.filter != FilterMethod::NearestNeighbor;
+    let wide = m.widens && m.filter != FilterMethod::NearestNeighbor;
     let Some(Lookup::Plane([[a, b, _], [c, d, _], [g, k, _]])) = m.step_map().filter(|_| wide)
     else {
         return None;
@@ -761,6 +763,12 @@ fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
     let flat = |v: f64| v.abs() <= 1e-9 * (a.abs() + d.abs());
     if !(flat(b) && flat(c) && flat(g) && flat(k)) || (a.abs() <= 1.0 && d.abs() <= 1.0) {
         return None;
+    }
+    if let Some(fold) = m.fold_map() {
+        let aligned = axis_aligned(fold.after) && fold.steps.iter().all(|s| axis_aligned(s.place));
+        if !aligned {
+            return None;
+        }
     }
     let (w, h) = (f64::from(w), f64::from(h));
     let Some([p, q, x, ..]) = m.turn else {
@@ -839,18 +847,26 @@ fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec<u8> {
         flag(m.widens),
     ];
     floats.extend(corners.iter().flatten());
-    let (on, [p0, p1, p2, p3, p4, p5], folds, [q0, q1, q2, q3, q4, q5]) = match m.fold_map() {
-        Some((p, e, q)) => (
-            1.0,
-            p,
-            place(MergeEdges::ALL.iter().position(|x| *x == e)),
-            q,
+    let (fold_count, [fw, fh], [q0, q1, q2, q3, q4, q5], steps) = match m.fold_map() {
+        Some(f) => (
+            f.steps.len().min(MAX_FOLDS) as f64,
+            f.frame,
+            f.after,
+            f.steps,
         ),
-        None => (0.0, [0.0; 6], 0.0, [0.0; 6]),
+        None => (0.0, [0.0, 0.0], [0.0; 6], Vec::new()),
     };
-    floats.extend([
-        p0, p1, p2, on, p3, p4, p5, folds, q0, q1, q2, 0.0, q3, q4, q5, 0.0,
-    ]);
+    floats.extend([fold_count, fw, fh, 0.0, q0, q1, q2, 0.0, q3, q4, q5, 0.0]);
+    for i in 0..MAX_FOLDS {
+        match steps.get(i) {
+            Some(s) => {
+                let [p0, p1, p2, p3, p4, p5] = s.place;
+                let edges = place(MergeEdges::ALL.iter().position(|x| *x == s.edges));
+                floats.extend([p0, p1, p2, edges, p3, p4, p5, 0.0]);
+            }
+            None => floats.extend([0.0; 8]),
+        }
+    }
     float_bytes(&floats)
 }
 
@@ -4905,5 +4921,88 @@ mod tests {
             ),
             ([2.0, 0.5, 1.0], [2.0, 0.5, 0.0])
         );
+    }
+
+    #[test]
+    fn merge_bytes_packs_multi_step_fold_chain_and_frame_size() {
+        use vidcut_core::model::MergeEdges;
+        use vidcut_core::place::{Fold, FoldStep};
+
+        let usual = Merging::of(&Merge::default(), 1.0, (512.0, 256.0), Masks::default());
+        let m = Merging {
+            fold: Some(Box::new(Fold {
+                steps: vec![
+                    FoldStep {
+                        place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                        edges: MergeEdges::Duplicate,
+                    },
+                    FoldStep {
+                        place: [1.0, 0.0, 50.0, 0.0, 1.0, -10.0],
+                        edges: MergeEdges::Wrap,
+                    },
+                ],
+                after: [1.0, 0.0, 25.0, 0.0, 1.0, 5.0],
+                frame: [512.0, 256.0],
+            })),
+            ..usual
+        };
+        let bytes = super::merge_bytes(&m, false, None);
+        assert_eq!(bytes.len(), 496);
+        let f: Vec<f32> = (0..bytes.len() / 4)
+            .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
+            .collect();
+        assert_eq!(&f[48..52], &[2.0, 512.0, 256.0, 0.0]);
+        assert_eq!(&f[52..60], &[1.0, 0.0, 25.0, 0.0, 0.0, 1.0, 5.0, 0.0]);
+        assert_eq!(&f[60..68], &[1.0, 0.0, 100.0, 2.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(&f[68..76], &[1.0, 0.0, 50.0, 1.0, 0.0, 1.0, -10.0, 0.0]);
+        assert_eq!(&f[76..84], &[0.0; 8]);
+    }
+
+    #[test]
+    fn merge_columns_enables_two_pass_for_canvas_and_axis_aligned_fold_chain() {
+        use vidcut_core::model::MergeEdges;
+        use vidcut_core::place::{Fold, FoldStep};
+
+        let small = Merge {
+            size: Some(0.05),
+            filter_method: Some(FilterMethod::Sinc),
+            ..Merge::default()
+        };
+        let canvas = Merging::of(&small, 1.0, (512.0, 256.0), Masks::default());
+        assert_eq!(super::merge_columns(&canvas, (512, 256)), Some((0, 512)));
+        let aligned_fold = Merging {
+            edges: MergeEdges::Wrap,
+            fold: Some(Box::new(Fold {
+                steps: vec![
+                    FoldStep {
+                        place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                        edges: MergeEdges::Duplicate,
+                    },
+                    FoldStep {
+                        place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                        edges: MergeEdges::Wrap,
+                    },
+                ],
+                after: [20.0, 0.0, -4864.0, 0.0, 20.0, -2432.0],
+                frame: [512.0, 256.0],
+            })),
+            ..canvas.clone()
+        };
+        assert_eq!(
+            super::merge_columns(&aligned_fold, (512, 256)),
+            Some((0, 512))
+        );
+        let tilted_fold = Merging {
+            fold: Some(Box::new(Fold {
+                steps: vec![FoldStep {
+                    place: [0.866, -0.5, 0.0, 0.5, 0.866, 0.0],
+                    edges: MergeEdges::Wrap,
+                }],
+                after: [20.0, 0.0, 0.0, 0.0, 20.0, 0.0],
+                frame: [512.0, 256.0],
+            })),
+            ..aligned_fold
+        };
+        assert_eq!(super::merge_columns(&tilted_fold, (512, 256)), None);
     }
 }
