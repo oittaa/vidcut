@@ -114,12 +114,28 @@ pub struct Cube {
     pub steps: Vec<Step>,
 }
 
-const USED_KEYWORDS: [&str; 4] = [
+const USED_KEYWORDS: [&str; 6] = [
     "LUT_1D_SIZE",
     "LUT_3D_SIZE",
     "LUT_1D_INPUT_RANGE",
     "LUT_3D_INPUT_RANGE",
+    "LUT_IN_VIDEO_RANGE",
+    "LUT_OUT_VIDEO_RANGE",
 ];
+
+const VIDEO_IN: Range = Range {
+    scale: 876.0 / 1023.0,
+    offset: 64.0 / 1023.0,
+    min: None,
+    max: None,
+};
+
+const VIDEO_OUT: Range = Range {
+    scale: 1023.0 / 876.0,
+    offset: -64.0 / 876.0,
+    min: None,
+    max: None,
+};
 
 const BYTES_IN_A_ROW: usize = 32;
 
@@ -163,6 +179,8 @@ fn range_of(key: &str, a: Option<&str>, b: Option<&str>, line: usize) -> Result<
 pub fn parse(bytes: &[u8]) -> Result<Cube, String> {
     let mut sizes = [None, None];
     let mut ranges = [[0.0, 1.0]; 2];
+    let mut in_video_range = false;
+    let mut out_video_range = false;
     let mut rows: Vec<[f32; 3]> = Vec::with_capacity(bytes.len() / BYTES_IN_A_ROW);
     for (i, whole) in bytes.split(|b| *b == b'\n').enumerate() {
         let line = i + 1;
@@ -192,6 +210,8 @@ pub fn parse(bytes: &[u8]) -> Result<Cube, String> {
                 "LUT_3D_INPUT_RANGE" => {
                     ranges[1] = range_of(first, words.next(), words.next(), line)?
                 }
+                "LUT_IN_VIDEO_RANGE" => in_video_range = true,
+                "LUT_OUT_VIDEO_RANGE" => out_video_range = true,
                 other if USED_KEYWORDS.contains(&other.to_ascii_uppercase().as_str()) => {
                     return Err(format!(
                         "line {line}: {other} must be in upper case, as {}",
@@ -214,6 +234,9 @@ pub fn parse(bytes: &[u8]) -> Result<Cube, String> {
     rows.truncate(due as usize);
     let rest = rows.split_off(first as usize);
     let mut steps = Vec::new();
+    if in_video_range {
+        steps.push(Step::Range(VIDEO_IN));
+    }
     if let Some(size) = one {
         steps.push(Step::Lut1D(Table {
             size,
@@ -229,6 +252,9 @@ pub fn parse(bytes: &[u8]) -> Result<Cube, String> {
             rows: rest,
         }));
     }
+    if out_video_range {
+        steps.push(Step::Range(VIDEO_OUT));
+    }
     Ok(Cube { steps })
 }
 
@@ -238,6 +264,9 @@ fn parse_vlt(bytes: &[u8]) -> Result<Cube, String> {
     for step in steps {
         match step {
             Step::Lut1D(_) => return Err("a .vlt file has no LUT_1D_SIZE".into()),
+            Step::Range(_) => {
+                return Err("a .vlt file has no LUT_IN_VIDEO_RANGE or LUT_OUT_VIDEO_RANGE".into());
+            }
             Step::Lut3D(t) => three = Some(t),
             _ => {}
         }
@@ -684,5 +713,98 @@ mod tests {
         let b = read(Path::new("look.xml"), xml.as_bytes()).unwrap();
         assert_eq!(a.apply([0.5, 0.4, 0.6]), [1.0, 0.4, 0.3]);
         assert_eq!(b.apply([0.5, 0.4, 0.6]), [1.0, 0.4, 0.3]);
+    }
+
+    fn assert_close(got: [f32; 3], want: [f32; 3]) {
+        for i in 0..3 {
+            assert!(
+                (got[i] - want[i]).abs() < 1e-5,
+                "channel {i}: got {}, want {}",
+                got[i],
+                want[i]
+            );
+        }
+    }
+
+    #[test]
+    fn cube_in_video_range_scales_before_input_range_mapping() {
+        let text = "LUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE -0.2 1.2\nLUT_IN_VIDEO_RANGE\n-0.2 -0.2 -0.2\n1.2 1.2 1.2\n";
+        let cube = super::parse(text.as_bytes()).unwrap();
+        assert_close(
+            cube.apply([-0.2, 0.0, 1.2]),
+            [-0.108700, 0.062561, 1.090127],
+        );
+    }
+
+    #[test]
+    fn cube_out_video_range_expands_without_clamping() {
+        let text = "LUT_1D_SIZE 2\nLUT_OUT_VIDEO_RANGE\n0 0 0\n1 1 1\n";
+        let cube = super::parse(text.as_bytes()).unwrap();
+        assert_close(
+            cube.apply([0.0, 64.0 / 1023.0, 940.0 / 1023.0]),
+            [-0.073059, 0.0, 1.0],
+        );
+        assert_close(cube.apply([1.0, 1.0, 1.0]), [1.094749, 1.094749, 1.094749]);
+    }
+
+    #[test]
+    fn cube_in_and_out_video_range_combine_across_clamped_table() {
+        let text = "LUT_1D_SIZE 2\nLUT_IN_VIDEO_RANGE\nLUT_OUT_VIDEO_RANGE\n0.25 0.25 0.25\n0.75 0.75 0.75\n";
+        let cube = super::parse(text.as_bytes()).unwrap();
+        assert_close(cube.apply([-0.2, 0.0, 1.0]), [0.218893, 0.255422, 0.755422]);
+    }
+
+    #[test]
+    fn cube_video_range_wraps_shaper_1d_and_3d_tables() {
+        let text = "\
+LUT_1D_SIZE 2
+LUT_3D_SIZE 2
+LUT_IN_VIDEO_RANGE
+LUT_OUT_VIDEO_RANGE
+0 0 0
+1 1 1
+0 0 0
+1 0 0
+0 1 0
+1 1 0
+0 0 1
+1 0 1
+0 1 1
+1 1 1
+";
+        let cube = super::parse(text.as_bytes()).unwrap();
+        assert!(matches!(
+            cube.steps.as_slice(),
+            [
+                Step::Range(_),
+                Step::Lut1D(_),
+                Step::Lut3D(_),
+                Step::Range(_)
+            ]
+        ));
+        assert_close(cube.apply([0.0, 0.5, 1.0]), [0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn cube_lowercase_video_range_keyword_is_refused() {
+        let low_in = "LUT_1D_SIZE 2\nlut_in_video_range\n0 0 0\n1 1 1\n";
+        assert_eq!(
+            super::parse(low_in.as_bytes()).unwrap_err(),
+            "line 2: lut_in_video_range must be in upper case, as LUT_IN_VIDEO_RANGE"
+        );
+        let low_out = "LUT_1D_SIZE 2\nlut_out_video_range\n0 0 0\n1 1 1\n";
+        assert_eq!(
+            super::parse(low_out.as_bytes()).unwrap_err(),
+            "line 2: lut_out_video_range must be in upper case, as LUT_OUT_VIDEO_RANGE"
+        );
+    }
+
+    #[test]
+    fn vlt_refuses_video_range_keywords() {
+        let text = format!("LUT_IN_VIDEO_RANGE\n{}", vlt(17, "0 0 0"));
+        assert_eq!(
+            parse_vlt(text.as_bytes()).unwrap_err(),
+            "a .vlt file has no LUT_IN_VIDEO_RANGE or LUT_OUT_VIDEO_RANGE"
+        );
     }
 }
