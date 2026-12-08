@@ -1622,9 +1622,11 @@ pub fn prepare(
             return Err(Error::invalid("no clips in the export range"));
         }
     } else {
-        let heard = |c: &&Clip| c.start < b && c.end() > a;
-        offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
         let plan = render::flatten_led(&proj, a, b)?;
+        let from = a - plan.lead;
+        let heard =
+            |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
+        offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
             None => p.start_tc(),

@@ -331,7 +331,16 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Reset of an Intensity row resets the curve of that row too, as the manual says. With the link on, it resets all four curves.
   - A curve has 1024 points at most (`MOST_CURVE_POINTS`). The editor keeps the points 1/1023 apart.
   - With the link on, the editor draws all four curves, and the Y curve on top.
-  - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
+  - A curve keeps its anchors and optional custom handles (`curve_handles`). With no custom handles, vidcut makes handles with the rule above.
+  - Editable Splines in the option menu shows collinear Bezier handles on the selected anchor. Turning it off hides the handles and keeps the curve shape.
+  - Add Default Anchors adds four interior anchors at 0.2, 0.4, 0.6 and 0.8 and keeps the curve shape.
+  - Soft Clip in Custom mode controls R, G and B (ganged by default) with Low, Low Soft, High and High Soft.
+    - Low maps 0..1 (default 0.5) to −0.25..0.25, and High maps 0..1 (default 0.5) to 0.75..1.25.
+    - Low Soft and High Soft go from 0 to 2 (default 0), with knee half-width 0.25 times the slider value.
+    - When all four sliders on a channel are at their defaults, that channel passes through untouched (including out-of-range values).
+    - Changing any Soft Clip slider activates C1 Hermite soft clipping on that channel after the Hue and Sat curves, clamped at midpoint 0.5.
+  - Histograms in the option menu selects Off, Input (default) or Output. The editor draws the node input or output histogram behind the curve.
+  - Expand beside the mode row opens Curves in its own floating window and switches the docked palette to Qualifier.
   - The render is the table above, with 33 entries, read at 32 × input. The white point is met ([gotchas](../gotchas.md)).
   - The Intensity scales the table by Intensity / 100, as the manual says. 0 gives no change.
   - The curves come after Contrast and before the Log wheels, as in Resolve.
@@ -340,7 +349,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - A point moves only between its neighbors. The black point and the white point move too.
   - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve.
   - A double-click on the dot of an Intensity row sets it to 100. A drag on the dot changes the Intensity.
-  - Reset at the top of the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
+  - Reset in the Primaries palette keeps the curves, custom handles, Intensity values and Soft Clip.
   - Each keyframe of a corrector holds its curves, also the Hue and Sat curves. The editor shows the keyframe at the playhead or before it.
   - Between two keyframes, each curve is the blend of the two curves at each step of its render table. The render blends as in Resolve.
     - A keyframe added between two keyframes holds that blend, with a point at each step of the table.
@@ -352,11 +361,11 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - A click adds a point at the click, also away from the curve. A drag of a new point moves it. A right-click removes a point, but not an end point.
   - With no point selected, the fields show the values of a fresh curve and are grey.
   - A typed Input that puts a point past its neighbor does not move it. The field then shows the Input of the point.
-  - Reset at the top of the palette resets the shown curve only, as in the window. `grade.clear` with the palette `curves` resets all seven curves.
-  - A changed Hue and Sat curve gives the node the Curves badge.
-  - The picker, Soft Clip, Editable Splines, Add Default Anchors, the histograms and Expand come later ([todo](../todo/color-page.md)).
+  - Reset at the top of the Curves palette or expanded window resets the shown curve mode. Custom mode resets the Custom curves, handles, Intensity values and Soft Clip. `grade.clear` with the palette `curves` resets all seven curves, handles, Intensity values and Soft Clip.
+  - A changed Hue and Sat curve, custom handle or Soft Clip gives the node the Curves badge.
+  - The picker comes later ([todo](../todo/color-page.md)).
   - A click that adds a point and a drag of that point are two undo steps ([todo](../todo/color-page.md)).
 
-Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
+Requests: `grade.set` with `curves`, `curve_handles`, `curve_intensity`, `soft_clip_low`, `soft_clip_low_soft`, `soft_clip_high`, `soft_clip_high_soft`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
 
-`gui.page` with `curve_mode` selects the shown curve, and with `curve` the Custom curve that the palette changes. `gui.state` gives both.
+`gui.page` sets `curve_mode`, `curve`, `curve_splines`, `curve_histogram`, `curve_expanded` and `soft_clip`. `gui.state` gives all six.

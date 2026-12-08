@@ -332,6 +332,12 @@ pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
             played(p, c, &mut used, &mut seen, &mut visiting);
         }
     }
+    if let Some(r) = p.offline_ref()
+        && p.media(&r.media).is_some_and(|m| !m.removed)
+        && seen.insert(r.media.as_str())
+    {
+        used.push(r.media.clone());
+    }
     used
 }
 
@@ -1316,6 +1322,28 @@ fn export_with(
     if p.automation_on() && p.compound_path.is_empty() {
         ours["automation"] = json!(true);
     }
+    if let Some(r) = p.offline_ref()
+        && let Some(m) = p.media(&r.media)
+    {
+        let target_url = match locations {
+            Locations::Bundle(names) => names
+                .get(&m.id)
+                .cloned()
+                .unwrap_or_else(|| m.path.to_string_lossy().into_owned()),
+            Locations::Absolute => m.path.to_string_lossy().into_owned(),
+        };
+        let mut entry = json!({
+            "media": r.media,
+            "media_url": target_url,
+        });
+        if r.offset != 0 {
+            entry["offset"] = json!(r.offset);
+        }
+        if r.offset_locked {
+            entry["offset_locked"] = json!(true);
+        }
+        ours["offline_ref"] = entry;
+    }
     if span.is_none() && p.compound_path.is_empty() {
         ours["project"] = json!(ProjectMeta {
             settings: p.settings.clone(),
@@ -2151,6 +2179,14 @@ pub struct ProjectMeta {
     pub color_groups: Vec<crate::model::ColorGroup>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedOfflineRef {
+    pub paths: Vec<PathBuf>,
+    pub file_name: String,
+    pub offset: i64,
+    pub offset_locked: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Imported {
     pub name: String,
@@ -2166,6 +2202,7 @@ pub struct Imported {
     pub monitor: Option<String>,
     pub vcas: Vec<crate::model::Vca>,
     pub automation: bool,
+    pub offline_ref: Option<ImportedOfflineRef>,
     pub has_audio_tracks: bool,
     pub project: Option<ProjectMeta>,
     pub warnings: Vec<String>,
@@ -3186,6 +3223,16 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             }
             meta
         });
+    let offline_ref = tl["metadata"][VIDCUT].get("offline_ref").and_then(|v| {
+        let url = v["media_url"].as_str()?;
+        let found = locate(url, base, fps)?;
+        Some(ImportedOfflineRef {
+            paths: found.paths,
+            file_name: found.file_name,
+            offset: v["offset"].as_i64().unwrap_or(0),
+            offset_locked: v["offset_locked"].as_bool().unwrap_or(false),
+        })
+    });
     Ok(Imported {
         name: tl["name"].as_str().unwrap_or("").to_string(),
         fps,
@@ -3200,6 +3247,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         monitor,
         vcas,
         automation: tl["metadata"][VIDCUT]["automation"] == json!(true),
+        offline_ref,
         has_audio_tracks: !audio_tracks.is_empty(),
         project,
         warnings,

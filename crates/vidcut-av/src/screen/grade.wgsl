@@ -117,6 +117,7 @@ struct Grading {
     auto_white: vec4<f32>,
     custom: array<vec4<f32>, 33>,
     hsl: array<vec4<f32>, 386>,
+    soft_clip: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> grading: Grading;
@@ -391,6 +392,41 @@ fn grade_boost(v: vec3<f32>) -> vec3<f32> {
     return y + k * (v - y);
 }
 
+fn grade_soft_clip_channel(x: f32, p: vec4<f32>, on: f32) -> f32 {
+    if on < 0.5 {
+        return x;
+    }
+    let hi_x0 = max(0.5, p.y - p.w);
+    let hi_x1 = p.y + p.w;
+    if x >= hi_x1 {
+        return p.y;
+    }
+    if x > hi_x0 {
+        return grade_hermite(vec3<f32>(hi_x0, hi_x0, 1.0), vec3<f32>(hi_x1, p.y, 0.0), x);
+    }
+    let lo_x0 = p.x - p.z;
+    let lo_x1 = min(0.5, p.x + p.z);
+    if x <= lo_x0 {
+        return p.x;
+    }
+    if x < lo_x1 {
+        return grade_hermite(vec3<f32>(lo_x0, p.x, 0.0), vec3<f32>(lo_x1, lo_x1, 1.0), x);
+    }
+    return x;
+}
+
+fn grade_soft_clip(v: vec3<f32>) -> vec3<f32> {
+    let on = grading.soft_clip[3];
+    if on.x < 0.5 && on.y < 0.5 && on.z < 0.5 {
+        return v;
+    }
+    return vec3<f32>(
+        grade_soft_clip_channel(v.x, grading.soft_clip[0], on.x),
+        grade_soft_clip_channel(v.y, grading.soft_clip[1], on.y),
+        grade_soft_clip_channel(v.z, grading.soft_clip[2], on.z),
+    );
+}
+
 @fragment
 fn fs_grade(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
@@ -415,11 +451,11 @@ fn fs_grade(in: Out) -> @location(0) vec4<f32> {
     );
     let mixed = ff + grading.offset.w * (grade_custom(3, grade_contrast(ym)) - dot(ff, BT709));
     let logged = vec3<f32>(grade_log(0u, mixed.x), grade_log(1u, mixed.y), grade_log(2u, mixed.z));
-    let made = grade_hsl(vec3<f32>(
+    let made = grade_soft_clip(grade_hsl(vec3<f32>(
         dot(grading.color[0].xyz, logged),
         dot(grading.color[1].xyz, logged),
         dot(grading.color[2].xyz, logged),
-    ));
+    )));
     return effect_mixed(px, vec4<f32>(made, was.a), grading.boost.y, 0.0);
 }
 

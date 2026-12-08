@@ -422,7 +422,7 @@ The Color tab (pp. 2358–2360):
   - The menu of the bar has Set Key, Animate, From Image, KeyStretcher, Perturb, Publish and Switch (p. 2360). Then it has Connect To, Edit..., Edit Control..., Remove, Paste Setting and Expression.
   - Set Key, Edit... and Remove are gray.
   - Animate puts a keyframe on the bar. A change of a stop on another frame adds a keyframe there. Between the keyframes, the colors of the stops blend.
-  - vidcut: the bar has no menu and no keyframes yet ([todo](../todo/generator-nodes.md)).
+  - vidcut: the bar has keyframes (`comp.key` with `gradient`) and a menu with Animate, Set Key and Remove Key. Mismatched stop counts pad the shorter list with its last stop.
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way.
   - Two hues half a turn apart blend in a straight line on the hue scale, from 0 (red) to 1. The hue does not go across the end of the scale.
@@ -457,11 +457,13 @@ The Image tab (pp. 2401–2402):
 - Width, Height and Pixel Aspect show the size, for example 1920, 1080 and (1, 1).
 - Without Auto Resolution, the picture has the size of Width and Height. Its blends use that size.
   - As the Foreground of a Merge, a smaller picture goes pixel for pixel in the middle of the Background.
-  - vidcut: not yet. The picture has the size of the clip's own picture ([todo](../todo/generator-nodes.md)).
-- The X field of Pixel Aspect takes a value only without Auto Resolution. With (2, 1), a pixel is two units wide for a Radial gradient.
-  - vidcut: not yet ([todo](../todo/generator-nodes.md)).
+- Pixel Aspect sets the horizontal and vertical pixel scale when Auto Resolution is off. With (2, 1), a pixel is two units wide for a Radial gradient.
 - Process Mode: Full Frames, NTSC Fields, PAL/HD Fields, PAL/HD Fields (Reversed) or NTSC Fields (Reversed). Usual: Full Frames.
-- Depth: Default, int8, int16, float16 or float32. Usual: Default.
+  - vidcut stores and persists the chosen mode, and renders full frames.
+- Depth: Default, 8bit int, 16bit int, 16bit float or 32bit float. Usual: Default.
+  - Integer depths clamp to 0 and 1 and quantize to 1/255 or 1/65535. Float depths stay unclamped, and 16bit float rounds to binary16.
+- Global In and Global Out limit the active frames inclusively. Outside the range, the generator gives no picture.
+- Color Space and Remove Curve linearize RGB with the inverse transfer curve of the chosen space. Alpha stays unchanged.
 
 #### The Fast Noise tool
 
@@ -510,7 +512,6 @@ The noise:
   - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous.
 - A mask on the Noise Detail Map multiplies Detail by the mask.
 - A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
-  - vidcut: there is no Bitmap mask yet ([todo](../todo/generator-nodes.md)).
 
 The Color tab (p. 2366):
 
@@ -522,12 +523,13 @@ The Color tab (p. 2366):
   - Gradient Type: Uni, Linear, Reflect, Square, Cross, Radial or Angle. Usual: Uni.
   - With the usual bar, a level above 1 shows the color of the end stop.
 
-vidcut makes the noise with fractal Perlin noise:
+vidcut makes the noise with unit-scaled 3D gradient Perlin noise:
 
-- The noise is improved Perlin noise in three axes. Seethe is the third axis.
-- The grid, Scale, Center, Angle, Lock X/Y, Contrast, Brightness and Inverted are as above. The values of the noise between the grid points differ.
-- Each layer of Detail has half the size and half the strength of the layer before it. A part of Detail adds a part of the next layer.
-- Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
+- Each octave uses quintic interpolation and its own gradient seed, with 2x spatial frequency and 0.5x weight. Seethe moves along the third axis.
+- At Center, the noise is 0. Across Center at Seethe 0, left and right values are odd-symmetric.
+- The grid, Scale, Center, Angle, Lock X/Y, Contrast, Brightness and Inverted are as above.
+- A fractional Detail blends the next octave linearly.
+- Discontinuous sums the absolute value of each octave. The level before Brightness is then Contrast × that sum.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
 - Seethe Rate and the two map inputs are as above.
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.

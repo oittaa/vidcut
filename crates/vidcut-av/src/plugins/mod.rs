@@ -316,6 +316,12 @@ enum Backend {
     Local(worker::LocalPlugin),
     #[cfg(test)]
     Delay(std::collections::VecDeque<f32>),
+    #[cfg(test)]
+    Echo {
+        queue: std::collections::VecDeque<f32>,
+        delay_samples: usize,
+        gain: f32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -514,6 +520,31 @@ impl HostedPlugin {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_echo(delay_samples: usize, gain: f32, channels: u16) -> Self {
+        let ch = channels.max(1);
+        let queue = std::iter::repeat_n(0.0f32, delay_samples * usize::from(ch)).collect();
+        Self {
+            name: "Echo".into(),
+            spec: AudioPlugin::new(PluginFormat::Clap, "test.echo", "Echo"),
+            channels: ch,
+            max_block: 512,
+            backend: Some(Backend::Echo {
+                queue,
+                delay_samples,
+                gain,
+            }),
+            params: Vec::new(),
+            latency_samples: 0,
+            pending_skip: 0,
+            adc: true,
+            tail_samples: delay_samples as u32,
+            has_editor: false,
+            faulted: None,
+            warned: false,
+        }
+    }
+
     pub fn can_update(&self, next: &AudioPlugin) -> bool {
         if self.backend.is_none() {
             return self.spec.format == next.format && self.spec.id.eq_ignore_ascii_case(&next.id);
@@ -622,7 +653,7 @@ impl HostedPlugin {
                 })
                 .collect(),
             #[cfg(test)]
-            Backend::Delay(_) => Vec::new(),
+            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
         }
     }
 
@@ -640,7 +671,7 @@ impl HostedPlugin {
             },
             Backend::Local(l) => l.param_values(),
             #[cfg(test)]
-            Backend::Delay(_) => Vec::new(),
+            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
         }
     }
 
@@ -656,7 +687,7 @@ impl HostedPlugin {
             }
             Backend::Local(l) => l.set_state(bytes),
             #[cfg(test)]
-            Backend::Delay(_) => {}
+            Backend::Delay(_) | Backend::Echo { .. } => {}
         }
     }
 
@@ -674,7 +705,7 @@ impl HostedPlugin {
             },
             Backend::Local(l) => l.get_state(),
             #[cfg(test)]
-            Backend::Delay(_) => Vec::new(),
+            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
         }
     }
 
@@ -700,6 +731,18 @@ impl HostedPlugin {
                 q.extend(std::iter::repeat_n(
                     0.0f32,
                     self.latency_samples as usize * usize::from(self.channels.max(1)),
+                ));
+            }
+            #[cfg(test)]
+            Backend::Echo {
+                queue,
+                delay_samples,
+                ..
+            } => {
+                queue.clear();
+                queue.extend(std::iter::repeat_n(
+                    0.0f32,
+                    *delay_samples * usize::from(self.channels.max(1)),
                 ));
             }
         }
@@ -758,6 +801,15 @@ impl HostedPlugin {
                     for s in chunk.iter_mut() {
                         q.push_back(*s);
                         *s = q.pop_front().unwrap_or(0.0);
+                    }
+                }
+                #[cfg(test)]
+                Backend::Echo { queue, gain, .. } => {
+                    for s in chunk.iter_mut() {
+                        let dry = *s;
+                        queue.push_back(dry);
+                        let delayed = queue.pop_front().unwrap_or(0.0);
+                        *s = dry + delayed * *gain;
                     }
                 }
             }

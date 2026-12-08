@@ -2,9 +2,9 @@ use crate::composition::Corner;
 use crate::grade::product;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, CircleShape, DaySky, FastNoise, FilterMethod,
-    GradientRepeat, GradientStop, GradientType, InterpolationSpace, Mandelbrot, MandelbrotGradient,
-    Merge, MergeEdges, MergeOperator, NoiseColoring, Plasma, PlasmaOperation, ShadingElement,
-    TextPlus, WindowMethod,
+    GradientRepeat, GradientStop, GradientType, ImageColorSpace, ImageDepth, ImageFormat,
+    InterpolationSpace, Mandelbrot, MandelbrotGradient, Merge, MergeEdges, MergeOperator,
+    NoiseColoring, Plasma, PlasmaOperation, ShadingElement, TextPlus, WindowMethod,
 };
 
 use super::comp::{NEAR, after, read_once};
@@ -25,13 +25,35 @@ pub struct Stage {
     pub to: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GeneratorPost {
+    pub depth: ImageDepth,
+    pub space: ImageColorSpace,
+    pub remove_curve: bool,
+}
+
+impl GeneratorPost {
+    pub fn of(image: &ImageFormat) -> Self {
+        Self {
+            depth: image.depth(),
+            space: image.space(),
+            remove_curve: image.remove_curve,
+        }
+    }
+
+    pub fn needed(self) -> bool {
+        !matches!(self.depth, ImageDepth::Default | ImageDepth::Float32)
+            || (self.remove_curve && self.space.has_curve())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
     Clear,
     Work(Working),
     Merge(Merging),
     Text(Box<Inking>),
-    Make(Box<Making>),
+    Make(Box<Making>, GeneratorPost),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +182,7 @@ pub struct Escaping {
     pub steps: f64,
     pub method: MandelbrotGradient,
     pub curve: f64,
+    pub aspect: f64,
     pub repeats: [f64; 4],
     pub phases: [f64; 4],
 }
@@ -179,6 +202,7 @@ impl Escaping {
             steps: m.steps(),
             method: m.method(),
             curve: m.curve(),
+            aspect: m.image.aspect_ratio(),
             repeats: m.repeats(),
             phases: m.phases(),
         }
@@ -189,6 +213,7 @@ impl Escaping {
 pub struct Rippling {
     pub rings: [Ring; 4],
     pub operation: PlasmaOperation,
+    pub aspect: f64,
     pub phases: [f64; 4],
 }
 
@@ -214,6 +239,7 @@ impl Rippling {
         Self {
             rings,
             operation: p.joined(),
+            aspect: p.image.aspect_ratio(),
             phases: p.channel_phases().map(|c| c + turn),
         }
     }
@@ -228,6 +254,7 @@ pub struct Noising {
     pub depth: f64,
     pub brightness: f64,
     pub contrast: f64,
+    pub aspect: f64,
     pub discontinuous: bool,
     pub inverted: bool,
     pub coloring: NoiseColoring,
@@ -245,13 +272,14 @@ impl Noising {
         let [cx, cy] = f.middle();
         let [sx, sy] = f.scales();
         Self {
-            middle: [cx * w, (1.0 - cy) * h],
+            middle: [cx * w + 0.5, (1.0 - cy) * h + 0.5],
             cells: [sx / w, sy / w],
             turn: f.turn().to_radians(),
             detail: f.layers(),
             depth: f.depth(frame),
             brightness: f.lift(),
             contrast: f.spread(),
+            aspect: f.image.aspect_ratio(),
             discontinuous: f.discontinuous,
             inverted: f.inverted,
             coloring: f.colored(),
@@ -277,6 +305,7 @@ pub struct Painting {
     pub offset: f64,
     pub repeat: GradientRepeat,
     pub samples: u32,
+    pub aspect: f64,
 }
 
 impl Painting {
@@ -292,6 +321,7 @@ impl Painting {
             offset: b.shift(),
             repeat: b.repeats(),
             samples: b.samples().count(),
+            aspect: b.image.aspect_ratio(),
         }
     }
 }
@@ -367,21 +397,32 @@ pub struct Merging {
 }
 
 impl Merging {
-    pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
+    pub fn of(m: &Merge, blend: f64, size: (f64, f64), masks: Masks) -> Self {
+        Self::of_sized(m, blend, size, size, masks)
+    }
+
+    pub fn of_sized(
+        m: &Merge,
+        blend: f64,
+        back: (f64, f64),
+        fore: (f64, f64),
+        masks: Masks,
+    ) -> Self {
         let turned = m.turn() != 0.0 && !m.invert_transform;
         let once = read_once(m.filter()).filter(|_| m.scale() == 1.0);
         let (turn, filter) = match (turned, once) {
             (true, Some(f)) => (None, f),
-            (true, None) => (Some(m.unturned((w, h))), m.filter()),
+            (true, None) => (Some(m.unturned(fore)), m.filter()),
             (false, _) => (None, m.filter()),
         };
+        let lookup = m.lookup_sized(back, fore);
         let made = Self {
             replaces: false,
             turn,
             mask_map: None,
             fold: None,
             widens: true,
-            back: m.lookup((w, h)).map(Lookup::affine),
+            back: lookup.map(Lookup::affine),
             edges: m.edges(),
             filter,
             window: m.window(),
@@ -395,7 +436,7 @@ impl Merging {
             masks,
         };
         match m.invert_transform {
-            true => made.read_through(m.lookup((w, h)), (filter, true), (w, h)),
+            true => made.read_through(lookup, (filter, true), fore),
             false => made,
         }
     }

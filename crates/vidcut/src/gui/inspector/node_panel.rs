@@ -69,11 +69,11 @@ use super::effects::{
 };
 use super::fields::{BETTER_SIDE, FIELD_WIDTH, Key, NAME_WIDTH, Part, effect_param, effect_put};
 use super::nodes::{
-    FILLS, Sight, TRANSFORM_ROWS, background_rows, center_row, channels_folded, channels_row,
-    fill_label, fixed_row, font_row, hooks, ink_row, keyed_row, mandelbrot_rows, node_effect,
-    node_set, node_slot, node_value, node_value_of, noise_rows, number_row, order_row, part_keyed,
-    part_of, passes_row, plasma_rows, shading_rows, sky_rows, slot_node, style_row, tab_rows,
-    text_layout_rows, text_row, transform_level,
+    FILLS, Sight, TRANSFORM_ROWS, background_rows, bitmap_rows, center_row, channels_folded,
+    channels_row, fill_label, fixed_row, font_row, hooks, image_rows, ink_row, keyed_row,
+    mandelbrot_rows, node_effect, node_set, node_slot, node_value, node_value_of, noise_rows,
+    number_row, order_row, part_keyed, part_of, passes_row, plasma_rows, shading_rows, sky_rows,
+    slot_node, style_row, tab_rows, text_layout_rows, text_row, transform_level,
 };
 
 pub(super) fn node_folds(
@@ -86,6 +86,11 @@ pub(super) fn node_folds(
     use EffectValue as V;
     if let Some(e) = node_effect(n) {
         effect_folds(ui, i, (slot, &e), acts);
+    }
+    if let Some(image) = n.tool.image() {
+        fold(ui, (slot, "Image"), |ui| {
+            image_rows(ui, slot, image, sight.pixels, acts);
+        });
     }
     let Tool::Merge(m) = &n.tool else {
         return;
@@ -270,6 +275,7 @@ pub(super) fn node_rows(
         Tool::Plasma(p) => plasma_rows(ui, (i, &sight.trackers), (slot, n, p), acts),
         Tool::Mandelbrot(m) => mandelbrot_rows(ui, (i, &sight.trackers), (slot, n, m), acts),
         Tool::DaySky(s) => sky_rows(ui, (i, &sight.trackers), (slot, n, s), acts),
+        Tool::Bitmap(b) => bitmap_rows(ui, (i, &sight.trackers), (slot, n, b), acts),
         Tool::Merge(m) => {
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
@@ -822,6 +828,16 @@ impl Workspace {
             for v in n.values() {
                 let m = frame_mark(n.keys_of(v), at);
                 self.inspector.marks.push((node_slot(k), None, v, m));
+            }
+            if let Some(stop_keys) = n.tool.stop_keys() {
+                let m = KeyMark {
+                    on: stop_keys.iter().any(|key| key.frame == at),
+                    prev: stop_keys.iter().any(|key| key.frame < at),
+                    next: stop_keys.iter().any(|key| key.frame > at),
+                };
+                self.inspector
+                    .marks
+                    .push((node_slot(k), None, EffectValue::Gradient, m));
             }
             if let Tool::TextPlus(t) = &n.tool {
                 for s in (1..=ShadingElement::ELEMENTS).map(|e| t.element(e)) {
@@ -1418,6 +1434,10 @@ impl Workspace {
                             .map_or_else(Vec::new, |p| {
                                 p.keys_of(v).iter().map(|k| k.frame).collect()
                             }),
+                        _ if v == EffectValue::Gradient => stored
+                            .tool
+                            .stop_keys()
+                            .map_or_else(Vec::new, |ks| ks.iter().map(|k| k.frame).collect()),
                         _ => stored.keys_of(v).iter().map(|k| k.frame).collect(),
                     };
                     if let Some(t) = next_key(times.into_iter(), self.page_at(), dir) {

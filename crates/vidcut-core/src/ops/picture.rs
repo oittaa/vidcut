@@ -5,19 +5,20 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
-    AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, BrushImage, CellShape, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
+    AdaptiveMode, ApplyMode, Background, BackgroundFill, BitmapMask, BlendMode, Blur, BlurClipping,
+    BlurFilter, Border, BrushImage, CellShape, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
     ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, Crop, DaySky, DynamicZoom,
     Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageEdges, ImageFormat,
-    ImageSampling, ImageSource, InterpolationSpace, Mandelbrot, MandelbrotGradient, MappingLevel,
-    MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
-    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
-    ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Stabilization,
-    Stabilizing, SubPixel, TabStop, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientKey,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageColorSpace, ImageDepth,
+    ImageEdges, ImageFormat, ImageSampling, ImageSource, InterpolationSpace, Mandelbrot,
+    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
+    PointOutput, ProcessMode, Project, ReferenceTime, RotationOrder, ShadingElement,
+    ShadingMapping, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TabStop, TextLayout,
+    TextPlus, TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -695,6 +696,7 @@ fn plain_node_checked(n: &Node) -> Result<Node> {
         Tool::Ellipse(m) => Tool::Ellipse(mask_checked(m, "ellipse")?),
         Tool::Rectangle(m) => Tool::Rectangle(mask_checked(m, "rectangle")?),
         Tool::Polygon(m) => Tool::Polygon(mask_checked(m, "polygon")?),
+        Tool::Bitmap(b) => Tool::Bitmap(bitmap_checked(b)?),
         Tool::Tracker(t) => Tool::Tracker(tracker_checked(t)?),
         Tool::Merge(m) => Tool::Merge(merge_checked(m)?),
         Tool::TextPlus(t) => Tool::TextPlus(Box::new(text_checked(t)?)),
@@ -744,7 +746,75 @@ fn stops_checked(stops: &[GradientStop]) -> Result<Vec<GradientStop>> {
     })
 }
 
-fn image_checked(image: &ImageFormat) -> Result<()> {
+fn stop_keys_checked(keys: &[GradientKey]) -> Result<Vec<GradientKey>> {
+    if keys.windows(2).any(|w| w[0].frame >= w[1].frame) {
+        return Err(Error::invalid(
+            "gradient keyframes out of order or on one frame",
+        ));
+    }
+    let (fewest, most) = Background::STOPS;
+    let why = "a gradient stop's color is four numbers, each from -1000000 to 1000000";
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        if !(fewest..=most).contains(&k.stops.len()) {
+            return Err(Error::invalid("a gradient has from 2 to 64 stops"));
+        }
+        for s in &k.stops {
+            within(
+                Some(s.position),
+                (0.0, 1.0),
+                "a gradient stop's position is from 0 to 1",
+            )?;
+        }
+        colors_checked(k.stops.iter().map(|s| s.color), why)?;
+        let mut sorted = k.stops.clone();
+        sorted.sort_by(|a, b| a.position.total_cmp(&b.position));
+        out.push(GradientKey {
+            frame: k.frame,
+            stops: sorted,
+            ease: k.ease.filter(|e| !e.is_linear()),
+        });
+    }
+    Ok(out)
+}
+
+fn bitmap_checked(b: &BitmapMask) -> Result<BitmapMask> {
+    within(b.level, Mask::LEVELS, "a bitmap's level is from 0 to 1")?;
+    within(
+        b.soft_edge,
+        Mask::SOFT_EDGES,
+        "a bitmap's soft edge is from 0 to 1",
+    )?;
+    if b.passes
+        .is_some_and(|n| !(1..=Blur::MOST_PASSES).contains(&n))
+    {
+        return Err(Error::invalid("a bitmap's passes are from 1 to 64"));
+    }
+    for v in b.range.into_iter().flatten() {
+        within(
+            Some(v),
+            Node::MASK_RANGES,
+            "a bitmap's range is from -1000000 to 1000000",
+        )?;
+    }
+    if b.clipping == Some(BlurClipping::Domain) {
+        return Err(Error::invalid("a bitmap's clipping is none or frame"));
+    }
+    Ok(BitmapMask {
+        level: b.level.filter(|v| *v != Mask::LEVEL),
+        soft_edge: b.soft_edge.filter(|v| *v != 0.0),
+        filter: b.filter.filter(|f| *f != BlurFilter::default()),
+        passes: b.passes.filter(|v| *v != Blur::PASSES),
+        paint_mode: b.paint_mode.filter(|m| *m != PaintMode::default()),
+        invert: b.invert,
+        channel: b.channel.filter(|c| *c != MaskChannel::default()),
+        range: b.range.filter(|r| *r != Node::MASK_RANGE),
+        clip: b.clip.filter(|c| *c != [true; 2]),
+        clipping: b.clipping.filter(|c| *c != BlurClipping::None),
+    })
+}
+
+fn image_checked(image: &ImageFormat) -> Result<ImageFormat> {
     let (least, largest) = ImageFormat::PIXELS;
     for v in [image.width, image.height].into_iter().flatten() {
         if !(least..=largest).contains(&v) {
@@ -753,7 +823,34 @@ fn image_checked(image: &ImageFormat) -> Result<()> {
             ));
         }
     }
-    Ok(())
+    for v in image.pixel_aspect.into_iter().flatten() {
+        within(
+            Some(v),
+            ImageFormat::PIXEL_ASPECTS,
+            "a pixel aspect is two numbers from 0.01 to 100",
+        )?;
+    }
+    if let (Some(lo), Some(hi)) = (image.global_in, image.global_out)
+        && lo > hi
+    {
+        return Err(Error::invalid("global_in is at most global_out"));
+    }
+    Ok(ImageFormat {
+        auto_resolution: image.auto_resolution,
+        width: image.width,
+        height: image.height,
+        pixel_aspect: image
+            .pixel_aspect
+            .filter(|a| *a != ImageFormat::PIXEL_ASPECT),
+        process_mode: image.process_mode.filter(|m| *m != ProcessMode::default()),
+        depth: image.depth.filter(|d| *d != ImageDepth::default()),
+        global_in: image.global_in,
+        global_out: image.global_out,
+        color_space: image
+            .color_space
+            .filter(|c| *c != ImageColorSpace::default()),
+        remove_curve: image.remove_curve,
+    })
 }
 
 fn background_checked(b: &Background) -> Result<Background> {
@@ -764,12 +861,13 @@ fn background_checked(b: &Background) -> Result<Background> {
         within(Some(v), Mask::PLACES, why)?;
     }
     let stops = stops_checked(&b.stops)?;
+    let stop_keys = stop_keys_checked(&b.stop_keys)?;
     within(
         b.offset,
         Background::OFFSETS,
         "a gradient's offset is from -1000000 to 1000000",
     )?;
-    image_checked(&b.image)?;
+    let image = image_checked(&b.image)?;
     let usual = |c: Corner| b.corner(c).filter(|v| *v != Background::COLOR);
     Ok(Background {
         fill: b.fill.filter(|f| *f != BackgroundFill::default()),
@@ -781,13 +879,14 @@ fn background_checked(b: &Background) -> Result<Background> {
         start: b.start.filter(|p| *p != Background::START),
         end: b.end.filter(|p| *p != Background::END),
         stops,
+        stop_keys,
         interpolation_space: b
             .interpolation_space
             .filter(|s| *s != InterpolationSpace::default()),
         offset: b.offset.filter(|v| *v != 0.0),
         repeat: b.repeat.filter(|r| *r != GradientRepeat::default()),
         sub_pixel: b.sub_pixel.filter(|s| *s != SubPixel::default()),
-        image: b.image,
+        image,
     })
 }
 
@@ -824,12 +923,13 @@ fn noise_checked(f: &FastNoise) -> Result<FastNoise> {
     let why = "a fast noise's color is four numbers, each from -1000000 to 1000000";
     colors_checked([f.color1, f.color2].into_iter().flatten(), why)?;
     let stops = stops_checked(&f.stops)?;
+    let stop_keys = stop_keys_checked(&f.stop_keys)?;
     within(
         f.offset,
         Background::OFFSETS,
         "a gradient's offset is from -1000000 to 1000000",
     )?;
-    image_checked(&f.image)?;
+    let image = image_checked(&f.image)?;
     Ok(FastNoise {
         center: f.center.filter(|p| *p != Mask::MIDDLE),
         detail: f.detail.filter(|v| *v != FastNoise::DETAIL),
@@ -844,12 +944,14 @@ fn noise_checked(f: &FastNoise) -> Result<FastNoise> {
         color1: f.color1.filter(|c| *c != FastNoise::COLOR1),
         color2: f.color2.filter(|c| *c != FastNoise::COLOR2),
         stops,
+        stop_keys,
         interpolation_space: f
             .interpolation_space
             .filter(|s| *s != InterpolationSpace::default()),
         offset: f.offset.filter(|v| *v != 0.0),
         repeat: f.repeat.filter(|r| *r != GradientRepeat::default()),
         sub_pixel: f.sub_pixel.filter(|s| *s != SubPixel::default()),
+        image,
         ..f.clone()
     })
 }
@@ -882,7 +984,7 @@ fn plasma_checked(p: &Plasma) -> Result<Plasma> {
         let why = "a plasma's phases are from -1000000 to 1000000";
         within(v, Plasma::PHASES, why)?;
     }
-    image_checked(&p.image)?;
+    let image = image_checked(&p.image)?;
     let circles = std::array::from_fn(|i| {
         let c = p.circles[i];
         PlasmaCircle {
@@ -903,7 +1005,7 @@ fn plasma_checked(p: &Plasma) -> Result<Plasma> {
         green_phase: p.green_phase.filter(|v| *v != g),
         blue_phase: p.blue_phase.filter(|v| *v != b),
         alpha_phase: p.alpha_phase.filter(|v| *v != a),
-        image: p.image,
+        image,
     })
 }
 
@@ -932,7 +1034,7 @@ fn sky_checked(s: &DaySky) -> Result<DaySky> {
     if s.month.is_some_and(|m| !(first..=last).contains(&m)) {
         return Err(Error::invalid("a day sky's month is from 1 to 12"));
     }
-    image_checked(&s.image)?;
+    let image = image_checked(&s.image)?;
     Ok(DaySky {
         latitude: s.latitude.filter(|v| *v != DaySky::LATITUDE),
         longitude: s.longitude.filter(|v| *v != DaySky::LONGITUDE),
@@ -946,6 +1048,7 @@ fn sky_checked(s: &DaySky) -> Result<DaySky> {
         backscattered_light: s.backscattered_light.filter(|v| *v != DaySky::ONE),
         day: s.day.filter(|d| *d != 1),
         month: s.month.filter(|m| *m != 1),
+        image,
         ..s.clone()
     })
 }
@@ -1001,7 +1104,7 @@ fn mandelbrot_checked(m: &Mandelbrot) -> Result<Mandelbrot> {
         let why = "a mandelbrot's repetitions and phases are from -1000000 to 1000000";
         within(v, Mandelbrot::REPEATS, why)?;
     }
-    image_checked(&m.image)?;
+    let image = image_checked(&m.image)?;
     let one = |v: Option<f64>| v.filter(|v| *v != 1.0);
     let zero = |v: Option<f64>| v.filter(|v| *v != 0.0);
     Ok(Mandelbrot {
@@ -1023,7 +1126,7 @@ fn mandelbrot_checked(m: &Mandelbrot) -> Result<Mandelbrot> {
         green_phase: zero(m.green_phase),
         blue_phase: zero(m.blue_phase),
         alpha_phase: zero(m.alpha_phase),
-        image: m.image,
+        image,
     })
 }
 

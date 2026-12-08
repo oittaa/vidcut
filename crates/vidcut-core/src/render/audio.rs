@@ -1068,6 +1068,99 @@ fn row_lanes(
     Ok(out)
 }
 
+pub(super) fn lead_for(p: &Project, within: Option<&Within>, a: i64, fps: Rational) -> i64 {
+    if a <= 0 {
+        return 0;
+    }
+    let any_solo = p.any_solo();
+    let routed = p.compound_path.is_empty();
+    let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
+    let mut lead = 0i64;
+    let mut latest_before: Option<i64> = None;
+    for (ti, track) in p.tracks.iter().enumerate() {
+        if track.every_clip().all(|c| c.audio.is_none()) {
+            continue;
+        }
+        let chain = hosts(within, ti);
+        let (below, top) = chain.split_at(chain.len() - 1);
+        let root = &p.tracks[top[0]];
+        let cued = routed && root.sends.iter().any(|s| s.pre && s.heard());
+        if !p.in_mix(track, any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
+            continue;
+        }
+        let monitored = routed && p.monitor_track() == Some(root.id.as_str());
+        if routed && !monitored && root.outputs.is_empty() && !root.sends.iter().any(BusSend::heard)
+        {
+            continue;
+        }
+        let window = within
+            .and_then(|w| w.get(ti))
+            .map_or(EVERY_FRAME, |i| i.shown);
+        let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
+        let mut track_latest: Option<i64> = None;
+        for c in track.every_clip() {
+            let Some(audio) = c.audio.as_ref().filter(|a| !a.muted) else {
+                continue;
+            };
+            let into = fades
+                .iter()
+                .find(|f| f.after.is_some_and(|x| std::ptr::eq(x, c)));
+            let out_of = fades
+                .iter()
+                .find(|f| f.before.is_some_and(|x| std::ptr::eq(x, c)));
+            let start = into.map_or(c.start, |f| f.frames.0).max(window.from);
+            let end = out_of.map_or(c.end(), |f| f.frames.1).min(window.to);
+            if start >= end || start >= a {
+                continue;
+            }
+            track_latest = Some(track_latest.map_or(end, |prev| prev.max(end)));
+            latest_before = Some(latest_before.map_or(end, |prev| prev.max(end)));
+            if end > a
+                && (audio.plugins.iter().any(crate::model::AudioPlugin::heard)
+                    || audio
+                        .reverb
+                        .as_ref()
+                        .is_some_and(crate::model::Reverb::heard)
+                    || audio
+                        .noise_reduction
+                        .as_ref()
+                        .is_some_and(crate::model::NoiseReduction::heard))
+            {
+                let want = crate::ops::inserts::plugin_lead_frames(fps).min(a - start);
+                lead = lead.max(want);
+            }
+        }
+        if let Some(max_end) = track_latest {
+            for &h in &chain {
+                let host = &p.tracks[h];
+                if !host.effects_in {
+                    continue;
+                }
+                for ins in host.inserts.iter().filter(|i| i.heard()) {
+                    let want = crate::ops::inserts::lead_frames(ins, fps);
+                    if want > 0 && max_end > a - want {
+                        lead = lead.max(want);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(max_end) = latest_before {
+        for b in p.buses().iter() {
+            if !b.effects_in || !p.bus_heard(b) {
+                continue;
+            }
+            for ins in b.inserts.iter().filter(|i| i.heard()) {
+                let want = crate::ops::inserts::lead_frames(ins, fps);
+                if want > 0 && max_end > a - want {
+                    lead = lead.max(want);
+                }
+            }
+        }
+    }
+    lead.min(a)
+}
+
 pub(super) fn planned_audio(
     p: &Project,
     within: Option<&Within>,

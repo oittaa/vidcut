@@ -7,3 +7,4 @@
 - A render range other than the In and the Out of the clip, with its fields and drags.
 - The zoom keys of the viewer, and Ctrl+F, Ctrl+Shift+V and Ctrl+G of the nodes.
 - Mute and the source menu of the Audio button, and the sound of a retimed clip.
+- Interlaced field processing for generator Process Mode.

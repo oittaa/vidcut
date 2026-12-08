@@ -204,7 +204,9 @@ impl Workspace {
         } else {
             PATH_BAR + 2.0
         };
-        Some(tracks_least(&p, one) + bar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
+        let hbar = self.scrollbar_height();
+        let hbar = if hbar > 0.0 { hbar + 2.0 } else { 0.0 };
+        Some(tracks_least(&p, one) + bar + hbar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
     }
 
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
@@ -227,7 +229,9 @@ impl Workspace {
         } else {
             PATH_BAR + 2.0
         };
-        Some(upper + LOWER_RULER + 2.0 + rows + NEW_TRACK_STRIP + bar)
+        let hbar = self.scrollbar_height();
+        let hbar = if hbar > 0.0 { hbar + 2.0 } else { 0.0 };
+        Some(upper + LOWER_RULER + 2.0 + rows + NEW_TRACK_STRIP + bar + hbar)
     }
 
     pub(crate) fn timeline_panel(&mut self, ui: &mut egui::Ui) {
@@ -295,12 +299,20 @@ impl Workspace {
             None => full,
         };
         let one = self.one_timeline();
-        let room = full.height() - tracks_least(shape, one) - TRAY_GAP;
+        let hbar_h = self.scrollbar_height();
+        let hbar_space = if hbar_h > 0.0 { hbar_h + 2.0 } else { 0.0 };
+        let room = full.height() - tracks_least(shape, one) - hbar_space - TRAY_GAP;
         let tray_h = self.tray_height(ui.spacing()).min(room);
         let tray = (tray_h > 0.0)
             .then(|| Rect::from_min_max(pos2(full.left(), full.bottom() - tray_h), full.max));
         let full = match tray {
             Some(t) => Rect::from_min_max(full.min, pos2(full.right(), t.top() - TRAY_GAP)),
+            None => full,
+        };
+        let hbar_strip = (hbar_h > 0.0 && full.height() > hbar_h + LOWER_RULER + 8.0)
+            .then(|| Rect::from_min_max(pos2(full.left(), full.bottom() - hbar_h), full.max));
+        let full = match hbar_strip {
+            Some(s) => Rect::from_min_max(full.min, pos2(full.right(), s.top() - 2.0)),
             None => full,
         };
         let audio_page = self.effects_page.page == Page::Audio;
@@ -744,6 +756,13 @@ impl Workspace {
                 self.playhead_color(),
             );
         }
+        if let Some(strip) = hbar_strip {
+            let gutter = Rect::from_min_max(strip.min, pos2(content.left() - 1.0, strip.bottom()));
+            ui.painter_at(strip)
+                .rect_filled(gutter, 0.0, theme::colors().panel_dark);
+            let hbar = Rect::from_min_max(pos2(content.left(), strip.top()), strip.max);
+            self.horizontal_scrollbar(ui, (hbar, content), &lower_scale, drawn, glided, &assets);
+        }
         self.tiles = tiles;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
         headers.set_clip_rect(rows_clip.intersect(ui.clip_rect()));
@@ -1118,14 +1137,19 @@ impl Workspace {
 
     pub(super) fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
+        let at = playhead.round() as i64;
         if self.timeline.options.fixed_playhead {
+            self.timeline.last_playhead = Some(at);
             return Scale::anchored(self.fixed_x(content), playhead, ppf);
         }
-        let visible = f64::from(content.width()) / ppf;
-        let first = self.timeline.scroll;
-        let p = playhead;
-        if p < first || p > first + visible * 0.98 {
-            self.timeline.scroll = (p - visible * 0.05).max(0.0);
+        let moved = self.timeline.last_playhead != Some(at);
+        self.timeline.last_playhead = Some(at);
+        if moved {
+            let visible = f64::from(content.width()) / ppf;
+            let first = self.timeline.scroll;
+            if playhead < first || playhead > first + visible * 0.98 {
+                self.timeline.scroll = (playhead - visible * 0.05).max(0.0);
+            }
         }
         Scale::anchored(content.left(), self.timeline.scroll, ppf)
     }
