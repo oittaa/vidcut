@@ -763,6 +763,16 @@ impl Workspace {
             let (id, name) = (k.id.clone(), k.name.clone());
             self.start_compound_drag((&id, false), &name, b - a, press);
         }
+        if mode.is_source()
+            && area_resp.drag_started()
+            && let Some(p) = self.project_shared()
+            && let Some(t) = self.snap.open_source_timeline()
+            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+            && let Ok(len) = vidcut_core::ops::nested::placeable(&p, &t.id)
+        {
+            let (id, name) = (t.id.clone(), t.name.clone());
+            self.start_compound_drag((&id, true), &name, len, press);
+        }
         let video = self.picture;
         let (played, offline) =
             self.paint_picture(ui, area, picture, video.texture.filter(|_| video.has_frame));
@@ -1494,14 +1504,16 @@ impl Workspace {
                 self.snap.source_at(),
                 self.snap.open_generator(),
                 self.snap.open_compound(),
+                self.snap.open_source_timeline(),
             ) {
-                (Some((m, _)), _, _) => {
+                (Some((m, _)), _, _, _) => {
                     let shown = self.snap.open_timeline_clip();
                     elide(&shown.map_or_else(|| name(m), |t| t.name.clone()), 60)
                 }
-                (None, Some(g), _) => g.name().to_string(),
-                (None, None, Some(k)) => elide(&k.name, 60),
-                (None, None, None) => String::new(),
+                (None, Some(g), _, _) => g.name().to_string(),
+                (None, None, Some(k), _) => elide(&k.name, 60),
+                (None, None, None, Some(t)) => elide(&t.name, 60),
+                (None, None, None, None) => String::new(),
             },
         }
     }

@@ -382,53 +382,61 @@
   - vidcut: `gui.show` with `edit_index`, `track_index` or `marker_index` opens the Index at the tab.
 - **Edit Index** (pp. 804–807):
   - The Edit Index lists the events of the timeline as an EDL. Each clip and each transition is one event (pp. 804–805).
-  - When the playhead is on a clip, the list shows only the clips of the video track of that clip. The event of the clip is highlighted (p. 805).
-  - vidcut: the clip is the topmost enabled video clip at the playhead. With Show Audio Track Items, the list does not follow the playhead.
-  - vidcut: with each other filter, the list then shows only the rows of the filter on the track of that clip. The list can be empty.
-  - vidcut: a click on a row moves the playhead to the Record In of the row.
+  - All events share one sequential 3-digit `#` (`001`, `002`, ...) across clips, transitions, titles and generators (p. 805).
+  - Rows sort by Record In ascending, then video tracks (`V1`, `V2`, ...) before audio tracks (`A1`, `A2`, ...). A transition sorts before the second clip at its cut.
+  - When the playhead is on a clip, the Edit Index highlights and scrolls to that event (p. 805).
+  - vidcut: with Show Audio Track Items, the Edit Index follows the audio row at the playhead. With other filters, it prefers the topmost enabled video clip.
+  - vidcut: a click or a double-click on a row moves the playhead to the Record In of the row.
   - The columns are #, Reel, Match, V, C, Dur, Source In, Source Out, Record Duration, Record In, Record Out and Name (pp. 805–806).
   - The other columns are Comments, Source Start, Source End, Source Duration, Codec, Source FPS, Resolution, Color, Notes, EDL Clip Name and Marker Keywords (p. 806).
-  - vidcut: the Edit Index has no Reel, Match, Comments, EDL Clip Name and Marker Keywords. vidcut has no reel names, clip conflicts, EDL comments or marker keywords.
-  - The # of an event is the number of the clip on the Thumbnail timeline of the Color page (p. 805).
-  - vidcut: the other rows count on from the last of those numbers, in the order of their Record In. The rows are in the order of their numbers.
+  - vidcut: the Edit Index has no Reel, Match, Comments and EDL Clip Name. vidcut has no reel names, clip conflicts or EDL comments.
   - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
-  - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
+  - A transition row sets Source In and Source Out to Record In and Record Out, and sets Source FPS to `0.000`.
+  - Source Start, Source End, Source Duration, Codec and Resolution are empty on a transition row.
+  - A title or generator row sets C to C and Source FPS to `0.000`. Its Source In and Source Out equal Record In and Record Out.
+  - Dur, Source Start, Source End, Source Duration, Codec and Resolution are empty on a title or generator row.
+  - An audio row of an A/V clip shows the video codec of its media and no resolution.
+  - An audio-only clip leaves Codec and Resolution empty and shows the timeline frame rate as Source FPS.
   - Color has the colors of the flags and the markers of the clip (p. 806).
-  - vidcut: Color has the colors of the flags of the clip, then those of the markers in the clip. Each color shows once.
-  - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
-  - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
+  - vidcut: Color has the colors of the flags of the clip, then those of the clip and media markers in the clip. Each color shows once.
+  - vidcut: Notes has the notes of the clip, media and overlapping timeline markers. Marker Keywords lists their keywords, each keyword once.
   - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).
-  - A layout of the columns can be saved, called up and deleted (p. 806). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - A layout of the columns can be saved, called up and deleted (p. 806).
+  - vidcut: Column Layouts is in the option menu and the header menu. `index.layouts.list`, `index.layouts.save`, `index.layouts.use` and `index.layouts.delete` manage saved layouts in the preferences.
   - The option menu has these filters (pp. 806–807): Show All, Show Active Track Items, Show Video Track Items and Show Audio Track Items.
   - The other filters are Show Flags, Show Markers, Show Clip Colors, Show Through Edits, Show Offline Clips and Show Clip Conflicts (pp. 806–807).
   - The last filters are the clips with speed, composite or transform effects, with filters, stills and freeze frames, compound clips and VFX Connect clips (p. 807).
   - Show Markers, Show Flags and Show Clip Colors have a submenu with each color (p. 807).
-  - vidcut: the menu has these filters, except Show Flags, Show Clip Conflicts and Show VFX Connect Clips. Show Compound Clips shows the compound clips.
-  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls. With the playhead on a clip, only the rows on the track of that clip stay.
+  - vidcut: the menu has these filters, except Show Clip Conflicts and Show VFX Connect Clips. Show Compound Clips shows the compound clips.
+  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls.
   - vidcut: Show Offline Clips shows the clips with no media, and the clips whose media file is missing or removed from the Media Pool.
   - Export Edit Index in the option menu writes the list to a .csv file or to a tab-delimited .txt file (p. 807).
-  - vidcut: the file has the shown columns, in their order. It has the rows of the filter, also when the playhead limits the list.
-  - vidcut: `timeline.index` gives the rows, and with `out` it writes the file.
+  - vidcut: the file has the shown columns, in their order.
+  - vidcut: `timeline.index` gives the rows, takes `layout` to pick a saved column layout, and with `out` writes the file.
 - **Tracks** (pp. 808–809):
   - The Tracks tab lists the tracks of the timeline. A click on a row selects the track (p. 808).
-  - The columns are Color, #, Name, the track controls, Format, Monitor and ADC (p. 808).
+  - Video tracks list top to bottom (`V2`, `V1`), and audio tracks list top to bottom (`A1`, `A2`, ...).
+  - The columns are Color, #, Name, the track controls, Format, Monitor, ADC and VCA (p. 808).
   - The track controls are Lock, Enable, Solo and Mute (p. 808).
-  - A drag of the number in # moves the track. A click in Name renames the track (p. 808).
+  - A drag of the number in # reorders tracks of the same kind. Track numbers stay fixed and their contents move (p. 808).
+  - A click in Name renames the track (p. 808).
+  - Monitor is an audio checkbox that adds the track to the Monitor source menu (p. 808).
+  - ADC is an audio checkbox, on by default, that turns Automatic Delay Compensation on or off (p. 808). It shows the latency in samples when above zero.
   - A right-click on a row gives Change Track Color, Change Track Type to and Delete Tracks (pp. 808–809).
   - The option menu includes or excludes the video, audio and subtitle tracks (p. 809).
-  - vidcut: the tab has #, Name, Lock, Enable, Solo, Mute and Format. Ctrl or Shift with a click adds a track to the selection.
-  - vidcut: Delete Tracks removes the selected tracks, with their clips, in one undo step.
-  - vidcut: the Color column, Change Track Color, the drag of #, Monitor and ADC are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: Ctrl or Shift with a click adds a track to the selection. Delete Tracks removes the selected tracks, with their clips, in one undo step.
+  - vidcut: `track.move` reorders tracks of one kind. `track.set` sets `monitor` and `adc` on audio tracks. `track.list` reports `monitor`, `adc` and `adc_latency`.
 - **Markers** (pp. 809–810):
   - The Markers tab lists the markers of the timeline and of the clips (p. 809).
+  - The columns are #, Frame, Name, Start TC, End TC, Duration, Color, Notes and Keyword (p. 809).
   - The option menu shows all the markers, or only the markers of one color (p. 809).
   - A click on a column header sorts the list. A right-click on a header shows or hides a column (p. 809).
   - A double-click on a marker moves the playhead to it (p. 809).
   - A click in the Name, Notes or Keyword field changes its text (p. 809).
   - The search finds markers by their name (p. 809).
-  - The tab has a Thumbnail view and a List view. Export as PDF writes a report of the markers (pp. 809–810).
-  - vidcut: the tab lists the markers of the timeline, with Color, Name, Record In, Duration and Notes. A change of the text sends `markers.set`.
-  - vidcut: the clip markers, the Thumbnail view and the PDF are still to do ([todo](../todo/edit-page.md)).
+  - The tab has a Thumbnail view and a List view. Export as PDF writes a Markers Report PDF with frame references, color counts and a 9-column table (pp. 809–810).
+  - vidcut: `markers.add` with `clip` adds a clip marker, and `keywords` sets marker keywords on `markers.add` and `markers.set`.
+  - vidcut: `markers.list` with `all` or `clip` lists clip markers, and `color` filters by color. `markers.export` writes the Markers Report PDF.
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
   - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.
@@ -505,7 +513,15 @@
 - **Timeline View Options** (pp. 824–827, 846–848):
   - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
   - vidcut: on the Edit page, Timeline Options does not repeat its items.
-  - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Display Stacked Timelines shows a tab bar above each timeline and stacks open timelines one over the other (pp. 847, 855–857).
+    - Each tab has a close button, middle-click close, a drag to reorder or move between panes, and an alphabetical timeline menu (pp. 855–856).
+    - The + button adds an empty Select Timeline tab. A timeline stays open in at most one tab at a time (pp. 855–856).
+    - The tab menu closes, renames, finds in the Media Pool, duplicates, or loads that timeline to the Source Viewer (p. 856).
+    - The Add Timeline and Close Timeline buttons at the right of each tab bar add and remove stacked timeline panes (pp. 856–857).
+    - The active pane has an orange tab bar line, an orange tab name and a red playhead. Inactive panes have a grey playhead (pp. 856–857).
+    - A drag or a copy and paste copies clips directly between stacked timeline panes (pp. 856–857).
+    - Alt+Q toggles a read-only Source Timeline pane with a blue name and playhead for a timeline in the Source Viewer (pp. 857–858).
+    - vidcut: `gui.timeline`, `gui.stacked_timelines`, `viewer.load`, `edit.copy` and `gui.state` script stacked timelines and the Source Timeline pane.
   - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
   - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
   - Display Clip Names and Display Clip Durations show the name and the duration of each clip at its bottom left (p. 847).

@@ -56,6 +56,11 @@ pub fn print(method: &str, r: &Response, json: bool) {
             | "bins.list"
             | "marks.get"
             | "markers.list"
+            | "markers.export"
+            | "index.layouts.list"
+            | "index.layouts.save"
+            | "index.layouts.use"
+            | "index.layouts.delete"
             | "picture.get"
             | "grade.get"
             | "color_group.get"
@@ -236,15 +241,52 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "markers.list" => {
             for k in r.result.as_array().into_iter().flatten() {
+                let tc = k["at_tc"]
+                    .as_str()
+                    .or_else(|| k["start_tc"].as_str())
+                    .unwrap_or_default();
+                let track = k["track"]
+                    .as_str()
+                    .map(|t| format!(" [{t}]"))
+                    .unwrap_or_default();
                 println!(
-                    "{} at {} {} {}",
+                    "{} at {tc}{track} {} {}",
                     k["id"].as_str().unwrap_or_default(),
-                    k["at_tc"].as_str().unwrap_or_default(),
                     k["color"].as_str().unwrap_or_default(),
                     k["name"].as_str().unwrap_or_default()
                 );
             }
         }
+        "markers.export" => println!(
+            "wrote {} marker(s) to {}",
+            r.result["markers"].as_u64().unwrap_or(0),
+            r.result["out"].as_str().unwrap_or_default()
+        ),
+        "index.layouts.list" => {
+            let active = r.result["active"].as_str();
+            if let Some(map) = r.result["layouts"].as_object() {
+                for name in map.keys() {
+                    let mark = if active == Some(name.as_str()) {
+                        "* "
+                    } else {
+                        "  "
+                    };
+                    println!("{mark}{name}");
+                }
+            }
+        }
+        "index.layouts.save" => println!(
+            "saved column layout {}",
+            r.result["name"].as_str().unwrap_or_default()
+        ),
+        "index.layouts.use" => match r.result["active"].as_str() {
+            Some(name) => println!("using column layout {name}"),
+            None => println!("using default column layout"),
+        },
+        "index.layouts.delete" => println!(
+            "deleted column layout {}",
+            r.result["deleted"].as_str().unwrap_or_default()
+        ),
         "marks.get" => {
             let tc = |v: &Value| v["tc"].as_str().unwrap_or("-").to_string();
             let res = &r.result;
@@ -1778,9 +1820,22 @@ fn live(method: &str, r: &Response) -> Option<()> {
         "gui.quit" | "gui.window" | "gui.trim_editor" | "gui.dynamic_trim" => {
             println!("ok {method}")
         }
-        "gui.state" | "gui.show" | "gui.close" | "gui.viewer_overlay" | "gui.target"
-        | "gui.timeline" | "gui.audio_zoom" | "gui.workspace" | "gui.page" | "gui.nodes"
-        | "gui.grade_nodes" | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
+        "gui.state"
+        | "gui.show"
+        | "gui.close"
+        | "gui.viewer_overlay"
+        | "gui.target"
+        | "gui.timeline"
+        | "gui.stacked_timelines"
+        | "gui.audio_zoom"
+        | "gui.workspace"
+        | "gui.page"
+        | "gui.nodes"
+        | "gui.grade_nodes"
+        | "gui.node_view"
+        | "gui.gallery"
+        | "gui.viewers"
+        | "gui.page_time" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()
@@ -1892,6 +1947,48 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 t["jump_frames"]
             );
             println!("subtitle tracks minimized {}", on("minimize_subtitles"));
+            if let Some(st) = v["stacked_timelines"].as_object() {
+                let active = st.get("active_pane").and_then(Value::as_u64).unwrap_or(0);
+                let panes: Vec<String> = st
+                    .get("panes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let cur = p["active_tab"].as_u64().unwrap_or(0) as usize;
+                        let tabs: Vec<String> = p["tabs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(ti, tab)| {
+                                let name = tab.as_str().unwrap_or("-");
+                                if ti == cur {
+                                    format!("*{name}")
+                                } else {
+                                    name.to_string()
+                                }
+                            })
+                            .collect();
+                        let mark = if i as u64 == active { "*" } else { "" };
+                        format!("{mark}p{i}[{}]", tabs.join(","))
+                    })
+                    .collect();
+                let src = if st.get("source_open").and_then(Value::as_bool) == Some(true) {
+                    st.get("source_timeline")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-")
+                } else {
+                    "off"
+                };
+                println!(
+                    "stacked timelines {} ({}, source {})",
+                    on("stacked_timelines"),
+                    panes.join(" "),
+                    src
+                );
+            }
             println!(
                 "viewer background {}",
                 t["viewer_background"].as_str().unwrap_or("-")

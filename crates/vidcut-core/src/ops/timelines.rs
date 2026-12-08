@@ -209,6 +209,9 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
         c.rendered = false;
+        for m in &mut c.markers {
+            m.id = p.alloc_marker_id();
+        }
     }
     let renamed = |id: &mut String| {
         if let Some(new) = clips.get(id) {
@@ -296,8 +299,16 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             .buses
             .clone()
             .unwrap_or_else(|| vec![crate::model::Bus::first()]);
-        if crate::model::Bus::position(&buses, m).is_none() {
-            return Err(Error::not_found(format!("no bus {m}")));
+        let tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
+            &p.tracks
+        } else {
+            &t.tracks
+        };
+        let is_track = tracks
+            .iter()
+            .any(|tr| tr.kind == crate::model::TrackKind::Audio && tr.monitor && tr.id == *m);
+        if crate::model::Bus::position(&buses, m).is_none() && !is_track {
+            return Err(Error::not_found(format!("no bus or monitored track {m}")));
         }
     }
     let span = match s.render {
@@ -351,4 +362,36 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     }
     p.put_timelines(all);
     Ok(())
+}
+
+pub fn set_marks(
+    p: &mut Project,
+    id: &str,
+    part: Option<crate::model::MarkPart>,
+    mark_in: Option<Option<i64>>,
+    mark_out: Option<Option<i64>>,
+) -> Result<Marks> {
+    let (name, frames, held) = {
+        let (t, sheet) = p
+            .sheets()
+            .find(|(t, _)| t.id == id)
+            .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
+        (
+            t.name.clone(),
+            super::compound::end_of(sheet.tracks),
+            sheet.marks.clone(),
+        )
+    };
+    let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
+    match p.checked_out_timeline() == Some(id) {
+        true => p.marks = marks.clone(),
+        false => {
+            p.timelines
+                .iter_mut()
+                .find(|t| t.id == id)
+                .expect("found above")
+                .marks = marks.clone();
+        }
+    }
+    Ok(marks)
 }

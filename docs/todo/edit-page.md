@@ -2,19 +2,12 @@
 
 - The Audio Transitions bin of the Effects Library: the crossfades (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
-- Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
-- The Show Flags filter of the Edit Index (pp. 807, 1012).
-- The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
-- The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
-- Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
-- Measure the source and record columns of a transition in the Edit Index (p. 805).
 - Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805).
 - Measure a click and a double-click on a row of the Edit Index.
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline mode of the Source Viewer: the offline reference clip of a timeline, synced playback and the Offset field (pp. 474–476, 815).
 - The Annotations and Immersive modes of the Source Viewer.
 - Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
-- Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
 - Measure Display Scaled Waveforms (p. 847).
 - Measure whether a project keeps the track heights of each timeline after it opens again.
 - Measure the first state of the four Audio View Options (p. 847).

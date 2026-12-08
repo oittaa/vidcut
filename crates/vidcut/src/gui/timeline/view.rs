@@ -77,13 +77,23 @@ impl Workspace {
         self.effects_page.page == Page::Edit
     }
 
-    pub(super) fn row_height(&self, t: &Track) -> f32 {
+    pub(super) fn row_height_for(&self, key: Option<&str>, t: &Track) -> f32 {
         if t.kind == TrackKind::Audio && !self.timeline.options.waveforms {
             return LEAST_ROW;
         }
-        self.shown_heights()
+        let heights = key.and_then(|k| self.timeline.heights.get(k));
+        heights
             .and_then(|h| h.tracks.get(&t.id).copied())
-            .unwrap_or_else(|| self.kind_row(t.kind))
+            .unwrap_or_else(|| {
+                heights
+                    .map(|h| h.of(t.kind))
+                    .unwrap_or_else(|| TrackHeights::default().of(t.kind))
+            })
+    }
+
+    pub(super) fn row_height(&self, t: &Track) -> f32 {
+        let key = self.project().and_then(shown_key);
+        self.row_height_for(key, t)
     }
 
     pub(super) fn subtitle_row(&self) -> Option<f32> {
@@ -143,6 +153,7 @@ impl Workspace {
         let o = &mut self.timeline.options;
         let before = o.clone();
         o.subtitle_tracks = set.subtitle_tracks.unwrap_or(o.subtitle_tracks);
+        o.stacked_timelines = set.stacked_timelines.unwrap_or(o.stacked_timelines);
         o.fixed_at = set.fixed_at.unwrap_or(o.fixed_at);
         o.non_rectified = set.non_rectified.unwrap_or(o.non_rectified);
         o.full_waveforms = set.full_waveforms.unwrap_or(o.full_waveforms);
@@ -189,6 +200,7 @@ impl Workspace {
     pub(super) fn view_options_menu(&mut self, ui: &mut egui::Ui) {
         let o = &mut self.timeline.options;
         let before = o.clone();
+        ui.checkbox(&mut o.stacked_timelines, "Display Stacked Timelines");
         ui.checkbox(&mut o.subtitle_tracks, "Display Subtitle Tracks");
         ui.checkbox(&mut o.waveforms, "Display Audio Waveforms");
         ui.checkbox(&mut o.names, "Display Clip Names");
