@@ -369,6 +369,7 @@ impl Parts {
         TitleStyle {
             font: self.font,
             size: self.size,
+            size_in_points: false,
             line_spacing: None,
             tracking: None,
             case: None,

@@ -184,6 +184,48 @@ impl Denoiser {
         out.extend(self.ready.drain(..n * ch));
         Ok(())
     }
+
+    pub(crate) fn process_slice(&mut self, samples: &mut [f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        let (ch, hop) = (self.channels, self.hop);
+        let step = hop * ch;
+        if self.skip > 0 {
+            self.ready.extend(std::iter::repeat_n(0.0, self.skip));
+            self.skip = 0;
+        }
+        self.pulled.extend_from_slice(samples);
+        let mut at = 0;
+        while self.pulled.len() - at >= step {
+            for c in 0..ch {
+                let new = self.pulled[at..at + step]
+                    .iter()
+                    .skip(c)
+                    .step_by(ch)
+                    .copied();
+                self.bands[c].tail.extend(new);
+                self.band_step(c);
+            }
+            for i in 0..hop {
+                for c in 0..ch {
+                    self.ready.push_back(self.bands[c].overlap[i]);
+                }
+            }
+            for band in &mut self.bands {
+                band.overlap.copy_within(hop.., 0);
+                let size = band.overlap.len();
+                band.overlap[size - hop..].fill(0.0);
+            }
+            at += step;
+        }
+        if at > 0 {
+            self.pulled.drain(..at);
+        }
+        for dst in samples.iter_mut() {
+            *dst = self.ready.pop_front().unwrap_or(0.0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -271,5 +313,21 @@ mod tests {
         let out = run(n, &input);
         let change = rms_db(&out[48000..]) - rms_db(&input[48000..96000]);
         assert_eq!(tenths(change), -3.8);
+    }
+
+    #[test]
+    fn process_slice_preserves_dry_signal_across_small_chunks() {
+        let input = noise(48000);
+        let mut n = first();
+        n.dry_wet = 0.0;
+        let mut d = Denoiser::new(n, RATE, 1);
+        let mut out = input.clone();
+        for chunk in out.chunks_mut(480) {
+            d.process_slice(chunk);
+        }
+        assert_eq!(
+            tenths(rms_db(&out[8192..]) - rms_db(&input[8192 - 1024..48000 - 1024])),
+            0.0
+        );
     }
 }

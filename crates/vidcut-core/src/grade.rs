@@ -889,7 +889,9 @@ pub fn order(g: &Grade) -> Option<Vec<u32>> {
 pub fn complete(g: &Grade) -> bool {
     g.output.is_some()
         && g.nodes.iter().all(|n| match n.tool {
-            GradeTool::Corrector(_) | GradeTool::Splitter => n.inputs.iter().all(Option::is_some),
+            GradeTool::Corrector(_) | GradeTool::Splitter | GradeTool::Compound { .. } => {
+                n.inputs.iter().all(Option::is_some)
+            }
             GradeTool::KeyMixer { .. } | GradeTool::Matte(_) => true,
             _ => n.inputs.iter().any(Option::is_some),
         })
@@ -1468,7 +1470,8 @@ impl Graded {
                 | GradeTool::KeyMixer { .. }
                 | GradeTool::Splitter
                 | GradeTool::Combiner
-                | GradeTool::Matte(_) => {}
+                | GradeTool::Matte(_)
+                | GradeTool::Compound { .. } => {}
             }
         }
         let pictures = g.nodes.iter().filter(|n| !n.takes_keys());
@@ -1615,6 +1618,10 @@ impl Graded {
                     r.hold(k, on, uses.all[k]);
                 }
                 GradeTool::Matte(m) => matted((m, k), &mut uses, &mut r, &mut passes),
+                GradeTool::Compound { .. } => {
+                    let on = r.take(ins[0], &mut passes);
+                    r.hold(k, on, uses.all[k]);
+                }
             }
             converted(k, &mut uses, &mut r, &mut passes);
         }

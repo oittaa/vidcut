@@ -14,6 +14,8 @@ The values of a new Text+ node:
 - Font: Open Sans. Style: Bold.
   - vidcut: without Open Sans, the usual sans-serif font of the system.
   - vidcut: the face is found by the words of its name: the weight, Italic or Oblique, and the width.
+  - An empty font resets to Open Sans Bold. An uninstalled font has no fallback and fails to render.
+    - vidcut draws nothing when an explicit font is not installed.
 - Color: white.
 - Size: 0.08. Tracking: 1. Line Spacing: 1. V Anchor: 0. V Justify: 0. H Anchor: 0. H Justify: 0.
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.

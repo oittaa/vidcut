@@ -107,6 +107,7 @@ pub enum GuiChange {
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
+    PathSettings(String),
     Pan(String),
     Leveler(String),
     Insert(String, usize, Option<bool>),
@@ -4129,7 +4130,17 @@ impl Live {
                 ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Dynamics(t)], |s| json!(s)),
-                None => Step::Now(Err(Error::usage("give the track of the dynamics"))),
+                None => Step::Now(Err(Error::usage(
+                    "give the track or the bus of the dynamics",
+                ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::PathSettings,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::PathSettings(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::GuiShow {
                 panel: GuiPanel::Pan,
@@ -4158,7 +4169,7 @@ impl Live {
                     self.gui_change(vec![GuiChange::Insert(t, n, native)], |s| json!(s))
                 }
                 _ => Step::Now(Err(Error::usage(
-                    "give the track and the number of the insert",
+                    "give the track or bus and the number of the insert",
                 ))),
             },
             Request::GuiShow {
@@ -5762,7 +5773,7 @@ impl Live {
     }
 
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
-        if plan.ducking.is_empty() {
+        if !vidcut_core::duck::any(plan) {
             trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
@@ -7772,7 +7783,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
         .into_iter()
         .flatten()
     {
-        for d in g.every_node_mut() {
+        g.visit_nodes_mut(&mut |d| {
             if let Some(m) = &mut d.magic_mask {
                 for v in m
                     .maps
@@ -7782,7 +7793,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
                     v.name = vidcut_core::masks::UNMADE.to_string();
                 }
             }
-        }
+        });
     }
 }
 

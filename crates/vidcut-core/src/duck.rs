@@ -600,6 +600,16 @@ pub struct Unmeasured {
 
 pub type Measure<'a> = dyn FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + 'a;
 
+pub fn any(plan: &RenderPlan) -> bool {
+    !plan.ducking.is_empty()
+        || (plan.strips.iter())
+            .filter_map(|s| s.key.as_ref())
+            .any(|k| !k.ducking.is_empty())
+        || (plan.buses.iter())
+            .filter_map(|b| b.key.as_ref())
+            .any(|k| !k.ducking.is_empty())
+}
+
 pub fn hear(plan: &mut RenderPlan, p: &Project, measured: &mut Measure) -> Result<Vec<Unmeasured>> {
     let clock = Clock {
         fps: plan.fps,
@@ -607,10 +617,13 @@ pub fn hear(plan: &mut RenderPlan, p: &Project, measured: &mut Measure) -> Resul
         first: plan.range.0 - plan.lead,
     };
     let mut missing: Vec<Unmeasured> = Vec::new();
-    let keys = (plan.strips.iter_mut())
+    let strip_keys = (plan.strips.iter_mut())
         .filter_map(|s| s.key.as_mut())
         .flat_map(|k| k.ducking.iter_mut());
-    for d in plan.ducking.iter_mut().chain(keys) {
+    let bus_keys = (plan.buses.iter_mut())
+        .filter_map(|b| b.key.as_mut())
+        .flat_map(|k| k.ducking.iter_mut());
+    for d in plan.ducking.iter_mut().chain(strip_keys).chain(bus_keys) {
         hear_one(d, p, &clock, measured, &mut missing)?;
     }
     Ok(missing)
@@ -707,10 +720,7 @@ fn measuring(
 }
 
 pub fn hear_with(plan: &mut RenderPlan, p: &Project, env: &dyn Env, download: bool) -> Result<()> {
-    let keyed = (plan.strips.iter())
-        .filter_map(|s| s.key.as_ref())
-        .any(|k| !k.ducking.is_empty());
-    if plan.ducking.is_empty() && !keyed {
+    if !any(plan) {
         return Ok(());
     }
     hear(plan, p, &mut measuring(env, download)).map(drop)
@@ -786,4 +796,54 @@ pub fn graph(
         ));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Measured, any, hear};
+    use crate::analysis::VoiceActivity;
+    use crate::model::{Compressor, Duck, Sidechain, TrackDynamics};
+    use crate::render::flatten;
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    #[test]
+    fn hear_and_any_cover_bus_sidechain_ducking() {
+        let mut f = Fixture::new(&[(2.0, true), (2.0, true)]);
+        f.append("m1", 0, 48);
+        f.append_on("m2", "A2", 0, 48);
+        let base = crate::dynamics::first();
+        f.ok(json!({
+            "method": "bus.set",
+            "params": {"bus": "B1", "dynamics": TrackDynamics {
+                on: true,
+                compressor: Compressor { on: true, ..base.compressor },
+                sidechain: Sidechain { on: true, source: Some("A1".into()) },
+                ..base
+            }}
+        }));
+        let mut p = f.editor.project().clone();
+        let a1 = p.tracks.iter_mut().find(|t| t.id == "A1").unwrap();
+        a1.duck = Some(Duck::new(vec!["A2".into()]));
+        a1.muted = true;
+        let mut plan = flatten(&p, 0, 48).unwrap();
+        assert!(plan.ducking.is_empty());
+        assert!(any(&plan));
+        let speech = Arc::new(VoiceActivity {
+            rate: 16_000,
+            frame: 512,
+            start: 0.0,
+            speech: vec![1.0; 100],
+        });
+        let missing = hear(&mut plan, &p, &mut |_, _, _| {
+            Ok(Some(Measured::Speech(Arc::clone(&speech))))
+        })
+        .unwrap();
+        assert!(missing.is_empty());
+        let key = plan.buses[0].key.as_ref().unwrap();
+        assert_eq!(key.ducking.len(), 1);
+        assert!(!key.ducking[0].dip.active.is_empty());
+    }
 }

@@ -2450,6 +2450,18 @@ pub enum Request {
         /// one keeps its settings, and the sound passes as it is.
         #[serde(default)]
         effects_in: Option<bool>,
+        /// Order of the inserts (`fx`), Dynamics (`dy`) and equalizer (`eq`)
+        /// on an audio track (`fx_dy_eq`, `fx_eq_dy`, `dy_eq_fx`, `dy_fx_eq`,
+        /// `eq_dy_fx`, `eq_fx_dy`).
+        #[serde(default)]
+        effects_order: Option<crate::model::EffectsOrder>,
+        /// Input Trim gain of an audio track, in dB, from -18 to 24. Runs
+        /// after Dialogue Leveler and before inserts, Dynamics and equalizer.
+        #[serde(default)]
+        trim_db: Option<f64>,
+        /// Input Polarity invert (`Ø`) of an audio track. Runs with Trim.
+        #[serde(default)]
+        polarity: Option<bool>,
         /// The effects on the inserts of an audio track, in place of the
         /// ones it has: at most 6, in the order that they run.
         #[serde(default)]
@@ -2554,7 +2566,8 @@ pub enum Request {
         name: Option<String>,
     },
     /// Change a bus of the open timeline: its name, its format, its fader,
-    /// its mute, the buses it outputs to, and its pan into them.
+    /// its mute, the buses it outputs to, its pan into them, its inserts,
+    /// its Effects In switch, its Effects Order, and its Dynamics.
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
@@ -2581,6 +2594,26 @@ pub enum Request {
         /// format. It does not act on its own sound or on a Mono bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pan: Option<f64>,
+        /// Effects In: the inserts of the bus are heard. Off, each insert
+        /// keeps its settings and the sound passes as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effects_in: Option<bool>,
+        /// Order of the inserts (`fx`) and Dynamics (`dy`) on the bus.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effects_order: Option<crate::model::EffectsOrder>,
+        /// The effects on the inserts of the bus, replacing the current ones:
+        /// at most 6, in the order that they run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inserts: Option<Vec<crate::model::Insert>>,
+        /// The bus's Dynamics: each field given replaces its own. Expander or
+        /// Gate is unavailable on a bus. `{}` turns them on with each module
+        /// off; null takes them off with their settings.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        dynamics: Option<Option<Box<TrackDynamicsSet>>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends
@@ -2646,13 +2679,12 @@ pub enum Request {
         /// The bus of the send (`B2`).
         bus: String,
     },
-    /// Add an effect to the inserts of the Mixer strip of an audio track,
-    /// with its usual values and its switch on. A track has 6 inserts at
-    /// most. They run in their order, after the Dialogue Leveler of the
-    /// track and before its Dynamics.
+    /// Add an effect to the inserts of the Mixer strip of an audio track or
+    /// bus, with its usual values and its switch on. A strip has 6 inserts at
+    /// most.
     #[serde(rename = "insert.add")]
     InsertAdd {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The effect.
         effect: crate::model::InsertEffect,
@@ -2672,11 +2704,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<usize>,
     },
-    /// Change an insert of an audio track: its switch, its settings, or
+    /// Change an insert of an audio track or bus: its switch, its settings, or
     /// its effect.
     #[serde(rename = "insert.set")]
     InsertSet {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
@@ -2700,25 +2732,25 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plugin: Option<Box<AudioPluginSet>>,
     },
-    /// Remove an insert of an audio track. The inserts after it move up by
-    /// one.
+    /// Remove an insert of an audio track or bus. The inserts after it move up
+    /// by one.
     #[serde(rename = "insert.remove")]
     InsertRemove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
     },
-    /// Move an insert to another place on its track, or to another audio
-    /// track, with its settings. The inserts after each place move up or
-    /// down by one.
+    /// Move an insert to another place on its strip, or to another strip of
+    /// the same kind (track to track, or bus to bus), with its settings.
     #[serde(rename = "insert.move")]
     InsertMove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
-        /// The track that it goes to (`A2`). Left out, its own track.
+        /// The track (`A2`) or bus (`B2`) that it goes to. Must match the
+        /// kind of `track`. Left out, its own strip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_track: Option<String>,
         /// The number that it takes there, from 1. Left out, after the
@@ -4644,12 +4676,12 @@ pub enum Request {
     /// adjustment and no label.
     #[serde(rename = "grade.shared.delete")]
     GradeSharedDelete { shared: u64 },
-    /// Ripple Node Changes to Selected Clips: give the changes of a
-    /// corrector of the grade of a clip to the corrector of the same number
-    /// in the grades of other clips. A change is a setting that differs
-    /// from `before`. A changed part that one of the two has at its usual
-    /// value goes whole, and so do changed keyframes. A target with
-    /// keyframes keeps them, and each of them takes the new values. The
+    /// Ripple Node Changes to Selected Clips or Current Group: give the
+    /// changes of a corrector of the grade of a clip to the corrector of
+    /// the same number in the grades of other clips. A change is a setting
+    /// that differs from `before`. A changed part that one of the two has
+    /// at its usual value goes whole, and so do changed keyframes. A target
+    /// with keyframes keeps them, and each of them takes the new values. The
     /// label and whether the node is on do not go. A clip with no corrector
     /// of that number, or with a locked one, takes nothing. Returns the
     /// clips that took the changes, as `clips`: none when nothing changed.
@@ -4665,8 +4697,13 @@ pub enum Request {
         /// The settings of the corrector before the changes, as
         /// `grade.copy` gives them.
         before: CopiedNode,
-        /// The clips that take the changes.
-        clips: OneOrMany<ClipRef>,
+        /// The clips that take the changes. Not with `group`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// Ripple to every other clip in the active clip's color group
+        /// (Ripple Node Changes to Current Group). Not with `clips`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        group: bool,
     },
     /// Append Node to Selected Clips: add a copy of a corrector of the
     /// grade of a clip to the grades of other clips. The copy takes the
@@ -5281,14 +5318,14 @@ pub enum Request {
     },
     /// Apply Grade: give clips the grade of a still. With the `clip` grade,
     /// the clip grade of the still, with each node stack layer, replaces
-    /// the whole clip grade of each clip. `keyframes` places its keyframes.
+    /// the whole clip grade of each clip, or only `layer` when `layer` is
+    /// given (Apply Active Layer). `keyframes` places its keyframes.
     /// The project's `preserve_nodes` keeps the first nodes of each clip.
     /// With `pre_clip` or `post_clip`, layer 1 of the clip grade of the
     /// still replaces that grade of the color group of each clip, with no
     /// keyframes: each corrector keeps the values of the grabbed frame.
     /// With the `timeline` grade, the timeline grade of the still
-    /// replaces the timeline grade of the open timeline. A timeline grade
-    /// with keyframes is refused.
+    /// replaces the timeline grade of the open timeline, using `keyframes`.
     #[serde(rename = "gallery.apply")]
     GalleryApply {
         /// The id of the still (`s1`).
@@ -5303,26 +5340,29 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
-        /// How the keyframes of the clip grade go to each clip. Left out:
+        /// Replace only this node stack layer from the still's matching
+        /// layer (Apply Active Layer). Only with the `clip` grade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// How the keyframes of the grade go to each target. Left out:
         /// the project's `apply_keys`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keyframes: Option<crate::model::ApplyKeys>,
         /// With `current_frame`: the frame of the timeline that the grabbed
-        /// frame goes on, in each clip. Left out: the playhead.
+        /// frame goes on. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
     },
     /// Append Node Graph: add the nodes of a still after the output of
-    /// grades. They take the picture that the grade gave out, and give the
-    /// picture out. With the `clip` grade, the nodes of the same node stack
-    /// layer of the clip grade of the still go to clips. With `pre_clip` or
-    /// `post_clip`, the nodes of layer 1 go to that grade of the color
-    /// group of each clip, with the values of the grabbed frame and no
-    /// keyframes. With the `timeline` grade, the nodes of the
-    /// timeline grade of the still go to the timeline grade of the open
-    /// timeline. A still with no timeline grade changes nothing there. The
-    /// keyframes of a clip grade keep their frames. A timeline grade with
-    /// keyframes is refused.
+    /// grades, or insert them onto a picture link (`to_node`). With
+    /// `compound`, wraps the still's nodes in one Compound Node. With the
+    /// `clip` grade, the nodes of the same node stack layer of the clip
+    /// grade of the still go to clips. With `pre_clip` or `post_clip`, the
+    /// nodes of layer 1 go to that grade of the color group of each clip,
+    /// with the values of the grabbed frame and no keyframes. With the
+    /// `timeline` grade, the nodes of the timeline grade of the still go to
+    /// the timeline grade of the open timeline. Keyframes keep their raw
+    /// frames.
     #[serde(rename = "gallery.append")]
     GalleryAppend {
         /// The id of the still (`s1`).
@@ -5338,6 +5378,16 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
+        /// Insert on the picture link feeding this node (`0` for the graph
+        /// output) instead of appending after the output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_node: Option<u32>,
+        /// Input slot on `to_node` when inserting onto a link. Left out: 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_input: Option<usize>,
+        /// Wrap the still's node graph into one Compound Node.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compound: bool,
     },
     /// The color groups of the project, in the order they were made. Each
     /// has its id, its name and the clips of the open timeline in it.
@@ -5623,7 +5673,11 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
-        /// How the keyframes of the clip grade go to each clip. Left out:
+        /// Replace only this node stack layer from the memory's matching
+        /// layer (Apply Active Layer). Only with the `clip` grade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// How the keyframes of the grade go to each target. Left out:
         /// the project's `apply_keys`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keyframes: Option<crate::model::ApplyKeys>,
@@ -6385,6 +6439,32 @@ pub enum Request {
     /// Delete one of your looks. Built-in looks can't be deleted.
     #[serde(rename = "looks.delete")]
     LooksDelete { kind: LookKind, name: String },
+    /// List the built-in and user Dynamics presets.
+    #[serde(rename = "dynamics.presets.list")]
+    DynamicsPresetsList {},
+    /// Save a user Dynamics preset from a track or bus, or from explicit
+    /// settings. Sidechain settings are never stored. Built-in presets can't
+    /// be replaced.
+    #[serde(rename = "dynamics.presets.save")]
+    DynamicsPresetsSave {
+        /// Without `/ \ : * ? " < > |`; names match whatever their case.
+        name: String,
+        /// The audio track (`A1`) or bus (`B1`) to copy Dynamics from. Give
+        /// `track` or `dynamics`, not both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+        /// The Dynamics settings to save. Give `track` or `dynamics`, not
+        /// both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dynamics: Option<Box<TrackDynamicsSet>>,
+        /// Replace your user preset of that name.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Delete one of your user Dynamics presets. Built-in presets can't be
+    /// deleted.
+    #[serde(rename = "dynamics.presets.delete")]
+    DynamicsPresetsDelete { name: String },
     /// Which GPU encoders work here (cached; `refresh` re-tests).
     #[serde(rename = "encoders.list")]
     EncodersList {
@@ -8572,35 +8652,60 @@ pub struct ExportParams {
     #[serde(default)]
     pub encoder: Option<EncoderChoice>,
     /// Per-clip file name: text with `{source}` (the name of the clip's
-    /// source file), `{index}`, `{index:03}`, `{name}`, `{clip}` and
-    /// `{media}`. Default: `{source}`. The frame count and `suffix` follow
-    /// it.
+    /// source file), `{index}`, `{index:03}`, `{name}`, `{clip}`, `{media}`
+    /// and `%` metadata tags. Default: `{source}`. The frame count and
+    /// `suffix` follow it.
     #[serde(default)]
     pub name: Option<String>,
+    /// Name a single-clip export after the open timeline instead of the file
+    /// name in `output`. Not with `per_clip`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_name: bool,
     /// Name each per-clip file after its source file, with no `name`,
-    /// frame count or `suffix`. Not with an image sequence.
+    /// frame count or `suffix`. With an image sequence, writes
+    /// `<source>.<digits>.<ext>`.
     #[serde(default)]
     pub source_names: bool,
-    /// Per-clip text after the name and its frame count. A `unique` suffix
-    /// goes after it. Not with an image sequence.
+    /// Text added to the file name (supports `%` metadata tags): before the
+    /// extension of a movie, or after the frame number of an image sequence.
+    /// With `per_clip`, ignored when `source_names` is on; a `unique` suffix
+    /// goes after it for movies.
     #[serde(default)]
     pub suffix: Option<String>,
-    /// Leave the frame count out of the per-clip names. The count is the
+    /// Leave the frame count out of per-clip movie names. The count is the
     /// source timecode of the clip's first frame, in frames of the source,
     /// with `video.filename_digits` digits (8 when unset). A name that ends
-    /// in a digit gets `_` before it. An image sequence numbers its frames
-    /// from it. Not with an image sequence.
+    /// in a digit gets `_` before it. With an image sequence, frame numbers
+    /// stay and each clip goes into an `Event__TTTT_CCCC` folder.
     #[serde(default)]
     pub no_frame_count: bool,
     /// Put the clip's track and its place on the track (`V1-0001`) before
-    /// each per-clip name, or after its `suffix`. The frame count stays.
-    /// Not with `source_names` or an image sequence.
+    /// each per-clip name, or after its `suffix`. With an image sequence,
+    /// both `prefix` and `suffix` put `V1-0001_` before the name so the
+    /// frame digits stay at the end.
     #[serde(default)]
     pub unique: Option<UniqueAs>,
-    /// A folder for the per-clip files, in the folders that
-    /// `source_levels` and `separate_folders` make.
+    /// A relative folder path for exported files inside the output folder
+    /// (for output 1 in single-clip exports, or after `source_levels` and
+    /// `separate_folders` with `per_clip`).
     #[serde(default)]
     pub subfolder: Option<String>,
+    /// Render without timecode: omit the timecode track or header from the
+    /// exported media.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_timecode: bool,
+    /// Start timeline timecode at: override the start timecode of a
+    /// single-clip export for its timecode track, header and image-sequence
+    /// frame count. Not with `per_clip`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_tc: Option<TimeSpec>,
+    /// With `per_clip`: bake timeline effects into each exported clip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_effects: bool,
+    /// With `per_clip`: render each clip at the display resolution of its
+    /// source media instead of the timeline resolution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_resolution: bool,
     /// Put each per-clip file in a folder of its own: `Event__`, the number
     /// of its track and its place on the track, 4 digits each
     /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
@@ -8620,6 +8725,10 @@ pub struct ExportParams {
     /// of `Alt02` by two times this length, and so on. Left out: no offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt_offset: Option<DurationSpec>,
+    /// With `commercial`: place each reel in a folder of its own
+    /// (`DefaultReelNum` when a clip has no reel name).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reel_folders: bool,
     /// With `commercial`: put the files of each clip in a folder
     /// `FIRST_LAST`, in the `source_levels` folders.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -10028,9 +10137,12 @@ pub enum GuiPanel {
     /// The Equalizer window of a track with sound: the switch, the Type,
     /// the curve and the bands of its equalizer.
     Equalizer,
-    /// The Dynamics window of a track with sound: the switch, the Make Up
-    /// gain and the Expander or Gate, Compressor and Limiter modules.
+    /// The Dynamics window of an audio track (`A1`) or bus (`B1`): the switch,
+    /// presets, Make Up gain, meters, and modules.
     Dynamics,
+    /// The Path Settings window of an audio track (`A1`): input Trim gain,
+    /// Polarity invert, and the Insert bypass switch.
+    PathSettings,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right
     /// only.
@@ -10038,8 +10150,8 @@ pub enum GuiPanel {
     /// The Dialogue Leveler window of a track with sound: the switch,
     /// Mode, the three processes and Output Gain.
     DialogueLeveler,
-    /// The window of an insert of a track with sound: the controls of its
-    /// effect.
+    /// The window of an insert of an audio track (`A1`) or bus (`B1`): the
+    /// controls of its effect.
     Insert,
     /// The window of an audio plugin on a clip: its switch, reset,
     /// parameters and native plugin window button.
@@ -12069,14 +12181,17 @@ patch_struct! {
         makeup_db: f64,
     }
 
-    /// A change to a track's Dynamics: each field given replaces its own, and
-    /// the rest stay as they are. New ones are on, with each module off and
-    /// Make Up 0 dB.
+    /// A change to a track's or bus's Dynamics: each field given replaces its
+    /// own, and the rest stay as they are. New ones are on, with each module
+    /// off and Make Up 0 dB.
     #[serde(deny_unknown_fields)]
     pub struct TrackDynamicsSet {
         /// A named preset, applied before the other fields given. It sets every
         /// value but the Sidechain.
         preset: crate::model::DynamicsPreset,
+        /// A saved user preset by name, applied before the other fields given.
+        /// It sets every value but the Sidechain.
+        user_preset: String,
         /// The switch. Off keeps the settings, and the sound plays without
         /// them. On brings them back.
         on: bool,
@@ -12092,14 +12207,15 @@ patch_struct! {
         sidechain: SidechainSet,
     }
 
-    /// A change to the Sidechain of a track's Compressor.
+    /// A change to the Sidechain of a track's or bus's Compressor.
     #[serde(deny_unknown_fields)]
     pub struct SidechainSet {
         /// On: the Compressor reads the source. On needs a source.
         on: bool,
         ;
-        /// The audio track that the Compressor reads (`A2`), never its own.
-        /// null sets none, and turns the Sidechain off.
+        /// The audio track (`A2`) or, on a bus, another bus (`B2`) that the
+        /// Compressor reads, never itself. null sets none and turns Sidechain
+        /// off.
         #[serde(
             default,
             deserialize_with = "given",
@@ -12721,6 +12837,9 @@ impl Request {
                 | Self::LooksList { .. }
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
+                | Self::DynamicsPresetsList {}
+                | Self::DynamicsPresetsSave { track: None, .. }
+                | Self::DynamicsPresetsDelete { .. }
                 | Self::LutsList {}
                 | Self::PluginsList { .. }
                 | Self::PluginsParams { .. }
@@ -12843,6 +12962,9 @@ impl Request {
                     | Self::LooksList { .. }
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
+                    | Self::DynamicsPresetsList {}
+                    | Self::DynamicsPresetsSave { .. }
+                    | Self::DynamicsPresetsDelete { .. }
                     | Self::LutsList {}
                     | Self::PluginsList { .. }
                     | Self::PluginsParams { .. }
