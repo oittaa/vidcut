@@ -5,8 +5,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, ClipAudio, ClipCache, ClipRetime, Compound, Project, SoundTrack, Track, TrackFormat,
-    TrackKind,
+    Clip, ClipAudio, ClipCache, ClipRetime, Project, SoundTrack, Track, TrackFormat, TrackKind,
 };
 
 #[derive(Debug, Default)]
@@ -231,7 +230,34 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         return (0, Vec::new());
     }
     if c.compound.is_some() {
-        let heard = c.video && p.clip_compound(c).is_some_and(Compound::has_sound);
+        let Some(k) = p.clip_compound(c) else {
+            return (0, Vec::new());
+        };
+        if k.multicam {
+            let layout = crate::multicam::audio_layout(p, k);
+            let lead = if c.video {
+                0
+            } else {
+                src.lead_sound.min(layout.len().saturating_sub(1))
+            };
+            let parts = layout
+                .into_iter()
+                .enumerate()
+                .filter(|&(row, _)| c.video || row != lead)
+                .map(|(row, mt)| {
+                    let mut clip = sound_of(c, None);
+                    clip.angle = mt.angle.or(c.angle);
+                    clip.sound_channels = mt.channels;
+                    Part {
+                        row,
+                        clip,
+                        format: mt.format,
+                    }
+                })
+                .collect();
+            return (lead, parts);
+        }
+        let heard = c.video && k.has_sound();
         let parts = heard.then(|| Part {
             row: 0,
             clip: sound_of(c, None),

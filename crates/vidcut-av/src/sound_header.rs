@@ -91,7 +91,7 @@ fn wav_extensible(file: &mut File) -> Option<bool> {
     }
 }
 
-fn moov(file: &mut File) -> Option<Vec<u8>> {
+pub(crate) fn moov(file: &mut File) -> Option<Vec<u8>> {
     loop {
         let mut head = [0u8; 8];
         file.read_exact(&mut head).ok()?;
@@ -101,7 +101,15 @@ fn moov(file: &mut File) -> Option<Vec<u8>> {
                 file.read_exact(&mut large).ok()?;
                 (u64::from_be_bytes(large), 16)
             }
-            0 => return None,
+            0 => {
+                if &head[4..] != b"moov" {
+                    return None;
+                }
+                let pos = file.stream_position().ok()?;
+                let end = file.seek(SeekFrom::End(0)).ok()?;
+                file.seek(SeekFrom::Start(pos)).ok()?;
+                (end.checked_sub(pos)? + 8, 8)
+            }
             n => (u64::from(n), 8),
         };
         let left = size.checked_sub(header)?;
@@ -118,7 +126,7 @@ fn moov(file: &mut File) -> Option<Vec<u8>> {
     }
 }
 
-fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(crate) fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || {
         let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?);
         let kind = data.get(4..8)?;
@@ -136,11 +144,11 @@ fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
-fn child<'a>(data: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+pub(crate) fn child<'a>(data: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     boxes(data).find_map(|(kind, body)| (kind == name).then_some(body))
 }
 
-fn be32(data: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
 

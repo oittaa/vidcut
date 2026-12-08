@@ -2186,6 +2186,42 @@ pub enum AngleSync {
     Marker,
 }
 
+/// How a multicam clip maps its angles' audio onto timeline tracks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MulticamAudio {
+    #[default]
+    Source,
+    Reference,
+    Adaptive,
+    All,
+}
+
+impl MulticamAudio {
+    pub const ALL: [Self; 4] = [Self::Source, Self::Reference, Self::Adaptive, Self::All];
+
+    pub fn is_source(&self) -> bool {
+        *self == Self::Source
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Reference => "Reference",
+            Self::Adaptive => "Adaptive",
+            Self::All => "All",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaTags {
+    pub camera: Option<String>,
+    pub scene: Option<String>,
+    pub take: Option<String>,
+    pub comment: Option<String>,
+}
+
 /// Which parts of a multicam clip a cut or a switch of angle changes: the
 /// picture and the sound, the picture only, or the sound only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -4511,6 +4547,10 @@ pub struct Clip {
     /// out before its first grade change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade_modified: Option<u64>,
+    /// Embedded 0-based channels that a multicam clip plays on this audio
+    /// track. Left out for other clips or when all channels of its angle play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sound_channels: Vec<u32>,
     /// Clip markers on this clip, in project frames from its source start.
     /// Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -14627,6 +14667,9 @@ pub struct Compound {
     /// (`Clip::angle`). Left out on a compound clip.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub multicam: bool,
+    /// Audio track mapping mode for a multicam clip. Left out at `source`.
+    #[serde(default, skip_serializing_if = "MulticamAudio::is_source")]
+    pub multicam_audio: MulticamAudio,
 }
 
 #[derive(Serialize)]
@@ -14654,6 +14697,8 @@ struct CompoundOut<'a> {
     kept_otio: Option<&'a Kept>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     multicam: bool,
+    #[serde(skip_serializing_if = "MulticamAudio::is_source")]
+    multicam_audio: MulticamAudio,
 }
 
 impl<'a> CompoundOut<'a> {
@@ -14673,6 +14718,7 @@ impl<'a> CompoundOut<'a> {
             markers: s.markers,
             kept_otio: k.kept_otio.as_ref(),
             multicam: k.multicam,
+            multicam_audio: k.multicam_audio,
         }
     }
 }
@@ -16444,6 +16490,7 @@ impl Cue {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
             markers: Vec::new(),
         }
     }
@@ -16611,6 +16658,15 @@ impl Project {
     }
 
     fn compound_clip_name(&self, k: &Compound, c: &Clip) -> String {
+        if k.multicam
+            && !c.video
+            && matches!(
+                k.multicam_audio,
+                MulticamAudio::Adaptive | MulticamAudio::All
+            )
+        {
+            return k.name.clone();
+        }
         let angle = self
             .compound_tracks(k)
             .iter()
