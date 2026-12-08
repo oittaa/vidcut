@@ -12,15 +12,11 @@
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
-- Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu.
-- Effect inserts: Copy and Paste in the Options menu of an effect window.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
-- The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
 - The Normalize switch of each Output Track on the Export page.
 - The level and the bus color in the button of a Bus Send.
-- The Bus Sends window, and the list of the buses in the menu of a send.
-- One Bus Send to several buses, from Ctrl+Click in the plus menu of the Bus Sends.
+- One Bus Send shared across several buses (as one "Bus 3 + Bus 4" block in Bus Sends).
 - The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
 - Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
 - Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines.

@@ -1308,6 +1308,7 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: Vec::new(),
         }
     }
 
@@ -1358,6 +1359,41 @@ mod tests {
         assert_eq!(edit_near(&t, &s, 2.0, 6.0), Some(0));
         assert_eq!(edit_near(&t, &s, 596.0, 6.0), Some(300));
         assert_eq!(edit_near(&t, &s, 300.0, 6.0), None);
+    }
+
+    #[test]
+    fn audio_header_parts_lays_out_bus_outputs_and_automation_rows() {
+        let short = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 48.0)),
+            22.0,
+            true,
+            true,
+        );
+        assert!(short.outputs.is_none());
+        assert!(short.automation.is_none());
+
+        let medium = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 70.0)),
+            22.0,
+            true,
+            true,
+        );
+        let out_m = medium.outputs.unwrap();
+        let auto_m = medium.automation.unwrap();
+        assert!(out_m.right() < auto_m.left());
+        assert_eq!(out_m.top(), auto_m.top());
+
+        let tall = audio_header_parts(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(188.0, 92.0)),
+            22.0,
+            true,
+            true,
+        );
+        let out_t = tall.outputs.unwrap();
+        let auto_t = tall.automation.unwrap();
+        assert!(out_t.bottom() < auto_t.top());
+        assert_eq!(out_t.left(), auto_t.left());
+        assert_eq!(out_t.right(), auto_t.right());
     }
 }
 
@@ -1418,12 +1454,19 @@ pub struct AudioHeaderParts {
     pub name: Option<Rect>,
     pub buttons: [Rect; 3],
     pub fader: Rect,
+    pub outputs: Option<Rect>,
+    pub automation: Option<Rect>,
     pub meter: Rect,
 }
 
 const HEADER_FADER: f32 = 64.0;
 
-pub fn audio_header_parts(header: Rect, meter_width: f32) -> AudioHeaderParts {
+pub fn audio_header_parts(
+    header: Rect,
+    meter_width: f32,
+    show_outputs: bool,
+    show_automation: bool,
+) -> AudioHeaderParts {
     let (left, right) = (header.left().round(), header.right().round());
     let meter = Rect::from_min_max(
         pos2(right - meter_width, header.top() + HEADER_GAP),
@@ -1432,12 +1475,27 @@ pub fn audio_header_parts(header: Rect, meter_width: f32) -> AudioHeaderParts {
     let inner = meter.left() - 2.0 * HEADER_GAP;
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let two = header.height() >= 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
+    let three = header.height() >= 3.0 * HEADER_LINE + 4.0 * HEADER_GAP;
+    let four = header.height() >= 4.0 * HEADER_LINE + 5.0 * HEADER_GAP;
+    let extra_rows = if four && show_outputs && show_automation {
+        2
+    } else if three && (show_outputs || show_automation) {
+        1
+    } else {
+        0
+    };
+    let rows = if two { 2 + extra_rows } else { 1 };
+    let block_h = rows as f32 * HEADER_LINE + (rows - 1) as f32 * HEADER_GAP;
+    let top = (header.center().y - block_h / 2.0)
+        .max(header.top() + HEADER_GAP)
+        .round();
     let (first, second) = if two {
-        let top = (header.center().y - HEADER_LINE - HEADER_GAP / 2.0).round();
         (top, top + HEADER_LINE + HEADER_GAP)
     } else {
-        let top = (header.center().y - h / 2.0).round();
-        (top, top)
+        (
+            (header.center().y - h / 2.0).round(),
+            (header.center().y - h / 2.0).round(),
+        )
     };
     let label = Rect::from_min_max(pos2(left, first), pos2(left + HEADER_LABEL, first + h));
     let start = if two {
@@ -1463,11 +1521,60 @@ pub fn audio_header_parts(header: Rect, meter_width: f32) -> AudioHeaderParts {
             pos2(inner, first + h),
         )
     });
+    let third = second + HEADER_LINE + HEADER_GAP;
+    let fourth = third + HEADER_LINE + HEADER_GAP;
+    let (outputs, automation) = if extra_rows == 2 {
+        (
+            Some(Rect::from_min_max(
+                pos2(left, third),
+                pos2(inner, third + h),
+            )),
+            Some(Rect::from_min_max(
+                pos2(left, fourth),
+                pos2(inner, fourth + h),
+            )),
+        )
+    } else if extra_rows == 1 {
+        match (show_outputs, show_automation) {
+            (true, true) => {
+                let mid = ((left + inner) / 2.0).round();
+                (
+                    Some(Rect::from_min_max(
+                        pos2(left, third),
+                        pos2(mid - HEADER_GAP, third + h),
+                    )),
+                    Some(Rect::from_min_max(
+                        pos2(mid + HEADER_GAP, third),
+                        pos2(inner, third + h),
+                    )),
+                )
+            }
+            (true, false) => (
+                Some(Rect::from_min_max(
+                    pos2(left, third),
+                    pos2(inner, third + h),
+                )),
+                None,
+            ),
+            (false, true) => (
+                None,
+                Some(Rect::from_min_max(
+                    pos2(left, third),
+                    pos2(inner, third + h),
+                )),
+            ),
+            (false, false) => (None, None),
+        }
+    } else {
+        (None, None)
+    };
     AudioHeaderParts {
         label,
         name,
         buttons,
         fader,
+        outputs,
+        automation,
         meter,
     }
 }

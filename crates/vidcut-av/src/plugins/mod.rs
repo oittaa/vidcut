@@ -334,6 +334,7 @@ pub struct HostedPlugin {
     params: Vec<PluginParamInfo>,
     latency_samples: u32,
     pending_skip: usize,
+    adc: bool,
     tail_samples: u32,
     has_editor: bool,
     faulted: Option<String>,
@@ -457,6 +458,7 @@ impl HostedPlugin {
             params,
             latency_samples,
             pending_skip: latency_samples as usize,
+            adc: true,
             tail_samples,
             has_editor,
             faulted: None,
@@ -482,6 +484,7 @@ impl HostedPlugin {
             params: Vec::new(),
             latency_samples: 0,
             pending_skip: 0,
+            adc: true,
             tail_samples: 0,
             has_editor: false,
             faulted: Some(reason),
@@ -503,6 +506,7 @@ impl HostedPlugin {
             params: Vec::new(),
             latency_samples,
             pending_skip: latency_samples as usize,
+            adc: true,
             tail_samples: 0,
             has_editor: false,
             faulted: None,
@@ -566,6 +570,15 @@ impl HostedPlugin {
 
     pub fn latency_samples(&self) -> u32 {
         self.latency_samples
+    }
+
+    pub fn set_adc(&mut self, on: bool) {
+        self.adc = on;
+        self.pending_skip = if on && self.backend.is_some() {
+            self.latency_samples as usize
+        } else {
+            0
+        };
     }
 
     pub fn tail_samples(&self) -> u32 {
@@ -666,7 +679,7 @@ impl HostedPlugin {
     }
 
     pub fn reset(&mut self) {
-        self.pending_skip = if self.backend.is_some() {
+        self.pending_skip = if self.adc && self.backend.is_some() {
             self.latency_samples as usize
         } else {
             0

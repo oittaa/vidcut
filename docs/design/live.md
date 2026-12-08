@@ -122,6 +122,12 @@ Buses:
   - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
   - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
   - Duplicate sends `bus.add` with the format of the selected row.
+- `Workspace::bus_assign_window` draws the Bus Assign window (`BusAssign`) in List or Icon view.
+  - It sends `track.set`, `bus.set`, `send.add` and `send.remove`, and batches Assign All and Unassign All with `apply`.
+  - `Workspace::audio_header_outputs` and `Workspace::audio_header_bus_menu` put Bus Outputs and Bus Assign on Audio page track headers.
+- `Workspace::bus_sends_window` draws the Bus Sends window (`BusSendsUi`) for one audio track.
+  - `Workspace::sends_row` opens it on click, lists the buses in `Workspace::send_menu`, and batches Ctrl+Click picks in the plus menu.
+- `select_strip` tracks Mixer strip selection for `Copied::paste_selected_request`. `CopiedEffect` backs Options Copy and Paste across effect windows.
 - `Workspace::monitor_menu` puts the monitor label in the toolbar of the timeline on the Audio page. Its menu sends `timeline.set` with `monitor`.
 - `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
   - A bus that outputs to another bus also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
@@ -378,9 +384,11 @@ The bar and the Jobs button:
 - `Workspace::index_panel` draws the Index, with the tab in `EditPage::index` (`IndexTab`). `IndexView` holds its state.
   - `edit_index::table` draws each tab. `Columns` holds the order, the width and the switch of each column.
   - The Edit Index gets its rows from `ops::index::rows`, as `timeline.index` does. `IndexView` keeps the rows of a revision in an `Lru` (`INDEX_ROWS_KEPT`).
-  - The Edit Index shows the rows of the track of `Project::shown_clip` at the playhead, and marks its row.
+  - The Edit Index highlights and scrolls to the row at the playhead, preferring `Project::shown_clip` outside Show Audio Track Items.
+  - Saved `IndexColumnLayout` presets sync from `Snapshot` and send `index.layouts.save`, `index.layouts.use` and `index.layouts.delete`.
   - Export Edit Index sends `timeline.index` with `out` and the shown columns.
-  - The Tracks tab sends `track.set` and `track.remove`. The Markers tab sends `markers.set` and `player.seek`.
+  - The Tracks tab sends `track.set`, `track.move` and `track.remove`.
+  - The Markers tab reads `ops::index::marker_rows`, supports List and Thumbnails views, and sends `markers.set`, `markers.export` and `player.seek`.
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
@@ -545,6 +553,9 @@ The bar and the Jobs button:
 - `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
 - `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
 - `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+- `TimelineView::stacked` (`stacked::StackedTimelines`) holds the stacked timeline panes and tabs on the Edit page. `Options::stacked_timelines` and `gui.stacked_timelines` control it.
+  - Each `StackedPane` keeps its own tabs, scroll, zoom and row lift. `Workspace::row_height_for` reads each timeline's own heights in `TimelineView::heights`.
+  - A clip drag across panes (`CrossDrag`) shifts tracks with `shift_track_clips` and commits one `apply` with `timeline.open` and `edit.paste` (`exact_tracks`).
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
@@ -722,6 +733,10 @@ The bar and the Jobs button:
   - `Snapshot::viewer_marks` also gives the marks of the open compound clip. `viewer.marks.set` sends them to the project as `media.marks.set` with `compound`.
   - Why: the marks of a compound clip are the In and Out of its own timeline, so they are in the project.
   - `Gesture::Compound` drops by the same rules as a file (`source_preview`).
+- Loading a timeline to the Source Viewer sends `viewer.load` with `timeline`. `Live::load_source_timeline` holds its id in `Live.source_loaded_timeline`.
+  - `SourceContent::Timeline` loads `render::timeline_tape` so the source player plays that timeline at its own rate.
+  - `Snapshot::viewer_marks` reads that timeline's marks. `viewer.marks.set` and `viewer.marks.clear` write them through `media.marks.set` and `media.marks.clear` with `timeline`.
+  - `StackedTimelines::source_open` shows that timeline in a read-only pane above the editable panes. `Workspace::edit_sources` and `ops::nested::placeable` edit it into the active timeline.
 - On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
   - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
   - With Ctrl+Shift, it sends `edit.insert` with `across`.
@@ -1430,7 +1445,7 @@ sequenceDiagram
 - `crates/vidcut/src/gui/trim_strips.rs`, `crates/vidcut/src/gui/timeline/`
 - `crates/vidcut/src/gui/subtitles.rs`, `crates/vidcut/src/gui/titles.rs`
 - `crates/vidcut/src/gui/speech.rs`, `crates/vidcut/src/gui/retime.rs`
-- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
+- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/bus_format.rs`, `crates/vidcut/src/gui/bus_assign.rs`, `crates/vidcut/src/gui/bus_sends.rs`, `crates/vidcut/src/gui/inserts.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
 - `crates/vidcut/src/gui/dialog.rs`, `crates/vidcut/src/gui/look_tiles.rs`
 - `crates/vidcut/src/gui/placing.rs`, `crates/vidcut/src/gui/inspector.rs`, `crates/vidcut/src/gui/equalizer.rs`, `crates/vidcut/src/gui/window.rs`
 - `crates/vidcut/src/live/`

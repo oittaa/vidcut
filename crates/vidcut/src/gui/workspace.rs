@@ -410,6 +410,9 @@ impl Workspace {
             GuiPanel::Jobs => self.export.show_jobs = true,
             GuiPanel::Mixer => self.show_mixer = true,
             GuiPanel::BusFormat => self.open_bus_format(),
+            GuiPanel::BusAssign => {
+                let _ = self.open_bus_assign();
+            }
             GuiPanel::KeyframeTray => self.key_tray = true,
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
@@ -465,6 +468,7 @@ impl Workspace {
             GuiPanel::Equalizer
             | GuiPanel::Dynamics
             | GuiPanel::PathSettings
+            | GuiPanel::BusSends
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
@@ -543,10 +547,12 @@ impl Workspace {
                 live::GuiChange::Workspace(s) => self.set_screens(s, ctx)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
+                live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
+                live::GuiChange::BusSends(track) => self.open_bus_sends(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
@@ -640,6 +646,7 @@ impl Workspace {
                 }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
+                live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
             }
         }
         Ok(())
@@ -662,6 +669,7 @@ impl Workspace {
             GuiPanel::Jobs => self.export.show_jobs = false,
             GuiPanel::Mixer => self.show_mixer = false,
             GuiPanel::BusFormat => self.mixer.bus_format = None,
+            GuiPanel::BusAssign => self.close_bus_assign(),
             GuiPanel::KeyframeTray => self.key_tray = false,
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
@@ -724,6 +732,7 @@ impl Workspace {
             GuiPanel::Equalizer => self.close_track_equalizer(),
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::PathSettings => self.close_path_settings(),
+            GuiPanel::BusSends => self.close_bus_sends(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
@@ -764,6 +773,7 @@ impl Workspace {
             (GuiPanel::Jobs, self.export.show_jobs),
             (GuiPanel::Mixer, audio.map_or(self.show_mixer, |a| a.mixer)),
             (GuiPanel::BusFormat, self.mixer.bus_format.is_some()),
+            (GuiPanel::BusAssign, self.bus_assign_open()),
             (GuiPanel::KeyframeTray, self.key_tray),
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
@@ -832,6 +842,7 @@ impl Workspace {
             (GuiPanel::Equalizer, self.track_equalizer_open()),
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::PathSettings, self.path_settings_open()),
+            (GuiPanel::BusSends, self.bus_sends_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
@@ -936,6 +947,7 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            stacked_timelines: self.stacked_state(),
         }
     }
 
@@ -1161,6 +1173,9 @@ impl Workspace {
         if let Some(k) = self.snap.open_compound() {
             return vec![json!({ "compound": k.id })];
         }
+        if let Some(t) = self.snap.open_source_timeline() {
+            return vec![json!({ "timeline": t.id })];
+        }
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -1298,6 +1313,15 @@ impl Workspace {
                         usize::from(k.has_sound()),
                     )
                 })
+        } else if let Some(t) = text("timeline") {
+            p.compound(t)
+                .filter(|_| !self.snap.decompose_on_edit)
+                .map(|k| {
+                    (
+                        k.has_picture() || !k.has_sound(),
+                        usize::from(k.has_sound()),
+                    )
+                })
         } else if source.get("generator").is_some() || source.get("adjustment").is_some() {
             Some((true, 0))
         } else {
@@ -1334,6 +1358,9 @@ impl Workspace {
     }
 
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
+        if self.active_tab_empty() {
+            return;
+        }
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
         let cut = self.effects_page.page == Page::Cut;
@@ -1700,7 +1727,7 @@ impl Workspace {
                 let edit = self.effects_page.page == Page::Edit;
                 if ui
                     .add_enabled(
-                        edit && self.snap.project.is_some(),
+                        edit && self.snap.project.is_some() && !self.active_tab_empty(),
                         egui::Button::new("Delete Gaps"),
                     )
                     .clicked()
@@ -1747,7 +1774,10 @@ impl Workspace {
                         o.save();
                     }
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
-                    if ui.add_enabled(layers, flatten).clicked() {
+                    if ui
+                        .add_enabled(layers && !self.active_tab_empty(), flatten)
+                        .clicked()
+                    {
                         self.send("edit.flatten_layers", json!({}));
                         ui.close();
                     }
@@ -2413,6 +2443,9 @@ impl Workspace {
             };
             self.send("viewer.set", json!({ "mode": mode }));
         }
+        if fired.pressed(Action::SourceTimeline) && self.effects_page.page == Page::Edit {
+            self.toggle_source_timeline_view();
+        }
 
         for (is_in, mark, go) in [
             (true, Action::MarkIn, Action::GoToIn),
@@ -2471,10 +2504,10 @@ impl Workspace {
                 self.edit_function(method);
             }
         }
-        if fired.pressed(Action::CloseUp) {
+        if fired.pressed(Action::CloseUp) && !self.active_tab_empty() {
             self.close_up();
         }
-        if fired.pressed(Action::Dissolve) {
+        if fired.pressed(Action::Dissolve) && !self.active_tab_empty() {
             self.send("edit.dissolve", self.dissolve_target());
         }
         if self.effects_page.page == Page::Edit {
@@ -2518,7 +2551,7 @@ impl Workspace {
         if fired.pressed(Action::Automation) {
             self.toggle_automation();
         }
-        if fired.pressed(Action::Split) {
+        if fired.pressed(Action::Split) && !self.active_tab_empty() {
             self.split_at_playhead();
         }
         if fired.pressed(Action::CreateSubclip) {
@@ -2536,6 +2569,7 @@ impl Workspace {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
+            } else if self.source_timeline_focused() || self.active_tab_empty() {
             } else if !self.delete_automation_points(!gap && !lift)
                 && !self.delete_editor_keys()
                 && !self.delete_keys()
@@ -2556,6 +2590,7 @@ impl Workspace {
         let delete_marker = fired.pressed(Action::DeleteMarker);
         if (delete_marker || fired.pressed(Action::AddMarker))
             && let Some((markers, at, media)) = self.viewer_markers()
+            && (media.is_some() || !self.active_tab_empty())
         {
             let existing = markers.iter().find(|k| k.at == at).map(|k| k.id.clone());
             let mut add = json!({ "at": at });
@@ -2577,6 +2612,9 @@ impl Workspace {
             })
         {
             self.toggle_duck(&track);
+        }
+        if fired.pressed(Action::BusAssign) {
+            let _ = self.open_bus_assign();
         }
         if fired.pressed(Action::PictureOff) && !self.snap.selection.clips.is_empty() {
             let enabled = self
@@ -2830,6 +2868,7 @@ impl Workspace {
                     json!({ "media": m, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.mark_in_out(key, value)
             }
@@ -2904,6 +2943,7 @@ impl Workspace {
                     json!({ "media": m, "part": part, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None => self.marks_set(json!({ "part": part, key: value })),
         }
     }
@@ -2914,6 +2954,7 @@ impl Workspace {
         }
         match self.mark_target().0 {
             Some(media) => self.send("media.marks.clear", json!({ "media": media, "part": part })),
+            None if self.active_tab_empty() => {}
             None => self.send("marks.clear", json!({ "part": part })),
         }
     }
@@ -3004,6 +3045,7 @@ impl Workspace {
         }
         match self.snap.source_at() {
             Some((media, _)) => self.send("media.marks.clear", json!({ "media": media })),
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.export_clear_marks()
             }
@@ -3137,6 +3179,8 @@ impl Workspace {
         self.ducking_windows(&ctx);
         self.track_dynamics_window(&ctx);
         self.path_settings_window(&ctx);
+        self.bus_assign_window(&ctx);
+        self.bus_sends_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);

@@ -806,6 +806,8 @@ impl Words<'_> {
                     "polarity": t.polarity,
                     "inserts": t.inserts,
                     "automation_armed": t.automation_armed,
+                    "monitor": t.monitor,
+                    "adc": t.adc,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -866,6 +868,8 @@ impl Words<'_> {
         s.put("automation_armed", "Automation Arm", &raw, |t| {
             t["automation_armed"].clone()
         });
+        s.put("monitor", "Monitor", &raw, |t| t["monitor"].clone());
+        s.put("adc", "ADC", &raw, |t| t["adc"].clone());
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
             t["destination"].clone()
@@ -1063,9 +1067,18 @@ impl Words<'_> {
         let id = self.text("marker");
         let found = self.project.and_then(|pr| pr.marker(&id).map(|m| (pr, m)));
         let media = self.marker_media(&id);
-        let at = |pr: &Project, n: i64| match media {
-            Some(media) => pr.clip_timecode(media, n),
-            None => pr.timecode(n),
+        let clip_at = self.project.and_then(|pr| {
+            pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
+                crate::ops::index::clip_marker_instances(pr, c)
+                    .into_iter()
+                    .find(|(k, _, _, _)| k.id == id)
+                    .map(|(_, tl_at, _, _)| tl_at)
+            })
+        });
+        let at = |pr: &Project, n: i64| match (media, clip_at) {
+            (Some(media), _) => pr.clip_timecode(media, n),
+            (None, Some(tl_at)) => pr.timecode(tl_at),
+            (None, None) => pr.timecode(n),
         };
         let thing = found.map_or_else(
             || format!("Marker {id}"),
@@ -1076,6 +1089,7 @@ impl Words<'_> {
         s.put("name", "Name", &text, |m| json!(m.name));
         s.put("color", "Color", &raw, |m| json!(m.color));
         s.put("note", "Note", &text, |m| json!(m.note));
+        s.put("keywords", "Keywords", &words, |m| json!(m.keywords));
         if !self.params["duration"].is_null() {
             let length = |v: &Value| match (v.as_i64(), self.project, media) {
                 (Some(n), Some(pr), Some(media)) => pr.clip_timecode(media, n),
@@ -1153,7 +1167,13 @@ impl Words<'_> {
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {
             Some("auto") => "Auto".to_string(),
+            Some("same_as_timeline") => "Same as Timeline".to_string(),
             Some("sdr") => "SDR".to_string(),
+            Some("p3_d65") => "P3-D65".to_string(),
+            Some("p3_d65_gamma24") => "P3-D65 Gamma 2.4".to_string(),
+            Some("p3_dci") => "P3-DCI".to_string(),
+            Some("p3_d60") => "P3-D60".to_string(),
+            Some("rec2020") => "Rec.2020 SDR".to_string(),
             Some("pq") => "HDR PQ".to_string(),
             Some("hlg") => "HDR HLG".to_string(),
             Some("davinci_wide_gamut") => "DaVinci Wide Gamut".to_string(),
@@ -1161,6 +1181,9 @@ impl Words<'_> {
         };
         s.put("timeline_colors", "Timeline Color Space", &colors, |x| {
             json!(x.timeline_colors)
+        });
+        s.put("output_colors", "Output Color Space", &colors, |x| {
+            json!(x.output_colors)
         });
         s.put("retime", "Retime Process", &retime, |x| json!(x.retime));
         s.put("scaling", "Mismatched Resolution Files", &scaling, |x| {

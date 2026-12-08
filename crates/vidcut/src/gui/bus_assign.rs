@@ -1,0 +1,575 @@
+use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
+use serde_json::{Value, json};
+use vidcut_core::model::{Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, Track};
+
+use super::dialog;
+use super::workspace::{Workspace, dim};
+
+const WIDTH: f32 = 540.0;
+const BUSES_HEIGHT: f32 = 140.0;
+const TRACKS_HEIGHT: f32 = 240.0;
+const TILE_WIDTH: f32 = 120.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum AssignMode {
+    #[default]
+    Out,
+    Send,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AssignView {
+    #[default]
+    List,
+    Icon,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusAssign {
+    bus: String,
+    mode: AssignMode,
+    view: AssignView,
+}
+
+impl Default for BusAssign {
+    fn default() -> Self {
+        Self {
+            bus: FIRST_BUS.to_string(),
+            mode: AssignMode::Out,
+            view: AssignView::List,
+        }
+    }
+}
+
+pub(super) fn toggled_outputs(outputs: &[String], id: &str, on: bool) -> Vec<String> {
+    let mut out: Vec<String> = outputs.iter().filter(|o| *o != id).cloned().collect();
+    if on {
+        out.push(id.to_string());
+        out.sort_by_key(|o| Bus::number_of(o));
+    }
+    out
+}
+
+pub(super) fn can_assign_bus_output(buses: &[Bus], from_id: &str, to_id: &str) -> bool {
+    if from_id == to_id {
+        return false;
+    }
+    let Some(i) = Bus::position(buses, from_id) else {
+        return false;
+    };
+    if buses[i].outputs.iter().any(|o| o == to_id) {
+        return true;
+    }
+    if buses[i].outputs.len() >= OUTPUTS_MOST {
+        return false;
+    }
+    let mut next = buses.to_vec();
+    next[i].outputs = toggled_outputs(&next[i].outputs, to_id, true);
+    vidcut_core::ops::buses::order(&next).is_some()
+}
+
+pub(super) fn can_assign_track(t: &Track, bus: &str, mode: AssignMode) -> bool {
+    match mode {
+        AssignMode::Out => {
+            t.outputs.iter().any(|o| o == bus)
+                || (!t.sends.iter().any(|s| s.bus == bus) && t.outputs.len() < OUTPUTS_MOST)
+        }
+        AssignMode::Send => {
+            t.sends.iter().any(|s| s.bus == bus)
+                || (!t.outputs.iter().any(|o| o == bus) && t.sends.len() < SENDS_MOST)
+        }
+    }
+}
+
+fn toggle_track_command(t: &Track, bus: &str, mode: AssignMode) -> Option<(&'static str, Value)> {
+    if !can_assign_track(t, bus, mode) {
+        return None;
+    }
+    match mode {
+        AssignMode::Out => {
+            let has = t.outputs.iter().any(|o| o == bus);
+            let outputs = toggled_outputs(&t.outputs, bus, !has);
+            Some(("track.set", json!({ "track": t.id, "outputs": outputs })))
+        }
+        AssignMode::Send => {
+            let has = t.sends.iter().any(|s| s.bus == bus);
+            match has {
+                true => Some(("send.remove", json!({ "track": t.id, "bus": bus }))),
+                false => Some(("send.add", json!({ "track": t.id, "bus": bus }))),
+            }
+        }
+    }
+}
+
+fn toggle_bus_command(
+    buses: &[Bus],
+    b: &Bus,
+    target_bus: &str,
+    mode: AssignMode,
+) -> Option<(&'static str, Value)> {
+    if mode != AssignMode::Out {
+        return None;
+    }
+    let id = b.id();
+    if !can_assign_bus_output(buses, &id, target_bus) {
+        return None;
+    }
+    let has = b.outputs.iter().any(|o| o == target_bus);
+    let outputs = toggled_outputs(&b.outputs, target_bus, !has);
+    Some(("bus.set", json!({ "bus": id, "outputs": outputs })))
+}
+
+pub(super) fn assign_all_commands(
+    p: &Project,
+    bus: &str,
+    mode: AssignMode,
+    assign: bool,
+) -> Vec<Value> {
+    let mut commands = Vec::new();
+    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+        match mode {
+            AssignMode::Out => {
+                let has = t.outputs.iter().any(|o| o == bus);
+                if assign && !has && can_assign_track(t, bus, mode) {
+                    let outputs = toggled_outputs(&t.outputs, bus, true);
+                    commands.push(json!({
+                        "method": "track.set",
+                        "params": { "track": t.id, "outputs": outputs },
+                    }));
+                } else if !assign && has {
+                    let outputs = toggled_outputs(&t.outputs, bus, false);
+                    commands.push(json!({
+                        "method": "track.set",
+                        "params": { "track": t.id, "outputs": outputs },
+                    }));
+                }
+            }
+            AssignMode::Send => {
+                let has = t.sends.iter().any(|s| s.bus == bus);
+                if assign && !has && can_assign_track(t, bus, mode) {
+                    commands.push(json!({
+                        "method": "send.add",
+                        "params": { "track": t.id, "bus": bus },
+                    }));
+                } else if !assign && has {
+                    commands.push(json!({
+                        "method": "send.remove",
+                        "params": { "track": t.id, "bus": bus },
+                    }));
+                }
+            }
+        }
+    }
+    if mode == AssignMode::Out {
+        let mut buses = p.buses().into_owned();
+        for i in 0..buses.len() {
+            let id = buses[i].id();
+            let has = buses[i].outputs.iter().any(|o| o == bus);
+            if assign && !has && can_assign_bus_output(&buses, &id, bus) {
+                let outputs = toggled_outputs(&buses[i].outputs, bus, true);
+                buses[i].outputs = outputs.clone();
+                commands.push(json!({
+                    "method": "bus.set",
+                    "params": { "bus": id, "outputs": outputs },
+                }));
+            } else if !assign && has {
+                let outputs = toggled_outputs(&buses[i].outputs, bus, false);
+                buses[i].outputs = outputs.clone();
+                commands.push(json!({
+                    "method": "bus.set",
+                    "params": { "bus": id, "outputs": outputs },
+                }));
+            }
+        }
+    }
+    commands
+}
+
+pub(super) fn list_badges(ids: &[String]) -> String {
+    if ids.is_empty() {
+        "—".into()
+    } else {
+        ids.join(", ")
+    }
+}
+
+pub(super) fn icon_badges(outputs: &[String], sends: &[BusSend]) -> String {
+    let mut parts: Vec<String> = outputs.iter().map(|o| format!("{o}o")).collect();
+    parts.extend(sends.iter().map(|s| format!("{}s", s.bus)));
+    if parts.is_empty() {
+        "None".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+pub(super) fn outputs_summary(buses: &[Bus], outputs: &[String]) -> (String, String) {
+    if outputs.is_empty() {
+        return ("No Bus".into(), "Bus Outputs: None".into());
+    }
+    let named: Vec<String> = outputs
+        .iter()
+        .map(|o| match Bus::position(buses, o) {
+            Some(i) => format!("{o} {}", buses[i].name),
+            None => o.clone(),
+        })
+        .collect();
+    let label = match named.as_slice() {
+        [one] => one.clone(),
+        _ => outputs.join(", "),
+    };
+    (label, named.join(", "))
+}
+
+impl Workspace {
+    pub(super) fn open_bus_assign(&mut self) -> Result<(), String> {
+        let p = self.project().ok_or("Open a project first")?;
+        if !p.compound_path.is_empty() {
+            return Err("Close the compound clip first".into());
+        }
+        if self.mixer.bus_assign.is_none() {
+            self.mixer.bus_assign = Some(BusAssign::default());
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_bus_assign(&mut self) {
+        self.mixer.bus_assign = None;
+    }
+
+    pub(super) fn bus_assign_open(&self) -> bool {
+        self.mixer.bus_assign.is_some()
+    }
+
+    pub(super) fn bus_assign_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.mixer.bus_assign.take() else {
+            return;
+        };
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        let buses = p.buses().into_owned();
+        if Bus::position(&buses, &d.bus).is_none() {
+            d.bus = FIRST_BUS.to_string();
+        }
+        let mut asked: Option<(&'static str, Value)> = None;
+        let mut batch: Option<(Vec<Value>, &'static str)> = None;
+        let mut open = true;
+        let mut done = false;
+        dialog::window_of(ctx, "Bus Assign", &mut open, WIDTH, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Buses");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    dialog::switch(ui, |ui| {
+                        ui.selectable_value(&mut d.view, AssignView::Icon, "Icon");
+                        ui.selectable_value(&mut d.view, AssignView::List, "List");
+                    });
+                });
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("bus-assign-buses")
+                .max_height(BUSES_HEIGHT)
+                .show(ui, |ui| {
+                    egui::Grid::new("bus-assign-bus-grid")
+                        .num_columns(3)
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for b in &buses {
+                                let id = b.id();
+                                ui.label(format!("{id} {}", b.name));
+                                let out_on = d.bus == id && d.mode == AssignMode::Out;
+                                if ui.selectable_label(out_on, "Out").clicked() {
+                                    d.bus = id.clone();
+                                    d.mode = AssignMode::Out;
+                                }
+                                let send_on = d.bus == id && d.mode == AssignMode::Send;
+                                if ui.selectable_label(send_on, "Send").clicked() {
+                                    d.bus = id.clone();
+                                    d.mode = AssignMode::Send;
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.separator();
+            ui.strong("Available Tracks");
+            let tracks: Vec<&Track> = p.tracks.iter().filter(|t| t.has_sound()).collect();
+            egui::ScrollArea::vertical()
+                .id_salt("bus-assign-tracks")
+                .max_height(TRACKS_HEIGHT)
+                .show(ui, |ui| match d.view {
+                    AssignView::List => {
+                        egui::Grid::new("bus-assign-track-list")
+                            .num_columns(3)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.strong("Track");
+                                ui.strong("Bus Outputs");
+                                ui.strong("Bus Sends");
+                                ui.end_row();
+                                for t in &tracks {
+                                    let on = match d.mode {
+                                        AssignMode::Out => t.outputs.iter().any(|o| o == &d.bus),
+                                        AssignMode::Send => t.sends.iter().any(|s| s.bus == d.bus),
+                                    };
+                                    let can = can_assign_track(t, &d.bus, d.mode);
+                                    let name = match &t.name {
+                                        Some(n) => format!("{} {n}", t.id),
+                                        None => t.id.clone(),
+                                    };
+                                    let btn = egui::Button::selectable(on, name);
+                                    if ui.add_enabled(can, btn).clicked() {
+                                        asked = toggle_track_command(t, &d.bus, d.mode);
+                                    }
+                                    ui.label(dim(list_badges(&t.outputs)));
+                                    let send_ids: Vec<String> =
+                                        t.sends.iter().map(|s| s.bus.clone()).collect();
+                                    ui.label(dim(list_badges(&send_ids)));
+                                    ui.end_row();
+                                }
+                                if d.mode == AssignMode::Out {
+                                    for b in &buses {
+                                        let id = b.id();
+                                        let on = b.outputs.iter().any(|o| o == &d.bus);
+                                        let can = can_assign_bus_output(&buses, &id, &d.bus);
+                                        let btn = egui::Button::selectable(
+                                            on,
+                                            format!("{id} {}", b.name),
+                                        );
+                                        if ui.add_enabled(can, btn).clicked() {
+                                            asked = toggle_bus_command(&buses, b, &d.bus, d.mode);
+                                        }
+                                        ui.label(dim(list_badges(&b.outputs)));
+                                        ui.label(dim("—"));
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                    }
+                    AssignView::Icon => {
+                        ui.horizontal_wrapped(|ui| {
+                            for t in &tracks {
+                                let on = match d.mode {
+                                    AssignMode::Out => t.outputs.iter().any(|o| o == &d.bus),
+                                    AssignMode::Send => t.sends.iter().any(|s| s.bus == d.bus),
+                                };
+                                let can = can_assign_track(t, &d.bus, d.mode);
+                                let name = t.name.as_deref().unwrap_or(&t.id);
+                                let badge = icon_badges(&t.outputs, &t.sends);
+                                let text = format!("{name}\n{badge}");
+                                let btn = egui::Button::selectable(on, text)
+                                    .min_size(vec2(TILE_WIDTH, 36.0));
+                                if ui.add_enabled(can, btn).clicked() {
+                                    asked = toggle_track_command(t, &d.bus, d.mode);
+                                }
+                            }
+                            if d.mode == AssignMode::Out {
+                                for b in &buses {
+                                    let id = b.id();
+                                    let on = b.outputs.iter().any(|o| o == &d.bus);
+                                    let can = can_assign_bus_output(&buses, &id, &d.bus);
+                                    let badge = icon_badges(&b.outputs, &[]);
+                                    let text = format!("{}\n{badge}", b.name);
+                                    let btn = egui::Button::selectable(on, text)
+                                        .min_size(vec2(TILE_WIDTH, 36.0));
+                                    if ui.add_enabled(can, btn).clicked() {
+                                        asked = toggle_bus_command(&buses, b, &d.bus, d.mode);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            let to_assign = assign_all_commands(&p, &d.bus, d.mode, true);
+            let to_unassign = assign_all_commands(&p, &d.bus, d.mode, false);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!to_assign.is_empty(), egui::Button::new("Assign All"))
+                    .clicked()
+                {
+                    batch = Some((to_assign, "Assign All"));
+                }
+                if ui
+                    .add_enabled(!to_unassign.is_empty(), egui::Button::new("Unassign All"))
+                    .clicked()
+                {
+                    batch = Some((to_unassign, "Unassign All"));
+                }
+            });
+            dialog::footer(ui, |ui| {
+                if dialog::main_button(ui, "Close", true) {
+                    done = true;
+                }
+            });
+        });
+        if let Some((method, params)) = asked {
+            self.send(method, params);
+        }
+        if let Some((commands, label)) = batch {
+            self.send("apply", json!({ "commands": commands, "label": label }));
+        }
+        if !open || done {
+            return;
+        }
+        self.mixer.bus_assign = Some(d);
+    }
+
+    pub(super) fn audio_header_outputs(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: Rect,
+        p: &Project,
+        t: &Track,
+    ) {
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        let buses = p.buses();
+        let (label, hover) = outputs_summary(&buses, &t.outputs);
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(at)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child.set_clip_rect(at.intersect(child.clip_rect()));
+        let text = RichText::new(&label).small();
+        let text = if t.outputs.is_empty() {
+            text.weak()
+        } else {
+            text
+        };
+        let r = child.menu_button(text, |ui| self.track_outputs_menu_items(ui, &buses, t));
+        r.response.on_hover_text(hover);
+    }
+
+    pub(super) fn audio_header_bus_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        let buses = p.buses();
+        ui.menu_button("Bus Outputs", |ui| {
+            self.track_outputs_menu_items(ui, &buses, t);
+        });
+    }
+
+    fn track_outputs_menu_items(&mut self, ui: &mut egui::Ui, buses: &[Bus], t: &Track) {
+        let mut chosen = None;
+        for b in buses {
+            let id = b.id();
+            let mut on = t.outputs.iter().any(|o| o == &id);
+            let can = can_assign_track(t, &id, AssignMode::Out);
+            if ui
+                .add_enabled(
+                    can,
+                    egui::Checkbox::new(&mut on, format!("{id} {}", b.name)),
+                )
+                .clicked()
+            {
+                chosen = Some(toggled_outputs(&t.outputs, &id, on));
+            }
+        }
+        ui.separator();
+        if ui.button("Bus Assign…").clicked() {
+            let _ = self.open_bus_assign();
+            ui.close();
+        }
+        if let Some(outputs) = chosen {
+            self.send("track.set", json!({ "track": t.id, "outputs": outputs }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::{Settings, TrackFormat, TrackKind};
+
+    fn project_with_buses() -> Project {
+        let mut p = Project::new(Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(Track::new("A1", TrackKind::Audio));
+        }
+        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music")).unwrap();
+        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX")).unwrap();
+        p
+    }
+
+    #[test]
+    fn bus_assign_prevents_cycles_and_send_output_overlap() {
+        let mut p = project_with_buses();
+        vidcut_core::ops::buses::set(
+            &mut p,
+            "B2",
+            &vidcut_core::ops::buses::BusProps {
+                outputs: Some(vec!["B1".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let buses = p.buses();
+        assert!(!can_assign_bus_output(&buses, "B1", "B1"));
+        assert!(!can_assign_bus_output(&buses, "B1", "B2"));
+        assert!(can_assign_bus_output(&buses, "B3", "B2"));
+        assert!(can_assign_bus_output(&buses, "B2", "B1"));
+
+        vidcut_core::ops::buses::add_send(&mut p, "A1", "B3", &Default::default()).unwrap();
+        let a1 = p.track("A1").unwrap();
+        assert!(!can_assign_track(a1, "B3", AssignMode::Out));
+        assert!(!can_assign_track(a1, "B1", AssignMode::Send));
+        assert!(can_assign_track(a1, "B2", AssignMode::Out));
+        assert!(can_assign_track(a1, "B2", AssignMode::Send));
+    }
+
+    #[test]
+    fn assign_all_and_unassign_all_emit_valid_non_cyclic_batches() {
+        let mut p = project_with_buses();
+        vidcut_core::ops::buses::add_send(&mut p, "A1", "B2", &Default::default()).unwrap();
+        let out_cmds = assign_all_commands(&p, "B2", AssignMode::Out, true);
+        assert_eq!(
+            out_cmds,
+            vec![
+                json!({ "method": "track.set", "params": { "track": "A2", "outputs": ["B1", "B2"] } }),
+                json!({ "method": "bus.set", "params": { "bus": "B1", "outputs": ["B2"] } }),
+                json!({ "method": "bus.set", "params": { "bus": "B3", "outputs": ["B2"] } }),
+            ]
+        );
+        let send_cmds = assign_all_commands(&p, "B2", AssignMode::Send, true);
+        assert_eq!(
+            send_cmds,
+            vec![json!({ "method": "send.add", "params": { "track": "A2", "bus": "B2" } })]
+        );
+        let clear_sends = assign_all_commands(&p, "B2", AssignMode::Send, false);
+        assert_eq!(
+            clear_sends,
+            vec![json!({ "method": "send.remove", "params": { "track": "A1", "bus": "B2" } })]
+        );
+    }
+
+    #[test]
+    fn bus_assign_badges_and_header_summary_format_cleanly() {
+        let p = project_with_buses();
+        let buses = p.buses();
+        assert_eq!(
+            outputs_summary(&buses, &[]),
+            ("No Bus".into(), "Bus Outputs: None".into())
+        );
+        assert_eq!(
+            outputs_summary(&buses, &["B1".into()]),
+            ("B1 Bus 1".into(), "B1 Bus 1".into())
+        );
+        assert_eq!(
+            outputs_summary(&buses, &["B1".into(), "B2".into()]),
+            ("B1, B2".into(), "B1 Bus 1, B2 Music".into())
+        );
+        assert_eq!(
+            icon_badges(&["B1".into()], &[BusSend::new("B2")]),
+            "B1o B2s"
+        );
+        assert_eq!(icon_badges(&[], &[]), "None");
+    }
+}

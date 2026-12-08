@@ -2065,6 +2065,9 @@ fn choose_once(
             m.color = chosen.color;
             m.metadata = chosen.metadata;
         }
+        if o.plan.colors.is_sdr_range() {
+            continue;
+        }
         let fps = o.plan.fps;
         let videos: Vec<&VideoSettings> = std::iter::once(&o.settings)
             .chain(o.more.iter().map(|m| &m.settings))
@@ -3476,5 +3479,39 @@ mod tests {
             vec![render::VideoPiece::Black { frames: 240 }]
         );
         assert_eq!(o.subtitles.burn.as_ref().unwrap().cues.len(), 1);
+    }
+
+    #[test]
+    fn choose_once_skips_hdr10plus_analysis_on_sdr_range_timelines() {
+        use vidcut_core::model::TimelineColors;
+
+        let dir = TempDir::new("sdr-range-hdr10plus");
+        let lights = Lights::default();
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("out.mp4"),
+            "preset": "h265-master",
+            "set": ["video.hdr=pq", "video.hdr_metadata=hdr10plus"],
+            "overwrite": true,
+        }))
+        .unwrap();
+        for space in [
+            TimelineColors::Sdr,
+            TimelineColors::P3D65,
+            TimelineColors::P3D65Gamma24,
+            TimelineColors::P3Dci,
+            TimelineColors::P3D60,
+            TimelineColors::Rec2020,
+        ] {
+            let mut p = proxy_project(false, false, true);
+            p.settings.timeline_colors = space;
+            let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
+            let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
+            assert!(todo.is_empty(), "{space:?}: {todo:?}");
+        }
+        let mut p = proxy_project(false, false, true);
+        p.settings.timeline_colors = TimelineColors::Pq;
+        let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
+        assert_eq!(todo.len(), 1);
     }
 }

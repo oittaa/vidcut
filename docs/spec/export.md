@@ -594,13 +594,18 @@
 
 ## Decisions
 
-- **D44. An export's dynamic range follows the timeline, and its bit depth follows its footage** (§10; deviation X2).
-  - `video.hdr` `auto` (the default) follows the timeline color space (D50).
+- **D44. An export's dynamic range follows the output or timeline space, and its bit depth follows its footage** (§10; deviation X2).
+  - `video.hdr` `auto` (the default) follows the output color space when set, else the timeline color space (D50).
   - The export is HDR when both of these are true:
-    - The timeline color space is HDR, or DaVinci Wide Gamut with mostly HDR footage.
-    - The codec carries HDR (HEVC, AV1, VP9) with a 10-bit encoder on this computer.
-  - An HDR export uses the transfer of the timeline: PQ or HLG. On DaVinci Wide Gamut, it uses the transfer of the HDR footage.
-  - Otherwise the export is SDR, and HDR is tone-mapped (D35).
+    - The target color space is HDR, or DaVinci Wide Gamut with mostly HDR footage.
+    - The codec carries HDR (HEVC, AV1, VP9, TIFF, EXR) with a 10-bit encoder on this computer.
+  - An HDR export uses the transfer of the target space: PQ or HLG. On DaVinci Wide Gamut, it uses the transfer of the HDR footage.
+  - Converting an SDR-range timeline to PQ maps 1.0 to 100 nits (`PQ(0.01) = 0.508078`).
+  - Otherwise the export is SDR, and HDR timelines tone-map to the output color space (D35).
+  - Container NCLC tags follow the output space:
+    - P3-D65: `smpte432`, `smpte428`, `bt709`. P3-D65 Gamma 2.4: `smpte432`, `unspecified`, `bt709`.
+    - P3-DCI: `smpte431`, `smpte428`, `bt709`. P3-D60: `unspecified`, `smpte428`, `bt709`.
+    - Rec.2020 SDR: `bt2020`, `unspecified`, `bt2020nc`.
   - An unset depth is 10 for HDR.
   - For SDR, an unset depth is 10 when all of these are true:
     - The codec is not H.264.

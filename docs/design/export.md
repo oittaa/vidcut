@@ -84,10 +84,11 @@ GPU preferences:
 Colors:
 
 - `export::choose_colors` picks the dynamic range and the bit depth that the settings leave open (spec D44).
-- The dynamic range follows the timeline color space of the plan (`RenderPlan::colors`, `TimelineSpace`).
+- The dynamic range follows `RenderPlan::output_colors` when set, else `RenderPlan::colors` (`TimelineSpace`, `color::choose_output`).
+  - `RenderPlan::output_space` resolves the final `TimelineSpace` of each export and writes it to `VideoEncoder::output_space`.
   - With Auto, 8 bits that are set, or that the codec or profile fixes, make the export SDR.
   - On `TimelineSpace::DaVinciWideGamut`, Auto exports HDR when most of the picture is HDR, else SDR.
-- `render::timeline_colors` resolves the timeline color space. With Auto, the timeline is HDR when most of its picture is HDR.
+- `render::timeline_colors` resolves the timeline color space, and `render::output_colors` resolves `OutputColors`. With Auto, the timeline is HDR when most of its picture is HDR.
   - A plan of the whole timeline counts its own pictures. For a plan of a range, `render::auto_colors` counts the pictures of the whole timeline.
 - The bit depth:
   - HDR is 10-bit, also when 8 bits are set.
@@ -453,8 +454,11 @@ Each mix occurs in the timeline color space ([spec D50](../spec/dissolves.md#dec
   - Why: a color above 1 or below 0 stays between the layers ([spec D75](../spec/transform.md#decisions)).
 - `fs_lut` then runs the output LUT on `Wide` (`VideoFrames::with_output_lut`, [the LUT files](README.md#lut-files)). A black piece of the plan goes through it too. The render cache holds no output LUT.
 - Then `fs_encode` writes each plane of the encoder's pixel format from `Wide` (`Screen::encoded`, `Screen::draw_pending`).
-  - It converts the timeline colors to the colors of the output. An SDR output is BT.709 and an HDR output is BT.2020.
-  - A YUV output is in limited range. An RGB output is in full range, and its tags say so (`color::tag_frame`).
+  - It converts the timeline colors to the output space with CAT02 chromatic adaptation (`color::output_gamut`, `color_spaces::adapted`).
+  - SDR-range spaces use signed power curves (`signed_pow3`) so float exports keep negative and above-1 values without clipping.
+  - Converting an SDR-range timeline to PQ or HLG maps 1.0 to 100 nits (`SDR_PEAK`). HDR and DaVinci Wide Gamut timelines keep 203 nits (`REFERENCE_WHITE`).
+  - A YUV output is in limited range, with BT.2020 matrix for Rec.2020 SDR, PQ and HLG, and BT.709 matrix for SDR and P3 spaces (`Tags::for_space`).
+  - An RGB output is in full range, and its tags say so (`color::tag_frame`).
   - HDR to SDR tone-maps with the math of the viewer's `fs_screen`.
   - 4:2:0 chroma is sited left, and 4:2:2 chroma top-left (`color::chroma_location`). These are the default sites of H.264 4:2:0 and of MPEG-2 4:2:2.
   - A chroma sample is the mean of the pixels in a box the size of its block, at its site. A pixel that the box covers in part has less weight.

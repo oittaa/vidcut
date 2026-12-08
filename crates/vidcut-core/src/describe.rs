@@ -47,7 +47,15 @@ pub fn describe_at(
                 None,
             )
         }
-        "media.marks.clear" if params["compound"].is_string() => {
+        "media.marks.set" if params["timeline"].is_string() => {
+            let marks = params["timeline"].as_str().and_then(|q| {
+                let p = project?;
+                let id = crate::ops::timelines::find(p, q).ok()?;
+                p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.marks)
+            });
+            d.marks_set(format!("Source marks of {}", d.source_name()), marks, None)
+        }
+        "media.marks.clear" if params["compound"].is_string() || params["timeline"].is_string() => {
             format!("Clear the source marks of {}", d.source_name())
         }
         "media.marks.set" => {
@@ -350,6 +358,7 @@ pub fn describe_at(
             }
         }
         "track.remove" => format!("Remove track {}", d.text("track")),
+        "track.move" => format!("Move track {} to {}", d.text("track"), d.text("to")),
         "track.set" => d.track_set(),
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
@@ -472,6 +481,12 @@ pub fn describe_at(
             "Marker on {} at {}{}",
             d.media("media"),
             d.on_media(project.and_then(|p| p.media(&d.text("media"))), "at"),
+            d.named()
+        ),
+        "markers.add" if d.params["clip"].is_string() => format!(
+            "Marker on {} at {}{}",
+            d.clips("clip"),
+            d.time("at"),
             d.named()
         ),
         "markers.add" => format!("Marker at {}{}", d.time("at"), d.named()),
@@ -1156,6 +1171,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.stacked_timelines" => format!("Stacked timelines: {}", compact(params)),
         "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.workspace" => format!("Edit page layout: {}", compact(params)),
         "gui.screenshot" => "Screenshot".into(),
@@ -1593,6 +1609,16 @@ impl Words<'_> {
         if self.params["adjustment"].as_bool() == Some(true) {
             return crate::model::Clip::ADJUSTMENT_CLIP.to_string();
         }
+        if let Some(q) = self.params["timeline"].as_str() {
+            return self
+                .project
+                .and_then(|p| {
+                    p.timelines
+                        .iter()
+                        .find(|t| t.id == q || t.name.eq_ignore_ascii_case(q))
+                })
+                .map_or_else(|| q.to_string(), |t| t.name.clone());
+        }
         if let Some(q) = self.params["compound"].as_str() {
             return self
                 .pooled_compound()
@@ -1850,5 +1876,39 @@ fn param_title(params: &Value) -> &'static str {
         Some("pan") => "Pan",
         Some("mute") => "Mute",
         _ => "Fader",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe_at;
+    use crate::model::{Project, Settings};
+    use serde_json::json;
+
+    #[test]
+    fn media_marks_describe_names_timeline_target() {
+        let mut p = Project::new(Settings::default());
+        let tl = p.new_timeline("Source Cut".into(), String::new());
+        let id = tl.id.clone();
+        p.add_timeline(tl);
+
+        assert_eq!(
+            describe_at(
+                "media.marks.set",
+                &json!({ "timeline": id, "in": "10f", "out": "40f" }),
+                Some(&p),
+                None,
+            ),
+            "Source marks of Source Cut: In none → 01:00:00:10, Out none → 01:00:01:10"
+        );
+        assert_eq!(
+            describe_at(
+                "media.marks.clear",
+                &json!({ "timeline": id }),
+                Some(&p),
+                None,
+            ),
+            "Clear the source marks of Source Cut"
+        );
     }
 }
