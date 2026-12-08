@@ -311,6 +311,63 @@ pub enum Request {
         #[serde(default)]
         tracks: crate::model::AngleTracks,
     },
+    /// Automatically cut and switch angles of a multicam clip by speaker
+    /// activity. Produces editable through-edits across the clip span. Returns
+    /// the resulting `clips`, `cuts` count, resolved `wide_angle` if any, and
+    /// `segments`.
+    #[serde(rename = "multicam.smart_switch")]
+    MulticamSmartSwitch {
+        /// Target multicam clip(s). Without `clips`, uses the multicam clip at
+        /// `at` (default: playhead).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clips: Vec<ClipRef>,
+        /// Without `clips`. Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// Shortest allowed edit segment in seconds, from 0.5 to 10.0.
+        /// Default: 1.0.
+        #[serde(default = "smart_switch_min_duration")]
+        min_duration: f64,
+        /// Delay after a speaker change before cutting, in seconds, from 0.0
+        /// to 2.0. Default: 0.3.
+        #[serde(default = "smart_switch_delay")]
+        delay: f64,
+        /// Automatically detect a wide angle from visual framing when
+        /// `wide_angle` is unset and `audio_only` is false. Default: true.
+        #[serde(default = "yes")]
+        auto_wide: bool,
+        /// Explicit wide angle name, media stem without extension, or 1-based
+        /// angle number. Omit or `"None"` for none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wide_angle: Option<String>,
+        /// How often to cut to the wide angle: `low`, `medium` (default), or
+        /// `high`.
+        #[serde(default)]
+        wide_frequency: crate::ops::smart_switch::SmartSwitchFrequency,
+        /// Cut to the wide angle during leading intro and trailing outro
+        /// silence. Default: true.
+        #[serde(default = "yes")]
+        wide_intro_outro: bool,
+        /// Cut to the wide angle during silence between speakers. Default:
+        /// true.
+        #[serde(default = "yes")]
+        wide_silence: bool,
+        /// Which tracks to cut and switch: `both` (video and audio, default)
+        /// or `video` (video only).
+        #[serde(default)]
+        switch: crate::ops::smart_switch::SmartSwitchTracks,
+        /// Analysis quality: `better` (default) or `faster`.
+        #[serde(default)]
+        quality: crate::ops::smart_switch::SmartSwitchQuality,
+        /// Audio-only fast analysis, skipping face detection and overriding
+        /// `auto_wide`. Default: false.
+        #[serde(default)]
+        audio_only: bool,
+        /// Download the face detection model if missing when `audio_only` is
+        /// false. Default: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        download: bool,
+    },
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of
     /// its first visible frame, and `head` and `tail`, the frames that it loses
@@ -10254,6 +10311,14 @@ fn silence_threshold() -> f64 {
     crate::analysis::SILENCE_THRESHOLD
 }
 
+fn smart_switch_min_duration() -> f64 {
+    crate::ops::smart_switch::DEFAULT_MIN_DURATION
+}
+
+fn smart_switch_delay() -> f64 {
+    crate::ops::smart_switch::DEFAULT_DELAY
+}
+
 fn speech_threshold() -> f64 {
     0.5
 }
@@ -11047,6 +11112,9 @@ patch_struct! {
         /// How much of the soft shading element shows over the sharp one, from
         /// 0 to 1.
         softness_blend: f64,
+        /// On, softness blurs the picture of an `image` shading element with its
+        /// alpha.
+        softness_on_fill: bool,
         /// How far the shading element moves, `[x, y]` as parts of the size of
         /// the text x the width of the picture, up, each from -1000000 to
         /// 1000000.

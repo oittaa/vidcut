@@ -81,6 +81,7 @@ pub fn describe_at(
             "previous" => "Previous Angle".to_string(),
             n => format!("Switch to Angle {n}"),
         },
+        "multicam.smart_switch" => "Multicam SmartSwitch".into(),
         "multicam.remove" => format!("Remove synced group {}", d.text("group")),
         "multicam.rename" => format!(
             "Rename synced group {} to {}",

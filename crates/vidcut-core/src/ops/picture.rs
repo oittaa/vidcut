@@ -2322,7 +2322,10 @@ pub fn lens_analyzed(p: &mut Project, id: &str, distortion: f64, at: Option<i64>
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.lens_correction_off = false;
     if picture.has_keys(PictureValue::Distortion) {
-        let frame = at.map_or(c.content_at(c.start), |t| c.content_at(t));
+        let effective = at
+            .filter(|&t| t >= c.start && t < c.end())
+            .unwrap_or_else(|| c.start + (c.duration - 1).max(0) / 2);
+        let frame = c.content_at(effective);
         picture.put_channel(PictureValue::Distortion, frame, [clamped, 0.0]);
     } else {
         picture.distortion = Some(clamped).filter(|d| *d != 0.0);
@@ -2705,5 +2708,80 @@ mod tests {
             .unwrap();
         assert_eq!(pic.distortion(), 0.325);
         assert!(!pic.lens_correction_off);
+    }
+
+    #[test]
+    fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
+        use crate::model::{Composition, Node, Tool};
+        use crate::request::{OneOrMany, Request};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let path = f.editor.project().media("m1").unwrap().path.clone();
+        f.env.lens_distortions.insert(path, 0.4);
+        let cid = f.append("m1", 40, 60);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": cid, "param": "distortion", "value": 0.1, "at": "0f" }
+        }));
+        let at_five = Request::PictureAnalyzeLens {
+            clips: OneOrMany::One(cid.clone()),
+            at: None,
+        };
+        let trimmed = crate::editor::lens_looks(f.editor.project(), &at_five, Some(5));
+        assert_eq!(trimmed.len(), 1);
+        assert_eq!(trimmed[0].2, 45);
+        let trimmed_mid = crate::editor::lens_looks(f.editor.project(), &at_five, Some(999));
+        assert_eq!(trimmed_mid[0].2, 49);
+
+        let mut with_comp = f.editor.project().clone();
+        let mut comp = Composition::plain();
+        comp.start = 12;
+        comp.nodes.push(Node::new(
+            "Blur1",
+            Tool::Blur(Default::default()),
+            [1.0, 0.0],
+        ));
+        let mut pic_with_comp = with_comp
+            .clip(&cid)
+            .unwrap()
+            .picture
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
+        pic_with_comp.composition = Some(comp);
+        let (ti, ci) = super::locate(&with_comp, &cid).unwrap();
+        with_comp.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(pic_with_comp));
+        let looks_comp = crate::editor::lens_looks(&with_comp, &at_five, Some(5));
+        assert_eq!(looks_comp.len(), 1);
+        assert_eq!(looks_comp[0].2, 45);
+        assert!(looks_comp[0].1.video.iter().all(|piece| {
+            piece
+                .placed()
+                .iter()
+                .all(|p| p.picture.composition.is_none())
+        }));
+
+        f.ok(json!({
+            "method": "picture.analyze_lens",
+            "params": { "clips": cid, "at": "00:00:10:00" }
+        }));
+        let pic = f
+            .editor
+            .project()
+            .clip(&cid)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            pic.distortion_keys
+                .iter()
+                .map(|k| k.frame)
+                .collect::<Vec<_>>(),
+            vec![40, 49]
+        );
+        assert_eq!(pic.sampled(49.0).distortion(), 0.4);
     }
 }

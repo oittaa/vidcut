@@ -2258,6 +2258,7 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         "retime" => Some("subtitles.retime"),
         "word_times" => Some("subtitles.time_words"),
         "sync" => Some("multicam.create"),
+        "smart_switch" => Some("multicam.smart_switch"),
         "find" => Some("motion.find"),
         "track" => Some("motion.track"),
         "mask_track" => Some("grade.mask.track"),

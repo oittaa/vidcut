@@ -140,6 +140,21 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Result<Arc<crate::analysis::SoundEnvelope>> {
+        let _ = better;
+        let levels = self.audio_levels(media, stream)?;
+        Ok(Arc::new(crate::analysis::SoundEnvelope {
+            per_second: levels.per_second,
+            start: levels.start,
+            rms: levels.peaks.clone(),
+        }))
+    }
+
     fn sound_match(
         &self,
         a: &Media,
@@ -4776,6 +4791,46 @@ fn edited(
                 }
             };
             json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
+        }
+        Request::MulticamSmartSwitch {
+            clips,
+            at,
+            min_duration,
+            delay,
+            auto_wide,
+            wide_angle,
+            wide_frequency,
+            wide_intro_outro,
+            wide_silence,
+            switch,
+            quality,
+            audio_only,
+            download,
+        } => {
+            let ids = if clips.is_empty() {
+                Vec::new()
+            } else {
+                resolve_clips(p, clips, playhead)?
+            };
+            let at = if ids.is_empty() {
+                Some(speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")?)
+            } else {
+                None
+            };
+            let settings = ops::smart_switch::SmartSwitchSettings {
+                min_duration: *min_duration,
+                delay: *delay,
+                auto_wide: *auto_wide,
+                wide_angle: wide_angle.clone(),
+                wide_frequency: *wide_frequency,
+                wide_intro_outro: *wide_intro_outro,
+                wide_silence: *wide_silence,
+                switch: *switch,
+                quality: *quality,
+                audio_only: *audio_only,
+                download: *download,
+            };
+            json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
         }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
@@ -13105,6 +13160,58 @@ pub fn subject_looks(p: &Project, request: &Request, playhead: Option<i64>) -> V
         .collect()
 }
 
+pub fn smart_switch_looks(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> ops::smart_switch::SmartSwitchLooks {
+    let Request::MulticamSmartSwitch {
+        clips,
+        at,
+        min_duration,
+        delay,
+        auto_wide,
+        wide_angle,
+        wide_frequency,
+        wide_intro_outro,
+        wide_silence,
+        switch,
+        quality,
+        audio_only,
+        download,
+    } = request
+    else {
+        return Default::default();
+    };
+    let ids = if clips.is_empty() {
+        Vec::new()
+    } else {
+        match resolve_clips(p, clips, playhead) {
+            Ok(v) => v,
+            Err(_) => return Default::default(),
+        }
+    };
+    let at = if ids.is_empty() {
+        speed_at(p, at.as_ref(), playhead, "multicam.smart_switch").ok()
+    } else {
+        None
+    };
+    let settings = ops::smart_switch::SmartSwitchSettings {
+        min_duration: *min_duration,
+        delay: *delay,
+        auto_wide: *auto_wide,
+        wide_angle: wide_angle.clone(),
+        wide_frequency: *wide_frequency,
+        wide_intro_outro: *wide_intro_outro,
+        wide_silence: *wide_silence,
+        switch: *switch,
+        quality: *quality,
+        audio_only: *audio_only,
+        download: *download,
+    };
+    ops::smart_switch::looks(p, &ids, at, &settings)
+}
+
 pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Option<Subject> {
     find_plan(p, request, playhead).ok().map(|f| f.subject)
 }
@@ -13192,19 +13299,19 @@ fn lens_plans(p: &Project, request: &Request, playhead: Option<i64>) -> Result<V
             .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let frames = crate::composition::Frames::of(p, c);
-        let plan = crate::render::own_picture(p, &id)?;
+        let plan = crate::render::lens_source(p, &id)?;
         let max_frame = (frames.last - frames.first).max(0);
-        let target = at
+        let effective_at = at
             .filter(|&t| t >= c.start && t < c.end())
-            .map(|t| frames.clock.frame(c.content_at(t)))
-            .unwrap_or((frames.mark_in + frames.mark_out) / 2);
+            .unwrap_or_else(|| c.start + (c.duration - 1).max(0) / 2);
+        let target = frames.clock.frame(c.content_at(effective_at)) - frames.zero;
         let frame = (target - frames.first).clamp(0, max_frame);
         out.push(LensPlan {
             id,
             media,
             plan,
             frame,
-            at,
+            at: Some(effective_at),
         });
     }
     Ok(out)

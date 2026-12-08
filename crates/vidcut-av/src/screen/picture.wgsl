@@ -438,6 +438,10 @@ fn lens_step(uv: vec2<f32>, step: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f3
     return step * scale + dp * (ds_dr2 * dr2);
 }
 
+fn lens_aspect() -> vec2<f32> {
+    return select(p.upright.xy, p.place.zw, p.place.z > 0.0 && p.place.w > 0.0);
+}
+
 fn sample_shown(px: vec2<f32>) -> vec4<f32> {
     shown_hit = true;
     if p.made.x > 6.5 {
@@ -490,10 +494,18 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
         if (p.flags.w & 32u) != 0u {
             c = pre_sampled(px);
         } else {
-            let spans = vec2<f32>(length(across * p.upright.xy), length(down * p.upright.xy));
-            c = textureSampleLevel(halved, bilinear, uv, 0.0);
-            if resamples(uv, spans) {
-                c = resized(uv, spans);
+            let size = p.upright.xy;
+            let lens = p.levels[7].w;
+            let aspect = lens_aspect();
+            let at_uv = lens_uv(uv, aspect, lens);
+            let at_across = lens_step(uv, across, aspect, lens);
+            let at_down = lens_step(uv, down, aspect, lens);
+            let spans = vec2<f32>(length(at_across * size), length(at_down * size));
+            let half = vec2<f32>(0.5) / size;
+            let q = select(at_uv, clamp(at_uv, half, vec2<f32>(1.0) - half), lens != 0.0);
+            c = textureSampleLevel(halved, bilinear, q, 0.0);
+            if resamples(q, spans) {
+                c = resized(q, spans);
             }
         }
         if c.a <= 0.0 {
@@ -518,10 +530,11 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(s.rgb, placed_share * file_alpha);
     }
     let size = p.upright.xy;
+    let aspect = lens_aspect();
     let lens = p.levels[7].w;
-    let at_uv = lens_uv(uv, size, lens);
-    let at_across = lens_step(uv, across, size, lens);
-    let at_down = lens_step(uv, down, size, lens);
+    let at_uv = lens_uv(uv, aspect, lens);
+    let at_across = lens_step(uv, across, aspect, lens);
+    let at_down = lens_step(uv, down, aspect, lens);
     let spans = vec2<f32>(length(at_across * size), length(at_down * size));
     file_alpha = opacity(at_uv);
     placed_share = cover;
@@ -1056,7 +1069,7 @@ fn fs_composed_in(in: Out) -> @location(0) vec4<f32> {
     let u = in.position.xy / size;
     let lens = p.levels[7].w;
     if lens != 0.0 {
-        let at_uv = lens_uv(u, size, lens);
+        let at_uv = lens_uv(u, lens_aspect(), lens);
         let half = vec2<f32>(0.5) / size;
         let q = clamp(at_uv, half, vec2<f32>(1.0) - half);
         let c = textureSampleLevel(halved, bilinear, stored(q), 0.0);
@@ -3945,7 +3958,14 @@ fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
     }
     let blurred = textureLoad(blur_source, q, 0);
     let sharp = textureLoad(blur_start, q, 0);
-    let p = soft_over.how.y * soft_over.how.x * blurred + (1.0 - soft_over.how.y) * sharp;
+    var p: vec4<f32>;
+    if soft_over.how.z > 0.5 {
+        let alpha = textureLoad(tool_mask, q, 0).a;
+        let cover = soft_over.how.y * soft_over.how.x * blurred.a + (1.0 - soft_over.how.y) * alpha;
+        p = sharp * cover;
+    } else {
+        p = soft_over.how.y * soft_over.how.x * blurred + (1.0 - soft_over.how.y) * sharp;
+    }
     return p + back * (1.0 - p.a);
 }
 
@@ -3985,17 +4005,30 @@ fn image_inside(q: vec2<i32>) -> bool {
     return all(q >= vec2<i32>(0)) && all(q < image_fill.at.zw);
 }
 
-fn image_step(q: vec2<i32>, d: vec2<i32>, st: vec2<f32>) -> vec2<f32> {
+fn image_uv(v: vec4<f32>, unmasked: bool) -> vec3<f32> {
+    if unmasked {
+        if v.z > 0.5 {
+            return vec3<f32>(v.xy, 1.0);
+        }
+        return vec3<f32>(0.0);
+    }
+    if v.a > 0.0 {
+        return vec3<f32>(v.xy / v.a, v.a);
+    }
+    return vec3<f32>(0.0);
+}
+
+fn image_step(q: vec2<i32>, d: vec2<i32>, st: vec2<f32>, unmasked: bool) -> vec2<f32> {
     if image_inside(q + d) {
-        let v = textureLoad(blur_source, q + d, 0);
-        if v.a > 0.0 {
-            return v.xy / v.a - st;
+        let u = image_uv(textureLoad(blur_source, q + d, 0), unmasked);
+        if u.z > 0.0 {
+            return u.xy - st;
         }
     }
     if image_inside(q - d) {
-        let v = textureLoad(blur_source, q - d, 0);
-        if v.a > 0.0 {
-            return st - v.xy / v.a;
+        let u = image_uv(textureLoad(blur_source, q - d, 0), unmasked);
+        if u.z > 0.0 {
+            return st - u.xy;
         }
     }
     return vec2<f32>(0.0);
@@ -4004,21 +4037,23 @@ fn image_step(q: vec2<i32>, d: vec2<i32>, st: vec2<f32>) -> vec2<f32> {
 @fragment
 fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
     let q = vec2<i32>(in.position.xy);
-    let v = textureLoad(blur_source, q, 0);
-    if v.a <= 0.0 {
+    let unmasked = image_fill.how.z > 0.5;
+    let uv = image_uv(textureLoad(blur_source, q, 0), unmasked);
+    if uv.z <= 0.0 {
         return vec4<f32>(0.0);
     }
-    let st = v.xy / v.a;
+    let st = uv.xy;
+    let cover = uv.z;
     let size = vec2<i32>(textureDimensions(merge_front));
     let sampling = u32(image_fill.how.y + 0.5);
     if sampling == 0u {
-        return image_texel(vec2<i32>(floor(st * vec2<f32>(size))), size) * v.a;
+        return image_texel(vec2<i32>(floor(st * vec2<f32>(size))), size) * cover;
     }
     if sampling == 1u {
-        return image_blend(st, size) * v.a;
+        return image_blend(st, size) * cover;
     }
-    let across = image_step(q, vec2<i32>(1, 0), st);
-    let down = image_step(q, vec2<i32>(0, 1), st);
+    let across = image_step(q, vec2<i32>(1, 0), st, unmasked);
+    let down = image_step(q, vec2<i32>(0, 1), st, unmasked);
     let side = abs(across) + abs(down);
     let n = vec2<i32>(clamp(ceil(side * vec2<f32>(size)), vec2<f32>(1.0), vec2<f32>(IMAGE_AREA_MOST)));
     var sum = vec4<f32>(0.0);
@@ -4028,7 +4063,7 @@ fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
             sum += image_blend(st + side * o, size);
         }
     }
-    return sum / f32(n.x * n.y) * v.a;
+    return sum / f32(n.x * n.y) * cover;
 }
 
 struct WindowKeying {

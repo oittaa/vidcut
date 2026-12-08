@@ -709,8 +709,8 @@ impl PictureValue {
         PictureValue::CropTop,
         PictureValue::CropBottom,
         PictureValue::CropSoftness,
-        PictureValue::Distortion,
         PictureValue::Opacity,
+        PictureValue::Distortion,
     ];
 
     pub const TRACKS: [PictureValue; 15] = [
@@ -727,8 +727,8 @@ impl PictureValue {
         PictureValue::CropTop,
         PictureValue::CropBottom,
         PictureValue::CropSoftness,
-        PictureValue::Distortion,
         PictureValue::Opacity,
+        PictureValue::Distortion,
     ];
 
     pub fn name(self) -> &'static str {

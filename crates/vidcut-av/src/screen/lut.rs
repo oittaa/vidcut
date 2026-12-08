@@ -566,4 +566,35 @@ mod tests {
         assert_eq!(u32_at(&ops, 1, 0), OP_EXPONENT);
         assert_eq!(u32_at(&ops, 1, 2), 2);
     }
+
+    #[test]
+    fn encode_steps_packs_cube_video_range_as_unclamped_range_ops() {
+        let text = "\
+LUT_3D_SIZE 2
+LUT_IN_VIDEO_RANGE
+LUT_OUT_VIDEO_RANGE
+0 0 0
+1 0 0
+0 1 0
+1 1 0
+0 0 1
+1 0 1
+0 1 1
+1 1 1
+";
+        let cube = vidcut_core::cube::parse(text.as_bytes()).unwrap();
+        let (ops, count, slices, total) = encode_steps(&cube);
+        assert_eq!(count, 3);
+        assert_eq!(slices.len(), 1);
+        assert_eq!(total, 8);
+        assert_eq!(u32_at(&ops, 0, 0), OP_RANGE);
+        assert_eq!(u32_at(&ops, 0, 1), 0);
+        assert!((f32_at(&ops, 0, 8) - 876.0 / 1023.0).abs() < 1e-6);
+        assert!((f32_at(&ops, 0, 9) - 64.0 / 1023.0).abs() < 1e-6);
+        assert_eq!(u32_at(&ops, 1, 0), OP_LUT3D);
+        assert_eq!(u32_at(&ops, 2, 0), OP_RANGE);
+        assert_eq!(u32_at(&ops, 2, 1), 0);
+        assert!((f32_at(&ops, 2, 8) - 1023.0 / 876.0).abs() < 1e-6);
+        assert!((f32_at(&ops, 2, 9) - (-64.0 / 876.0)).abs() < 1e-6);
+    }
 }

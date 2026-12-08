@@ -31,7 +31,7 @@
       - Zoom X and Zoom Y are two tracks. Position X and Position Y are two tracks. Each track shows only its own keyframes.
       - The anchor point is one track for X and Y.
       - Resolve shows a link icon on the Zoom X track. vidcut does not show it ([todo](../todo/keyframes.md)).
-    - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness), Lens Correction (Distortion) and Composite (Opacity).
+    - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness), Composite (Opacity) and Lens Correction (Distortion).
     - An effect adds a group with one track for each of its values.
     - A clip that plays from a sequence has a Speed group. A still has none ([todo](../todo/keyframes.md)).
       - Resolve's Speed group has two tracks: Retime Frame and Retime Speed.

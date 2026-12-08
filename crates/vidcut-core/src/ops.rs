@@ -40,6 +40,7 @@ pub mod recording;
 pub mod render;
 pub mod ripple;
 pub mod shared;
+pub mod smart_switch;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;

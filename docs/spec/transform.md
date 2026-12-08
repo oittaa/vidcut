@@ -11,7 +11,7 @@
     - Each of these two buttons is lit while its handles show.
     - With Transform come its switch, Flip Horizontal, Flip Vertical and Reset. With Crop come its switch and Reset.
     - A switch that is off keeps the values of the tool, and they do nothing. The Inspector has the same switch.
-    - An OpenTimelineIO export writes a tool that is off at its usual values.
+    - An OpenTimelineIO export writes Transform and Crop that are off at their usual values, and writes Lens Correction with its Enabled flag.
     - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
     - Dynamic Zoom has no switch.
     - The Speed tool comes after Dynamic Zoom ([D48](editing.md#decisions)).
