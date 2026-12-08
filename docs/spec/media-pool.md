@@ -319,7 +319,8 @@
     - A move of the playhead inside one multicam clip keeps the page.
     - The size menu, the pages, Previous Page and Next Page are only for the grid in the Source viewer.
     - A change of the size shows the page with the first angle that showed before.
-    - The three buttons under the grid have the names Video, Video and Audio, and Audio. vidcut has no SmartSwitch ([todo](../todo/sync-bin.md)).
+    - The three buttons under the grid have the names Video, Video and Audio, and Audio.
+    - SmartSwitch is at the left of that row, in Edit > Multicam, and in the clip menu.
     - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
     - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
     - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
@@ -328,6 +329,29 @@
     - The keys 1 to 9 of Cut to Angle 1 to 9 act only while Multicam mode is on. The menu items act at all times.
     - On Windows and Linux, the keys are 1 to 9, Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]`, `Alt+Shift+\`, Alt+Shift+Left and Alt+Shift+Right.
     - On macOS, vidcut uses Command for Ctrl and Option for Alt. The keys are the keys of the manual.
+- **Multicam SmartSwitch** (pp. 1045–1047):
+  - SmartSwitch analyzes the sound of each angle and cuts a multicam clip to follow active speakers.
+  - Each resulting piece is an editable through-edit named `<clip> - <angle>`. One undo step reverts all cuts.
+  - **Angle Switching:**
+    - `Minimum Edit Duration` sets the shortest allowed segment, from 0.50 s to 10.00 s (default 1.00 s).
+    - Short speaker bursts below this duration are absorbed into the neighboring angle.
+    - `Edit Change Delay` shifts cuts later by `round(delay * fps)` frames, from 0.00 s to 2.00 s (default 0.30 s).
+    - Late cuts clamp as needed so every segment keeps at least the minimum edit duration.
+  - **Wide Angle Setup:**
+    - `Automatically Detect Wide Angles` is on by default. It selects a quiet non-speaking angle as the wide angle when `Wide Angle` is None.
+    - `Wide Angle` chooses `None` or a specific angle by track name, file name without extension, or 1-based angle number.
+    - When wide detection is off and `Wide Angle` is `None`, the wide-angle options dim.
+    - `Wide Angle Frequency` is `Low`, `Medium` (default), or `High`. `High` also cuts to the wide angle on sustained overlaps and long monologues.
+    - `Use Wide Angle for Intro and Outro` (default on) cuts leading and trailing silence to the wide angle.
+    - `Use Wide Angle for Silence` (default on) cuts silent gaps to the wide angle. With it off, mid-clip silence holds the previous speaker.
+    - With no wide angle, or with both wide-silence options off, playback starts on the first speaker and holds across silence.
+  - **SmartSwitch Setup:**
+    - `Switch` cuts and switches `Video and Audio` (default) or `Video Only`.
+    - `Quality` selects `Better` (default, speech-band filtered 100 Hz envelope) or `Faster` (25 Hz full-band RMS).
+    - `Use Audio Only Fast Analysis` (default off) uses fast audio-only analysis and overrides automatic wide-angle detection.
+  - **vidcut:**
+    - `multicam.smart_switch` exposes all settings via CLI, IPC, and MCP.
+    - `SmartSwitch` opens the Multicam SmartSwitch window from the Multicam viewer, Edit > Multicam, or the clip menu.
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.
   - For a file with wrong tags, right-click the media in the pool. Select BT.709, BT.601, BT.2100 PQ or BT.2100 HLG to read it that way.

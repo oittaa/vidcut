@@ -3,6 +3,10 @@ use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
 use vidcut_core::model::{AngleStep, AngleTracks, Clip, MulticamGrid, Project, TrackKind};
 use vidcut_core::multicam::{angle_count, angle_names, multicam_at};
+use vidcut_core::ops::smart_switch::{
+    DELAY_RANGE, MIN_DURATION_RANGE, SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings,
+    SmartSwitchTracks,
+};
 use vidcut_core::request::ViewerMode;
 use vidcut_core::shortcuts::Action;
 use vidcut_core::time::format_timecode;
@@ -28,6 +32,30 @@ const GRID_BUTTONS: [(AngleTracks, &str); 3] = [
     (AngleTracks::Both, "Video and Audio"),
     (AngleTracks::Audio, "Audio"),
 ];
+
+const WIDE_FREQUENCIES: [(SmartSwitchFrequency, &str); 3] = [
+    (SmartSwitchFrequency::Low, "Low"),
+    (SmartSwitchFrequency::Medium, "Medium"),
+    (SmartSwitchFrequency::High, "High"),
+];
+
+const SWITCH_TRACKS: [(SmartSwitchTracks, &str); 2] = [
+    (SmartSwitchTracks::Both, "Video and Audio"),
+    (SmartSwitchTracks::Video, "Video Only"),
+];
+
+const QUALITIES: [(SmartSwitchQuality, &str); 2] = [
+    (SmartSwitchQuality::Better, "Better"),
+    (SmartSwitchQuality::Faster, "Faster"),
+];
+
+#[derive(Debug)]
+pub(super) struct SmartSwitchDialog {
+    clips: Vec<String>,
+    at: Option<i64>,
+    angles: Vec<String>,
+    settings: SmartSwitchSettings,
+}
 
 const CUTS: [Action; 9] = [
     Action::CutToAngle1,
@@ -148,6 +176,13 @@ impl Workspace {
         self.angle_grid(ui, area, false);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
+            let can = self.angles_here() >= 2;
+            if ui
+                .add_enabled(can, egui::Button::new("SmartSwitch"))
+                .clicked()
+            {
+                self.open_smart_switch(Vec::new());
+            }
             dialog::switch(ui, |ui| {
                 for (tracks, label) in ANGLE_TRACKS {
                     let on = self.snap.angle_tracks == tracks;
@@ -283,26 +318,34 @@ impl Workspace {
                 }
             });
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let grid = self.snap.multicam_grid;
-            egui::ComboBox::from_id_salt("multicam-grid")
-                .selected_text(grid.title())
-                .width(72.0)
-                .show_ui(ui, |ui| {
-                    for g in MulticamGrid::ALL {
-                        if ui.selectable_label(g == grid, g.title()).clicked() {
-                            self.send("viewer.set", json!({ "multicam_grid": g }));
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(angles >= 2, egui::Button::new("SmartSwitch"))
+                .clicked()
+            {
+                self.open_smart_switch(Vec::new());
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let grid = self.snap.multicam_grid;
+                egui::ComboBox::from_id_salt("multicam-grid")
+                    .selected_text(grid.title())
+                    .width(72.0)
+                    .show_ui(ui, |ui| {
+                        for g in MulticamGrid::ALL {
+                            if ui.selectable_label(g == grid, g.title()).clicked() {
+                                self.send("viewer.set", json!({ "multicam_grid": g }));
+                            }
                         }
-                    }
-                });
-            ui.vertical_centered(|ui| {
-                dialog::switch(ui, |ui| {
-                    for (tracks, label) in GRID_BUTTONS {
-                        let on = self.snap.angle_tracks == tracks;
-                        if ui.selectable_label(on, label).clicked() {
-                            self.set_angle_tracks(tracks);
+                    });
+                ui.vertical_centered(|ui| {
+                    dialog::switch(ui, |ui| {
+                        for (tracks, label) in GRID_BUTTONS {
+                            let on = self.snap.angle_tracks == tracks;
+                            if ui.selectable_label(on, label).clicked() {
+                                self.set_angle_tracks(tracks);
+                            }
                         }
-                    }
+                    });
                 });
             });
         });
@@ -391,6 +434,24 @@ impl Workspace {
                     ui.close();
                 }
             }
+            ui.separator();
+            let switch_angles = self.switch_angles();
+            if ui
+                .add_enabled(switch_angles >= 2, egui::Button::new("SmartSwitch..."))
+                .clicked()
+            {
+                let selected: Vec<String> = self.project().map_or_else(Vec::new, |p| {
+                    self.snap
+                        .selection
+                        .clips
+                        .iter()
+                        .filter(|id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
+                        .cloned()
+                        .collect()
+                });
+                self.open_smart_switch(selected);
+                ui.close();
+            }
         });
     }
 
@@ -416,6 +477,170 @@ impl Workspace {
                 }
             }
         });
+        if names.len() >= 2 && ui.button("Multicam SmartSwitch...").clicked() {
+            self.open_smart_switch(vec![c.id.clone()]);
+            ui.close();
+        }
+    }
+
+    pub(super) fn open_smart_switch(&mut self, clips: Vec<String>) {
+        let at = self.timeline_at();
+        let angles = self
+            .project()
+            .and_then(|p| {
+                let c = clips
+                    .first()
+                    .and_then(|id| p.clip(id))
+                    .or_else(|| multicam_at(p, at))?;
+                Some(angle_names(p, c))
+            })
+            .unwrap_or_default();
+        if angles.len() < 2 {
+            return;
+        }
+        self.smart_switch = Some(SmartSwitchDialog {
+            at: clips.is_empty().then_some(at),
+            clips,
+            angles,
+            settings: SmartSwitchSettings::default(),
+        });
+    }
+
+    pub(super) fn smart_switch_window_tick(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.smart_switch.take() else {
+            return;
+        };
+        let mut open = true;
+        let (mut apply, mut cancel) = (false, false);
+        let wide_enabled =
+            (!d.settings.audio_only && d.settings.auto_wide) || d.settings.wide_angle.is_some();
+        dialog::window_of(ctx, "Multicam SmartSwitch", &mut open, 460.0, |ui| {
+            dialog::form(ui, "smart-switch-form", |ui| {
+                dialog::row(ui, "Minimum Edit Duration", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut d.settings.min_duration)
+                            .range(MIN_DURATION_RANGE)
+                            .speed(0.05)
+                            .fixed_decimals(2)
+                            .suffix(" s"),
+                    );
+                });
+                dialog::row(ui, "Edit Change Delay", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut d.settings.delay)
+                            .range(DELAY_RANGE)
+                            .speed(0.02)
+                            .fixed_decimals(2)
+                            .suffix(" s"),
+                    );
+                });
+                dialog::row(ui, "", |ui| {
+                    ui.add_enabled(
+                        !d.settings.audio_only,
+                        egui::Checkbox::new(
+                            &mut d.settings.auto_wide,
+                            "Automatically Detect Wide Angles",
+                        ),
+                    );
+                });
+                dialog::row(ui, "Wide Angle", |ui| {
+                    let shown = d.settings.wide_angle.as_deref().unwrap_or("None");
+                    egui::ComboBox::from_id_salt("smart-switch-wide")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut d.settings.wide_angle, None, "None");
+                            for name in &d.angles {
+                                ui.selectable_value(
+                                    &mut d.settings.wide_angle,
+                                    Some(name.clone()),
+                                    name,
+                                );
+                            }
+                        });
+                });
+                dialog::row(ui, "Wide Angle Frequency", |ui| {
+                    ui.add_enabled_ui(wide_enabled, |ui| {
+                        dialog::switch(ui, |ui| {
+                            for (freq, label) in WIDE_FREQUENCIES {
+                                let on = d.settings.wide_frequency == freq;
+                                if ui.selectable_label(on, label).clicked() {
+                                    d.settings.wide_frequency = freq;
+                                }
+                            }
+                        });
+                    });
+                });
+                dialog::row(ui, "", |ui| {
+                    ui.add_enabled(
+                        wide_enabled,
+                        egui::Checkbox::new(
+                            &mut d.settings.wide_intro_outro,
+                            "Use Wide Angle for Intro and Outro",
+                        ),
+                    );
+                });
+                dialog::row(ui, "", |ui| {
+                    ui.add_enabled(
+                        wide_enabled,
+                        egui::Checkbox::new(
+                            &mut d.settings.wide_silence,
+                            "Use Wide Angle for Silence",
+                        ),
+                    );
+                });
+                dialog::row(ui, "Switch", |ui| {
+                    dialog::switch(ui, |ui| {
+                        for (tracks, label) in SWITCH_TRACKS {
+                            let on = d.settings.switch == tracks;
+                            if ui.selectable_label(on, label).clicked() {
+                                d.settings.switch = tracks;
+                            }
+                        }
+                    });
+                });
+                dialog::row(ui, "Quality", |ui| {
+                    dialog::switch(ui, |ui| {
+                        for (q, label) in QUALITIES {
+                            let on = d.settings.quality == q;
+                            if ui.selectable_label(on, label).clicked() {
+                                d.settings.quality = q;
+                            }
+                        }
+                    });
+                });
+                dialog::row(ui, "", |ui| {
+                    ui.checkbox(&mut d.settings.audio_only, "Use Audio Only Fast Analysis");
+                });
+            });
+            dialog::footer(ui, |ui| {
+                apply = dialog::main_button(ui, "Apply", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if apply {
+            let mut params = json!({
+                "min_duration": d.settings.min_duration,
+                "delay": d.settings.delay,
+                "auto_wide": d.settings.auto_wide,
+                "wide_frequency": d.settings.wide_frequency,
+                "wide_intro_outro": d.settings.wide_intro_outro,
+                "wide_silence": d.settings.wide_silence,
+                "switch": d.settings.switch,
+                "quality": d.settings.quality,
+                "audio_only": d.settings.audio_only,
+            });
+            if !d.clips.is_empty() {
+                params["clips"] = json!(d.clips);
+            } else if let Some(at) = d.at {
+                params["at"] = json!(format!("{at}f"));
+            }
+            if let Some(wide) = &d.settings.wide_angle {
+                params["wide_angle"] = json!(wide);
+            }
+            self.send("multicam.smart_switch", params);
+        } else if open && !cancel {
+            self.smart_switch = Some(d);
+        }
     }
 
     pub(super) fn multicam_keys(&mut self, fired: &Fired) {

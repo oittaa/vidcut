@@ -140,6 +140,21 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Result<Arc<crate::analysis::SoundEnvelope>> {
+        let _ = better;
+        let levels = self.audio_levels(media, stream)?;
+        Ok(Arc::new(crate::analysis::SoundEnvelope {
+            per_second: levels.per_second,
+            start: levels.start,
+            rms: levels.peaks.clone(),
+        }))
+    }
+
     fn sound_match(
         &self,
         a: &Media,
@@ -4580,6 +4595,44 @@ fn edited(
                 }
             };
             json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
+        }
+        Request::MulticamSmartSwitch {
+            clips,
+            at,
+            min_duration,
+            delay,
+            auto_wide,
+            wide_angle,
+            wide_frequency,
+            wide_intro_outro,
+            wide_silence,
+            switch,
+            quality,
+            audio_only,
+        } => {
+            let ids = if clips.is_empty() {
+                Vec::new()
+            } else {
+                resolve_clips(p, clips, playhead)?
+            };
+            let at = if ids.is_empty() {
+                Some(speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")?)
+            } else {
+                None
+            };
+            let settings = ops::smart_switch::SmartSwitchSettings {
+                min_duration: *min_duration,
+                delay: *delay,
+                auto_wide: *auto_wide,
+                wide_angle: wide_angle.clone(),
+                wide_frequency: *wide_frequency,
+                wide_intro_outro: *wide_intro_outro,
+                wide_silence: *wide_silence,
+                switch: *switch,
+                quality: *quality,
+                audio_only: *audio_only,
+            };
+            json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
         }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
