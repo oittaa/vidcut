@@ -168,6 +168,7 @@ impl EditPage {
             GuiPanel::Media => (EditLeft::Media, None, None),
             GuiPanel::EffectsLibrary => (EditLeft::Effects, None, None),
             GuiPanel::Transitions => (EditLeft::Effects, Some(Bin::VideoTransitions), None),
+            GuiPanel::AudioTransitions => (EditLeft::Effects, Some(Bin::AudioTransitions), None),
             GuiPanel::Titles => (EditLeft::Effects, Some(Bin::Titles), None),
             GuiPanel::Generators => (EditLeft::Effects, Some(Bin::Generators), None),
             GuiPanel::Effects => (EditLeft::Effects, Some(Bin::Filters), None),

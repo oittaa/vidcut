@@ -2,8 +2,8 @@ use eframe::egui::{self, Key, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
 use vidcut_core::model::{
-    MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
-    SmoothMode, SmoothProcess, Transition,
+    AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
+    PushPreset, SlidePreset, SmoothMode, SmoothProcess, Transition,
 };
 use vidcut_core::ops;
 use vidcut_core::otio::transitions;
@@ -85,6 +85,10 @@ pub fn kind(x: &Transition) -> PictureTransition {
     vidcut_core::otio::transitions::kind_of(x).unwrap_or_default()
 }
 
+pub fn audio_kind(x: &Transition) -> AudioTransition {
+    vidcut_core::otio::transitions::audio_kind_of(x).unwrap_or_default()
+}
+
 pub fn realigned(track: TrackRef, at: i64, (x, sound): (&Transition, bool), align: &str) -> Value {
     json!({
         "at": at,
@@ -93,6 +97,18 @@ pub fn realigned(track: TrackRef, at: i64, (x, sound): (&Transition, bool), alig
         "align": align,
         "sound": sound,
         "transition": kind(x),
+    })
+}
+
+pub fn realigned_audio(track: TrackRef, at: i64, x: &Transition, align: &str) -> Value {
+    json!({
+        "at": at,
+        "track": track.id(),
+        "length": format!("{}f", x.before + x.after),
+        "align": align,
+        "picture": false,
+        "sound": true,
+        "audio_transition": audio_kind(x),
     })
 }
 
@@ -110,6 +126,23 @@ pub fn resized(
         "after": format!("{after}f"),
         "sound": sound,
         "transition": transition,
+    })
+}
+
+pub fn resized_audio(
+    track: &str,
+    at: i64,
+    (before, after): (i64, i64),
+    audio: AudioTransition,
+) -> Value {
+    json!({
+        "at": at,
+        "track": track,
+        "before": format!("{before}f"),
+        "after": format!("{after}f"),
+        "picture": false,
+        "sound": true,
+        "audio_transition": audio,
     })
 }
 
@@ -154,8 +187,8 @@ pub fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
 
 fn with_sound(p: &Project, track: TrackRef, at: i64) -> Option<(Transition, bool)> {
     let t = p.track(&track.id())?;
-    let x = geometry::picture_transition(p, t, at)?;
-    let sound = ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+    let x = geometry::track_transition(p, t, at)?;
+    let sound = track.audio || ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
     Some((x.clone(), sound))
 }
 
@@ -173,7 +206,11 @@ impl Workspace {
         let Some((x, sound)) = self.project().and_then(|p| with_sound(p, track, at)) else {
             return;
         };
-        self.send("edit.dissolve", realigned(track, at, (&x, sound), align));
+        let params = match track.audio {
+            true => realigned_audio(track, at, &x, align),
+            false => realigned(track, at, (&x, sound), align),
+        };
+        self.send("edit.dissolve", params);
     }
 
     fn resize_transition(&self, track: TrackRef, at: i64, length: i64) {
@@ -188,10 +225,11 @@ impl Workspace {
         if (before, after) == (x.before, x.after) {
             return;
         }
-        self.send(
-            "edit.dissolve",
-            resized(&track.id(), at, (before, after), sound, &kind(&x)),
-        );
+        let params = match track.audio {
+            true => resized_audio(&track.id(), at, (before, after), audio_kind(&x)),
+            false => resized(&track.id(), at, (before, after), sound, &kind(&x)),
+        };
+        self.send("edit.dissolve", params);
     }
 
     pub(crate) fn delete_transition(&self) -> bool {
@@ -224,7 +262,14 @@ impl Workspace {
             ui.close();
             return;
         };
-        if ui.button("Change Transition Duration…").clicked() {
+        let locked = self
+            .project()
+            .and_then(|p| p.track(&e.track.id()))
+            .is_some_and(|t| t.locked);
+        if ui
+            .add_enabled(!locked, egui::Button::new("Change Transition Duration…"))
+            .clicked()
+        {
             self.open_fade_dialog();
             ui.close();
         }
@@ -232,7 +277,7 @@ impl Workspace {
         let now = alignment(&x);
         for (align, label) in ALIGNMENTS {
             if ui
-                .add_enabled(now != align, egui::Button::new(label))
+                .add_enabled(!locked && now != align, egui::Button::new(label))
                 .clicked()
             {
                 self.realign_transition(e.track, e.at, align);
@@ -300,6 +345,103 @@ impl Workspace {
         self.set_transition(track, at, &now);
     }
 
+    fn audio_transition_kind(&self, track: TrackRef, at: i64) -> Option<AudioTransition> {
+        let p = self.project()?;
+        p.track(&track.id())
+            .and_then(|t| geometry::track_transition(p, t, at))
+            .and_then(vidcut_core::otio::transitions::audio_kind_of)
+    }
+
+    fn set_audio_transition(&mut self, track: TrackRef, at: i64, k: AudioTransition) {
+        let k = k.normalized();
+        if self.audio_transition_kind(track, at) == Some(k) {
+            return;
+        }
+        self.send(
+            "edit.transition",
+            json!({ "at": at, "track": track.id(), "audio_transition": k }),
+        );
+    }
+
+    fn audio_transition_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        e: EditSel,
+        x: &Transition,
+        fps: Rational,
+    ) -> bool {
+        use super::super::dialog;
+        use super::super::workspace::dim;
+        let audio = audio_kind(x);
+        let length = x.before + x.after;
+        let mut frames = match self.timeline.transition_frames {
+            Some((track, at, f)) if (track, at) == (e.track, e.at) => f,
+            _ => length,
+        };
+        let (mut set, mut align, mut dragged, mut commit) = (None, None, false, false);
+        let gains = FadeGain::CHOICES.map(|g| (g, g.label()));
+        ui.label(RichText::new("Transition - Cross Fade").strong());
+        ui.label(dim(format!("{}   {}", e.track.id(), self.tc(e.at))));
+        dialog::form(ui, "audio-transition-form", |ui| {
+            dialog::row(ui, "Transition Type", |ui| {
+                egui::ComboBox::from_id_salt("audio-transition-type")
+                    .selected_text(audio.title())
+                    .show_ui(ui, |ui| {
+                        for g in FadeGain::ALL {
+                            let next = AudioTransition::cross_fade(g);
+                            let same = audio.curve() == g;
+                            if ui.selectable_label(same, g.title()).clicked() && next != audio {
+                                set = Some(next);
+                            }
+                        }
+                    });
+            });
+            dialog::row(ui, "Duration", |ui| {
+                let r = ui.add(
+                    egui::DragValue::new(&mut frames)
+                        .range(1..=i64::MAX / 4)
+                        .suffix(" frames"),
+                );
+                dragged = r.changed();
+                commit = r.drag_stopped() || r.lost_focus();
+                ui.label(dim(shown(frames, fps, false)));
+            });
+            dialog::row(ui, "Alignment", |ui| {
+                dialog::switch(ui, |ui| {
+                    let now = alignment(x);
+                    for (a, label) in ALIGNMENTS {
+                        if ui.selectable_label(now == a, label).clicked() && now != a {
+                            align = Some(a);
+                        }
+                    }
+                });
+            });
+            dialog::row(ui, "Fade In", |ui| {
+                if let Some(g) = menu(ui, "audio-fade-in", audio.in_curve(), &gains) {
+                    set = Some(audio.with_fade_in(g));
+                }
+            });
+            dialog::row(ui, "Fade Out", |ui| {
+                if let Some(g) = menu(ui, "audio-fade-out", audio.out_curve(), &gains) {
+                    set = Some(audio.with_fade_out(g));
+                }
+            });
+        });
+        if dragged {
+            self.timeline.transition_frames = Some((e.track, e.at, frames));
+        }
+        if commit && let Some((track, at, f)) = self.timeline.transition_frames.take() {
+            self.resize_transition(track, at, f);
+        }
+        if let Some(k) = set {
+            self.set_audio_transition(e.track, e.at, k);
+        }
+        if let Some(a) = align {
+            self.realign_transition(e.track, e.at, a);
+        }
+        true
+    }
+
     pub(crate) fn transition_form(&mut self, ui: &mut egui::Ui) -> bool {
         use super::super::dialog;
         use super::super::workspace::dim;
@@ -314,6 +456,9 @@ impl Workspace {
         else {
             return false;
         };
+        if e.track.audio {
+            return self.audio_transition_form(ui, e, &x, fps);
+        }
         let kind = vidcut_core::otio::transitions::kind_of(&x);
         let mut values = match &self.timeline.transition_values {
             Some((track, at, k)) if (*track, *at) == (e.track, e.at) => Some(k.clone()),
@@ -710,5 +855,36 @@ mod tests {
     fn a_typed_timecode_of_two_seconds_at_25_fps_is_50_frames() {
         let fps = Rational::new(25, 1).unwrap();
         assert_eq!(super::typed("00:00:02:00", fps, false), Some(50));
+    }
+
+    #[test]
+    fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
+        use vidcut_core::model::{AudioTransition, FadeGain, Transition};
+        let mixed = AudioTransition::CrossFade {
+            curve: FadeGain::Plus3Db,
+            fade_in: Some(FadeGain::ZeroDb),
+            fade_out: Some(FadeGain::Minus3Db),
+        };
+        let x = Transition {
+            id: "t1".into(),
+            from: Some("c1".into()),
+            to: Some("c2".into()),
+            before: 12,
+            after: 12,
+            otio: vidcut_core::otio::transitions::cross_fade_otio(mixed).into(),
+        };
+        let track = super::TrackRef::of("A1").unwrap();
+        let params = super::realigned_audio(track, 100, &x, "start");
+        assert_eq!(params["picture"], false);
+        assert_eq!(params["sound"], true);
+        assert_eq!(
+            params["audio_transition"],
+            serde_json::json!({
+                "type": "cross_fade",
+                "curve": "plus_3_db",
+                "fade_in": "zero_db",
+                "fade_out": "minus_3_db"
+            })
+        );
     }
 }

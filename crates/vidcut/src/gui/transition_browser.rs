@@ -4,7 +4,8 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_core::model::{
-    Course, EdgeWipe, Motion, PictureTransition, PushPreset, SlidePreset, SmoothMode, SmoothProcess,
+    AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
+    SlidePreset, SmoothMode, SmoothProcess, TrackKind,
 };
 
 use super::library::cards_area;
@@ -64,8 +65,53 @@ pub const GROUPS: [(&str, &[Card]); 3] = [
     ),
 ];
 
+type AudioCard = (&'static str, AudioTransition);
+
+pub const AUDIO_GROUPS: [(&str, &[AudioCard]); 1] = [(
+    "Cross Fade",
+    &[
+        (
+            "Cross Fade +3 dB",
+            AudioTransition::cross_fade(FadeGain::Plus3Db),
+        ),
+        (
+            "Cross Fade -3 dB",
+            AudioTransition::cross_fade(FadeGain::Minus3Db),
+        ),
+        (
+            "Cross Fade 0 dB",
+            AudioTransition::cross_fade(FadeGain::ZeroDb),
+        ),
+    ],
+)];
+
 const CARD_WIDTH: f32 = 120.0;
 const CARD_HEIGHT: f32 = 68.0;
+
+fn paint_audio(painter: &Painter, rect: Rect, curve: FadeGain) {
+    let colors = theme::colors();
+    painter.rect_filled(rect, 0.0, colors.track);
+    let inner = rect.shrink2(vec2(8.0, 10.0));
+    let mid = inner.center().x;
+    painter.line_segment(
+        [pos2(mid, inner.top()), pos2(mid, inner.bottom())],
+        Stroke::new(1.0, colors.text_dim),
+    );
+    let law = curve.render_curve();
+    let steps = 24usize;
+    let mut out_pts = Vec::with_capacity(steps + 1);
+    let mut in_pts = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let x = inner.left() + inner.width() * t as f32;
+        let y_out = inner.bottom() - inner.height() * law.gain(1.0 - t) as f32;
+        let y_in = inner.bottom() - inner.height() * law.gain(t) as f32;
+        out_pts.push(pos2(x, y_out));
+        in_pts.push(pos2(x, y_in));
+    }
+    painter.add(Shape::line(out_pts, Stroke::new(2.0, colors.clip)));
+    painter.add(Shape::line(in_pts, Stroke::new(2.0, colors.text)));
+}
 
 fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
     let colors = theme::colors();
@@ -150,7 +196,10 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
 
 impl Workspace {
     fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
-        let audio = self.timeline.edit.is_some_and(|e| e.side == Side::Audio);
+        let audio = self
+            .timeline
+            .edit
+            .is_some_and(|e| e.side == Side::Audio || e.track.audio);
         let none = self.timeline.edit.is_none() && self.snap.selection.clips.is_empty();
         if audio || none {
             return None;
@@ -159,6 +208,28 @@ impl Workspace {
         params["transition"] = json!(kind);
         params["sound"] = json!(false);
         Some(params)
+    }
+
+    fn selected_audio_transition_params(&self, kind: AudioTransition) -> Option<Value> {
+        if self.timeline.edit.is_none() && self.snap.selection.clips.is_empty() {
+            return None;
+        }
+        let mut params = self.dissolve_target();
+        params["picture"] = json!(false);
+        params["sound"] = json!(true);
+        params["audio_transition"] = json!(kind);
+        Some(params)
+    }
+
+    fn first_audio_track(&self) -> String {
+        self.project()
+            .and_then(|p| {
+                p.tracks
+                    .iter()
+                    .find(|t| t.kind == TrackKind::Audio)
+                    .map(|t| t.id.clone())
+            })
+            .unwrap_or_else(|| "A1".to_string())
     }
 
     pub(super) fn transitions_panel(&mut self, ui: &mut egui::Ui) {
@@ -232,6 +303,79 @@ impl Workspace {
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
             self.send_asking("edit.dissolve", params);
+        }
+    }
+
+    pub(super) fn audio_transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        let cell = vec2(
+            CARD_WIDTH,
+            CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
+        );
+        let mut grabbed = None;
+        let mut added = None;
+        let mut to_selected = None;
+        let can_select = |kind| self.selected_audio_transition_params(kind).is_some();
+        cards_area(ui, flat, |ui| {
+            for (group, cards) in AUDIO_GROUPS {
+                ui.label(RichText::new(group).strong());
+                ui.horizontal_wrapped(|ui| {
+                    for &(label, kind) in cards {
+                        ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
+                            let (rect, resp) = ui.allocate_exact_size(
+                                vec2(CARD_WIDTH, CARD_HEIGHT),
+                                Sense::click_and_drag(),
+                            );
+                            paint_audio(ui.painter(), rect, kind.curve());
+                            if resp.hovered() {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    2.0,
+                                    Stroke::new(1.5, theme::colors().accent),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            ui.label(label);
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed = Some(((kind, label), press));
+                            }
+                            if resp.double_clicked() {
+                                added = Some(kind);
+                            }
+                            resp.context_menu(|ui| {
+                                let item =
+                                    egui::Button::new("Add to Selected Edit Points and Clips");
+                                if ui.add_enabled(can_select(kind), item).clicked() {
+                                    to_selected = Some(kind);
+                                    ui.close();
+                                }
+                            });
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
+        if let Some((card, press)) = grabbed {
+            self.start_audio_transition_drag(card, press);
+        }
+        if let Some(kind) = added {
+            let at = self.snap.timeline.position;
+            let track = self.first_audio_track();
+            self.send(
+                "edit.dissolve",
+                json!({
+                    "at": at,
+                    "track": track,
+                    "picture": false,
+                    "sound": true,
+                    "audio_transition": kind,
+                }),
+            );
+        }
+        if let Some(params) = to_selected.and_then(|k| self.selected_audio_transition_params(k)) {
+            self.send("edit.dissolve", params);
         }
     }
 }

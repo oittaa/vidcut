@@ -26,6 +26,7 @@ use std::time::Duration;
 use std::time::Instant;
 use vidcut_core::model::Ease;
 use vidcut_core::model::Project;
+use vidcut_core::model::TrackKind;
 use vidcut_core::model::USUAL_X_LEVEL;
 use vidcut_core::model::USUAL_X_POINT;
 use vidcut_core::ops;
@@ -115,8 +116,9 @@ impl Workspace {
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
             let t = p.track(&r.track)?;
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
-            let x = geometry::picture_transition(p, t, at)?;
-            let sound = ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+            let x = geometry::track_transition(p, t, at)?;
+            let sound = t.kind == TrackKind::Audio
+                || ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
             Some((r.track.clone(), at, end, x.clone(), sound))
         }) {
             if let Some(t) = TrackRef::of(&track) {
@@ -607,6 +609,7 @@ impl Workspace {
                 | Gesture::Generator { .. }
                 | Gesture::Adjustment { .. }
                 | Gesture::Transition { .. }
+                | Gesture::AudioTransition { .. }
                 | Gesture::Effect { .. }
                 | Gesture::AudioPlugin { .. }
                 | Gesture::Look { .. }
@@ -940,7 +943,7 @@ impl Workspace {
         let what = hit_rows(p, rows, &scale, pos).1;
         let faded = rows
             .at(pos.y)
-            .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. } | Hit::AudioEdit { .. }))
+            .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. }))
             .and_then(|r| {
                 let at = geometry::transition_at(p, p.track(&r.track)?, &scale, &r.rect, pos)?;
                 Some((TrackRef::of(&r.track)?, at))

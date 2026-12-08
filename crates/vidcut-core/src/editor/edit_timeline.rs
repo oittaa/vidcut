@@ -360,6 +360,7 @@ pub(super) fn try_edit(
                 sound,
                 all,
                 transition,
+                audio_transition,
                 download,
             } => {
                 let at = match at {
@@ -371,6 +372,7 @@ pub(super) fn try_edit(
                     (None, None) => ops::Shape::Length(
                         match length {
                             Some(l) => frames(l)?,
+                            None if !*picture && *sound => ops::default_audio_transition_length(p),
                             None => ops::default_transition_length(p, transition),
                         },
                         *align,
@@ -397,16 +399,34 @@ pub(super) fn try_edit(
                 }
                 let made = if clips.is_empty() {
                     let track = track.as_deref().unwrap_or(ops::MAIN);
-                    ops::dissolve(p, track, at, shape, *picture, *sound, *all, transition)?
+                    ops::dissolve(
+                        p,
+                        track,
+                        at,
+                        shape,
+                        *picture,
+                        *sound,
+                        *all,
+                        transition,
+                        *audio_transition,
+                    )?
                 } else if track.is_some() || *all {
                     return Err(Error::usage(
                         "dissolves on `clips` go on their own edits; leave out `track` and `all`",
                     ));
                 } else {
                     let ids = resolve_clips(p, clips, playhead)?;
-                    ops::dissolve_clips(p, &ids, shape, *picture, *sound, transition)?
+                    ops::dissolve_clips(
+                        p,
+                        &ids,
+                        shape,
+                        *picture,
+                        *sound,
+                        transition,
+                        *audio_transition,
+                    )?
                 };
-                if *download && !dry_run {
+                if *download && !dry_run && *picture {
                     ready_smooth(env, transition)?;
                 }
                 json!({ "transitions": made })
@@ -415,17 +435,37 @@ pub(super) fn try_edit(
                 at,
                 track,
                 transition,
+                audio_transition,
                 download,
             } => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
                 };
-                let track = track.as_deref().unwrap_or(ops::MAIN);
-                let made = ops::set_transition(p, track, at, transition)?;
-                if *download && !dry_run {
-                    ready_smooth(env, transition)?;
-                }
+                let made = match (transition, audio_transition) {
+                    (Some(transition), None) => {
+                        let track = track.as_deref().unwrap_or(ops::MAIN);
+                        let made = ops::set_transition(p, track, at, transition)?;
+                        if *download && !dry_run {
+                            ready_smooth(env, transition)?;
+                        }
+                        made
+                    }
+                    (None, Some(audio)) => {
+                        let track = track.clone().unwrap_or_else(|| {
+                            p.tracks
+                                .iter()
+                                .find(|t| t.kind == crate::model::TrackKind::Audio)
+                                .map_or_else(|| "A1".to_string(), |t| t.id.clone())
+                        });
+                        ops::set_audio_transition(p, &track, at, *audio)?
+                    }
+                    _ => {
+                        return Err(Error::usage(
+                            "edit.transition needs `transition` or `audio_transition`, not both",
+                        ));
+                    }
+                };
                 json!({ "transition": made })
             }
             Request::EditRemoveTransition {

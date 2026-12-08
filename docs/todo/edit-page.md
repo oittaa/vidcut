@@ -1,6 +1,5 @@
 # Edit page
 
-- The Audio Transitions bin of the Effects Library: the crossfades (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories. (Resolve GUI)
 - Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805). (Resolve GUI)
 - Measure a click and a double-click on a row of the Edit Index. (Resolve GUI)

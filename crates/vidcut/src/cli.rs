@@ -683,13 +683,14 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "edit.dissolve",
-        "vidcut edit dissolve\n  vidcut edit dissolve --at 1m --length 12f --align start\n  vidcut edit dissolve --at 1m --before 10f --after 17f\n  vidcut edit dissolve --clips c3,c4\n  vidcut edit dissolve --all",
+        "vidcut edit dissolve\n  vidcut edit dissolve --at 1m --length 12f --align start\n  vidcut edit dissolve --at 1m --before 10f --after 17f\n  vidcut edit dissolve --track A1 --at 1m --picture false --audio-transition '{\"type\":\"cross_fade\",\"curve\":\"minus_3_db\"}'\n  vidcut edit dissolve --clips c3,c4\n  vidcut edit dissolve --all",
     ),
     (
         "edit.transition",
         "vidcut edit transition --at 1m --transition '{\"type\":\"wipe\",\"angle\":90}'\n  \
          vidcut edit transition --at 1m --transition '{\"type\":\"push\",\"preset\":\"up\",\"border\":0.02}'\n  \
-         vidcut edit transition --at 1m --transition '{\"type\":\"dissolve\"}'",
+         vidcut edit transition --at 1m --transition '{\"type\":\"dissolve\"}'\n  \
+         vidcut edit transition --track A1 --at 1m --audio-transition '{\"type\":\"cross_fade\",\"curve\":\"plus_3_db\",\"fade_in\":\"zero_db\",\"fade_out\":\"minus_3_db\"}'",
     ),
     (
         "edit.remove_transition",

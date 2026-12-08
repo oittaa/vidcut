@@ -187,7 +187,13 @@ pub fn describe_at(
         "edit.transition" => format!(
             "Make the transition at {}{} {}",
             d.time("at"),
-            d.track_or_v1(),
+            d.track_or(
+                if !d.params["audio_transition"].is_null() && d.params["transition"].is_null() {
+                    "A1"
+                } else {
+                    "V1"
+                }
+            ),
             asked(&d).0
         ),
         "edit.remove_transition" if d.flag("all") => {
@@ -1228,6 +1234,11 @@ pub fn describe_at(
 }
 
 fn asked(d: &Words) -> (&'static str, &'static str) {
+    if d.params["audio_transition"]["type"].as_str() == Some("cross_fade")
+        && d.params["transition"].is_null()
+    {
+        return ("a cross fade", "cross fades");
+    }
     match d.params["transition"]["type"].as_str() {
         Some("wipe") => ("a wipe", "wipes"),
         Some("push") => ("a push", "pushes"),
@@ -1512,7 +1523,11 @@ impl Words<'_> {
     }
 
     fn track_or_v1(&self) -> String {
-        format!(" on {}", self.params["track"].as_str().unwrap_or("V1"))
+        self.track_or("V1")
+    }
+
+    fn track_or(&self, default: &str) -> String {
+        format!(" on {}", self.params["track"].as_str().unwrap_or(default))
     }
 
     fn on_media(&self, media: Option<&Media>, key: &str) -> String {
