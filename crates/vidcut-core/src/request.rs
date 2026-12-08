@@ -10915,6 +10915,9 @@ patch_struct! {
         drop_frame: bool,
         /// The timeline color space (decision D50).
         timeline_colors: crate::model::TimelineColors,
+        /// The output color space of exports; `same_as_timeline` follows the
+        /// timeline color space.
+        output_colors: crate::model::OutputColors,
         /// How the pictures of its clips go into its frame, for the clips that
         /// follow it: `crop` (at their own size), `fit`, `fill` or `stretch`.
         scaling: crate::model::Scaling,
@@ -10959,6 +10962,9 @@ patch_struct! {
         /// The timeline color space: every mix happens in it, and each export
         /// converts to its own colors (decision D50).
         timeline_colors: crate::model::TimelineColors,
+        /// The output color space of exports; `same_as_timeline` follows the
+        /// timeline color space.
+        output_colors: crate::model::OutputColors,
         /// How the pictures of clips go into the frame of each timeline that
         /// uses the project's settings, for the clips that follow it: `crop`
         /// (at their own size, with no resizing), `fit` (the default), `fill`

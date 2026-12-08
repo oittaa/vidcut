@@ -20,7 +20,18 @@ fn di_encode(l: vec3<f32>) -> vec3<f32> {
     return select(lin, log_part, l > vec3<f32>(0.00262409));
 }
 
+fn signed_pow3(c: vec3<f32>, g: f32) -> vec3<f32> {
+    let a = abs(c);
+    return select(vec3<f32>(0.0), sign(c) * pow(max(a, vec3<f32>(1e-30)), vec3<f32>(g)), a > vec3<f32>(0.0));
+}
+
 fn decode(c_in: vec3<f32>, transfer: u32, scale: f32) -> vec3<f32> {
+    if transfer == 0u || transfer == 5u {
+        return signed_pow3(c_in, 2.4) * scale;
+    }
+    if transfer == 4u {
+        return signed_pow3(c_in, 2.6) * scale;
+    }
     if transfer == 3u {
         return di_decode(c_in) * scale;
     }
