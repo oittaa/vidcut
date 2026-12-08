@@ -330,6 +330,7 @@ pub struct Snapshot {
     pub timer1_origin: Timer1Origin,
     pub guides: vidcut_core::preferences::Guides,
     pub scopes: vidcut_core::preferences::Scopes,
+    pub favorite_effects: Arc<Vec<String>>,
     pub lut_folders: Arc<Vec<PathBuf>>,
     pub luts: Arc<vidcut_core::luts::LutList>,
     pub luts_read: u64,

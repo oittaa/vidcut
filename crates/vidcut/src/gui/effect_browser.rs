@@ -6,7 +6,7 @@ use serde_json::json;
 use vidcut_core::model::{Clip, EffectType};
 use vidcut_core::request::Page;
 
-use super::library::cards_area;
+use super::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use super::theme;
 use super::workspace::{Workspace, dim};
 
@@ -44,6 +44,11 @@ pub enum EffectsTab {
     Video,
     Audio,
     Generators,
+    Favorites,
+}
+
+pub(super) fn paint_effect_card(painter: &Painter, rect: Rect, kind: EffectType) {
+    paint(painter, rect, kind);
 }
 
 fn paint(painter: &Painter, rect: Rect, kind: EffectType) {
@@ -225,8 +230,9 @@ fn card_frame(
     ui: &mut egui::Ui,
     cell: egui::Vec2,
     label: &str,
+    fav: (bool, &str),
     draw: impl FnOnce(&Painter, Rect),
-) -> egui::Response {
+) -> (egui::Response, bool) {
     ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(CARD_WIDTH, CARD_HEIGHT), Sense::click_and_drag());
@@ -239,8 +245,9 @@ fn card_frame(
                 StrokeKind::Inside,
             );
         }
+        let toggled = favorite_star(ui, rect, resp.hovered(), fav.0, fav.1);
         ui.label(label);
-        resp
+        (resp, toggled)
     })
     .inner
 }
@@ -289,6 +296,7 @@ impl Workspace {
                 (EffectsTab::Video, "Video"),
                 (EffectsTab::Audio, "Audio"),
                 (EffectsTab::Generators, "Generators"),
+                (EffectsTab::Favorites, "Favorites"),
             ] {
                 if ui
                     .selectable_label(self.effects_tab == tab, label)
@@ -306,10 +314,23 @@ impl Workspace {
             self.generators_panel(ui);
             return;
         }
+        if self.effects_tab == EffectsTab::Favorites {
+            self.favorites_cards(ui, false);
+            return;
+        }
         self.effect_cards(ui, false, (true, true));
     }
 
     pub(super) fn audio_plugin_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.audio_plugin_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn audio_plugin_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let groups = self.plugins_ui.enabled_by_category();
         let selected = self.audio_selection();
         let cell = vec2(
@@ -319,33 +340,53 @@ impl Workspace {
         let mut grabbed = None;
         let mut doubled = None;
         let mut added = None;
+        let mut toggle_fav: Option<String> = None;
+        let mut shown = false;
         cards_area(ui, flat, |ui| {
-            if self.plugins_ui.scanning.is_some() {
+            if !favorites_only && self.plugins_ui.scanning.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(dim("Scanning Audio Plugins"));
                 });
                 return;
             }
-            if groups.is_empty() {
+            if !favorites_only && groups.is_empty() {
                 ui.label(dim("No Audio Plugins"));
                 return;
             }
             for (category, plugins) in &groups {
+                let items: Vec<_> = plugins
+                    .iter()
+                    .filter(|info| {
+                        !favorites_only
+                            || self.is_favorite_effect(&plugin_key(info.format, &info.id))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                shown = true;
                 ui.label(RichText::new(category).strong());
                 ui.horizontal_wrapped(|ui| {
-                    for info in plugins {
-                        let resp = card_frame(ui, cell, &info.name, |painter, rect| {
-                            paint_audio_plugin(painter, rect, info.format.label());
-                        });
-                        if resp.drag_started()
-                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                        {
-                            grabbed =
-                                Some((info.format, info.id.clone(), info.name.clone(), press));
-                        }
-                        if resp.double_clicked() {
-                            doubled = Some((info.format, info.id.clone()));
+                    for info in items {
+                        let key = plugin_key(info.format, &info.id);
+                        let is_fav = self.is_favorite_effect(&key);
+                        let (resp, toggled) =
+                            card_frame(ui, cell, &info.name, (is_fav, &key), |painter, rect| {
+                                paint_audio_plugin(painter, rect, info.format.label());
+                            });
+                        if toggled {
+                            toggle_fav = Some(key);
+                        } else {
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed =
+                                    Some((info.format, info.id.clone(), info.name.clone(), press));
+                            }
+                            if resp.double_clicked() {
+                                doubled = Some((info.format, info.id.clone()));
+                            }
                         }
                         resp.context_menu(|ui| {
                             let item = egui::Button::new("Add to Selected Clips");
@@ -359,6 +400,9 @@ impl Workspace {
                 ui.add_space(6.0);
             }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some((format, id, label, press)) = grabbed {
             self.start_audio_plugin_drag(format, id, label, press);
         }
@@ -376,6 +420,7 @@ impl Workspace {
                 json!({ "clips": selected, "plugin": id, "format": format }),
             );
         }
+        shown
     }
 
     pub(super) fn effect_cards(
@@ -384,6 +429,16 @@ impl Workspace {
         flat: bool,
         (adjustment, filters): (bool, bool),
     ) {
+        self.effect_cards_filtered(ui, flat, (adjustment, filters), false);
+    }
+
+    pub(super) fn effect_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        (adjustment, filters): (bool, bool),
+        favorites_only: bool,
+    ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -395,18 +450,32 @@ impl Workspace {
         let mut grabbed = None;
         let mut added = None;
         let mut doubled = None;
+        let mut toggle_fav: Option<String> = None;
+        let mut shown = false;
         cards_area(ui, flat, |ui| {
-            if adjustment {
+            let adj_fav = self.is_favorite_effect(ADJUSTMENT_KEY);
+            if adjustment && (!favorites_only || adj_fav) {
+                shown = true;
                 ui.label(RichText::new("Effects").strong());
                 ui.horizontal_wrapped(|ui| {
-                    let resp = card_frame(ui, cell, Clip::ADJUSTMENT_CLIP, paint_adjustment);
-                    if resp.drag_started()
-                        && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                    {
-                        adj_grab = Some(press);
-                    }
-                    if resp.double_clicked() {
-                        adj_smart = true;
+                    let (resp, toggled) = card_frame(
+                        ui,
+                        cell,
+                        Clip::ADJUSTMENT_CLIP,
+                        (adj_fav, ADJUSTMENT_KEY),
+                        paint_adjustment,
+                    );
+                    if toggled {
+                        toggle_fav = Some(ADJUSTMENT_KEY.to_string());
+                    } else {
+                        if resp.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            adj_grab = Some(press);
+                        }
+                        if resp.double_clicked() {
+                            adj_smart = true;
+                        }
                     }
                     resp.context_menu(|ui| {
                         if ui.button("Smart Insert").clicked() {
@@ -422,19 +491,36 @@ impl Workspace {
                 ui.add_space(6.0);
             }
             for (group, cards) in GROUPS.into_iter().filter(|_| filters) {
+                let items: Vec<_> = cards
+                    .iter()
+                    .filter(|(_, kind)| {
+                        !favorites_only || self.is_favorite_effect(effect_key(*kind))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                shown = true;
                 ui.label(RichText::new(group).strong());
                 ui.horizontal_wrapped(|ui| {
-                    for (label, kind) in cards {
-                        let resp = card_frame(ui, cell, label, |painter, rect| {
-                            paint(painter, rect, *kind);
-                        });
-                        if resp.drag_started()
-                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                        {
-                            grabbed = Some(((*kind, *label), press));
-                        }
-                        if resp.double_clicked() {
-                            doubled = Some(*kind);
+                    for (label, kind) in items {
+                        let key = effect_key(*kind);
+                        let is_fav = self.is_favorite_effect(key);
+                        let (resp, toggled) =
+                            card_frame(ui, cell, label, (is_fav, key), |painter, rect| {
+                                paint(painter, rect, *kind);
+                            });
+                        if toggled {
+                            toggle_fav = Some(key.to_string());
+                        } else {
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed = Some(((*kind, *label), press));
+                            }
+                            if resp.double_clicked() {
+                                doubled = Some(*kind);
+                            }
                         }
                         resp.context_menu(|ui| {
                             let item = egui::Button::new("Add to Selected Clips");
@@ -448,6 +534,9 @@ impl Workspace {
                 ui.add_space(6.0);
             }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some(press) = adj_grab {
             let len = self
                 .project()
@@ -476,5 +565,6 @@ impl Workspace {
         if let Some(kind) = added.filter(|_| !selected.is_empty()) {
             self.send("effects.add", json!({ "clips": selected, "kind": kind }));
         }
+        shown
     }
 }

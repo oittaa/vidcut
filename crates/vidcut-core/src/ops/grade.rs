@@ -1,21 +1,22 @@
 use serde_json::{Value, json};
 
 use crate::auto_color::AutoResult;
+use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
-    Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
-    KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming, MatteTransform, Picture, Project,
-    Qualifier, SPLIT_OUTPUTS, SoftClip, Track, WindowKind,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Ease, Effect,
+    EffectType, FULL_INTENSITY, Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow,
+    HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
+    MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
-    CopiedNode, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette, GroupGrade,
-    PrinterColor,
+    CopiedNode, EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
+    GroupGrade, PrinterColor,
 };
 
 use super::locate;
-use super::picture::takes;
+use super::picture::{effect_checked, takes};
 
 impl GradeChange {
     pub fn is_empty(&self) -> bool {
@@ -907,6 +908,19 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
             }
             super::grade_masks::checked(m)?;
         }
+        if let Some(e) = &n.effect {
+            if !matches!(n.tool, GradeTool::Corrector(_)) {
+                return Err(Error::invalid(format!(
+                    "node {k} is not a corrector, which takes no effect"
+                )));
+            }
+            if e.mask.is_some() {
+                return Err(Error::invalid(format!(
+                    "node {k} effect uses the node key, not an effect mask"
+                )));
+            }
+            effect_checked(e)?;
+        }
     }
     if crate::grade::order(g).is_none() {
         return Err(Error::invalid("the links of the grade make a loop"));
@@ -1090,7 +1104,10 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
             let mut own = grade.layer(1, frame);
             super::shared::current(p, &mut own);
-            if own.every_node().any(|d| !d.keys.is_empty()) {
+            if own
+                .every_node()
+                .any(|d| !d.keys.is_empty() || d.effect.as_ref().is_some_and(Effect::has_keys))
+            {
                 return Err(Error::invalid("a group grade has no keyframes"));
             }
             let own = (!own.is_usual(frame)).then_some(own);
@@ -1569,6 +1586,23 @@ fn cleared(
     if resets(GradePalette::MagicMask) {
         g.node_mut(n).ok_or_else(|| no_node(n))?.magic_mask = None;
     }
+    if resets(GradePalette::Effects) {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        match palette {
+            Some(_) => {
+                if let Some(e) = d.effect.as_mut()
+                    && e.on
+                {
+                    *e = Effect {
+                        render_cache: e.render_cache,
+                        ..e.kind().made()
+                    };
+                }
+            }
+            None => d.effect = None,
+        }
+    }
     Ok(())
 }
 
@@ -1901,7 +1935,7 @@ fn walked(g: &mut Grade) -> Vec<u32> {
 }
 
 pub fn added_number(g: &Grade, kind: GradeAdd, n: Option<u32>, frame: [f64; 2]) -> Option<u32> {
-    grown(&mut g.clone(), kind, (n, None), (None, None), frame).ok()
+    grown(&mut g.clone(), kind, (n, None), (None, None, None), frame).ok()
 }
 
 pub fn add(
@@ -1909,7 +1943,11 @@ pub fn add(
     of: &GradeOf,
     kind: GradeAdd,
     at: (Option<u32>, Option<[f64; 2]>),
-    (window, matte): (Option<WindowKind>, Option<(MatteNode, String)>),
+    (window, matte, effect): (
+        Option<WindowKind>,
+        Option<(MatteNode, String)>,
+        Option<EffectType>,
+    ),
 ) -> Result<Value> {
     if matte.is_some() != (kind == GradeAdd::Matte) {
         return Err(Error::usage("give `matte` with `matte`, and only with it"));
@@ -1929,10 +1967,15 @@ pub fn add(
             "give `window` with a corrector: a splitter and a combiner have no window",
         ));
     }
+    if effect.is_some() && (matches!(kind, GradeAdd::Matte | GradeAdd::KeyMixer) || splits) {
+        return Err(Error::invalid(
+            "give `effect` with a corrector: only a corrector takes an effect",
+        ));
+    }
     let frame = p.frame_size();
     let mut made = 0;
     edited(p, of, |g| {
-        made = grown(g, kind, at, (window, matte), frame)?;
+        made = grown(g, kind, at, (window, matte, effect), frame)?;
         Ok(())
     })?;
     Ok(json!({ "node": made }))
@@ -1942,7 +1985,11 @@ fn grown(
     g: &mut Grade,
     kind: GradeAdd,
     (n, place): (Option<u32>, Option<[f64; 2]>),
-    (window, matte): (Option<WindowKind>, Option<(MatteNode, String)>),
+    (window, matte, effect): (
+        Option<WindowKind>,
+        Option<(MatteNode, String)>,
+        Option<EffectType>,
+    ),
     frame: [f64; 2],
 ) -> Result<u32> {
     let before = g.clone();
@@ -2088,6 +2135,9 @@ fn grown(
         let on = (first.and_then(|i| d.windows.get_mut(i)))
             .ok_or_else(|| Error::invalid(format!("node {made} has no such window")))?;
         on.on = true;
+    }
+    if let Some(kind) = effect {
+        node(g, made)?.effect = Some(kind.made());
     }
     stamped(&before, g);
     Ok(walked(g)[made as usize])
@@ -2423,19 +2473,31 @@ fn shifted_keys(keys: &[GradeKey], by: i64) -> Vec<GradeKey> {
         .collect()
 }
 
+fn shifted_effect(effect: &Effect, by: i64) -> Effect {
+    let mut out = effect.clone();
+    for c in &mut out.keys {
+        for k in &mut c.keys {
+            k.frame += by;
+        }
+    }
+    out
+}
+
 pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
     let g = stored(p, of)?;
     let d = g.node(n).ok_or_else(|| no_node(n))?;
+    let start = start_of(p, of)?;
     Ok(CopiedNode {
         values: values(d, n)?.clone(),
-        keys: shifted_keys(&d.keys, -start_of(p, of)?),
+        keys: shifted_keys(&d.keys, -start),
         label: d.label.clone(),
         on: d.on,
         animated: d.is_animated(),
         key: d.key,
         key_input: d.key_input,
         qualifier: d.qualifier.clone(),
-        windows: shifted_windows(&d.windows, -start_of(p, of)?),
+        windows: shifted_windows(&d.windows, -start),
+        effect: d.effect.as_ref().map(|e| shifted_effect(e, -start)),
         shared: d.shared,
     })
 }
@@ -2478,6 +2540,7 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
             d.key_input = copied.key_input;
             d.qualifier = copied.qualifier.clone();
             d.windows = shifted_windows(&copied.windows, start);
+            d.effect = copied.effect.as_ref().map(|e| shifted_effect(e, start));
             if let Some(part) = &part {
                 d.take_shared(part);
                 d.shared = copied.shared;
@@ -2714,6 +2777,93 @@ pub fn swap(p: &mut Project, of: &GradeOf, n: u32, with: u32) -> Result<()> {
             d.key_input = from.key_input;
             d.qualifier = from.qualifier;
             d.windows = from.windows;
+            d.effect = from.effect;
+        }
+        Ok(())
+    })
+}
+
+fn no_node_effect(n: u32) -> Error {
+    Error::not_found(format!("node {n} has no effect"))
+}
+
+pub fn effect_add(p: &mut Project, of: &GradeOf, n: u32, kind: EffectType) -> Result<()> {
+    edited(p, of, |g| {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        d.effect = Some(kind.made());
+        Ok(())
+    })
+}
+
+pub fn effect_set(
+    p: &mut Project,
+    of: &GradeOf,
+    n: u32,
+    change: &EffectChange,
+    at: Option<i64>,
+) -> Result<()> {
+    if *change == EffectChange::default() {
+        return Err(Error::usage("grade.effect.set needs a value to change"));
+    }
+    if change.mask.is_some() {
+        return Err(Error::invalid(
+            "a color node effect uses the node key, not an effect mask",
+        ));
+    }
+    let frame = key_frame(p, of, at)?;
+    let timeline = crate::render::timeline_colors(p);
+    edited(p, of, |g| {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
+        super::effect::apply_change(e, &format!("node {n}"), change, frame, timeline)
+    })
+}
+
+pub fn effect_key(
+    p: &mut Project,
+    of: &GradeOf,
+    n: u32,
+    at: i64,
+    ease: Option<Ease>,
+) -> Result<Value> {
+    if matches!(of, GradeOf::Group(..)) {
+        return Err(Error::invalid("a group grade has no keyframes"));
+    }
+    let frame = frame_of(p, of, at)?;
+    let mut keyed = false;
+    edited(p, of, |g| {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
+        keyed = super::effect::toggle_key(e, &format!("effect of node {n}"), frame, ease)?;
+        Ok(())
+    })?;
+    Ok(json!({ "node": n, "frame": frame, "keyed": keyed }))
+}
+
+pub fn effect_reset(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
+    edited(p, of, |g| {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
+        if e.on {
+            *e = Effect {
+                render_cache: e.render_cache,
+                ..e.kind().made()
+            };
+        }
+        Ok(())
+    })
+}
+
+pub fn effect_remove(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
+    edited(p, of, |g| {
+        let d = unlocked(g, n)?;
+        values(d, n)?;
+        if d.effect.take().is_none() {
+            return Err(no_node_effect(n));
         }
         Ok(())
     })
@@ -3470,5 +3620,223 @@ mod tests {
         assert_eq!(mid.curves[0].len(), crate::grade::CURVE_TABLE);
         assert!(mid.curve_handles[0].is_empty());
         assert!(mid.curves[0][16][1] > 0.55);
+    }
+
+    #[test]
+    fn grade_effect_add_set_reset_remove_and_refusals() {
+        use crate::model::{EffectKind, EffectType};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        f.ok(json!({
+            "method": "grade.effect.add",
+            "params": { "clip": a, "node": 1, "kind": "gaussian_blur" }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.set",
+            "params": { "clip": a, "node": 1, "strength": 0.8 }
+        }));
+        let fx = |f: &Fixture, n: u32| {
+            super::whole(f.editor.project(), &a)
+                .unwrap()
+                .and_then(|g| g.node(n)?.effect.clone())
+        };
+        assert!(matches!(
+            fx(&f, 1).unwrap().kind,
+            EffectKind::GaussianBlur(b) if b.strength == Some(0.8)
+        ));
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 1, "palette": "effects" }
+        }));
+        assert!(matches!(
+            fx(&f, 1).unwrap().kind,
+            EffectKind::GaussianBlur(b) if b.strength.is_none()
+        ));
+        f.ok(json!({
+            "method": "grade.effect.add",
+            "params": { "clip": a, "node": 1, "kind": "glow" }
+        }));
+        assert_eq!(fx(&f, 1).unwrap().kind(), EffectType::Glow);
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.effect.set",
+                "params": { "clip": a, "node": 1, "mask": { "shape": "ellipse" } }
+            }))
+            .message,
+            "a color node effect uses the node key, not an effect mask"
+        );
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": a, "node": 1, "locked": true }
+        }));
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.effect.remove",
+                "params": { "clip": a, "node": 1 }
+            }))
+            .message,
+            "node 1 is locked"
+        );
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": a, "node": 1, "locked": false }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.remove",
+            "params": { "clip": a, "node": 1 }
+        }));
+        assert!(super::whole(f.editor.project(), &a).unwrap().is_none());
+        let added = f.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": a, "add": "serial", "node": 1, "effect": "sharpen" }
+        }));
+        assert_eq!(added.result["node"], json!(2));
+        assert_eq!(fx(&f, 2).unwrap().kind(), EffectType::Sharpen);
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 2 }
+        }));
+        assert!(fx(&f, 2).is_none());
+    }
+
+    #[test]
+    fn grade_effect_keys_copy_paste_swap_and_otio() {
+        use crate::effect_keys::Keyed;
+        use crate::model::{EffectKind, EffectType, EffectValue};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        let b = f.append("m1", 10, 20);
+        f.ok(json!({
+            "method": "grade.effect.add",
+            "params": { "clip": a, "node": 1, "kind": "gaussian_blur" }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.key",
+            "params": { "clip": a, "node": 1, "at": 0 }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.set",
+            "params": { "clip": a, "node": 1, "at": 10, "strength": 0.9 }
+        }));
+        let g = super::whole(f.editor.project(), &a).unwrap().unwrap();
+        assert!(g.is_keyed());
+        let mid = g.at(5.0);
+        let EffectKind::GaussianBlur(blur) = &mid.node(1).unwrap().effect.as_ref().unwrap().kind
+        else {
+            panic!("expected blur");
+        };
+        assert!((blur.strength.unwrap() - 0.65).abs() < 1e-6);
+
+        let copied = f
+            .ok(json!({
+                "method": "grade.copy",
+                "params": { "clip": a, "node": 1 }
+            }))
+            .result;
+        f.ok(json!({
+            "method": "grade.paste",
+            "params": { "clips": b, "node": 1, "settings": copied["settings"] }
+        }));
+        let gb = super::whole(f.editor.project(), &b).unwrap().unwrap();
+        let keys_b = gb
+            .node(1)
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .keys_of(EffectValue::Strength);
+        assert_eq!(
+            keys_b.iter().map(|k| k.frame).collect::<Vec<_>>(),
+            vec![10, 20]
+        );
+
+        f.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": a, "add": "serial", "node": 1, "effect": "film_grain" }
+        }));
+        assert!(
+            super::whole(f.editor.project(), &a)
+                .unwrap()
+                .unwrap()
+                .moves_by_itself()
+        );
+        f.ok(json!({
+            "method": "grade.swap",
+            "params": { "clip": a, "node": 1, "with": 2 }
+        }));
+        let swapped = super::whole(f.editor.project(), &a).unwrap().unwrap();
+        assert_eq!(
+            swapped.node(1).unwrap().effect.as_ref().unwrap().kind(),
+            EffectType::FilmGrain
+        );
+        assert_eq!(
+            swapped.node(2).unwrap().effect.as_ref().unwrap().kind(),
+            EffectType::GaussianBlur
+        );
+
+        let doc = crate::otio::export(
+            f.editor.project(),
+            "t",
+            None,
+            crate::otio::Locations::Absolute,
+        )
+        .unwrap();
+        let mut f2 = Fixture::new(&[]);
+        f2.env = f.env;
+        f2.ok(json!({
+            "method": "timeline.import",
+            "params": { "otio": doc, "mode": "replace" }
+        }));
+        let imported = &f2.editor.project().tracks[0].clips[0];
+        assert_eq!(
+            imported.picture.as_ref().unwrap().grade.as_ref().unwrap(),
+            &swapped
+        );
+    }
+
+    #[test]
+    fn grade_effect_shared_node_propagates_to_linked_clip() {
+        use crate::model::EffectKind;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 20);
+        let b = f.append("m1", 0, 20);
+        f.ok(json!({
+            "method": "grade.effect.add",
+            "params": { "clip": a, "node": 1, "kind": "gaussian_blur" }
+        }));
+        let shared = f
+            .ok(json!({
+                "method": "grade.share",
+                "params": { "clip": a, "node": 1 }
+            }))
+            .result["shared"]
+            .as_u64()
+            .unwrap();
+        f.ok(json!({
+            "method": "grade.shared.add",
+            "params": { "clip": b, "node": 1, "shared": shared }
+        }));
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": a, "node": 1, "locked": false }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.set",
+            "params": { "clip": a, "node": 1, "strength": 0.75 }
+        }));
+        let gb = super::whole(f.editor.project(), &b).unwrap().unwrap();
+        assert!(matches!(
+            &gb.node(2).unwrap().effect.as_ref().unwrap().kind,
+            EffectKind::GaussianBlur(blur) if blur.strength == Some(0.75)
+        ));
     }
 }

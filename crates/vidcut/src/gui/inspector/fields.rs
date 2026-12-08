@@ -211,6 +211,33 @@ pub(super) fn border_label(b: Border) -> &'static str {
     }
 }
 
+pub(super) fn preview_effect_value(
+    e: &Effect,
+    frame: i64,
+    (v, axis): (EffectValue, usize),
+    to: f64,
+) -> Option<Effect> {
+    Some(if !e.keys_of(v).is_empty() {
+        let (_, range) = effect_read(e, v)?;
+        let mut keyed = e.clone();
+        let mut point = e.point_at(v, frame as f64);
+        point[axis] = to.clamp(*range.start(), *range.end());
+        keyed.put_point(v, frame, point);
+        keyed
+    } else {
+        effect_put(e, (v, axis), to)
+    })
+}
+
+pub(super) fn preview_vignette_color(e: &Effect, rgb: [u8; 3]) -> Option<Effect> {
+    let mut next = e.clone();
+    let EffectKind::Vignette(v) = &mut next.kind else {
+        return None;
+    };
+    v.color = Some(rgb.map(|c| f64::from(c) / 255.0));
+    Some(next)
+}
+
 pub(super) fn knob_picture(
     c: &Chosen,
     (n, v, axis): (usize, EffectValue, usize),
@@ -218,16 +245,7 @@ pub(super) fn knob_picture(
 ) -> Option<Picture> {
     let e = c.shown.effects.get(n)?;
     let mut p = c.shown.clone();
-    p.effects[n] = if !e.keys_of(v).is_empty() {
-        let (_, range) = effect_read(e, v)?;
-        let mut keyed = e.clone();
-        let mut point = e.point_at(v, c.frame as f64);
-        point[axis] = to.clamp(*range.start(), *range.end());
-        keyed.put_point(v, c.frame, point);
-        keyed
-    } else {
-        effect_put(e, (v, axis), to)
-    };
+    p.effects[n] = preview_effect_value(e, c.frame, (v, axis), to)?;
     Some(p)
 }
 

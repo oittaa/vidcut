@@ -1,7 +1,7 @@
 use vidcut_core::grade::Graded;
 use vidcut_core::model::{Grade, TimelineSpace};
 
-use super::blur::{self, Spare, Texture};
+use super::blur::{self, Texture};
 use super::{Gpu, Target, Wide, begin, make_target};
 
 const COLUMNS: u32 = 8;
@@ -121,8 +121,7 @@ struct Room {
     size: (u32, u32),
     own: Texture,
     scratch: [Texture; 2],
-    spare: Spare,
-    storage: blur::StoragePool,
+    worked: blur::Worked,
 }
 
 struct Atlas {
@@ -279,12 +278,13 @@ impl Shots {
             self.cells.clear();
         }
         self.hist_pending = None;
-        let Some(source) = source else {
+        let Some(mut source) = source else {
             if plan.hist.is_some() {
                 self.hist_bins = None;
             }
             return;
         };
+        source.grade.on_timeline(colors);
         let Some(graded) = Graded::tapped_with_hist(&source.grade, plan.thumbs, plan.hist) else {
             if plan.hist.is_some() {
                 self.hist_bins = None;
@@ -307,8 +307,7 @@ impl Shots {
                 size: (w, h),
                 own: Texture::new(gpu, (w, h)),
                 scratch: [Texture::new(gpu, (w, h)), Texture::new(gpu, (w, h))],
-                spare: Spare::default(),
-                storage: blur::StoragePool::default(),
+                worked: blur::Worked::default(),
             });
         }
         let room = self.room.as_mut().expect("made above");
@@ -357,7 +356,13 @@ impl Shots {
                 bounds: [x0, y0, x1, y1],
             }
         });
-        let room_parts = (&room.scratch, &mut room.spare, mattes, &mut room.storage);
+        let shrink = [
+            (f64::from(w) / source.frame[0].max(1.0)).min(1.0),
+            (f64::from(h) / source.frame[1].max(1.0)).min(1.0),
+        ];
+        room.worked.set_frame(shrink, source.frame);
+        let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+        let room_parts = (&room.scratch, &mut room.worked, mattes);
         let into = plan.thumbs.then(|| {
             (
                 &self.atlas.as_ref().expect("made above").wide.texture,
@@ -367,7 +372,7 @@ impl Shots {
         let hist_dest = hist_staging.as_ref().map(|p| (&p.buffer, p.padded));
         let back = shot_back(fit, source.frame, source.aspect);
         let matte_back = shot_frame_back(fit, source.frame, source.aspect);
-        let how = (&graded, &back, matte_back, source.frame);
+        let how = (&graded, &back, matte_back, source.frame, &on_frame);
         blur::tapped_into(gpu, &room.own, room_parts, how, into, hist_dest, encoder);
         self.hist_pending = hist_staging;
         if plan.hist.is_some() && graded.hist_tap.is_none() {
@@ -389,7 +394,7 @@ impl Shots {
 
     pub(super) fn submitted(&mut self, gpu: &Gpu, submission: wgpu::SubmissionIndex) {
         if let Some(room) = self.room.as_mut() {
-            room.storage.reset();
+            room.worked.reset();
         }
         let Some(pending) = self.hist_pending.take() else {
             return;

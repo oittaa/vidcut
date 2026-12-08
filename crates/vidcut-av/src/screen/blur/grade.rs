@@ -3,7 +3,7 @@ use vidcut_core::grade::{
     THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, tone_filter,
 };
 use vidcut_core::model::BlendMode;
-use vidcut_core::place::Working;
+use vidcut_core::place::{OnFrame, Working};
 
 use super::super::{Gpu, begin};
 use super::compose::box_ways;
@@ -12,8 +12,8 @@ use super::key::{
     mask_into, matte_into, tint_into,
 };
 use super::{
-    BORDER_CLAMP, Spare, StoragePool, Texture, Views, draw_step, flag, float_bytes, landed,
-    pass_bytes, registers_back, registers_taken, spare_ready, stepped_between,
+    BORDER_CLAMP, Spare, Texture, Views, Worked, draw_step, flag, float_bytes, landed, pass_bytes,
+    registers_back, registers_taken, spare_ready, stepped_between,
 };
 
 pub(super) const KERNEL: usize = 35;
@@ -30,6 +30,8 @@ const MIX_SPREAD: f64 = 3.0;
 const MIX_TAKE: f64 = 4.0;
 
 const MIX_CLEAR: f64 = 5.0;
+
+const MIX_KEY: f64 = 6.0;
 
 const SHOT_TAPS: u32 = 16;
 
@@ -200,13 +202,8 @@ fn pass_into(
     gpu: &Gpu,
     pass: &GradePass,
     at: &[&Texture],
-    (scratch, spare, mattes, storage): (
-        &[Texture; 2],
-        &mut Spare,
-        &[MatteTexture],
-        &mut StoragePool,
-    ),
-    (blend, spot): (f64, &Spot),
+    (scratch, worked, mattes): (&[Texture; 2], &mut Worked, &[MatteTexture]),
+    (blend, spot, on_frame): (f64, &Spot, &OnFrame),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     match pass {
@@ -230,7 +227,7 @@ fn pass_into(
                 gpu,
                 at[*to],
                 (keying, spot),
-                (scratch, spare, storage),
+                (scratch, &mut worked.spare, &mut worked.storage),
                 encoder,
             );
         }
@@ -246,14 +243,21 @@ fn pass_into(
             qualifying,
         } => key_qualify_into(
             gpu,
-            storage,
+            &mut worked.storage,
             (at[*from], at[*to]),
             (qualifying, spot),
             scratch,
             encoder,
         ),
         GradePass::Mask { to, masking } => {
-            mask_into(gpu, storage, at[*to], (masking, spot), &scratch[0], encoder);
+            mask_into(
+                gpu,
+                &mut worked.storage,
+                at[*to],
+                (masking, spot),
+                &scratch[0],
+                encoder,
+            );
         }
         GradePass::KeyBlur { on, blur } => {
             key_blur_into(gpu, at[*on], (*blur, spot), &scratch[0], encoder);
@@ -300,10 +304,16 @@ fn pass_into(
             at[*to].texture.as_image_copy(),
             at[0].texture.size(),
         ),
+        GradePass::Effect { on, effect, held } => {
+            let on_effect = on_frame.with_held(*held);
+            if let Some(working) = Working::of(effect, &on_effect) {
+                super::effect_into(gpu, at[*on], (scratch, worked), (&working, None), encoder);
+            }
+        }
         GradePass::Correct { on, grading, key } => {
             let (k, map) = key_parts(key, at);
             let how = (grading.as_ref(), blend * k, map);
-            grade_into(gpu, at[*on], (scratch, spare), how, encoder);
+            grade_into(gpu, at[*on], (scratch, &mut worked.spare), how, encoder);
         }
         GradePass::Despill {
             on,
@@ -354,6 +364,17 @@ fn pass_into(
                 encoder,
             );
         }
+        GradePass::KeyBlend { on, top, key } => {
+            let (k, map) = key_parts(key, at);
+            let how = [MIX_KEY, 0.0, k];
+            mix_into(
+                gpu,
+                at[*on],
+                (at[*top], at[*on]),
+                (&scratch[0], how, map),
+                encoder,
+            );
+        }
         GradePass::Spread { on, channel } => mix_into(
             gpu,
             at[*on],
@@ -381,31 +402,19 @@ fn pass_into(
 pub(super) fn graded_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare, mattes, storage): (
-        &[Texture; 2],
-        &mut Spare,
-        &[MatteTexture],
-        &mut StoragePool,
-    ),
-    (graded, effect, spot): (&Graded, &Working, &Spot),
+    (scratch, worked, mattes): (&[Texture; 2], &mut Worked, &[MatteTexture]),
+    (graded, effect, spot, on_frame): (&Graded, &Working, &Spot, &OnFrame),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = own.texture.size();
     let size = (size.width, size.height);
-    let taken = registers_taken(gpu, spare, size, graded.registers);
+    let taken = registers_taken(gpu, &mut worked.spare, size, graded.registers);
     let at: Vec<&Texture> = std::iter::once(own).chain(&taken).collect();
     for pass in &graded.passes {
-        let how = (effect.blend, spot);
-        pass_into(
-            gpu,
-            pass,
-            &at,
-            (scratch, &mut *spare, mattes, &mut *storage),
-            how,
-            encoder,
-        );
+        let how = (effect.blend, spot, on_frame);
+        pass_into(gpu, pass, &at, (scratch, worked, mattes), how, encoder);
     }
-    registers_back(spare, size, taken);
+    registers_back(&mut worked.spare, size, taken);
 }
 
 pub(in super::super) fn shot_source(
@@ -474,13 +483,8 @@ fn tap_into(
 pub(in super::super) fn tapped_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare, mattes, storage): (
-        &[Texture; 2],
-        &mut Spare,
-        &[MatteTexture],
-        &mut StoragePool,
-    ),
-    (graded, back, matte_back, frame): (&Graded, &[f64; 8], [f64; 8], [f64; 2]),
+    (scratch, worked, mattes): (&[Texture; 2], &mut Worked, &[MatteTexture]),
+    (graded, back, matte_back, frame, on_frame): (&Graded, &[f64; 8], [f64; 8], [f64; 2], &OnFrame),
     atlas: Option<(&wgpu::Texture, &[(u32, u32)])>,
     hist_dest: Option<(&wgpu::Buffer, u32)>,
     encoder: &mut wgpu::CommandEncoder,
@@ -488,7 +492,7 @@ pub(in super::super) fn tapped_into(
     let spot = Spot::shot(back, matte_back, frame);
     let size = own.texture.size();
     let size = (size.width, size.height);
-    let taken = registers_taken(gpu, spare, size, graded.registers);
+    let taken = registers_taken(gpu, &mut worked.spare, size, graded.registers);
     let at: Vec<&Texture> = std::iter::once(own).chain(&taken).collect();
     let places = atlas.map_or(&[][..], |(_, p)| p);
     let mut taps = graded.taps.iter().zip(places).peekable();
@@ -522,11 +526,11 @@ pub(in super::super) fn tapped_into(
                 gpu,
                 pass,
                 &at,
-                (scratch, &mut *spare, mattes, &mut *storage),
-                (1.0, &spot),
+                (scratch, worked, mattes),
+                (1.0, &spot, on_frame),
                 encoder,
             );
         }
     }
-    registers_back(spare, size, taken);
+    registers_back(&mut worked.spare, size, taken);
 }

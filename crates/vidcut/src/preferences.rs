@@ -89,6 +89,7 @@ fn known() -> toml::Table {
     every.key_set = Some(OWN.to_string());
     every.keys = Action::ALL.iter().map(|a| (*a, Vec::new())).collect();
     every.index_layout = Some(String::new());
+    every.favorite_effects = vec![String::new()];
     match toml::Value::try_from(every) {
         Ok(toml::Value::Table(mut t)) => {
             t.insert(
@@ -276,6 +277,52 @@ pub fn set_scopes(patch: vidcut_core::preferences::ScopesPatch, dry_run: bool) -
         write(&p)?;
     }
     Ok(json!({ "scopes": p.viewer.scopes }))
+}
+
+pub fn set_favorite_effects(
+    add: Option<&str>,
+    remove: Option<&str>,
+    toggle: Option<&str>,
+    dry_run: bool,
+) -> Result<Value> {
+    let count =
+        usize::from(add.is_some()) + usize::from(remove.is_some()) + usize::from(toggle.is_some());
+    if count > 1 {
+        return Err(Error::usage(
+            "effects.favorites takes at most one of `add`, `remove` or `toggle`",
+        ));
+    }
+    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = load()?;
+    let before = p.favorite_effects.clone();
+    let trimmed = |raw: &str| -> Result<String> {
+        let key = raw.trim().to_string();
+        if key.is_empty() {
+            return Err(Error::usage("favorite effect key must not be empty"));
+        }
+        Ok(key)
+    };
+    if let Some(raw) = add {
+        let key = trimmed(raw)?;
+        if !p.favorite_effects.contains(&key) {
+            p.favorite_effects.push(key);
+        }
+    } else if let Some(raw) = remove {
+        let key = trimmed(raw)?;
+        p.favorite_effects.retain(|k| k != &key);
+    } else if let Some(raw) = toggle {
+        let key = trimmed(raw)?;
+        if let Some(i) = p.favorite_effects.iter().position(|k| k == &key) {
+            p.favorite_effects.remove(i);
+        } else {
+            p.favorite_effects.push(key);
+        }
+    }
+    p.check()?;
+    if !dry_run && p.favorite_effects != before {
+        write(&p)?;
+    }
+    Ok(json!({ "favorites": p.favorite_effects }))
 }
 
 pub fn bindings() -> Bindings {

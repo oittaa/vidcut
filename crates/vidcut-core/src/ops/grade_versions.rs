@@ -165,6 +165,12 @@ fn first_marks(grade: Option<Grade>, only: bool) -> Option<Grade> {
             for w in &mut d.windows {
                 w.keys.truncate(1);
             }
+            if let Some(e) = &mut d.effect {
+                for c in &mut e.keys {
+                    c.keys.truncate(1);
+                    c.y.truncate(1);
+                }
+            }
             d.animated = d.is_animated();
         });
     }
@@ -889,4 +895,27 @@ pub fn store_problem(versions: &[GradeVersion]) -> Option<String> {
     bad.map(super::grade::checked)
         .find_map(|r| r.err())
         .map(|e| format!("a remote version of a grade: {}", e.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect_keys::Keyed as _;
+    use crate::model::{EffectType, EffectValue};
+
+    #[test]
+    fn first_marks_truncates_node_effect_keys_and_parallel_y() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        let mut fx = EffectType::Vignette.made();
+        fx.put_point(EffectValue::Center, 5, [0.25, 0.35]);
+        fx.put_point(EffectValue::Center, 15, [0.75, 0.65]);
+        g.nodes[0].effect = Some(fx);
+
+        let kept = first_marks(Some(g), true).unwrap();
+        let ch = &kept.nodes[0].effect.as_ref().unwrap().keys[0];
+        assert_eq!(ch.keys.len(), 1);
+        assert_eq!(ch.keys[0].frame, 5);
+        assert_eq!(ch.keys[0].value, 0.25);
+        assert_eq!(ch.y, vec![0.35]);
+    }
 }

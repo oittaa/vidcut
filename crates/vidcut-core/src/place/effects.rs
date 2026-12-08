@@ -28,6 +28,7 @@ pub enum Work {
     Grade {
         graded: Box<crate::grade::Graded>,
         back: [f64; 8],
+        on: Box<OnFrame>,
     },
 }
 
@@ -386,6 +387,23 @@ pub struct OnFrame {
 }
 
 impl OnFrame {
+    pub fn plain((w, h): (f64, f64), frame: i64) -> Self {
+        Self {
+            size: [w, h],
+            middle: [w / 2.0, h / 2.0],
+            turn: 0.0,
+            frame,
+            held: 0,
+            fit: [0.0, 0.0, w, h],
+            canvas: [w, h],
+            back: super::frame_back((w, h)),
+        }
+    }
+
+    pub fn with_held(self, held: i64) -> Self {
+        Self { held, ..self }
+    }
+
     fn grid_point(&self, [px, py]: [f64; 2]) -> [f64; 2] {
         let ([w, h], [mx, my]) = (self.size, self.middle);
         let (ax, ay) = ((px - 0.5) * w, (0.5 - py) * h);
@@ -682,7 +700,7 @@ impl Converting {
 }
 
 impl Working {
-    pub(super) fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
+    pub fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
         if !e.on || e.mixed() <= 0.0 {
             return None;
         }
@@ -735,19 +753,46 @@ impl Working {
         }
     }
 
-    pub fn graded(g: &crate::model::Grade, back: [f64; 8]) -> Option<Self> {
-        crate::grade::Graded::of(g).map(|graded| Self::of_graded(graded, back))
+    pub fn graded(g: &crate::model::Grade, back: [f64; 8], on: OnFrame) -> Option<Self> {
+        crate::grade::Graded::of(g).map(|graded| Self::of_graded(graded, back, on))
     }
 
-    pub fn overlaid(g: &crate::model::Grade, node: u32, back: [f64; 8]) -> Option<Self> {
-        crate::grade::Graded::overlaid(g, node).map(|graded| Self::of_graded(graded, back))
+    pub fn graded_at(
+        g: &crate::model::Grade,
+        source: i64,
+        back: [f64; 8],
+        on: OnFrame,
+    ) -> Option<Self> {
+        crate::grade::Graded::of_at(g, source, on.frame)
+            .map(|graded| Self::of_graded(graded, back, on))
     }
 
-    fn of_graded(graded: crate::grade::Graded, back: [f64; 8]) -> Self {
+    pub fn overlaid(
+        g: &crate::model::Grade,
+        node: u32,
+        back: [f64; 8],
+        on: OnFrame,
+    ) -> Option<Self> {
+        crate::grade::Graded::overlaid(g, node).map(|graded| Self::of_graded(graded, back, on))
+    }
+
+    pub fn overlaid_at(
+        g: &crate::model::Grade,
+        node: u32,
+        source: i64,
+        back: [f64; 8],
+        on: OnFrame,
+    ) -> Option<Self> {
+        crate::grade::Graded::overlaid_at(g, node, source, on.frame)
+            .map(|graded| Self::of_graded(graded, back, on))
+    }
+
+    fn of_graded(graded: crate::grade::Graded, back: [f64; 8], on: OnFrame) -> Self {
         Self {
             work: Work::Grade {
                 graded: Box::new(graded),
                 back,
+                on: Box::new(on),
             },
             blend: 1.0,
             use_alpha: false,
@@ -756,7 +801,17 @@ impl Working {
     }
 
     pub fn at_frame_size(&self) -> bool {
-        matches!(self.work, Work::Sharpen(_))
+        match &self.work {
+            Work::Sharpen(_) => true,
+            Work::Grade { graded, .. } => graded.passes.iter().any(|p| {
+                matches!(
+                    p,
+                    crate::grade::Pass::Effect { effect, .. }
+                        if matches!(effect.kind, EffectKind::Sharpen(_))
+                )
+            }),
+            _ => false,
+        }
     }
 
     pub(super) fn of_blur(b: &Blur, blend: f64, w: f64) -> Option<Self> {

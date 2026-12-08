@@ -178,6 +178,29 @@ impl Live {
                     Err(e) => Step::Now(Err(e)),
                 }
             }
+            Request::EffectsFavorites {
+                add,
+                remove,
+                toggle,
+            } => {
+                match crate::preferences::set_favorite_effects(
+                    add.as_deref(),
+                    remove.as_deref(),
+                    toggle.as_deref(),
+                    envelope.dry_run,
+                ) {
+                    Ok(v) => {
+                        if !envelope.dry_run
+                            && let Ok(favs) =
+                                serde_json::from_value::<Vec<String>>(v["favorites"].clone())
+                        {
+                            self.favorite_effects = Arc::new(favs);
+                        }
+                        Step::Now(Ok(answer(v)))
+                    }
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
             Request::CacheClear { projects } => {
                 Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
             }

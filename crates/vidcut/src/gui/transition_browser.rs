@@ -8,7 +8,7 @@ use vidcut_core::model::{
     SlidePreset, SmoothMode, SmoothProcess, TrackKind,
 };
 
-use super::library::cards_area;
+use super::library::{audio_transition_key, cards_area, favorite_star, transition_key};
 use super::theme;
 use super::timeline::Side;
 use super::workspace::{Workspace, dim};
@@ -195,7 +195,7 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
 }
 
 impl Workspace {
-    fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
+    pub(super) fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
         let audio = self
             .timeline
             .edit
@@ -210,7 +210,7 @@ impl Workspace {
         Some(params)
     }
 
-    fn selected_audio_transition_params(&self, kind: AudioTransition) -> Option<Value> {
+    pub(super) fn selected_audio_transition_params(&self, kind: AudioTransition) -> Option<Value> {
         if self.timeline.edit.is_none() && self.snap.selection.clips.is_empty() {
             return None;
         }
@@ -237,10 +237,33 @@ impl Workspace {
             ui.label(dim("Open a project to add transitions"));
             return;
         }
-        self.transitions_cards(ui, false);
+        ui.horizontal(|ui| {
+            for (fav, label) in [(false, "All"), (true, "Favorites")] {
+                if ui
+                    .selectable_label(self.transitions_favorites == fav, label)
+                    .clicked()
+                {
+                    self.transitions_favorites = fav;
+                }
+            }
+        });
+        if !self.transitions_cards_filtered(ui, false, self.transitions_favorites)
+            && self.transitions_favorites
+        {
+            ui.label(dim("No Favorites"));
+        }
     }
 
     pub(super) fn transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.transitions_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn transitions_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -248,12 +271,26 @@ impl Workspace {
         let mut grabbed = None;
         let mut added = None;
         let mut to_selected = None;
+        let mut toggle_fav: Option<String> = None;
+        let mut shown = false;
         let can_select = |kind| self.selected_transition_params(kind).is_some();
         cards_area(ui, flat, |ui| {
             for (group, cards) in GROUPS {
+                let items: Vec<_> = cards
+                    .iter()
+                    .filter(|(_, kind)| {
+                        !favorites_only || self.is_favorite_effect(transition_key(kind))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                shown = true;
                 ui.label(RichText::new(group).strong());
                 ui.horizontal_wrapped(|ui| {
-                    for (label, kind) in cards {
+                    for (label, kind) in items {
+                        let key = transition_key(kind);
+                        let is_fav = self.is_favorite_effect(key);
                         ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                             let (rect, resp) = ui.allocate_exact_size(
                                 vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -268,15 +305,19 @@ impl Workspace {
                                     StrokeKind::Inside,
                                 );
                             }
+                            if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
+                                toggle_fav = Some(key.to_string());
+                            } else {
+                                if resp.drag_started()
+                                    && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                                {
+                                    grabbed = Some(((kind.clone(), *label), press));
+                                }
+                                if resp.double_clicked() {
+                                    added = Some(kind.clone());
+                                }
+                            }
                             ui.label(*label);
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some(((kind.clone(), *label), press));
-                            }
-                            if resp.double_clicked() {
-                                added = Some(kind.clone());
-                            }
                             resp.context_menu(|ui| {
                                 let item =
                                     egui::Button::new("Add to Selected Edit Points and Clips");
@@ -291,6 +332,9 @@ impl Workspace {
                 ui.add_space(6.0);
             }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some((card, press)) = grabbed {
             self.start_transition_drag(card, press);
         }
@@ -304,9 +348,19 @@ impl Workspace {
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
             self.send_asking("edit.dissolve", params);
         }
+        shown
     }
 
     pub(super) fn audio_transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.audio_transitions_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn audio_transitions_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -314,12 +368,18 @@ impl Workspace {
         let mut grabbed = None;
         let mut added = None;
         let mut to_selected = None;
+        let mut toggle_fav: Option<String> = None;
+        let mut shown = false;
         let can_select = |kind| self.selected_audio_transition_params(kind).is_some();
+        let groups = filtered_audio_groups(favorites_only, |k| self.is_favorite_effect(k));
         cards_area(ui, flat, |ui| {
-            for (group, cards) in AUDIO_GROUPS {
-                ui.label(RichText::new(group).strong());
+            for (group, items) in &groups {
+                shown = true;
+                ui.label(RichText::new(*group).strong());
                 ui.horizontal_wrapped(|ui| {
-                    for &(label, kind) in cards {
+                    for &(label, kind) in items {
+                        let key = audio_transition_key(kind);
+                        let is_fav = self.is_favorite_effect(key);
                         ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                             let (rect, resp) = ui.allocate_exact_size(
                                 vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -334,15 +394,19 @@ impl Workspace {
                                     StrokeKind::Inside,
                                 );
                             }
+                            if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
+                                toggle_fav = Some(key.to_string());
+                            } else {
+                                if resp.drag_started()
+                                    && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                                {
+                                    grabbed = Some(((kind, label), press));
+                                }
+                                if resp.double_clicked() {
+                                    added = Some(kind);
+                                }
+                            }
                             ui.label(label);
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some(((kind, label), press));
-                            }
-                            if resp.double_clicked() {
-                                added = Some(kind);
-                            }
                             resp.context_menu(|ui| {
                                 let item =
                                     egui::Button::new("Add to Selected Edit Points and Clips");
@@ -357,6 +421,9 @@ impl Workspace {
                 ui.add_space(6.0);
             }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some((card, press)) = grabbed {
             self.start_audio_transition_drag(card, press);
         }
@@ -377,5 +444,49 @@ impl Workspace {
         if let Some(params) = to_selected.and_then(|k| self.selected_audio_transition_params(k)) {
             self.send("edit.dissolve", params);
         }
+        shown
+    }
+}
+
+fn filtered_audio_groups(
+    favorites_only: bool,
+    is_fav: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, Vec<AudioCard>)> {
+    AUDIO_GROUPS
+        .iter()
+        .filter_map(|&(group, cards)| {
+            let items: Vec<AudioCard> = cards
+                .iter()
+                .copied()
+                .filter(|&(_, kind)| !favorites_only || is_fav(audio_transition_key(kind)))
+                .collect();
+            (!items.is_empty()).then_some((group, items))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_audio_groups_filters_by_per_preset_favorite_keys() {
+        let all = filtered_audio_groups(false, |_| false);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].1.len(), 3);
+
+        let none = filtered_audio_groups(true, |_| false);
+        assert!(none.is_empty());
+
+        let key = audio_transition_key(AudioTransition::cross_fade(FadeGain::Minus3Db));
+        let fav = filtered_audio_groups(true, |k| k == key);
+        assert_eq!(fav.len(), 1);
+        assert_eq!(
+            fav[0].1,
+            vec![(
+                "Cross Fade -3 dB",
+                AudioTransition::cross_fade(FadeGain::Minus3Db)
+            )]
+        );
     }
 }

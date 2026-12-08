@@ -425,6 +425,14 @@ pub(super) fn node_menu(
                 egui::Button::new("Reset Node Grade"),
                 NodeAct::Reset,
             );
+            if d.effect.is_some() {
+                pick(
+                    ui,
+                    !d.locked,
+                    egui::Button::new("Remove Effect"),
+                    NodeAct::RemoveEffect,
+                );
+            }
             pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);

@@ -185,6 +185,7 @@ struct Live {
     timer1_origin: Timer1Origin,
     guides: vidcut_core::preferences::Guides,
     scopes: vidcut_core::preferences::Scopes,
+    favorite_effects: Arc<Vec<String>>,
     lut_folders: Arc<Vec<PathBuf>>,
     luts: Arc<vidcut_core::luts::LutList>,
     luts_read: u64,
@@ -529,6 +530,10 @@ impl Live {
                 }
                 if self.scopes != prefs.viewer.scopes {
                     self.scopes = prefs.viewer.scopes;
+                    changed = true;
+                }
+                if *self.favorite_effects != prefs.favorite_effects {
+                    self.favorite_effects = Arc::new(prefs.favorite_effects.clone());
                     changed = true;
                 }
                 if *self.lut_folders != prefs.luts.folders {
@@ -997,6 +1002,7 @@ impl Live {
             timer1_origin: self.timer1_origin,
             guides: self.guides,
             scopes: self.scopes,
+            favorite_effects: self.favorite_effects.clone(),
             lut_folders: self.lut_folders.clone(),
             luts: self.luts.clone(),
             luts_read: self.luts_read,

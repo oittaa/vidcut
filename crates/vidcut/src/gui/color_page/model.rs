@@ -239,6 +239,7 @@ pub(in crate::gui) enum Port {
 pub(super) enum NodeAct {
     Add(GradeAdd),
     Reset,
+    RemoveEffect,
     Label,
     Toggle,
     Lock,
@@ -587,6 +588,11 @@ pub(super) fn badges(d: &GradeNode) -> Vec<Badge> {
                 .any(|(k, i, q)| !k.is_usual() || !i.is_usual() || !q.row_usual()),
             icon::SQUARE_HALF,
             "Key",
+        ),
+        (
+            d.effect.is_some(),
+            "fx",
+            d.effect.as_ref().map_or("Effect", |e| e.kind().name()),
         ),
         (d.shared.is_some(), icon::SHARE_NETWORK, "Shared Node"),
     ]

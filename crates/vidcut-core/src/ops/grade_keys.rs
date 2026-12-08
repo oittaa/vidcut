@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Grade, GradeKey, GradeKeyKind, GradeNode, Project, Track, TrackKind, WindowKey,
+    Clip, EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project, Track,
+    TrackKind, WindowKey,
 };
 
 use super::grade::{GradeOf, edited, locked, no_node, node};
@@ -76,6 +77,64 @@ impl Framed for WindowKey {
     }
     fn frame_mut(&mut self) -> &mut i64 {
         &mut self.frame
+    }
+}
+
+impl Framed for Keyframe {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn frame_mut(&mut self) -> &mut i64 {
+        &mut self.frame
+    }
+}
+
+fn shift_effect_keys(
+    c: &mut EffectKeys,
+    mine: impl Fn(i64) -> bool,
+    moved: impl Fn(i64) -> i64,
+) -> std::result::Result<(), i64> {
+    if c.y.len() != c.keys.len() {
+        return shifted(&mut c.keys, mine, moved);
+    }
+    let mut taken: BTreeSet<i64> = (c.keys.iter().map(|k| k.frame))
+        .filter(|f| !mine(*f))
+        .collect();
+    for f in c.keys.iter().map(|k| k.frame).filter(|f| mine(*f)) {
+        if !taken.insert(moved(f)) {
+            return Err(moved(f));
+        }
+    }
+    let mut pairs: Vec<(Keyframe, f64)> = c
+        .keys
+        .iter()
+        .copied()
+        .zip(c.y.iter().copied())
+        .map(|(mut k, y)| {
+            if mine(k.frame) {
+                k.frame = moved(k.frame);
+            }
+            (k, y)
+        })
+        .collect();
+    pairs.sort_by_key(|(k, _)| k.frame);
+    (c.keys, c.y) = pairs.into_iter().unzip();
+    Ok(())
+}
+
+fn remove_effect_frame(c: &mut EffectKeys, frame: i64) {
+    if c.y.len() == c.keys.len() {
+        let mut keep_keys = Vec::with_capacity(c.keys.len());
+        let mut keep_y = Vec::with_capacity(c.y.len());
+        for (k, y) in c.keys.iter().copied().zip(c.y.iter().copied()) {
+            if k.frame != frame {
+                keep_keys.push(k);
+                keep_y.push(y);
+            }
+        }
+        (c.keys, c.y) = (keep_keys, keep_y);
+    } else {
+        c.keys.retain(|k| k.frame != frame);
     }
 }
 
@@ -309,12 +368,27 @@ pub fn set(
     edited(p, of, |g| {
         for (k, f) in picked(g, (n, window), pick, &clock)? {
             let d = node(g, k)?;
-            if window.is_none()
-                && let Some(key) = d.keys.iter_mut().find(|key| key.frame == f)
-            {
-                key.kind = change.kind.unwrap_or(key.kind);
-                key.start = change.start.unwrap_or(key.start);
-                key.end = change.end.unwrap_or(key.end);
+            if window.is_none() {
+                if let Some(key) = d.keys.iter_mut().find(|key| key.frame == f) {
+                    key.kind = change.kind.unwrap_or(key.kind);
+                    key.start = change.start.unwrap_or(key.start);
+                    key.end = change.end.unwrap_or(key.end);
+                }
+                if let Some(kind) = change.kind
+                    && let Some(e) = d.effect.as_mut()
+                {
+                    for c in &mut e.keys {
+                        if let Some(key) = c.keys.iter_mut().find(|k| k.frame == f) {
+                            match kind {
+                                GradeKeyKind::Static => {
+                                    key.step = Some(KeyStep::In);
+                                    (key.in_handle, key.out_handle) = (None, None);
+                                }
+                                GradeKeyKind::Dynamic => key.step = None,
+                            }
+                        }
+                    }
+                }
             }
             for key in
                 lanes(d, window).flat_map(|keys| keys.iter_mut().filter(|key| key.frame == f))
@@ -360,6 +434,11 @@ pub fn shift(
                 |f: i64| Error::invalid(format!("node {k} already has a keyframe on frame {f}"));
             if window.is_none() {
                 shifted(&mut d.keys, mine, moved).map_err(taken)?;
+                if let Some(e) = d.effect.as_mut() {
+                    for c in &mut e.keys {
+                        shift_effect_keys(c, mine, moved).map_err(taken)?;
+                    }
+                }
             }
             for keys in lanes(d, window) {
                 shifted(keys, mine, moved).map_err(taken)?;
@@ -382,6 +461,12 @@ pub fn remove(
             let d = node(g, k)?;
             if window.is_none() {
                 d.keys.retain(|key| key.frame != f);
+                if let Some(e) = d.effect.as_mut() {
+                    for c in &mut e.keys {
+                        remove_effect_frame(c, f);
+                    }
+                    e.keys.retain(|c| !c.keys.is_empty());
+                }
             }
             for keys in lanes(d, window) {
                 keys.retain(|key| key.frame != f);
@@ -389,4 +474,75 @@ pub fn remove(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect_keys::Keyed as _;
+    use crate::model::{EffectType, EffectValue, Grade, Picture};
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let cid = f.append("m1", 0, 100);
+        let mut p = f.editor.project().clone();
+        let mut g = Grade::usual(p.frame_size());
+        let mut fx = EffectType::Vignette.made();
+        fx.put_point(EffectValue::Center, 10, [0.2, 0.3]);
+        fx.put_point(EffectValue::Center, 20, [0.8, 0.7]);
+        g.nodes[0].effect = Some(fx);
+        let (ti, ci) = p.find_clip(&cid).unwrap();
+        p.tracks[ti].clips[ci].picture = Some(
+            Picture {
+                grade: Some(g),
+                ..Picture::default()
+            }
+            .into(),
+        );
+        let of = GradeOf::Clip(cid.clone(), 1);
+        let at_pick = |frame: i64| Pick {
+            at: Some(vec![frame]),
+            ..Pick::default()
+        };
+        let node = |p: &Project| {
+            p.clip(&cid)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .grade
+                .as_ref()
+                .unwrap()
+                .nodes[0]
+                .clone()
+        };
+        assert_eq!(node(&p).marks(), vec![(10, true), (20, true)]);
+        assert_eq!(node(&p).keys_on(10), vec![(GradeKeyKind::Dynamic, 0, 0)]);
+
+        let change = KindChange {
+            kind: Some(GradeKeyKind::Static),
+            start: None,
+            end: None,
+        };
+        set(&mut p, &of, (Some(1), None), &at_pick(10), &change).unwrap();
+        assert_eq!(node(&p).marks(), vec![(10, false), (20, true)]);
+        assert_eq!(node(&p).keys_on(10), vec![(GradeKeyKind::Static, 0, 0)]);
+
+        shift(&mut p, &of, (Some(1), None), &at_pick(10), (None, Some(25))).unwrap();
+        let ch = &node(&p).effect.unwrap().keys[0];
+        let frames: Vec<i64> = ch.keys.iter().map(|k| k.frame).collect();
+        let xs: Vec<f64> = ch.keys.iter().map(|k| k.value).collect();
+        assert_eq!(frames, vec![20, 25]);
+        assert_eq!(xs, vec![0.8, 0.2]);
+        assert_eq!(ch.y, vec![0.7, 0.3]);
+
+        remove(&mut p, &of, (Some(1), None), &at_pick(20)).unwrap();
+        let ch = &node(&p).effect.unwrap().keys[0];
+        assert_eq!(ch.keys.len(), 1);
+        assert_eq!(ch.keys[0].frame, 25);
+        assert_eq!(ch.keys[0].value, 0.2);
+        assert_eq!(ch.y, vec![0.3]);
+    }
 }

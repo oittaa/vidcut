@@ -14,4 +14,3 @@
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
 - A drag of a pool clip into the Node Editor makes a matte node of it.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
-- Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.

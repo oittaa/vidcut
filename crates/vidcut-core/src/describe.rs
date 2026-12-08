@@ -678,6 +678,17 @@ pub fn describe_at(
         "grade.clear" if d.params["palette"] == "camera_raw" => {
             format!("Reset Camera Raw of {}", d.clips("clips"))
         }
+        "grade.clear" if d.params["palette"] == "effects" && d.flag("timeline") => {
+            "Reset the effect of the timeline grade".into()
+        }
+        "grade.clear" if d.params["palette"] == "effects" && group_grade(&d).is_some() => format!(
+            "Reset the effect of the {} grade of the color group of {}",
+            group_grade(&d).unwrap_or_default(),
+            d.clips("clips")
+        ),
+        "grade.clear" if d.params["palette"] == "effects" => {
+            format!("Reset the effect of {}", d.clips("clips"))
+        }
         "raw.set" => format!("Change Camera Raw of {}", d.clips("clips")),
         "raw.reset" => format!("Reset Camera Raw of {}", d.clips("clips")),
         "raw.sidecar" if d.params["action"] == "save" => {
@@ -916,7 +927,12 @@ pub fn describe_at(
         | "grade.mask.paint"
         | "grade.mask.set"
         | "grade.mask.clear"
-        | "grade.mask.track" => format!(
+        | "grade.mask.track"
+        | "grade.effect.add"
+        | "grade.effect.set"
+        | "grade.effect.key"
+        | "grade.effect.reset"
+        | "grade.effect.remove" => format!(
             "{} {}",
             match method {
                 "grade.keys.add" if d.flag("edl") => "Add EDL marks to",
@@ -967,6 +983,11 @@ pub fn describe_at(
                     "Delete the Magic Mask clicks and strokes of a frame of",
                 "grade.mask.clear" => "Clear the Magic Mask of",
                 "grade.mask.track" => "Track the Magic Mask of",
+                "grade.effect.add" => "Add an effect to",
+                "grade.effect.set" => "Change an effect of",
+                "grade.effect.key" => "Change an effect keyframe of",
+                "grade.effect.reset" => "Reset an effect of",
+                "grade.effect.remove" => "Remove an effect from",
                 _ => "Link the nodes of",
             },
             match d.flag("timeline") {
@@ -1961,6 +1982,48 @@ mod tests {
                 None,
             ),
             "Clear the source marks of Source Cut"
+        );
+    }
+
+    #[test]
+    fn grade_effect_requests_and_effects_palette_clear_describe_cleanly() {
+        assert_eq!(
+            describe_at("grade.effect.add", &json!({ "clip": "c1" }), None, None),
+            "Add an effect to the grade of c1"
+        );
+        assert_eq!(
+            describe_at("grade.effect.set", &json!({ "timeline": true }), None, None),
+            "Change an effect of the timeline grade"
+        );
+        assert_eq!(
+            describe_at("grade.effect.key", &json!({ "clip": "c1" }), None, None),
+            "Change an effect keyframe of the grade of c1"
+        );
+        assert_eq!(
+            describe_at("grade.effect.reset", &json!({ "clip": "c1" }), None, None),
+            "Reset an effect of the grade of c1"
+        );
+        assert_eq!(
+            describe_at("grade.effect.remove", &json!({ "clip": "c1" }), None, None),
+            "Remove an effect from the grade of c1"
+        );
+        assert_eq!(
+            describe_at(
+                "grade.clear",
+                &json!({ "clips": ["c1"], "palette": "effects" }),
+                None,
+                None,
+            ),
+            "Reset the effect of c1"
+        );
+        assert_eq!(
+            describe_at(
+                "grade.clear",
+                &json!({ "timeline": true, "palette": "effects" }),
+                None,
+                None,
+            ),
+            "Reset the effect of the timeline grade"
         );
     }
 }

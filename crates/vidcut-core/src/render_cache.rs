@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::lru::ByBytes;
 use crate::model::{
-    AlphaMode, ClipCache, CompositeMode, Effect, Media, Project, RenderCache, Retime, Upscale,
-    Upscaler,
+    AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, Project, RenderCache, Retime,
+    Upscale, Upscaler,
 };
 use crate::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 use crate::render::{CacheFrames, Image, Placed, RenderPlan, Shape, VideoPiece};
@@ -532,6 +532,11 @@ fn plain_placed(p: &mut Placed, one: bool) {
         p.start = 0;
     }
     let moves = p.picture.effects.iter().any(Effect::moves_by_itself)
+        || p.picture.grade.as_ref().is_some_and(Grade::moves_by_itself)
+        || p.picture
+            .pre_clip_grade
+            .as_ref()
+            .is_some_and(Grade::moves_by_itself)
         || p.picture
             .composition
             .as_ref()
@@ -543,6 +548,16 @@ fn plain_placed(p: &mut Placed, one: bool) {
         .effects
         .iter_mut()
         .for_each(|e| e.render_cache = false);
+    for g in [p.picture.grade.as_mut(), p.picture.pre_clip_grade.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        g.visit_nodes_mut(&mut |d| {
+            if let Some(e) = d.effect.as_mut() {
+                e.render_cache = false;
+            }
+        });
+    }
 }
 
 fn digest(parts: &[&[u8]]) -> Key {

@@ -795,6 +795,11 @@ pub enum Pass {
         on: usize,
         key: Key,
     },
+    Effect {
+        on: usize,
+        effect: Box<crate::model::Effect>,
+        held: i64,
+    },
     Correct {
         on: usize,
         grading: Box<Grading>,
@@ -815,6 +820,11 @@ pub enum Pass {
         on: usize,
         top: usize,
         mode: BlendMode,
+        key: Key,
+    },
+    KeyBlend {
+        on: usize,
+        top: usize,
         key: Key,
     },
     Spread {
@@ -1230,12 +1240,28 @@ impl Uses {
     }
 }
 
+fn node_effect(node: &GradeNode) -> Option<&crate::model::Effect> {
+    node.effect.as_ref().filter(|e| e.on && e.mixed() > 0.0)
+}
+
 fn node_changes(c: &Corrector, node: &GradeNode) -> bool {
-    !c.changes_nothing() || node.qualifier.despill_chroma().is_some()
+    !c.changes_nothing() || node.qualifier.despill_chroma().is_some() || node_effect(node).is_some()
+}
+
+fn freeze_helds(g: &Grade, source: i64, frame: i64) -> Vec<i64> {
+    use crate::effect_keys::Keyed as _;
+    std::iter::once(0)
+        .chain(g.nodes.iter().map(|d| {
+            d.effect
+                .as_ref()
+                .and_then(|e| e.freeze_key(source))
+                .map_or(0, |k| (frame - (source - k)).max(0))
+        }))
+        .collect()
 }
 
 fn corrected(
-    (node, c, k, x): (&GradeNode, &Corrector, usize, usize),
+    (node, c, k, x, held): (&GradeNode, &Corrector, usize, usize, i64),
     uses: &mut Uses,
     r: &mut Registers,
     passes: &mut Vec<Pass>,
@@ -1247,6 +1273,7 @@ fn corrected(
     }
     let key = uses.keys[k].clone();
     let none = key == Key::Flat(0.0);
+    let effect = node_effect(node);
     let despill = node
         .qualifier
         .despill_chroma()
@@ -1257,6 +1284,13 @@ fn corrected(
     } else if uses.twice(node, c, k) {
         let mix = r.take(x, passes);
         let on = r.take(x, passes);
+        if let Some(effect) = effect {
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+                held,
+            });
+        }
         if !c.changes_nothing() {
             passes.push(Pass::Correct {
                 on,
@@ -1272,10 +1306,9 @@ fn corrected(
                 key: Key::Flat(1.0),
             });
         }
-        passes.push(Pass::Layer {
+        passes.push(Pass::KeyBlend {
             on: mix,
             top: on,
-            mode: BlendMode::Normal,
             key: key.clone(),
         });
         r.used(&key);
@@ -1289,11 +1322,55 @@ fn corrected(
         r.used(&key);
         None
     } else {
-        let on = r.take(x, passes);
         let key = match uses.over[k] {
             0 => key,
             _ => Key::Flat(1.0),
         };
+        if let Some(effect) = effect
+            && key != Key::Flat(1.0)
+        {
+            let mix = r.take(x, passes);
+            let on = r.kept(1);
+            passes.push(Pass::Copy { from: mix, to: on });
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+                held,
+            });
+            if !c.changes_nothing() {
+                passes.push(Pass::Correct {
+                    on,
+                    grading: grading(),
+                    key: Key::Flat(1.0),
+                });
+            }
+            if let Some((color, amount)) = despill {
+                passes.push(Pass::Despill {
+                    on,
+                    color,
+                    amount,
+                    key: Key::Flat(1.0),
+                });
+            }
+            passes.push(Pass::KeyBlend {
+                on: mix,
+                top: on,
+                key: key.clone(),
+            });
+            r.left[on] -= 1;
+            r.free.push(on);
+            r.used(&key);
+            r.hold(k, mix, uses.all[k]);
+            return Some(mix);
+        }
+        let on = r.take(x, passes);
+        if let Some(effect) = effect {
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+                held,
+            });
+        }
         if !c.changes_nothing() {
             passes.push(Pass::Correct {
                 on,
@@ -1451,28 +1528,44 @@ impl Graded {
     }
 
     pub fn of(g: &Grade) -> Option<Self> {
-        let made = Self::made(g, false, None)?;
+        let made = Self::made(g, None, false, None)?;
+        (!made.passes.iter().all(keys_only)).then_some(made)
+    }
+
+    pub fn of_at(g: &Grade, source: i64, frame: i64) -> Option<Self> {
+        let made = Self::made(g, Some((source, frame)), false, None)?;
         (!made.passes.iter().all(keys_only)).then_some(made)
     }
 
     pub fn tapped(g: &Grade) -> Option<Self> {
-        Self::made(g, true, None)
+        Self::made(g, None, true, None)
     }
 
     pub fn tapped_with_hist(g: &Grade, tapped: bool, hist: Option<(u32, bool)>) -> Option<Self> {
-        Self::made(g, tapped, hist)
+        Self::made(g, None, tapped, hist)
     }
 
     pub fn overlaid(g: &Grade, node: u32) -> Option<Self> {
+        Self::overlaid_inner(g, node, None)
+    }
+
+    pub fn overlaid_at(g: &Grade, node: u32, source: i64, frame: i64) -> Option<Self> {
+        Self::overlaid_inner(g, node, Some((source, frame)))
+    }
+
+    fn overlaid_inner(g: &Grade, node: u32, at: Option<(i64, i64)>) -> Option<Self> {
         let stacked = g.stacked();
-        let masked = stacked.node(node).is_some_and(|d| {
+        let sampled = at.map(|(source, _)| stacked.at(source as f64));
+        let checked = sampled.as_deref().unwrap_or(&stacked);
+        let masked = checked.node(node).is_some_and(|d| {
             d.on && matches!(d.tool, GradeTool::Corrector(_))
                 && (d.magic_mask.as_ref()).is_some_and(|m| m.clicks.iter().any(|c| c.on))
         });
         if !masked {
-            return Self::of(g);
+            let made = Self::made(g, at, false, None)?;
+            return (!made.passes.iter().all(keys_only)).then_some(made);
         }
-        let mut made = Self::made(g, true, None)?;
+        let mut made = Self::made(g, at, true, None)?;
         let tap = made.taps.iter().find(|t| t.node == node)?.clone();
         made.passes.truncate(tap.after);
         made.passes.push(Pass::Tint {
@@ -1578,8 +1671,16 @@ impl Graded {
         Some(uses)
     }
 
-    fn made(g: &Grade, tapped: bool, hist: Option<(u32, bool)>) -> Option<Self> {
-        let g = &*g.stacked();
+    fn made(
+        g: &Grade,
+        at: Option<(i64, i64)>,
+        tapped: bool,
+        hist: Option<(u32, bool)>,
+    ) -> Option<Self> {
+        let stacked = g.stacked();
+        let helds = at.map(|(source, frame)| freeze_helds(&stacked, source, frame));
+        let sampled = at.map(|(source, _)| stacked.at(source as f64));
+        let g = sampled.as_deref().unwrap_or(&stacked);
         if !complete(g) {
             return None;
         }
@@ -1615,7 +1716,9 @@ impl Graded {
                     if hist == Some((number, false)) {
                         hist_tap = Some((passes.len(), r.holder[ins[0]]));
                     }
-                    let from = corrected((node, c, k, ins[0]), &mut uses, &mut r, &mut passes);
+                    let held = helds.as_ref().and_then(|h| h.get(k).copied()).unwrap_or(0);
+                    let from =
+                        corrected((node, c, k, ins[0], held), &mut uses, &mut r, &mut passes);
                     if hist == Some((number, true)) {
                         hist_tap = Some((passes.len(), r.holder[k]));
                     }
@@ -2074,5 +2177,148 @@ mod tests {
         assert_eq!(hist_out.hist_tap, Some((2, 0)));
         assert!(hist_in.taps.is_empty());
         assert!(hist_out.taps.is_empty());
+    }
+
+    #[test]
+    fn node_effect_runs_before_corrector_and_blends_once_with_key() {
+        use crate::model::{EffectType, KeyOutput};
+
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].effect = Some(EffectType::GaussianBlur.made());
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        let full = Graded::of(&g).unwrap();
+        assert_eq!(full.passes.len(), 2);
+        assert!(matches!(full.passes[0], Pass::Effect { on: 0, .. }));
+        assert!(matches!(
+            full.passes[1],
+            Pass::Correct {
+                on: 0,
+                key: Key::Flat(k),
+                ..
+            } if (k - 1.0).abs() < 1e-9
+        ));
+
+        g.nodes[0].key = KeyOutput {
+            gain: 0.5,
+            ..KeyOutput::default()
+        };
+        let keyed = Graded::of(&g).unwrap();
+        assert_eq!(keyed.passes.len(), 4);
+        assert!(matches!(keyed.passes[0], Pass::Copy { from: 0, to: 1 }));
+        assert!(matches!(keyed.passes[1], Pass::Effect { on: 1, .. }));
+        assert!(matches!(
+            keyed.passes[2],
+            Pass::Correct {
+                on: 1,
+                key: Key::Flat(k),
+                ..
+            } if (k - 1.0).abs() < 1e-9
+        ));
+        assert!(matches!(
+            keyed.passes[3],
+            Pass::KeyBlend {
+                on: 0,
+                top: 1,
+                key: Key::Flat(k),
+            } if (k - 0.5).abs() < 1e-9
+        ));
+
+        g.nodes[0].effect.as_mut().unwrap().on = false;
+        let off_fx = Graded::of(&g).unwrap();
+        assert_eq!(off_fx.passes.len(), 1);
+        assert!(matches!(off_fx.passes[0], Pass::Correct { .. }));
+
+        g.nodes[0].effect.as_mut().unwrap().on = true;
+        g.nodes[0].on = false;
+        assert!(Graded::of(&g).is_none());
+    }
+
+    #[test]
+    fn picture_and_grade_on_timeline_resolve_cst_use_timeline() {
+        use crate::model::{
+            ColorSpaceTransform, Effect, EffectKind, EffectType, Picture, TimelineSpace,
+            TransformGamma, TransformSpace,
+        };
+
+        let cst = || Effect {
+            kind: EffectKind::ColorSpaceTransform(ColorSpaceTransform {
+                input_color_space: Some(TransformSpace::UseTimeline),
+                input_gamma: Some(TransformGamma::UseTimeline),
+                output_color_space: Some(TransformSpace::Rec709),
+                output_gamma: Some(TransformGamma::Rec709),
+                ..ColorSpaceTransform::default()
+            }),
+            ..EffectType::ColorSpaceTransform.made()
+        };
+        let mut inner = Grade::usual([1920.0, 1080.0]);
+        inner.nodes[0].effect = Some(cst());
+        let mut layer = Grade::usual([1920.0, 1080.0]);
+        layer.nodes[0].effect = Some(cst());
+        let mut clip_grade = Grade::usual([1920.0, 1080.0]);
+        clip_grade.nodes[0].effect = Some(cst());
+        clip_grade.nodes.push(GradeNode {
+            tool: GradeTool::Compound {
+                grade: Box::new(inner),
+            },
+            ..GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [1920.0, 1080.0])
+        });
+        clip_grade.output = Some(GradeLink::picture(2));
+        clip_grade.layers.push(layer);
+        let mut pre = Grade::usual([1920.0, 1080.0]);
+        pre.nodes[0].effect = Some(cst());
+
+        let mut pic = Picture {
+            grade: Some(clip_grade),
+            pre_clip_grade: Some(pre),
+            ..Picture::default()
+        };
+        pic.on_timeline(TimelineSpace::Pq);
+
+        let check = |e: &Effect| match &e.kind {
+            EffectKind::ColorSpaceTransform(t) => {
+                assert_eq!(t.input_color_space, Some(TransformSpace::Rec2100));
+                assert_eq!(t.input_gamma, Some(TransformGamma::Rec2100St2084));
+            }
+            other => panic!("expected CST, got {other:?}"),
+        };
+        let g = pic.grade.as_ref().unwrap();
+        check(g.nodes[0].effect.as_ref().unwrap());
+        check(
+            g.nodes[1].tool.compound().unwrap().nodes[0]
+                .effect
+                .as_ref()
+                .unwrap(),
+        );
+        check(g.layers[0].nodes[0].effect.as_ref().unwrap());
+        check(
+            pic.pre_clip_grade.as_ref().unwrap().nodes[0]
+                .effect
+                .as_ref()
+                .unwrap(),
+        );
+    }
+
+    #[test]
+    fn graded_of_at_resolves_film_grain_freeze_held_frame() {
+        use crate::effect_keys::Keyed as _;
+        use crate::model::{EffectType, EffectValue};
+
+        let mut grain = EffectType::FilmGrain.made();
+        grain.put_point(EffectValue::Freeze, 105, [1.0, 0.0]);
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].effect = Some(grain);
+
+        let graded = Graded::of_at(&g, 110, 10).unwrap();
+        assert!(matches!(
+            graded.passes.as_slice(),
+            [Pass::Effect { on: 0, held: 5, .. }]
+        ));
+        let before = Graded::of_at(&g, 102, 2).unwrap();
+        assert!(matches!(
+            before.passes.as_slice(),
+            [Pass::Effect { on: 0, held: 0, .. }]
+        ));
     }
 }

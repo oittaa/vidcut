@@ -4,6 +4,8 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::effect_keys::Keyed;
+
 use super::*;
 
 /// A grade: the nodes of the color page. The picture comes in, goes through
@@ -564,6 +566,11 @@ pub struct GradeNode {
     /// The Magic Mask of a corrector. Left out when it has no clicks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub magic_mask: Option<MagicMask>,
+    /// The effect in a corrector. It runs before the corrector's primary
+    /// adjustments and curves, and its result blends with the node's key.
+    /// Left out when the node has no effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Effect>,
     /// The number of the shared node that this corrector is a copy of.
     /// Left out when it is not a copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,6 +595,7 @@ impl GradeNode {
             auto_key: false,
             windows: GradeWindow::fixed(frame),
             magic_mask: None,
+            effect: None,
             shared: None,
         }
     }
@@ -632,6 +640,7 @@ impl GradeNode {
             auto_key: false,
             windows: Vec::new(),
             magic_mask: None,
+            effect: None,
             shared: None,
         }
     }
@@ -666,6 +675,7 @@ impl GradeNode {
         let keyed = |w: &GradeWindow| w.keys.iter().any(|k| k.window != w.untracked());
         (!self.keys.is_empty() && (self.animated || self.keys.iter().any(changes)))
             || self.windows.iter().any(keyed)
+            || self.effect.as_ref().is_some_and(Effect::has_keys)
     }
 }
 

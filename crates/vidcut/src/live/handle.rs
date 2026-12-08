@@ -354,6 +354,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         timer1_origin: Timer1Origin::default(),
         guides: prefs.viewer.guides,
         scopes: prefs.viewer.scopes,
+        favorite_effects: Arc::new(prefs.favorite_effects.clone()),
         lut_folders: Arc::new(prefs.luts.folders.clone()),
         luts: Arc::default(),
         luts_read: 0,

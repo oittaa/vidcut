@@ -540,6 +540,8 @@ pub enum GradePalette {
     Sizing,
     /// The Camera Raw palette of a RAW clip.
     CameraRaw,
+    /// The video effect in the corrector: library and settings.
+    Effects,
 }
 
 /// Sidecar file operation for a Blackmagic RAW clip (`raw.sidecar`).

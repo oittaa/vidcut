@@ -472,6 +472,16 @@ pub fn run_with(
         }
         Request::PreferencesSet(patch) => answer(crate::preferences::set(patch, envelope.dry_run)?),
         Request::PreferencesReset {} => answer(crate::preferences::reset(envelope.dry_run)?),
+        Request::EffectsFavorites {
+            add,
+            remove,
+            toggle,
+        } => answer(crate::preferences::set_favorite_effects(
+            add.as_deref(),
+            remove.as_deref(),
+            toggle.as_deref(),
+            envelope.dry_run,
+        )?),
         Request::ViewerGuides {
             enabled,
             framing,

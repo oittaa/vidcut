@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::editor::Env;
+use crate::effect_keys::Keyed as _;
 use crate::error::{Error, Result};
 use crate::model::{
     Album, AlbumKind, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory,
@@ -584,6 +585,9 @@ fn frozen(p: &Project, mut g: Grade, frame: i64) -> Grade {
             for w in &mut d.windows {
                 *w = w.frozen_at(frame);
             }
+            if let Some(e) = &mut d.effect {
+                *e = e.sampled(frame as f64);
+            }
             fixed(d, Some(k));
         }
     });
@@ -602,6 +606,9 @@ fn fixed(d: &mut GradeNode, k: Option<GradeKey>) {
             GradeTool::KeyMixer { mix } => *mix = k.mix,
             _ => {}
         }
+    }
+    if let Some(e) = &mut d.effect {
+        e.keys.clear();
     }
     d.keys.clear();
     d.animated = false;
@@ -629,6 +636,9 @@ fn held(d: &mut GradeNode, frame: i64) {
     let k = d.changed_key(frame).map(|i| d.keys[i].clone());
     for w in &mut d.windows {
         *w = w.held_at(frame);
+    }
+    if let Some(e) = &mut d.effect {
+        *e = e.sampled(frame as f64);
     }
     fixed(d, k);
 }
@@ -658,6 +668,13 @@ fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) 
         };
         for k in &mut d.keys {
             k.frame += by;
+        }
+        if let Some(e) = &mut d.effect {
+            for c in &mut e.keys {
+                for k in &mut c.keys {
+                    k.frame += by;
+                }
+            }
         }
         if !(d.key_frames().iter()).any(|f| (to.first..=to.last).contains(f)) {
             held(d, to.first);
@@ -2029,6 +2046,93 @@ mod tests {
             .map(|m| m.frame)
             .collect();
         assert_eq!(frames, vec![15, 25]);
+    }
+
+    #[test]
+    fn gallery_apply_freezes_and_shifts_keyed_node_effect() {
+        use crate::model::EffectKind;
+
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let c1 = f.append("m1", 0, 50);
+        let c2 = f.append("m1", 0, 50);
+        f.ok(json!({
+            "method": "grade.effect.add",
+            "params": { "clip": c1, "node": 1, "kind": "gaussian_blur" }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.key",
+            "params": { "clip": c1, "node": 1, "at": "0f" }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.set",
+            "params": { "clip": c1, "node": 1, "at": "0f", "strength": 0.2 }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.key",
+            "params": { "clip": c1, "node": 1, "at": "10f" }
+        }));
+        f.ok(json!({
+            "method": "grade.effect.set",
+            "params": { "clip": c1, "node": 1, "at": "10f", "strength": 0.8 }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": { "still": "s1", "clips": [c2], "keyframes": "none" }
+        }));
+        let frozen_fx = f
+            .editor
+            .project()
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .grade
+            .as_ref()
+            .unwrap()
+            .nodes[0]
+            .effect
+            .as_ref()
+            .unwrap();
+        assert!(frozen_fx.keys.is_empty());
+        let EffectKind::GaussianBlur(b) = &frozen_fx.kind else {
+            panic!("expected gaussian blur");
+        };
+        assert!((b.strength.unwrap() - 0.5).abs() < 1e-6);
+
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": {
+                "still": "s1",
+                "clips": [c2],
+                "keyframes": "current_frame",
+                "at": "65f"
+            }
+        }));
+        let shifted_fx = f
+            .editor
+            .project()
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .grade
+            .as_ref()
+            .unwrap()
+            .nodes[0]
+            .effect
+            .as_ref()
+            .unwrap();
+        let ch = shifted_fx
+            .keys
+            .iter()
+            .find(|c| c.value == crate::model::EffectValue::Strength)
+            .unwrap();
+        let frames: Vec<i64> = ch.keys.iter().map(|k| k.frame).collect();
+        assert_eq!(frames, vec![10, 20]);
     }
 
     #[test]

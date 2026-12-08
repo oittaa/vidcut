@@ -379,9 +379,24 @@ impl Screen {
             .collect();
         let has_adj = adj.iter().any(|&a| a);
         let frame = (f64::from(size.0), f64::from(size.1));
+        let tl_frame = placed
+            .iter()
+            .flat_map(|c| c.iter())
+            .map(Placed::timeline_frame)
+            .next()
+            .unwrap_or(0);
         let graded = (self.timeline_grade.as_ref())
             .filter(|_| n > 0)
-            .and_then(|g| Working::graded(g, frame_back(frame)));
+            .and_then(|g| {
+                let mut g = g.clone();
+                g.on_timeline(colors);
+                Working::graded_at(
+                    &g,
+                    tl_frame,
+                    frame_back(frame),
+                    vidcut_core::place::OnFrame::plain(frame, tl_frame),
+                )
+            });
         let nests = match layers
             .iter()
             .enumerate()

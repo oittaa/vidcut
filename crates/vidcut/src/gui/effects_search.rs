@@ -1,23 +1,61 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::model::{EffectType, PluginFormat};
+use vidcut_core::model::{
+    AudioTransition, Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat,
+    TrackKind,
+};
+use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::plugins::PluginInfo;
 use vidcut_core::request::Page;
 
 use super::dialog;
-use super::effect_browser::GROUPS;
+use super::effect_browser::GROUPS as EFFECT_GROUPS;
+use super::generator_browser::CARDS as GENERATOR_CARDS;
+use super::library::{
+    ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, audio_transition_key, effect_key,
+    generator_key, plugin_key, transition_key,
+};
+use super::theme;
+use super::timeline::Side;
+use super::transition_browser::{
+    AUDIO_GROUPS as AUDIO_TRANSITION_GROUPS, GROUPS as TRANSITION_GROUPS,
+};
 use super::workspace::Workspace;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum SearchHit {
     Video(String, EffectType),
-    Audio(String, PluginFormat, String),
+    Generator(String, GeneratorKind),
+    Adjustment(String),
+    VideoTransition(String, PictureTransition),
+    AudioTransition(String, AudioTransition),
+    BuiltInAudio(String, &'static str),
+    AudioPlugin(String, PluginFormat, String),
 }
 
 impl SearchHit {
     fn label(&self) -> &str {
         match self {
-            Self::Video(label, _) | Self::Audio(label, _, _) => label,
+            Self::Video(label, _)
+            | Self::Generator(label, _)
+            | Self::Adjustment(label)
+            | Self::VideoTransition(label, _)
+            | Self::AudioTransition(label, _)
+            | Self::BuiltInAudio(label, _)
+            | Self::AudioPlugin(label, _, _) => label,
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Self::Video(_, kind) => effect_key(*kind).to_string(),
+            Self::Generator(_, kind) => generator_key(*kind).to_string(),
+            Self::Adjustment(_) => ADJUSTMENT_KEY.to_string(),
+            Self::VideoTransition(_, kind) => transition_key(kind).to_string(),
+            Self::AudioTransition(_, kind) => audio_transition_key(*kind).to_string(),
+            Self::BuiltInAudio(_, "reverb") => AUDIO_REVERB_KEY.to_string(),
+            Self::BuiltInAudio(_, _) => AUDIO_NR_KEY.to_string(),
+            Self::AudioPlugin(_, format, id) => plugin_key(*format, id),
         }
     }
 }
@@ -28,45 +66,118 @@ pub(super) struct EffectsSearch {
     text: String,
     at: usize,
     focus: bool,
+    favorites: bool,
 }
 
-fn found(text: &str, video: bool, plugins: &[PluginInfo]) -> Vec<SearchHit> {
+#[derive(Default)]
+struct SearchScope {
+    video_effects: bool,
+    generators: bool,
+    video_transitions: bool,
+    audio_transitions: bool,
+    audio_nr: bool,
+    audio_reverb: bool,
+    favorites_only: bool,
+}
+
+fn found(
+    text: &str,
+    scope: &SearchScope,
+    plugins: &[PluginInfo],
+    favorites: &[String],
+) -> Vec<SearchHit> {
     let text = text.trim().to_lowercase();
-    let mut hits: Vec<(bool, SearchHit)> = Vec::new();
-    if video {
-        for (group, cards) in GROUPS {
+    let is_fav = |key: &str| favorites.iter().any(|k| k == key);
+    let mut hits: Vec<(bool, bool, SearchHit)> = Vec::new();
+    let mut push_if = |label: &str, extra: &str, hit: SearchHit| {
+        let fav = is_fav(&hit.key());
+        if scope.favorites_only && !fav {
+            return;
+        }
+        let name = label.to_lowercase();
+        if name.contains(&text) || extra.to_lowercase().contains(&text) {
+            hits.push((!name.starts_with(&text), !fav, hit));
+        }
+    };
+    if scope.video_effects {
+        for (group, cards) in EFFECT_GROUPS {
             for (label, kind) in cards {
-                let name = label.to_lowercase();
-                if name.contains(&text) || group.to_lowercase().contains(&text) {
-                    hits.push((
-                        !name.starts_with(&text),
-                        SearchHit::Video((*label).to_string(), *kind),
-                    ));
-                }
+                push_if(label, group, SearchHit::Video((*label).to_string(), *kind));
             }
         }
     }
-    for info in plugins {
-        let name = info.name.to_lowercase();
-        let cat = info.category.to_lowercase();
-        let fmt = info.format.label().to_lowercase();
-        if name.contains(&text) || cat.contains(&text) || fmt.contains(&text) {
-            hits.push((
-                !name.starts_with(&text),
-                SearchHit::Audio(
-                    format!("{} ({})", info.name, info.format.label()),
-                    info.format,
-                    info.id.clone(),
-                ),
-            ));
+    if scope.generators {
+        push_if(
+            Clip::ADJUSTMENT_CLIP,
+            "effects adjustment",
+            SearchHit::Adjustment(Clip::ADJUSTMENT_CLIP.to_string()),
+        );
+        for (label, kind) in GENERATOR_CARDS {
+            push_if(
+                label,
+                "generators",
+                SearchHit::Generator((*label).to_string(), kind),
+            );
         }
     }
-    hits.sort_by_key(|(later, _)| *later);
-    hits.into_iter().map(|(_, hit)| hit).collect()
+    if scope.video_transitions {
+        for (group, cards) in TRANSITION_GROUPS {
+            for (label, kind) in cards {
+                push_if(
+                    label,
+                    &format!("video transition {group}"),
+                    SearchHit::VideoTransition((*label).to_string(), kind.clone()),
+                );
+            }
+        }
+    }
+    if scope.audio_transitions {
+        for (group, cards) in AUDIO_TRANSITION_GROUPS {
+            for &(label, kind) in cards {
+                push_if(
+                    label,
+                    &format!("audio transition dissolve fade {group}"),
+                    SearchHit::AudioTransition(label.to_string(), kind),
+                );
+            }
+        }
+    }
+    if scope.audio_nr {
+        push_if(
+            "Noise Reduction",
+            "audio sound effect",
+            SearchHit::BuiltInAudio("Noise Reduction".to_string(), "noise_reduction"),
+        );
+    }
+    if scope.audio_reverb {
+        push_if(
+            "Reverb",
+            "audio sound effect",
+            SearchHit::BuiltInAudio("Reverb".to_string(), "reverb"),
+        );
+    }
+    for info in plugins {
+        let label = format!("{} ({})", info.name, info.format.label());
+        let extra = format!("{} {} audio sound", info.category, info.format.label());
+        push_if(
+            &info.name,
+            &extra,
+            SearchHit::AudioPlugin(label, info.format, info.id.clone()),
+        );
+    }
+    hits.sort_by_key(|(later, not_fav, _)| (*later, *not_fav));
+    hits.into_iter().map(|(_, _, hit)| hit).collect()
+}
+
+fn search_allowed(page: Page) -> bool {
+    matches!(page, Page::Cut | Page::Edit | Page::Color | Page::Audio)
 }
 
 impl Workspace {
     pub(super) fn open_effects_search(&mut self) {
+        if !search_allowed(self.effects_page.page) {
+            return;
+        }
         let s = &mut self.effects_search;
         s.open = true;
         s.focus = true;
@@ -81,6 +192,16 @@ impl Workspace {
         self.effects_search.open
     }
 
+    fn color_effect_target(&self) -> Option<(GradeOf, u32)> {
+        if self.effects_page.page != Page::Color {
+            return None;
+        }
+        let (of, _, stored) = self.grade_shown()?;
+        let n = self.current_grade_node(&stored).or(Some(1))?;
+        let d = stored.node(n)?;
+        (!d.locked && matches!(d.tool, GradeTool::Corrector(_))).then_some((of, n))
+    }
+
     fn effects_search_clips(&self) -> Vec<String> {
         let under = || {
             let p = self.project()?;
@@ -88,25 +209,144 @@ impl Workspace {
         };
         match self.effects_page.page {
             Page::Color => self.color_clip().into_iter().collect(),
-            _ if self.snap.selection.clips.is_empty() => under().into_iter().collect(),
-            _ => self.pictured_selection(),
+            Page::Cut | Page::Edit if self.snap.selection.clips.is_empty() => {
+                under().into_iter().collect()
+            }
+            Page::Cut | Page::Edit => self.pictured_selection(),
+            Page::Audio | Page::Effects | Page::Export => Vec::new(),
         }
+    }
+
+    fn audio_search_clips(&self) -> Vec<String> {
+        let selected = self.audio_selection();
+        if !selected.is_empty() {
+            return selected;
+        }
+        if !self.snap.selection.clips.is_empty() {
+            return Vec::new();
+        }
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
+        let at = self.snap.timeline.position;
+        p.tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio && !t.locked)
+            .flat_map(|t| t.clips.iter())
+            .find(|c| c.audio.is_some() && c.start <= at && at < c.end())
+            .map(|c| vec![c.id.clone()])
+            .unwrap_or_default()
+    }
+
+    fn reverb_clips(&self, audio_clips: &[String]) -> Vec<String> {
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
+        audio_clips
+            .iter()
+            .filter(|id| {
+                p.find_clip(id).is_some_and(|(ti, _)| {
+                    p.tracks[ti].format.channels() <= vidcut_core::reverb::MOST_CHANNELS
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn audio_dissolve_params(
+        &self,
+        audio_clips: &[String],
+        kind: AudioTransition,
+    ) -> serde_json::Value {
+        if !audio_clips.is_empty() {
+            return json!({
+                "at": self.snap.timeline.position,
+                "clips": audio_clips,
+                "picture": false,
+                "sound": true,
+                "audio_transition": kind,
+            });
+        }
+        json!({
+            "at": self.snap.timeline.position,
+            "picture": false,
+            "sound": true,
+            "audio_transition": kind,
+        })
     }
 
     pub(super) fn effects_search_window(&mut self, ctx: &egui::Context) {
         if !self.effects_search.open {
             return;
         }
+        let page = self.effects_page.page;
+        if !search_allowed(page) {
+            self.effects_search.open = false;
+            return;
+        }
+        let color_target = self.color_effect_target();
         let clips = self.effects_search_clips();
-        let audio_clips = self.audio_selection();
+        let audio_clips = if page == Page::Color {
+            Vec::new()
+        } else {
+            self.audio_search_clips()
+        };
+        let reverb_clips = self.reverb_clips(&audio_clips);
         let plugins = if audio_clips.is_empty() {
             Vec::new()
         } else {
             self.plugins_ui.enabled_plugins()
         };
+        let has_video_track = self.project().is_some_and(|p| {
+            p.tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Video && !t.clips.is_empty())
+        });
+        let has_audio_track = self.project().is_some_and(|p| {
+            p.tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Audio && !t.clips.is_empty())
+        });
+        let audio_only_edit = self.timeline.edit.is_some_and(|e| e.side == Side::Audio);
+        let has_selection = !self.snap.selection.clips.is_empty();
+        let scope = match page {
+            Page::Color => SearchScope {
+                video_effects: color_target.is_some(),
+                favorites_only: self.effects_search.favorites,
+                ..SearchScope::default()
+            },
+            Page::Audio => SearchScope {
+                audio_transitions: !audio_clips.is_empty() || has_audio_track,
+                audio_nr: !audio_clips.is_empty(),
+                audio_reverb: !reverb_clips.is_empty(),
+                favorites_only: self.effects_search.favorites,
+                ..SearchScope::default()
+            },
+            Page::Cut | Page::Edit => SearchScope {
+                video_effects: !clips.is_empty(),
+                generators: true,
+                video_transitions: !audio_only_edit
+                    && if has_selection {
+                        !clips.is_empty()
+                    } else {
+                        has_video_track
+                    },
+                audio_transitions: if has_selection {
+                    !audio_clips.is_empty()
+                } else {
+                    has_audio_track
+                },
+                audio_nr: !audio_clips.is_empty(),
+                audio_reverb: !reverb_clips.is_empty(),
+                favorites_only: self.effects_search.favorites,
+            },
+            Page::Effects | Page::Export => SearchScope::default(),
+        };
+        let favorites = self.snap.favorite_effects.clone();
         let s = &mut self.effects_search;
         let mut open = true;
         let mut add: Option<SearchHit> = None;
+        let mut toggle_fav: Option<String> = None;
         let mut changed = false;
         let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let (up, down, enter) = ctx.input(|i| {
@@ -116,17 +356,28 @@ impl Workspace {
                 i.key_pressed(egui::Key::Enter),
             )
         });
+        let mut scope = scope;
         dialog::window(ctx, "Effects Search", &mut open, |ui| {
             dialog::form(ui, "effects-search-form", |ui| {
                 dialog::row(ui, "Find", |ui| {
-                    if dialog::search_line(ui, &mut s.text, &mut s.focus, 260.0) {
-                        s.at = 0;
-                        changed = true;
-                    }
+                    ui.horizontal(|ui| {
+                        if dialog::search_line(ui, &mut s.text, &mut s.focus, 220.0) {
+                            s.at = 0;
+                            changed = true;
+                        }
+                        if ui.toggle_value(&mut s.favorites, "Favorites").clicked() {
+                            s.at = 0;
+                            changed = true;
+                            scope.favorites_only = s.favorites;
+                        }
+                    });
                 });
             });
-            let found = found(&s.text, !clips.is_empty(), &plugins);
+            let found = found(&s.text, &scope, &plugins, &favorites);
             let last = found.len().saturating_sub(1);
+            if s.at > last {
+                s.at = last;
+            }
             if down {
                 s.at = (s.at + 1).min(last);
             }
@@ -136,7 +387,7 @@ impl Workspace {
             let room = ui.spacing();
             let text = ui.text_style_height(&egui::TextStyle::Body);
             let row = room.interact_size.y.max(text + 2.0 * room.button_padding.y);
-            let rows = GROUPS.iter().map(|(_, cards)| cards.len()).sum::<usize>() as f32;
+            let rows = 10.0;
             let height = rows * row + (rows - 1.0) * room.item_spacing.y;
             egui::ScrollArea::vertical()
                 .min_scrolled_height(height)
@@ -147,14 +398,36 @@ impl Workspace {
                         ui.label("No Results Found");
                     }
                     for (k, hit) in found.iter().enumerate() {
-                        let row = ui.selectable_label(k == s.at, hit.label());
-                        if k == s.at && (up || down || changed) {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() {
-                            s.at = k;
-                            add = Some(hit.clone());
-                        }
+                        let key = hit.key();
+                        let is_fav = favorites.iter().any(|f| f == &key);
+                        ui.horizontal(|ui| {
+                            let star_color = if is_fav {
+                                egui::Color32::from_rgb(240, 190, 50)
+                            } else {
+                                theme::colors().text_dim
+                            };
+                            let star =
+                                egui::RichText::new(egui_phosphor::regular::STAR).color(star_color);
+                            if ui
+                                .add(egui::Button::new(star).frame(false))
+                                .on_hover_text(if is_fav {
+                                    "Remove Favorite"
+                                } else {
+                                    "Add Favorite"
+                                })
+                                .clicked()
+                            {
+                                toggle_fav = Some(key);
+                            }
+                            let row = ui.selectable_label(k == s.at, hit.label());
+                            if k == s.at && (up || down || changed) {
+                                row.scroll_to_me(None);
+                            }
+                            if row.clicked() {
+                                s.at = k;
+                                add = Some(hit.clone());
+                            }
+                        });
                     }
                 });
             let picked = found.get(s.at).cloned();
@@ -166,14 +439,63 @@ impl Workspace {
                 cancel |= ui.button("Cancel").clicked();
             });
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if add.is_some() || cancel || !open {
             self.effects_search.open = false;
         }
+        let gap = page == Page::Edit;
+        let at = self.snap.timeline.position;
         match add {
-            Some(SearchHit::Video(_, kind)) if !clips.is_empty() => {
-                self.send("effects.add", json!({ "clips": clips, "kind": kind }));
+            Some(SearchHit::Video(_, kind)) => {
+                if let Some((of, n)) = color_target {
+                    let mut p = of.fields("clip");
+                    p.insert("node".into(), json!(n));
+                    p.insert("kind".into(), json!(kind));
+                    self.send("grade.effect.add", serde_json::Value::Object(p));
+                } else if !clips.is_empty() {
+                    self.send("effects.add", json!({ "clips": clips, "kind": kind }));
+                }
             }
-            Some(SearchHit::Audio(_, format, id)) if !audio_clips.is_empty() => {
+            Some(SearchHit::Generator(_, kind)) => {
+                let mut p = json!({ "kind": kind, "at": at });
+                if gap {
+                    p["gap"] = json!(true);
+                }
+                self.send("generators.add", p);
+            }
+            Some(SearchHit::Adjustment(_)) => {
+                let mut p = json!({ "at": at });
+                if gap {
+                    p["gap"] = json!(true);
+                }
+                self.send("adjustment.add", p);
+            }
+            Some(SearchHit::VideoTransition(_, kind)) => {
+                let p = self
+                    .selected_transition_params(&kind)
+                    .unwrap_or_else(|| json!({ "at": at, "transition": kind, "sound": false }));
+                self.send_asking("edit.dissolve", p);
+            }
+            Some(SearchHit::AudioTransition(_, kind)) => {
+                let p = self
+                    .selected_audio_transition_params(kind)
+                    .unwrap_or_else(|| self.audio_dissolve_params(&audio_clips, kind));
+                self.send_asking("edit.dissolve", p);
+            }
+            Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
+                self.send(
+                    "clip.set",
+                    json!({ "clips": reverb_clips, "reverb": { "on": true } }),
+                );
+            }
+            Some(SearchHit::BuiltInAudio(_, field)) if !audio_clips.is_empty() => {
+                let mut p = json!({ "clips": audio_clips });
+                p[field] = json!({ "on": true });
+                self.send("clip.set", p);
+            }
+            Some(SearchHit::AudioPlugin(_, format, id)) if !audio_clips.is_empty() => {
                 self.send(
                     "plugins.add",
                     json!({ "clips": audio_clips, "plugin": id, "format": format }),
@@ -181,5 +503,114 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_search_covers_generators_adjustment_transitions_and_audio_fx() {
+        let scope = SearchScope {
+            video_effects: true,
+            generators: true,
+            video_transitions: true,
+            audio_transitions: true,
+            audio_nr: true,
+            audio_reverb: true,
+            favorites_only: false,
+        };
+        let all = found("", &scope, &[], &[]);
+        assert!(all.iter().any(|h| matches!(h, SearchHit::Adjustment(_))));
+        assert!(
+            all.iter()
+                .any(|h| matches!(h, SearchHit::Generator(_, GeneratorKind::SolidColor)))
+        );
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::VideoTransition(_, PictureTransition::Dissolve)
+        )));
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Plus3Db)
+        )));
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::ZeroDb)
+        )));
+        assert!(all.iter().any(|h| matches!(
+            h,
+            SearchHit::AudioTransition(_, kind)
+                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Minus3Db)
+        )));
+        assert!(
+            all.iter()
+                .any(|h| matches!(h, SearchHit::BuiltInAudio(_, "noise_reduction")))
+        );
+        assert!(
+            all.iter()
+                .any(|h| matches!(h, SearchHit::BuiltInAudio(_, "reverb")))
+        );
+    }
+
+    #[test]
+    fn effects_search_filters_and_prioritizes_favorites() {
+        let scope = SearchScope {
+            video_effects: true,
+            generators: true,
+            video_transitions: true,
+            audio_transitions: true,
+            audio_nr: false,
+            audio_reverb: false,
+            favorites_only: false,
+        };
+        let favs = vec![
+            "effect:vignette".to_string(),
+            "generator:window".to_string(),
+            "audio_transition:cross_fade_0db".to_string(),
+        ];
+        let all = found("", &scope, &[], &favs);
+        assert_eq!(all[0].key(), "effect:vignette");
+        assert_eq!(all[1].key(), "generator:window");
+        assert_eq!(all[2].key(), "audio_transition:cross_fade_0db");
+
+        let only_fav = SearchScope {
+            favorites_only: true,
+            ..scope
+        };
+        let filtered = found("", &only_fav, &[], &favs);
+        let keys: Vec<String> = filtered.iter().map(SearchHit::key).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "effect:vignette",
+                "generator:window",
+                "audio_transition:cross_fade_0db"
+            ]
+        );
+    }
+
+    #[test]
+    fn effects_search_color_scope_shows_only_video_effects() {
+        let scope = SearchScope {
+            video_effects: true,
+            ..SearchScope::default()
+        };
+        let hits = found("", &scope, &[], &[]);
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| matches!(h, SearchHit::Video(_, _))));
+    }
+
+    #[test]
+    fn effects_search_excludes_export_and_effects_pages() {
+        assert!(search_allowed(Page::Cut));
+        assert!(search_allowed(Page::Edit));
+        assert!(search_allowed(Page::Color));
+        assert!(search_allowed(Page::Audio));
+        assert!(!search_allowed(Page::Export));
+        assert!(!search_allowed(Page::Effects));
     }
 }

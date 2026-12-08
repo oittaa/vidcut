@@ -64,6 +64,7 @@
   - vidcut: the Keyframes badge shows when the keyframes do not all have the values of the node. It stays until the last keyframe goes (`animated` of the node).
   - vidcut: the Key badge shows when the Key Output is not at its usual values.
   - vidcut: each palette has its own badge (p. 3390). The Qualifier badge shows when the HSL values are not at their usual values.
+  - vidcut: a corrector with a node effect shows an fx badge with the name of the effect.
 - **Thumbnails** (pp. 3385, 3390):
   - Each corrector node has a thumbnail. The badges are under the thumbnail (p. 3390).
   - Show Thumbnails in the option menu of the Node Editor turns the thumbnails off or on. Without thumbnails, the nodes are shorter (p. 3385).
@@ -247,10 +248,18 @@
   - A locked corrector refuses a typed Contrast, a typed Key Output Gain and Reset Node Grade. The field shows the typed value, then the stored value again.
   - A locked node can still be deleted, moved and turned off or on. Alt+S adds a node after it.
   - vidcut: `grade.set` with `locked`. Lock Node in the menu of each node has a check mark. A locked node shows a lock badge at its right. In List View, the lock of its row shows it.
-  - vidcut: a locked node refuses `grade.set` of its values, its Key Output, and its mixer kind or mode. It also refuses `grade.clear` with `node`, `grade.printer`, `grade.paste`, `grade.swap` and the keyframe requests.
+  - vidcut: a locked node refuses `grade.set` of its values, its Key Output, and its mixer kind or mode. It also refuses `grade.clear` with `node`, `grade.printer`, `grade.paste`, `grade.swap`, `grade.effect.*` and the keyframe requests.
   - vidcut: the palette of a locked node drops each change. Its controls show the stored values again.
   - vidcut: Reset Grades and Keep Nodes and the keyframe requests for all nodes skip a locked node.
   - vidcut: a lock on a mixer works as the manual says. A locked node takes a new label.
+- **Node effects** (pp. 3408, 3525–3526):
+  - A corrector node can hold one video effect (`grade.effect.add`, `grade.effect.set`, `grade.effect.key`, `grade.effect.reset` and `grade.effect.remove`).
+  - `grade.add` with `effect` adds a corrector with that effect. A second `grade.effect.add` replaces the effect of the node.
+  - The effect runs first inside the node, before Primaries, Curves, Soft Clip and Despill. The node key blends the combined node result once against the node input.
+  - A node effect uses the node key and accepts no separate effect mask.
+  - The Effects palette of the Color page shows Library and Settings views. Remove Effect in the menu of a corrector removes its effect.
+  - `grade.clear` with `palette: "effects"` resets the effect of the node. A full node reset removes the effect.
+  - Copy, paste, swap, shared nodes, node thumbnails, curve histograms and OpenTimelineIO keep the effect and its keyframes.
 - **Ripple Node Changes** (pp. 3372–3373):
   - Color > Ripple Node Changes to Selected Clips gives the changes of a node of the current clip to the selected clips (p. 3372).
   - The changes go to the node of the same number. A clip with no node of that number takes no change (p. 3372).

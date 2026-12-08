@@ -115,8 +115,17 @@ fn on_window_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) {
     }
 }
 
+fn effect_type(v: &Value) -> Option<&str> {
+    v.get("effect")?.get("kind")?.as_str()
+}
+
+fn effect_keys_path(path: &[Step]) -> bool {
+    matches!(path, [Step::Key(e), Step::Key(k)] if e == "effect" && k == "keys")
+}
+
 fn whole(at: &[Step]) -> bool {
     window_keys(at).is_some()
+        || effect_keys_path(at)
         || match at {
             [.., Step::Key(k), Step::At(_)] => WHOLE_LISTS.contains(&k.as_str()),
             [.., Step::Key(k)] => WHOLE_CURVES.contains(&k.as_str()),
@@ -155,6 +164,10 @@ fn changed(was: &Value, now: &Value) -> Vec<Vec<Step>> {
     let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
     for k in keys.into_iter().filter(|k| !KEPT.contains(&k.as_str())) {
         let at = [Step::Key(k.clone())];
+        if k == "effect" && effect_type(was) != effect_type(now) {
+            out.push(at.to_vec());
+            continue;
+        }
         match WHOLE.contains(&k.as_str()) {
             true if a.get(k) != b.get(k) => out.push(at.to_vec()),
             true => {}
@@ -210,6 +223,10 @@ pub fn ripple(
         return Ok(Vec::new());
     }
     let keys_whole = (paths.iter()).any(|p| part(p).is_some_and(|k| WHOLE.contains(&k)));
+    let src_effect = effect_type(&now);
+    let effect_whole = paths
+        .iter()
+        .any(|p| matches!(p.as_slice(), [Step::Key(k)] if k == "effect"));
     let mut rippled = Vec::new();
     for one in to.iter().filter(|o| *o != from) {
         let GradeOf::Clip(id, _) = one else {
@@ -220,7 +237,11 @@ pub fn ripple(
             continue;
         }
         let mut v = json(&grade::copy(p, one, n)?)?;
+        let skip_effect = !effect_whole && effect_type(&v) != src_effect;
         for path in &paths {
+            if skip_effect && part(path) == Some("effect") {
+                continue;
+            }
             took(&mut v, &now, path);
         }
         if !keys_whole {
@@ -234,4 +255,76 @@ pub fn ripple(
         rippled.push(id.clone());
     }
     Ok(rippled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect_keys::Keyed;
+    use crate::model::{EffectKind, EffectType, EffectValue};
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let c1 = f.append("m1", 0, 24);
+        let c2 = f.append("m1", 0, 24);
+        let c3 = f.append("m1", 0, 24);
+        let mut p = f.editor.project().clone();
+        let g1 = GradeOf::Clip(c1.clone(), 1);
+        let g2 = GradeOf::Clip(c2.clone(), 1);
+        let g3 = GradeOf::Clip(c3.clone(), 1);
+        grade::effect_add(&mut p, &g1, 1, EffectType::GaussianBlur).unwrap();
+        grade::effect_add(&mut p, &g2, 1, EffectType::GaussianBlur).unwrap();
+        grade::effect_add(&mut p, &g3, 1, EffectType::Vignette).unwrap();
+        let before = grade::copy(&p, &g1, 1).unwrap();
+        let mut blur_change = crate::request::EffectChange::default();
+        blur_change.values.strength = Some(0.8);
+        grade::effect_set(&mut p, &g1, 1, &blur_change, None).unwrap();
+        ripple(&mut p, &g1, 1, &before, &[g2.clone(), g3.clone()]).unwrap();
+        let e2 = grade::stored(&p, &g2)
+            .unwrap()
+            .node(1)
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .clone();
+        let e3 = grade::stored(&p, &g3)
+            .unwrap()
+            .node(1)
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert!(matches!(e2.kind, EffectKind::GaussianBlur(b) if b.strength == Some(0.8)));
+        assert!(matches!(e3.kind, EffectKind::Vignette(_)));
+        let before_swap = grade::copy(&p, &g1, 1).unwrap();
+        let (ti, ci) = p.find_clip(&c2).unwrap();
+        p.tracks[ti].clips[ci]
+            .picture
+            .as_mut()
+            .unwrap()
+            .grade
+            .as_mut()
+            .unwrap()
+            .nodes[0]
+            .effect
+            .as_mut()
+            .unwrap()
+            .put_point(EffectValue::Strength, 5, [0.4, 0.0]);
+        grade::effect_add(&mut p, &g1, 1, EffectType::Glow).unwrap();
+        ripple(&mut p, &g1, 1, &before_swap, std::slice::from_ref(&g2)).unwrap();
+        let e2_after = grade::stored(&p, &g2)
+            .unwrap()
+            .node(1)
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert!(matches!(e2_after.kind, EffectKind::Glow(_)));
+        assert!(e2_after.keys.is_empty());
+    }
 }
