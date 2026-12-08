@@ -1730,21 +1730,24 @@ pub enum Request {
     /// change takes no take requests but `take.finalize`.
     #[serde(rename = "take.create")]
     TakeCreate { clip: ClipRef },
-    /// Add a take to a take selector: media or a compound clip of the Media
-    /// Pool. A clip that is not a take selector becomes one. The new take
-    /// goes in use, as with `take.select`. A picture with a linked sound
-    /// clip takes no media with no sound. It takes a compound clip with no
-    /// sound. The media of a take has each audio stream and channel that its
-    /// sound clips use. Returns its number as `take`.
+    /// Add a take to a take selector: media, a compound clip or a timeline of
+    /// the Media Pool. A clip that is not a take selector becomes one. The new
+    /// take goes in use, as with `take.select`. A picture with a linked sound
+    /// clip takes no media with no sound. It takes a compound clip or timeline
+    /// with no sound. The media of a take has each audio stream and channel
+    /// that its sound clips use. Returns its number as `take`.
     #[serde(rename = "take.add")]
     TakeAdd {
         clip: ClipRef,
-        /// Media id (`m1`). Not with `compound`.
+        /// Media id (`m1`). Not with `compound` or `timeline`.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         media: String,
         /// A compound clip of the Media Pool, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the Media Pool, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// The part of the source, as TimeSpecs from its start. Left out:
         /// its marks, else all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3616,7 +3619,7 @@ pub enum Request {
     },
     /// Mark Clip (X): set timeline In and Out around the clip (or gap) at `at`
     /// (the playhead) on the lowest track. With `auto_select`, skips tracks
-    /// with Auto Select off.
+    /// with Auto Select off. With `timeline`, marks that timeline's In and Out.
     #[serde(rename = "marks.clip")]
     MarksClip {
         #[serde(default)]
@@ -3624,6 +3627,9 @@ pub enum Request {
         /// Skip tracks with Auto Select off (Edit page).
         #[serde(default)]
         auto_select: bool,
+        /// A project timeline, by id or name. Default: the open timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
@@ -7278,12 +7284,16 @@ pub enum Request {
         /// The viewer to match from. Default: the viewer with the focus.
         #[serde(default)]
         viewer: Option<ViewerMode>,
-        /// Open the clip inside a compound clip (Match Frame to Source
-        /// Clip). From Source Clip: the clip inside the compound clip at the
-        /// source playhead, and the timeline playhead stays.
+        /// Open the clip inside a compound clip or nested timeline (Match Frame
+        /// to Source Clip). From Source Clip: the clip inside the compound clip
+        /// or timeline at the source playhead, and the timeline playhead stays.
         #[serde(default)]
         inner: bool,
     },
+    /// Swap the timeline loaded in the Source Viewer with the open timeline
+    /// (Ctrl+Page Up). Refused when no timeline is open in the Source Viewer.
+    #[serde(rename = "viewer.swap")]
+    ViewerSwap {},
     /// Play the viewer (`speed` < 0 plays backwards). With `viewer`, switch to it first.
     #[serde(rename = "player.play")]
     PlayerPlay {

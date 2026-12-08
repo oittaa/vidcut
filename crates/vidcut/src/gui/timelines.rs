@@ -1,14 +1,20 @@
-use eframe::egui::{self, RichText, Sense};
+use eframe::egui::{
+    self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, vec2,
+};
 use serde_json::{Value, json};
 use vidcut_core::Project;
-use vidcut_core::model::TimelineSettings;
+use vidcut_core::model::{TimelineSettings, TrackKind};
 use vidcut_core::ops::{AUDIO_TRACKS, VIDEO_TRACKS};
+use vidcut_core::request::PoolMode;
 use vidcut_core::time::format_timecode;
 
 use super::dialog;
 use super::project::Format;
 use super::theme;
-use super::workspace::Workspace;
+use super::workspace::{PoolHover, Workspace};
+
+const STRIP_HEADER: f32 = 20.0;
+const STRIP_BODY: f32 = 54.0;
 
 struct NewTimeline {
     name: String,
@@ -17,6 +23,8 @@ struct NewTimeline {
     audio: u32,
     use_project: bool,
     format: Format,
+    clips: Vec<Value>,
+    use_marks: bool,
 }
 
 struct EditTimeline {
@@ -46,6 +54,12 @@ fn has_clips(p: &Project, id: &str) -> bool {
         .any(|(t, s)| t.id == id && s.tracks.iter().any(|t| !t.clips.is_empty()))
 }
 
+fn length_frames(p: &Project, id: &str) -> i64 {
+    p.sheets()
+        .find(|(t, _)| t.id == id)
+        .map_or(0, |(_, s)| s.end())
+}
+
 fn length(p: &Project, id: &str) -> String {
     let Some((t, s)) = p.sheets().find(|(t, _)| t.id == id) else {
         return String::new();
@@ -69,6 +83,10 @@ pub(super) fn timeline_title(p: &Project) -> String {
 
 impl Workspace {
     pub(super) fn open_new_timeline(&mut self) {
+        self.open_new_timeline_with(Vec::new());
+    }
+
+    pub(super) fn open_new_timeline_with(&mut self, clips: Vec<Value>) {
         let Some(p) = self.project() else { return };
         let own = TimelineSettings::of(&p.settings);
         self.timelines_ui.new = Some(NewTimeline {
@@ -78,7 +96,65 @@ impl Workspace {
             audio: 1,
             use_project: true,
             format: Format::of_timeline(p, own, None),
+            clips,
+            use_marks: true,
         });
+    }
+
+    pub(super) fn selected_timeline_sources(&self, clicked: Option<(&str, &str)>) -> Vec<Value> {
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
+        let in_selection = match clicked {
+            Some(("timeline", id)) => self.bins.selected_timelines.iter().any(|x| x == id),
+            Some(("compound", id)) => self.bins.selected_compounds.iter().any(|x| x == id),
+            Some(("media", id)) => self.snap.selection.media.iter().any(|x| x == id),
+            _ => true,
+        };
+        if !in_selection && let Some((kind, id)) = clicked {
+            return vec![json!({ kind: id })];
+        }
+        let needle = self.search.to_lowercase();
+        let bin = self.snap.pool.bin.as_str();
+        let mut out = Vec::new();
+        for t in p.timelines.iter().filter(|t| match needle.is_empty() {
+            true => t.bin == bin,
+            false => t.name.to_lowercase().contains(&needle),
+        }) {
+            if self.bins.selected_timelines.iter().any(|x| x == &t.id) {
+                out.push(json!({ "timeline": t.id }));
+            }
+        }
+        for k in p.pool_compounds().filter(|k| match needle.is_empty() {
+            true => k.bin == bin,
+            false => k.name.to_lowercase().contains(&needle),
+        }) {
+            if self.bins.selected_compounds.iter().any(|x| x == &k.id) {
+                out.push(json!({ "compound": k.id }));
+            }
+        }
+        for id in self.snap.pool.media(p) {
+            let Some(m) = p.media(&id) else {
+                continue;
+            };
+            let shown = match needle.is_empty() {
+                true => m.bin == bin,
+                false => m.name.to_lowercase().contains(&needle),
+            };
+            if shown
+                && m.subtitles.is_none()
+                && m.matte.is_none()
+                && self.snap.selection.media.iter().any(|x| x == &m.id)
+            {
+                out.push(json!({ "media": m.id }));
+            }
+        }
+        if out.is_empty()
+            && let Some((kind, id)) = clicked
+        {
+            out.push(json!({ kind: id }));
+        }
+        out
     }
 
     pub(super) fn open_timeline_settings(&mut self, id: &str) {
@@ -113,6 +189,23 @@ impl Workspace {
         }
         if ui.button("Open in Timeline with Source Viewer").clicked() {
             self.open_timeline_with_source_viewer(id);
+            ui.close();
+        }
+        if ui.button("Create Timeline Using Selected Clips…").clicked() {
+            let clips = self.selected_timeline_sources(Some(("timeline", id)));
+            self.open_new_timeline_with(clips);
+            ui.close();
+        }
+        let marked = self.project().is_some_and(|p| {
+            p.sheets()
+                .find(|(t, _)| t.id == id)
+                .is_some_and(|(_, s)| !s.marks.is_empty())
+        });
+        if ui
+            .add_enabled(marked, egui::Button::new("Clear In and Out"))
+            .clicked()
+        {
+            self.send("media.marks.clear", json!({ "timeline": id }));
             ui.close();
         }
         self.link_offline_menu_for(ui, id);
@@ -151,12 +244,24 @@ impl Workspace {
         let highlighted = self.timeline.stacked.highlighted_timeline.clone();
         let stacked = self.stacked_active();
         let active_tab = self.timeline.stacked.active_timeline().map(str::to_string);
+        if self.snap.pool.view == PoolMode::Filmstrip {
+            for (id, name) in shown {
+                let on = open.as_deref() == Some(id.as_str())
+                    && p.compound_path.is_empty()
+                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
+                let lit = highlighted.as_deref() == Some(id.as_str());
+                self.timeline_filmstrip(ui, p, &id, &name, on, lit);
+            }
+            ui.separator();
+            return true;
+        }
         ui.horizontal_wrapped(|ui| {
             for (id, name) in shown {
                 let on = open.as_deref() == Some(id.as_str())
                     && p.compound_path.is_empty()
                     && (!stacked || active_tab.as_deref() == Some(id.as_str()));
                 let lit = highlighted.as_deref() == Some(id.as_str());
+                let picked = self.bins.selected_timelines.contains(&id);
                 let text = format!(
                     "{}  {name}  {}",
                     egui_phosphor::regular::FILM_STRIP,
@@ -170,10 +275,13 @@ impl Workspace {
                     RichText::new(text)
                 };
                 let r = ui
-                    .selectable_label(on || lit, label)
+                    .selectable_label(on || lit || picked, label)
                     .interact(Sense::click_and_drag());
-                if r.clicked() && lit {
-                    self.timeline.stacked.highlighted_timeline = None;
+                if r.clicked() {
+                    if lit {
+                        self.timeline.stacked.highlighted_timeline = None;
+                    }
+                    self.click_pool_timeline(ui, &id);
                 }
                 if r.double_clicked() && !on {
                     self.timeline.stacked.highlighted_timeline = None;
@@ -181,8 +289,9 @@ impl Workspace {
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
-                    && let Ok(len) = vidcut_core::ops::nested::placeable(p, &id)
                 {
+                    let len = vidcut_core::ops::nested::placeable(p, &id)
+                        .unwrap_or_else(|_| length_frames(p, &id).max(1));
                     self.start_compound_drag((&id, true), &name, len, press);
                 }
                 r.context_menu(|ui| self.timeline_menu(ui, &id));
@@ -190,6 +299,144 @@ impl Workspace {
         });
         ui.separator();
         true
+    }
+
+    fn click_pool_timeline(&mut self, ui: &egui::Ui, id: &str) {
+        if ui.input(|i| i.modifiers.command) {
+            if let Some(i) = self.bins.selected_timelines.iter().position(|x| x == id) {
+                self.bins.selected_timelines.remove(i);
+            } else {
+                self.bins.selected_timelines.push(id.to_string());
+            }
+        } else {
+            self.bins.selected_compounds.clear();
+            self.bins.selected_timelines = vec![id.to_string()];
+        }
+    }
+
+    fn timeline_filmstrip(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        id: &str,
+        name: &str,
+        on: bool,
+        lit: bool,
+    ) {
+        let Some((tl, sheet)) = p.sheets().find(|(t, _)| t.id == id) else {
+            return;
+        };
+        let fmt = tl.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
+        let frames = sheet.end();
+        let size = vec2(ui.available_width(), STRIP_BODY + STRIP_HEADER);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let header = Rect::from_min_size(rect.min, vec2(rect.width(), STRIP_HEADER - 2.0));
+        let film = Rect::from_min_max(Pos2::new(rect.left(), header.bottom() + 2.0), rect.max);
+        let hovered_frame = resp.hover_pos().filter(|_| frames > 0).map(|pos| {
+            let frac = ((pos.x - film.left()) / film.width().max(1.0)).clamp(0.0, 1.0);
+            ((frac as f64) * frames as f64)
+                .floor()
+                .clamp(0.0, (frames - 1).max(0) as f64) as i64
+        });
+        if let Some(f) = hovered_frame {
+            self.hover = Some(PoolHover::Timeline(id.to_string(), f));
+        }
+        let painter = ui.painter_at(rect);
+        let c = theme::colors();
+        let font = egui::FontId::proportional(12.0);
+        let tc = match hovered_frame {
+            Some(f) => format_timecode(f, fmt.fps, 0, fmt.counts_drop_frame()),
+            None => format_timecode(frames, fmt.fps, 0, fmt.counts_drop_frame()),
+        };
+        let time_g = painter.layout_no_wrap(tc, font.clone(), c.text_dim);
+        let title = format!("{}  {name}", egui_phosphor::regular::FILM_STRIP);
+        let name_color = match lit {
+            true => super::timeline::stacked::ACTIVE_ORANGE,
+            false => c.text,
+        };
+        let name_g = painter.layout_no_wrap(title, font, name_color);
+        let y = header.center().y;
+        painter.galley(
+            Pos2::new(header.left() + 4.0, y - name_g.size().y / 2.0),
+            name_g,
+            name_color,
+        );
+        painter.galley(
+            Pos2::new(
+                header.right() - time_g.size().x - 4.0,
+                y - time_g.size().y / 2.0,
+            ),
+            time_g,
+            c.text_dim,
+        );
+        painter.rect_filled(film, CornerRadius::same(3), c.track);
+        if frames > 0 {
+            let x = |f: i64| film.left() + film.width() * (f as f32 / frames as f32);
+            let mid = film.center().y;
+            for t in sheet.tracks {
+                let (top, bot, fill) = match t.kind {
+                    TrackKind::Video => (film.top() + 4.0, mid - 2.0, c.clip),
+                    TrackKind::Audio => (mid + 2.0, film.bottom() - 6.0, c.audio),
+                };
+                for clip in &t.clips {
+                    let a = x(clip.start);
+                    let b = x(clip.end()).max(a + 1.0);
+                    painter.rect_filled(
+                        Rect::from_min_max(Pos2::new(a, top), Pos2::new(b, bot)),
+                        CornerRadius::same(1),
+                        fill.gamma_multiply(0.75),
+                    );
+                }
+            }
+            if !sheet.marks.is_empty() {
+                let a = x(sheet.marks.mark_in.unwrap_or(0).clamp(0, frames));
+                let b = x(sheet.marks.mark_out.unwrap_or(frames).clamp(0, frames));
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(a, film.bottom() - 4.0),
+                        Pos2::new(b, film.bottom()),
+                    ),
+                    CornerRadius::ZERO,
+                    Color32::WHITE,
+                );
+            }
+            if let Some(f) = hovered_frame {
+                painter.line_segment(
+                    [Pos2::new(x(f), film.top()), Pos2::new(x(f), film.bottom())],
+                    Stroke::new(1.0, c.playhead),
+                );
+            }
+        }
+        let picked = self.bins.selected_timelines.iter().any(|x| x == id);
+        if on || lit || picked {
+            let color = match lit {
+                true => super::timeline::stacked::ACTIVE_ORANGE,
+                false => c.accent,
+            };
+            painter.rect_stroke(
+                film,
+                CornerRadius::same(3),
+                Stroke::new(1.5, color),
+                StrokeKind::Inside,
+            );
+        }
+        if resp.clicked() {
+            if lit {
+                self.timeline.stacked.highlighted_timeline = None;
+            }
+            self.click_pool_timeline(ui, id);
+        }
+        if resp.double_clicked() && !on {
+            self.timeline.stacked.highlighted_timeline = None;
+            self.open_timeline_from_ui(id);
+        }
+        if resp.drag_started()
+            && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
+        {
+            let len = vidcut_core::ops::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
+            self.start_compound_drag((id, true), name, len, press);
+        }
+        resp.context_menu(|ui| self.timeline_menu(ui, id));
     }
 
     pub(super) fn timeline_selection(&mut self, ui: &mut egui::Ui, lit: bool) -> egui::Response {
@@ -250,6 +497,9 @@ impl Workspace {
                     ui.add(egui::DragValue::new(&mut n.audio).range(0..=AUDIO_TRACKS));
                 });
             });
+            if !n.clips.is_empty() {
+                ui.checkbox(&mut n.use_marks, "Use Selected Mark In/Out");
+            }
             ui.checkbox(&mut n.use_project, "Use Project Settings");
             ui.add_enabled_ui(!n.use_project, |ui| {
                 n.format.edit(ui, None);
@@ -272,6 +522,10 @@ impl Workspace {
                 "video_tracks": n.video,
                 "audio_tracks": n.audio,
             });
+            if !n.clips.is_empty() {
+                params["clips"] = json!(n.clips);
+                params["use_marks"] = json!(n.use_marks);
+            }
             if let Some(own) = n.format.own().filter(|_| !n.use_project) {
                 params["own"] = own;
             }

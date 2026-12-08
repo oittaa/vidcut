@@ -175,6 +175,12 @@ impl RenderPlan {
                             input_lut: Some(_),
                             ..
                         }
+                    ) || matches!(
+                        p,
+                        VideoPiece::Flat {
+                            timeline_grade: Some(g),
+                            ..
+                        } if g.is_active()
                     ) || p.placed().iter().any(|placed| {
                         graded(&placed.picture.grade) || graded(&placed.picture.pre_clip_grade)
                     })
@@ -439,6 +445,46 @@ pub(super) fn with_prepared<T>(
         None => (p, None),
     };
     f(p, within)
+}
+
+pub(super) struct AudioSubplan {
+    pub(super) audio: Vec<Vec<AudioPiece>>,
+    pub(super) strips: Vec<Strip>,
+    pub(super) buses: Vec<BusMix>,
+    pub(super) ducking: Vec<Ducking>,
+    pub(super) lead: i64,
+    pub(super) channels: u16,
+}
+
+pub(super) fn plan_submix(p: &Project, a: i64, b: i64) -> Result<AudioSubplan> {
+    if a < 0 || b <= a {
+        return Ok(AudioSubplan {
+            audio: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            ducking: Vec::new(),
+            lead: 0,
+            channels: p.settings.channels,
+        });
+    }
+    with_prepared(p, |p, within| {
+        let s = &p.flat_settings();
+        let lead = lead_for(p, within, a, s.fps);
+        let (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+        let buses = planned_buses(p, within, (a - lead, b))?;
+        let ducking = crate::duck::planned(p, &lanes, a - lead, b);
+        let channels = buses
+            .first()
+            .map_or(s.channels, |b| b.format.channels() as u16);
+        Ok(AudioSubplan {
+            audio,
+            strips,
+            buses,
+            ducking,
+            lead,
+            channels,
+        })
+    })
 }
 
 pub(super) fn plan_lanes(

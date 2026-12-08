@@ -368,6 +368,10 @@ impl Live {
                     Err(e) => Step::Now(Err(e)),
                 }
             }
+            Request::ViewerSwap {} => match self.swap_timeline_source() {
+                Ok(motion) => self.end_multicam().shown(motion),
+                Err(e) => Step::Now(Err(e)),
+            },
             Request::ViewerFrame { mode } => {
                 self.viewer_frame = mode;
                 Step::Now(Ok(self.state_response()))
@@ -1899,6 +1903,16 @@ impl Live {
                     return Err(Error::usage("the clipboard has no window"));
                 }
                 *settings = self.window_clipboard.clone();
+            }
+            Request::MarksClip { timeline, at, .. } if timeline.is_some() && at.is_none() => {
+                let shown = timeline.as_ref().and_then(|q| {
+                    let p = self.project.as_ref()?.project();
+                    let id = vidcut_core::ops::timelines::find(p, q).ok()?;
+                    (self.open_source_timeline() == Some(id.as_str())).then_some(id)
+                });
+                if shown.is_some() {
+                    *at = Some(TimeSpec::Frames(self.player.position(SOURCE)));
+                }
             }
             Request::MediaMarksSet {
                 media,

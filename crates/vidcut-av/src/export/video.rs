@@ -11,7 +11,9 @@ use vidcut_core::model::{
     AlphaMode, ColorSpace, Grade, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
 };
 use vidcut_core::place::Placing;
-use vidcut_core::render::{Generated, Image, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE};
+use vidcut_core::render::{
+    Generated, Image, Pace, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE,
+};
 use vidcut_core::time::Rational;
 
 use super::ahead::Ahead;
@@ -1804,6 +1806,7 @@ impl FlatSide {
         if at < self.next {
             self.reader.read_pieces(&self.pieces);
             self.reader.forget_position();
+            self.reader.drawn = 0;
             self.next = 0;
         }
         while self.next < at {
@@ -1890,7 +1893,7 @@ pub struct VideoFrames {
     colored: Option<([u8; 3], frame::Video)>,
     generated: Lru<(Pattern, (u32, u32)), frame::Video, GENERATED_KEPT>,
     color_sides: ColorSides,
-    flats: Lru<(usize, (u32, u32)), FlatSide, FLATS_KEPT>,
+    flats: Lru<(u64, (u32, u32)), FlatSide, FLATS_KEPT>,
     mattes: Lru<(u64, (u32, u32)), FlatSide, MATTES_KEPT>,
     decoder: Option<crate::hw::GpuDecoder>,
     maker: Maker,
@@ -1924,6 +1927,7 @@ pub struct VideoFrames {
     output_lut: Option<crate::screen::Lut>,
     timeline_grade: Option<Grade>,
     graded_from: i64,
+    grade_pace: Pace,
     fields: bool,
     frame_size: Option<(u32, u32)>,
     resize_filter: vidcut_core::model::ResizeFilter,
@@ -2543,6 +2547,7 @@ impl VideoFrames {
             output_lut: None,
             timeline_grade: None,
             graded_from: 0,
+            grade_pace: Pace::default(),
             fields: false,
             frame_size: None,
             resize_filter: Default::default(),
@@ -2614,6 +2619,11 @@ impl VideoFrames {
 
     pub fn grading_from(mut self, frame: i64) -> Self {
         self.graded_from = frame;
+        self
+    }
+
+    pub fn grading_pace(mut self, pace: Pace) -> Self {
+        self.grade_pace = pace;
         self
     }
 
@@ -2928,7 +2938,10 @@ impl VideoFrames {
             .timeline_grade
             .as_ref()
             .filter(|g| g.is_keyed() || g.is_tracked())
-            .map(|g| g.at((self.graded_from + j) as f64).into_owned());
+            .map(|g| {
+                g.at((self.graded_from + self.grade_pace.offset(j)) as f64)
+                    .into_owned()
+            });
         let placed = piece
             .filter(|_| !self.colors)
             .map(|p| crate::player::placed_of(p, k, &[]))
@@ -3087,8 +3100,18 @@ impl VideoFrames {
                                 };
                                 (self.generated_frame(pattern)?, how)
                             }
-                            VideoPiece::Flat { pieces, .. } => {
-                                let mut made = self.flat_picture(pieces, layer.position(k))?;
+                            VideoPiece::Flat {
+                                pieces,
+                                timeline_grade,
+                                grade_from,
+                                grade_pace,
+                                ..
+                            } => {
+                                let grade = timeline_grade
+                                    .as_deref()
+                                    .map(|g| (g, *grade_from, grade_pace));
+                                let mut made =
+                                    self.flat_picture(pieces, grade, layer.position(k))?;
                                 self.black_metadata(&mut made)?;
                                 (made, Made::Generated)
                             }
@@ -4119,9 +4142,16 @@ impl VideoFrames {
         match layer {
             VideoPiece::Source { .. } => self.reading.get(i).copied().flatten().map(Side::File),
             VideoPiece::Generated { picture, .. } => picture.at(k).map(Side::Made),
-            VideoPiece::Flat { pieces, .. } => {
+            VideoPiece::Flat {
+                pieces,
+                timeline_grade,
+                grade_from,
+                grade_pace,
+                ..
+            } => {
                 let mut hash = std::hash::DefaultHasher::new();
-                format!("{pieces:?}").hash(&mut hash);
+                format!("{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}")
+                    .hash(&mut hash);
                 Some(Side::Flat(hash.finish(), layer.position(k)))
             }
             _ => None,
@@ -4131,10 +4161,16 @@ impl VideoFrames {
     fn flat_picture(
         &mut self,
         pieces: &std::sync::Arc<[VideoPiece]>,
+        grade: Option<(&Grade, i64, &Pace)>,
         at: i64,
     ) -> Result<frame::Video> {
         let (w, h) = self.made_size();
-        let key = (std::sync::Arc::as_ptr(pieces).cast::<()>() as usize, (w, h));
+        let mut hash = std::hash::DefaultHasher::new();
+        (std::sync::Arc::as_ptr(pieces).cast::<()>() as usize).hash(&mut hash);
+        if let Some((g, from, pace)) = grade {
+            format!("{g:?}|{from}|{pace:?}").hash(&mut hash);
+        }
+        let key = (hash.finish(), (w, h));
         if self.flats.peek(&key).is_some_and(|f| !f.on_offscreen()) {
             self.flats.remove(&key);
         }
@@ -4143,6 +4179,12 @@ impl VideoFrames {
             let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
                 .writing_alpha(Some(AlphaOut::Premultiplied))
                 .with_resize_filter(self.resize_filter);
+            if let Some((g, from, pace)) = grade {
+                reader = reader
+                    .with_timeline_grade(Some(g))
+                    .grading_from(from)
+                    .grading_pace(pace.clone());
+            }
             reader.timeline = self.timeline;
             reader.decoder = self.decoder.clone();
             self.flats.insert(key, FlatSide::new(pieces, reader));
@@ -4210,11 +4252,22 @@ impl VideoFrames {
         let Some(layer) = piece.layers().get(j).map(|l| l.0) else {
             return Ok(None);
         };
-        let VideoPiece::Flat { pieces, .. } = layer else {
+        let VideoPiece::Flat {
+            pieces,
+            timeline_grade,
+            grade_from,
+            grade_pace,
+            ..
+        } = layer
+        else {
             return Ok(None);
         };
         let k = (self.k - 1).max(0);
-        self.flat_picture(pieces, layer.position(k)).map(Some)
+        let grade = timeline_grade
+            .as_deref()
+            .map(|g| (g, *grade_from, grade_pace));
+        self.flat_picture(pieces, grade, layer.position(k))
+            .map(Some)
     }
 
     fn smooth_frame(
@@ -4781,5 +4834,63 @@ mod tests {
         assert_eq!(frames.resize_filter, ResizeFilter::Box);
         assert!(!frames.flats.contains(&(1, (64, 36))));
         assert!(!frames.mattes.contains(&(2, (64, 36))));
+    }
+
+    #[test]
+    fn ready_picture_samples_keyed_timeline_grade_with_pace() {
+        use super::VideoFrames;
+        use vidcut_core::model::{Corrector, Grade, GradeKey, GradeKeyKind, TimelineSpace};
+        use vidcut_core::render::Pace;
+        use vidcut_core::time::Rational;
+
+        let mut grade = Grade::usual([16.0, 16.0]);
+        let key = |frame: i64, r: f64| GradeKey {
+            frame,
+            kind: GradeKeyKind::Dynamic,
+            start: 1,
+            end: 1,
+            values: Corrector {
+                gain: [r, 1.0, 1.0, 1.0],
+                ..Corrector::default()
+            },
+            key: Default::default(),
+            key_input: Default::default(),
+            qualifier: Default::default(),
+            mix: Vec::new(),
+            edl: false,
+        };
+        grade.nodes[0].keys = vec![key(0, 1.0), key(10, 2.0)];
+        let dummy = std::sync::Arc::new(crate::player::Picture::new(
+            frame::Video::new(Pixel::RGBA, 4, 4),
+            0,
+            None,
+            None,
+        ));
+        let sample_gains = |from: i64, pace: Pace| -> Vec<f64> {
+            let mut vf = VideoFrames::new(
+                &[],
+                Rational::new(24, 1).unwrap(),
+                16,
+                16,
+                Pixel::RGBA,
+                TimelineSpace::Sdr,
+            )
+            .with_timeline_grade(Some(&grade))
+            .grading_from(from)
+            .grading_pace(pace);
+            (0..4)
+                .map(|_| {
+                    let ready = vf.ready_picture(dummy.clone(), None, None);
+                    let g = ready.timeline_grade.unwrap().corrector(1).unwrap().gain[0];
+                    (g * 100.0).round() / 100.0
+                })
+                .collect()
+        };
+        assert_eq!(sample_gains(0, Pace::of(2.0, 0)), vec![1.0, 1.2, 1.4, 1.6]);
+        assert_eq!(
+            sample_gains(10, Pace::of(-1.0, 0)),
+            vec![2.0, 1.9, 1.8, 1.7]
+        );
+        assert_eq!(sample_gains(5, Pace::of(0.0, 0)), vec![1.5, 1.5, 1.5, 1.5]);
     }
 }

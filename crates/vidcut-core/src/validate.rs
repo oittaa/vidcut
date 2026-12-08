@@ -128,7 +128,7 @@ fn compound_cycle<'a>(
     state.insert(cid, 1);
     if let Some(k) = p.compound(cid) {
         for c in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
-            if let Some(inner) = &c.compound {
+            for inner in c.compound_refs() {
                 compound_cycle(p, inner, state, v);
             }
         }

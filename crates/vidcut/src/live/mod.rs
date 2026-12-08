@@ -19,7 +19,7 @@ mod workers;
 use handle::{
     DUCK_KEPT, JOBS_KEPT, LOG_CAP, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT,
     Preview, SourceContent, Until, WAIT_LIMIT, WAVEFORM_RATE, Wait, chosen_name, chosen_theme,
-    make_thumbs, media_version, start_previews, timeline_marks,
+    make_thumbs, media_version, nested_timeline_marks, start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;

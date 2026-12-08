@@ -4,12 +4,22 @@ use serde_json::json;
 
 use super::compound::end_of;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Generator, Project, Timeline, TimelineSettings, Track};
+use crate::model::{
+    Clip, Compound, Cue, Generator, Project, SubtitleStyle, SubtitleTrack, Timeline,
+    TimelineSettings, Track, TrackKind,
+};
 use crate::shared::SharedVec;
 use crate::time::{Rational, rescale};
 
 pub fn is_nested(p: &Project, id: &str) -> bool {
     p.timelines.iter().any(|t| t.id == id)
+}
+
+pub fn active_grade(p: &Project, id: &str) -> Option<(crate::model::Grade, Rational)> {
+    let t = p.whole_timeline(id)?;
+    let fps = format(p, &t).fps;
+    let grade = t.grade.filter(|g| g.is_active())?;
+    Some((grade, fps))
 }
 
 pub fn id_of(p: &Project, query: &str) -> Result<String> {
@@ -56,6 +66,13 @@ fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
                 out.entry(id.to_string())
                     .or_default()
                     .push((fps, c.shown().1));
+            }
+            for s in c.take_sources() {
+                if let Some(id) = s.compound.as_deref().filter(|id| is_nested(p, id)) {
+                    out.entry(id.to_string())
+                        .or_default()
+                        .push((fps, s.source_in + s.duration));
+                }
             }
         }
     }
@@ -122,7 +139,7 @@ pub fn offline(p: &mut Project, ids: &[String]) {
         .filter(|t| ids.contains(&t.id))
         .map(|t| (t.id.clone(), t.name.clone()))
         .collect();
-    let gone = |c: &Clip| c.compound.as_ref().is_some_and(|id| names.contains_key(id));
+    let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(id));
     let held = |tracks: &[Track]| tracks.iter().flat_map(|t| &t.clips).any(gone);
     let any = held(&p.tracks[..])
         || p.timelines.iter().any(|t| held(&t.tracks[..]))
@@ -136,6 +153,26 @@ pub fn offline(p: &mut Project, ids: &[String]) {
             return;
         }
         for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+            if let Some(takes) = c.takes.as_mut() {
+                let mut cur = takes.current;
+                let mut kept = Vec::with_capacity(takes.list.len());
+                for (i, take) in std::mem::take(&mut takes.list).into_iter().enumerate() {
+                    let drop = take
+                        .source
+                        .as_ref()
+                        .and_then(|s| s.compound.as_deref())
+                        .is_some_and(|id| names.contains_key(id));
+                    if drop {
+                        if i + 1 < takes.current {
+                            cur -= 1;
+                        }
+                    } else {
+                        kept.push(take);
+                    }
+                }
+                takes.list = kept;
+                takes.current = cur.clamp(1, takes.list.len().max(1));
+            }
             let Some(name) = c.compound.as_ref().and_then(|id| names.get(id)) else {
                 continue;
             };
@@ -143,6 +180,7 @@ pub fn offline(p: &mut Project, ids: &[String]) {
             reference["name"] = json!(name);
             c.name.get_or_insert_with(|| name.clone());
             c.compound = None;
+            c.takes = None;
             c.generator = Some(Generator::Carried {
                 reference: reference.into(),
             });
@@ -234,8 +272,10 @@ pub fn adopted(p: &mut Project, bin: &str) {
     p.compounds.retain(|k| !ids.contains_key(&k.id));
     let renamed = |tracks: &mut [Track]| {
         for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            if let Some(id) = c.compound.as_ref().and_then(|id| ids.get(id)) {
-                c.compound = Some(id.clone());
+            for id in c.compound_refs_mut() {
+                if let Some(new) = ids.get(id.as_str()) {
+                    id.clone_from(new);
+                }
             }
         }
     };
@@ -260,8 +300,7 @@ pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
 
 pub fn lowered(p: &Project) -> Option<Project> {
     let uses = |tracks: &[Track]| {
-        (tracks.iter().flat_map(|t| &t.clips))
-            .any(|c| c.compound.as_deref().is_some_and(|id| is_nested(p, id)))
+        (tracks.iter().flat_map(|t| &t.clips)).any(|c| c.compound_refs().any(|id| is_nested(p, id)))
     };
     if !uses(&p.tracks) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
         return None;
@@ -272,4 +311,169 @@ pub fn lowered(p: &Project) -> Option<Project> {
     out.compounds = all.into();
     out.nested = Default::default();
     Some(out)
+}
+
+pub fn map_cue(cue: &Cue, c: &Clip) -> Option<Cue> {
+    let (lo, hi) = (cue.start, cue.end());
+    if hi <= lo {
+        return None;
+    }
+    let mut y = cue.clone();
+    if c.speed.is_some() {
+        let (k0, k1) = crate::render::shown_between(c, lo, hi)?;
+        let speed = c.pace().rate(0);
+        let walked = c.source_at(c.start + k0) - cue.start;
+        y.start = c.start + k0;
+        y.duration = (k1 - k0).max(1);
+        if walked != 0 {
+            y.move_keys(-walked);
+        }
+        let times = cue.times();
+        if !times.is_empty() {
+            let scaled: Vec<i64> = if speed.abs() > 0.0 {
+                times
+                    .iter()
+                    .map(|&w| ((w - walked) as f64 / speed.abs()).round() as i64)
+                    .collect()
+            } else {
+                times.iter().map(|&w| w - walked).collect()
+            };
+            let kept = super::subtitles::clamped(&scaled, 0, y.duration);
+            y.words = super::subtitles::store_times(&kept, &cue.words);
+        }
+        return Some(y);
+    }
+    let (first, last) = (c.source_in, c.source_in + c.duration);
+    let (s, e) = (lo.max(first), hi.min(last));
+    if e <= s {
+        return None;
+    }
+    let trim = s - cue.start;
+    if trim != 0 {
+        y.move_keys(-trim);
+    }
+    y.start = c.start + s - first;
+    y.duration = e - s;
+    let times = cue.times();
+    if !times.is_empty() {
+        let kept = super::subtitles::clamped(&times, trim, y.duration);
+        y.words = super::subtitles::store_times(&kept, &cue.words);
+    }
+    Some(y)
+}
+
+fn baked_cue(p: &Project, cue: &Cue, style: &SubtitleStyle) -> Cue {
+    let mut out = cue.clone();
+    out.color = p.speakers.color_of(&out);
+    let merged = style.for_cue(out.style.as_ref());
+    out.style = (!merged.is_empty()).then_some(merged);
+    out
+}
+
+fn collect_subtitles(
+    p: &Project,
+    tracks: &[Track],
+    fps: Rational,
+    depth: usize,
+    out: &mut Vec<Cue>,
+) {
+    if depth == 0 {
+        return;
+    }
+    for t in tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
+    {
+        for c in t.clips.iter().filter(|c| c.enabled && c.video) {
+            let Some(cid) = c.compound.as_deref() else {
+                continue;
+            };
+            let Some(k) = p.compound(cid) else {
+                continue;
+            };
+            let rates = super::conform::Rates::new(k.fps, fps);
+            let cut = crate::render::stretches(c, TrackKind::Audio);
+            let parts = match cut.is_empty() {
+                true => std::slice::from_ref(c),
+                false => cut.as_slice(),
+            };
+            let mut inner = Vec::new();
+            if is_nested(p, cid)
+                && let Some(tl) = p.whole_timeline(cid)
+                && let Some(sub) = tl.subtitles.iter().find(|s| s.shown)
+            {
+                for q in &sub.cues {
+                    inner.push(baked_cue(p, q, &sub.style));
+                }
+            }
+            let inner_tracks: Vec<Track> = (p.compound_tracks(k).iter())
+                .filter(|n| super::compound::plays_track(k, c, n))
+                .cloned()
+                .collect();
+            collect_subtitles(p, &inner_tracks, k.fps, depth - 1, &mut inner);
+            for mut q in inner {
+                if let Some(r) = rates {
+                    super::conform::cue(&mut q, r);
+                }
+                for part in parts {
+                    if let Some(mapped) = map_cue(&q, part) {
+                        out.push(mapped);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn nested_subtitles(p: &Project) -> Vec<Cue> {
+    let mut nested = Vec::new();
+    collect_subtitles(p, &p.tracks, p.fps(), crate::render::NESTED, &mut nested);
+    nested.sort_by_key(|c| (c.start, c.end()));
+    nested
+}
+
+pub fn merge_subtitles(
+    p: &Project,
+    style: &SubtitleStyle,
+    host: &[Cue],
+    nested: Vec<Cue>,
+) -> (SubtitleStyle, Vec<Cue>) {
+    if nested.is_empty() {
+        let mut cues = host.to_vec();
+        for c in &mut cues {
+            c.color = p.speakers.color_of(c);
+        }
+        return (style.clone(), cues);
+    }
+    let mut cues: Vec<Cue> = host.iter().map(|c| baked_cue(p, c, style)).collect();
+    cues.extend(nested);
+    cues.sort_by_key(|c| (c.start, c.end()));
+    (SubtitleStyle::default(), cues)
+}
+
+fn shown_subtitles_in(
+    p: &Project,
+    tracks: &[Track],
+    subtitles: &[SubtitleTrack],
+    fps: Rational,
+) -> Option<(SubtitleStyle, Vec<Cue>)> {
+    let host = subtitles.iter().find(|t| t.shown);
+    let mut nested = Vec::new();
+    collect_subtitles(p, tracks, fps, crate::render::NESTED, &mut nested);
+    nested.sort_by_key(|c| (c.start, c.end()));
+    match (host, nested.is_empty()) {
+        (None, true) => None,
+        (None, false) => Some((SubtitleStyle::default(), nested)),
+        (Some(t), _) => Some(merge_subtitles(p, &t.style, &t.cues, nested)),
+    }
+}
+
+pub fn shown_subtitles(p: &Project) -> Option<(SubtitleStyle, Vec<Cue>)> {
+    shown_subtitles_in(p, &p.tracks, &p.subtitles, p.fps())
+}
+
+pub fn shown_subtitles_of(p: &Project, id: &str) -> Option<(SubtitleStyle, Vec<Cue>)> {
+    let tl = p.whole_timeline(id)?;
+    let fps = format(p, &tl).fps;
+    shown_subtitles_in(p, &tl.tracks, &tl.subtitles, fps)
 }
