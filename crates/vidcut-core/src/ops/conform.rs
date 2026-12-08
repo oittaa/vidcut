@@ -148,6 +148,11 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
         s.sections = sections.into();
     }
     (c.start, c.duration) = (start, end - start);
+    for k in &mut c.markers {
+        let marker_end = conv(k.at + k.duration.max(1));
+        k.at = conv(k.at);
+        k.duration = (marker_end - k.at).max(1);
+    }
     c.linked_at = drift.map(|d| c.start - c.source_in - conv(d));
     if let Some(k) = p.clip_compound(c) {
         fit_compound(c, rescale(k.frames, k.fps, r.to));

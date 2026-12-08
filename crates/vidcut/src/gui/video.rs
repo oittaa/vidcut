@@ -23,6 +23,7 @@ use vidcut_av::screen::{
 };
 use vidcut_core::model::WipeParams;
 use vidcut_core::preferences::{Scope, Scopes};
+use vidcut_core::request::ViewerBackground;
 
 type Engine = Arc<Player>;
 
@@ -53,6 +54,7 @@ struct State {
     shots_shown: Option<ShotsShown>,
     overlay: Option<(String, u32)>,
     wipe: Option<(PathBuf, WipeParams)>,
+    background: ViewerBackground,
     luts: Asked,
     lut_why: Option<String>,
     colors: vidcut_core::model::TimelineSpace,
@@ -277,6 +279,15 @@ impl Viewer {
         let mut s = self.shared.lock();
         if s.wipe != wipe {
             s.wipe = wipe;
+            s.woken = true;
+            self.shared.wake.notify_all();
+        }
+    }
+
+    pub fn show_background(&self, background: ViewerBackground) {
+        let mut s = self.shared.lock();
+        if s.background != background {
+            s.background = background;
             s.woken = true;
             self.shared.wake.notify_all();
         }
@@ -550,7 +561,20 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, want, other_want, upscale, scopes, prefs, shots, asked, overlay, wipe) = {
+        let (
+            tasks,
+            engine,
+            want,
+            other_want,
+            upscale,
+            scopes,
+            prefs,
+            shots,
+            asked,
+            overlay,
+            wipe,
+            background,
+        ) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -579,8 +603,10 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 s.luts.clone(),
                 s.overlay.clone(),
                 s.wipe.clone(),
+                s.background,
             )
         };
+        let alpha = background != ViewerBackground::Black;
         if let Some(why) = luts.ask(asked) {
             shared.lock().lut_why = Some(why);
         }
@@ -590,6 +616,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 .map(|still| WipeOverlay { still, params })
         });
         screen.set_wipe(wipe_overlay);
+        screen.set_alpha(alpha);
         let now = Instant::now();
         let shown = engine.as_ref().and_then(|e| e.present(now));
         let [w, h] = want;
@@ -643,7 +670,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         drop(counting);
         let other_drawn = match (other_want, &engine) {
             (Some(size), Some(e)) if e.prepares() => {
-                draw_prepared(&mut other, gpu, e, upscale, &luts, size)
+                draw_prepared(&mut other, gpu, e, upscale, alpha, &luts, size)
             }
             _ => None,
         };
@@ -704,7 +731,10 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             match task {
                 Task::Present(done) => done(presented),
                 Task::Capture(done) => {
-                    let image = screen.read(gpu);
+                    let image = screen.read(gpu).map(|mut img| {
+                        composite_viewer_background(&mut img, background);
+                        img
+                    });
                     done(image.ok_or_else(|| {
                         Error::new(
                             vidcut_core::ErrorCode::Internal,
@@ -725,6 +755,7 @@ fn draw_prepared(
     gpu: &Gpu,
     engine: &Engine,
     upscale: bool,
+    alpha: bool,
     luts: &MonitorLuts,
     [w, h]: [i32; 2],
 ) -> Option<Drawn> {
@@ -735,6 +766,7 @@ fn draw_prepared(
             .collect(),
         false => Vec::new(),
     };
+    screen.set_alpha(alpha);
     screen.set_output_lut(shown.output_lut.clone());
     screen.set_display_lut(luts.shown[0].clone());
     screen.set_timeline_grade(shown.timeline_grade.as_ref());
@@ -747,6 +779,44 @@ fn draw_prepared(
         w.max(2) as u32,
         h.max(2) as u32,
     ))
+}
+
+const CHECKER_LIGHT: [u8; 3] = [153, 153, 153];
+const CHECKER_DARK: [u8; 3] = [102, 102, 102];
+const VIEWER_GREY: [u8; 3] = [128, 128, 128];
+const VIEWER_ALERT_RED: [u8; 3] = [255, 0, 0];
+const CHECKER_CELL_PX: u32 = 8;
+
+pub(super) fn composite_viewer_background(image: &mut crate::live::Image, bg: ViewerBackground) {
+    if bg == ViewerBackground::Black {
+        return;
+    }
+    let w = (image.width as usize).max(1);
+    for (i, px) in image.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let a = px[3];
+        if a == 255 {
+            continue;
+        }
+        let back = match bg {
+            ViewerBackground::Black => [0, 0, 0],
+            ViewerBackground::Grey => VIEWER_GREY,
+            ViewerBackground::AlertRed => VIEWER_ALERT_RED,
+            ViewerBackground::Checkerboard => {
+                let x = (i % w) as u32 / CHECKER_CELL_PX;
+                let y = (i / w) as u32 / CHECKER_CELL_PX;
+                match (x + y).is_multiple_of(2) {
+                    true => CHECKER_LIGHT,
+                    false => CHECKER_DARK,
+                }
+            }
+        };
+        let inv = u16::from(255 - a);
+        for c in 0..3 {
+            let over = u16::from(px[c]) + (u16::from(back[c]) * inv + 127) / 255;
+            px[c] = over.min(255) as u8;
+        }
+        px[3] = 255;
+    }
 }
 
 fn how(shown: &vidcut_av::player::Shown, screen: &Screen) -> &'static str {
@@ -797,4 +867,65 @@ fn drew(shown: Option<&vidcut_av::player::Shown>, screen: &Screen) -> String {
         p.gpu().map_or("CPU", |k| k.label()),
         p.decoder().map_or("nothing (black)", |d| d.name()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_image() -> crate::live::Image {
+        let mut rgba = vec![0u8; 16 * 16 * 4];
+        let set = |rgba: &mut [u8], x: usize, y: usize, px: [u8; 4]| {
+            let i = (y * 16 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&px);
+        };
+        set(&mut rgba, 0, 0, [0, 0, 0, 0]);
+        set(&mut rgba, 8, 0, [0, 0, 0, 0]);
+        set(&mut rgba, 8, 8, [0, 0, 0, 0]);
+        set(&mut rgba, 1, 0, [128, 128, 128, 128]);
+        set(&mut rgba, 2, 0, [0, 40, 200, 255]);
+        crate::live::Image {
+            width: 16,
+            height: 16,
+            rgba,
+        }
+    }
+
+    fn px(img: &crate::live::Image, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * 16 + x) * 4;
+        [
+            img.rgba[i],
+            img.rgba[i + 1],
+            img.rgba[i + 2],
+            img.rgba[i + 3],
+        ]
+    }
+
+    #[test]
+    fn composite_viewer_background_blends_clear_and_semi_transparent_pixels() {
+        let mut black = sample_image();
+        composite_viewer_background(&mut black, ViewerBackground::Black);
+        assert_eq!(px(&black, 0, 0), [0, 0, 0, 0]);
+        assert_eq!(px(&black, 2, 0), [0, 40, 200, 255]);
+
+        let mut grey = sample_image();
+        composite_viewer_background(&mut grey, ViewerBackground::Grey);
+        assert_eq!(px(&grey, 0, 0), [128, 128, 128, 255]);
+        assert_eq!(px(&grey, 1, 0), [192, 192, 192, 255]);
+        assert_eq!(px(&grey, 2, 0), [0, 40, 200, 255]);
+
+        let mut red = sample_image();
+        composite_viewer_background(&mut red, ViewerBackground::AlertRed);
+        assert_eq!(px(&red, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(px(&red, 1, 0), [255, 128, 128, 255]);
+        assert_eq!(px(&red, 2, 0), [0, 40, 200, 255]);
+
+        let mut checker = sample_image();
+        composite_viewer_background(&mut checker, ViewerBackground::Checkerboard);
+        assert_eq!(px(&checker, 0, 0), [153, 153, 153, 255]);
+        assert_eq!(px(&checker, 8, 0), [102, 102, 102, 255]);
+        assert_eq!(px(&checker, 8, 8), [153, 153, 153, 255]);
+        assert_eq!(px(&checker, 1, 0), [204, 204, 204, 255]);
+        assert_eq!(px(&checker, 2, 0), [0, 40, 200, 255]);
+    }
 }

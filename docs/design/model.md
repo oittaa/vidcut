@@ -184,7 +184,7 @@ classDiagram
   - Why: a new timeline has only V1, and the first sound makes A1. A new timeline in Resolve starts with a Stereo A1 (spec §6).
   - `MediaInfo::embedded` and `MediaInfo::of_embedded` count the channels of a file from 1, over all its streams (Audio Channel).
 - `tape_marks` holds the In and Out of the source tape.
-- `MediaInfo` keeps what the probe found: streams, duration, start timecode.
+- `MediaInfo` keeps what the probe found: streams, duration, start timecode. `media_tags::read` parses moov/meta (`mdta`) and WAV `iXML` into `MediaTags` and `MediaDetails`.
 
 Timelines (spec §3):
 
@@ -453,7 +453,7 @@ Multicam layout:
   - `Env::sound_match` compares two files by a `Listen` rule.
     - `Listen::FirstChannel` compares the first channel of the first sound stream of each file. `multicam::new_clip` uses it.
     - `Listen::EveryChannel` compares each channel of each sound stream of one file with each channel of the other. `multicam::create` uses it.
-      - `multicam::loudest_match` takes the matches that reach `SOUND_MATCH_SCORE`. Of these, it takes the loudest, and of those near its level (`SAME_LEVEL_DB`), the largest shift.
+      - `multicam::loudest_match` takes the matches that reach `SOUND_MATCH_SCORE`. Of these, it takes the loudest, and within `SAME_LEVEL_DB`, the longest `SoundMatch.overlap`.
       - With no such match, the best score counts. Thus `pairs` shows how close the files came.
     - `vidcut_av::analysis::sound_envelopes` gives a `SoundEnvelope` for each channel of a stream: the RMS level, `LEVELS_PER_SECOND`.
     - The envelopes are kept on disk. Thus a sync decodes each stream once.
@@ -483,14 +483,16 @@ Multicam layout:
 
 Multicam clips:
 
-- `multicam::new_clip` makes a multicam clip for `multicam.clip`. It is a `Compound` with `Compound::multicam` on.
-  - Each row of `multicam::layout` becomes one angle: the video track `Vn` and the audio track `An`, both with the name `multicam::angle_name`.
+- `multicam::new_clip` makes a multicam clip for `multicam.clip`. It is a `Compound` with `Compound::multicam` on and `Compound::multicam_audio` (`MulticamAudio`).
+  - Each row of `multicam::layout` becomes one angle: the video track `Vn` and the `Adaptive` audio track `An`, both with the name `multicam::angle_name`.
+  - Both subtracks receive deep copies of each source file's markers on `Clip::markers`.
+  - `multicam::audio_layout` builds the timeline audio tracks (`MulticamTrack`) for `MulticamAudio`. Each audio clip carries its channel selection in `Clip::sound_channels`.
   - Why a `Compound`: Open in Timeline, the edits inside, undo and the OTIO `Stack` then come from the code of compound clips.
 - `Clip::angle` is the angle that a clip of a multicam clip shows. `ops::compound_clip` gives a new clip angle 1.
 - `ops::compound::plays_track` tells whether a track inside plays for a clip. For a multicam clip, only the track of the clip's kind and angle plays.
   - `played_tracks`, `render::expanded`, the pictures and dissolves inside, and `spread` use it.
   - `render::compound_tape` plays V1 and A1 of a multicam clip in the Source viewer.
-- `Project::clip_name` adds the name of the angle's track to the name of the multicam clip.
+- `Project::clip_name` adds the name of the angle's track to the name of the multicam clip, except on audio clips in `MulticamAudio::Adaptive` or `MulticamAudio::All`.
 - `multicam::cut` cuts each part at a frame with `ops::split_clip`, and gives the new part the angle. `multicam::switch` changes only `Clip::angle`.
   - `multicam::parts_at` gives the parts of multicam clips at a frame, on the unlocked tracks that `AngleTracks` takes.
   - `multicam::switch` skips a given part on a locked track, or on a track that `AngleTracks` does not take.
@@ -1368,7 +1370,7 @@ Import:
   - A clip in reverse or with speed keyframes gets the `phase` only from the `vidcut` metadata.
 - Each track of the file is one track: the video tracks become V1, V2, …, and the audio tracks A1, A2, ….
 - A file with no audio tracks gives each picture clip its linked sound clips (`linked::with_sound`).
-- Names other than the defaults (`default_track_name`) name tracks. Markers on clips, tracks and the stack become timeline markers.
+- Names other than the defaults (`default_track_name`) name tracks. Markers on tracks and the stack become timeline markers; markers on clips become `Clip::markers`.
 - Nested tracks, unknown items, clips with no reference and clips that overlap are left out, with a warning.
 - A clip with no media on its track comes from two items (`plain_reference`, [spec D40](../spec/interchange.md#decisions)):
   - a multicam `Stack` with no angle of vidcut;

@@ -531,7 +531,8 @@
     - Thumbnail shows the color of the clip, with the In frame at its start and the Out frame at its end (p. 847).
     - A clip with no room for both shows only the In frame (p. 847).
     - None shows only the color of the clip (p. 847).
-  - Viewer Background sets the color of the clear parts in the viewer: Checkerboard, Black, Grey or Alert Red (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Viewer Background sets the color of the clear parts in the viewer: Checkerboard, Black, Grey or Alert Red (p. 847).
+    - vidcut: Black is the default. The choice stays between runs and does not change the video scopes or exports.
   - Fixed Playhead keeps the playhead still while the tracks move under it. Free Playhead moves the playhead along the timeline (pp. 824, 847).
   - A drag of the top of the fixed playhead in the ruler moves it to a new place (p. 847).
     - vidcut: the place goes from 0.1 to 0.9 of the width. It is kept between runs.

@@ -304,6 +304,7 @@ impl eframe::App for App {
         let (luts, checked) = self.ws.monitor_luts();
         self.viewer.show_luts(luts, checked);
         self.viewer.show_wipe(self.ws.wipe_target());
+        self.viewer.show_background(self.ws.viewer_background);
         if let Some(why) = self.viewer.lut_failed() {
             self.ws.say(why);
         }

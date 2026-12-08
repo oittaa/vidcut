@@ -27,6 +27,7 @@ pub struct MediaInfo {
     pub audio: Vec<AudioStreamInfo>,
     pub timecode: Option<String>,
     pub time_reference: Option<u64>,
+    pub tags: vidcut_core::model::MediaTags,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,6 +247,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
         let (info, _) = crate::decode::braw::probe_braw(path)?;
         let mut streams = Vec::new();
         let mut tags = std::collections::BTreeMap::new();
+        tags.extend(crate::media_tags::read(path, "braw").details);
         if let Some(v) = info.video {
             if let Some(raw) = v.raw {
                 if let Some(cam) = raw.camera {
@@ -365,10 +367,12 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
         }
         streams.push(d);
     }
+    let mut file_tags = tags(input.metadata());
+    file_tags.extend(crate::media_tags::read(path, input.format().name()).details);
     Ok(vidcut_core::model::MediaDetails {
         format: input.format().description().to_string(),
         bit_rate: rate(bit_rate),
-        tags: tags(input.metadata()),
+        tags: file_tags,
         streams,
     })
 }
@@ -486,6 +490,7 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
         }
     });
     let audio = probe_ffmpeg_audio_streams(path, Some(info.duration));
+    let tags = crate::media_tags::read(path, "braw").media;
     Ok(MediaInfo {
         path: path.to_path_buf(),
         format: info.format,
@@ -495,6 +500,7 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
         audio,
         timecode,
         time_reference: None,
+        tags,
     })
 }
 
@@ -741,6 +747,11 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
     }
     let (timecode, time_reference) = clock_tags(&input, best_video);
     let timecode = timecode.or_else(|| dng_probed.and_then(|(m, _)| m.timecode));
+    let tags = if file {
+        crate::media_tags::read(path, &format).media
+    } else {
+        Default::default()
+    };
     Ok(MediaInfo {
         path: path.to_path_buf(),
         format,
@@ -750,6 +761,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
         audio,
         timecode,
         time_reference,
+        tags,
     })
 }
 
