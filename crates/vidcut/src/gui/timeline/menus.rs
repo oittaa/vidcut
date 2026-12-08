@@ -42,7 +42,8 @@ impl Workspace {
         if self.effects_page.page != Page::Edit && track != TrackRef::MAIN {
             return None;
         }
-        let (a, b) = gap_at(p.track(&r.track)?, scale.under(pos.x))?;
+        let t = p.track(&r.track).filter(|t| !t.locked)?;
+        let (a, b) = gap_at(t, scale.under(pos.x))?;
         Some((track, a, b))
     }
 
@@ -52,7 +53,7 @@ impl Workspace {
         let alone =
             sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
         let t = p.track(&track.id())?;
-        (alone && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
+        (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
 
     pub(super) fn paint_gap(

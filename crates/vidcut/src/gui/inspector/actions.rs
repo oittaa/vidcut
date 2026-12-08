@@ -250,9 +250,17 @@ impl Workspace {
     pub(super) fn send_freeze(&mut self, paced: &[Paced], speed: f64) {
         let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
         let at = self.snap.timeline.position;
+        let ripple = self.ripple();
+        let across = self.effects_page.page == vidcut_core::request::Page::Edit;
         self.send(
             "speed.set",
-            json!({ "clips": clips, "at": at, "speed": speed }),
+            json!({
+                "clips": clips,
+                "at": at,
+                "speed": speed,
+                "ripple": ripple,
+                "across": across,
+            }),
         );
     }
 

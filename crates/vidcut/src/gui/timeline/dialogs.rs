@@ -180,7 +180,7 @@ impl Workspace {
                 }
             }
         }
-        if matches!(page, Page::Edit | Page::Cut | Page::Audio) {
+        if matches!(page, Page::Edit | Page::Cut | Page::Audio | Page::Color) {
             let video = Action::LOCK_VIDEO
                 .into_iter()
                 .enumerate()

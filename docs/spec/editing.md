@@ -327,12 +327,12 @@
   - On the Edit page, Forward Delete takes out the range and ripples the tracks with Sync Lock on (p. 910).
   - vidcut: on the Edit page, Backspace lifts the range on unlocked tracks with Auto Select on (`edit.delete_range` with `lift`, `across` and `auto_select`).
   - vidcut: Delete and Shift+Backspace ripple unlocked tracks with Auto Select or Sync Lock on, whatever Ripple On is.
-  - Mark Clip (X, Mark > Mark Clip) marks the clip or gap under the playhead (p. 906). It picks the lowest track with Auto Select on.
-  - vidcut: `marks.clip` sets those marks. With `auto_select`, it skips tracks with Auto Select off.
-  - Previous Gap (Ctrl+Alt+;) and Next Gap (Ctrl+Alt+') move the playhead to the start of the previous or next gap across tracks with Auto Select on (p. 906).
   - The timeline In and Out are cleared after the delete, on both pages.
   - One undo gives back the clips, the marks and the playhead.
   - vidcut: `edit.delete_range` clears the timeline In and Out when they mark the range. A lift of the range clears them too.
+- Mark Clip (X, Mark > Mark Clip) marks the clip or gap under the playhead (p. 906). It picks the lowest track with Auto Select on.
+  - vidcut: `marks.clip` sets those marks. With `auto_select`, it skips tracks with Auto Select off.
+- Previous Gap (Ctrl+Alt+;) and Next Gap (Ctrl+Alt+') move the playhead to the start of the adjacent gap (p. 906). They search tracks with Auto Select on.
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.
 
