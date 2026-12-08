@@ -295,6 +295,7 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
+        self.render.stop();
         for c in self.job_cancels.values() {
             c.store(true, Ordering::Relaxed);
         }
@@ -329,9 +330,6 @@ impl Live {
                 Ok(_) => {}
                 Err(_) => break,
             }
-        }
-        if !self.job_cancels.is_empty() {
-            vidcut_core::temp::remove_left();
         }
         for w in std::mem::take(&mut self.waits) {
             reply(
@@ -1271,9 +1269,8 @@ mod shutdown_tests {
 
     #[test]
     fn clean_shutdown_keeps_unrelated_temp_files() {
-        let dir = std::env::temp_dir().join(format!("vidcut-shutdown-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let (temp, mut file) = vidcut_core::temp::file(&dir.join("probe.vidcut")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (temp, mut file) = vidcut_core::temp::file(&dir.path().join("probe.vidcut")).unwrap();
         let (handle, thread) = start(Config {
             project: None,
             create: false,
@@ -1289,7 +1286,5 @@ mod shutdown_tests {
         file.write_all(b"ok").unwrap();
         drop(file);
         assert_eq!(std::fs::read(temp.path()).unwrap(), b"ok");
-        drop(temp);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
