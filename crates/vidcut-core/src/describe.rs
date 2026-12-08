@@ -1076,6 +1076,11 @@ pub fn describe_at(
             Some(false) => "Audio scrubbing off".into(),
             None => "Audio scrubbing on or off".into(),
         },
+        "player.post_roll" => match params["on"].as_bool() {
+            Some(true) => "Playback post-roll on".into(),
+            Some(false) => "Playback post-roll off".into(),
+            None => "Playback post-roll on or off".into(),
+        },
         "player.loop" => match params["on"].as_bool() {
             Some(true) => "Loop playback on".into(),
             Some(false) => "Loop playback off".into(),

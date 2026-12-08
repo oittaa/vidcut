@@ -59,6 +59,16 @@ fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) ->
     })
 }
 
+pub fn clip_at_playhead(p: &Project, at: i64) -> Option<String> {
+    rows(p).into_iter().find_map(|r| {
+        let t = &p.tracks[r];
+        if t.locked || !t.auto_select {
+            return None;
+        }
+        t.clip_at(at).map(|i| t.clips[i].id.clone())
+    })
+}
+
 pub fn clip_beside(
     p: &Project,
     chosen: &[String],
@@ -176,5 +186,37 @@ mod tests {
         assert_eq!(next("V1@190").as_deref(), Some("A1@190"));
         assert_eq!(next("A1@190").as_deref(), Some("V2@196"));
         assert_eq!(next("V2@196"), None);
+    }
+
+    #[test]
+    fn clip_at_playhead_picks_highest_unlocked_auto_select_track() {
+        let mut f = Fixture::new(&[(20.0, true)]);
+        f.append("m1", 0, 10);
+        let mut p = f.editor.project().clone();
+        let of = |k: TrackKind| p.tracks.iter().find(|t| t.kind == k).unwrap().clips[0].clone();
+        let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
+        let make = |name: &str, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
+            let mut t = Track::new(name, kind);
+            let clips = spans.iter().map(|&(s, e)| Clip {
+                id: format!("{name}@{s}"),
+                start: s,
+                duration: e - s,
+                ..from.clone()
+            });
+            t.clips = SharedVec::from_vec(clips.collect());
+            t
+        };
+        p.tracks = SharedVec::from_vec(vec![
+            make("V1", TrackKind::Video, &v, &[(0, 40)]),
+            make("V2", TrackKind::Video, &v, &[(10, 30)]),
+            make("A1", TrackKind::Audio, &a, &[(0, 40)]),
+        ]);
+        assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("V2@10"));
+        assert_eq!(clip_at_playhead(&p, 5).as_deref(), Some("V1@0"));
+        assert_eq!(clip_at_playhead(&p, 50), None);
+        p.tracks[1].auto_select = false;
+        assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("V1@0"));
+        p.tracks[0].locked = true;
+        assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("A1@0"));
     }
 }

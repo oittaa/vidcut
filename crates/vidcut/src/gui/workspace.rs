@@ -1763,6 +1763,23 @@ impl Workspace {
                 if ui.checkbox(&mut on, "Audio Scrubbing").clicked() {
                     self.send("player.audio_scrubbing", json!({ "on": on }));
                 }
+                let mut post_roll = self.snap.playback_post_roll;
+                if ui.checkbox(&mut post_roll, "Playback Post-Roll").clicked() {
+                    self.send("player.post_roll", json!({ "on": post_roll }));
+                }
+                if self.effects_page.page == Page::Edit {
+                    let o = &mut self.timeline.options;
+                    if ui
+                        .checkbox(
+                            &mut o.selection_follows_playhead,
+                            "Selection Follows Playhead",
+                        )
+                        .changed()
+                    {
+                        o.save();
+                        self.timeline.follow_at = None;
+                    }
+                }
                 if matches!(self.effects_page.page, Page::Edit | Page::Audio) {
                     let layers = (self.project())
                         .is_some_and(|p| p.tracks.iter().any(|t| !t.layers.is_empty()));
@@ -3081,6 +3098,33 @@ impl Workspace {
         self.export.jobs_window.flush();
     }
 
+    fn sync_selection_follow(&mut self) {
+        if !self.timeline.options.selection_follows_playhead
+            || self.effects_page.page != Page::Edit
+            || self.timeline.drag.is_some()
+            || self.active_tab_empty()
+        {
+            self.timeline.follow_at = None;
+            return;
+        }
+        let at = self.snap.timeline.position;
+        if self.timeline.follow_at == Some(at) {
+            return;
+        }
+        let Some(clips) = self.project().map(|p| {
+            vidcut_core::ops::beside::clip_at_playhead(p, at)
+                .into_iter()
+                .collect::<Vec<_>>()
+        }) else {
+            self.timeline.follow_at = None;
+            return;
+        };
+        self.timeline.follow_at = Some(at);
+        if clips != self.snap.selection.clips {
+            self.send("selection.set", json!({ "clips": clips, "cues": [] }));
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !std::mem::take(&mut self.second_drawn) {
@@ -3139,6 +3183,7 @@ impl Workspace {
             }
         }
         self.follow_pass();
+        self.sync_selection_follow();
         let title = match &self.snap.project {
             Some(p) => format!(
                 "{} — vidcut",

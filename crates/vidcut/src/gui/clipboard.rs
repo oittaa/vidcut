@@ -13,6 +13,15 @@ pub enum Clipping {
 }
 
 impl Workspace {
+    fn in_out_range(&self) -> Option<(i64, i64)> {
+        if !self.snap.prioritize_in_out_paste || self.effects_page.page != Page::Edit {
+            return None;
+        }
+        let p = self.project()?;
+        let (a, b) = (p.marks.mark_in?, p.marks.mark_out?);
+        (b > a).then_some((a, b))
+    }
+
     pub(super) fn clip_selection(&mut self, ctx: &egui::Context, how: Clipping) {
         if self.source_timeline_focused() {
             if how == Clipping::Copy {
@@ -27,6 +36,22 @@ impl Workspace {
             Clipping::Copy => "edit.copy",
             Clipping::Cut | Clipping::RippleCut => "edit.cut",
         };
+        if let Some((a, b)) = self.in_out_range() {
+            if let Some(p) = self.project()
+                && let Ok(data) = vidcut_core::ops::copy_range_on(p, a, b, true)
+            {
+                ctx.copy_text(json!(data).to_string());
+            }
+            let mut params = json!({
+                "range": format!("{a}f..{b}f"),
+                "auto_select": true,
+            });
+            if how == Clipping::RippleCut {
+                params["across"] = json!(true);
+            }
+            self.send(method, params);
+            return;
+        }
         if !self.snap.selection.clips.is_empty() {
             let clips = self.snap.selection.clips.clone();
             if let Some(p) = self.project()
@@ -62,6 +87,10 @@ impl Workspace {
             Page::Edit if insert => json!({ "insert": clips, "across": clips }),
             _ => json!({ "insert": false }),
         };
+        if clips && let Some((a, b)) = self.in_out_range() {
+            params["at"] = json!(format!("{a}f"));
+            params["duration"] = json!(format!("{}f", b - a));
+        }
         if self.effects_page.page == Page::Audio && self.layering() {
             params["layered"] = json!(true);
         }
@@ -76,7 +105,9 @@ impl Workspace {
         let empty_tab = self.active_tab_empty();
         let chosen = !source_focus
             && !empty_tab
-            && (!self.snap.selection.clips.is_empty() || !self.snap.selection.cues.is_empty());
+            && (!self.snap.selection.clips.is_empty()
+                || !self.snap.selection.cues.is_empty()
+                || self.in_out_range().is_some());
         let copy_chosen =
             chosen || (source_focus && !self.timeline.stacked.source_selection.is_empty());
         let pasted = self.snap.clipboard > 0;

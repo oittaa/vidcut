@@ -202,12 +202,12 @@ impl SyncClips {
     }
 }
 
-fn nudge_of(b: &Bindings, event: &egui::Event) -> i64 {
+fn nudge_of(b: &Bindings, event: &egui::Event, fast: i64) -> i64 {
     match owner(b, Panel::App, event) {
         Some((Action::TrimLeft, _)) => -1,
         Some((Action::TrimRight, _)) => 1,
-        Some((Action::TrimMultiLeft, _)) => -super::timeline::FAST_NUDGE,
-        Some((Action::TrimMultiRight, _)) => super::timeline::FAST_NUDGE,
+        Some((Action::TrimMultiLeft, _)) => -fast,
+        Some((Action::TrimMultiRight, _)) => fast,
         _ => 0,
     }
 }
@@ -313,7 +313,8 @@ impl Workspace {
             return;
         }
         let bindings = self.snap.bindings.clone();
-        let nudge: i64 = ctx.input(|i| i.events.iter().map(|e| nudge_of(&bindings, e)).sum());
+        let fast = self.fast_nudge();
+        let nudge: i64 = ctx.input(|i| i.events.iter().map(|e| nudge_of(&bindings, e, fast)).sum());
         if nudge != 0
             && let Some(p) = self.project_shared()
         {

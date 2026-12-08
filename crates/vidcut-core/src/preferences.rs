@@ -98,6 +98,9 @@ impl IndexColumnLayout {
 }
 
 pub const GLIDE_MOST_MS: u32 = 10_000;
+pub const FAST_NUDGE_MOST: u32 = 1_000;
+pub const PLAYHEAD_SHADOW_MOST: u32 = 1_000;
+pub const ROLL_MOST_SECS: f64 = 60.0;
 
 /// How edits go on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -118,6 +121,29 @@ pub struct Editing {
     /// milliseconds, to go back to its automation in a pass of automation
     /// recording (Snap and Return). From 0 to 10000. Default 250.
     pub automation_glide_ms: u32,
+    /// Fast Nudge length: how many frames Shift+, and Shift+. and the Trim
+    /// Editor fast nudge buttons trim in one step. From 1 to 1000. Default 5.
+    pub fast_nudge_frames: u32,
+    /// Pre-roll time in seconds for Play Around. From 0 to 60. Default 2.
+    pub pre_roll_secs: f64,
+    /// Post-roll time in seconds for Play Around and Playback Post-Roll.
+    /// From 0 to 60. Default 2.
+    pub post_roll_secs: f64,
+    /// Draw a tinted shadow around the timeline playhead. Default off.
+    pub show_playhead_shadow: bool,
+    /// Frames before the playhead covered by the playhead shadow. From 0 to
+    /// 1000. Default 5.
+    pub pre_playhead_shadow_frames: u32,
+    /// Frames after the playhead covered by the playhead shadow. From 0 to
+    /// 1000. Default 5.
+    pub post_playhead_shadow_frames: u32,
+    /// Opening the Edit page Trim Editor replaces both viewers with one wide
+    /// viewer. Off, the Source Viewer stays open beside it. Default on.
+    pub trim_editor_single_viewer: bool,
+    /// Prioritize pasting to the timeline In and Out range on the Edit page:
+    /// Cut and Copy act on the In to Out range on Auto Select tracks, and
+    /// Paste and Paste Insert place at In trimmed to that length. Default off.
+    pub prioritize_in_out_paste: bool,
 }
 
 impl Default for Editing {
@@ -127,6 +153,14 @@ impl Default for Editing {
             decompose_on_edit: false,
             create_tracks_on_edit: true,
             automation_glide_ms: 250,
+            fast_nudge_frames: 5,
+            pre_roll_secs: 2.0,
+            post_roll_secs: 2.0,
+            show_playhead_shadow: false,
+            pre_playhead_shadow_frames: 5,
+            post_playhead_shadow_frames: 5,
+            trim_editor_single_viewer: true,
+            prioritize_in_out_paste: false,
         }
     }
 }
@@ -219,6 +253,30 @@ pub struct EditingPatch {
     /// Milliseconds, from 0 to 10000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_glide_ms: Option<u32>,
+    /// Frames, from 1 to 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_nudge_frames: Option<u32>,
+    /// Seconds, from 0 to 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_roll_secs: Option<f64>,
+    /// Seconds, from 0 to 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_roll_secs: Option<f64>,
+    /// On or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_playhead_shadow: Option<bool>,
+    /// Frames, from 0 to 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_playhead_shadow_frames: Option<u32>,
+    /// Frames, from 0 to 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_playhead_shadow_frames: Option<u32>,
+    /// On or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_editor_single_viewer: Option<bool>,
+    /// On or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prioritize_in_out_paste: Option<bool>,
 }
 
 /// How this computer makes the render cache of the project that is open
@@ -1565,21 +1623,30 @@ impl Preferences {
         if let Some(s) = patch.viewer.as_ref().and_then(|v| v.scopes.as_ref()) {
             p.viewer.scopes = p.viewer.scopes.patched(s);
         }
-        if let Some(d) = patch
-            .editing
-            .as_ref()
-            .and_then(|e| e.still_duration.as_ref())
-        {
-            p.editing.still_duration = d.clone();
-        }
-        if let Some(on) = patch.editing.as_ref().and_then(|e| e.decompose_on_edit) {
-            p.editing.decompose_on_edit = on;
-        }
-        if let Some(on) = patch.editing.as_ref().and_then(|e| e.create_tracks_on_edit) {
-            p.editing.create_tracks_on_edit = on;
-        }
-        if let Some(ms) = patch.editing.as_ref().and_then(|e| e.automation_glide_ms) {
-            p.editing.automation_glide_ms = ms;
+        if let Some(x) = &patch.editing {
+            let e = &mut p.editing;
+            if let Some(d) = &x.still_duration {
+                e.still_duration = d.clone();
+            }
+            e.decompose_on_edit = x.decompose_on_edit.unwrap_or(e.decompose_on_edit);
+            e.create_tracks_on_edit = x.create_tracks_on_edit.unwrap_or(e.create_tracks_on_edit);
+            e.automation_glide_ms = x.automation_glide_ms.unwrap_or(e.automation_glide_ms);
+            e.fast_nudge_frames = x.fast_nudge_frames.unwrap_or(e.fast_nudge_frames);
+            e.pre_roll_secs = x.pre_roll_secs.unwrap_or(e.pre_roll_secs);
+            e.post_roll_secs = x.post_roll_secs.unwrap_or(e.post_roll_secs);
+            e.show_playhead_shadow = x.show_playhead_shadow.unwrap_or(e.show_playhead_shadow);
+            e.pre_playhead_shadow_frames = x
+                .pre_playhead_shadow_frames
+                .unwrap_or(e.pre_playhead_shadow_frames);
+            e.post_playhead_shadow_frames = x
+                .post_playhead_shadow_frames
+                .unwrap_or(e.post_playhead_shadow_frames);
+            e.trim_editor_single_viewer = x
+                .trim_editor_single_viewer
+                .unwrap_or(e.trim_editor_single_viewer);
+            e.prioritize_in_out_paste = x
+                .prioritize_in_out_paste
+                .unwrap_or(e.prioritize_in_out_paste);
         }
         if let Some(x) = &patch.color {
             let c = &mut p.color;
@@ -1638,6 +1705,37 @@ impl Preferences {
             return Err(Error::usage(format!(
                 "editing.automation_glide_ms must be from 0 to {GLIDE_MOST_MS}"
             )));
+        }
+        if !(1..=FAST_NUDGE_MOST).contains(&self.editing.fast_nudge_frames) {
+            return Err(Error::usage(format!(
+                "editing.fast_nudge_frames must be from 1 to {FAST_NUDGE_MOST}"
+            )));
+        }
+        for (key, secs) in [
+            ("editing.pre_roll_secs", self.editing.pre_roll_secs),
+            ("editing.post_roll_secs", self.editing.post_roll_secs),
+        ] {
+            if !secs.is_finite() || !(0.0..=ROLL_MOST_SECS).contains(&secs) {
+                return Err(Error::usage(format!(
+                    "{key} must be from 0 to {ROLL_MOST_SECS}"
+                )));
+            }
+        }
+        for (key, frames) in [
+            (
+                "editing.pre_playhead_shadow_frames",
+                self.editing.pre_playhead_shadow_frames,
+            ),
+            (
+                "editing.post_playhead_shadow_frames",
+                self.editing.post_playhead_shadow_frames,
+            ),
+        ] {
+            if frames > PLAYHEAD_SHADOW_MOST {
+                return Err(Error::usage(format!(
+                    "{key} must be from 0 to {PLAYHEAD_SHADOW_MOST}"
+                )));
+            }
         }
         for (key, mb) in [
             ("player.memory_mb", self.player.memory_mb),
@@ -2000,5 +2098,79 @@ mod tests {
             ..PreferencesPatch::default()
         };
         assert!(Preferences::default().patched(&bad).is_err());
+    }
+
+    #[test]
+    fn editing_defaults_match_expected_values() {
+        let e = Editing::default();
+        assert_eq!(e.fast_nudge_frames, 5);
+        assert_eq!(e.pre_roll_secs, 2.0);
+        assert_eq!(e.post_roll_secs, 2.0);
+        assert!(!e.show_playhead_shadow);
+        assert_eq!(e.pre_playhead_shadow_frames, 5);
+        assert_eq!(e.post_playhead_shadow_frames, 5);
+        assert!(e.trim_editor_single_viewer);
+        assert!(!e.prioritize_in_out_paste);
+    }
+
+    #[test]
+    fn editing_prefs_patch_and_validate_bounds() {
+        let patch = PreferencesPatch {
+            editing: Some(EditingPatch {
+                fast_nudge_frames: Some(12),
+                pre_roll_secs: Some(1.5),
+                post_roll_secs: Some(3.0),
+                show_playhead_shadow: Some(true),
+                pre_playhead_shadow_frames: Some(0),
+                post_playhead_shadow_frames: Some(1),
+                trim_editor_single_viewer: Some(false),
+                prioritize_in_out_paste: Some(true),
+                ..EditingPatch::default()
+            }),
+            ..PreferencesPatch::default()
+        };
+        let p = Preferences::default().patched(&patch).unwrap();
+        assert_eq!(p.editing.fast_nudge_frames, 12);
+        assert_eq!(p.editing.pre_roll_secs, 1.5);
+        assert_eq!(p.editing.post_roll_secs, 3.0);
+        assert!(p.editing.show_playhead_shadow);
+        assert_eq!(p.editing.pre_playhead_shadow_frames, 0);
+        assert_eq!(p.editing.post_playhead_shadow_frames, 1);
+        assert!(!p.editing.trim_editor_single_viewer);
+        assert!(p.editing.prioritize_in_out_paste);
+        for bad in [
+            EditingPatch {
+                fast_nudge_frames: Some(0),
+                ..EditingPatch::default()
+            },
+            EditingPatch {
+                fast_nudge_frames: Some(FAST_NUDGE_MOST + 1),
+                ..EditingPatch::default()
+            },
+            EditingPatch {
+                pre_roll_secs: Some(-0.5),
+                ..EditingPatch::default()
+            },
+            EditingPatch {
+                post_roll_secs: Some(ROLL_MOST_SECS + 1.0),
+                ..EditingPatch::default()
+            },
+            EditingPatch {
+                pre_playhead_shadow_frames: Some(PLAYHEAD_SHADOW_MOST + 1),
+                ..EditingPatch::default()
+            },
+            EditingPatch {
+                post_playhead_shadow_frames: Some(PLAYHEAD_SHADOW_MOST + 1),
+                ..EditingPatch::default()
+            },
+        ] {
+            let err = Preferences::default()
+                .patched(&PreferencesPatch {
+                    editing: Some(bad),
+                    ..PreferencesPatch::default()
+                })
+                .unwrap_err();
+            assert_eq!(err.code, crate::ErrorCode::Usage);
+        }
     }
 }

@@ -1880,11 +1880,21 @@ impl Workspace {
             );
         }
         self.tiles = tiles;
+        let bottom = rows.span().1.min(rows.area.bottom());
+        if self.snap.show_playhead_shadow
+            && let Some((a, b)) = paint::playhead_shadow_span(
+                playhead as f64,
+                self.snap.pre_playhead_shadow_frames,
+                self.snap.post_playhead_shadow_frames,
+            )
+        {
+            paint::playhead_shadow(&painter, scale.x(a), scale.x(b), ruler, bottom);
+        }
         paint::playhead(
             &painter,
             scale.x(playhead as f64),
             ruler,
-            rows.span().1.min(rows.area.bottom()),
+            bottom,
             playhead_color,
         );
 

@@ -73,6 +73,9 @@
       - With Linked Selection on, Ctrl+Down starts from the audio clip, and then from the video clip. The Cut page starts from the video clip only.
       - The timeline does not scroll to the new clip ([todo](../todo/edit-page.md)).
       - With Linked Selection on, the linked clips of the selection count as selected.
+  - Timeline > Selection Follows Playhead selects the top clip under the playhead on the Edit page (pp. 825, 906, 1110).
+    - It skips locked tracks and tracks with Auto Select off.
+    - vidcut: `gui.timeline` with `selection_follows_playhead` toggles it, and `gui.state` reports it. Off by default.
 - **A double-click on a clip** (p. 947):
   - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
   - The manual gives a second way: Shift-V selects the clip under the playhead, and Return or Enter opens it (p. 947).
@@ -235,6 +238,11 @@
   - vidcut: the room is the length from the start of the first copied clip to the end of the last.
   - vidcut: `edit.paste` with `insert` and `across` does it.
 - vidcut: the Edit menu has Cut, Copy, Paste, Ripple Cut and Paste Insert. Ripple Cut and Paste Insert act only on the Edit page.
+- **Prioritize pasting to the in and out range** (pp. 115, 953–954):
+  - When on in Preferences > Editing and both timeline In and Out are set on the Edit page:
+    - Cut, Copy and Ripple Cut act on the In to Out segment of unlocked tracks with Auto Select on.
+    - Paste and Paste Insert place the clipboard at timeline In, trimmed to the In to Out length.
+  - vidcut: `editing.prioritize_in_out_paste` controls this preference. `edit.copy` and `edit.cut` take `auto_select` with `range`, and `edit.paste` takes `at` and `duration`.
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
@@ -458,7 +466,8 @@
     - The preference "Automatically switch to single viewer mode when opening trim editor" is in User > Editing. Off, the Trim Editor leaves the Source Viewer as it is (p. 1067).
     - vidcut: the drags trim at the scale of the timeline. The numbers count from where the edit was when the editor opened.
     - vidcut: the nudge buttons trim the selected side of the edit. With both sides selected, they roll. A drag selects the side that it trims.
-    - vidcut: the Trim Editor has no filmstrips on the Edit page. The preference is still to do ([todo](../todo/edit-page.md)).
+    - vidcut: the Trim Editor has no filmstrips on the Edit page.
+    - vidcut: `editing.trim_editor_single_viewer` controls the single viewer preference. Off, the Source Viewer stays open beside the Trim Editor.
   - It shows while an edit is selected and the player is stopped.
   - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
   - Under these two frames are two filmstrips: the outgoing filmstrip on top, and the incoming filmstrip below it.
@@ -715,7 +724,7 @@
 - **D20. Keyboard trimming.**
   - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by 5 frames.
   - They trim the Out, the In or both.
-  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first. A preference sets this length.
+  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first. `editing.fast_nudge_frames` sets this length for the keys and Trim Editor buttons.
   - The keyboard trimming of the Cut page is Dynamic Trim (D32).
   - With an edit selected, on the Cut page and on the Edit page:
     - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim 5 frames.
@@ -776,7 +785,8 @@
   - K held with a tap of J or L trims one frame.
   - K held with J or L held trims at half speed, until one key is released (D54).
   - `,`/`.` trim as usual (D20).
-  - While no run occurs, Space plays from 2 s before the playhead to 2 s after it. Then it puts the playhead back.
+  - While no run occurs, Space plays from pre-roll before the playhead to post-roll after it. Then it puts the playhead back.
+  - vidcut: `editing.pre_roll_secs` and `editing.post_roll_secs` set those lengths, 2 s at first.
 - **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
   - The Smart Indicator, Smart Insert and the alignment of Place On Top on the Cut page use the edits of Track 1, the main story.
   - V, Up and Down use the edits of all tracks. On both pages:
