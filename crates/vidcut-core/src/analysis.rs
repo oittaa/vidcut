@@ -31,6 +31,7 @@ pub struct SoundMatch {
     pub shift: f64,
     pub score: f32,
     pub level: f32,
+    pub overlap: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -76,7 +77,7 @@ impl Bytes<'_> {
 }
 
 impl SoundMatch {
-    const TAG: &'static [u8; 4] = b"vcm3";
+    const TAG: &'static [u8; 4] = b"vcm4";
 
     pub fn to_bytes(found: Option<Self>) -> Vec<u8> {
         let mut out = Self::TAG.to_vec();
@@ -84,6 +85,7 @@ impl SoundMatch {
             out.extend_from_slice(&m.shift.to_le_bytes());
             out.extend_from_slice(&m.score.to_le_bytes());
             out.extend_from_slice(&m.level.to_le_bytes());
+            out.extend_from_slice(&m.overlap.to_le_bytes());
         }
         out
     }
@@ -98,6 +100,7 @@ impl SoundMatch {
             shift: r.f64()?,
             score: r.f32()?,
             level: r.f32()?,
+            overlap: r.f64()?,
         }))
     }
 }

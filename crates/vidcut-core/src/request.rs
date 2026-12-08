@@ -220,7 +220,7 @@ pub enum Request {
         full_extents: bool,
         /// Line up as `multicam.create` does: by sound, each channel of each
         /// sound stream of a file with each channel of the other file. The
-        /// loudest match counts; at about the same level, the larger shift.
+        /// loudest match counts; within 0.01 dB, the longer overlap wins.
         /// Without it, as `multicam.clip` does.
         #[serde(default)]
         group: bool,
@@ -277,6 +277,10 @@ pub enum Request {
         /// Into this bin (default: the top level).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bin: Option<String>,
+        /// How the audio tracks of the multicam clip map onto a timeline:
+        /// `source` (default), `reference`, `adaptive` or `all`.
+        #[serde(default)]
+        audio: crate::model::MulticamAudio,
     },
     /// Cut to an angle at a frame, as a click on an angle in the Multicam
     /// viewer does. Each part of a multicam clip at `at` on an unlocked track

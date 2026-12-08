@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::analysis::{Detections, Look, SoundEnvelope};
 use crate::editor::Env;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, FindModel, Media, Project, Subject, Track, TrackKind};
+use crate::model::{
+    Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, Track, TrackKind,
+};
 use crate::multicam::{angle_count, angle_names, multicam_at};
 use crate::ops;
 
@@ -926,6 +928,15 @@ fn sample_faces(
     Ok(results)
 }
 
+fn switches_part(p: &Project, c: &Clip, kind: TrackKind, switch: SmartSwitchTracks) -> bool {
+    if !switch.takes(kind) || angle_count(p, c).is_none() {
+        return false;
+    }
+    !(kind == TrackKind::Audio
+        && p.clip_compound(c)
+            .is_some_and(|k| k.multicam && k.multicam_audio == MulticamAudio::All))
+}
+
 fn joined_multicam(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
     if a.compound.is_none() || a.compound != b.compound {
         return None;
@@ -942,9 +953,9 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
         changed = false;
         let snapshot: Vec<String> = wanted.iter().cloned().collect();
         for id in ops::linked::with_ties(p, &snapshot) {
-            if let Some((ti, _)) = p.find_clip(&id)
+            if let Some((ti, ci)) = p.find_clip(&id)
                 && !p.tracks[ti].locked
-                && switch.takes(p.tracks[ti].kind)
+                && switches_part(p, &p.tracks[ti].clips[ci], p.tracks[ti].kind, switch)
                 && wanted.insert(id)
             {
                 changed = true;
@@ -955,7 +966,10 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
                 continue;
             }
             for w in t.clips.windows(2) {
-                if joined_multicam(t, &w[0], &w[1]).is_none() {
+                if !switches_part(p, &w[0], t.kind, switch)
+                    || !switches_part(p, &w[1], t.kind, switch)
+                    || joined_multicam(t, &w[0], &w[1]).is_none()
+                {
                     continue;
                 }
                 if wanted.contains(&w[0].id) && wanted.insert(w[1].id.clone()) {
@@ -967,7 +981,15 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
             }
         }
     }
-    wanted.into_iter().collect()
+    wanted
+        .into_iter()
+        .filter(|id| {
+            p.find_clip(id).is_some_and(|(ti, ci)| {
+                !p.tracks[ti].locked
+                    && switches_part(p, &p.tracks[ti].clips[ci], p.tracks[ti].kind, switch)
+            })
+        })
+        .collect()
 }
 
 fn target_groups(
@@ -989,11 +1011,11 @@ fn target_groups(
         let Some((ti, ci)) = p.find_clip(&id) else {
             continue;
         };
-        if p.tracks[ti].locked || !switch.takes(p.tracks[ti].kind) {
+        if p.tracks[ti].locked {
             continue;
         }
         let c = &p.tracks[ti].clips[ci];
-        if angle_count(p, c).is_some() && !eligible.contains(&id) {
+        if switches_part(p, c, p.tracks[ti].kind, switch) && !eligible.contains(&id) {
             eligible.push(id);
         }
     }
@@ -1125,11 +1147,19 @@ fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
     kept
 }
 
-fn set_piece_angles(p: &mut Project, pieces: &[String], segments: &[SmartSwitchSegment]) {
+fn set_piece_angles(
+    p: &mut Project,
+    pieces: &[String],
+    segments: &[SmartSwitchSegment],
+    switch: SmartSwitchTracks,
+) {
     for id in pieces {
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
+        if !switches_part(p, &p.tracks[ti].clips[ci], p.tracks[ti].kind, switch) {
+            continue;
+        }
         let start = p.tracks[ti].clips[ci].start;
         if let Some(seg) = segments.iter().find(|s| s.start <= start && start < s.end) {
             p.tracks[ti].clips[ci].angle = Some(seg.angle);
@@ -1344,9 +1374,13 @@ pub fn apply(
         let cuts: Vec<i64> = segments[1..].iter().map(|s| s.start).collect();
         total_cuts += cuts.len();
         for id in &healed {
-            let Some(c) = p.clip(id) else {
+            let Some((ti, ci)) = p.find_clip(id) else {
                 continue;
             };
+            let c = &p.tracks[ti].clips[ci];
+            if !switches_part(p, c, p.tracks[ti].kind, settings.switch) {
+                continue;
+            }
             let local_cuts: Vec<i64> = cuts
                 .iter()
                 .copied()
@@ -1360,7 +1394,7 @@ pub fn apply(
             let mut pieces = Vec::with_capacity(1 + created.len());
             pieces.push(id.clone());
             pieces.extend(created);
-            set_piece_angles(p, &pieces, &segments);
+            set_piece_angles(p, &pieces, &segments, settings.switch);
             all_clips.extend(pieces);
         }
         all_segments.extend(segments);
@@ -2128,5 +2162,86 @@ mod tests {
         assert_eq!(v1.clips.len(), 1);
         assert_eq!(v1.clips[0].duration, 250);
         assert_eq!(v1.transitions[0].from.as_deref(), Some(left_v.as_str()));
+    }
+
+    #[test]
+    fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true), (10.0, true)]);
+        f.env
+            .levels
+            .insert(PathBuf::from("/media/1.mp4"), levels(10.0, &[(2.0, 5.0)]));
+        f.env
+            .levels
+            .insert(PathBuf::from("/media/2.mp4"), levels(10.0, &[(5.0, 8.0)]));
+        f.env
+            .levels
+            .insert(PathBuf::from("/media/3.mp4"), levels(10.0, &[]));
+        let made = f.ok(json!({
+            "method": "multicam.clip",
+            "params": {
+                "media": ["m1", "m2", "m3"],
+                "audio": "all",
+                "name": "Interview"
+            }
+        }));
+        let compound = made.result["compound"].as_str().unwrap().to_string();
+        f.ok(json!({
+            "method": "edit.append",
+            "params": { "compound": compound }
+        }));
+        let res = f.ok(json!({
+            "method": "multicam.smart_switch",
+            "params": {
+                "at": "0f",
+                "switch": "both",
+                "min_duration": 1.0,
+                "delay": 0.0,
+                "audio_only": true
+            }
+        }));
+        assert_eq!(res.result["cuts"], json!(1));
+        let v1_angles: Vec<Option<u32>> = f
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.angle)
+            .collect();
+        assert_eq!(v1_angles, vec![Some(1), Some(2)]);
+        for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
+            let tr = f.editor.project().track(track_id).unwrap();
+            assert_eq!(tr.clips.len(), 1);
+            assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        }
+        let explicit: Vec<String> = ["V1", "A1", "A2", "A3"]
+            .into_iter()
+            .flat_map(|tid| {
+                f.editor
+                    .project()
+                    .track(tid)
+                    .unwrap()
+                    .clips
+                    .iter()
+                    .map(|c| c.id.clone())
+            })
+            .collect();
+        let rerun = f.ok(json!({
+            "method": "multicam.smart_switch",
+            "params": {
+                "clips": explicit,
+                "switch": "both",
+                "min_duration": 1.0,
+                "delay": 0.0,
+                "audio_only": true
+            }
+        }));
+        assert_eq!(rerun.result["cuts"], json!(1));
+        for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
+            let tr = f.editor.project().track(track_id).unwrap();
+            assert_eq!(tr.clips.len(), 1);
+            assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        }
     }
 }

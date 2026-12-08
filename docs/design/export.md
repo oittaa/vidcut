@@ -1710,9 +1710,9 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - The registers of a kept `Chained` stay held for each node that takes it.
   - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).
   - `place::expand` draws a kept foreground on the pixels of the node that takes it. The two maps join into one (`place::after`). Thus the foreground is read once.
-  - Edges other than Canvas on the node that takes it give a `place::Fold` in `Merging.fold`. It holds the map into the frame of the kept node, the edges and the map after them.
-    - The shader applies those edges between the two maps (`merge_fold`). Then the read applies the edges of the kept node.
-    - A read has one fold. Where a second fold comes, the kept node draws its own picture first.
+  - Edges other than Canvas on the node that takes it give a `place::Fold` in `Merging.fold`. It holds the list of `place::FoldStep` transforms and edges, the canvas frame size, and the map after them.
+    - The shader applies each `merge_fold` step in order before the final map. Then the read applies the edges of the kept node.
+    - A chain keeps up to `place::MAX_FOLDS` steps. Beyond that limit, the kept node draws its own picture first.
     - Why: each Merge applies its edges to the place in its own input ([spec](../spec/compositions.md#the-merge)).
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).

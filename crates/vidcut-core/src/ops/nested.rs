@@ -86,6 +86,7 @@ fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Co
         markers,
         kept_otio: None,
         multicam: false,
+        multicam_audio: Default::default(),
     }
 }
 
