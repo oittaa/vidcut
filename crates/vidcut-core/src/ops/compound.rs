@@ -556,6 +556,9 @@ fn put_back(
             renamed.insert(y.id.clone(), id.clone());
             all_renamed.insert(y.id.clone(), id.clone());
             y.id = id;
+            for k in &mut y.markers {
+                k.id = p.alloc_marker_id();
+            }
         }
         made.push(y.id.clone());
         if lay == Lay::OnEdit {
@@ -1008,13 +1011,17 @@ fn collect_ids(
     transitions: &mut HashSet<String>,
     markers: &mut HashSet<String>,
 ) {
-    let mut scan = |ts: &[Track]| {
+    let mut scan = |ts: &[Track], ms: &mut HashSet<String>| {
         for t in ts {
             clips.extend(t.clips.iter().map(|c| c.id.clone()));
             transitions.extend(t.transitions.iter().map(|x| x.id.clone()));
+            ms.extend(
+                t.every_clip()
+                    .flat_map(|c| c.markers.iter().map(|m| m.id.clone())),
+            );
         }
     };
-    scan(&p.tracks);
+    scan(&p.tracks, markers);
     markers.extend(p.markers.iter().map(|k| k.id.clone()));
     markers.extend(
         p.media
@@ -1026,7 +1033,7 @@ fn collect_ids(
         if Some(t.id.as_str()) == open_tl {
             continue;
         }
-        scan(&t.tracks);
+        scan(&t.tracks, markers);
         markers.extend(t.markers.iter().map(|k| k.id.clone()));
     }
     let open_k = p.checked_out_compound();
@@ -1034,7 +1041,7 @@ fn collect_ids(
         if Some(k.id.as_str()) == open_k || Some(k.id.as_str()) == skip_compound {
             continue;
         }
-        scan(&k.tracks);
+        scan(&k.tracks, markers);
         markers.extend(k.markers.iter().map(|m| m.id.clone()));
     }
 }
@@ -1080,6 +1087,12 @@ fn prepare_open_tracks(
                 let id = p.alloc_clip_id();
                 used_clips.insert(id.clone());
                 renamed_clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
+            }
+            for k in &mut c.markers {
+                if !used_markers.insert(k.id.clone()) {
+                    k.id = p.alloc_marker_id();
+                    used_markers.insert(k.id.clone());
+                }
             }
         }
         t.sort();

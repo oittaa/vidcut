@@ -394,6 +394,24 @@ pub trait Env {
         crate::plugins::PluginCatalog::default()
     }
 
+    fn index_layout(&self, name: &str) -> Option<crate::preferences::IndexColumnLayout> {
+        let _ = name;
+        None
+    }
+
+    fn marker_thumbs(
+        &self,
+        project: &Project,
+        rows: &[ops::index::MarkerRow],
+    ) -> Vec<Option<ops::markers_pdf::ThumbRgb>> {
+        let _ = (project, rows);
+        Vec::new()
+    }
+
+    fn project_title(&self) -> Option<String> {
+        None
+    }
+
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let _ = (media, stream, key);
         Err(Error::usage("transcripts are kept by the vidcut program"))
@@ -1042,6 +1060,7 @@ impl Editor {
                         request,
                         Request::SubtitlesExport { .. }
                             | Request::TimelineIndex { out: Some(_), .. }
+                            | Request::MarkersExport { .. }
                             | Request::DynamicsPresetsSave { .. }
                     ),
                 via: String::new(),
@@ -2588,12 +2607,13 @@ fn sounding(p: &Project, heard: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
+pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = 1;
     if let Some(t) = q.timeline_mut() {
         t.buses = None;
+        t.monitor = None;
         for v in &mut t.vcas {
             (v.muted, v.solo) = (false, false);
         }
@@ -4043,6 +4063,7 @@ fn subtitle_mutation(request: &Request) -> bool {
         | Request::SubtitlesTimeWords { .. }
         | Request::SubtitlesRetime { .. } => true,
         Request::TrackRemove { track, .. } => track.starts_with('S'),
+        Request::TrackMove { track, to } => track.starts_with('S') || to.starts_with('S'),
         _ => false,
     }
 }
@@ -6603,11 +6624,18 @@ fn edited(
             Value::Null
         }
         Request::MarkersAdd {
+            media: Some(_),
+            clip: Some(_),
+            ..
+        } => return Err(Error::usage("give media or clip, not both")),
+        Request::MarkersAdd {
             media: Some(media),
+            clip: None,
             at,
             name,
             color,
             note,
+            keywords,
             duration,
         } => {
             let m = p
@@ -6623,15 +6651,41 @@ fn edited(
                 name: name.clone(),
                 color: color.clone(),
                 note: note.clone(),
+                keywords: keywords.clone(),
             };
             json!({ "marker": ops::add_source_marker(p, media, k)? })
         }
         Request::MarkersAdd {
             media: None,
+            clip: Some(clip),
             at,
             name,
             color,
             note,
+            keywords,
+            duration,
+        } => {
+            let at = resolve(p, at, playhead)?;
+            let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
+            let k = ops::NewMarker {
+                kept: None,
+                at,
+                duration: duration.unwrap_or(1),
+                name: name.clone(),
+                color: color.clone(),
+                note: note.clone(),
+                keywords: keywords.clone(),
+            };
+            json!({ "marker": ops::add_clip_marker(p, clip, k)? })
+        }
+        Request::MarkersAdd {
+            media: None,
+            clip: None,
+            at,
+            name,
+            color,
+            note,
+            keywords,
             duration,
         } => {
             let at = resolve(p, at, playhead)?;
@@ -6643,6 +6697,7 @@ fn edited(
                 name.clone(),
                 color.clone(),
                 note.clone(),
+                keywords.clone(),
             )?;
             json!({ "marker": id })
         }
@@ -6651,9 +6706,26 @@ fn edited(
                 .media
                 .iter()
                 .find(|m| m.markers.iter().any(|k| &k.id == marker));
-            let to = match on_source {
-                Some(m) => media_context(p, m, None).resolve(to)?,
-                None => resolve(p, to, playhead)?,
+            let on_clip = p
+                .tracks
+                .iter()
+                .flat_map(|t| t.every_clip())
+                .find(|c| c.markers.iter().any(|k| &k.id == marker));
+            let to = match (on_source, on_clip) {
+                (Some(m), _) => media_context(p, m, None).resolve(to)?,
+                (None, Some(c)) => {
+                    let tl = resolve(p, to, playhead)?;
+                    if tl < c.start || tl >= c.end() {
+                        return Err(Error::invalid(format!(
+                            "marker at frame {tl} is outside clip {} ({}..{})",
+                            c.id,
+                            c.start,
+                            c.end()
+                        )));
+                    }
+                    c.source_at(tl)
+                }
+                (None, None) => resolve(p, to, playhead)?,
             };
             ops::move_marker(p, marker, to)?;
             Value::Null
@@ -6663,6 +6735,7 @@ fn edited(
             name,
             color,
             note,
+            keywords,
             duration,
         } => {
             let on_source = p
@@ -6680,6 +6753,7 @@ fn edited(
                 name.clone(),
                 color.clone(),
                 note.clone(),
+                keywords.clone(),
                 duration,
             )?;
             Value::Null
@@ -6720,6 +6794,8 @@ fn edited(
             auto_select: None,
             color: None,
             position_lock: None,
+            monitor: None,
+            adc: None,
             ..
         } if track.starts_with('S') => {
             let style = match (style, look) {
@@ -6794,6 +6870,8 @@ fn edited(
             auto_select,
             color,
             position_lock,
+            monitor,
+            adc,
             ..
         } => {
             let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
@@ -6840,6 +6918,8 @@ fn edited(
                 auto_select: *auto_select,
                 color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
                 position_lock: *position_lock,
+                monitor: *monitor,
+                adc: *adc,
             };
             if let Some(o) = outputs {
                 ops::buses::set_outputs(p, track, o)?;
@@ -7175,6 +7255,10 @@ fn edited(
         }
         Request::TrackRemove { track, force } => {
             ops::remove_track(p, track, *force)?;
+            Value::Null
+        }
+        Request::TrackMove { track, to } => {
+            ops::move_track(p, track, to)?;
             Value::Null
         }
         Request::MarkersRemove { marker } => {
@@ -10167,6 +10251,13 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
                 otio::generators::scale_keys(reference, conv, ratio);
             }
         }
+        for k in &mut c.markers {
+            let shifted = k.at - tc.round() as i64;
+            k.at = if scaled { conv(shifted) } else { shifted }.max(0);
+            if scaled {
+                k.duration = conv(k.duration).max(1);
+            }
+        }
         (c.start, c.duration) = (start, end - start);
     }
     for x in &mut t.transitions {
@@ -10403,6 +10494,21 @@ fn place_imported(
             let id = clip_id(p, &c.id);
             clips.push(id.clone());
             made.insert(c.key, (id.clone(), track_of(&c.track)));
+            let clip_markers = ops::build_markers(
+                p,
+                c.markers
+                    .iter()
+                    .map(|k| ops::NewMarker {
+                        kept: k.id.clone().filter(|_| keep_ids),
+                        at: k.at,
+                        duration: k.duration,
+                        name: k.name.clone(),
+                        color: Some(k.color.clone()),
+                        note: k.note.clone(),
+                        keywords: k.keywords.clone(),
+                    })
+                    .collect(),
+            )?;
             let mut clip = Clip {
                 id,
                 media: String::new(),
@@ -10442,6 +10548,7 @@ fn place_imported(
                 camera_raw: None,
                 rendered: false,
                 grade_modified: None,
+                markers: clip_markers,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10585,6 +10692,21 @@ fn place_imported(
         let own = picture.as_ref().and_then(|x| x.grade.as_ref());
         let versions =
             (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
+        let clip_markers = ops::build_markers(
+            p,
+            c.markers
+                .iter()
+                .map(|k| ops::NewMarker {
+                    kept: k.id.clone().filter(|_| keep_ids),
+                    at: k.at,
+                    duration: k.duration,
+                    name: k.name.clone(),
+                    color: Some(k.color.clone()),
+                    note: k.note.clone(),
+                    keywords: k.keywords.clone(),
+                })
+                .collect(),
+        )?;
         let clip = Clip {
             id,
             media: m.id.clone(),
@@ -10615,6 +10737,7 @@ fn place_imported(
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: clip_markers,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
@@ -10696,6 +10819,7 @@ fn place_imported(
             name: k.name.clone(),
             color: Some(k.color.clone()),
             note: k.note.clone(),
+            keywords: k.keywords.clone(),
         })
         .collect();
     let markers = ops::add_markers(p, markers)?;
@@ -11498,6 +11622,8 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan_on = s.pan_on;
                 track.automation = s.automation.clone();
                 track.automation_armed = s.automation_armed;
+                track.monitor = s.monitor;
+                track.adc = s.adc;
             }
         }
         let buses = p.buses().into_owned();
@@ -14608,6 +14734,10 @@ pub fn query(
                         v["trim_db"] = json!(t.trim_db);
                         v["polarity"] = json!(t.polarity);
                         v["automation_armed"] = json!(t.automation_armed);
+                        v["monitor"] = json!(t.monitor);
+                        v["adc"] = json!(t.adc);
+                        v["adc_latency"] =
+                            json!(ops::track_latency_samples(t, p.flat_settings().sample_rate));
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -15000,9 +15130,21 @@ pub fn query(
             tracks,
             out,
             columns,
+            layout,
             overwrite,
         } => {
             ops::index::check(p, filter, tracks)?;
+            if layout.is_some() && !columns.is_empty() {
+                return Err(Error::usage("give columns or layout, not both"));
+            }
+            let layout_cols = match layout {
+                Some(name) => Some(
+                    env.index_layout(name)
+                        .ok_or_else(|| Error::not_found(format!("no column layout {name:?}")))?
+                        .columns,
+                ),
+                None => None,
+            };
             let rows = ops::index::rows(p, filter, tracks, &|m| env.present(m));
             if let Some(out) = out {
                 let sep = ops::index::separator(out)?;
@@ -15012,9 +15154,10 @@ pub fn query(
                         out.display()
                     )));
                 }
-                let columns = match columns.is_empty() {
-                    true => ops::index::IndexColumn::ALL.to_vec(),
-                    false => columns.clone(),
+                let columns = match (layout_cols, columns.is_empty()) {
+                    (Some(cols), _) => cols,
+                    (None, true) => ops::index::IndexColumn::ALL.to_vec(),
+                    (None, false) => columns.clone(),
                 };
                 if !dry_run {
                     env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
@@ -15022,23 +15165,87 @@ pub fn query(
             }
             json!({ "rows": rows })
         }
-        Request::MarkersList { media: None } => json!(
-            p.markers
+        Request::MarkersList {
+            media: Some(_),
+            clip: Some(_),
+            ..
+        } => return Err(Error::usage("give media or clip, not both")),
+        Request::MarkersList {
+            media: None,
+            clip: None,
+            all: true,
+            color,
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            json!(ops::index::marker_rows(p, color.as_deref(), true))
+        }
+        Request::MarkersList {
+            media: None,
+            clip: Some(clip_id),
+            color,
+            ..
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            let c = p
+                .tracks
                 .iter()
-                .map(|k| {
+                .flat_map(|t| t.every_clip())
+                .find(|c| c.id == *clip_id)
+                .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
+            let rows: Vec<Value> = ops::index::clip_marker_instances(p, c)
+                .into_iter()
+                .filter(|(k, _, _, _)| color.as_deref().is_none_or(|want| k.color == want))
+                .map(|(k, tl_at, tl_dur, _)| {
                     let mut v = serde_json::to_value(k).unwrap_or_default();
-                    v["at_tc"] = json!(tc(k.at));
+                    v["at_tc"] = json!(tc(tl_at));
+                    v["timeline_at"] = json!(tl_at);
+                    v["timeline_duration"] = json!(tl_dur);
                     v
                 })
-                .collect::<Vec<_>>()
-        ),
-        Request::MarkersList { media: Some(media) } => {
+                .collect();
+            json!(rows)
+        }
+        Request::MarkersList {
+            media: None,
+            clip: None,
+            all: false,
+            color,
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            json!(
+                p.markers
+                    .iter()
+                    .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
+                    .map(|k| {
+                        let mut v = serde_json::to_value(k).unwrap_or_default();
+                        v["at_tc"] = json!(tc(k.at));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            )
+        }
+        Request::MarkersList {
+            media: Some(media),
+            clip: None,
+            color,
+            ..
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
             let m = p
                 .pooled(media)
                 .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
             json!(
                 m.markers
                     .iter()
+                    .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
                     .map(|k| {
                         let mut v = serde_json::to_value(k).unwrap_or_default();
                         v["at_tc"] = json!(p.clip_timecode(m, k.at));
@@ -15046,6 +15253,40 @@ pub fn query(
                     })
                     .collect::<Vec<_>>()
             )
+        }
+        Request::MarkersExport {
+            out,
+            color,
+            clips,
+            overwrite,
+        } => {
+            let ext = out
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if ext.as_deref() != Some("pdf") {
+                return Err(Error::usage(format!(
+                    "{}: the Markers Report goes to a .pdf file",
+                    out.display()
+                )));
+            }
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            if !overwrite && env.exists(out) {
+                return Err(Error::invalid(format!(
+                    "{} exists; pass overwrite to replace it",
+                    out.display()
+                )));
+            }
+            let rows = ops::index::marker_rows(p, color.as_deref(), *clips);
+            if !dry_run {
+                let thumbs = env.marker_thumbs(p, &rows);
+                let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
+                let pdf = ops::markers_pdf::render(p, &project_name, &rows, &thumbs, now_ms());
+                env.write_file(out, &pdf)?;
+            }
+            json!({ "out": out, "markers": rows.len() })
         }
         Request::MarksGet { media } => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
@@ -16829,6 +17070,7 @@ mod tests {
             name: "a".into(),
             color: "blue".into(),
             note: String::new(),
+            keywords: Vec::new(),
         };
         let change = moved_only(&mut marker(10), &mut marker(25), |k| &mut k.at, "at");
         assert_eq!(
@@ -16888,6 +17130,7 @@ mod tests {
             name: "m".into(),
             color: "blue".into(),
             note: String::new(),
+            keywords: Vec::new(),
         });
         edited.next_id.marker += 1;
         edited.stills[0].label = "warm".into();

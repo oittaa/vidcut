@@ -421,6 +421,27 @@ pub fn run_with(
             *overwrite,
             envelope.dry_run,
         )?),
+        Request::IndexLayoutsList {} => answer(crate::preferences::index_layouts_list()?),
+        Request::IndexLayoutsSave {
+            name,
+            columns,
+            widths,
+            overwrite,
+        } => answer(crate::preferences::index_layouts_save(
+            name,
+            columns,
+            widths,
+            *overwrite,
+            envelope.dry_run,
+        )?),
+        Request::IndexLayoutsUse { name } => answer(crate::preferences::index_layouts_use(
+            name.as_deref(),
+            envelope.dry_run,
+        )?),
+        Request::IndexLayoutsDelete { name } => answer(crate::preferences::index_layouts_delete(
+            name,
+            envelope.dry_run,
+        )?),
         Request::ServicesSetKey { service, key } => answer(crate::services::set_key(
             *service,
             key.as_deref(),

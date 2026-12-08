@@ -378,9 +378,11 @@ The bar and the Jobs button:
 - `Workspace::index_panel` draws the Index, with the tab in `EditPage::index` (`IndexTab`). `IndexView` holds its state.
   - `edit_index::table` draws each tab. `Columns` holds the order, the width and the switch of each column.
   - The Edit Index gets its rows from `ops::index::rows`, as `timeline.index` does. `IndexView` keeps the rows of a revision in an `Lru` (`INDEX_ROWS_KEPT`).
-  - The Edit Index shows the rows of the track of `Project::shown_clip` at the playhead, and marks its row.
+  - The Edit Index highlights and scrolls to the row at the playhead, preferring `Project::shown_clip` outside Show Audio Track Items.
+  - Saved `IndexColumnLayout` presets sync from `Snapshot` and send `index.layouts.save`, `index.layouts.use` and `index.layouts.delete`.
   - Export Edit Index sends `timeline.index` with `out` and the shown columns.
-  - The Tracks tab sends `track.set` and `track.remove`. The Markers tab sends `markers.set` and `player.seek`.
+  - The Tracks tab sends `track.set`, `track.move` and `track.remove`.
+  - The Markers tab reads `ops::index::marker_rows`, supports List and Thumbnails views, and sends `markers.set`, `markers.export` and `player.seek`.
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.

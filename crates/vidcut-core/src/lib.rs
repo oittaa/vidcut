@@ -98,6 +98,8 @@ mod duck_tests;
 #[cfg(test)]
 mod dynamics_tests;
 #[cfg(test)]
+mod edit_index_tests;
+#[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
 mod history_tests;

@@ -842,6 +842,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         show_thumbnails: prefs.color.show_thumbnails,
         disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
+        index_layout: prefs.index_layout.clone(),
+        index_layouts: Arc::new(prefs.index_layouts.clone()),
         masks_making: false,
         after_tracks: Vec::new(),
         masks_failed: Lru::new(),
@@ -1175,6 +1177,9 @@ struct Live {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    index_layout: Option<String>,
+    index_layouts:
+        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
@@ -1540,6 +1545,14 @@ impl Live {
                 let bindings = crate::preferences::bindings();
                 if *self.bindings != bindings {
                     self.bindings = Arc::new(bindings);
+                    changed = true;
+                }
+                if self.index_layout != prefs.index_layout {
+                    self.index_layout = prefs.index_layout.clone();
+                    changed = true;
+                }
+                if *self.index_layouts != prefs.index_layouts {
+                    self.index_layouts = Arc::new(prefs.index_layouts.clone());
                     changed = true;
                 }
                 if self.thumbs_on != prefs.thumbnails.disk_cache {
@@ -1924,6 +1937,8 @@ impl Live {
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
             bindings: self.bindings.clone(),
+            index_layout: self.index_layout.clone(),
+            index_layouts: self.index_layouts.clone(),
             preview_error: self.preview_error.clone(),
             theme: self.theme.clone(),
             history_preview: self.history_preview.clone(),
@@ -4530,6 +4545,7 @@ impl Live {
             | Request::FrameRender { .. }
             | Request::FrameScope { .. }
             | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. }
             | Request::AnalyzeSilence { .. }
             | Request::AnalyzeScenes { .. }
             | Request::AnalyzeBlack { .. }
@@ -4953,7 +4969,8 @@ impl Live {
             | Request::AnalyzeBlack { .. }
             | Request::AnalyzeLoudness { .. }
             | Request::AnalyzeDucking { .. }
-            | Request::StoryboardRender { .. } => Work::Job,
+            | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. } => Work::Job,
             _ => Work::Interactive,
         };
         Step::Task(

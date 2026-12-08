@@ -56,6 +56,11 @@ pub fn print(method: &str, r: &Response, json: bool) {
             | "bins.list"
             | "marks.get"
             | "markers.list"
+            | "markers.export"
+            | "index.layouts.list"
+            | "index.layouts.save"
+            | "index.layouts.use"
+            | "index.layouts.delete"
             | "picture.get"
             | "grade.get"
             | "color_group.get"
@@ -236,15 +241,52 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "markers.list" => {
             for k in r.result.as_array().into_iter().flatten() {
+                let tc = k["at_tc"]
+                    .as_str()
+                    .or_else(|| k["start_tc"].as_str())
+                    .unwrap_or_default();
+                let track = k["track"]
+                    .as_str()
+                    .map(|t| format!(" [{t}]"))
+                    .unwrap_or_default();
                 println!(
-                    "{} at {} {} {}",
+                    "{} at {tc}{track} {} {}",
                     k["id"].as_str().unwrap_or_default(),
-                    k["at_tc"].as_str().unwrap_or_default(),
                     k["color"].as_str().unwrap_or_default(),
                     k["name"].as_str().unwrap_or_default()
                 );
             }
         }
+        "markers.export" => println!(
+            "wrote {} marker(s) to {}",
+            r.result["markers"].as_u64().unwrap_or(0),
+            r.result["out"].as_str().unwrap_or_default()
+        ),
+        "index.layouts.list" => {
+            let active = r.result["active"].as_str();
+            if let Some(map) = r.result["layouts"].as_object() {
+                for name in map.keys() {
+                    let mark = if active == Some(name.as_str()) {
+                        "* "
+                    } else {
+                        "  "
+                    };
+                    println!("{mark}{name}");
+                }
+            }
+        }
+        "index.layouts.save" => println!(
+            "saved column layout {}",
+            r.result["name"].as_str().unwrap_or_default()
+        ),
+        "index.layouts.use" => match r.result["active"].as_str() {
+            Some(name) => println!("using column layout {name}"),
+            None => println!("using default column layout"),
+        },
+        "index.layouts.delete" => println!(
+            "deleted column layout {}",
+            r.result["deleted"].as_str().unwrap_or_default()
+        ),
         "marks.get" => {
             let tc = |v: &Value| v["tc"].as_str().unwrap_or("-").to_string();
             let res = &r.result;

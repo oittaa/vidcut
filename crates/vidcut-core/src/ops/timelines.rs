@@ -209,6 +209,9 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
         c.rendered = false;
+        for m in &mut c.markers {
+            m.id = p.alloc_marker_id();
+        }
     }
     let renamed = |id: &mut String| {
         if let Some(new) = clips.get(id) {
@@ -296,8 +299,16 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             .buses
             .clone()
             .unwrap_or_else(|| vec![crate::model::Bus::first()]);
-        if crate::model::Bus::position(&buses, m).is_none() {
-            return Err(Error::not_found(format!("no bus {m}")));
+        let tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
+            &p.tracks
+        } else {
+            &t.tracks
+        };
+        let is_track = tracks
+            .iter()
+            .any(|tr| tr.kind == crate::model::TrackKind::Audio && tr.monitor && tr.id == *m);
+        if crate::model::Bus::position(&buses, m).is_none() && !is_track {
+            return Err(Error::not_found(format!("no bus or monitored track {m}")));
         }
     }
     let span = match s.render {

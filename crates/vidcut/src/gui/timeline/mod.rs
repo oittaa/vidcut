@@ -781,6 +781,7 @@ pub struct MarkerDialog {
     pub id: String,
     pub name: String,
     pub note: String,
+    pub keywords: String,
     pub color: String,
 }
 
@@ -893,7 +894,7 @@ fn format_label(ui: &egui::Ui, at: Rect, t: &Track) {
         );
 }
 
-fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+pub(super) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
     if ui
         .add(egui::Button::selectable(current.is_none(), "Default Color"))
@@ -6102,6 +6103,7 @@ impl Workspace {
                 id,
                 name: k.name.clone(),
                 note: k.note.clone(),
+                keywords: k.keywords.join(", "),
                 color: k.color.clone(),
             });
         }
@@ -6127,13 +6129,28 @@ impl Workspace {
                             .desired_width(field),
                     );
                 });
+                super::dialog::row(ui, "Keywords", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.keywords).desired_width(field));
+                });
                 super::dialog::tall_row(ui, "Color", |ui| marker_colors(ui, &mut d.color));
             });
             super::dialog::footer(ui, |ui| {
                 if super::dialog::main_button(ui, "Done", true) {
+                    let keywords: Vec<String> = d
+                        .keywords
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
                     self.send(
                         "markers.set",
-                        json!({ "marker": d.id, "name": d.name, "note": d.note, "color": d.color }),
+                        json!({
+                            "marker": d.id,
+                            "name": d.name,
+                            "note": d.note,
+                            "keywords": keywords,
+                            "color": d.color,
+                        }),
                     );
                     done = true;
                 }
@@ -7081,6 +7098,7 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: Vec::new(),
         }
     }
 
