@@ -314,7 +314,7 @@ pub(super) fn edge_fades(p: &Project) -> HashMap<String, Vec<Fading>> {
         .filter(|t| t.clips.iter().any(|c| plays_inside(p, c)))
     {
         for d in transitions::cross_fades(p, t) {
-            let Some(curve) = transitions::cross_fade(d.transition) else {
+            let Some((out_curve, in_curve)) = transitions::cross_fade_curves(d.transition) else {
                 continue;
             };
             for (side, falling) in [(d.before, true), (d.after, false)] {
@@ -328,7 +328,7 @@ pub(super) fn edge_fades(p: &Project) -> HashMap<String, Vec<Fading>> {
                 let fading = Fading {
                     frames: d.frames,
                     falling,
-                    curve,
+                    curve: if falling { out_curve } else { in_curve },
                 };
                 for block in blocks {
                     let held = fades.entry(block).or_default();

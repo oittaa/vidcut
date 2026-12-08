@@ -107,7 +107,11 @@ The Audio page follows the Fairlight page of the manual.
     - The window "Bus Sends - Audio 1" shows that send as one block, with the names of its buses, for example "Bus 3 + Bus 4".
     - One Ctrl+Z removes that send from all its buses.
     - vidcut: Ctrl+Click ticks buses and keeps the menu open. A click then creates one send per bus in one undo step.
-    - vidcut: Escape closes the menu with no send. Each send targets one bus ([todo](../todo/audio-page.md)).
+    - vidcut: Escape closes the menu with no send. A Ctrl+click pick makes one shared Bus Send across the ticked buses.
+    - vidcut: `send.add` takes one bus id or a list of bus ids for one shared send.
+    - vidcut: a shared send shows as one `"Bus 3 + Bus 4"` block in Bus Sends and as `"+ Bus 3"` on the strip.
+    - vidcut: `send.remove` removes the whole shared send in one undo step. With `only`, it detaches one bus from a shared send.
+    - vidcut: `bus.remove` detaches only the removed bus from a shared send. The send goes when its last bus goes.
   - vidcut: `track.set` refuses an output to a bus that the track sends to.
   - The Mixer shows each send as a rectangle with the name of its bus. The sends are in the order made.
   - The "v" menu of a send has Remove Bus Send, then the buses. The bus of the send has a tick. The other buses are grey.
@@ -148,17 +152,19 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: each send request is one undo step.
   - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
   - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs.
-  - A bus also has Bus Sends. vidcut: a bus has no Bus Sends yet ([todo](../todo/audio-page.md)).
+  - A bus also has Bus Sends.
     - A Stereo bus sent to a Mono bus gives each channel at -3 dB.
     - A bus that sends to another bus shows a Pan in the Mixer.
-  - vidcut: the Sends row of a track strip has a button and options menu for each send, plus the plus menu.
+    - vidcut: `send.add`, `send.set` and `send.remove` work on buses too. `bus.list` gives them in `bus_sends`.
+    - vidcut: a send of a bus with Pre takes the sound after the inserts and Dynamics of the bus.
+  - vidcut: the Sends row of a track or bus strip has a button and options menu for each send, plus the plus menu.
   - vidcut: a click on a send button, Bus Sends in its menu, or `gui.show` with `bus_sends` and `track` opens the Bus Sends window.
-  - vidcut: the Bus Sends window shows Mute, Pre, Send Level, Pan and Remove for each send of the track, plus Add Send.
+  - vidcut: the Bus Sends window shows Mute, Pre, Send Level, Pan and Remove for each send of the track or bus, plus Add Send.
   - vidcut: the menu of a send has Mute, Pre, Level, Pan, Bus Sends, Remove Bus Send and the list of the buses.
-  - vidcut: the bus of the send has a tick, and the other buses are grey. A send that is muted, or at -inf, is dim.
+  - vidcut: the target buses of the send have a tick, and the other buses are grey. A send that is muted, or at -inf, is dim.
   - vidcut: the menu of a send stays open on a click inside it. A click outside it, Bus Sends or Remove Bus Send closes it.
   - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
-  - vidcut: each send button shows the name, the level and the color of its bus. Its hover text repeats them.
+  - vidcut: each send button shows the strip label, the level and the color of its primary bus. Its hover text shows all target buses.
   - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
 - **Bus to bus** (pp. 3802, 3930):
   - A bus outputs to other buses. It does not output to itself, also not through other buses.
@@ -349,11 +355,14 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a strip moved to another VCA keeps its sum with the old VCA as its own fader.
   - vidcut: the VCA row of a track strip and of a bus strip is under its Bus Outputs. On a VCA strip, it is under M and S.
   - vidcut: the box of a strip on no VCA shows No VCA, dim. The menu lists VCAs up to one after the highest in use, 10 at least.
-  - vidcut: the VCA row always shows. The menus have no VCA Assign and no Alt or Ctrl+Alt yet ([todo](../todo/audio-page.md)).
+  - vidcut: the strip VCA menu ends with VCA Assign. Alt applies the pick to selected strips, and Ctrl+Alt applies it to all strips, in one undo step.
+  - vidcut: the Mixer options menu has a VCA toggle. `gui.mixer` sets it, and `gui.state` reports it in `mixer_vca`.
   - The strip of a VCA is at the right of the bus strips. It has R, S, M and a fader at 0.0. It has no meter.
-  - vidcut: the strip of a VCA has the VCA row, the name, the fader, M and S.
-  - The timeline has a track for each VCA, with a field, S and M. vidcut has no VCA tracks yet ([todo](../todo/audio-page.md)).
-  - vidcut has no VCA Assign window and no VCA automation yet ([todo](../todo/audio-page.md)).
+  - vidcut: the strip of a VCA has the VCA row, the name, Arm while Automation is on, the fader, M and S.
+  - The timeline has a track for each VCA, with a field, S and M.
+  - vidcut: on the Audio page, each VCA gets a timeline track below the audio tracks. Its header has fader, S, M, Arm and an automation lane menu.
+  - vidcut: `gui.show` with `vca_assign` opens the VCA Assign window in List or Icon view, with VCA 1 to VCA 128 and Unassign All.
+  - vidcut: the `automation.*` requests and automation recording work on VCA ids (`VCA1`) for Fader and Mute, and refuse Pan.
 - **Export:**
   - A render hears the sum of the faders, and the mute and the solo of the VCAs.
   - vidcut: playback, the meters and ducking hear them too.

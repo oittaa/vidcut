@@ -489,22 +489,46 @@ fn bitmap_bytes(b: &Bitmaping, has_input: bool, pad: [u32; 2], target: (u32, u32
 
 fn frame_bind(
     gpu: &Gpu,
+    kind: u8,
     pipeline: &wgpu::ComputePipeline,
     (frame, buffer): (Option<&Texture>, &wgpu::Buffer),
 ) -> wgpu::BindGroup {
-    let mut entries = vec![wgpu::BindGroupEntry {
+    let pipes = gpu.blur();
+    let key = (kind, frame.map(|t| t.view.clone()), buffer.clone());
+    let mut cache = pipes
+        .compute_binds
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(bind) = cache.get(&key) {
+        return bind.clone();
+    }
+    let first = wgpu::BindGroupEntry {
         binding: 4,
         resource: buffer.as_entire_binding(),
-    }];
-    entries.extend(frame.map(|t| wgpu::BindGroupEntry {
-        binding: 1,
-        resource: wgpu::BindingResource::TextureView(&t.view),
-    }));
-    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("vidcut frame sum"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &entries,
-    })
+    };
+    let bind = match frame {
+        Some(t) => {
+            let entries = [
+                first,
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&t.view),
+                },
+            ];
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vidcut frame sum"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            })
+        }
+        None => gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vidcut frame sum"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[first],
+        }),
+    };
+    cache.insert(key, bind.clone());
+    bind
 }
 
 fn frame_groups(frame: &Texture) -> (u32, u32) {
@@ -529,7 +553,7 @@ fn escape_span(
     let pipes = gpu.blur();
     encoder.copy_buffer_to_buffer(&pipes.escape_init, 0, span, 0, 8);
     let pipeline = &pipes.escape_span;
-    let bind = frame_bind(gpu, pipeline, (Some(levels), span));
+    let bind = frame_bind(gpu, 0, pipeline, (Some(levels), span));
     let (across, down) = frame_groups(levels);
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("vidcut escape span"),
@@ -563,8 +587,8 @@ fn sky_light(
     }
     let light = &slot.as_ref().expect("made above").0;
     let pipes = gpu.blur();
-    let each = frame_bind(gpu, &pipes.sky_light, (Some(sky), light));
-    let all = frame_bind(gpu, &pipes.sky_light_sum, (None, light));
+    let each = frame_bind(gpu, 1, &pipes.sky_light, (Some(sky), light));
+    let all = frame_bind(gpu, 2, &pipes.sky_light_sum, (None, light));
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("vidcut sky light"),
         timestamp_writes: None,

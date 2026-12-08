@@ -717,9 +717,13 @@ impl Workspace {
                 && let Some(row) = layout.lower.get(&e.track.id())
                 && let Some(x) = self.trim_transition(&p, e)
             {
+                let bottom = match e.track.audio {
+                    true => row.rect.rect.bottom(),
+                    false => row.rect.audio_top.max(row.rect.rect.top() + 4.0),
+                };
                 let r = Rect::from_x_y_ranges(
                     lower_scale.xf(e.at - x.before)..=lower_scale.xf(e.at + x.after),
-                    row.rect.rect.top()..=row.rect.audio_top.max(row.rect.rect.top() + 4.0),
+                    row.rect.rect.top()..=bottom,
                 );
                 painter.rect_stroke(
                     r,
@@ -924,7 +928,14 @@ impl Workspace {
                 let on_volume = on_volume.is_some();
                 let on_label = geometry::speed_label_at(&p, rows, scale, pos)
                     .is_some_and(|(_, l)| l.speed > 0.0);
-                if let Hit::AudioEdit { clip, edge } = &what
+                let on_transition = rows
+                    .at(pos.y)
+                    .and_then(|r| {
+                        geometry::transition_at(&p, p.track(&r.track)?, scale, &r.rect, pos)
+                    })
+                    .is_some();
+                if !on_transition
+                    && let Hit::AudioEdit { clip, edge } = &what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
                     && let Some(at) = audio_edge(&p, clip, *edge)
                 {
@@ -985,7 +996,7 @@ impl Workspace {
                 }
                 let green = Color32::from_rgb(90, 220, 120);
                 let ends: Vec<(f32, f32)> = match &what {
-                    Hit::Edge(id, edge) => p
+                    Hit::Edge(id, edge) if !on_transition => p
                         .clip(id)
                         .map(|c| match edge {
                             Edge::Head => (scale.xf(c.start), 1.0),
@@ -1019,9 +1030,10 @@ impl Workspace {
                     .is_some();
                 let pointer = match &what {
                     _ if on_fade => Some(paint::TrimPointer::Roll),
-                    Hit::Edge(_, Edge::Head) => Some(paint::TrimPointer::Start),
-                    Hit::Edge(_, Edge::Tail) => Some(paint::TrimPointer::End),
-                    Hit::Roll { .. } | Hit::AudioEdit { .. } => Some(paint::TrimPointer::Roll),
+                    Hit::Edge(_, Edge::Head) if !on_transition => Some(paint::TrimPointer::Start),
+                    Hit::Edge(_, Edge::Tail) if !on_transition => Some(paint::TrimPointer::End),
+                    Hit::Roll { .. } => Some(paint::TrimPointer::Roll),
+                    Hit::AudioEdit { .. } if !on_transition => Some(paint::TrimPointer::Roll),
                     _ => None,
                 };
                 if on_label {

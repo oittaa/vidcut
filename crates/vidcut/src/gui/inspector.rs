@@ -6,6 +6,7 @@ mod node_panel;
 mod nodes;
 mod sections;
 mod tests;
+mod text_modifiers;
 
 pub use controls::Inspector;
 pub(super) use controls::KeyClick;

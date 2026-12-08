@@ -110,6 +110,8 @@ pub(super) enum Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Element(u8),
+    Modifier(u32),
+    ModifierElement(u32, u8),
     Pattern(u32),
 }
 

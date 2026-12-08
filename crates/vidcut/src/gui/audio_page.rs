@@ -104,7 +104,71 @@ impl Workspace {
         let rows = egui::CentralPanel::default()
             .frame(theme::card(panel))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| {
+                    let vca_count = self
+                        .project()
+                        .filter(|p| p.compound_path.is_empty())
+                        .map_or(0, |p| p.vcas().len());
+                    if vca_count > 0 {
+                        let avail = ui.available_rect_before_wrap();
+                        let min_vca = super::vca_tracks::ROW_HEIGHT + 4.0;
+                        let min_timeline = 120.0;
+                        let sep_h = 6.0;
+                        let default_h = (vca_count as f32 * super::vca_tracks::ROW_HEIGHT + 4.0)
+                            .min(super::vca_tracks::PANEL_MAX);
+                        let max_vca = (avail.height() - min_timeline - sep_h).max(min_vca);
+                        let h = self
+                            .mixer
+                            .vca_tracks
+                            .panel_height
+                            .unwrap_or(default_h)
+                            .clamp(min_vca, max_vca);
+                        let split_y = (avail.bottom() - h).max(avail.top() + min_timeline);
+                        let top_rect = egui::Rect::from_min_max(
+                            avail.min,
+                            egui::pos2(avail.right(), (split_y - sep_h).max(avail.top())),
+                        );
+                        let sep_rect = egui::Rect::from_min_max(
+                            egui::pos2(avail.left(), top_rect.bottom()),
+                            egui::pos2(avail.right(), split_y),
+                        );
+                        let bot_rect =
+                            egui::Rect::from_min_max(egui::pos2(avail.left(), split_y), avail.max);
+                        let mut top_ui = ui.new_child(egui::UiBuilder::new().max_rect(top_rect));
+                        top_ui.set_clip_rect(top_rect.intersect(top_ui.clip_rect()));
+                        self.timeline_panel(&mut top_ui);
+
+                        let sep = ui.interact(
+                            sep_rect,
+                            egui::Id::unique("audio-vca-split"),
+                            egui::Sense::drag(),
+                        );
+                        if sep.hovered() || sep.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        if sep.dragged() {
+                            let next = (h - sep.drag_delta().y).clamp(min_vca, max_vca);
+                            self.mixer.vca_tracks.panel_height = Some(next);
+                        }
+                        let stroke = if sep.hovered() || sep.dragged() {
+                            theme::colors().accent
+                        } else {
+                            theme::colors().line
+                        };
+                        ui.painter().hline(
+                            sep_rect.x_range(),
+                            sep_rect.center().y,
+                            egui::Stroke::new(1.0, stroke),
+                        );
+
+                        let mut bot_ui = ui.new_child(egui::UiBuilder::new().max_rect(bot_rect));
+                        bot_ui.set_clip_rect(bot_rect.intersect(bot_ui.clip_rect()));
+                        self.vca_tracks_panel(&mut bot_ui);
+                        ui.advance_cursor_after_rect(avail);
+                    } else {
+                        self.timeline_panel(ui);
+                    }
+                })
             })
             .response
             .rect;

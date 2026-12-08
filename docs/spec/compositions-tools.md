@@ -372,6 +372,32 @@ The values of the shading elements of a new node:
 - Each of these has Opacity 1, Thickness 0.02, Join Style Rounded and Level Character.
 - Elements 5 to 8 are a white Text Fill. Their Priority is 4 to 1.
 
+The text modifiers (pp. 2383, 2395–2400):
+
+- Right-clicking Styled Text adds text modifiers: Character Level Styling, Comp Name, Follower, Text Scramble, Text Timer and Time Code (p. 2395).
+- Multiple modifiers chain in order. Text generators and Text Scramble change the string, while Follower and Character Level Styling override characters.
+- vidcut holds up to 16 modifiers on a Text+ node and exposes them in the Modifiers fold of the Inspector.
+- Character Level Styling overrides text, transform and shading properties on 0-based character ranges, counting spaces and newlines (pp. 2395–2396).
+  - Overlapping edits overwrite only the modified attributes on those characters.
+  - Each overridden property replaces the base Text+ value instead of adding to or multiplying it.
+  - Overridden Font, Style, Size and Tracking update glyph metrics and advances on the baseline.
+  - Character Level Styling supports Clear Selected, Clear All and step-keyframed style snapshots across frames.
+  - vidcut syncs the active character range with the viewer text selection when editing text in place.
+- Comp Name outputs the name of the clip or composition (p. 2396).
+- Follower animates text, transform and shading curves per character with a timed delay (pp. 2396–2398).
+  - Range chooses All Characters or Character Range (`first_character` to `last_character`, usual 0 to 20).
+  - Order chooses Automatic, Left to Right, Right to Left, Inside Out, Outside In, Random One by One, Completely Random or Manual Curve.
+  - Delay Type chooses None, Between Each Character (usual) or Between First and Last Character, scaled by Delay in frames.
+  - Each affected character evaluates animated Follower curves at `frame - delay`. Unanimated values have no effect, and animated values replace base Text+ values.
+- Text Scramble replaces characters with random picks from Substitute Chars while preserving length (pp. 2398–2399).
+  - Randomness (0 to 1, keyframeable) sets the scrambled share. Animate on Time and Animate on Randomness control reseeding.
+  - Keep Spaces (usual on) keeps spaces and tabs unchanged. Newlines always stay unchanged.
+- Text Timer formats a Count Down (usual, from 00:01:00), Timer or Clock string (p. 2399).
+  - Clock mode adds Day, Days, Month, Year and 24h checkboxes. Count Down and Timer modes add Start Hours, Start Minutes, Start Seconds, Start and Reset.
+- Time Code formats the composition frame plus Start Offset at Frames Per Second (usual 24, p. 2400).
+  - Hours, Minutes, Seconds and Frames join with `:`. Frames alone formats a frame counter zero-padded to Pad Digits (1 to 8).
+  - Drop Frame skips frames 00 and 01 on non-10th minutes at 29.97/30 fps, keeping `:` separators. Fields appends `*` on odd half-frames.
+
 #### The Background tool
 
 - The Background tool makes a picture of one color or of blended colors (p. 2357).

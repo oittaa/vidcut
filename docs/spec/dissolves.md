@@ -130,6 +130,20 @@
     - It acts on the selected edit. Else it acts on the edges of the selected clips.
   - The cards add a picture transition only. They add no Cross Fade.
   - `gui.show transitions` opens the tab.
+- **The Audio Transitions bin** (pp. 803, 1114, 1173):
+  - On the Edit page, the Effects Library has Audio Transitions under Toolbox.
+  - It has one group, Cross Fade, with cards for Cross Fade +3 dB, Cross Fade −3 dB and Cross Fade 0 dB.
+  - A drag of a card onto an edit of an audio track adds that cross fade there, one second long.
+    - Left of the edit, it ends on the edit. Right of the edit, it starts on it. On the edit, it is centered.
+    - The length is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - A drag of a card onto an audio transition changes its type. The length stays.
+  - A double-click on a card adds it to the first audio track on the edit nearest the playhead.
+  - The right-click menu of a card has Add to Selected Edit Points and Clips.
+    - It acts on the selected edit, or on the edges of the selected clips. It adds a sound cross fade only.
+  - A click on an audio transition selects it. Its edge drag, right-click menu, Ctrl+D and Delete work as for a picture transition.
+  - `gui.show audio_transitions` opens the bin on the Edit page.
+  - A request adds one with `edit.dissolve` and `audio_transition`, or changes one with `edit.transition` and `audio_transition`.
+  - An OTIO file stores each cross fade with its Resolve effect type, plus `fade in` and `fade out` values when the two curves differ.
 - **The Transition Inspector** (pp. 747–748):
   - A double-click on a transition selects it and opens the Inspector.
   - The Inspector shows the selected transition: Transition Type, Duration and Alignment.
@@ -150,6 +164,9 @@
     - The arrows move the playhead to the previous or next key.
     - Reset with Custom gives the straight curve from 0 to 1, and the fixed value 0.
   - Each change is a request: `edit.transition` for the type and its values, `edit.dissolve` for the length and the alignment.
+  - For a selected audio transition, the Inspector shows Transition Type, Duration, Alignment, Fade In and Fade Out.
+    - Transition Type picks Cross Fade +3 dB, Cross Fade −3 dB or Cross Fade 0 dB. A change sets both Fade In and Fade Out to that curve.
+    - Fade In and Fade Out each pick 0 dB, +3 dB or −3 dB independently. A change keeps Transition Type as it is.
 - **Later:**
   - Hover Scrub Preview of a transition, and favorites
   - the other values of each type, such as the Style of a dissolve
@@ -187,7 +204,7 @@
   - An SDR picture in an HDR timeline goes through two conversions in an SDR export. The tone map lowers its white to about 96% of the code range.
   - At a gap, the mix is with what is under the track.
   - A Cross Fade gives the incoming sound √x (+3 dB), x (0 dB) or x^1.5 (−3 dB) at x of the way.
-  - The outgoing sound gets the same of 1 − x.
+  - The outgoing sound uses 1 − x with its own Fade Out curve, or the same curve when Fade In and Fade Out match.
   - The Cross Fade has no de-click at its edges.
   - The edit nearest the playhead is the edit of Track 1 (D36).
   - Ctrl+T on selected clips puts a dissolve on both edges of each clip, on its track.

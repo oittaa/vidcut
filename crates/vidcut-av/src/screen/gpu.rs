@@ -63,14 +63,27 @@ pub struct Gpu {
     pub(super) blur: OnceLock<blur::Pipes>,
     pub(super) vignette: OnceLock<vignette::Pipes>,
     pub(super) sharpen: OnceLock<sharpen::Pipes>,
-    pub(super) picture_ring: Mutex<blur::UniformRing>,
+    pub(super) batches: Arc<blur::BatchTracker>,
+    pub(super) uniform_ring: Mutex<blur::UniformRing>,
     pub(super) picture_binds: Mutex<Lru<PictureBindKey, wgpu::BindGroup, PICTURE_BINDS_KEPT>>,
+    pub(super) lettering_binds: Mutex<Lru<LetteringBindKey, wgpu::BindGroup, LETTERING_BINDS_KEPT>>,
+    pub(super) moving_binds: Mutex<Lru<MovingBindKey, wgpu::BindGroup, MOVING_BINDS_KEPT>>,
     pub(super) held_imports: Mutex<Lru<u64, HeldImport, HELD_IMPORTS_KEPT>>,
 }
 
 type HeldImport = (std::sync::Weak<shared::HeldMemory>, wgpu::Buffer);
 
-type PictureBindKey = (wgpu::Buffer, wgpu::TextureView, wgpu::TextureView);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct PictureBindKey {
+    params: wgpu::Buffer,
+    first: wgpu::TextureView,
+    last: wgpu::TextureView,
+    extra: [Option<wgpu::TextureView>; 3],
+}
+
+type LetteringBindKey = (wgpu::Buffer, wgpu::TextureView);
+
+type MovingBindKey = (wgpu::Buffer, wgpu::TextureView, wgpu::TextureView);
 
 #[derive(Clone)]
 pub(super) struct PictureBind {
@@ -79,7 +92,7 @@ pub(super) struct PictureBind {
 }
 
 impl PictureBind {
-    pub(super) fn set<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+    pub(super) fn set(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(0, &self.group, &[self.offset]);
     }
 }
@@ -429,11 +442,13 @@ pub(crate) fn device(
     Ok((adapter, device, queue))
 }
 
-const PICTURE_RING_BYTES: usize = 256 << 10;
+const UNIFORM_RING_BYTES: usize = 512 << 10;
 
-const PICTURE_BINDS_KEPT: usize = 64;
+const PICTURE_BINDS_KEPT: usize = 128;
 
-pub(super) const SLOT_BINDS_KEPT: usize = 8;
+const LETTERING_BINDS_KEPT: usize = 64;
+
+const MOVING_BINDS_KEPT: usize = 16;
 
 const HELD_IMPORTS_KEPT: usize = 32;
 
@@ -600,7 +615,7 @@ impl Gpu {
         let matte_fg = picture_pipe(&mode_layout, "fs_matte_fg", Some(premult_blend), MIXING);
         let lettering_layout = group_layout(
             "vidcut title",
-            &[sampler_entry(4), uniform(5, false), texture(6)],
+            &[sampler_entry(4), uniform(5, true), texture(6)],
         );
         let lettering_pipeline_layout = pipe_layout("vidcut title", &[Some(&lettering_layout)]);
         let lettering = made(
@@ -619,7 +634,7 @@ impl Gpu {
         );
         let moving_layout = group_layout(
             "vidcut move",
-            &[uniform(11, false), texture(12), texture(13)],
+            &[uniform(11, true), texture(12), texture(13)],
         );
         let moving_pipeline_layout = pipe_layout("vidcut move", &[Some(&moving_layout)]);
         let moving = picture_pipe(
@@ -709,12 +724,15 @@ impl Gpu {
             blur: OnceLock::new(),
             vignette: OnceLock::new(),
             sharpen: OnceLock::new(),
-            picture_ring: Mutex::new(blur::UniformRing::new(
+            batches: Arc::new(blur::BatchTracker::new()),
+            uniform_ring: Mutex::new(blur::UniformRing::new(
                 device,
-                "vidcut blurred",
-                PICTURE_RING_BYTES,
+                "vidcut uniforms",
+                UNIFORM_RING_BYTES,
             )),
             picture_binds: Mutex::new(Lru::default()),
+            lettering_binds: Mutex::new(Lru::default()),
+            moving_binds: Mutex::new(Lru::default()),
             held_imports: Mutex::new(Lru::default()),
         }
     }
@@ -724,30 +742,60 @@ impl Gpu {
         self
     }
 
-    pub(super) fn picture_bind(
-        &self,
-        bytes: &[u8],
-        (color, alpha): (&wgpu::TextureView, &wgpu::TextureView),
-    ) -> PictureBind {
-        let (params, offset, rotated) = self
-            .picture_ring
+    pub(super) fn begin_batch(&self) -> blur::UniformBatch {
+        self.batches.begin()
+    }
+
+    pub(super) fn write_uniform(&self, bytes: &[u8], bind_size: u64) -> (wgpu::Buffer, u32) {
+        let (buf, offset, rotated) = self
+            .uniform_ring
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .write(
                 &self.device,
                 &self.queue,
-                "vidcut blurred",
+                "vidcut uniforms",
                 bytes,
-                PARAMS as u64,
+                bind_size,
+                &self.batches,
             );
-        let key: PictureBindKey = (params.clone(), color.clone(), alpha.clone());
+        if rotated {
+            self.clear_uniform_binds();
+        }
+        (buf, offset)
+    }
+
+    fn clear_uniform_binds(&self) {
+        self.picture_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.lettering_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.moving_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        if let Some(sharpen) = self.sharpen.get() {
+            sharpen.clear_binds();
+        }
+        if let Some(vignette) = self.vignette.get() {
+            vignette.clear_binds();
+        }
+    }
+
+    fn picture_bind_with(
+        &self,
+        key: PictureBindKey,
+        (params, offset): (&wgpu::Buffer, u32),
+        views: [&wgpu::TextureView; 5],
+    ) -> PictureBind {
         let mut cache = self
             .picture_binds
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if rotated {
-            cache.clear();
-        }
         let group = match cache.get(&key) {
             Some(group) => group.clone(),
             None => {
@@ -756,26 +804,26 @@ impl Gpu {
                     resource: wgpu::BindingResource::TextureView(view),
                 };
                 let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("vidcut blurred"),
+                    label: Some("vidcut picture"),
                     layout: &self.layout,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
                             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: &params,
+                                buffer: params,
                                 offset: 0,
                                 size: std::num::NonZeroU64::new(PARAMS as u64),
                             }),
                         },
-                        texture(1, color),
-                        texture(2, color),
-                        texture(3, color),
+                        texture(1, views[0]),
+                        texture(2, views[1]),
+                        texture(3, views[2]),
                         wgpu::BindGroupEntry {
                             binding: 4,
                             resource: wgpu::BindingResource::Sampler(&self.sampler),
                         },
-                        texture(7, color),
-                        texture(8, alpha),
+                        texture(7, views[3]),
+                        texture(8, views[4]),
                     ],
                 });
                 cache.insert(key, group.clone());
@@ -785,23 +833,148 @@ impl Gpu {
         PictureBind { group, offset }
     }
 
-    pub(super) fn clear_bind_caches(&self) {
+    pub(super) fn picture_bind_at(
+        &self,
+        (params, offset): (&wgpu::Buffer, u32),
+        views: [&wgpu::TextureView; 5],
+    ) -> PictureBind {
+        let key = PictureBindKey {
+            params: params.clone(),
+            first: views[0].clone(),
+            last: views[4].clone(),
+            extra: [
+                Some(views[1].clone()),
+                Some(views[2].clone()),
+                Some(views[3].clone()),
+            ],
+        };
+        self.picture_bind_with(key, (params, offset), views)
+    }
+
+    pub(super) fn picture_bind(
+        &self,
+        bytes: &[u8],
+        (color, alpha): (&wgpu::TextureView, &wgpu::TextureView),
+    ) -> PictureBind {
+        let (params, offset) = self.write_uniform(bytes, PARAMS as u64);
+        let key = PictureBindKey {
+            params: params.clone(),
+            first: color.clone(),
+            last: alpha.clone(),
+            extra: [None, None, None],
+        };
+        self.picture_bind_with(key, (&params, offset), [color, color, color, color, alpha])
+    }
+
+    pub(super) fn lettering_bind(&self, bytes: &[u8], view: &wgpu::TextureView) -> PictureBind {
+        let size = super::params::LETTERING as u64;
+        let (params, offset) = self.write_uniform(bytes, size);
+        let key: LetteringBindKey = (params.clone(), view.clone());
+        let mut cache = self
+            .lettering_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let group = match cache.get(&key) {
+            Some(group) => group.clone(),
+            None => {
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut title"),
+                    layout: &self.lettering_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &params,
+                                offset: 0,
+                                size: std::num::NonZeroU64::new(size),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                    ],
+                });
+                cache.insert(key, group.clone());
+                group
+            }
+        };
+        PictureBind { group, offset }
+    }
+
+    pub(super) fn moving_bind(
+        &self,
+        bytes: &[u8],
+        (outgoing, incoming): (&wgpu::TextureView, &wgpu::TextureView),
+    ) -> PictureBind {
+        let size = bytes.len() as u64;
+        let (params, offset) = self.write_uniform(bytes, size);
+        let key: MovingBindKey = (params.clone(), outgoing.clone(), incoming.clone());
+        let mut cache = self
+            .moving_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let group = match cache.get(&key) {
+            Some(group) => group.clone(),
+            None => {
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut move"),
+                    layout: &self.moving_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 11,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &params,
+                                offset: 0,
+                                size: std::num::NonZeroU64::new(size),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 12,
+                            resource: wgpu::BindingResource::TextureView(outgoing),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 13,
+                            resource: wgpu::BindingResource::TextureView(incoming),
+                        },
+                    ],
+                });
+                cache.insert(key, group.clone());
+                group
+            }
+        };
+        PictureBind { group, offset }
+    }
+
+    pub(super) fn clear_picture_binds(&self) {
         self.picture_binds
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+    }
+
+    pub(super) fn clear_bind_caches(&self) {
+        self.clear_uniform_binds();
         if let Some(blur) = self.blur.get() {
             blur.clear_binds();
+        }
+        self.held.clear_binds();
+        if let Some(light) = self.light.get() {
+            light.clear_binds();
         }
     }
 
     pub(super) fn flush_uniforms(&self) {
-        self.picture_ring
+        self.uniform_ring
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .flush(&self.queue);
+            .flush(&self.queue, &self.batches);
         if let Some(blur) = self.blur.get() {
-            blur.flush(&self.queue);
+            blur.flush(&self.queue, &self.batches);
         }
     }
 

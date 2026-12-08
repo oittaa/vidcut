@@ -22,20 +22,20 @@ const DOT: f32 = 3.5;
 pub struct AutomationView {
     pub rows: BTreeMap<String, Param>,
     pub pencil: bool,
-    picked: Vec<(String, Param, i64)>,
-    range: Option<Span>,
+    pub(crate) picked: Vec<(String, Param, i64)>,
+    pub(crate) range: Option<Span>,
     drag: Option<Moving>,
     clear: Option<(String, bool)>,
-    focus: Option<(String, Param)>,
+    pub(crate) focus: Option<(String, Param)>,
 }
 
 impl AutomationView {
-    fn unpick(&mut self) {
+    pub(crate) fn unpick(&mut self) {
         self.picked.clear();
         self.range = None;
     }
 
-    fn picked_on(&self, track: &str, param: Param) -> Vec<i64> {
+    pub(crate) fn picked_on(&self, track: &str, param: Param) -> Vec<i64> {
         let mut frames: Vec<i64> = (self.picked.iter())
             .filter(|(t, p, _)| t == track && *p == param)
             .map(|x| x.2)
@@ -52,7 +52,7 @@ impl AutomationView {
         self.picked.first().map(|(t, p, _)| (t.clone(), *p))
     }
 
-    fn shifted(&mut self, track: &str, param: Param, by: i64) {
+    pub(crate) fn shifted(&mut self, track: &str, param: Param, by: i64) {
         for (t, p, f) in &mut self.picked {
             if t == track && *p == param {
                 *f += by;
@@ -64,7 +64,7 @@ impl AutomationView {
         }
     }
 
-    fn in_range(&self, track: &str, param: Param, frame: f64) -> bool {
+    pub(crate) fn in_range(&self, track: &str, param: Param, frame: f64) -> bool {
         self.range.as_ref().is_some_and(|s| {
             s.track == track && s.param == param && (s.from as f64..=s.to as f64).contains(&frame)
         })
@@ -72,15 +72,15 @@ impl AutomationView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Span {
-    track: String,
-    param: Param,
-    from: i64,
-    to: i64,
+pub(crate) struct Span {
+    pub(crate) track: String,
+    pub(crate) param: Param,
+    pub(crate) from: i64,
+    pub(crate) to: i64,
 }
 
 impl Span {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         format!("{}f..{}f", self.from, self.to)
     }
 }
@@ -265,9 +265,11 @@ impl Workspace {
     pub(crate) fn automation_row(&self, track: &str) -> Option<Param> {
         let on = self.project().is_some_and(|p| p.automation_on());
         let shown = on && self.effects_page.page == Page::Audio;
+        let is_vca = vidcut_core::model::Vca::number_of(track).is_some();
         shown
             .then(|| self.automation.rows.get(track).copied())
             .flatten()
+            .filter(|&param| !is_vca || param != Param::Pan)
     }
 
     pub(crate) fn set_automation(
@@ -925,9 +927,11 @@ impl Workspace {
         }
         self.automation.range = None;
         self.automation.picked = match all {
-            true => (self.project().and_then(|p| p.track(&track)))
-                .map(|t| {
-                    (t.automation.points(param).iter())
+            true => self
+                .project()
+                .and_then(|p| target_points(p, &track, param))
+                .map(|pts| {
+                    pts.iter()
                         .map(|k| (track.clone(), param, k.frame))
                         .collect()
                 })
@@ -948,12 +952,11 @@ impl Workspace {
             return false;
         }
         let frames = self.automation.picked_on(&track, param);
-        let Some(t) = self.project().and_then(|p| p.track(&track)) else {
+        let Some(points) = self.project().and_then(|p| target_points(p, &track, param)) else {
             return false;
         };
         if let Some(s) = self.automation.range.clone() {
-            let Ok((points, (from, to))) = nudged(t.automation.points(param), (s.from, s.to), by)
-            else {
+            let Ok((points, (from, to))) = nudged(points, (s.from, s.to), by) else {
                 return true;
             };
             if (from, to) != (s.from, s.to) {
@@ -972,7 +975,7 @@ impl Workspace {
         if frames.is_empty() {
             return false;
         }
-        let (low, high) = shift_range(t.automation.points(param), &frames);
+        let (low, high) = shift_range(points, &frames);
         let by = by.clamp(low, high.max(low));
         if by != 0 {
             let at: Vec<String> = frames.iter().map(|f| format!("{f}f")).collect();
@@ -1024,17 +1027,22 @@ impl Workspace {
         let Some((copied, own, held)) = self.snap.automation_clipboard.clone() else {
             return false;
         };
-        let audio = |t: &String| {
-            (self.project())
-                .and_then(|p| p.track(t))
-                .is_some_and(|t| t.kind == vidcut_core::model::TrackKind::Audio)
-        };
-        let track = self.target.clone().filter(audio).unwrap_or(copied);
-        if self.project().and_then(|p| p.track(&track)).is_none() {
+        let Some(p) = self.project() else {
             return false;
-        }
-        let param = self.automation_row(&track).unwrap_or(own);
-        if !held.contains(&param) {
+        };
+        let Some((track, param)) = paste_target(
+            p,
+            self.automation.focus.as_ref().map(|(id, _)| id.as_str()),
+            self.target.as_deref(),
+            &copied,
+            own,
+            |id| self.automation_row(id),
+        ) else {
+            return false;
+        };
+        if !held.contains(&param)
+            || (vidcut_core::model::Vca::number_of(&track).is_some() && param == Param::Pan)
+        {
             return true;
         }
         let at = format!("{}f", self.landed_playhead());
@@ -1269,12 +1277,8 @@ impl Workspace {
         };
         let mut by: BTreeMap<(String, &'static str), (Param, Vec<String>)> = BTreeMap::new();
         let found = |(track, param, frame): &(String, Param, i64)| {
-            p.track(track).is_some_and(|t| {
-                p.followed(t)
-                    .points(*param)
-                    .binary_search_by_key(frame, |k| k.frame)
-                    .is_ok()
-            })
+            followed_target_points(p, track, *param)
+                .is_some_and(|pts| pts.binary_search_by_key(frame, |k| k.frame).is_ok())
         };
         for (track, param, frame) in picked.into_iter().filter(found) {
             by.entry((track, param.title()))
@@ -1293,6 +1297,46 @@ impl Workspace {
     }
 }
 
+fn target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Point]> {
+    if let Some(t) = p.track(id) {
+        return Some(t.automation.points(param));
+    }
+    (param != Param::Pan)
+        .then(|| p.vca(id).map(|v| v.automation.points(param)))
+        .flatten()
+}
+
+fn followed_target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Point]> {
+    if let Some(t) = p.track(id) {
+        return Some(p.followed(t).points(param));
+    }
+    (param != Param::Pan)
+        .then(|| p.vca(id).map(|v| p.followed_vca(v).points(param)))
+        .flatten()
+}
+
+fn paste_target(
+    p: &Project,
+    focus: Option<&str>,
+    target: Option<&str>,
+    copied: &str,
+    own: Param,
+    row: impl Fn(&str) -> Option<Param>,
+) -> Option<(String, Param)> {
+    let valid = |id: &str| {
+        p.track(id)
+            .is_some_and(|t| t.kind == vidcut_core::model::TrackKind::Audio)
+            || p.vca(id).is_some()
+    };
+    let track = focus
+        .filter(|id| valid(id))
+        .or_else(|| target.filter(|id| valid(id)))
+        .or_else(|| valid(copied).then_some(copied))?
+        .to_string();
+    let param = row(&track).unwrap_or(own);
+    Some((track, param))
+}
+
 fn stepped(line: &[Pos2]) -> Vec<Pos2> {
     let mut out = Vec::with_capacity(line.len() * 2);
     for w in line.windows(2) {
@@ -1303,4 +1347,46 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
     }
     out.extend(line.last());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::{Settings, TrackKind, Vca};
+
+    #[test]
+    fn target_points_and_paste_target_cover_audio_tracks_and_vcas() {
+        let mut p = Project::new(Settings::default());
+        let tl = p.new_timeline("T1".into(), String::new());
+        p.add_timeline(tl);
+        let mut a1 = Track::new("A1", TrackKind::Audio);
+        a1.automation.points_mut(Param::Fader).push(Point {
+            frame: 10,
+            value: -3.0,
+        });
+        p.tracks.push(a1);
+        let mut v = Vca::new(1);
+        v.automation.points_mut(Param::Fader).push(Point {
+            frame: 20,
+            value: -6.0,
+        });
+        p.vcas_mut().unwrap().push(v);
+        assert_eq!(target_points(&p, "A1", Param::Fader).unwrap().len(), 1);
+        assert_eq!(target_points(&p, "VCA1", Param::Fader).unwrap().len(), 1);
+        assert!(target_points(&p, "VCA1", Param::Pan).is_none());
+        assert_eq!(
+            paste_target(&p, Some("VCA1"), Some("A1"), "A1", Param::Fader, |_| None),
+            Some(("VCA1".into(), Param::Fader))
+        );
+        assert_eq!(
+            paste_target(&p, None, Some("A1"), "VCA1", Param::Mute, |_| Some(
+                Param::Fader
+            )),
+            Some(("A1".into(), Param::Fader))
+        );
+        assert_eq!(
+            paste_target(&p, None, None, "VCA1", Param::Mute, |_| None),
+            Some(("VCA1".into(), Param::Mute))
+        );
+    }
 }

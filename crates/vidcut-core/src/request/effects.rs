@@ -13,8 +13,9 @@ use crate::model::{
     MaskChannel, MergeEdges, MergeOperator, NoiseColoring, NumberConnect, PaintMode, PathCenter,
     PatternChannel, PivotType, PlasmaOperation, ProcessMode, ReferenceTime, RotationOrder,
     ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel, TabStop,
-    TextLayout, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    TextLayout, TextModifier, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
+    WindowMethod, ZoomBox,
 };
 
 use super::*;
@@ -380,6 +381,33 @@ patch_struct! {
         /// `position` (in picture widths from center) and `alignment` (`left`,
         /// `center` or `right`). An empty list clears all tab stops.
         tabs: Vec<TabStop>,
+        /// The text modifiers of a `text_plus`, at most 16, evaluated in list
+        /// order. An empty list clears all modifiers.
+        modifiers: Vec<TextModifier>,
+        /// The 1-based modifier index of a `text_plus` targeted by incremental
+        /// modifier edits (`randomness`, `char_range`, `clear_char_styling`,
+        /// `underline`, `strikeout`, `character_offset`, `character_offset_z`,
+        /// and follower or character style values).
+        modifier: u32,
+        /// Scramble fraction of a `text_scramble` modifier, from 0 to 1000000.
+        randomness: f64,
+        /// Half-open 0-based Unicode character range `[start, end)` for
+        /// `character_level_styling`.
+        char_range: [usize; 2],
+        /// On, clears styling on `char_range` of a `character_level_styling`
+        /// modifier, or clears all character styling when `char_range` is left
+        /// out.
+        clear_char_styling: bool,
+        /// Underline override on `character_level_styling`.
+        underline: bool,
+        /// Strikeout override on `character_level_styling`.
+        strikeout: bool,
+        /// Per-character position offset `[x, y]` in units of S × W, y up, on
+        /// `character_level_styling` or `follower`.
+        character_offset: [f64; 2],
+        /// Per-character depth offset away from the viewer in units of S × W,
+        /// on `character_level_styling` or `follower`.
+        character_offset_z: f64,
         /// How far the axis of each character of a `text_plus` moves away from the
         /// viewer, in picture widths.
         character_pivot_z: f64,

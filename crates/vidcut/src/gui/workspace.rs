@@ -357,7 +357,7 @@ impl Workspace {
             key_tray: false,
             asked: false,
             effects_page: Default::default(),
-            mixer: Default::default(),
+            mixer: super::mixer::Mixer::load(),
             recording: Default::default(),
             preferences: Default::default(),
             help: Default::default(),
@@ -436,6 +436,9 @@ impl Workspace {
             GuiPanel::BusAssign => {
                 let _ = self.open_bus_assign();
             }
+            GuiPanel::VcaAssign => {
+                let _ = self.open_vca_assign();
+            }
             GuiPanel::KeyframeTray => self.key_tray = true,
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
@@ -501,6 +504,7 @@ impl Workspace {
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline
+            | GuiPanel::AudioTransitions
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -560,13 +564,15 @@ impl Workspace {
                     return Err("The Keyframe Editor window is on the Edit page".into());
                 }
                 live::GuiChange::Show(
-                    GuiPanel::EffectsLibrary
+                    GuiPanel::AudioTransitions
+                    | GuiPanel::EffectsLibrary
                     | GuiPanel::EditIndex
                     | GuiPanel::TrackIndex
                     | GuiPanel::MarkerIndex,
                 )
                 | live::GuiChange::Close(
-                    GuiPanel::EffectsLibrary
+                    GuiPanel::AudioTransitions
+                    | GuiPanel::EffectsLibrary
                     | GuiPanel::EditIndex
                     | GuiPanel::TrackIndex
                     | GuiPanel::MarkerIndex,
@@ -578,6 +584,7 @@ impl Workspace {
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
+                live::GuiChange::Show(GuiPanel::VcaAssign) => self.open_vca_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::InspectTrack(track) => {
                     self.inspect_audio_track(track.as_deref(), ctx)?
@@ -595,7 +602,13 @@ impl Workspace {
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks, pencil) => {
-                    self.set_automation(tracks, pencil)?
+                    self.set_vca_and_track_automation(tracks, pencil)?
+                }
+                live::GuiChange::MixerVca(vca) => {
+                    if let Some(on) = vca {
+                        self.mixer.options.vca = on;
+                        self.mixer.options.save();
+                    }
                 }
                 live::GuiChange::ElasticView(clip) => self.show_elastic(clip)?,
                 live::GuiChange::Page(
@@ -741,6 +754,7 @@ impl Workspace {
             GuiPanel::Mixer => self.show_mixer = false,
             GuiPanel::BusFormat => self.mixer.bus_format = None,
             GuiPanel::BusAssign => self.close_bus_assign(),
+            GuiPanel::VcaAssign => self.close_vca_assign(),
             GuiPanel::KeyframeTray => self.key_tray = false,
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
@@ -814,6 +828,7 @@ impl Workspace {
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline
+            | GuiPanel::AudioTransitions
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -847,6 +862,7 @@ impl Workspace {
             (GuiPanel::Mixer, audio.map_or(self.show_mixer, |a| a.mixer)),
             (GuiPanel::BusFormat, self.mixer.bus_format.is_some()),
             (GuiPanel::BusAssign, self.bus_assign_open()),
+            (GuiPanel::VcaAssign, self.vca_assign_open()),
             (GuiPanel::KeyframeTray, self.key_tray),
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
@@ -860,6 +876,10 @@ impl Workspace {
             (
                 GuiPanel::Transitions,
                 edit_open(GuiPanel::Transitions, self.left == LeftTab::Transitions),
+            ),
+            (
+                GuiPanel::AudioTransitions,
+                edit_open(GuiPanel::AudioTransitions, false),
             ),
             (
                 GuiPanel::Titles,
@@ -1045,6 +1065,7 @@ impl Workspace {
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
             automation_pencil: self.automation.pencil,
+            mixer_vca: self.mixer.options.vca,
             elastic_view: self
                 .project()
                 .and_then(|p| self.elastic_clip(p))
@@ -3437,7 +3458,9 @@ impl Workspace {
         self.track_dynamics_window(&ctx);
         self.path_settings_window(&ctx);
         self.bus_assign_window(&ctx);
+        self.vca_assign_window(&ctx);
         self.bus_sends_window(&ctx);
+        self.vca_clear_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);

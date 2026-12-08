@@ -11,22 +11,28 @@ pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (buses.iter())
         .map(|b| {
             let id = b.id();
-            let audio = |of: &dyn Fn(&Track) -> bool| -> Vec<&str> {
+            let audio = |of: &dyn Fn(&Track) -> bool| -> Vec<String> {
                 match p.compound_path.is_empty() {
                     true => (p.tracks.iter())
                         .filter(|t| t.kind == TrackKind::Audio && of(t))
-                        .map(|t| t.id.as_str())
+                        .map(|t| t.id.clone())
                         .collect(),
                     false => Vec::new(),
                 }
             };
             let tracks = audio(&|t| t.outputs.contains(&id));
-            let sends = audio(&|t| t.sends.iter().any(|s| s.bus == id));
+            let mut sends = audio(&|t| t.sends.iter().any(|s| s.targets(&id)));
+            sends.extend(
+                buses
+                    .iter()
+                    .filter(|other| other.sends.iter().any(|s| s.targets(&id)))
+                    .map(Bus::id),
+            );
             let mut v = json!({
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
-                "sends": sends, "vca": b.vca, "inserts": b.inserts,
+                "sends": sends, "bus_sends": b.sends, "vca": b.vca, "inserts": b.inserts,
                 "effects_in": b.effects_in, "effects_order": b.effects_order,
                 "dynamics": b.dynamics,
             });
@@ -128,6 +134,14 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
         b.muted = m;
     }
     if let Some(o) = &props.outputs {
+        if let Some(target) = o
+            .iter()
+            .find(|target| b.sends.iter().any(|s| s.targets(target)))
+        {
+            return Err(Error::invalid(format!(
+                "{id} sends to {target}: it cannot also output to it"
+            )));
+        }
         b.outputs = o.clone();
     }
     if let Some(v) = props.pan {
@@ -167,6 +181,7 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     let id = buses.remove(gone).id();
     for b in buses.iter_mut() {
         b.outputs.retain(|o| *o != id);
+        drop_send_target(&mut b.sends, &id);
         if let Some(d) = b.dynamics.as_mut()
             && d.sidechain.source.as_deref() == Some(id.as_str())
         {
@@ -181,9 +196,20 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     }
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
         t.outputs.retain(|o| *o != id);
-        t.sends.retain(|s| s.bus != id);
+        drop_send_target(&mut t.sends, &id);
     }
     Ok(())
+}
+
+fn drop_send_target(sends: &mut Vec<BusSend>, bus: &str) {
+    for s in sends.iter_mut() {
+        s.buses.retain(|b| b != bus);
+    }
+    sends.retain(|s| !s.buses.is_empty());
+}
+
+pub fn send_count(sends: &[BusSend]) -> usize {
+    sends.iter().map(|s| s.buses.len()).sum()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -194,44 +220,125 @@ pub struct SendProps {
     pub mute: Option<bool>,
 }
 
-pub fn add_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
-    let buses = p.buses().into_owned();
-    let t = audio_track(p, track)?;
-    index_in(&buses, bus)?;
-    if t.outputs.iter().any(|o| o == bus) {
+pub fn add_send(p: &mut Project, strip: &str, targets: &[String], props: &SendProps) -> Result<()> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "a track of a compound clip goes to the track that holds the clip",
+        ));
+    }
+    if targets.is_empty() {
+        return Err(Error::usage("give at least one bus for the send"));
+    }
+    let mut buses = p.buses().into_owned();
+    for (k, bus) in targets.iter().enumerate() {
+        index_in(&buses, bus)?;
+        if targets[..k].iter().any(|o| o == bus) {
+            return Err(Error::invalid(format!("{bus} is listed twice")));
+        }
+    }
+    if Bus::number_of(strip).is_some() {
+        let i = index_in(&buses, strip)?;
+        let format = buses[i].format;
+        for bus in targets {
+            if bus == strip {
+                return Err(Error::invalid(format!("{strip} cannot send to itself")));
+            }
+            if buses[i].outputs.iter().any(|o| o == bus) {
+                return Err(Error::invalid(format!(
+                    "{strip} outputs to {bus}: it cannot also send to it"
+                )));
+            }
+            if buses[i].sends.iter().any(|s| s.targets(bus)) {
+                return Err(Error::invalid(format!("{strip} already sends to {bus}")));
+            }
+        }
+        if send_count(&buses[i].sends) + targets.len() > SENDS_MOST {
+            return Err(Error::invalid(format!(
+                "{strip} has {SENDS_MOST} sends, the most a bus has"
+            )));
+        }
+        let mut send = BusSend::shared(targets.to_vec());
+        changed(&mut send, format, props)?;
+        buses[i].sends.push(send);
+        if let Some(why) = problem(&buses) {
+            return Err(Error::invalid(why));
+        }
+        *p.buses_mut()? = buses;
+        return Ok(());
+    }
+    let t = audio_track(p, strip)?;
+    for bus in targets {
+        if t.outputs.iter().any(|o| o == bus) {
+            return Err(Error::invalid(format!(
+                "{strip} outputs to {bus}: it cannot also send to it"
+            )));
+        }
+        if t.sends.iter().any(|s| s.targets(bus)) {
+            return Err(Error::invalid(format!("{strip} already sends to {bus}")));
+        }
+    }
+    if send_count(&t.sends) + targets.len() > SENDS_MOST {
         return Err(Error::invalid(format!(
-            "{track} outputs to {bus}: it cannot also send to it"
+            "{strip} has {SENDS_MOST} sends, the most a track has"
         )));
     }
-    if t.sends.iter().any(|s| s.bus == bus) {
-        return Err(Error::invalid(format!("{track} already sends to {bus}")));
-    }
-    if t.sends.len() >= SENDS_MOST {
-        return Err(Error::invalid(format!(
-            "{track} has {SENDS_MOST} sends, the most a track has"
-        )));
-    }
-    let mut send = BusSend::new(bus);
+    let mut send = BusSend::shared(targets.to_vec());
     changed(&mut send, t.format, props)?;
     t.sends.push(send);
     Ok(())
 }
 
-pub fn set_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
-    let t = audio_track(p, track)?;
+pub fn set_send(p: &mut Project, strip: &str, bus: &str, props: &SendProps) -> Result<()> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "a track of a compound clip goes to the track that holds the clip",
+        ));
+    }
+    if Bus::number_of(strip).is_some() {
+        let mut buses = p.buses().into_owned();
+        let i = index_in(&buses, strip)?;
+        let format = buses[i].format;
+        let send = (buses[i].sends.iter_mut())
+            .find(|s| s.targets(bus))
+            .ok_or_else(|| Error::not_found(format!("{strip} has no send to {bus}")))?;
+        changed(send, format, props)?;
+        *p.buses_mut()? = buses;
+        return Ok(());
+    }
+    let t = audio_track(p, strip)?;
     let format = t.format;
     let send = (t.sends.iter_mut())
-        .find(|s| s.bus == bus)
-        .ok_or_else(|| Error::not_found(format!("{track} has no send to {bus}")))?;
+        .find(|s| s.targets(bus))
+        .ok_or_else(|| Error::not_found(format!("{strip} has no send to {bus}")))?;
     changed(send, format, props)
 }
 
-pub fn remove_send(p: &mut Project, track: &str, bus: &str) -> Result<()> {
-    let t = audio_track(p, track)?;
-    let k = (t.sends.iter())
-        .position(|s| s.bus == bus)
-        .ok_or_else(|| Error::not_found(format!("{track} has no send to {bus}")))?;
-    t.sends.remove(k);
+pub fn remove_send(p: &mut Project, strip: &str, bus: &str, only: bool) -> Result<()> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "a track of a compound clip goes to the track that holds the clip",
+        ));
+    }
+    if Bus::number_of(strip).is_some() {
+        let mut buses = p.buses().into_owned();
+        let i = index_in(&buses, strip)?;
+        remove_send_from(&mut buses[i].sends, strip, bus, only)?;
+        *p.buses_mut()? = buses;
+        return Ok(());
+    }
+    let t = audio_track(p, strip)?;
+    remove_send_from(&mut t.sends, strip, bus, only)
+}
+
+fn remove_send_from(sends: &mut Vec<BusSend>, strip: &str, bus: &str, only: bool) -> Result<()> {
+    let k = (sends.iter())
+        .position(|s| s.targets(bus))
+        .ok_or_else(|| Error::not_found(format!("{strip} has no send to {bus}")))?;
+    if only && sends[k].buses.len() > 1 {
+        sends[k].buses.retain(|b| b != bus);
+    } else {
+        sends.remove(k);
+    }
     Ok(())
 }
 
@@ -242,7 +349,9 @@ fn changed(send: &mut BusSend, format: TrackFormat, props: &SendProps) -> Result
     }
     if let Some(v) = props.pan {
         if v != 0.0 && format != TrackFormat::Mono {
-            return Err(Error::invalid("only a send of a Mono track has a pan"));
+            return Err(Error::invalid(
+                "only a send of a Mono track or bus has a pan",
+            ));
         }
         next.pan = v;
     }
@@ -270,19 +379,38 @@ fn send_problem(s: &BusSend) -> Option<String> {
 }
 
 pub fn sends_problem(buses: &[Bus], t: &Track) -> Option<String> {
-    if t.sends.len() > SENDS_MOST {
-        return Some(format!("{} sends, more than {SENDS_MOST}", t.sends.len()));
+    sends_problem_of(buses, &t.outputs, &t.sends, None)
+}
+
+pub fn sends_problem_of(
+    buses: &[Bus],
+    outputs: &[String],
+    sends: &[BusSend],
+    own: Option<usize>,
+) -> Option<String> {
+    let total = send_count(sends);
+    if total > SENDS_MOST {
+        return Some(format!("{total} sends, more than {SENDS_MOST}"));
     }
-    for (k, s) in t.sends.iter().enumerate() {
-        let b = &s.bus;
-        if Bus::position(buses, b).is_none() {
-            return Some(format!("a send to no bus {b}"));
+    let mut seen: Vec<&str> = Vec::with_capacity(total);
+    for s in sends {
+        if s.buses.is_empty() {
+            return Some("a send has no bus".into());
         }
-        if t.outputs.contains(b) {
-            return Some(format!("{b} is an output and a send"));
-        }
-        if t.sends[..k].iter().any(|o| o.bus == *b) {
-            return Some(format!("two sends to {b}"));
+        for b in &s.buses {
+            let Some(pos) = Bus::position(buses, b) else {
+                return Some(format!("a send to no bus {b}"));
+            };
+            if Some(pos) == own {
+                return Some(format!("{b} sends to itself"));
+            }
+            if outputs.contains(b) {
+                return Some(format!("{b} is an output and a send"));
+            }
+            if seen.contains(&b.as_str()) {
+                return Some(format!("two sends to {b}"));
+            }
+            seen.push(b.as_str());
         }
         if let Some(why) = send_problem(s) {
             return Some(why);
@@ -314,10 +442,12 @@ pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<(
     if let Some(why) = outputs_problem(&buses, outputs, None) {
         return Err(Error::invalid(format!("{track}: {why}")));
     }
-    if let Some(s) = t.sends.iter().find(|s| outputs.contains(&s.bus)) {
+    if let Some(target) = outputs
+        .iter()
+        .find(|target| t.sends.iter().any(|s| s.targets(target)))
+    {
         return Err(Error::invalid(format!(
-            "{track} sends to {}: it cannot also output to it",
-            s.bus
+            "{track} sends to {target}: it cannot also output to it"
         )));
     }
     t.outputs = outputs.to_vec();
@@ -413,6 +543,9 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         if let Some(why) = outputs_problem(buses, &b.outputs, Some(i)) {
             return Some(format!("bus {id}: {why}"));
         }
+        if let Some(why) = sends_problem_of(buses, &b.outputs, &b.sends, Some(i)) {
+            return Some(format!("bus {id}: {why}"));
+        }
         if let Some(why) = super::inserts::strip_problem(&b.inserts) {
             return Some(format!("bus {id}: {why}"));
         }
@@ -445,10 +578,15 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
 pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
     let mut targets: Vec<Vec<usize>> = (buses.iter())
         .map(|b| {
-            b.outputs
+            let mut list: Vec<usize> = b
+                .outputs
                 .iter()
+                .chain(b.sends.iter().flat_map(|s| s.buses.iter()))
                 .filter_map(|o| Bus::position(buses, o))
-                .collect()
+                .collect();
+            list.sort_unstable();
+            list.dedup();
+            list
         })
         .collect();
     for (k, b) in buses.iter().enumerate() {

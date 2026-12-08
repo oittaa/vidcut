@@ -184,11 +184,15 @@ pub struct Bus {
     /// reach itself through other buses. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
-    /// The pan of what it gives to its outputs, from -100 (all the way
-    /// left) to 100 (all the way right), by the pan law of a track of its
-    /// format. It acts on the outputs to a bus of two channels or more.
-    /// Its own sound and an output to a Mono bus do not change. Left out at
-    /// 0, the middle.
+    /// The Bus Sends of this bus: its sound to more buses, each at a level
+    /// and a pan of its own. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<BusSend>,
+    /// The pan of what it gives to its outputs and sends, from -100 (all
+    /// the way left) to 100 (all the way right), by the pan law of a track
+    /// of its format. It acts on the outputs and sends to a bus of two
+    /// channels or more. Its own sound and a Mono bus destination do not
+    /// change. Left out at 0, the middle.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pan: f64,
     /// The VCA that it is on (`VCA1`). Left out when it is on none.
@@ -234,6 +238,7 @@ impl Bus {
             volume_db: 0.0,
             muted: false,
             outputs: Vec::new(),
+            sends: Vec::new(),
             pan: 0.0,
             vca: None,
             inserts: Vec::new(),
@@ -288,6 +293,18 @@ pub struct Vca {
     /// itself through other VCAs. Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vca: Option<String>,
+    /// The automation of this VCA: its fader and its mute over time.
+    /// Left out when it has none.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::automation::Automation::is_empty"
+    )]
+    pub automation: crate::automation::Automation,
+    /// The automation arm button of this VCA. With Touch off, a control of
+    /// an armed VCA writes in a pass of automation recording. Left out when
+    /// off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_armed: bool,
 }
 
 pub const VCAS_MOST: usize = 128;
@@ -300,6 +317,8 @@ impl Vca {
             muted: false,
             solo: false,
             vca: None,
+            automation: crate::automation::Automation::default(),
+            automation_armed: false,
         }
     }
 
@@ -363,25 +382,86 @@ impl VcaLevel {
         }
         level
     }
+
+    pub fn of_at(vcas: &[Vca], on: Option<&str>, automation_on: bool, frame: f64) -> Self {
+        let mut level = Self::default();
+        let mut next = on;
+        for _ in 0..VCAS_MOST {
+            let Some(v) = next
+                .and_then(|id| Vca::position(vcas, id))
+                .map(|i| &vcas[i])
+            else {
+                break;
+            };
+            let db = if automation_on {
+                v.automation
+                    .at(crate::automation::Param::Fader, frame)
+                    .unwrap_or(v.volume_db)
+            } else {
+                v.volume_db
+            };
+            let muted = if automation_on {
+                v.automation
+                    .at(crate::automation::Param::Mute, frame)
+                    .map_or(v.muted, |m| m == 1.0)
+            } else {
+                v.muted
+            };
+            level.volume_db += db;
+            level.muted |= muted;
+            level.solo |= v.solo;
+            next = v.vca.as_deref();
+        }
+        level
+    }
+
+    pub fn static_of(vcas: &[Vca], on: Option<&str>, automation_on: bool) -> (Self, bool, bool) {
+        let mut level = Self::default();
+        let mut has_fader = false;
+        let mut has_mute = false;
+        let mut next = on;
+        for _ in 0..VCAS_MOST {
+            let Some(v) = next
+                .and_then(|id| Vca::position(vcas, id))
+                .map(|i| &vcas[i])
+            else {
+                break;
+            };
+            if automation_on && !v.automation.fader.is_empty() {
+                has_fader = true;
+            } else {
+                level.volume_db += v.volume_db;
+            }
+            if automation_on && !v.automation.mute.is_empty() {
+                has_mute = true;
+            } else {
+                level.muted |= v.muted;
+            }
+            level.solo |= v.solo;
+            next = v.vca.as_deref();
+        }
+        (level, has_fader, has_mute)
+    }
 }
 
-/// A Bus Send of an audio track: its sound to one more bus, at a level and
-/// a pan of its own.
+/// A Bus Send of an audio track or bus: its sound to one or more buses, at
+/// one level and one pan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusSend {
-    /// The bus that it goes to (`B2`). Not a bus that the track outputs to.
-    pub bus: String,
+    /// The buses that it goes to (`B2`), in order, at least one. None is a
+    /// bus that the strip outputs to.
+    pub buses: Vec<String>,
     /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
     pub level_db: f64,
     /// The pan of the send, from -100 (all the way left) to 100 (all the
-    /// way right). Only a send of a Mono track has a pan, and the pans of
-    /// the track and its clips do not act on it. A send of another track
-    /// takes the pans of the track and its clips. Left out at 0, the middle.
+    /// way right). Only a send of a Mono track or Mono bus has a pan, and
+    /// the pans of the strip and its clips do not act on it. A send of
+    /// another strip takes the pan of the strip. Left out at 0, the middle.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pan: f64,
     /// Pre: the send takes the sound before the fader and the mute of its
-    /// track. A solo of another track does not silence it. Left out when
-    /// off: the send takes the sound after the fader and the mute.
+    /// strip. On a track, a solo of another track does not silence it. Left
+    /// out when off: the send takes the sound after the fader and the mute.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pre: bool,
     /// Mute: the send is silent. Left out when off.
@@ -393,8 +473,12 @@ pub const SENDS_MOST: usize = 10;
 
 impl BusSend {
     pub fn new(bus: &str) -> Self {
+        Self::shared(vec![bus.to_string()])
+    }
+
+    pub fn shared(buses: Vec<String>) -> Self {
         Self {
-            bus: bus.to_string(),
+            buses,
             level_db: *crate::validate::FADER.start(),
             pan: 0.0,
             pre: false,
@@ -402,8 +486,44 @@ impl BusSend {
         }
     }
 
+    pub fn targets(&self, bus: &str) -> bool {
+        self.buses.iter().any(|b| b == bus)
+    }
+
+    pub fn primary(&self) -> &str {
+        self.buses.first().map_or("", String::as_str)
+    }
+
+    pub fn is_shared(&self) -> bool {
+        self.buses.len() > 1
+    }
+
+    pub fn label(&self, buses: &[Bus]) -> String {
+        self.buses
+            .iter()
+            .map(|id| match Bus::position(buses, id) {
+                Some(k) => buses[k].name.as_str(),
+                None => id.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join(" + ")
+    }
+
+    pub fn strip_label(&self, buses: &[Bus]) -> String {
+        let first = self.primary();
+        let name = match Bus::position(buses, first) {
+            Some(k) => buses[k].name.as_str(),
+            None => first,
+        };
+        if self.is_shared() {
+            format!("+ {name}")
+        } else {
+            name.to_string()
+        }
+    }
+
     pub fn heard(&self) -> bool {
-        !self.mute && !crate::validate::fader_silent(self.level_db)
+        !self.buses.is_empty() && !self.mute && !crate::validate::fader_silent(self.level_db)
     }
 }
 

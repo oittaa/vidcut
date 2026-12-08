@@ -7,7 +7,7 @@ use vidcut_core::place::{Mix, MixPart, Placing, Working, chain, lettered};
 use vidcut_core::render::{Moving, Placed, Shift};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
-use super::params::{KEEP_ALL, LETTERING, bared, lettering_of, space_code, transfer_of};
+use super::params::{KEEP_ALL, bared, lettering_of, space_code, transfer_of};
 use super::{MIXING, TARGET, blur};
 
 pub(super) struct Target {
@@ -154,6 +154,7 @@ pub(crate) struct PendingDraw {
     pub(super) acquired: Vec<wgpu::CommandBuffer>,
     pub(super) released: Vec<wgpu::CommandBuffer>,
     pub(super) layers: usize,
+    pub(super) batch: super::blur::UniformBatch,
 }
 
 pub(super) struct Letters {
@@ -165,16 +166,14 @@ pub(super) struct Letters {
 pub(super) struct LetterTile {
     at: (u32, u32),
     size: (u32, u32),
-    params: wgpu::Buffer,
-    bind: wgpu::BindGroup,
+    view: wgpu::TextureView,
+    bind: Option<PictureBind>,
 }
 
 pub(super) struct Moves {
     pub(super) size: (u32, u32),
     pub(super) outgoing: wgpu::TextureView,
     pub(super) incoming: wgpu::TextureView,
-    pub(super) params: wgpu::Buffer,
-    pub(super) bind: wgpu::BindGroup,
 }
 
 impl Moves {
@@ -199,41 +198,13 @@ impl Moves {
                 .create_view(&Default::default())
         };
         let (outgoing, incoming) = (side(), side());
-        let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vidcut move"),
-            size: MOVING as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vidcut move"),
-            layout: &gpu.moving_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: wgpu::BindingResource::TextureView(&outgoing),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 13,
-                    resource: wgpu::BindingResource::TextureView(&incoming),
-                },
-            ],
-        });
         Self {
             size,
             outgoing,
             incoming,
-            params,
-            bind,
         }
     }
 }
-
-const MOVING: usize = 8 * 16;
 
 fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> {
     let Shift {
@@ -305,8 +276,10 @@ pub(super) fn lettered_over(
     };
     pass.set_pipeline(lettering);
     for tile in &l.tiles {
-        pass.set_bind_group(0, &tile.bind, &[]);
-        pass.draw(0..3, 0..1);
+        if let Some(bind) = &tile.bind {
+            bind.set(pass);
+            pass.draw(0..3, 0..1);
+        }
     }
 }
 
@@ -529,15 +502,14 @@ impl<'a> MixDraw<'a, '_> {
             bind.set(&mut pass);
             pass.draw(0..3, 0..1);
         }
-        self.gpu.queue.write_buffer(
-            &moves.params,
-            0,
-            &motion_bytes(moving, self.size, self.colors),
-        );
+        let bytes = motion_bytes(moving, self.size, self.colors);
+        let bind = self
+            .gpu
+            .moving_bind(&bytes, (&moves.outgoing, &moves.incoming));
         let canvas = &self.canvases[depth].view;
         let mut pass = begin(encoder, canvas, Some(wgpu::Color::TRANSPARENT));
         pass.set_pipeline(&self.gpu.moving);
-        pass.set_bind_group(0, &moves.bind, &[]);
+        bind.set(&mut pass);
         pass.draw(0..3, 0..1);
     }
 
@@ -738,11 +710,17 @@ impl Letters {
         }
     }
 
-    pub(super) fn place(&self, gpu: &Gpu, size: (u32, u32), t: &TitleOver, colors: TimelineSpace) {
+    pub(super) fn place(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        t: &TitleOver,
+        colors: TimelineSpace,
+    ) {
         let p = &self.picture;
         let (fw, fh) = (f64::from(p.frame.0.max(1)), f64::from(p.frame.1.max(1)));
         let (sx, sy) = (f64::from(size.0) / fw, f64::from(size.1) / fh);
-        for tile in &self.tiles {
+        for tile in &mut self.tiles {
             let (pw, ph) = (f64::from(tile.size.0), f64::from(tile.size.1));
             let (left, top) = (
                 f64::from(p.left + t.dx) + f64::from(tile.at.0),
@@ -773,7 +751,7 @@ impl Letters {
                 [-left / pw, -top / ph, (fw - left) / pw, (fh - top) / ph]
             };
             let bytes = lettering_of(own, keep, f64::from(t.alpha), colors);
-            gpu.queue.write_buffer(&tile.params, 0, &bytes);
+            tile.bind = Some(gpu.lettering_bind(&bytes, &tile.view));
         }
     }
 }
@@ -813,36 +791,12 @@ impl LetterTile {
                 extent,
             );
         }
-        let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vidcut title"),
-            size: LETTERING as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let view = texture.create_view(&Default::default());
-        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vidcut title"),
-            layout: &gpu.lettering_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-            ],
-        });
         Self {
             at,
             size,
-            params,
-            bind,
+            view,
+            bind: None,
         }
     }
 }

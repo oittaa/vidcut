@@ -383,6 +383,11 @@ impl Typing {
         self.undo.iter().map(|s| s.text.clone()).collect()
     }
 
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let (a, b) = self.range();
+        (a < b && b != usize::MAX).then_some((a, b))
+    }
+
     fn range(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }

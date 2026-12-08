@@ -532,3 +532,109 @@ fn glow_zoomed_stripes_stay_flat_across_grid_step() {
         "no 1.26x jump: {at_16} vs {at_32}"
     );
 }
+
+fn enabled_effect(kind: vidcut_core::model::EffectKind) -> vidcut_core::model::Effect {
+    vidcut_core::model::Effect {
+        on: true,
+        kind,
+        blend: None,
+        use_alpha: true,
+        render_cache: false,
+        mask: None,
+        keys: Vec::new(),
+    }
+}
+
+#[test]
+#[ignore]
+fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
+    use crate::ffmpeg::format::Pixel;
+    use crate::player::{Picture, TitleOver, TitlePicture};
+    use vidcut_core::model::{EffectKind, Sharpen, TimelineSpace, Vignette};
+
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let (w, h) = (32u32, 32u32);
+    let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, w, h);
+    let stride = f.stride(0);
+    for y in 0..h as usize {
+        let row = &mut f.data_mut(0)[y * stride..y * stride + w as usize * 16];
+        for x in 0..w as usize {
+            let v = if x < 16 { 0.2f32 } else { 0.8f32 };
+            let g = if y < 16 { 0.3f32 } else { 0.7f32 };
+            for (c, val) in [v, g, 0.5f32, 1.0f32].iter().enumerate() {
+                row[x * 16 + c * 4..x * 16 + c * 4 + 4].copy_from_slice(&val.to_le_bytes());
+            }
+        }
+    }
+    let pic = Arc::new(Picture::new(f, 0, None, None));
+    let title = TitleOver {
+        picture: Arc::new(TitlePicture {
+            left: 8,
+            top: 8,
+            width: 8,
+            height: 8,
+            lift: 0.0,
+            travel: 0.0,
+            frame: (w, h),
+            float: false,
+            rgba: [255, 0, 0, 128].repeat(64),
+        }),
+        dx: 0,
+        dy: 0,
+        turn: [0.0, 0.0, 1.0, 0.0],
+        alpha: 1.0,
+        placed: Vec::new(),
+        nth: 0,
+    };
+    let mut item = placed_with_grade(None);
+    item.picture
+        .effects
+        .push(enabled_effect(EffectKind::Sharpen(Sharpen {
+            sharpen_amount: Some(2.5),
+            sharpen_chroma: Some(2.0),
+            ..Default::default()
+        })));
+    item.picture
+        .effects
+        .push(enabled_effect(EffectKind::Vignette(Vignette {
+            size: Some(0.6),
+            softness: Some(0.5),
+            ..Default::default()
+        })));
+    let mut screen = super::super::Screen::for_export();
+    let render = |screen: &mut super::super::Screen, it: &vidcut_core::render::Placed| {
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            std::slice::from_ref(&title),
+            (&[vec![it.clone()]], &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::super::Sink::Memory,
+            )
+            .expect("encoded")
+    };
+    let first = render(&mut screen, &item);
+    let dummy = vec![0u8; super::super::PARAMS];
+    for _ in 0..800 {
+        let _ = on.gpu.picture_bind(&dummy, (&on.gpu.blank, &on.gpu.blank));
+        on.gpu.flush_uniforms();
+    }
+    let mut moved = item.clone();
+    moved.picture.opacity = Some(0.99);
+    let _ = render(&mut screen, &moved);
+    let second = render(&mut screen, &item);
+    for (x, y) in [(12, 12), (16, 16), (2, 2)] {
+        assert_eq!(read_rgba(&first, x, y), read_rgba(&second, x, y));
+    }
+    assert!(read_rgba(&first, 12, 12)[0] > read_rgba(&first, 2, 2)[0] + 0.2);
+}

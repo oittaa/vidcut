@@ -701,6 +701,30 @@ impl Player {
         Some(k.is_some())
     }
 
+    pub fn clear_bus_preview(&mut self, bus: &str) -> Option<bool> {
+        let c = &mut self.contents[PlayerId::Timeline.index()];
+        let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
+        if let Some(k) = k {
+            c.bus_faders.remove(&k);
+        }
+        let engine = self.engine_of(PlayerId::Timeline)?;
+        if let Some(k) = k {
+            engine.clear_bus_fader(k);
+        }
+        Some(k.is_some())
+    }
+
+    pub fn clear_previews(&mut self) {
+        let c = &mut self.contents[PlayerId::Timeline.index()];
+        c.faders.clear();
+        c.bus_faders.clear();
+        if self.plays == Some(PlayerId::Timeline)
+            && let Some(engine) = &self.engine
+        {
+            engine.clear_previews();
+        }
+    }
+
     pub fn present_due(&mut self, now: Instant) -> Option<u64> {
         if self.shown >= self.motion {
             return None;

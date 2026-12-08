@@ -302,7 +302,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 243] = [
+    pub const ALL: [EffectValue; 246] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -546,6 +546,9 @@ impl EffectValue {
         EffectValue::Low,
         EffectValue::High,
         EffectValue::Gradient,
+        EffectValue::Randomness,
+        EffectValue::CharacterOffset,
+        EffectValue::CharacterOffsetZ,
     ];
 
     pub fn name(self) -> String {
@@ -575,6 +578,7 @@ impl EffectValue {
                 | EffectValue::Circle3Center
                 | EffectValue::Circle4Center
                 | EffectValue::CharacterPivot
+                | EffectValue::CharacterOffset
                 | EffectValue::WordPivot
                 | EffectValue::LinePivot
         )
@@ -1376,7 +1380,19 @@ impl Keyed for Node {
     fn has_keys(&self) -> bool {
         self.keys.iter().any(|k| !k.keys.is_empty())
             || match &self.tool {
-                Tool::TextPlus(t) => t.shading.iter().any(Keyed::has_keys),
+                Tool::TextPlus(t) => {
+                    t.shading.iter().any(Keyed::has_keys)
+                        || t.modifiers.iter().any(|m| match m {
+                            crate::model::TextModifier::TextScramble(ts) => ts.has_keys(),
+                            crate::model::TextModifier::Follower(f) => {
+                                f.has_keys() || f.shading.iter().any(Keyed::has_keys)
+                            }
+                            crate::model::TextModifier::CharacterLevelStyling(cls) => {
+                                !cls.style_keys.is_empty()
+                            }
+                            _ => false,
+                        })
+                }
                 Tool::Tracker(t) => t.patterns.iter().any(Keyed::has_keys),
                 Tool::Background(b) => !b.stop_keys.is_empty(),
                 Tool::FastNoise(f) => !f.stop_keys.is_empty(),
@@ -1388,10 +1404,25 @@ impl Keyed for Node {
         self.key_list()
             .iter()
             .any(|k| k.keys.iter().any(|key| key.frame == frame))
-            || self
-                .tool
-                .stop_keys()
-                .is_some_and(|keys| keys.iter().any(|k| k.frame == frame))
+            || match &self.tool {
+                Tool::TextPlus(t) => {
+                    t.shading.iter().any(|s| s.has_key_at(frame))
+                        || t.modifiers.iter().any(|m| match m {
+                            crate::model::TextModifier::TextScramble(ts) => ts.has_key_at(frame),
+                            crate::model::TextModifier::Follower(f) => {
+                                f.has_key_at(frame) || f.shading.iter().any(|s| s.has_key_at(frame))
+                            }
+                            crate::model::TextModifier::CharacterLevelStyling(cls) => {
+                                cls.style_keys.iter().any(|k| k.frame == frame)
+                            }
+                            _ => false,
+                        })
+                }
+                Tool::Tracker(t) => t.patterns.iter().any(|p| p.has_key_at(frame)),
+                Tool::Background(b) => b.stop_keys.iter().any(|k| k.frame == frame),
+                Tool::FastNoise(f) => f.stop_keys.iter().any(|k| k.frame == frame),
+                _ => false,
+            }
     }
 
     fn previewed(&self, baseline: &Self, edited: &Self, frame: i64) -> Self {
@@ -1403,6 +1434,52 @@ impl Keyed for Node {
             for k in s.shading.iter().filter(|k| k.has_keys()).map(|k| k.element) {
                 let shown = s.element(k).previewed(&b.element(k), &e.element(k), frame);
                 *o.element_mut(k) = shown;
+            }
+            if s.modifiers.len() == b.modifiers.len()
+                && s.modifiers.len() == e.modifiers.len()
+                && s.modifiers.len() == o.modifiers.len()
+            {
+                for k in 0..s.modifiers.len() {
+                    match (
+                        &s.modifiers[k],
+                        &b.modifiers[k],
+                        &e.modifiers[k],
+                        &mut o.modifiers[k],
+                    ) {
+                        (
+                            crate::model::TextModifier::TextScramble(sm),
+                            crate::model::TextModifier::TextScramble(bm),
+                            crate::model::TextModifier::TextScramble(em),
+                            crate::model::TextModifier::TextScramble(om),
+                        ) if sm.has_keys() => {
+                            *om = sm.previewed(bm, em, frame);
+                        }
+                        (
+                            crate::model::TextModifier::Follower(sm),
+                            crate::model::TextModifier::Follower(bm),
+                            crate::model::TextModifier::Follower(em),
+                            crate::model::TextModifier::Follower(om),
+                        ) => {
+                            if sm.has_keys() {
+                                **om = sm.previewed(bm, em, frame);
+                            }
+                            for idx in sm
+                                .shading
+                                .iter()
+                                .filter(|x| x.has_keys())
+                                .map(|x| x.element)
+                            {
+                                let shown = sm.element(idx).previewed(
+                                    &bm.element(idx),
+                                    &em.element(idx),
+                                    frame,
+                                );
+                                *om.element_mut(idx) = shown;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         if let (Tool::Tracker(s), Tool::Tracker(b), Tool::Tracker(e)) = tools
@@ -1428,6 +1505,26 @@ impl Keyed for Node {
                 for s in &mut t.shading {
                     *s = s.adopted(frame);
                 }
+                crate::text_modifiers::evaluate_modifiers(t, frame);
+                for m in &mut t.modifiers {
+                    match m {
+                        crate::model::TextModifier::TextScramble(ts) => {
+                            *ts = ts.adopted(frame);
+                        }
+                        crate::model::TextModifier::Follower(f) => {
+                            **f = f.adopted(frame);
+                            for s in &mut f.shading {
+                                *s = s.adopted(frame);
+                            }
+                        }
+                        crate::model::TextModifier::CharacterLevelStyling(cls)
+                            if !cls.style_keys.is_empty() =>
+                        {
+                            cls.styles = crate::text_modifiers::cls_styles_at(cls, frame).to_vec();
+                        }
+                        _ => {}
+                    }
+                }
             }
             Tool::Tracker(t) => {
                 for p in &mut t.patterns {
@@ -1452,6 +1549,21 @@ impl Keyed for Node {
             Tool::TextPlus(t) => {
                 for s in &mut t.shading {
                     s.keys.clear();
+                }
+                for m in &mut t.modifiers {
+                    match m {
+                        crate::model::TextModifier::TextScramble(ts) => ts.keys.clear(),
+                        crate::model::TextModifier::Follower(f) => {
+                            f.keys.clear();
+                            for s in &mut f.shading {
+                                s.keys.clear();
+                            }
+                        }
+                        crate::model::TextModifier::CharacterLevelStyling(cls) => {
+                            cls.style_keys.clear();
+                        }
+                        _ => {}
+                    }
                 }
             }
             Tool::Tracker(t) => {
@@ -1799,5 +1911,74 @@ mod tests {
         edited.write(EffectValue::Strength, 0.9);
         let out = stored.previewed(&baseline, &edited, 5);
         assert_eq!(out.keys_of(EffectValue::Strength)[1], key(5, 0.9));
+    }
+
+    #[test]
+    fn node_has_keys_and_has_key_at_cover_text_plus_modifiers() {
+        use crate::model::{
+            CharacterLevelStyling, CharacterStyleKey, FollowerModifier, TextModifier,
+            TextScrambleModifier,
+        };
+
+        let make = |modifier: TextModifier| {
+            Node::new(
+                "Text1",
+                Tool::TextPlus(Box::new(TextPlus {
+                    modifiers: vec![modifier],
+                    ..TextPlus::default()
+                })),
+                [0.0, 0.0],
+            )
+        };
+        let scramble = make(TextModifier::TextScramble(TextScrambleModifier {
+            keys: vec![EffectKeys {
+                value: EffectValue::Randomness,
+                keys: vec![key(4, 0.5)],
+                y: Vec::new(),
+            }],
+            ..TextScrambleModifier::default()
+        }));
+        assert!(scramble.has_keys());
+        assert!(scramble.has_key_at(4));
+        assert!(!scramble.has_key_at(5));
+
+        let follower = make(TextModifier::Follower(Box::new(FollowerModifier {
+            keys: vec![EffectKeys {
+                value: EffectValue::CharacterAngle,
+                keys: vec![key(7, 30.0)],
+                y: Vec::new(),
+            }],
+            ..FollowerModifier::default()
+        })));
+        assert!(follower.has_keys());
+        assert!(follower.has_key_at(7));
+        assert!(!follower.has_key_at(8));
+
+        let mut el1 = ShadingElement::new(1);
+        el1.keys.push(EffectKeys {
+            value: EffectValue::Opacity,
+            keys: vec![key(9, 0.5)],
+            y: Vec::new(),
+        });
+        let follower_sh = make(TextModifier::Follower(Box::new(FollowerModifier {
+            shading: vec![el1],
+            ..FollowerModifier::default()
+        })));
+        assert!(follower_sh.has_keys());
+        assert!(follower_sh.has_key_at(9));
+        assert!(!follower_sh.has_key_at(10));
+
+        let cls = make(TextModifier::CharacterLevelStyling(Box::new(
+            CharacterLevelStyling {
+                styles: Vec::new(),
+                style_keys: vec![CharacterStyleKey {
+                    frame: 12,
+                    styles: Vec::new(),
+                }],
+            },
+        )));
+        assert!(cls.has_keys());
+        assert!(cls.has_key_at(12));
+        assert!(!cls.has_key_at(13));
     }
 }

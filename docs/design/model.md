@@ -203,7 +203,9 @@ Timelines (spec §3):
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
   - `Sheet::end` and `Project::end` give the end of a timeline: the latest clip, trailing transition or subtitle cue (`subtitles_end`).
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
-- `Timeline::buses` holds the buses of a timeline (`Bus`): a number, a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
+- `Timeline::buses` holds the buses of a timeline (`Bus`): a number, a name, a `TrackFormat`, a fader, a mute, `Bus::outputs` and `Bus::sends`.
+  - Each `BusSend` holds `buses` (one or more target bus ids), level, pan, `pre` and `mute`. `BusSend::label` joins bus names with ` + `, and `BusSend::strip_label` prefixes shared sends with `+ `.
+  - `ops::buses::send_count` sums the target bus count across sends against `SENDS_MOST`. `ops::buses::order` checks cycles across outputs, sends and bus sidechains.
   - Without them, the timeline has one bus: `Bus::first`, a stereo Bus 1. `Project::buses_mut` writes that bus into the timeline before the first change.
   - The id of a bus is its number (`Bus::id`, `B3` for bus 3). `Bus::position` finds a bus in the list by its id.
   - A new bus takes the lowest free number (`ops::buses::free_number`) and goes to the end of the list. `ops::buses::remove` changes no number.
@@ -212,15 +214,16 @@ Timelines (spec §3):
   - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
   - It also refuses an adaptive bus, more than `BUSES_MOST` buses and more than `BUS_CHANNELS_MOST` channels.
   - While a compound clip is open, `Project::buses` gives the default bus, and `Project::buses_mut` refuses.
-- `Timeline::vcas` holds the VCAs of a timeline (`Vca`): a number, a fader, a mute, a solo and the VCA that it is on.
+- `Timeline::vcas` holds the VCAs of a timeline (`Vca`): a number, a fader, a mute, a solo, `Vca::vca`, `Vca::automation` and `Vca::automation_armed`.
   - The id of a VCA is its number (`Vca::id`, `VCA2` for VCA 2). The numbers go from 1 to `VCAS_MOST`, and the list is in their order.
   - `Track::vca` and `Bus::vca` name the VCA of an audio track and of a bus. `Vca::vca` names the VCA of a VCA.
   - `ops::vcas::assign` makes a VCA when it gets its first member. A VCA with no members stays.
   - A strip taken off a VCA gets the sum of its faders as its own fader. Thus its level does not change.
-  - `ops::vcas::problem` refuses two VCAs of one number, a fader out of range, a VCA on itself and a loop of VCAs.
+  - `ops::vcas::problem` refuses duplicate numbers, out-of-range faders, self-assignment and loops. It also refuses pan points on a VCA.
   - It also refuses a bus on a missing VCA. `validate::violations` refuses a track on a missing VCA.
-  - `VcaLevel::of` adds up the chain of VCAs above a strip: the faders, a mute and a solo.
-  - `Project::fader_db` and `Project::bus_db` give the fader of a strip with its `VcaLevel` added. The render and the meters use them.
+  - `VcaLevel::of` and `VcaLevel::of_at` add up the chain of VCAs above a strip: static or automated faders, mute and solo.
+  - `Project::fader_db`, `Project::fader_db_at`, `Project::bus_db` and `Project::bus_db_at` add the `VcaLevel` of a strip. The render and the meters use them.
+  - `Project::followed_vca` gives the automation of a VCA while `Timeline::automation` is on, and no points while it is off. `ops::automation` accepts VCA ids for `VCA_PARAMS`.
   - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
@@ -1046,6 +1049,10 @@ Writing:
     - It keeps only the `ShadingElement`s that are not at their usual values. `TextPlus::element` gives any element, kept or usual.
     - An image shading element chooses `ImageSource` (`Tool`, `Clip` or `Brush`), with `ClipExtend` and `BrushImage` for clip and brush fills.
     - A `ShadingElement` has its own keyframes. `comp.set` and `comp.key` reach them with `element`.
+    - `TextPlus.modifiers` holds up to `TextModifier::MAX` chained `TextModifier`s: `CharacterLevelStyling`, `CompName`, `Follower`, `TextScramble`, `TextTimer` and `TimeCode`.
+    - `text_modifiers::evaluate_modifiers` runs the chain during `Node::adopted` and writes `resolved_text` and `resolved_chars` (`ResolvedChar`).
+    - `text_modifiers::normalize_styles` merges overlapping `CharacterStyle` spans into disjoint sorted ranges, and `text_modifiers::tag_clip_context` supplies clip name and frame rate.
+    - `comp.set` and `comp.key` target individual modifiers with `modifier` (and `element` for `FollowerModifier` shading elements).
   - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient (`stops` and `stop_keys` of `GradientKey`) and its `ImageFormat`.
     - `Corner` names a color and its four `EffectValue`s. Each channel of each color can have keyframes, as Start, End and Offset can.
     - A `GradientStop` is a color at a place on the gradient. `Background::color_at` gives the color between two stops. The gradient bar of the Inspector uses it.
@@ -1524,7 +1531,7 @@ Which kept transitions play (`otio::transitions`):
 
 - On picture: an `SMPTE_Dissolve` whose editor metadata names no effect but a cross dissolve.
 - On picture: an Edge Wipe with its angle, border, feather, color, ease and curve (`transitions::wipe_otio`). vidcut writes its wipes in this form.
-- On sound: a cross fade found by its effect type or name (+3, 0 or −3 dB), or a plain `SMPTE_Dissolve` at 0 dB.
+- On sound: a cross fade (`AudioTransition`, `transitions::cross_fade_otio`, `transitions::audio_kind_of`) with +3, 0 or −3 dB, or a plain `SMPTE_Dissolve` at 0 dB. `transitions::cross_fade_curves` reads optional independent `fade in` and `fade out` curves.
 - A transition plays only where its two clips cover its frames, and no other clip of the track reaches into them. Of two transitions that overlap, the first plays.
 
 ## Preferences

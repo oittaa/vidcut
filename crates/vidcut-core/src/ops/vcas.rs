@@ -8,11 +8,15 @@ pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (p.vcas().iter())
         .map(|v| {
             let id = v.id();
-            json!({
+            let mut row = json!({
                 "id": id, "name": v.name(), "volume_db": v.volume_db,
                 "muted": v.muted, "solo": v.solo, "vca": v.vca,
                 "members": members(p, &id),
-            })
+            });
+            if v.automation_armed {
+                row["automation_armed"] = json!(true);
+            }
+            row
         })
         .collect();
     json!(rows)
@@ -117,6 +121,7 @@ pub struct VcaProps {
     pub volume_db: Option<f64>,
     pub muted: Option<bool>,
     pub solo: Option<bool>,
+    pub automation_armed: Option<bool>,
 }
 
 pub fn set(p: &mut Project, id: &str, props: &VcaProps) -> Result<()> {
@@ -138,6 +143,9 @@ pub fn set(p: &mut Project, id: &str, props: &VcaProps) -> Result<()> {
     if let Some(s) = props.solo {
         v.solo = s;
     }
+    if let Some(armed) = props.automation_armed {
+        v.automation_armed = armed;
+    }
     Ok(())
 }
 
@@ -158,6 +166,12 @@ pub fn problem(vcas: &[Vca], buses: &[Bus]) -> Option<String> {
                 "{id} volume {} dB outside -100..10 dB",
                 v.volume_db
             ));
+        }
+        if !v.automation.pan.is_empty() {
+            return Some(format!("{id} has pan automation"));
+        }
+        if let Some(why) = v.automation.problem() {
+            return Some(format!("{id}: {why}"));
         }
         if let Some(on) = &v.vca {
             if *on == id {

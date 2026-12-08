@@ -1030,12 +1030,21 @@ pub fn fade_target(
     best.map(|(_, id, on)| (id, on))
 }
 
-pub fn picture_transition<'a>(p: &Project, track: &'a Track, at: i64) -> Option<&'a Transition> {
+pub fn track_transition<'a>(p: &Project, track: &'a Track, at: i64) -> Option<&'a Transition> {
+    if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
+        return None;
+    }
     let cuts = Cuts::of(p, track);
     track
         .transitions
         .iter()
-        .find(|x| track.kind == TrackKind::Video && cuts.place(p, x) == Some(at))
+        .find(|x| cuts.place(p, x) == Some(at))
+}
+
+pub fn picture_transition<'a>(p: &Project, track: &'a Track, at: i64) -> Option<&'a Transition> {
+    (track.kind == TrackKind::Video)
+        .then(|| track_transition(p, track, at))
+        .flatten()
 }
 
 pub fn fade_edge_at(
@@ -1045,7 +1054,11 @@ pub fn fade_edge_at(
     tr: &TrackRect,
     pos: Pos2,
 ) -> Option<(i64, bool)> {
-    if !tr.rect.contains(pos) || track.kind != TrackKind::Video || tr.in_audio(pos.y) {
+    if track.locked
+        || !tr.rect.contains(pos)
+        || !matches!(track.kind, TrackKind::Video | TrackKind::Audio)
+        || (track.kind == TrackKind::Video && tr.in_audio(pos.y))
+    {
         return None;
     }
     let cuts = Cuts::of(p, track);
@@ -1072,14 +1085,17 @@ pub fn transition_at(
     tr: &TrackRect,
     pos: Pos2,
 ) -> Option<i64> {
-    if !tr.rect.contains(pos) || track.kind != TrackKind::Video || tr.in_audio(pos.y) {
+    if !tr.rect.contains(pos)
+        || !matches!(track.kind, TrackKind::Video | TrackKind::Audio)
+        || (track.kind == TrackKind::Video && tr.in_audio(pos.y))
+    {
         return None;
     }
     transition_over(p, track, scale, pos.x).filter(|&at| (pos.x - scale.xf(at)).abs() > ROLL)
 }
 
 pub fn transition_over(p: &Project, track: &Track, scale: &Scale, x: f32) -> Option<i64> {
-    if track.kind != TrackKind::Video {
+    if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
         return None;
     }
     let cuts = Cuts::of(p, track);
@@ -1094,7 +1110,7 @@ pub fn transition_span(p: &Project, track: &Track, at: i64) -> Option<(i64, i64)
     track
         .transitions
         .iter()
-        .filter(|_| track.kind == TrackKind::Video)
+        .filter(|_| matches!(track.kind, TrackKind::Video | TrackKind::Audio))
         .find(|x| cuts.place(p, x) == Some(at))
         .map(|x| (at - x.before, at + x.after))
 }
@@ -1138,7 +1154,13 @@ pub fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
 fn hit_top(p: &Project, rows: &Rows, t: &Track, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
     match rows.audio_page {
         true => hit_clips(t, scale, tr, pos),
-        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| hit(t, scale, tr, pos)),
+        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| {
+            if t.kind == TrackKind::Audio && transition_at(p, t, scale, tr, pos).is_some() {
+                hit_clips(t, scale, tr, pos)
+            } else {
+                hit(t, scale, tr, pos)
+            }
+        }),
     }
 }
 

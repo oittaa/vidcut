@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Layout, RichText};
-use egui_phosphor::regular::{PLUS, X};
+use egui_phosphor::regular::{CHECK, PLUS, X};
 use serde_json::{Value, json};
 use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
-use vidcut_core::model::{Bus, BusSend, SENDS_MOST, Track, TrackFormat};
+use vidcut_core::model::{Bus, BusSend, Project, SENDS_MOST, TrackFormat};
+use vidcut_core::ops::buses::send_count;
 
 use super::dialog;
 use super::mixer::{send_level, send_text};
@@ -18,6 +19,74 @@ const LIST_HEIGHT: f32 = 340.0;
 pub struct BusSendsUi {
     open: Option<String>,
     dragging: HashMap<String, f64>,
+    pending: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct SendOwner {
+    pub id: String,
+    pub name: String,
+    pub format: TrackFormat,
+    pub outputs: Vec<String>,
+    pub sends: Vec<BusSend>,
+    pub is_bus: bool,
+}
+
+impl SendOwner {
+    pub(super) fn of(p: &Project, id: &str) -> Result<Self, String> {
+        if Bus::number_of(id).is_some() {
+            let buses = p.buses();
+            let i = Bus::position(&buses, id).ok_or_else(|| format!("no bus {id}"))?;
+            let b = &buses[i];
+            return Ok(Self {
+                id: b.id(),
+                name: b.name.clone(),
+                format: b.format,
+                outputs: b.outputs.clone(),
+                sends: b.sends.clone(),
+                is_bus: true,
+            });
+        }
+        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        if !t.has_sound() {
+            return Err(format!("{id} has no sound"));
+        }
+        Ok(Self {
+            id: t.id.clone(),
+            name: t.name.clone().unwrap_or_else(|| t.id.clone()),
+            format: t.format,
+            outputs: t.outputs.clone(),
+            sends: t.sends.clone(),
+            is_bus: false,
+        })
+    }
+}
+
+pub(super) fn can_add_send_target(
+    buses: &[Bus],
+    owner: &SendOwner,
+    target: &str,
+    pending: &[String],
+) -> bool {
+    if owner.is_bus && owner.id == target {
+        return false;
+    }
+    if owner.outputs.iter().any(|o| o == target) || owner.sends.iter().any(|s| s.targets(target)) {
+        return false;
+    }
+    if !owner.is_bus {
+        return true;
+    }
+    let Some(i) = Bus::position(buses, &owner.id) else {
+        return false;
+    };
+    let mut next = buses.to_vec();
+    let mut targets: Vec<String> = pending.to_vec();
+    if !targets.iter().any(|b| b == target) {
+        targets.push(target.to_string());
+    }
+    next[i].sends.push(BusSend::shared(targets));
+    vidcut_core::ops::buses::order(&next).is_some()
 }
 
 pub(super) fn pending_send_click(
@@ -45,32 +114,23 @@ pub(super) fn send_add_commands(track: &str, buses: &[String]) -> Option<(&'stat
     match buses {
         [] => None,
         [one] => Some(("send.add", json!({ "track": track, "bus": one }))),
-        many => {
-            let commands: Vec<Value> = many
-                .iter()
-                .map(|b| {
-                    json!({
-                        "method": "send.add",
-                        "params": { "track": track, "bus": b },
-                    })
-                })
-                .collect();
-            Some((
-                "apply",
-                json!({ "commands": commands, "label": "Add Bus Sends" }),
-            ))
-        }
+        many => Some(("send.add", json!({ "track": track, "bus": many }))),
     }
 }
 
-pub(super) fn send_menu_bus_rows(buses: &[Bus], active: &str) -> Vec<(String, bool)> {
+pub(super) fn send_menu_bus_rows(buses: &[Bus], active: &[String]) -> Vec<(String, bool)> {
     buses
         .iter()
         .map(|b| {
             let id = b.id();
-            (format!("{id} {}", b.name), id == active)
+            let on = active.iter().any(|a| a == &id);
+            (format!("{id} {}", b.name), on)
         })
         .collect()
+}
+
+pub(super) fn send_block_title(buses: &[Bus], send: &BusSend) -> String {
+    send.label(buses)
 }
 
 impl Workspace {
@@ -79,13 +139,11 @@ impl Workspace {
         if !p.compound_path.is_empty() {
             return Err("Close the compound clip first".into());
         }
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
-        if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
-        }
+        SendOwner::of(&p, id)?;
         self.mixer.bus_sends = BusSendsUi {
             open: Some(id.to_string()),
             dragging: HashMap::new(),
+            pending: Vec::new(),
         };
         Ok(())
     }
@@ -109,49 +167,65 @@ impl Workspace {
             self.mixer.bus_sends = BusSendsUi::default();
             return;
         }
-        let Some(t) = p.track(&id).filter(|t| t.has_sound()).cloned() else {
+        let Ok(owner) = SendOwner::of(&p, &id) else {
             self.mixer.bus_sends = BusSendsUi::default();
             return;
         };
         let buses = p.buses().into_owned();
-        let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-        let title = format!("Bus Sends - {name}");
+        let title = format!("Bus Sends - {}", owner.name);
         let mut dragging = std::mem::take(&mut self.mixer.bus_sends.dragging);
+        let mut pending = std::mem::take(&mut self.mixer.bus_sends.pending);
         let mut asked: Vec<(&'static str, Value)> = Vec::new();
         let mut open = true;
         let mut close = false;
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
-            if t.sends.is_empty() {
+            if owner.sends.is_empty() {
                 ui.label(dim("No Bus Sends"));
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(("bus-sends-list", &id))
                     .max_height(LIST_HEIGHT)
                     .show(ui, |ui| {
-                        for s in &t.sends {
-                            let bus_name = Bus::position(&buses, &s.bus)
-                                .map_or(s.bus.as_str(), |k| buses[k].name.as_str());
-                            send_card(ui, &t, s, bus_name, &mut dragging, &mut asked);
+                        for s in &owner.sends {
+                            let header = send_block_title(&buses, s);
+                            send_card(ui, &owner, s, &header, &mut dragging, &mut asked);
                             ui.add_space(4.0);
                         }
                     });
             }
-            if t.sends.len() < SENDS_MOST {
+            let used = send_count(&owner.sends);
+            if used < SENDS_MOST {
+                let room = SENDS_MOST.saturating_sub(used);
                 ui.add_space(4.0);
-                ui.menu_button(format!("{PLUS} Add Send"), |ui| {
-                    for b in &buses {
-                        let bid = b.id();
-                        let taken =
-                            t.outputs.contains(&bid) || t.sends.iter().any(|s| s.bus == bid);
-                        if ui
-                            .add_enabled(!taken, egui::Button::new(format!("{bid} {}", b.name)))
-                            .clicked()
-                        {
-                            asked.push(("send.add", json!({ "track": t.id, "bus": bid })));
-                            ui.close();
-                        }
-                    }
-                });
+                let stays = egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                let (_, inner) =
+                    egui::containers::menu::MenuButton::new(format!("{PLUS} Add Send"))
+                        .config(stays)
+                        .ui(ui, |ui| {
+                            let ctrl = ui.input(|i| i.modifiers.command);
+                            pending.retain(|bid| can_add_send_target(&buses, &owner, bid, &[]));
+                            for b in &buses {
+                                let bid = b.id();
+                                let ticked = pending.contains(&bid);
+                                let can = (ticked || pending.len() < room)
+                                    && can_add_send_target(&buses, &owner, &bid, &pending);
+                                let prefix = if ticked { CHECK } else { "   " };
+                                let label = format!("{prefix} {bid} {}", b.name);
+                                if ui.add_enabled(can, egui::Button::new(label)).clicked()
+                                    && let Some(chosen) =
+                                        pending_send_click(&mut pending, &bid, ctrl, room)
+                                {
+                                    if let Some(cmd) = send_add_commands(&owner.id, &chosen) {
+                                        asked.push(cmd);
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
+                if inner.is_none() {
+                    pending.clear();
+                }
             }
             dialog::footer(ui, |ui| {
                 close = dialog::main_button(ui, "Close", true);
@@ -164,21 +238,22 @@ impl Workspace {
             self.mixer.bus_sends = BusSendsUi::default();
         } else {
             self.mixer.bus_sends.dragging = dragging;
+            self.mixer.bus_sends.pending = pending;
         }
     }
 }
 
 fn send_card(
     ui: &mut egui::Ui,
-    t: &Track,
+    owner: &SendOwner,
     s: &BusSend,
-    bus_name: &str,
+    header: &str,
     dragging: &mut HashMap<String, f64>,
     asked: &mut Vec<(&'static str, Value)>,
 ) {
-    let header = format!("{} {bus_name}", s.bus);
+    let target = s.primary();
     let set = |key: &str, value: Value| {
-        let mut params = json!({ "track": t.id, "bus": s.bus });
+        let mut params = json!({ "track": owner.id, "bus": target });
         params[key] = value;
         ("send.set", params)
     };
@@ -192,7 +267,7 @@ fn send_card(
                     .on_hover_text("Remove Bus Send")
                     .clicked()
                 {
-                    asked.push(("send.remove", json!({ "track": t.id, "bus": s.bus })));
+                    asked.push(("send.remove", json!({ "track": owner.id, "bus": target })));
                 }
             });
         });
@@ -204,7 +279,7 @@ fn send_card(
                 asked.push(set("pre", json!(!s.pre)));
             }
         });
-        let level_key = format!("sends {} {} level", t.id, s.bus);
+        let level_key = format!("sends {} {target} level", owner.id);
         let mut level = dragging.get(&level_key).copied().unwrap_or(s.level_db);
         ui.horizontal(|ui| {
             ui.label("Send Level");
@@ -246,8 +321,8 @@ fn send_card(
                 asked.push(set("level_db", json!((v * 10.0).round() / 10.0)));
             }
         });
-        let pan_can = t.format == TrackFormat::Mono && !s.mute;
-        let pan_key = format!("sends {} {} pan", t.id, s.bus);
+        let pan_can = owner.format == TrackFormat::Mono && !s.mute;
+        let pan_key = format!("sends {} {target} pan", owner.id);
         let mut pan = dragging.get(&pan_key).copied().unwrap_or(s.pan);
         ui.add_enabled_ui(pan_can, |ui| {
             ui.horizontal(|ui| {
@@ -327,40 +402,35 @@ mod tests {
     }
 
     #[test]
-    fn send_add_commands_batches_multiple_buses_as_one_undo_step() {
+    fn send_add_commands_creates_one_shared_send_for_multiple_buses() {
         assert_eq!(send_add_commands("A1", &[]), None);
         assert_eq!(
             send_add_commands("A1", &["B2".into()]),
             Some(("send.add", json!({ "track": "A1", "bus": "B2" })))
         );
         assert_eq!(
-            send_add_commands("A1", &["B2".into(), "B3".into()]),
-            Some((
-                "apply",
-                json!({
-                    "commands": [
-                        { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
-                        { "method": "send.add", "params": { "track": "A1", "bus": "B3" } },
-                    ],
-                    "label": "Add Bus Sends",
-                })
-            ))
+            send_add_commands("A1", &["B3".into(), "B4".into()]),
+            Some(("send.add", json!({ "track": "A1", "bus": ["B3", "B4"] })))
         );
     }
 
     #[test]
-    fn send_menu_bus_rows_marks_only_the_sends_bus() {
+    fn send_menu_bus_rows_and_block_title_handle_shared_sends() {
         let buses = [
             Bus::first(),
             Bus::new(2, TrackFormat::Stereo),
             Bus::new(3, TrackFormat::Mono),
+            Bus::new(4, TrackFormat::Stereo),
         ];
+        let shared = BusSend::shared(vec!["B3".into(), "B4".into()]);
+        assert_eq!(send_block_title(&buses, &shared), "Bus 3 + Bus 4");
         assert_eq!(
-            send_menu_bus_rows(&buses, "B2"),
+            send_menu_bus_rows(&buses, &shared.buses),
             vec![
                 ("B1 Bus 1".into(), false),
-                ("B2 Bus 2".into(), true),
-                ("B3 Bus 3".into(), false),
+                ("B2 Bus 2".into(), false),
+                ("B3 Bus 3".into(), true),
+                ("B4 Bus 4".into(), true),
             ]
         );
     }
