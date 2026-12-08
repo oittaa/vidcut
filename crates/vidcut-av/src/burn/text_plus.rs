@@ -696,6 +696,12 @@ fn box_baselines(
         .collect()
 }
 
+fn reverse_rtl_gaps(gaps: &mut [f64]) {
+    if let Some((_, inter)) = gaps.split_last_mut() {
+        inter.reverse();
+    }
+}
+
 fn laid(shaped: &[Shaped], gaps: &[f64], extra: Option<f64>, first: usize) -> Line {
     let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
     let base = lowest(&cells);
@@ -1774,7 +1780,7 @@ pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
                     .then_with(|| b.2.element.cmp(&a.2.element))
             });
         }
-        SortBy::ZPosition if has_lift => {
+        SortBy::ZPosition if has_lift || has_prio => {
             all.sort_by(|a, b| {
                 b.2.lift
                     .total_cmp(&a.2.lift)
@@ -2141,7 +2147,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
             let mut part_gaps = gaps[r].to_vec();
             if back {
                 part.reverse();
-                part_gaps.reverse();
+                reverse_rtl_gaps(&mut part_gaps);
             }
             let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
             let extra =
@@ -2432,6 +2438,44 @@ fn build_look(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BorderGroupKey {
+    level: BorderLevel,
+    scope: (usize, usize),
+    look_idx: usize,
+    wide: u64,
+    high: u64,
+    round: u64,
+    off: [u64; 3],
+    sh_rz: u64,
+    priority: u64,
+    sh_moves: [Option<u64>; 10],
+    word_moves: ([Option<u64>; 10], Option<RotationOrder>),
+    line_moves: ([Option<u64>; 10], Option<RotationOrder>),
+}
+
+struct BorderGroup {
+    key: BorderGroupKey,
+    changes: [Change; 4],
+    off: [f64; 3],
+    map: Option<[f64; 3]>,
+    wide: f64,
+    high: f64,
+    round: f64,
+    sh_rz: f64,
+    priority: f64,
+    base: f64,
+    whole: Option<[f64; 2]>,
+    line_span: [f64; 2],
+    glyph_count: usize,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    pad: f64,
+    box_unit: f64,
+}
+
 fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
     let [
         size,
@@ -2631,11 +2675,17 @@ fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
         mapping: base_mapping.map(|m| m.map(f64::to_bits)),
     };
     let has_per_char_border_override = key.char_styles.iter().any(|c| {
-        c.offset.is_some()
+        c.size.is_some()
+            || c.offset.is_some()
             || c.offset_z.is_some()
             || c.vertical_anchor.is_some()
             || c.horizontal_anchor.is_some()
             || c.character.iter().any(Option::is_some)
+            || c.character_order.is_some()
+            || c.word.iter().any(Option::is_some)
+            || c.word_order.is_some()
+            || c.line.iter().any(Option::is_some)
+            || c.line_order.is_some()
             || c.shading.as_ref().is_some_and(|s| {
                 s.enabled.is_some()
                     || s.appearance.is_some()
@@ -2644,6 +2694,7 @@ fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
                     || s.thickness.is_some()
                     || s.outside_only.is_some()
                     || s.join_style.is_some()
+                    || s.border_level.is_some()
                     || s.extend_horizontal.is_some()
                     || s.extend_vertical.is_some()
                     || s.round.is_some()
@@ -2703,13 +2754,35 @@ fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
         return (!out_shapes.is_empty()).then_some((out_shapes, looks));
     }
     let block_span = top + (placed.len().saturating_sub(1) as f64) * pitch;
-    for &(line_shift, base, own) in &placed {
+    let mut border_groups: Vec<BorderGroup> = Vec::new();
+    let mut line_non_blank: Vec<usize> = Vec::with_capacity(placed.len());
+    let mut text_span: Option<[f64; 2]> = None;
+    for (line_idx, &(line_shift, base, own)) in placed.iter().enumerate() {
+        let non_blank_on_line = own.glyphs.iter().filter(|g| !g.blank).count();
+        line_non_blank.push(non_blank_on_line);
+        if non_blank_on_line > 0 {
+            let span_x = [line_shift, line_shift + own.end];
+            text_span = Some(match text_span {
+                Some([a, b]) => [a.min(span_x[0]), b.max(span_x[1])],
+                None => span_x,
+            });
+        }
         let words = word_middles(own);
         let spans = word_spans(own);
         let char_boxes = character_boxes(own, font[0] + font[1]);
         let whole = Some([line_shift + own.end / 2.0, base]);
         let marked = own.glyphs.iter().zip(&words).zip(&spans).zip(&char_boxes);
+        let mut word_idx = 0usize;
+        let mut in_word = false;
         for (((glyph, word), span), &cell) in marked {
+            if glyph.blank {
+                if in_word {
+                    word_idx += 1;
+                    in_word = false;
+                }
+            } else {
+                in_word = true;
+            }
             let c_idx = glyph.chars.start;
             if hidden.get(c_idx).copied().unwrap_or(false) {
                 continue;
@@ -2958,35 +3031,181 @@ fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
                     if glyph.blank {
                         continue;
                     }
-                    let grow = [eff_wide, eff_high].map(|e| ShadingElement::EXTEND * e * unit);
-                    let bx = [
-                        line_shift + gx - grow[0],
-                        base - font[1] - grow[1],
-                        line_shift + gx + glyph.advance + grow[0],
-                        base + font[0] + grow[1],
-                    ];
-                    if !(bx[2] > bx[0] && bx[3] > bx[1] && bx[2].is_finite() && bx[0].is_finite()) {
-                        continue;
-                    }
-                    let rad = (eff_round * unit)
-                        .min((bx[2] - bx[0]) / 2.0)
-                        .min((bx[3] - bx[1]) / 2.0);
-                    let path = rounded(bx, rad.max(0.0));
-                    let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
-                    let raw_box = [
-                        line_shift + gx,
-                        base - font[1],
-                        line_shift + gx + glyph.advance,
-                        base + font[0],
-                    ];
-                    let mapped = seen_with(raw_box, eff_map, &to);
-                    if let Some(p) = finite(transformed(&path, at)) {
+                    let size_ratio = if base_size > 0.0 {
+                        eff_size / base_size
+                    } else {
+                        1.0
+                    };
+                    let g_rise = font[0] * size_ratio;
+                    let g_fall = font[1] * size_ratio;
+                    let g_unit = eff_size * w;
+                    let eff_level = if bend.is_some() {
+                        BorderLevel::Character
+                    } else {
+                        sh.and_then(|s| s.border_level).unwrap_or(key.level)
+                    };
+                    if eff_level == BorderLevel::Character {
+                        let grow =
+                            [eff_wide, eff_high].map(|e| ShadingElement::EXTEND * e * g_unit);
+                        let raw_box = [
+                            line_shift + gx,
+                            base - g_fall,
+                            line_shift + gx + glyph.advance,
+                            base + g_rise,
+                        ];
+                        let bx = [
+                            raw_box[0] - grow[0],
+                            raw_box[1] - grow[1],
+                            raw_box[2] + grow[0],
+                            raw_box[3] + grow[1],
+                        ];
+                        if !(bx[2] > bx[0]
+                            && bx[3] > bx[1]
+                            && bx[2].is_finite()
+                            && bx[0].is_finite())
+                        {
+                            continue;
+                        }
+                        let rad = (eff_round * g_unit)
+                            .min((bx[2] - bx[0]) / 2.0)
+                            .min((bx[3] - bx[1]) / 2.0);
+                        let path = rounded(bx, rad.max(0.0));
+                        let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
+                        let mapped = seen_with(raw_box, eff_map, &to);
+                        if let Some(p) = finite(transformed(&path, at)) {
+                            let look_idx = intern_look(lk);
+                            out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                        }
+                    } else {
                         let look_idx = intern_look(lk);
-                        out_shapes.push((look_idx, (straightened(&p), mapped), sk));
+                        let scope = match eff_level {
+                            BorderLevel::Word => (line_idx, word_idx),
+                            BorderLevel::Line => (line_idx, 0),
+                            BorderLevel::Text | BorderLevel::Character => (0, 0),
+                        };
+                        let sh_moves = sh.map_or([None; 10], |s| s.moves);
+                        let word_moves = if eff_level == BorderLevel::Word {
+                            cs.map_or(([None; 10], None), |c| (c.word, c.word_order))
+                        } else {
+                            ([None; 10], None)
+                        };
+                        let line_moves =
+                            if matches!(eff_level, BorderLevel::Word | BorderLevel::Line) {
+                                cs.map_or(([None; 10], None), |c| (c.line, c.line_order))
+                            } else {
+                                ([None; 10], None)
+                            };
+                        let gkey = BorderGroupKey {
+                            level: eff_level,
+                            scope,
+                            look_idx,
+                            wide: eff_wide.to_bits(),
+                            high: eff_high.to_bits(),
+                            round: eff_round.to_bits(),
+                            off: eff_off.map(f64::to_bits),
+                            sh_rz: sh_rz.to_bits(),
+                            priority: eff_priority.to_bits(),
+                            sh_moves,
+                            word_moves,
+                            line_moves,
+                        };
+                        let gx0 = line_shift + gx;
+                        let gx1 = gx0 + glyph.advance;
+                        let gy0 = base - g_fall;
+                        let gy1 = base + g_rise;
+                        if let Some(grp) = border_groups.iter_mut().find(|g| g.key == gkey) {
+                            grp.x0 = grp.x0.min(gx0);
+                            grp.x1 = grp.x1.max(gx1);
+                            grp.y0 = grp.y0.min(gy0);
+                            grp.y1 = grp.y1.max(gy1);
+                            grp.pad = grp.pad.max(g_fall);
+                            grp.box_unit = grp.box_unit.max(g_unit);
+                            grp.glyph_count += 1;
+                        } else {
+                            border_groups.push(BorderGroup {
+                                key: gkey,
+                                changes: eff_changes,
+                                off: eff_off,
+                                map: eff_map,
+                                wide: eff_wide,
+                                high: eff_high,
+                                round: eff_round,
+                                sh_rz,
+                                priority: eff_priority,
+                                base,
+                                whole,
+                                line_span: [line_shift, line_shift + own.end],
+                                glyph_count: 1,
+                                x0: gx0,
+                                x1: gx1,
+                                y0: gy0,
+                                y1: gy1,
+                                pad: g_fall,
+                                box_unit: g_unit,
+                            });
+                        }
                     }
                 }
             }
         }
+    }
+    let total_non_blank: usize = line_non_blank.iter().sum();
+    for g in border_groups {
+        let (x0, x1) = match g.key.level {
+            BorderLevel::Line if g.glyph_count == line_non_blank[g.key.scope.0] => {
+                (g.x0.min(g.line_span[0]), g.x1.max(g.line_span[1]))
+            }
+            BorderLevel::Text if g.glyph_count == total_non_blank => match text_span {
+                Some([a, b]) => (g.x0.min(a), g.x1.max(b)),
+                None => (g.x0, g.x1),
+            },
+            _ => (g.x0, g.x1),
+        };
+        let raw_box = [x0 - g.pad, g.y0, x1 + g.pad, g.y1];
+        let grow = [g.wide, g.high].map(|e| ShadingElement::EXTEND * e * g.box_unit);
+        let bx = [
+            raw_box[0] - grow[0],
+            raw_box[1] - grow[1],
+            raw_box[2] + grow[0],
+            raw_box[3] + grow[1],
+        ];
+        if !(bx[2] > bx[0] && bx[3] > bx[1] && bx[2].is_finite() && bx[0].is_finite()) {
+            continue;
+        }
+        let rad = (g.round * g.box_unit)
+            .min((bx[2] - bx[0]) / 2.0)
+            .min((bx[3] - bx[1]) / 2.0);
+        let path = rounded(bx, rad.max(0.0));
+        let axes = match g.key.level {
+            BorderLevel::Word => {
+                let word = Some([(raw_box[0] + raw_box[2]) / 2.0, g.base]);
+                [word, None, word, g.whole]
+            }
+            BorderLevel::Line => [g.whole, None, None, g.whole],
+            BorderLevel::Text | BorderLevel::Character => [Some([0.0, 0.0]), None, None, None],
+        };
+        let to3 = |[px, py]: [f64; 2]| moved(&g.changes, axes, [px, py, 0.0]);
+        let to = |p: [f64; 2]| place_with(g.off, to3(p));
+        let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
+        let Some(p) = finite(transformed(&path, at)) else {
+            continue;
+        };
+        let middle = [
+            (raw_box[0] + raw_box[2]) / 2.0,
+            (raw_box[1] + raw_box[3]) / 2.0,
+        ];
+        let axis = far_with(g.off, to3(axes[0].unwrap_or(middle)));
+        let sk = SortKey {
+            far: axis,
+            lift: g.sh_rz,
+            priority: g.priority,
+            element: key.element,
+        };
+        out_shapes.push((
+            g.key.look_idx,
+            (straightened(&p), seen_with(raw_box, g.map, &to)),
+            sk,
+        ));
     }
     (!out_shapes.is_empty()).then_some((out_shapes, looks))
 }
@@ -3690,5 +3909,170 @@ mod tests {
         });
         assert!(left_ink);
         assert!(!right_ink);
+    }
+
+    #[test]
+    fn rtl_tracking_gaps_preserve_inter_glyph_pairs_after_reversal() {
+        let mut gaps = [10.0, 2.0, 99.0];
+        super::reverse_rtl_gaps(&mut gaps);
+        assert_eq!(gaps, [2.0, 10.0, 99.0]);
+
+        let mut pair = [7.0, 42.0];
+        super::reverse_rtl_gaps(&mut pair);
+        assert_eq!(pair, [7.0, 42.0]);
+
+        let mut single = [5.0];
+        super::reverse_rtl_gaps(&mut single);
+        assert_eq!(single, [5.0]);
+    }
+
+    #[test]
+    fn border_level_overrides_and_grouped_borders_scale_with_char_size() {
+        use vidcut_core::effect_keys::Keyed;
+        use vidcut_core::model::{
+            Appearance, BorderLevel, CharacterLevelStyling, CharacterShading, CharacterStyle, Node,
+            ShadingElement, TextModifier, TextPlus, Tool,
+        };
+
+        let mut el = ShadingElement::new(1);
+        el.appearance = Some(Appearance::BorderFill);
+        el.border_level = Some(BorderLevel::Word);
+        let cls_word_color = CharacterLevelStyling {
+            styles: vec![CharacterStyle {
+                start: 0,
+                end: 2,
+                shading: vec![CharacterShading {
+                    element: 1,
+                    color: Some([1.0, 0.0, 0.0]),
+                    ..CharacterShading::default()
+                }],
+                ..CharacterStyle::default()
+            }],
+            style_keys: Vec::new(),
+        };
+        let n1 = Node::new(
+            "T1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "HH HH".into(),
+                size: Some(0.12),
+                shading: vec![el.clone()],
+                modifiers: vec![TextModifier::CharacterLevelStyling(Box::new(
+                    cls_word_color,
+                ))],
+                ..TextPlus::default()
+            })),
+            [0.0, 0.0],
+        )
+        .sampled(0.0);
+        let Tool::TextPlus(t1) = &n1.tool else {
+            panic!("expected text_plus");
+        };
+        let k1 = super::Lettering::of(t1, &t1.element(1), (320, 160));
+        let (shapes1, _) = super::shaped(&k1, 0, 3.0).unwrap();
+        assert_eq!(shapes1.len(), 2);
+
+        el.border_level = Some(BorderLevel::Character);
+        let cls_level = CharacterLevelStyling {
+            styles: vec![CharacterStyle {
+                start: 0,
+                end: 2,
+                size: Some(0.24),
+                shading: vec![CharacterShading {
+                    element: 1,
+                    border_level: Some(BorderLevel::Word),
+                    ..CharacterShading::default()
+                }],
+                ..CharacterStyle::default()
+            }],
+            style_keys: Vec::new(),
+        };
+        let n2 = Node::new(
+            "T2",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "HH".into(),
+                size: Some(0.12),
+                shading: vec![el.clone()],
+                modifiers: vec![TextModifier::CharacterLevelStyling(Box::new(cls_level))],
+                ..TextPlus::default()
+            })),
+            [0.0, 0.0],
+        )
+        .sampled(0.0);
+        let Tool::TextPlus(t2) = &n2.tool else {
+            panic!("expected text_plus");
+        };
+        let k2 = super::Lettering::of(t2, &t2.element(1), (320, 160));
+        let (shapes2, _) = super::shaped(&k2, 0, 3.0).unwrap();
+        assert_eq!(shapes2.len(), 1);
+        let tall = super::inked(&[k2], 3.0).unwrap().bounds().unwrap();
+        let plain_k = super::Lettering::of(
+            &TextPlus {
+                text: "HH".into(),
+                size: Some(0.12),
+                shading: vec![el],
+                ..TextPlus::default()
+            },
+            &t1.element(1),
+            (320, 160),
+        );
+        let normal = super::inked(&[plain_k], 3.0).unwrap().bounds().unwrap();
+        assert!(tall[3] - tall[1] > normal[3] - normal[1] + 10);
+    }
+
+    #[test]
+    fn sort_by_z_position_uses_per_char_priority_tiebreaker() {
+        use vidcut_core::effect_keys::Keyed;
+        use vidcut_core::model::{
+            Appearance, CharacterLevelStyling, CharacterShading, CharacterStyle, Node,
+            ShadingElement, SortBy, TextModifier, TextPlus, Tool,
+        };
+
+        let mut e1 = ShadingElement::new(1);
+        e1.appearance = Some(Appearance::BorderFill);
+        e1.color = Some([1.0, 0.0, 0.0]);
+        e1.priority = Some(1.0);
+        let mut e2 = ShadingElement::new(2);
+        e2.enabled = Some(true);
+        e2.appearance = Some(Appearance::BorderFill);
+        e2.color = Some([0.0, 0.0, 1.0]);
+        e2.priority = Some(2.0);
+        let n = Node::new(
+            "T3",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "H".into(),
+                size: Some(0.2),
+                sort_by: Some(SortBy::ZPosition),
+                shading: vec![e1, e2],
+                modifiers: vec![TextModifier::CharacterLevelStyling(Box::new(
+                    CharacterLevelStyling {
+                        styles: vec![CharacterStyle {
+                            start: 0,
+                            end: 1,
+                            shading: vec![CharacterShading {
+                                element: 1,
+                                priority: Some(9.0),
+                                ..CharacterShading::default()
+                            }],
+                            ..CharacterStyle::default()
+                        }],
+                        style_keys: Vec::new(),
+                    },
+                ))],
+                ..TextPlus::default()
+            })),
+            [0.0, 0.0],
+        )
+        .sampled(0.0);
+        let Tool::TextPlus(t) = &n.tool else {
+            panic!("expected text_plus");
+        };
+        let keys: Vec<_> = t
+            .drawn_with_overrides()
+            .iter()
+            .map(|e| super::Lettering::of(t, e, (128, 128)))
+            .collect();
+        let layers: Vec<_> = super::inked(&keys, 3.0).unwrap().drawn().collect();
+        let top = layers.last().unwrap();
+        assert!(top.rgba.iter().any(|p| p[0] > 0.8 && p[2] < 0.1));
     }
 }

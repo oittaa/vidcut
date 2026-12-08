@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use eframe::egui;
 use eframe::egui::RichText;
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, TRASH};
@@ -58,7 +60,13 @@ pub(super) fn add_modifier_menu(ui: &mut egui::Ui, slot: usize, t: &TextPlus, ac
     }
 }
 
-fn replace_modifier(slot: usize, t: &TextPlus, idx: usize, to: TextModifier, acts: &mut Vec<Act>) {
+pub(super) fn replace_modifier(
+    slot: usize,
+    t: &TextPlus,
+    idx: usize,
+    to: TextModifier,
+    acts: &mut Vec<Act>,
+) {
     let mut next = t.modifiers.clone();
     if idx < next.len() {
         next[idx] = to;
@@ -69,22 +77,22 @@ fn replace_modifier(slot: usize, t: &TextPlus, idx: usize, to: TextModifier, act
 pub(super) fn modifier_section(
     ui: &mut egui::Ui,
     i: &Inspector,
-    (slot, n, t): (usize, &Node, &TextPlus),
+    (slot, n, t, stored_t): (usize, &Node, &TextPlus, &TextPlus),
     sight: &Sight,
     acts: &mut Vec<Act>,
 ) {
     let pick_id = ui.make_persistent_id(("inspector-text-modifier", slot, &n.name));
     let mut picked = ui.data(|d| d.get_temp::<usize>(pick_id)).unwrap_or(0);
-    if !t.modifiers.is_empty() && picked >= t.modifiers.len() {
-        picked = t.modifiers.len() - 1;
+    if !stored_t.modifiers.is_empty() && picked >= stored_t.modifiers.len() {
+        picked = stored_t.modifiers.len() - 1;
     }
     rows(ui, (slot, "text-modifiers-head"), |ui| {
         label(ui, "Add Modifier", false);
         ui.menu_button("Add", |ui| {
-            add_modifier_menu(ui, slot, t, acts);
+            add_modifier_menu(ui, slot, stored_t, acts);
         });
         ui.end_row();
-        for (idx, m) in t.modifiers.iter().enumerate() {
+        for (idx, m) in stored_t.modifiers.iter().enumerate() {
             label(ui, if idx == 0 { "Active" } else { "" }, false);
             ui.horizontal(|ui| {
                 let text = format!("{}. {}", idx + 1, m.label());
@@ -92,19 +100,24 @@ pub(super) fn modifier_section(
                     picked = idx;
                 }
                 if icon(ui, ARROW_UP, "Move Up", idx > 0) {
-                    let mut next = t.modifiers.clone();
+                    let mut next = stored_t.modifiers.clone();
                     next.swap(idx - 1, idx);
                     picked = idx - 1;
                     acts.push(node_set(slot, "modifiers", json!(next)));
                 }
-                if icon(ui, ARROW_DOWN, "Move Down", idx + 1 < t.modifiers.len()) {
-                    let mut next = t.modifiers.clone();
+                if icon(
+                    ui,
+                    ARROW_DOWN,
+                    "Move Down",
+                    idx + 1 < stored_t.modifiers.len(),
+                ) {
+                    let mut next = stored_t.modifiers.clone();
                     next.swap(idx, idx + 1);
                     picked = idx + 1;
                     acts.push(node_set(slot, "modifiers", json!(next)));
                 }
                 if icon(ui, TRASH, "Remove Modifier", true) {
-                    let mut next = t.modifiers.clone();
+                    let mut next = stored_t.modifiers.clone();
                     next.remove(idx);
                     picked = picked.min(next.len().saturating_sub(1));
                     acts.push(node_set(slot, "modifiers", json!(next)));
@@ -114,34 +127,55 @@ pub(super) fn modifier_section(
         }
     });
     ui.data_mut(|d| d.insert_temp(pick_id, picked));
-    let Some(active) = t.modifiers.get(picked) else {
+    let (Some(active), Some(stored_active)) =
+        (t.modifiers.get(picked), stored_t.modifiers.get(picked))
+    else {
         return;
     };
     let m_num = (picked + 1) as u32;
     ui.separator();
-    match active {
-        TextModifier::CompName => {
+    match (active, stored_active) {
+        (TextModifier::CompName, _) => {
             rows(ui, (slot, "mod-comp-name"), |ui| {
                 label(ui, "Source", false);
                 ui.label("Composition Name");
                 ui.end_row();
             });
         }
-        TextModifier::TimeCode(tc) => {
-            time_code_rows(ui, (slot, &n.name, picked), (t, tc), acts);
+        (TextModifier::TimeCode(_), TextModifier::TimeCode(tc)) => {
+            time_code_rows(ui, (slot, &n.name, picked), (stored_t, tc), acts);
         }
-        TextModifier::TextTimer(tt) => {
-            text_timer_rows(ui, (slot, &n.name, picked), (t, tt), sight.frame, acts);
+        (TextModifier::TextTimer(_), TextModifier::TextTimer(tt)) => {
+            text_timer_rows(
+                ui,
+                (slot, &n.name, picked),
+                (stored_t, tt),
+                sight.frame,
+                acts,
+            );
         }
-        TextModifier::TextScramble(ts) => {
-            scramble_rows(ui, i, (slot, &n.name, picked, m_num), (t, ts), acts);
+        (TextModifier::TextScramble(ts), TextModifier::TextScramble(stored_ts)) => {
+            scramble_rows(
+                ui,
+                i,
+                (slot, &n.name, picked, m_num),
+                (stored_t, ts, stored_ts),
+                acts,
+            );
         }
-        TextModifier::Follower(f) => {
-            follower_rows(ui, i, (slot, &n.name, picked, m_num), (t, f), acts);
+        (TextModifier::Follower(f), TextModifier::Follower(stored_f)) => {
+            follower_rows(
+                ui,
+                i,
+                (slot, &n.name, picked, m_num),
+                (stored_t, f, stored_f),
+                acts,
+            );
         }
-        TextModifier::CharacterLevelStyling(cls) => {
+        (TextModifier::CharacterLevelStyling(cls), _) => {
             cls_rows(ui, i, (slot, &n.name, picked, m_num), (t, cls), sight, acts);
         }
+        _ => {}
     }
 }
 
@@ -299,6 +333,13 @@ fn text_timer_rows(
                     if ui.selectable_label(m == mode, m.label()).clicked() && m != mode {
                         let mut n = tt.clone();
                         n.mode = Some(m);
+                        if m == TextTimerMode::Clock && n.clock_epoch.is_none() {
+                            n.clock_epoch = Some(
+                                SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map_or(0, |d| d.as_secs() as i64),
+                            );
+                        }
                         put(n);
                     }
                 }
@@ -306,6 +347,7 @@ fn text_timer_rows(
         if reset(ui, mode != TextTimerMode::default()) {
             let mut n = tt.clone();
             n.mode = None;
+            n.clock_epoch = None;
             put(n);
         }
         ui.end_row();
@@ -435,7 +477,7 @@ fn scramble_rows(
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, name, idx, m_num): (usize, &str, usize, u32),
-    (t, ts): (&TextPlus, &TextScrambleModifier),
+    (stored_t, ts, stored_ts): (&TextPlus, &TextScrambleModifier, &TextScrambleModifier),
     acts: &mut Vec<Act>,
 ) {
     rows(ui, (slot, &format!("mod-scramble-{idx}")), |ui| {
@@ -452,33 +494,39 @@ fn scramble_rows(
             acts,
         );
         let mut put = |next: TextScrambleModifier| {
-            if next != *ts {
-                replace_modifier(slot, t, idx, TextModifier::TextScramble(next), acts);
+            if next != *stored_ts {
+                replace_modifier(slot, stored_t, idx, TextModifier::TextScramble(next), acts);
             }
         };
-        mod_check(ui, "Animate on Time", ts.animate_on_time, true, |v| {
-            let mut n = ts.clone();
-            n.animate_on_time = v;
-            put(n);
-        });
+        mod_check(
+            ui,
+            "Animate on Time",
+            stored_ts.animate_on_time,
+            true,
+            |v| {
+                let mut n = stored_ts.clone();
+                n.animate_on_time = v;
+                put(n);
+            },
+        );
         mod_check(
             ui,
             "Animate on Randomness",
-            ts.animate_on_randomness,
+            stored_ts.animate_on_randomness,
             true,
             |v| {
-                let mut n = ts.clone();
+                let mut n = stored_ts.clone();
                 n.animate_on_randomness = v;
                 put(n);
             },
         );
-        mod_check(ui, "Keep Spaces", ts.keep_spaces, true, |v| {
-            let mut n = ts.clone();
+        mod_check(ui, "Keep Spaces", stored_ts.keep_spaces, true, |v| {
+            let mut n = stored_ts.clone();
             n.keep_spaces = v;
             put(n);
         });
-        let now = ts.pool();
-        let set = ts.substitute_chars.is_some();
+        let now = stored_ts.pool();
+        let set = stored_ts.substitute_chars.is_some();
         label(ui, "Substitute Chars", set);
         let sub_id = ui.make_persistent_id(("ts-sub", slot, name, idx));
         let typed = ui.data_mut(|d| d.get_temp::<String>(sub_id));
@@ -490,12 +538,12 @@ fn scramble_rows(
             ui.data_mut(|d| d.remove::<String>(sub_id));
         }
         if field.lost_focus() && text != now {
-            let mut n = ts.clone();
+            let mut n = stored_ts.clone();
             n.substitute_chars = Some(text);
             put(n);
         }
         if reset(ui, set) {
-            let mut n = ts.clone();
+            let mut n = stored_ts.clone();
             n.substitute_chars = None;
             put(n);
         }
@@ -524,7 +572,7 @@ fn follower_rows(
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, name, idx, m_num): (usize, &str, usize, u32),
-    (t, f): (&TextPlus, &FollowerModifier),
+    (stored_t, f, stored_f): (&TextPlus, &FollowerModifier, &FollowerModifier),
     acts: &mut Vec<Act>,
 ) {
     let tab_id = ui.make_persistent_id(("fl-tab", slot, name, idx));
@@ -538,7 +586,7 @@ fn follower_rows(
     });
     ui.data_mut(|d| d.insert_temp(tab_id, tab));
     match tab {
-        0 => follower_timing_rows(ui, (slot, name, idx), (t, f), acts),
+        0 => follower_timing_rows(ui, (slot, name, idx), (stored_t, stored_f), acts),
         1 => rows(ui, (slot, &format!("fl-text-{idx}")), |ui| {
             use EffectValue as V;
             for (v, title) in [

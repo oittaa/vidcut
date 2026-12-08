@@ -80,7 +80,7 @@ use super::nodes::{
 pub(super) fn node_folds(
     ui: &mut egui::Ui,
     i: &Inspector,
-    (slot, n): (usize, &Node),
+    (slot, n, stored): (usize, &Node, &Node),
     sight: &Sight,
     acts: &mut Vec<Act>,
 ) {
@@ -93,9 +93,9 @@ pub(super) fn node_folds(
             image_rows(ui, slot, image, sight.pixels, acts);
         });
     }
-    if let Tool::TextPlus(t) = &n.tool {
+    if let (Tool::TextPlus(t), Tool::TextPlus(stored_t)) = (&n.tool, &stored.tool) {
         fold(ui, (slot, "Modifiers"), |ui| {
-            super::text_modifiers::modifier_section(ui, i, (slot, n, t), sight, acts);
+            super::text_modifiers::modifier_section(ui, i, (slot, n, t, stored_t), sight, acts);
         });
     }
     let Tool::Merge(m) = &n.tool else {
@@ -127,7 +127,7 @@ pub(super) fn node_folds(
 pub(super) fn node_rows(
     ui: &mut egui::Ui,
     i: &Inspector,
-    (slot, n, element, pictured): (usize, &Node, u8, bool),
+    (slot, n, stored, element, pictured): (usize, &Node, &Node, u8, bool),
     sight: &Sight,
     acts: &mut Vec<Act>,
 ) {
@@ -187,7 +187,11 @@ pub(super) fn node_rows(
             knob(ui, i, (slot, EffectValue::Blend, "Blend"), &e, acts);
         }
         Tool::TextPlus(t) => {
-            text_row(ui, (slot, &n.name), t, acts);
+            let stored_t = match &stored.tool {
+                Tool::TextPlus(st) => st.as_ref(),
+                _ => t.as_ref(),
+            };
+            text_row(ui, (slot, &n.name), (t, stored_t), acts);
             font_row(ui, slot, t, acts);
             style_row(ui, slot, t, acts);
             ink_row(ui, slot, &t.element(1), acts);
@@ -902,13 +906,14 @@ impl Workspace {
                         });
                     } else if open {
                         let i = &self.inspector;
-                        let pictured = comp.mask_picture(&comp.nodes[k]).is_some();
+                        let stored = &comp.nodes[k];
+                        let pictured = comp.mask_picture(stored).is_some();
                         ui.add_enabled_ui(!n.locked, |ui| {
                             rows(ui, (slot, "node"), |ui| {
-                                let row = (slot, n, element, pictured);
+                                let row = (slot, n, stored, element, pictured);
                                 node_rows(ui, i, row, &sight, &mut acts);
                             });
-                            node_folds(ui, i, (slot, n), &sight, &mut acts);
+                            node_folds(ui, i, (slot, n, stored), &sight, &mut acts);
                         });
                     }
                     ui.separator();
@@ -1624,81 +1629,91 @@ impl Workspace {
         let Some(n) = comp.nodes.get_mut(k) else {
             return;
         };
-        let shown = n.sampled(source);
-        match h.field {
-            Key::Node(_, v, axis) => {
-                n.key_list_mut().retain(|x| x.value != v);
-                let mut point = shown.read_point(v).map_or([0.0; 2], |(p, _)| p);
-                point[axis] = h.value;
-                n.write_point(v, point);
-            }
-            Key::Part(_, Part::Pattern(k), v, _) => {
-                let Tool::Tracker(t) = &mut n.tool else {
-                    return;
-                };
-                if let Some(p) = t.patterns.get_mut((k as usize).saturating_sub(1)) {
-                    p.key_list_mut().retain(|x| x.value != v);
-                    p.write(v, h.value);
-                }
-            }
-            Key::Part(_, Part::Element(e), v, axis) => {
-                let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
-                    return;
-                };
-                let mut point = was.element(e).read_point(v).map_or([0.0; 2], |(p, _)| p);
-                point[axis] = h.value;
-                let s = t.element_mut(e);
-                s.key_list_mut().retain(|x| x.value != v);
-                s.write_point(v, point);
-            }
-            Key::Part(_, Part::Modifier(m), v, axis) => {
-                let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
-                    return;
-                };
-                let idx = (m as usize).saturating_sub(1);
-                match (was.modifiers.get(idx), t.modifiers.get_mut(idx)) {
-                    (Some(TextModifier::TextScramble(w)), Some(TextModifier::TextScramble(ts))) => {
-                        let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
-                        point[axis] = h.value;
-                        ts.key_list_mut().retain(|x| x.value != v);
-                        ts.write_point(v, point);
-                    }
-                    (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) => {
-                        let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
-                        point[axis] = h.value;
-                        fl.key_list_mut().retain(|x| x.value != v);
-                        fl.write_point(v, point);
-                    }
-                    _ => {}
-                }
-            }
-            Key::Part(_, Part::ModifierElement(m, e), v, axis) => {
-                let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
-                    return;
-                };
-                let idx = (m as usize).saturating_sub(1);
-                if let (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) =
-                    (was.modifiers.get(idx), t.modifiers.get_mut(idx))
-                {
-                    let mut point = w.element(e).read_point(v).map_or([0.0; 2], |(p, _)| p);
-                    point[axis] = h.value;
-                    let s = fl.element_mut(e);
-                    s.key_list_mut().retain(|x| x.value != v);
-                    s.write_point(v, point);
-                }
-            }
-            Key::Effect(_, v, axis) => {
-                let Some(e) = node_effect(&shown) else {
-                    return;
-                };
-                n.key_list_mut().retain(|x| x.value != v);
-                let after = effect_put(&e, (v, axis), h.value);
-                n.blend = after.blend;
-                if let Tool::Effect(kind) = &mut n.tool {
-                    *kind = after.kind;
-                }
-            }
-            _ => {}
+        apply_node_preview(n, h.field, h.value, source);
+    }
+}
+
+pub(super) fn apply_node_preview(n: &mut Node, field: Key, value: f64, source: f64) {
+    let shown = n.sampled(source);
+    match field {
+        Key::Node(_, v, axis) => {
+            n.key_list_mut().retain(|x| x.value != v);
+            let mut point = shown.read_point(v).map_or([0.0; 2], |(p, _)| p);
+            point[axis] = value;
+            n.write_point(v, point);
         }
+        Key::Part(_, Part::Pattern(k), v, _) => {
+            let Tool::Tracker(t) = &mut n.tool else {
+                return;
+            };
+            if let Some(p) = t.patterns.get_mut((k as usize).saturating_sub(1)) {
+                p.key_list_mut().retain(|x| x.value != v);
+                p.write(v, value);
+            }
+        }
+        Key::Part(_, Part::Element(e), v, axis) => {
+            let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
+                return;
+            };
+            let mut point = was.element(e).read_point(v).map_or([0.0; 2], |(p, _)| p);
+            point[axis] = value;
+            let s = t.element_mut(e);
+            s.key_list_mut().retain(|x| x.value != v);
+            s.write_point(v, point);
+        }
+        Key::Part(_, Part::Modifier(m), v, axis) => {
+            let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
+                return;
+            };
+            let idx = (m as usize).saturating_sub(1);
+            match (was.modifiers.get(idx), t.modifiers.get_mut(idx)) {
+                (Some(TextModifier::TextScramble(w)), Some(TextModifier::TextScramble(ts))) => {
+                    let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
+                    point[axis] = value;
+                    ts.key_list_mut().retain(|x| x.value != v);
+                    ts.write_point(v, point);
+                }
+                (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) => {
+                    let mut point = w.read_point(v).map_or([0.0; 2], |(p, _)| p);
+                    point[axis] = value;
+                    if fl.keys_of(v).is_empty() {
+                        fl.write_point(v, point);
+                    } else {
+                        fl.put_point(v, source.round() as i64, point);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Key::Part(_, Part::ModifierElement(m, e), v, axis) => {
+            let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
+                return;
+            };
+            let idx = (m as usize).saturating_sub(1);
+            if let (Some(TextModifier::Follower(w)), Some(TextModifier::Follower(fl))) =
+                (was.modifiers.get(idx), t.modifiers.get_mut(idx))
+            {
+                let mut point = w.element(e).read_point(v).map_or([0.0; 2], |(p, _)| p);
+                point[axis] = value;
+                let s = fl.element_mut(e);
+                if s.keys_of(v).is_empty() {
+                    s.write_point(v, point);
+                } else {
+                    s.put_point(v, source.round() as i64, point);
+                }
+            }
+        }
+        Key::Effect(_, v, axis) => {
+            let Some(e) = node_effect(&shown) else {
+                return;
+            };
+            n.key_list_mut().retain(|x| x.value != v);
+            let after = effect_put(&e, (v, axis), value);
+            n.blend = after.blend;
+            if let Tool::Effect(kind) = &mut n.tool {
+                *kind = after.kind;
+            }
+        }
+        _ => {}
     }
 }

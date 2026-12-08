@@ -696,3 +696,50 @@ fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio(
         ]
     );
 }
+
+#[test]
+fn video_piece_source_tags_text_plus_comp_name_and_fps() {
+    use crate::model::{Composition, Node, Picture, TextModifier, TextPlus, Tool};
+
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let id = f.append("m1", 0, 24);
+    let mut p = f.editor.project().clone();
+    p.media[0].name = "Hero Shot".into();
+    let mut comp = Composition::plain();
+    comp.nodes.push(Node::new(
+        "Text1",
+        Tool::TextPlus(Box::new(TextPlus {
+            modifiers: vec![TextModifier::CompName],
+            ..TextPlus::default()
+        })),
+        [0.0, 0.0],
+    ));
+    let clip = p
+        .tracks
+        .iter_mut()
+        .flat_map(|t| &mut t.clips)
+        .find(|c| c.id == id)
+        .unwrap();
+    clip.picture = Some(
+        Picture {
+            composition: Some(comp),
+            ..Picture::default()
+        }
+        .into(),
+    );
+    let plan = flatten(&p, 0, 24).unwrap();
+    let placed = match &plan.video[0] {
+        VideoPiece::Source { placed, .. } => placed,
+        VideoPiece::Mix { over, .. } => match &over[0].piece {
+            VideoPiece::Source { placed, .. } => placed,
+            other => panic!("expected source piece, got {other:?}"),
+        },
+        other => panic!("expected source piece, got {other:?}"),
+    };
+    let comp = placed[0].picture.composition.as_ref().unwrap();
+    let Tool::TextPlus(tp) = &comp.nodes.last().unwrap().tool else {
+        panic!("expected text_plus");
+    };
+    assert_eq!(tp.comp_name.as_deref(), Some("Hero Shot"));
+    assert_eq!(tp.comp_fps, Some(25.0));
+}

@@ -1380,7 +1380,19 @@ impl Keyed for Node {
     fn has_keys(&self) -> bool {
         self.keys.iter().any(|k| !k.keys.is_empty())
             || match &self.tool {
-                Tool::TextPlus(t) => t.shading.iter().any(Keyed::has_keys),
+                Tool::TextPlus(t) => {
+                    t.shading.iter().any(Keyed::has_keys)
+                        || t.modifiers.iter().any(|m| match m {
+                            crate::model::TextModifier::TextScramble(ts) => ts.has_keys(),
+                            crate::model::TextModifier::Follower(f) => {
+                                f.has_keys() || f.shading.iter().any(Keyed::has_keys)
+                            }
+                            crate::model::TextModifier::CharacterLevelStyling(cls) => {
+                                !cls.style_keys.is_empty()
+                            }
+                            _ => false,
+                        })
+                }
                 Tool::Tracker(t) => t.patterns.iter().any(Keyed::has_keys),
                 Tool::Background(b) => !b.stop_keys.is_empty(),
                 Tool::FastNoise(f) => !f.stop_keys.is_empty(),
@@ -1392,10 +1404,25 @@ impl Keyed for Node {
         self.key_list()
             .iter()
             .any(|k| k.keys.iter().any(|key| key.frame == frame))
-            || self
-                .tool
-                .stop_keys()
-                .is_some_and(|keys| keys.iter().any(|k| k.frame == frame))
+            || match &self.tool {
+                Tool::TextPlus(t) => {
+                    t.shading.iter().any(|s| s.has_key_at(frame))
+                        || t.modifiers.iter().any(|m| match m {
+                            crate::model::TextModifier::TextScramble(ts) => ts.has_key_at(frame),
+                            crate::model::TextModifier::Follower(f) => {
+                                f.has_key_at(frame) || f.shading.iter().any(|s| s.has_key_at(frame))
+                            }
+                            crate::model::TextModifier::CharacterLevelStyling(cls) => {
+                                cls.style_keys.iter().any(|k| k.frame == frame)
+                            }
+                            _ => false,
+                        })
+                }
+                Tool::Tracker(t) => t.patterns.iter().any(|p| p.has_key_at(frame)),
+                Tool::Background(b) => b.stop_keys.iter().any(|k| k.frame == frame),
+                Tool::FastNoise(f) => f.stop_keys.iter().any(|k| k.frame == frame),
+                _ => false,
+            }
     }
 
     fn previewed(&self, baseline: &Self, edited: &Self, frame: i64) -> Self {
@@ -1884,5 +1911,74 @@ mod tests {
         edited.write(EffectValue::Strength, 0.9);
         let out = stored.previewed(&baseline, &edited, 5);
         assert_eq!(out.keys_of(EffectValue::Strength)[1], key(5, 0.9));
+    }
+
+    #[test]
+    fn node_has_keys_and_has_key_at_cover_text_plus_modifiers() {
+        use crate::model::{
+            CharacterLevelStyling, CharacterStyleKey, FollowerModifier, TextModifier,
+            TextScrambleModifier,
+        };
+
+        let make = |modifier: TextModifier| {
+            Node::new(
+                "Text1",
+                Tool::TextPlus(Box::new(TextPlus {
+                    modifiers: vec![modifier],
+                    ..TextPlus::default()
+                })),
+                [0.0, 0.0],
+            )
+        };
+        let scramble = make(TextModifier::TextScramble(TextScrambleModifier {
+            keys: vec![EffectKeys {
+                value: EffectValue::Randomness,
+                keys: vec![key(4, 0.5)],
+                y: Vec::new(),
+            }],
+            ..TextScrambleModifier::default()
+        }));
+        assert!(scramble.has_keys());
+        assert!(scramble.has_key_at(4));
+        assert!(!scramble.has_key_at(5));
+
+        let follower = make(TextModifier::Follower(Box::new(FollowerModifier {
+            keys: vec![EffectKeys {
+                value: EffectValue::CharacterAngle,
+                keys: vec![key(7, 30.0)],
+                y: Vec::new(),
+            }],
+            ..FollowerModifier::default()
+        })));
+        assert!(follower.has_keys());
+        assert!(follower.has_key_at(7));
+        assert!(!follower.has_key_at(8));
+
+        let mut el1 = ShadingElement::new(1);
+        el1.keys.push(EffectKeys {
+            value: EffectValue::Opacity,
+            keys: vec![key(9, 0.5)],
+            y: Vec::new(),
+        });
+        let follower_sh = make(TextModifier::Follower(Box::new(FollowerModifier {
+            shading: vec![el1],
+            ..FollowerModifier::default()
+        })));
+        assert!(follower_sh.has_keys());
+        assert!(follower_sh.has_key_at(9));
+        assert!(!follower_sh.has_key_at(10));
+
+        let cls = make(TextModifier::CharacterLevelStyling(Box::new(
+            CharacterLevelStyling {
+                styles: Vec::new(),
+                style_keys: vec![CharacterStyleKey {
+                    frame: 12,
+                    styles: Vec::new(),
+                }],
+            },
+        )));
+        assert!(cls.has_keys());
+        assert!(cls.has_key_at(12));
+        assert!(!cls.has_key_at(13));
     }
 }

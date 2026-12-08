@@ -299,8 +299,8 @@ impl VideoPlan<'_> {
             own.mapped = self.mapped(c, m);
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
-            attach_follows(self.p, c, own, (x, y));
         }
+        self.finish_placed(c, &mut placed, (x, y));
         Ok(VideoPiece::Source {
             media: c.media.clone(),
             path,

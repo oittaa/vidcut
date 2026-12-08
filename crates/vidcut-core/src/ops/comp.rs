@@ -1810,6 +1810,28 @@ fn toggled_node(
             )));
         }
         n.ease_keys(frame, ease);
+        if let Tool::TextPlus(t) = &mut n.tool {
+            for s in &mut t.shading {
+                s.ease_keys(frame, ease);
+            }
+            for m in &mut t.modifiers {
+                match m {
+                    TextModifier::TextScramble(ts) => ts.ease_keys(frame, ease),
+                    TextModifier::Follower(f) => {
+                        f.ease_keys(frame, ease);
+                        for fs in &mut f.shading {
+                            fs.ease_keys(frame, ease);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Tool::Tracker(tr) = &mut n.tool {
+            for p in &mut tr.patterns {
+                p.ease_keys(frame, ease);
+            }
+        }
         if let Some((keys, _)) = gradient_keys_parts(&mut n.tool)
             && let Some(k) = keys.iter_mut().find(|k| k.frame == frame)
         {
@@ -1824,6 +1846,41 @@ fn toggled_node(
             .any(|k| k.keys.iter().any(|key| key.frame == frame));
         if had_numeric {
             n.toggle_keys(frame);
+        }
+        if let Tool::TextPlus(t) = &mut n.tool {
+            for s in &mut t.shading {
+                if s.has_key_at(frame) {
+                    s.toggle_keys(frame);
+                }
+            }
+            for m in &mut t.modifiers {
+                match m {
+                    TextModifier::TextScramble(ts) if ts.has_key_at(frame) => {
+                        ts.toggle_keys(frame);
+                    }
+                    TextModifier::Follower(f) => {
+                        if f.has_key_at(frame) {
+                            f.toggle_keys(frame);
+                        }
+                        for fs in &mut f.shading {
+                            if fs.has_key_at(frame) {
+                                fs.toggle_keys(frame);
+                            }
+                        }
+                    }
+                    TextModifier::CharacterLevelStyling(cls) => {
+                        cls.style_keys.retain(|k| k.frame != frame);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Tool::Tracker(tr) = &mut n.tool {
+            for p in &mut tr.patterns {
+                if p.has_key_at(frame) {
+                    p.toggle_keys(frame);
+                }
+            }
         }
         if let Some((keys, _)) = gradient_keys_parts(&mut n.tool) {
             keys.retain(|k| k.frame != frame);

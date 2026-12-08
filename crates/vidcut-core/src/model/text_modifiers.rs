@@ -381,8 +381,7 @@ pub struct TextTimerModifier {
     /// Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_frame: Option<i64>,
-    /// Fixed Unix timestamp in seconds for `clock` mode at `start_frame`. Left
-    /// out, uses current UTC time.
+    /// Fixed Unix timestamp in seconds for `clock` mode at `start_frame`. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_epoch: Option<i64>,
 }

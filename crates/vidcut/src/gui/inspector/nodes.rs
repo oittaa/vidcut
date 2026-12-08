@@ -626,7 +626,7 @@ pub(super) fn connect_menu(
 pub(super) fn text_row(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    t: &TextPlus,
+    (t, stored_t): (&TextPlus, &TextPlus),
     acts: &mut Vec<Act>,
 ) {
     let now = t.text.as_str();
@@ -641,7 +641,7 @@ pub(super) fn text_row(
             .lock_focus(true),
     );
     field.context_menu(|ui| {
-        super::text_modifiers::add_modifier_menu(ui, slot, t, acts);
+        super::text_modifiers::add_modifier_menu(ui, slot, stored_t, acts);
     });
     if field.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));

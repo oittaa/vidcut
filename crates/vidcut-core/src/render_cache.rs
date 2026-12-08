@@ -271,7 +271,8 @@ impl Setup<'_> {
 
     fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
         format!(
-            "clip|{w}x{h}|{:?}|{:?}|{}|{}",
+            "clip|{w}x{h}|{}|{:?}|{:?}|{}|{}",
+            plan.fps,
             plan.colors,
             plan.resize_filter,
             self.look.codec,
@@ -1492,10 +1493,18 @@ mod tests {
             resize_filter: ResizeFilter::Box,
             ..sharper.clone()
         };
+        let faster = RenderPlan {
+            fps: Rational::new(30, 1).unwrap(),
+            ..sharper.clone()
+        };
         assert_ne!(setup.stem(&sharper), setup.stem(&boxed));
         assert_ne!(
             setup.clip_stem(&sharper, (320, 180)),
             setup.clip_stem(&boxed, (320, 180))
+        );
+        assert_ne!(
+            setup.clip_stem(&sharper, (320, 180)),
+            setup.clip_stem(&faster, (320, 180))
         );
     }
 }

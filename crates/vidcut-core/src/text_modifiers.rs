@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::effect_keys::Keyed;
 use crate::model::{
     CharacterLevelStyling, CharacterShading, CharacterStyle, Clip, Composition, EffectKeys,
@@ -839,12 +837,6 @@ fn civil_from_days(z: i64) -> (i64, u32, u32, usize) {
     (y, m, d, wday)
 }
 
-fn now_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 pub fn format_text_timer(tt: &TextTimerModifier, at: f64, fps: f64) -> String {
     let fps = if fps.is_finite() && fps > 0.0 {
         fps
@@ -869,7 +861,7 @@ pub fn format_text_timer(tt: &TextTimerModifier, at: f64, fps: f64) -> String {
             (None, total / 3600, (total % 3600) / 60, total % 60)
         }
         TextTimerMode::Clock => {
-            let epoch = tt.clock_epoch.unwrap_or_else(now_unix_secs) + elapsed_secs;
+            let epoch = tt.clock_epoch.unwrap_or(0) + elapsed_secs;
             let days = epoch.div_euclid(86_400);
             let tod = epoch.rem_euclid(86_400);
             let (year, month, day_num, wday) = civil_from_days(days);
@@ -1000,10 +992,10 @@ pub fn follower_delays(f: &FollowerModifier, n: usize, rtl: bool) -> Vec<f64> {
         FollowerDelayType::BetweenFirstAndLast => d / (n.saturating_sub(1).max(1) as f64),
     };
     match order {
-        FollowerOrder::Automatic if rtl => (0..n).map(|i| (n - 1 - i) as f64 * s).collect(),
-        FollowerOrder::Automatic | FollowerOrder::LeftToRight => {
-            (0..n).map(|i| i as f64 * s).collect()
-        }
+        FollowerOrder::Automatic => (0..n).map(|i| i as f64 * s).collect(),
+        FollowerOrder::LeftToRight if rtl => (0..n).map(|i| (n - 1 - i) as f64 * s).collect(),
+        FollowerOrder::LeftToRight => (0..n).map(|i| i as f64 * s).collect(),
+        FollowerOrder::RightToLeft if rtl => (0..n).map(|i| i as f64 * s).collect(),
         FollowerOrder::RightToLeft => (0..n).map(|i| (n - 1 - i) as f64 * s).collect(),
         FollowerOrder::InsideOut => {
             let mid = (n - 1) as f64 / 2.0;
@@ -1403,6 +1395,23 @@ mod tests {
             ..clock_24
         };
         assert_eq!(format_text_timer(&clock_12, 0.0, 24.0), "6:11:21 PM");
+
+        let clock_default = TextTimerModifier {
+            mode: Some(TextTimerMode::Clock),
+            day: true,
+            days: true,
+            month: true,
+            year: true,
+            ..TextTimerModifier::default()
+        };
+        assert_eq!(
+            format_text_timer(&clock_default, 0.0, 24.0),
+            "Thu 01-Jan-1970 00:00:00"
+        );
+        assert_eq!(
+            format_text_timer(&clock_default, 48.0, 24.0),
+            "Thu 01-Jan-1970 00:00:02"
+        );
     }
 
     #[test]
@@ -1450,7 +1459,33 @@ mod tests {
         );
         assert_eq!(
             follower_delays(&base, 5, true),
+            vec![0.0, 2.0, 4.0, 6.0, 8.0]
+        );
+
+        let ltr = FollowerModifier {
+            order: Some(FollowerOrder::LeftToRight),
+            ..base.clone()
+        };
+        assert_eq!(
+            follower_delays(&ltr, 5, false),
+            vec![0.0, 2.0, 4.0, 6.0, 8.0]
+        );
+        assert_eq!(
+            follower_delays(&ltr, 5, true),
             vec![8.0, 6.0, 4.0, 2.0, 0.0]
+        );
+
+        let rtl = FollowerModifier {
+            order: Some(FollowerOrder::RightToLeft),
+            ..base.clone()
+        };
+        assert_eq!(
+            follower_delays(&rtl, 5, false),
+            vec![8.0, 6.0, 4.0, 2.0, 0.0]
+        );
+        assert_eq!(
+            follower_delays(&rtl, 5, true),
+            vec![0.0, 2.0, 4.0, 6.0, 8.0]
         );
 
         let inside = FollowerModifier {
