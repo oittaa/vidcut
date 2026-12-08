@@ -1,0 +1,152 @@
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::model::Project;
+use crate::ops::{self};
+use crate::request::Request;
+
+use super::diff::label_of;
+use super::resolve::{need_timeline, subtitle_mutation, touches_timelines, uses_powergrades};
+use super::*;
+
+pub(super) fn batch(
+    p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
+    commands: &[Request],
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+    mut labels: Option<&mut Vec<String>>,
+) -> Result<Value> {
+    let mut results = Vec::new();
+    for (i, cmd) in commands.iter().enumerate() {
+        if matches!(
+            cmd,
+            Request::HistoryUndo { .. }
+                | Request::HistoryRedo { .. }
+                | Request::HistoryGo { .. }
+                | Request::HistoryMark { .. }
+                | Request::HistoryUnmark { .. }
+                | Request::HistoryRestore { .. }
+                | Request::HistoryRevert { .. }
+                | Request::Apply { .. }
+        ) || cmd.in_queue()
+        {
+            return Err(Error::usage(format!(
+                "entry {}: {} cannot be batched",
+                i + 1,
+                cmd.method()
+            )));
+        }
+        let r = if cmd.is_mutation() {
+            if let Some(labels) = labels.as_deref_mut() {
+                labels.push(label_of(cmd, p, playhead));
+            }
+            ops::grade_versions::stores_filled(p);
+            let r = mutate(p, pg, cmd, env, playhead, dry_run)
+                .and_then(|v| need_timeline(p).map(|()| v));
+            ops::nested::ends_kept(p);
+            ops::nested::synced(p);
+            r
+        } else {
+            query(p, &Labels::default(), cmd, env, playhead, dry_run)
+        };
+        results.push(r.map_err(|e| {
+            Error::new(
+                e.code,
+                format!("entry {} ({}): {}", i + 1, cmd.method(), e.message),
+            )
+        })?);
+    }
+    Ok(json!({ "results": results }))
+}
+
+pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    let mut pg = match uses_powergrades(request) {
+        true => env.load_powergrades()?,
+        false => crate::model::PowerGrades::default(),
+    };
+    let one = |q: &mut Project, pg: &mut crate::model::PowerGrades, r: &Request| match r {
+        Request::EditTrim { .. }
+        | Request::EditRoll { .. }
+        | Request::EditAudioRoll { .. }
+        | Request::EditSlip { .. }
+        | Request::EditSlide { .. } => mutate(q, pg, r, env, None, true).map(drop),
+        _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
+    };
+    let mut q = p.clone();
+    match request {
+        Request::Apply { commands, .. } => {
+            commands.iter().try_for_each(|r| one(&mut q, &mut pg, r))?
+        }
+        r => one(&mut q, &mut pg, r)?,
+    }
+    Ok(q)
+}
+
+pub(super) fn mutate(
+    p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Result<Value> {
+    let before = match request {
+        Request::EditPaste { .. } => None,
+        _ => ops::automation::Before::of(p),
+    };
+    let swapped = match touches_timelines(request) {
+        true => None,
+        false => ops::layers::swap_in(p, request)?,
+    };
+    let out = edited(p, pg, request, env, playhead, dry_run);
+    if let Some(s) = swapped {
+        ops::layers::swap_out(p, s);
+    }
+    let out = out?;
+    if let Some(before) = before {
+        ops::automation::follow(&before, p);
+    }
+    Ok(out)
+}
+
+pub(super) fn edited(
+    p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Result<Value> {
+    if !p.compound_path.is_empty() && subtitle_mutation(request) {
+        return Err(Error::invalid("compound clips do not hold subtitles"));
+    }
+    if let Some(res) = super::edit_media::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    if let Some(res) = super::edit_timeline::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    if let Some(res) = super::edit_tracks::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    if let Some(res) = super::edit_grade::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    if let Some(res) = super::edit_effects::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    if let Some(res) = super::edit_subtitles::try_edit(p, pg, request, env, playhead, dry_run) {
+        return res;
+    }
+    Ok(match request {
+        queued if queued.in_queue() => ops::render::change(p, queued)?,
+        other => {
+            return Err(Error::internal(format!(
+                "{} is not a mutation",
+                other.method()
+            )));
+        }
+    })
+}

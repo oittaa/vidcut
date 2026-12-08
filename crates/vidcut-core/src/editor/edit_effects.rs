@@ -1,0 +1,319 @@
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::model::Project;
+use crate::ops::{self};
+use crate::request::{OneOrMany, Request};
+
+use super::looks::*;
+use super::resolve::*;
+use super::*;
+
+pub(super) fn try_edit(
+    p: &mut Project,
+    _pg: &mut crate::model::PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    _dry_run: bool,
+) -> Option<Result<Value>> {
+    let mut matched = true;
+    let out = (|| -> Result<Value> {
+        Ok(match request {
+            Request::EffectsAdd { clips, kind } => {
+                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                ops::effect::add(p, &ids, *kind)?
+            }
+            Request::EffectsSet {
+                clip,
+                effect,
+                at,
+                change,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let at = match at {
+                    Some(t) => Some(resolve(p, t, playhead)?),
+                    None => playhead,
+                };
+                let mask = change
+                    .mask
+                    .as_ref()
+                    .map(|o| {
+                        o.as_deref()
+                            .map(|m| resolve_mask_set(p, m, playhead))
+                            .transpose()
+                    })
+                    .transpose()?;
+                ops::effect::set(p, &id, *effect, change, mask.as_ref(), at)?;
+                Value::Null
+            }
+            Request::EffectsKey {
+                clip,
+                effect,
+                at,
+                ease,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let at = resolve(p, at, playhead)?;
+                ops::effect::key(p, &id, *effect, at, *ease)?
+            }
+            Request::EffectsReset { clip, effect } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::effect::reset(p, &id, *effect)?;
+                Value::Null
+            }
+            Request::EffectsRemove { clip, effect } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::effect::remove(p, &id, *effect)?;
+                Value::Null
+            }
+            Request::EffectsMove { clip, effect, to } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::effect::shift(p, &id, *effect, *to)?;
+                Value::Null
+            }
+            Request::PluginsAdd {
+                clips,
+                plugin,
+                format,
+                name,
+                at,
+            } => {
+                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let catalog = env.audio_plugins();
+                let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
+                ops::plugins::add(p, &ids, &resolved, *at)?
+            }
+            Request::PluginsSet {
+                clip,
+                plugin,
+                change,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::plugins::set(p, &id, *plugin, change)?;
+                Value::Null
+            }
+            Request::PluginsReset { clip, plugin } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::plugins::reset(p, &id, *plugin)?;
+                Value::Null
+            }
+            Request::PluginsRemove { clip, plugin } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::plugins::remove(p, &id, *plugin)?;
+                Value::Null
+            }
+            Request::PluginsMove { clip, plugin, to } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::plugins::shift(p, &id, *plugin, *to)?;
+                Value::Null
+            }
+            Request::CompAdd { clip, tool, after } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::add(p, &id, *tool, after.as_deref())?
+            }
+            Request::CompSet {
+                clip,
+                node,
+                frame,
+                change,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let frame = comp_frame(p, &id, *frame, playhead);
+                ops::comp::set(p, &id, node, change, frame)?;
+                Value::Null
+            }
+            Request::CompConnect {
+                clip,
+                node,
+                input,
+                from,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::connect(p, &id, node, *input, from.as_deref())?;
+                Value::Null
+            }
+            Request::CompRename { clip, node, to } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::rename(p, &id, node, to)?
+            }
+            Request::CompRemove { clip, node } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::remove(p, &id, node)?;
+                Value::Null
+            }
+            Request::CompPaste {
+                clip,
+                node,
+                from,
+                after,
+                place,
+                replace,
+                copy,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let to = match (after.as_deref(), place, replace.as_deref()) {
+                    (Some(a), None, None) => ops::comp::Landing::After(a),
+                    (None, Some(at), None) => ops::comp::Landing::At(*at),
+                    (None, None, Some(r)) => ops::comp::Landing::Over(r),
+                    (None, None, None) => ops::comp::Landing::Apart,
+                    _ => {
+                        return Err(Error::usage(
+                            "comp.paste takes one of `after`, `place` and `replace`",
+                        ));
+                    }
+                };
+                let pasted = match (copy.as_slice(), node) {
+                    ([_, ..], None) if from.is_none() => copy.clone(),
+                    ([], Some(name)) => {
+                        let source = match from {
+                            Some(f) => resolve_clip(p, f, playhead)?,
+                            None => id.clone(),
+                        };
+                        vec![ops::comp::copied(p, &source, name)?]
+                    }
+                    _ => {
+                        return Err(Error::usage(
+                            "comp.paste takes a `node`, with `from` or without, or a `copy`",
+                        ));
+                    }
+                };
+                ops::comp::paste(p, &id, pasted, to)?
+            }
+            Request::CompKey {
+                clip,
+                node,
+                element,
+                pattern,
+                frame,
+                value,
+                ease,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let frame = comp_frame(p, &id, *frame, playhead)
+                    .ok_or_else(|| Error::usage("comp.key needs `frame`, or a playhead"))?;
+                let part = match (element, pattern) {
+                    (Some(_), Some(_)) => {
+                        return Err(Error::usage(
+                            "comp.key takes `element` or `pattern`, not both",
+                        ));
+                    }
+                    (Some(e), None) => ops::comp::KeyPart::Element(*e),
+                    (None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
+                    (None, None) => ops::comp::KeyPart::Node,
+                };
+                ops::comp::key(p, &id, (node, part), frame, (*value, *ease))?
+            }
+            Request::CompReset { clip, node } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::reset(p, &id, node)?;
+                Value::Null
+            }
+            Request::CompLoop {
+                clip,
+                on,
+                ping_pong,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::comp::looping(p, &id, *on, *ping_pong)?;
+                Value::Null
+            }
+            Request::MotionAdd {
+                clip,
+                node,
+                name,
+                samples,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                ops::motion::add(p, &id, node, name.as_deref(), samples)?
+            }
+            Request::MotionSet {
+                clip,
+                node,
+                pattern,
+                samples,
+                clear,
+                remove,
+                bends,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let change = ops::motion::PathChange {
+                    samples: samples.as_deref(),
+                    clear: *clear,
+                    remove: remove.as_deref(),
+                    bends: bends.as_deref(),
+                };
+                ops::motion::set(p, &id, (node, pattern.unwrap_or(1)), change)?;
+                Value::Null
+            }
+            Request::MotionRemove {
+                clip,
+                node,
+                patterns,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let patterns = patterns.as_ref().map(OneOrMany::to_vec);
+                ops::motion::remove(p, &id, node, patterns.as_deref())?;
+                Value::Null
+            }
+            Request::MotionFind { node, download, .. } => {
+                let f = find_plan(p, request, playhead)?;
+                let found = env.subjects(&f.media, f.subject, f.look, *download)?;
+                let tracks =
+                    crate::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
+                let mut out = ops::motion::found(p, &f.id, (f.subject, node), tracks)?;
+                out["subject"] = json!(f.subject);
+                out
+            }
+            Request::MotionTrack {
+                clip,
+                node,
+                pattern,
+                frame,
+                way,
+                length,
+                download,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let k = pattern.unwrap_or(1);
+                let on = (node.as_str(), k, *frame);
+                let (media, start, plan, follow) =
+                    track_start(p, &id, on, playhead, (*way, *length))?;
+                let found = env.tracked(&media, &plan, follow.clone(), *download)?;
+                let (samples, score) =
+                    crate::motion::followed(&found, start.base, &start.own, start.bounds);
+                let ends = (start.frames.0 - start.base, start.frames.1 - start.base);
+                let stop = |on: bool, reached: bool, edge: bool| match (on, reached, edge) {
+                    (false, _, _) => "off",
+                    (true, true, true) => "clip",
+                    (true, true, false) => "length",
+                    (true, false, _) => "stopped",
+                };
+                let stops = (
+                    stop(
+                        way.backward(),
+                        found.first <= follow.frames.0,
+                        follow.frames.0 <= ends.0,
+                    ),
+                    stop(
+                        way.forward(),
+                        found.end() >= follow.frames.1,
+                        follow.frames.1 >= ends.1,
+                    ),
+                );
+                let begun = (start.frame, start.select);
+                let mut out = ops::motion::tracked(p, &id, (node, k), samples, begun)?;
+                out["clip"] = json!(id);
+                out["score"] = json!(score);
+                out["backward"] = json!(stops.0);
+                out["forward"] = json!(stops.1);
+                out
+            }
+            _ => {
+                matched = false;
+                Value::Null
+            }
+        })
+    })();
+    matched.then_some(out)
+}

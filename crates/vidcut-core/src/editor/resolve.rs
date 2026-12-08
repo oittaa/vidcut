@@ -1,0 +1,1379 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::model::{Compound, Generator, Marks, Media, Project, TrackKind};
+use crate::ops::{self, Source};
+use crate::request::{
+    ClipRef, FindSpeech, HearFrom, NewTrack, OneOrMany, Request, SourceParams, SpeechModel,
+};
+use crate::time::{DurationSpec, Rational, TimeContext, TimeSpec};
+use crate::transcript::{self, Speech};
+
+use super::speech::{clip_speech, hearing, pool_item, reuse};
+use super::*;
+
+pub(super) fn ctx(p: &Project, playhead: Option<i64>) -> TimeContext {
+    p.time_context(playhead)
+}
+
+pub(super) fn marks_json(marks: &Marks) -> Value {
+    let mut v = json!({ "in": marks.mark_in, "out": marks.mark_out });
+    if let Some(a) = marks.audio {
+        v["audio"] = json!({ "in": a.mark_in, "out": a.mark_out });
+    }
+    v
+}
+
+pub fn mark_duration(
+    d: &DurationSpec,
+    c: &TimeContext,
+    mark_in: Option<i64>,
+    out: Option<i64>,
+    marks: &Marks,
+) -> Result<(Option<i64>, Option<i64>)> {
+    if out.is_some() {
+        return Err(Error::usage("give `out` or `duration`, not both"));
+    }
+    let shown = marks.mark_out.unwrap_or(c.end) - marks.mark_in.unwrap_or(0);
+    let length = d.frames(c, shown)?;
+    if length < 1 {
+        return Err(Error::invalid(format!(
+            "a duration of {length} frames: it must be at least one frame"
+        )));
+    }
+    let start = mark_in.unwrap_or(0);
+    Ok((Some(start), Some(start + length)))
+}
+
+pub(super) fn resolve(p: &Project, t: &TimeSpec, playhead: Option<i64>) -> Result<i64> {
+    Ok(ctx(p, playhead).resolve(t)?)
+}
+
+pub(super) fn speed_at(
+    p: &Project,
+    at: Option<&TimeSpec>,
+    playhead: Option<i64>,
+    method: &str,
+) -> Result<i64> {
+    match at {
+        Some(t) => resolve(p, t, playhead),
+        None => playhead.ok_or_else(|| Error::usage(format!("{method} needs `at` (no playhead)"))),
+    }
+}
+
+pub(super) fn length(p: &Project, t: &TimeSpec) -> Result<i64> {
+    Ok(ctx(p, None).duration(t)?)
+}
+
+pub(super) fn comp_frame(
+    p: &Project,
+    id: &str,
+    frame: Option<i64>,
+    playhead: Option<i64>,
+) -> Option<i64> {
+    let c = p.clip(id)?;
+    frame.or_else(|| Some(crate::composition::Frames::of(p, c).at(playhead?)))
+}
+
+pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
+    if let Some((track, at)) = r.split_once('@') {
+        let t = p
+            .track(track)
+            .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let ci = t
+            .clip_at(frame)
+            .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
+        return Ok(t.clips[ci].id.clone());
+    }
+    p.clip(r)
+        .map(|c| c.id.clone())
+        .ok_or_else(|| Error::not_found(format!("no clip {r}")))
+}
+
+pub(super) fn resolve_follow_set(
+    p: &Project,
+    s: &crate::request::PathFollowSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::PathFollowPatch> {
+    let clip = s
+        .clip
+        .as_ref()
+        .map(|c| resolve_clip(p, c, playhead))
+        .transpose()?;
+    let reference = s
+        .reference
+        .as_ref()
+        .map(|o| o.as_ref().map(|t| resolve(p, t, playhead)).transpose())
+        .transpose()?;
+    Ok(ops::motion::PathFollowPatch {
+        on: s.on,
+        clip,
+        node: s.node.clone(),
+        pattern: s.pattern,
+        position: s.position,
+        scale: s.scale,
+        rotation: s.rotation,
+        relative: s.relative,
+        offset: s.offset,
+        reference,
+    })
+}
+
+pub(super) fn resolve_follow_opt(
+    p: &Project,
+    follow: &Option<Option<Box<crate::request::PathFollowSet>>>,
+    playhead: Option<i64>,
+) -> Result<Option<Option<ops::motion::PathFollowPatch>>> {
+    follow
+        .as_ref()
+        .map(|o| {
+            o.as_deref()
+                .map(|s| resolve_follow_set(p, s, playhead))
+                .transpose()
+        })
+        .transpose()
+}
+
+pub(super) fn resolve_mask_set(
+    p: &Project,
+    m: &crate::request::EffectMaskSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::EffectMaskPatch> {
+    let follow = resolve_follow_opt(p, &m.follow, playhead)?;
+    Ok(ops::motion::EffectMaskPatch {
+        on: m.on,
+        shape: m.shape,
+        center: m.center,
+        size: m.size,
+        points: m.points.clone(),
+        rotation: m.rotation,
+        soft: m.soft,
+        invert: m.invert,
+        follow,
+    })
+}
+
+pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
+    if p.tracks.iter().any(|t| t.layer_of(r).is_some()) {
+        return Ok(r.clone());
+    }
+    if let Some((track, at)) = r.split_once('@')
+        && let Some(t) = p.track(track)
+        && !t.layers.is_empty()
+    {
+        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let shown = ops::layers::showing(t);
+        if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
+            && k > 0
+        {
+            return Ok(t.layers[k - 1][ci].id.clone());
+        }
+    }
+    resolve_clip(p, r, playhead)
+}
+
+pub(super) fn resolve_clips(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
+}
+
+pub(super) fn flag_targets(
+    p: &Project,
+    media: Option<&OneOrMany<String>>,
+    clips: Option<&OneOrMany<ClipRef>>,
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for id in media.map(OneOrMany::to_vec).unwrap_or_default() {
+        ids.push(pool_item(p, &id)?.id.clone());
+    }
+    let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
+    for id in resolve_clips(p, &refs, playhead)? {
+        let c = p.clip(&id).expect("resolved");
+        let m = (p.pooled(&c.media))
+            .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
+        ids.push(m.id.clone());
+    }
+    if ids.is_empty() {
+        return Err(Error::usage("give media or clips"));
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
+pub(super) fn layer_of(timeline: bool, layer: Option<usize>) -> Result<usize> {
+    match (timeline, layer) {
+        (true, Some(_)) => Err(Error::usage(
+            "the timeline grade has no node stack layers: leave out `layer`",
+        )),
+        (_, layer) => Ok(layer.unwrap_or(1)),
+    }
+}
+
+pub(super) type GradeTarget = (bool, Option<usize>, Option<crate::request::GroupGrade>);
+
+pub(super) fn group_of(
+    (timeline, layer, group): GradeTarget,
+) -> Result<Option<crate::request::GroupGrade>> {
+    match (group, timeline, layer) {
+        (Some(_), true, _) => Err(Error::usage("give `group` or `timeline`, not both")),
+        (Some(_), _, Some(_)) => Err(Error::usage(
+            "a group grade has no node stack layers: leave out `layer`",
+        )),
+        (group, ..) => Ok(group),
+    }
+}
+
+pub(super) fn gallery_targets(
+    p: &Project,
+    clips: Option<&OneOrMany<ClipRef>>,
+    grade: crate::request::GradeLevel,
+    (at, playhead): (Option<i64>, Option<i64>),
+) -> Result<Vec<String>> {
+    match (clips, grade) {
+        (Some(refs), _) => resolve_clips(p, &refs.to_vec(), playhead),
+        (None, crate::request::GradeLevel::Timeline) => Ok(Vec::new()),
+        (None, _) => {
+            let t = at.or(playhead);
+            let t = t.ok_or_else(|| Error::usage("give `clips`: there is no playhead"))?;
+            Ok(vec![ops::gallery::graded_clip(p, t)?])
+        }
+    }
+}
+
+pub(super) fn gallery_keys(
+    p: &Project,
+    keyframes: Option<crate::model::ApplyKeys>,
+    at: Option<&TimeSpec>,
+    playhead: Option<i64>,
+) -> Result<(crate::model::ApplyKeys, Option<i64>)> {
+    let keys = keyframes.unwrap_or(p.settings.apply_keys);
+    let at = match keys {
+        crate::model::ApplyKeys::CurrentFrame => time_or_playhead(p, at, playhead)?,
+        _ => None,
+    };
+    Ok((keys, at))
+}
+
+pub(super) trait GradeRef {
+    fn grade_ref(&self) -> (&Option<ClipRef>, GradeTarget);
+}
+
+macro_rules! impl_grade_ref {
+    ($($ty:ty => |$s:ident| ($clip:expr, $tl:expr, $layer:expr, $group:expr)),+ $(,)?) => {
+        $(
+            impl GradeRef for $ty {
+                fn grade_ref(&self) -> (&Option<ClipRef>, GradeTarget) {
+                    let $s = self;
+                    ($clip, ($tl, $layer, $group))
+                }
+            }
+        )+
+    };
+}
+
+impl_grade_ref! {
+    crate::request::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
+    crate::request::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    crate::request::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    crate::request::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
+    crate::request::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
+    crate::request::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
+}
+
+pub(super) fn target_of(
+    p: &Project,
+    target: &impl GradeRef,
+    playhead: Option<i64>,
+) -> Result<ops::grade::GradeOf> {
+    let (clip, spec) = target.grade_ref();
+    grade_of(p, clip, spec, playhead)
+}
+
+pub(super) fn targets_of(
+    p: &mut Project,
+    target: &crate::request::GradeTargets,
+    playhead: Option<i64>,
+) -> Result<Vec<ops::grade::GradeOf>> {
+    grades_of(
+        p,
+        &target.clips,
+        (target.timeline, target.layer, target.group),
+        playhead,
+    )
+}
+
+pub(super) fn parakeet_asked(
+    language: Option<String>,
+    download: bool,
+    find: Option<FindSpeech>,
+    sound_db: Option<f64>,
+) -> transcript::Asked {
+    crate::request::SpeechParams {
+        model: Some(SpeechModel::ParakeetUltra),
+        language,
+        download,
+        find,
+        sound_db,
+        ..Default::default()
+    }
+    .to_asked()
+}
+
+pub(super) fn keys_sizing(
+    p: &Project,
+    target: &crate::request::GradeKeysTarget,
+    node: Option<u32>,
+    playhead: Option<i64>,
+) -> Result<String> {
+    sizing_clip(
+        p,
+        &target.clip,
+        (target.timeline, target.layer, node, target.window),
+        playhead,
+    )
+}
+
+pub(super) fn hear_speech(
+    p: &Project,
+    env: &dyn Env,
+    span: (i64, i64),
+    heard: &[String],
+    asked: &transcript::Asked,
+    hear: Option<HearFrom>,
+) -> Result<(Arc<Speech>, Value, HearFrom)> {
+    let from = hearing(hear, asked)?;
+    let (speech, media) = match from {
+        HearFrom::Media | HearFrom::Transcript => {
+            let (s, media, _) = clip_speech(p, env, span, heard, asked, reuse(from), None)?;
+            (Arc::new(s), json!(media))
+        }
+        HearFrom::Mix => (
+            env.transcribe(&sound_plan(p, span.0, span.1, heard)?, asked)?,
+            Value::Null,
+        ),
+    };
+    Ok((speech, media, from))
+}
+
+pub(super) fn keyframe_target(
+    p: &Project,
+    target: &crate::request::KeyframesPick,
+    playhead: Option<i64>,
+) -> Result<(Vec<String>, ops::keyframes::Pick)> {
+    let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
+    let pick = key_pick(p, &target.frames, &target.at, playhead)?;
+    Ok((ids, pick))
+}
+
+pub(super) fn grades_of(
+    p: &mut Project,
+    clips: &Option<OneOrMany<ClipRef>>,
+    (timeline, layer, group): GradeTarget,
+    playhead: Option<i64>,
+) -> Result<Vec<ops::grade::GradeOf>> {
+    let group = group_of((timeline, layer, group))?;
+    let layer = layer_of(timeline, layer)?;
+    match (clips, timeline) {
+        (Some(_), true) => Err(Error::usage("give `clips` or `timeline`, not both")),
+        (None, false) => Err(Error::usage(
+            "give `clips`, or `timeline` for the timeline grade",
+        )),
+        (None, true) => {
+            need_timeline(p)?;
+            Ok(vec![ops::grade::GradeOf::Timeline])
+        }
+        (Some(refs), false) => {
+            let ids = resolve_clips(p, &refs.to_vec(), playhead)?;
+            match group {
+                Some(side) => ops::color_groups::grades_of(p, &ids, side),
+                None => Ok(ids
+                    .into_iter()
+                    .map(|id| ops::grade::GradeOf::Clip(id, layer))
+                    .collect()),
+            }
+        }
+    }
+}
+
+pub(super) fn time_or_playhead(
+    p: &Project,
+    at: Option<&TimeSpec>,
+    playhead: Option<i64>,
+) -> Result<Option<i64>> {
+    match at {
+        Some(t) => resolve(p, t, playhead).map(Some),
+        None => Ok(playhead),
+    }
+}
+
+pub(super) fn grade_of(
+    p: &Project,
+    clip: &Option<ClipRef>,
+    (timeline, layer, group): GradeTarget,
+    playhead: Option<i64>,
+) -> Result<ops::grade::GradeOf> {
+    let group = group_of((timeline, layer, group))?;
+    let layer = layer_of(timeline, layer)?;
+    match (clip, timeline) {
+        (Some(_), true) => Err(Error::usage("give `clip` or `timeline`, not both")),
+        (None, false) => Err(Error::usage(
+            "give `clip`, or `timeline` for the timeline grade",
+        )),
+        (None, true) => Ok(ops::grade::GradeOf::Timeline),
+        (Some(r), false) => {
+            let id = resolve_clip(p, r, playhead)?;
+            match group {
+                Some(side) => ops::color_groups::grade_of(p, &id, side),
+                None => Ok(ops::grade::GradeOf::Clip(id, layer)),
+            }
+        }
+    }
+}
+
+pub(super) type SizingTarget = (bool, Option<usize>, Option<u32>, Option<usize>);
+
+pub(super) fn sizing_clip(
+    p: &Project,
+    clip: &Option<ClipRef>,
+    (timeline, layer, node, window): SizingTarget,
+    playhead: Option<i64>,
+) -> Result<String> {
+    if timeline || layer.is_some() || node.is_some() || window.is_some() {
+        return Err(Error::usage(
+            "the Input Sizing takes no `timeline`, `layer`, `node` or `window`",
+        ));
+    }
+    let Some(r) = clip else {
+        return Err(Error::usage("give the `clip` of the Input Sizing"));
+    };
+    resolve_clip(p, r, playhead)
+}
+
+pub(super) fn shaped_keys(
+    p: &mut Project,
+    id: String,
+    keys: Option<&[crate::request::KeyPicks]>,
+    shape: ops::keyframes::Shape,
+) -> Result<Value> {
+    if keys
+        .into_iter()
+        .flatten()
+        .any(|k| k.param == crate::request::KeyParam::Speed)
+    {
+        return Err(Error::invalid("speed keyframes take no step or loop"));
+    }
+    let mut picks = ops::keyframes::chosen(p, &id, keys)?;
+    if keys.is_none() {
+        picks.retain(|(param, _)| ops::keyframes::takes_shape(*param));
+    }
+    ops::keyframes::shape(p, &id, &picks, shape)?;
+    ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
+}
+
+pub(super) fn resolve_holder(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
+    let on_subtitles = r
+        .split_once('@')
+        .is_some_and(|(track, _)| p.subtitle_track(track).is_some());
+    if on_subtitles || p.cue(r).is_some() {
+        return resolve_cue(p, r, playhead);
+    }
+    resolve_clip(p, r, playhead)
+}
+
+pub(super) fn key_holders(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+    param: crate::request::KeyParam,
+) -> Result<Vec<String>> {
+    let ids = resolve_holders(p, refs, playhead)?;
+    Ok(match param {
+        crate::request::KeyParam::Volume | crate::request::KeyParam::Pan => {
+            ops::linked::sounds(p, &ids)
+        }
+        _ => ids,
+    })
+}
+
+pub(super) fn audio_key_holders(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+    at: i64,
+) -> Result<Vec<String>> {
+    if refs.is_empty() {
+        let lowest = (p.tracks.iter())
+            .filter(|t| t.has_sound())
+            .filter_map(|t| Some((t.number(), &t.clips[t.clip_covering(at)?])))
+            .filter(|(_, c)| c.audio.is_some())
+            .min_by_key(|(n, _)| *n);
+        return Ok(lowest.map(|(_, c)| c.id.clone()).into_iter().collect());
+    }
+    let ids = resolve_holders(p, refs, playhead)?;
+    Ok(ids
+        .into_iter()
+        .filter(|id| p.clip(id).is_some_and(|c| c.audio.is_some()))
+        .collect())
+}
+
+pub(super) fn resolve_holders(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    refs.iter()
+        .map(|r| resolve_holder(p, r, playhead))
+        .collect()
+}
+
+pub(super) fn key_pick(
+    p: &Project,
+    frames: &Option<OneOrMany<i64>>,
+    at: &Option<OneOrMany<TimeSpec>>,
+    playhead: Option<i64>,
+) -> Result<ops::keyframes::Pick> {
+    let at = at
+        .as_ref()
+        .map(|a| {
+            a.to_vec()
+                .iter()
+                .map(|t| resolve(p, t, playhead))
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
+    Ok(ops::keyframes::Pick {
+        frames: frames.as_ref().map(OneOrMany::to_vec),
+        at,
+    })
+}
+
+pub fn resolve_cue(p: &Project, r: &str, playhead: Option<i64>) -> Result<String> {
+    if let Some((track, at)) = r.split_once('@') {
+        let t = p
+            .subtitle_track(track)
+            .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))?;
+        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let ci = ops::subtitles::cue_at(t, frame)
+            .ok_or_else(|| Error::not_found(format!("no cue on {track} at frame {frame}")))?;
+        return Ok(t.cues[ci].id.clone());
+    }
+    p.cue(r)
+        .map(|c| c.id.clone())
+        .ok_or_else(|| Error::not_found(format!("no cue {r}")))
+}
+
+pub(super) fn resolve_cues(
+    p: &Project,
+    refs: &[String],
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    refs.iter().map(|r| resolve_cue(p, r, playhead)).collect()
+}
+
+pub fn source_context(
+    p: &Project,
+    frames: i64,
+    marks: &Marks,
+    playhead: Option<i64>,
+) -> TimeContext {
+    TimeContext {
+        fps: p.fps(),
+        start_tc: 0,
+        drop_frame: p.counts_drop_frame(),
+        end: frames,
+        mark_in: marks.mark_in,
+        mark_out: marks.mark_out,
+        playhead,
+    }
+}
+
+pub fn media_context(p: &Project, media: &Media, playhead: Option<i64>) -> TimeContext {
+    let (fps, drop_frame) = p.clip_rate(media);
+    TimeContext {
+        fps,
+        drop_frame,
+        ..source_context(p, p.clip_frames(media), &media.marks, playhead)
+    }
+}
+
+pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> TimeContext {
+    TimeContext {
+        fps: k.fps,
+        drop_frame: k.counts_drop_frame(),
+        ..source_context(
+            p,
+            ops::compound::length(p, k),
+            p.compound_sheet(k).marks,
+            playhead,
+        )
+    }
+}
+
+pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
+    let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    let own = t
+        .own
+        .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
+    let end = ops::compound::end_of(sheet.tracks);
+    Some(TimeContext {
+        fps: own.fps,
+        start_tc: t.start_tc,
+        drop_frame: own.counts_drop_frame(),
+        end,
+        mark_in: sheet.marks.mark_in,
+        mark_out: sheet.marks.mark_out,
+        playhead,
+    })
+}
+
+pub(super) fn resolve_sources(
+    p: &Project,
+    params: &SourceParams,
+    env: &dyn Env,
+) -> Result<Vec<Source>> {
+    let sources = if params.tape {
+        if !params.media.is_empty()
+            || params.range.is_some()
+            || params.compound.is_some()
+            || params.timeline.is_some()
+            || params.adjustment
+        {
+            return Err(Error::usage(
+                "a tape-span edit takes the marked range; leave out media, compound, timeline, \
+                 adjustment and range",
+            ));
+        }
+        tape_sources(p, params)?
+    } else {
+        if params.media.is_empty()
+            && params.generator.is_none()
+            && params.compound.is_none()
+            && params.timeline.is_none()
+            && !params.adjustment
+        {
+            return Err(Error::usage(
+                "media, generator, compound, timeline or adjustment is required (or tape: true \
+                 for the Source Tape span)",
+            ));
+        }
+        vec![source(p, params)?]
+    };
+    let kept: Vec<Source> = sources
+        .into_iter()
+        .flat_map(|s| {
+            let left_out = p
+                .media(&s.media)
+                .map(|m| p.left_out_frames(m, s.phase))
+                .unwrap_or_default();
+            crate::model::uncovered(s.range.0, s.range.1, &left_out)
+                .into_iter()
+                .map(move |range| Source { range, ..s.clone() })
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(Error::invalid(
+            "every frame of the range is left out (media.leave_out)",
+        ));
+    }
+    let kept: Vec<Source> = kept.into_iter().map(|s| decomposing(s, env)).collect();
+    routed(params, &kept)?;
+    let fixed = !env.create_tracks_on_edit();
+    kept.into_iter()
+        .map(|s| source_rows(p, params, fixed, s))
+        .collect()
+}
+
+pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
+    if s.generator.is_some() || s.adjustment {
+        return (true, 0);
+    }
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
+        let audio = match k.multicam {
+            true => crate::multicam::audio_layout(p, k).len(),
+            false => usize::from(k.has_sound()),
+        };
+        return (k.has_picture() || audio == 0, audio);
+    }
+    p.media(&s.media).map_or((false, 0), |m| {
+        (m.info.video.is_some(), m.info.sound_tracks().len())
+    })
+}
+
+pub(super) fn audio_number(track: &str) -> Option<usize> {
+    track
+        .strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| (1..=ops::AUDIO_TRACKS as usize).contains(&n))
+}
+
+pub(super) fn source_rows(
+    p: &Project,
+    params: &SourceParams,
+    fixed: bool,
+    s: Source,
+) -> Result<Source> {
+    let mut s = Source {
+        fixed_tracks: fixed,
+        backtime: params.backtime,
+        ..s
+    };
+    if params.source_tracks.is_empty() {
+        return Ok(s);
+    }
+    if s.decompose {
+        return Err(Error::usage(
+            "source_tracks does not go with Decompose Compound Clips On Edit: use inner_tracks",
+        ));
+    }
+    let (picture, sounds) = source_parts(p, &s);
+    for (from, to) in &params.source_tracks {
+        if from == "V1" && picture {
+            match to {
+                None => s.audio_only = true,
+                Some(t) if p.track(t).is_some_and(|x| x.kind == TrackKind::Video) => {
+                    if s.track.as_ref().is_some_and(|given| given != t) {
+                        return Err(Error::usage(format!(
+                            "track and source_tracks V1 name two tracks: {} and {t}",
+                            s.track.as_deref().unwrap_or_default()
+                        )));
+                    }
+                    s.track = Some(t.clone());
+                }
+                Some(t) => return Err(Error::usage(format!("V1 cannot go on {t}"))),
+            }
+            continue;
+        }
+        let Some(row) = audio_number(from).map(|n| n - 1).filter(|&n| n < sounds) else {
+            if params.tape {
+                continue;
+            }
+            return Err(Error::not_found(format!("the source has no {from}")));
+        };
+        if let Some(t) = to
+            && audio_number(t).is_none()
+        {
+            return Err(Error::usage(format!("{from} cannot go on {t}")));
+        }
+        s.sound_rows.insert(row, to.clone());
+    }
+    if s.video_only && s.audio_only {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    }
+    if picture && s.track.as_deref().and_then(audio_number).is_some() {
+        s.audio_only = !s.video_only;
+    }
+    if s.video_only || (picture && !s.audio_only) {
+        return Ok(s);
+    }
+    let base = match &s.track {
+        Some(t) => audio_number(t).unwrap_or(1),
+        None => 1,
+    };
+    let lead = (0..sounds).find_map(|k| {
+        let row = match s.sound_rows.get(&k) {
+            Some(None) => return None,
+            Some(Some(row)) => row.clone(),
+            None => format!("A{}", base + k),
+        };
+        let kept = !fixed || row == "A1" || p.track(&row).is_some();
+        kept.then_some((k, row))
+    });
+    let Some((k, row)) = lead else {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    };
+    s.lead_sound = k;
+    if k > 0 || s.sound_rows.contains_key(&k) {
+        s.track = Some(row);
+        for j in (0..sounds).filter(|&j| j != k) {
+            s.sound_rows
+                .entry(j)
+                .or_insert_with(|| Some(format!("A{}", base + j)));
+        }
+    }
+    Ok(s)
+}
+
+pub(super) fn routed<'a>(
+    params: &SourceParams,
+    sources: impl IntoIterator<Item = &'a Source>,
+) -> Result<()> {
+    match !params.inner_tracks.is_empty() && sources.into_iter().any(|s| !s.decompose) {
+        true => Err(Error::usage(
+            "inner_tracks needs a compound clip and Decompose Compound Clips On Edit",
+        )),
+        false => Ok(()),
+    }
+}
+
+pub(super) fn decomposing(s: Source, env: &dyn Env) -> Source {
+    Source {
+        decompose: s.compound.is_some() && env.decompose_on_edit(),
+        ..s
+    }
+}
+
+pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
+    if params.adjustment
+        || ops::generators::source_of(params.generator, &params.settings)?.is_some()
+    {
+        return Err(Error::usage(
+            "a tape-span edit takes the marked range; leave out generator and adjustment",
+        ));
+    }
+    let tm = &p.tape_marks;
+    let (Some(mark_in), Some(mark_out)) = (tm.mark_in, tm.mark_out) else {
+        return Err(Error::invalid("a Source Tape edit needs both In and Out"));
+    };
+    if tm.order.is_empty() {
+        return Err(Error::invalid("Source Tape marks have no media order"));
+    }
+    let entries = crate::render::tape(p, &tm.order)?.1;
+    let pieces = crate::render::span_pieces(&entries, mark_in, mark_out);
+    if pieces.is_empty() {
+        return Err(Error::invalid("Source Tape marks cover no media"));
+    }
+    Ok(pieces
+        .into_iter()
+        .map(|piece| Source {
+            media: piece.media,
+            range: piece.range,
+            phase: 0.0,
+            video_only: params.video_only,
+            audio_only: params.audio_only,
+            track: params.track.clone(),
+            generator: None,
+            compound: None,
+            decompose: false,
+            inner_tracks: BTreeMap::new(),
+            adjustment: false,
+            sound_rows: BTreeMap::new(),
+            lead_sound: 0,
+            fixed_tracks: false,
+            backtime: false,
+            parts: None,
+        })
+        .collect())
+}
+
+pub(super) fn clip_ids(ids: &[String]) -> Value {
+    let mut v = json!({ "clip": ids.first().cloned().unwrap_or_default() });
+    if ids.len() > 1 {
+        v["clips"] = json!(ids);
+    }
+    v
+}
+
+pub(super) fn matte_target(
+    p: &Project,
+    matte: Option<&crate::model::Matte>,
+    bin: bool,
+) -> Result<()> {
+    let Some(of) = matte.and_then(|m| m.of.as_deref()) else {
+        return Ok(());
+    };
+    if bin {
+        return Err(Error::usage(
+            "a clip matte goes with its pool item: give no bin",
+        ));
+    }
+    let item = p
+        .pooled(of)
+        .ok_or_else(|| Error::not_found(format!("no media {of}")))?;
+    if item.matte.is_some() {
+        return Err(Error::invalid(format!("{of} is a matte itself")));
+    }
+    Ok(())
+}
+
+pub(super) fn remove_media(p: &mut Project, media: &str) {
+    let mattes: Vec<String> = p.clip_mattes(media).map(|m| m.id.clone()).collect();
+    for m in &mattes {
+        remove_media(p, m);
+    }
+    if let Some(m) = p.media.iter_mut().find(|m| m.id == media) {
+        m.removed = true;
+        m.bin.clear();
+    }
+    for g in &mut p.groups {
+        g.dropped.retain(|m| m != media);
+        for row in &mut g.rows {
+            row.clips.retain(|c| c.media != media);
+        }
+        g.rows.retain(|row| !row.clips.is_empty());
+    }
+    p.groups.retain(|g| !g.rows.is_empty());
+    forget_tape_marks(p, media);
+}
+
+pub(super) fn touches_timelines(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::TimelineNew(_)
+            | Request::TimelineOpen { .. }
+            | Request::TimelineRename { .. }
+            | Request::TimelineDuplicate { .. }
+            | Request::TimelineDelete { .. }
+            | Request::TimelineSet(_)
+            | Request::TimelineImport { .. }
+            | Request::CompoundOpen { .. }
+            | Request::CompoundClose { .. }
+            | Request::CompoundSet { .. }
+            | Request::BinsRemove { .. }
+            | Request::BinsRename { .. }
+            | Request::MediaMove { .. }
+            | Request::ProjectSet(_)
+    )
+}
+
+pub(super) fn subtitle_mutation(request: &Request) -> bool {
+    match request {
+        Request::TrackAdd {
+            kind: NewTrack::Subtitle,
+            ..
+        }
+        | Request::EditPaste { cues: Some(_), .. }
+        | Request::SubtitlesAdd { .. }
+        | Request::SubtitlesSet { .. }
+        | Request::SubtitlesSetWord { .. }
+        | Request::SubtitlesMatchSpeaker { .. }
+        | Request::SubtitlesMove { .. }
+        | Request::SubtitlesRemove { .. }
+        | Request::SubtitlesSplit { .. }
+        | Request::SubtitlesJoin { .. }
+        | Request::SubtitlesImport { .. }
+        | Request::SubtitlesTranscribe { .. }
+        | Request::SubtitlesTimeWords { .. }
+        | Request::SubtitlesRetime { .. } => true,
+        Request::TrackRemove { track, .. } => track.starts_with('S'),
+        Request::TrackMove { track, to } => track.starts_with('S') || to.starts_with('S'),
+        _ => false,
+    }
+}
+
+pub(super) fn drop_unused_removed(p: &mut Project) {
+    while let Some(pos) = p
+        .compounds
+        .iter()
+        .position(|k| k.removed && !p.is_compound_used(&k.id))
+    {
+        p.compounds.remove(pos);
+    }
+    if !p.media.iter().any(|m| m.removed) {
+        return;
+    }
+    loop {
+        let unused: HashSet<String> = (p.media.iter())
+            .filter(|m| m.removed && !p.is_used(&m.id) && p.clip_mattes_kept(&m.id).is_none())
+            .map(|m| m.id.clone())
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        p.media.retain(|m| !unused.contains(&m.id));
+    }
+}
+
+pub(super) fn copied_json(
+    p: &Project,
+    clips: Vec<crate::model::TrackClip>,
+    compounds: Vec<Compound>,
+) -> Value {
+    let mut out = json!({ "clips": clips, "fps": p.fps() });
+    if !compounds.is_empty() {
+        out["compounds"] = json!(compounds);
+    }
+    out
+}
+
+pub(super) fn forget_tape_marks(p: &mut Project, media: &str) {
+    if p.tape_marks.order.iter().any(|m| m == media) {
+        p.tape_marks = Default::default();
+    }
+}
+
+pub(super) fn tape_marks_json(p: &Project, entries: &[crate::render::TapeEntry]) -> Value {
+    let m = &p.tape_marks;
+    let pieces = match crate::render::active_span(entries, m.mark_in, m.mark_out) {
+        Some((a, b)) => crate::render::span_pieces(entries, a, b),
+        None => Vec::new(),
+    };
+    json!({
+        "in": m.mark_in,
+        "out": m.mark_out,
+        "order": m.order,
+        "pieces": pieces.iter().map(|s| json!({
+            "media": s.media, "in": s.range.0, "out": s.range.1,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub(super) fn block_range(p: &Project, params: &SourceParams, what: &str) -> Result<(i64, i64)> {
+    let frames = ops::titles::default_length(p);
+    let range = match &params.range {
+        None => (0, frames),
+        Some(r) => source_context(p, frames, &Marks::default(), None).range(r)?,
+    };
+    if range.0 < 0 || range.0 >= range.1 {
+        return Err(Error::invalid(format!(
+            "source range {}..{} of {what} is empty",
+            range.0, range.1
+        )));
+    }
+    Ok(range)
+}
+
+pub(super) fn generator_source(
+    p: &Project,
+    params: &SourceParams,
+    generator: Generator,
+) -> Result<Source> {
+    if !params.media.is_empty() || params.adjustment {
+        return Err(Error::usage(
+            "give one of media, generator, compound or adjustment",
+        ));
+    }
+    let range = block_range(p, params, "a generator")?;
+    Ok(Source {
+        media: String::new(),
+        range,
+        phase: 0.0,
+        video_only: params.video_only,
+        audio_only: params.audio_only,
+        track: params.track.clone(),
+        generator: Some(generator),
+        compound: None,
+        decompose: false,
+        inner_tracks: BTreeMap::new(),
+        adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts: None,
+    })
+}
+
+pub(super) fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
+    if !params.media.is_empty()
+        || params.compound.is_some()
+        || ops::generators::source_of(params.generator, &params.settings)?.is_some()
+    {
+        return Err(Error::usage(
+            "give one of media, generator, compound or adjustment",
+        ));
+    }
+    let range = block_range(p, params, "an adjustment clip")?;
+    Ok(Source {
+        media: String::new(),
+        range,
+        phase: 0.0,
+        video_only: params.video_only,
+        audio_only: params.audio_only,
+        track: params.track.clone(),
+        generator: None,
+        compound: None,
+        decompose: false,
+        inner_tracks: BTreeMap::new(),
+        adjustment: true,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts: None,
+    })
+}
+
+pub(super) fn marked(p: &Project, media: &Media, params: &SourceParams) -> Result<(i64, i64)> {
+    Ok(marked_parts(p, media, params)?.0)
+}
+
+pub(super) fn marked_parts(
+    p: &Project,
+    media: &Media,
+    params: &SourceParams,
+) -> Result<((i64, i64), Option<ops::parts::Split>)> {
+    match &params.range {
+        Some(r) => Ok((media_context(p, media, None).range(r)?, None)),
+        None => Ok(ops::parts::marked(
+            p,
+            media,
+            params.video_only,
+            params.audio_only,
+        )),
+    }
+}
+
+pub(super) enum MarkTarget {
+    Media,
+    Compound(String),
+    Timeline(String),
+}
+
+pub(super) fn mark_target(
+    p: &Project,
+    media: &str,
+    compound: Option<&str>,
+    timeline: Option<&str>,
+) -> Result<MarkTarget> {
+    let count = usize::from(!media.is_empty())
+        + usize::from(compound.is_some())
+        + usize::from(timeline.is_some());
+    if count > 1 {
+        return Err(Error::usage(
+            "give media, compound or timeline, not more than one",
+        ));
+    }
+    if let Some(q) = compound {
+        return ops::compound::pooled_id(p, q).map(MarkTarget::Compound);
+    }
+    if let Some(q) = timeline {
+        return ops::timelines::find(p, q).map(MarkTarget::Timeline);
+    }
+    Ok(MarkTarget::Media)
+}
+
+pub(super) fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+    let id = ops::compound::pooled_id(p, query)?;
+    ops::compound::placeable(p, &id)?;
+    let k = p.pooled_compound(&id).expect("placeable finds it");
+    block_source(p, params, k, ops::compound::marked(p, k))
+}
+
+pub(super) fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+    let id = ops::nested::id_of(p, query)?;
+    ops::nested::placeable(p, &id)?;
+    let k = p.compound(&id).expect("placeable finds it");
+    block_source(p, params, k, ops::nested::span(p, k))
+}
+
+pub(super) fn block_source(
+    p: &Project,
+    params: &SourceParams,
+    k: &Compound,
+    marked: (i64, i64),
+) -> Result<Source> {
+    let given = [
+        !params.media.is_empty(),
+        params.generator.is_some(),
+        params.compound.is_some(),
+        params.timeline.is_some(),
+        params.adjustment,
+    ];
+    if given.into_iter().filter(|&g| g).count() > 1 {
+        return Err(Error::usage(
+            "give one of media, generator, compound, timeline or adjustment",
+        ));
+    }
+    let id = k.id.clone();
+    let (a, b) = match &params.range {
+        None => match marked {
+            (a, b) if a >= b => {
+                return Err(Error::invalid(format!(
+                    "the In of {} is past its end",
+                    k.name
+                )));
+            }
+            ab => ab,
+        },
+        Some(r) => compound_context(p, k, None).range(r)?,
+    };
+    let range = ops::compound::host_span(p, k, (a, b));
+    if b > a && range.1 <= range.0 {
+        return Err(Error::invalid(
+            "the marked range is shorter than one timeline frame",
+        ));
+    }
+    Ok(Source {
+        media: String::new(),
+        range,
+        phase: 0.0,
+        video_only: params.video_only,
+        audio_only: params.audio_only,
+        track: params.track.clone(),
+        generator: None,
+        compound: Some(id),
+        decompose: false,
+        inner_tracks: inner_tracks(p, k, &params.inner_tracks)?,
+        adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts: None,
+    })
+}
+
+pub(super) fn inner_tracks(
+    p: &Project,
+    k: &Compound,
+    asked: &BTreeMap<String, Option<String>>,
+) -> Result<BTreeMap<String, Option<String>>> {
+    for (inner, to) in asked {
+        let Some(t) = p.compound_tracks(k).iter().find(|t| &t.id == inner) else {
+            return Err(Error::not_found(format!("{} has no track {inner}", k.name)));
+        };
+        let Some(to) = to else {
+            continue;
+        };
+        match p.track(to) {
+            None => return Err(Error::not_found(format!("no track {to}"))),
+            Some(x) if x.kind != t.kind => {
+                return Err(Error::usage(format!("{inner} cannot go on {to}")));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(asked.clone())
+}
+
+pub(super) fn source(p: &Project, params: &SourceParams) -> Result<Source> {
+    if let Some(query) = &params.timeline {
+        return nested_source(p, params, query);
+    }
+    if let Some(query) = &params.compound {
+        return compound_source(p, params, query);
+    }
+    if params.adjustment {
+        return adjustment_source(p, params);
+    }
+    if let Some(generator) = ops::generators::source_of(params.generator, &params.settings)? {
+        return generator_source(p, params, generator);
+    }
+    let media = p
+        .pooled(&params.media)
+        .ok_or_else(|| Error::not_found(format!("no media {}", params.media)))?;
+    let (marked, split) = marked_parts(p, media, params)?;
+    let ((first, end), phase) = p.on_timeline(media, marked);
+    if marked.1 > marked.0 && end <= first {
+        return Err(Error::invalid(
+            "the marked range is shorter than one timeline frame",
+        ));
+    }
+    let limit = p.media_limit(media);
+    let range = (first, end.min(limit));
+    let on = |r: (i64, i64)| {
+        let ((x, y), _) = p.on_timeline(media, r);
+        (x, y.min(limit))
+    };
+    let parts = split.map(|(v, a)| ops::parts::Parts {
+        video: on(v),
+        audio: on(a),
+    });
+    Ok(Source {
+        media: params.media.clone(),
+        range,
+        phase,
+        video_only: params.video_only,
+        audio_only: params.audio_only,
+        track: params.track.clone(),
+        generator: None,
+        compound: None,
+        decompose: false,
+        inner_tracks: BTreeMap::new(),
+        adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts,
+    })
+}
+
+pub(super) fn moved(playhead: Option<i64>, to: impl FnOnce(i64) -> i64) -> Value {
+    match playhead.map(|t| (t, to(t))) {
+        Some((t, to)) if to != t => json!({ "playhead": to }),
+        _ => Value::Null,
+    }
+}
+
+pub(super) fn deleted_playhead(playhead: Option<i64>, taken: &[(i64, i64)], held: bool) -> Value {
+    match held {
+        true => moved(playhead, |t| {
+            (taken.iter())
+                .find(|&&(a, b)| a <= t && t < b)
+                .map_or(t, |&(a, _)| a)
+        }),
+        false => past_cuts(playhead, taken),
+    }
+}
+
+pub(super) fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
+    moved(playhead, |t| ops::past_cuts(t, taken))
+}
+
+pub(super) fn marked_any(marks: &Marks) -> bool {
+    let span = marks.span();
+    span.mark_in.is_some() || span.mark_out.is_some()
+}
+
+pub(super) fn by_parts(
+    p: &mut Project,
+    sources: &[Source],
+    marked: bool,
+    edit: impl FnOnce(&mut Project) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
+    let held = p.marks.clone();
+    p.marks = match marked {
+        true => ops::parts::spanned(&held),
+        false => Marks::default(),
+    };
+    let ids = edit(p);
+    p.marks = held.clone();
+    let timeline = match marked {
+        true => held,
+        false => Marks::default(),
+    };
+    Ok(ops::parts::trim(p, ids?, sources, &timeline))
+}
+
+pub(super) fn need(at: Option<i64>, what: &str) -> Result<i64> {
+    at.ok_or_else(|| Error::usage(format!("{what} is required (no live playhead)")))
+}
+
+pub(super) fn need_timeline(p: &mut Project) -> Result<()> {
+    if p.timelines.is_empty() && p.compound_path.is_empty() && !p.is_fresh_sheet() {
+        if !p.has_sheet() {
+            return Err(Error::invalid(
+                "the project has no timeline: make one with timeline.new",
+            ));
+        }
+        p.keep_sheet();
+    }
+    Ok(())
+}
+
+pub(super) fn uses_powergrades(request: &Request) -> bool {
+    match request {
+        Request::GalleryGrab { .. }
+        | Request::GalleryLabel { .. }
+        | Request::GalleryMemoryCopy { .. }
+        | Request::GalleryMemoryToStill { .. }
+        | Request::GalleryRemove { .. }
+        | Request::GalleryMove { .. }
+        | Request::GalleryAlbumAdd { .. }
+        | Request::GalleryAlbumRename { .. }
+        | Request::GalleryAlbumRemove { .. }
+        | Request::GalleryApply { .. }
+        | Request::GalleryAppend { .. } => true,
+        Request::Apply { commands, .. } => commands.iter().any(uses_powergrades),
+        _ => false,
+    }
+}
+
+pub fn rate(num: i64, den: i64) -> Rational {
+    Rational::new(num, den).expect("valid rate")
+}
