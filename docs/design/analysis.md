@@ -34,6 +34,7 @@ flowchart TD
 | `motion.track` | `Env::tracked`: the box of one thing on each picture of the track, with a score | `motion::followed`; the edit then calls `ops::motion::tracked` |
 | `picture.stabilize` | `Env::shake`: the motion of the camera from each frame of the clip to the next | `stabilize::steadied`; the edit then calls `ops::picture::stabilized` |
 | `picture.reframe` | `Env::subjects` of the subject, or `Env::tracked` of the box | `reframe::moved`; the edit then calls `ops::picture::reframed` |
+| `multicam.smart_switch` | `Env::smart_switch_envelope` of each angle's audio (`smart_switch::angle_activity`), and `Env::subjects` for `Subject::Face` unless `audio_only` | `ops::smart_switch::solve`; `ops::smart_switch::apply` heals contiguous through-edits and splits with `ops::split_clip` |
 
 - Given `parts`, `edit.ripple_delete_silence` measures nothing. It checks that each part is inside its clip and apart from the other parts, and cuts them.
 
@@ -1071,6 +1072,7 @@ A file with a `part` piece in its name is still being written, and does not coun
 - `crates/vidcut-av/src/stabilize.rs`, `crates/vidcut-core/src/stabilize.rs`
 - `crates/vidcut-av/src/mask.rs`, `crates/vidcut-av/src/mask/net.rs`, `crates/vidcut-av/src/mask/kernels.rs`, `crates/vidcut-core/src/masks.rs`, `crates/vidcut-core/src/ops/grade_masks.rs`
 - `crates/vidcut-av/src/subjects.rs`, `crates/vidcut-av/src/subjects/yunet.rs`, `crates/vidcut-av/src/subjects/retinaface.rs`, `crates/vidcut-av/src/subjects/yolox.rs`, `crates/vidcut-core/src/motion.rs`
+- `crates/vidcut-av/src/smart_switch.rs`, `crates/vidcut-core/src/ops/smart_switch.rs`
 - `crates/vidcut-av/src/light.rs`, `crates/vidcut-av/src/waveform.rs`, `crates/vidcut-av/src/thumbs.rs`
 - `crates/vidcut/src/env.rs`, `crates/vidcut/src/paths.rs`, `crates/vidcut/src/preferences.rs`, `crates/vidcut/src/services.rs`
 - `crates/vidcut/src/thumbcache.rs`, `crates/vidcut/src/live/mod.rs`, `crates/vidcut/src/storyboard.rs`
