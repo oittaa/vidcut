@@ -44,10 +44,7 @@ fn length(p: &Project, id: &str) -> String {
         return String::new();
     };
     let f = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
-    let frames = (s.tracks.iter())
-        .flat_map(|t| t.clips.iter().map(|c| c.end()))
-        .max()
-        .unwrap_or(0);
+    let frames = s.end();
     format_timecode(frames, f.fps, 0, f.counts_drop_frame())
 }
 
@@ -351,4 +348,33 @@ fn changes(e: &EditTimeline) -> Value {
         set.insert("own".into(), own);
     }
     Value::Object(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::Project;
+    use vidcut_core::model::Settings;
+    use vidcut_core::ops::subtitles::{add_cue, add_track};
+    use vidcut_core::time::Rational;
+
+    #[test]
+    fn media_pool_timeline_length_includes_trailing_subtitle_cues() {
+        let mut p = Project::new(Settings {
+            fps: Rational::new(24, 1).unwrap(),
+            ..Settings::default()
+        });
+        let t1 = p.new_timeline("Timeline 1".into(), String::new());
+        let id1 = t1.id.clone();
+        p.add_timeline(t1);
+        add_track(&mut p, None);
+        add_cue(&mut p, 0, 168, Some(240), None, "Hidden", None, vec![]).unwrap();
+        p.subtitles[0].shown = false;
+        let t2 = p.new_timeline("Timeline 2".into(), String::new());
+        let id2 = t2.id.clone();
+        p.add_timeline(t2);
+        add_track(&mut p, None);
+        add_cue(&mut p, 0, 48, Some(120), None, "Shown", None, vec![]).unwrap();
+        assert_eq!(super::length(&p, &id1), "00:00:10:00");
+        assert_eq!(super::length(&p, &id2), "00:00:05:00");
+    }
 }

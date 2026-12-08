@@ -1,6 +1,5 @@
 # Text+ and Merge nodes
 
-- Apply Softness to Fill Color of Text+. It is off on a new node.
 - The Clip and Brush image sources of Text+.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
