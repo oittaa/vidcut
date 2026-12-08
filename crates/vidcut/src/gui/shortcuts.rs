@@ -78,7 +78,10 @@ fn key_owner(
         })
         .flatten();
     let at_place = place
-        .filter(|p| (by_place(*p) || (shifted && !bare && sign(*p))) && !letter_or_digit(key))
+        .filter(|p| {
+            (by_place(*p) || (shifted && !bare && (sign(*p) || (sign(key) && letter_or_digit(*p)))))
+                && !letter_or_digit(key)
+        })
         .and_then(|p| owner(p, held));
     exact.or(without_shift).or(at_place)
 }
@@ -197,4 +200,44 @@ pub(super) fn caught(b: &Bindings, panel: Panel, event: &Event) -> Option<(Combo
         }
     };
     Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_digit_shortcuts_fall_back_to_physical_digit_when_modified() {
+        let b = Bindings::default();
+        let alt_shift = Held {
+            alt: true,
+            shift: true,
+            ..Held::default()
+        };
+        assert_eq!(
+            key_owner(
+                &b,
+                Panel::App,
+                (Key::Exclamationmark, Some(Key::Num1)),
+                alt_shift
+            ),
+            Some(Action::LockVideo1)
+        );
+        assert_eq!(
+            key_owner(&b, Panel::App, (Key::Slash, Some(Key::Num7)), alt_shift),
+            Some(Action::LockVideo7)
+        );
+        assert_eq!(
+            key_owner(
+                &b,
+                Panel::App,
+                (Key::Exclamationmark, Some(Key::Num1)),
+                Held {
+                    shift: true,
+                    ..Held::default()
+                }
+            ),
+            None
+        );
+    }
 }

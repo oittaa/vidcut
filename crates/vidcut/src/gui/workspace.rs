@@ -1937,6 +1937,19 @@ impl Workspace {
                     }
                 }
                 ui.separator();
+                let mark_clip = egui::Button::new("Mark Clip").shortcut_text(
+                    self.snap
+                        .bindings
+                        .first(Action::MarkClip)
+                        .unwrap_or_default(),
+                );
+                let has_project = self.snap.project.is_some()
+                    && self.effects_page.page != Page::Export
+                    && !self.active_tab_empty();
+                if ui.add_enabled(has_project, mark_clip).clicked() {
+                    self.mark_clip();
+                    ui.close();
+                }
                 self.create_subclip_button(ui);
                 ui.separator();
                 ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
@@ -2520,10 +2533,31 @@ impl Workspace {
                     && self.timeline.lead_edit().is_some()
                     && let Some(e) = self
                         .shown_project()
-                        .and_then(|p| crate::gui::timeline::edit_at(&p, f))
+                        .and_then(|p| crate::gui::timeline::edit_at_on(&p, f, true))
                 {
                     self.timeline.set_edit(Some(e));
                 }
+            }
+        }
+        let gap_hop = [(Action::PreviousGap, true), (Action::NextGap, false)]
+            .into_iter()
+            .find(|(action, _)| fired.pressed(*action));
+        if let Some((_, prev)) = gap_hop
+            && id == PlayerId::Timeline
+            && self.effects_page.page != Page::Export
+            && !self.active_tab_empty()
+            && let Some(p) = self.shown_project()
+        {
+            let auto_select = self.effects_page.page == Page::Edit;
+            let gaps = vidcut_core::ops::gaps_on(&p, auto_select);
+            let at = self.drawn_playhead();
+            let target = if prev {
+                gaps.iter().rev().find(|&&(a, _)| a < at)
+            } else {
+                gaps.iter().find(|&&(a, _)| a > at)
+            };
+            if let Some(&(a, _)) = target {
+                self.seek(PlayerId::Timeline, a, false);
             }
         }
         if fired.pressed(Action::TimelineOrSource)
@@ -2550,6 +2584,9 @@ impl Workspace {
             if fired.pressed(go) {
                 self.go_to_mark(is_in);
             }
+        }
+        if self.timeline.silence.is_none() && fired.pressed(Action::MarkClip) {
+            self.mark_clip();
         }
         if fired.pressed(Action::ClearMarks) {
             self.clear_marks();
@@ -2862,10 +2899,11 @@ impl Workspace {
     }
 
     fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
+        let auto_select = self.effects_page.page == Page::Edit;
         match id {
             PlayerId::Timeline => self
                 .shown_project()
-                .map(|p| crate::gui::timeline::all_edit_points(&p))
+                .map(|p| crate::gui::timeline::edit_points_on(&p, auto_select))
                 .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
@@ -2919,6 +2957,54 @@ impl Workspace {
             PlayerId::Timeline => self.project().map(|p| p.markers.as_slice()),
         };
         markers.into_iter().flatten().map(|k| k.at).collect()
+    }
+
+    pub(super) fn mark_clip(&self) {
+        if self.effects_page.page == Page::Export {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer == ViewerMode::SourceTape {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer_marks().is_some() {
+            let frames = self.snap.source.frames;
+            if frames > 0 {
+                self.set_viewer_marks(json!({ "in": 0, "out": frames }));
+            }
+            return;
+        }
+        let (media, frame) = self.mark_target();
+        match media {
+            Some(m) => {
+                let frames = self.clip_frames(&m);
+                if frames > 0 {
+                    self.send(
+                        "media.marks.set",
+                        json!({ "media": m, "in": 0, "out": frames }),
+                    );
+                }
+            }
+            None if self.active_tab_empty() => {}
+            None => {
+                let auto_select = self.effects_page.page == Page::Edit;
+                let Some(p) = self.project() else { return };
+                if vidcut_core::ops::mark_clip_span(p, frame, auto_select).is_none() {
+                    return;
+                }
+                let params = json!({ "at": frame, "auto_select": auto_select });
+                if matches!(self.effects_page.page, Page::Cut | Page::Edit)
+                    && self.render_mode() != vidcut_core::model::RenderRange::InOut
+                {
+                    let commands = json!([
+                        { "method": "marks.clip", "params": params },
+                        { "method": "timeline.set", "params": { "render": vidcut_core::model::RenderRange::InOut } },
+                    ]);
+                    self.send("apply", json!({ "commands": commands }));
+                } else {
+                    self.send("marks.clip", params);
+                }
+            }
+        }
     }
 
     pub(super) fn mark(&self, is_in: bool) {
@@ -3159,7 +3245,12 @@ impl Workspace {
         {
             self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "lift": lift, "across": edit }),
+                json!({
+                    "range": format!("{a}f..{b}f"),
+                    "lift": lift,
+                    "across": edit,
+                    "auto_select": edit,
+                }),
             );
         } else {
             self.delete_selected(lift, edit);

@@ -19,8 +19,8 @@ use vidcut_core::request::ViewerMode;
 use vidcut_core::shortcuts::Action;
 
 use super::edit_points::{
-    BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, all_edit_points, audio_points, closest_cut,
-    edit_at, linked_edits, nearest_edit, repaint_in,
+    BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, audio_points, closest_cut, linked_edits,
+    nearest_edit, nearest_edit_on, repaint_in,
 };
 use super::edits;
 use super::geometry;
@@ -51,18 +51,12 @@ impl Workspace {
         }
         if fired.pressed(Action::NearestCut) {
             let now = self.snap.timeline.position;
-            let at = all_edit_points(&p)
-                .into_iter()
-                .min_by_key(|&e| ((e - now).abs(), e))
-                .unwrap_or(0);
-            self.timeline
-                .set_edit(Some(edit_at(&p, at).unwrap_or(EditSel {
-                    at,
-                    side: Side::Both,
-                    track: TrackRef::MAIN,
-                })));
-            self.timeline.transition = None;
-            self.send("player.seek", json!({ "at": at }));
+            let edit = self.effects_page.page == Page::Edit;
+            if let Some((at, sel)) = nearest_edit_on(&p, now, edit) {
+                self.timeline.set_edit(Some(sel));
+                self.timeline.transition = None;
+                self.send("player.seek", json!({ "at": at }));
+            }
         }
         if fired.pressed(Action::CutSide) {
             for e in self
@@ -149,7 +143,71 @@ impl Workspace {
                 self.step_keys(1);
             }
         }
+        self.track_shortcut_keys(fired, &p);
         self.silence_keys(fired);
+    }
+
+    fn track_shortcut_keys(&mut self, fired: &Fired, p: &Project) {
+        if self.active_tab_empty() {
+            return;
+        }
+        let page = self.effects_page.page;
+        if page == Page::Edit {
+            let video = Action::AUTO_SELECT_VIDEO
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| (a, TrackKind::Video, Some(i + 1)))
+                .chain(std::iter::once((
+                    Action::AutoSelectAllVideo,
+                    TrackKind::Video,
+                    None,
+                )));
+            let audio = Action::AUTO_SELECT_AUDIO
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| (a, TrackKind::Audio, Some(i + 1)))
+                .chain(std::iter::once((
+                    Action::AutoSelectAllAudio,
+                    TrackKind::Audio,
+                    None,
+                )));
+            for (action, kind, track) in video.chain(audio) {
+                if fired.pressed(action) {
+                    let (change, label) = track_toggle_plan(p, kind, track, true);
+                    let refs: Vec<(&str, bool)> =
+                        change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
+                    self.set_tracks(&refs, "auto_select", label);
+                }
+            }
+        }
+        if matches!(page, Page::Edit | Page::Cut | Page::Audio | Page::Color) {
+            let video = Action::LOCK_VIDEO
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| (a, TrackKind::Video, Some(i + 1)))
+                .chain(std::iter::once((
+                    Action::LockAllVideo,
+                    TrackKind::Video,
+                    None,
+                )));
+            let audio = Action::LOCK_AUDIO
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| (a, TrackKind::Audio, Some(i + 1)))
+                .chain(std::iter::once((
+                    Action::LockAllAudio,
+                    TrackKind::Audio,
+                    None,
+                )));
+            for (action, kind, track) in video.chain(audio) {
+                if fired.pressed(action) {
+                    let (change, label) = track_toggle_plan(p, kind, track, false);
+                    let refs: Vec<(&str, bool)> =
+                        change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
+                    self.set_tracks(&refs, "locked", label);
+                }
+            }
+        }
     }
 
     pub(super) fn trim_start_end(&self, edge: &str, ripple: Option<bool>) {
@@ -411,7 +469,11 @@ impl Workspace {
             let set = |d: Value, extend: bool| {
                 let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
                 if let Some(tool) = tool {
-                    params["ripple"] = json!(tool == EditTool::Trim);
+                    let ripple = tool == EditTool::Trim;
+                    params["ripple"] = json!(ripple);
+                    if ripple {
+                        params["across"] = json!(true);
+                    }
                 }
                 self.send("edit.change_duration", params);
             };
@@ -540,7 +602,10 @@ impl Workspace {
 
     pub(crate) fn retime_fit(&self, params: &mut Value) {
         match self.edit_tool() {
-            Some(EditTool::Trim) => params["ripple"] = json!(true),
+            Some(EditTool::Trim) => {
+                params["ripple"] = json!(true);
+                params["across"] = json!(true);
+            }
             Some(_) => params["overwrite"] = json!(true),
             None => {}
         }
@@ -668,12 +733,14 @@ impl Workspace {
                             .cloned()
                             .collect()
                     });
+                    let across = self.effects_page.page == Page::Edit;
+                    let params = d.params(&clips, across);
                     if d.freeze || retimed.is_empty() {
-                        self.send_asking("edit.change_speed", d.params(&clips));
+                        self.send_asking("edit.change_speed", params);
                     } else {
                         let set = json!({ "clips": retimed, "retime": d.retime });
                         let commands = json!([
-                            { "method": "edit.change_speed", "params": d.params(&clips) },
+                            { "method": "edit.change_speed", "params": params },
                             { "method": "clip.set", "params": set },
                         ]);
                         self.send_asking("apply", json!({ "commands": commands }));
@@ -1146,4 +1213,52 @@ impl Workspace {
             all.into_iter().map(point).collect(),
         )
     }
+}
+
+pub(crate) fn track_toggle_plan(
+    p: &Project,
+    kind: TrackKind,
+    track: Option<usize>,
+    auto_select: bool,
+) -> (Vec<(String, bool)>, String) {
+    let kind_name = match kind {
+        TrackKind::Video => "Video",
+        _ => "Audio",
+    };
+    let current =
+        |t: &vidcut_core::model::Track| if auto_select { t.auto_select } else { t.locked };
+    if let Some(n) = track {
+        let Some(t) = p.tracks.iter().find(|t| t.kind == kind && t.number() == n) else {
+            return (Vec::new(), String::new());
+        };
+        let on = !current(t);
+        let label = if auto_select {
+            format!("Auto Select {}", t.id)
+        } else if on {
+            format!("Lock {}", t.id)
+        } else {
+            format!("Unlock {}", t.id)
+        };
+        return (vec![(t.id.clone(), on)], label);
+    }
+    let matching: Vec<&vidcut_core::model::Track> =
+        p.tracks.iter().filter(|t| t.kind == kind).collect();
+    if matching.is_empty() {
+        return (Vec::new(), String::new());
+    }
+    let on = !matching.iter().all(|t| current(t));
+    let change: Vec<(String, bool)> = matching
+        .into_iter()
+        .filter(|t| current(t) != on)
+        .map(|t| (t.id.clone(), on))
+        .collect();
+    let label = if auto_select {
+        let what = if on { "On" } else { "Off" };
+        format!("Auto Select {what} for {kind_name}")
+    } else if on {
+        format!("Lock All {kind_name} Tracks")
+    } else {
+        format!("Unlock All {kind_name} Tracks")
+    };
+    (change, label)
 }

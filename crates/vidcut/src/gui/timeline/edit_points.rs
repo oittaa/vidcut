@@ -26,14 +26,19 @@ pub enum Side {
     Audio,
 }
 
-pub(crate) fn all_edit_points(p: &Project) -> Vec<i64> {
-    let mut v: Vec<i64> = p.tracks.iter().flat_map(Track::edit_points).collect();
+pub(crate) fn edit_points_on(p: &Project, auto_select: bool) -> Vec<i64> {
+    let mut v: Vec<i64> = p
+        .tracks
+        .iter()
+        .filter(|t| !auto_select || t.auto_select)
+        .flat_map(Track::edit_points)
+        .collect();
     v.sort_unstable();
     v.dedup();
     v
 }
 
-pub(crate) fn edit_at(p: &Project, at: i64) -> Option<EditSel> {
+pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<EditSel> {
     [TrackKind::Video, TrackKind::Audio]
         .into_iter()
         .find_map(|kind| {
@@ -41,6 +46,9 @@ pub(crate) fn edit_at(p: &Project, at: i64) -> Option<EditSel> {
             rows.sort_by_key(|&i| p.tracks[i].number());
             rows.into_iter().find_map(|i| {
                 let t = &p.tracks[i];
+                if auto_select && !t.auto_select {
+                    return None;
+                }
                 let ends = t.clips.iter().any(|c| c.end() == at);
                 let starts = t.clips.iter().any(|c| c.start == at);
                 let side = match (ends, starts) {
@@ -56,6 +64,26 @@ pub(crate) fn edit_at(p: &Project, at: i64) -> Option<EditSel> {
                 })
             })
         })
+}
+
+pub(crate) fn nearest_edit_on(p: &Project, now: i64, auto_select: bool) -> Option<(i64, EditSel)> {
+    let candidates: Vec<(i64, EditSel)> = edit_points_on(p, auto_select)
+        .into_iter()
+        .filter_map(|at| edit_at_on(p, at, auto_select).map(|sel| (at, sel)))
+        .collect();
+    if candidates.is_empty() && !auto_select {
+        return Some((
+            0,
+            EditSel {
+                at: 0,
+                side: Side::Both,
+                track: TrackRef::MAIN,
+            },
+        ));
+    }
+    candidates
+        .into_iter()
+        .min_by_key(|&(at, _)| ((at - now).abs(), at))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,12 +102,7 @@ impl EditSel {
 }
 
 pub(crate) fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
-    if t.clips.iter().any(|c| c.start <= f && f < c.end()) {
-        return None;
-    }
-    let next = t.clips.iter().map(|c| c.start).filter(|&s| s > f).min()?;
-    let prev = t.clips.iter().map(Clip::end).filter(|&e| e <= f).max();
-    Some((prev.unwrap_or(0), next))
+    vidcut_core::ops::gap_at(t, f)
 }
 
 pub(super) const GAP_EDGE: f32 = 10.0;

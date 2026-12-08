@@ -1537,9 +1537,12 @@ pub enum Request {
         #[serde(default)]
         across: bool,
     },
-    /// Delete a range on every unlocked track; ripples unless `lift` or
-    /// Ripple On is off. When the ripple moves the playhead, returns the
-    /// new `playhead`. When the timeline In and Out mark the range, they
+    /// Delete a range on unlocked tracks; ripples unless `lift` or Ripple On
+    /// is off. With `across` and `ripple`, ripples only tracks with Sync Lock
+    /// on (plus `track`, when deleting a selected gap). With `auto_select`,
+    /// lifts only tracks with Auto Select on and ripples tracks with Auto
+    /// Select or Sync Lock on. When the ripple moves the playhead, returns
+    /// the new `playhead`. When the timeline In and Out mark the range, they
     /// are cleared.
     #[serde(rename = "edit.delete_range")]
     EditDeleteRange {
@@ -1550,6 +1553,14 @@ pub enum Request {
         /// With `lift`, a gap is left.
         #[serde(default)]
         across: bool,
+        /// Limit the edit to unlocked tracks with Auto Select on (or Sync Lock
+        /// on too when rippling).
+        #[serde(default)]
+        auto_select: bool,
+        /// The track of a selected gap on the Edit page. That track and each
+        /// unlocked track with Sync Lock on ripple.
+        #[serde(default)]
+        track: Option<String>,
     },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
@@ -2048,6 +2059,10 @@ pub enum Request {
         /// media becomes a gap after the clip, where the edit ripples.
         #[serde(default)]
         extend: bool,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Change Clip Speed (R; decision D48): each clip plays at `speed`
     /// (2.0 twice as fast, 0.5 half, -1.0 backward, 0 a freeze frame). With
@@ -2061,6 +2076,10 @@ pub enum Request {
         speed: f64,
         #[serde(default)]
         ripple: Option<bool>,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
         #[serde(default)]
         at: Option<TimeSpec>,
         /// Where the Transform, Crop and Composite keyframes go. Default:
@@ -2100,6 +2119,10 @@ pub enum Request {
         /// Not with `ripple` true.
         #[serde(default)]
         overwrite: bool,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page. Not with `overwrite`.
+        #[serde(default)]
+        across: bool,
         /// Download the model of the Retime Process that the clips then use,
         /// if this computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.
@@ -2117,6 +2140,10 @@ pub enum Request {
         at: Option<TimeSpec>,
         #[serde(default)]
         ripple: Option<bool>,
+        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
+        /// does on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Play the section under `at` (the playhead) in each clip backward, or
     /// forward with `backward: false`. The section turns at the speed
@@ -3554,6 +3581,17 @@ pub enum Request {
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
+    },
+    /// Mark Clip (X): set timeline In and Out around the clip (or gap) at `at`
+    /// (the playhead) on the lowest track. With `auto_select`, skips tracks
+    /// with Auto Select off.
+    #[serde(rename = "marks.clip")]
+    MarksClip {
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// Skip tracks with Auto Select off (Edit page).
+        #[serde(default)]
+        auto_select: bool,
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
