@@ -33,6 +33,7 @@ use letters::{Letters, SoftScratch};
 use letters::{image_fill_bytes, soft_over_bytes, write_rgba_bytes};
 #[cfg(test)]
 use resample::ResamplePlan;
+use resample::ResampleTables;
 pub(super) use resample::{ResampleScratch, ResampleSpec};
 
 const MOST: f64 = 128.0;
@@ -252,6 +253,7 @@ pub(super) struct Pipes {
     escape_init: wgpu::Buffer,
     ring: Mutex<UniformRing>,
     binds: Mutex<Lru<StepBindKey, wgpu::BindGroup, STEP_BINDS_KEPT>>,
+    resample_tables: Mutex<ResampleTables>,
 }
 
 impl Pipes {
@@ -408,6 +410,7 @@ impl Pipes {
             escape_init,
             ring: Mutex::new(UniformRing::new(device, "vidcut blur", BLUR_RING_BYTES)),
             binds: Mutex::new(Lru::default()),
+            resample_tables: Mutex::new(Lru::default()),
             layout,
             reading,
         }

@@ -307,7 +307,7 @@ The audio device:
     - The kernel then reads the level where the shrink is 4:1 or less. The larger shrink of the two axes selects the level.
     - Why: each pixel has the same work at any shrink. A kernel that widens without a limit puts all the work of a small picture on few GPU threads.
   - Axis-aligned and quarter-turn levels resample separably in 1D passes before the draw (`ResampleSpec`, `ResampleScratch`, `fs_resample`).
-    - `ResampleScratch` builds and caches 1D tap tables on the CPU (`resample_taps`). The tables fold fractional mip coordinates into integer texel weights.
+    - `Pipes` shares a bounded `Lru` of CPU-built 1D tap tables (`RESAMPLE_TABLES_KEPT`, `resample_taps`). The tables fold fractional mip coordinates into integer texel weights.
     - A unit-weight axis skips the second pass (`ResamplePlan`). Two-pass work picks the smaller intermediate picture.
   - Why: the viewer must be fast, and an export must have the same picture as the spec.
   - The layers of a dissolve are more draws in the pass.

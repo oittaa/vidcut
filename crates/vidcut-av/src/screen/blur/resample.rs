@@ -1,7 +1,12 @@
+use std::sync::PoisonError;
+
+use vidcut_core::lru::Lru;
 use vidcut_core::place::Level;
 
 use super::super::Gpu;
 use super::{Texture, Views, draw_step, float_bytes};
+
+pub(super) const RESAMPLE_TABLES_KEPT: usize = 32;
 
 const MODE_OUT_Y: u32 = 1;
 
@@ -27,8 +32,8 @@ pub(in super::super) struct ResampleSpec {
     copy_alpha: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct TableKey {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TableKey {
     map: [u64; 4],
     origin: [i32; 2],
     dst: (u32, u32),
@@ -49,13 +54,15 @@ pub(super) enum ResamplePlan {
 }
 
 #[derive(Clone, Copy)]
-struct TableLayout {
+pub(super) struct TableLayout {
     x_offset: u32,
     x_stride: u32,
     y_offset: u32,
     y_stride: u32,
     plan: ResamplePlan,
 }
+
+pub(super) type ResampleTables = Lru<TableKey, (TableLayout, wgpu::Buffer), RESAMPLE_TABLES_KEPT>;
 
 struct AxisTable {
     words: Vec<u32>,
@@ -160,6 +167,28 @@ fn resize_weight(x: f32, shrink: f32) -> f32 {
     t0 + (t1 - t0) * (a - k)
 }
 
+fn axis_whole_pixels(
+    (dst_len, origin): (u32, i32),
+    (slope, offset): (f64, f64),
+    upright_dim: u32,
+    span: f64,
+) -> bool {
+    if (span - 1.0).abs() > 1e-4 || dst_len == 0 {
+        return false;
+    }
+    let at = |idx: u32| {
+        let px = f64::from(origin) + f64::from(idx) + 0.5;
+        (slope * px + offset) * f64::from(upright_dim) - 0.5
+    };
+    let t0 = at(0);
+    let k0 = t0.round();
+    if (t0 - k0).abs() > 1e-3 {
+        return false;
+    }
+    let k1 = k0 + slope.signum() * f64::from(dst_len - 1);
+    (at(dst_len - 1) - k1).abs() <= 1e-3
+}
+
 fn build_axis(
     (dst_len, origin): (u32, i32),
     (slope, offset): (f64, f64),
@@ -179,10 +208,8 @@ fn build_axis(
     let wide = ((span as f32) / scale).clamp(1.0_f32, 4.0_f32);
     let reach = (lobes * wide).ceil() as i32;
     let lo = if kind == 9 { -reach } else { 1 - reach };
-    let whole_axis = level == 0 && (span - 1.0).abs() <= 1e-4 && {
-        let t0 = (slope * 0.5 + offset) * f64::from(upright_dim) - 0.5;
-        (t0 - t0.round()).abs() <= 1e-3
-    };
+    let whole_axis =
+        level == 0 && axis_whole_pixels((dst_len, origin), (slope, offset), upright_dim, span);
 
     let mut raw: Vec<(i32, usize, [f32; MAX_WINDOW])> = Vec::with_capacity(dst_len as usize);
     let mut max_count = 1usize;
@@ -348,15 +375,25 @@ impl ResampleSpec {
         if !spans[0].is_finite() || !spans[1].is_finite() || spans[0] <= 0.0 || spans[1] <= 0.0 {
             return None;
         }
+        let [x0, y0, x1, y1] = box_xy;
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let dst = ((x1 - x0) as u32, (y1 - y0) as u32);
         let widens = (kernel & super::super::WIDENS) != 0;
         let needed = if widens {
-            if (spans[0] - 1.0).abs() > 1e-4 || (spans[1] - 1.0).abs() > 1e-4 {
-                true
+            let (x_whole, y_whole) = if swapped {
+                (
+                    axis_whole_pixels((dst.0, x0), (map[2], map[3]), upright.1, spans[0]),
+                    axis_whole_pixels((dst.1, y0), (map[0], map[1]), upright.0, spans[1]),
+                )
             } else {
-                let tu = (map[0] * 0.5 + map[1]) * f64::from(upright.0) - 0.5;
-                let tv = (map[2] * 0.5 + map[3]) * f64::from(upright.1) - 0.5;
-                (tu - tu.round()).abs() > 1e-3 || (tv - tv.round()).abs() > 1e-3
-            }
+                (
+                    axis_whole_pixels((dst.0, x0), (map[0], map[1]), upright.0, spans[0]),
+                    axis_whole_pixels((dst.1, y0), (map[2], map[3]), upright.1, spans[1]),
+                )
+            };
+            !(x_whole && y_whole)
         } else {
             spans[0].max(spans[1]) < 1.0
         };
@@ -375,11 +412,6 @@ impl ResampleSpec {
         let _ = 1u32.checked_shl(level)?;
         let mip_u = (upright.0 >> level).max(1);
         let mip_v = (upright.1 >> level).max(1);
-        let [x0, y0, x1, y1] = box_xy;
-        if x1 <= x0 || y1 <= y0 {
-            return None;
-        }
-        let dst = ((x1 - x0) as u32, (y1 - y0) as u32);
         if dst.0 > max_tex || dst.1 > max_tex || mip_u > max_tex || mip_v > max_tex {
             return None;
         }
@@ -491,12 +523,12 @@ impl ResampleSpec {
                 build_axis(
                     (self.dst.0, self.origin[0]),
                     (self.map[2], self.map[3]),
-                    (self.upright.1, self.level, self.spans[1], self.kind, v_flip),
+                    (self.upright.1, self.level, self.spans[0], self.kind, v_flip),
                 ),
                 build_axis(
                     (self.dst.1, self.origin[1]),
                     (self.map[0], self.map[1]),
-                    (self.upright.0, self.level, self.spans[0], self.kind, u_flip),
+                    (self.upright.0, self.level, self.spans[1], self.kind, u_flip),
                 ),
             )
         } else {
@@ -569,30 +601,38 @@ impl ResampleSpec {
 pub(in super::super) struct ResampleScratch {
     mid: Option<Texture>,
     out: Option<Texture>,
-    table: Option<(TableKey, TableLayout, wgpu::Buffer)>,
+}
+
+fn ensure_table(gpu: &Gpu, spec: &ResampleSpec) -> (TableLayout, wgpu::Buffer) {
+    let key = spec.table_key();
+    let pipes = gpu.blur();
+    if let Some((layout, buf)) = pipes
+        .resample_tables
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+        .map(|(layout, buf)| (*layout, buf.clone()))
+    {
+        return (layout, buf);
+    }
+    let (layout, words) = spec.build_tables();
+    let bytes = crate::compute::words(&words);
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vidcut resample table"),
+        size: (bytes.len().max(4)) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    gpu.queue.write_buffer(&buf, 0, &bytes);
+    pipes
+        .resample_tables
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, (layout, buf.clone()));
+    (layout, buf)
 }
 
 impl ResampleScratch {
-    fn ensure_table(&mut self, gpu: &Gpu, spec: &ResampleSpec) -> (TableLayout, wgpu::Buffer) {
-        let key = spec.table_key();
-        if let Some((k, layout, buf)) = &self.table
-            && *k == key
-        {
-            return (*layout, buf.clone());
-        }
-        let (layout, words) = spec.build_tables();
-        let bytes = crate::compute::words(&words);
-        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vidcut resample table"),
-            size: (bytes.len().max(4)) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        gpu.queue.write_buffer(&buf, 0, &bytes);
-        self.table = Some((key, layout, buf.clone()));
-        (layout, buf)
-    }
-
     pub(in super::super) fn resample_into(
         &mut self,
         gpu: &Gpu,
@@ -601,7 +641,7 @@ impl ResampleScratch {
         spec: &ResampleSpec,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let (layout, buf) = self.ensure_table(gpu, spec);
+        let (layout, buf) = ensure_table(gpu, spec);
         let pipes = gpu.blur();
         let odd_turn = (spec.turns & 1) == 1;
         let src_read_y_x = spec.swapped ^ odd_turn;
@@ -739,6 +779,5 @@ impl ResampleScratch {
     pub(in super::super) fn clear(&mut self) {
         self.mid = None;
         self.out = None;
-        self.table = None;
     }
 }

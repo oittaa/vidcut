@@ -621,3 +621,53 @@ fn separable_resample_unpacks_high_bit_bilinear_and_box_kernels() {
         assert!(whole.is_none());
     }
 }
+
+#[test]
+fn separable_resample_keeps_quarter_turn_spans_per_axis() {
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let mut shrink_u = vidcut_core::place::Level::centered((400, 200), (200, 200));
+    shrink_u.back = [0.0, 1.0 / 200.0, 0.0, -1.0 / 200.0, 0.0, 1.0, 0.0, 0.0];
+    let spec_u = super::ResampleSpec::of_level(&shrink_u, (400, 200), [0, 0, 200, 200], how, 8192)
+        .expect("quarter-turn u shrink");
+    let mut shrink_v = vidcut_core::place::Level::centered((400, 200), (100, 400));
+    shrink_v.back = [0.0, 1.0 / 400.0, 0.0, -1.0 / 100.0, 0.0, 1.0, 0.0, 0.0];
+    let spec_v = super::ResampleSpec::of_level(&shrink_v, (400, 200), [0, 0, 100, 400], how, 8192)
+        .expect("quarter-turn v shrink");
+    assert_eq!(
+        (spec_u.spans, spec_u.plan(), spec_v.spans, spec_v.plan()),
+        (
+            [1.0, 2.0],
+            super::ResamplePlan::SingleY,
+            [2.0, 1.0],
+            super::ResamplePlan::SingleX,
+        )
+    );
+}
+
+#[test]
+fn separable_resample_checks_both_endpoints_before_snapping_axis() {
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let drift_x = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 3840.0 / 1.00009, 2160.0],
+        (3840, 2160),
+        (3840, 2160),
+        how,
+        8192,
+    )
+    .expect("near-unit x drift must still resample");
+    let drift_y = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 3840.0, 2160.0 / 1.00009],
+        (1920, 2160),
+        (3840, 2160),
+        how,
+        8192,
+    )
+    .expect("near-unit y drift with x scale");
+    assert_eq!(
+        (drift_x.plan(), drift_y.plan()),
+        (
+            super::ResamplePlan::SingleX,
+            super::ResamplePlan::YFirst((1920, 2160)),
+        )
+    );
+}

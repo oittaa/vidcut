@@ -416,6 +416,51 @@ fn make_pattern_texture(
     tex
 }
 
+fn render_resample_pair(
+    gpu: &super::super::Gpu,
+    scratch: &mut super::super::blur::ResampleScratch,
+    src: &super::super::blur::Texture,
+    (src_sz, dst_sz): ((u32, u32), (u32, u32)),
+    level: vidcut_core::place::Level,
+    filter: vidcut_core::model::ResizeFilter,
+) -> (Vec<f32>, Vec<f32>) {
+    let max_tex = gpu.device.limits().max_texture_dimension_2d;
+    let kernel = super::super::filter_kernel(filter) | super::super::WIDENS;
+    let bounds = [0, 0, dst_sz.0 as i32, dst_sz.1 as i32];
+    let spec = super::super::blur::ResampleSpec::of_level(
+        &level,
+        src_sz,
+        bounds,
+        (kernel, 0, 0, false),
+        max_tex,
+    )
+    .expect("separable spec");
+    let dst_1d = super::super::blur::Texture::new(gpu, dst_sz);
+    let dst_2d = super::super::blur::Texture::new(gpu, dst_sz);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    let pre = scratch.resample(gpu, &src.view, &spec, &mut enc);
+    let b1 = super::super::blur::whole_bind_at(
+        gpu,
+        &pre.view,
+        src_sz,
+        level,
+        kernel | super::super::PRE_RESAMPLED,
+        spec.origin,
+    );
+    let b2 = super::super::blur::whole_bind_at(gpu, &src.view, src_sz, level, kernel, [0, 0]);
+    for (to, bind) in [(&dst_1d.view, &b1), (&dst_2d.view, &b2)] {
+        let mut pass = super::super::mix::begin(&mut enc, to, Some(wgpu::Color::BLACK));
+        pass.set_pipeline(&gpu.wide_drawing.placed);
+        bind.set(&mut pass);
+        pass.draw(0..3, 0..1);
+    }
+    gpu.submit([enc.finish()]);
+    (
+        read_wide_texture(gpu, &dst_1d.texture, dst_sz),
+        read_wide_texture(gpu, &dst_2d.texture, dst_sz),
+    )
+}
+
 #[test]
 #[ignore]
 fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns() {
@@ -463,42 +508,10 @@ fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns(
         ((32, 24), (48, 64), rot270, F::Sinc),
     ];
     let mut scratch = super::super::blur::ResampleScratch::default();
-    let max_tex = on.gpu.device.limits().max_texture_dimension_2d;
     for (src_sz, dst_sz, level, filter) in cases {
         let src = make_pattern_texture(&on.gpu, src_sz);
-        let kernel = super::super::filter_kernel(filter) | super::super::WIDENS;
-        let bounds = [0, 0, dst_sz.0 as i32, dst_sz.1 as i32];
-        let spec = super::super::blur::ResampleSpec::of_level(
-            &level,
-            src_sz,
-            bounds,
-            (kernel, 0, 0, false),
-            max_tex,
-        )
-        .expect("separable spec");
-        let dst_1d = super::super::blur::Texture::new(&on.gpu, dst_sz);
-        let dst_2d = super::super::blur::Texture::new(&on.gpu, dst_sz);
-        let mut enc = on.gpu.device.create_command_encoder(&Default::default());
-        let pre = scratch.resample(&on.gpu, &src.view, &spec, &mut enc);
-        let b1 = super::super::blur::whole_bind_at(
-            &on.gpu,
-            &pre.view,
-            src_sz,
-            level,
-            kernel | super::super::PRE_RESAMPLED,
-            spec.origin,
-        );
-        let b2 =
-            super::super::blur::whole_bind_at(&on.gpu, &src.view, src_sz, level, kernel, [0, 0]);
-        for (to, bind) in [(&dst_1d.view, &b1), (&dst_2d.view, &b2)] {
-            let mut pass = super::super::mix::begin(&mut enc, to, Some(wgpu::Color::BLACK));
-            pass.set_pipeline(&on.gpu.wide_drawing.placed);
-            bind.set(&mut pass);
-            pass.draw(0..3, 0..1);
-        }
-        on.gpu.submit([enc.finish()]);
-        let a = read_wide_texture(&on.gpu, &dst_1d.texture, dst_sz);
-        let b = read_wide_texture(&on.gpu, &dst_2d.texture, dst_sz);
+        let (a, b) =
+            render_resample_pair(&on.gpu, &mut scratch, &src, (src_sz, dst_sz), level, filter);
         let max_diff = a
             .iter()
             .zip(&b)
@@ -651,5 +664,72 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
                 "{filter:?} turns={turns} max_diff={max_diff:.2e}"
             );
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
+    use vidcut_core::model::ResizeFilter as F;
+    use vidcut_core::place::Level;
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let mut scratch = super::super::blur::ResampleScratch::default();
+    let mut rot90 = Level::centered((64, 16), (16, 16));
+    rot90.back = [0.0, 1.0 / 16.0, 0.0, -1.0 / 16.0, 0.0, 1.0, 0.0, 0.0];
+    let mut rot270 = Level::centered((64, 32), (16, 16));
+    rot270.back = [0.0, -1.0 / 16.0, 1.0, 1.0 / 16.0, 0.0, 0.0, 0.0, 0.0];
+    let cases = [
+        ((64, 16), (16, 16), rot90, F::Sharper),
+        ((64, 16), (16, 16), rot90, F::Bicubic),
+        ((64, 16), (16, 16), rot90, F::Sinc),
+        ((64, 32), (16, 16), rot270, F::Lanczos),
+    ];
+    for (src_sz, dst_sz, level, filter) in cases {
+        let src = make_pattern_texture(&on.gpu, src_sz);
+        let (a, b) =
+            render_resample_pair(&on.gpu, &mut scratch, &src, (src_sz, dst_sz), level, filter);
+        let max_diff = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff < 5e-5, "{filter:?} max_diff={max_diff:.2e}");
+    }
+    let imp = super::super::blur::Texture::new(&on.gpu, (64, 16));
+    let raw: Vec<u8> = (0..16u32)
+        .flat_map(|y| {
+            (0..64u32).flat_map(move |x| {
+                let r = if x == 16 { 1.0f32 } else { 0.0 };
+                let g = if y == 8 { 1.0f32 } else { 0.0 };
+                [r, g, 0.0, 1.0].into_iter().flat_map(f32::to_le_bytes)
+            })
+        })
+        .collect();
+    on.gpu.queue.write_texture(
+        imp.texture.as_image_copy(),
+        &raw,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(64 * 16),
+            rows_per_image: Some(16),
+        },
+        imp.texture.size(),
+    );
+    let (out_1d, out_2d) = render_resample_pair(
+        &on.gpu,
+        &mut scratch,
+        &imp,
+        ((64, 16), (16, 16)),
+        rot90,
+        F::Box,
+    );
+    for out in [out_1d, out_2d] {
+        let px = |x: usize, y: usize| [out[(y * 16 + x) * 4], out[(y * 16 + x) * 4 + 1]];
+        assert_eq!(
+            (px(7, 4), px(6, 4), px(8, 4)),
+            ([0.25, 1.0], [0.25, 0.0], [0.25, 0.0])
+        );
     }
 }
