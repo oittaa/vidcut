@@ -7,8 +7,8 @@ use crate::request::NodeInput;
 use super::effects::{OnFrame, Work, Working};
 use super::masks::{MaskBase, Masks, Picturing, Shaping};
 use super::nodes::{
-    Escaping, Fold, FoldStep, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising, Op, Painting,
-    Program, Rippling, Skying, Stage,
+    Escaping, Fold, FoldStep, GeneratorPost, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising,
+    Op, Painting, Program, Rippling, Skying, Stage,
 };
 use super::tracker::{cornered, matched};
 use super::transform::frame_back;
@@ -721,14 +721,18 @@ fn plain(stages: &mut Vec<Stage>, regs: &mut Registers, m: Fore, size: (f64, f64
 }
 
 impl Merge {
-    pub fn lookup(&self, (w, h): (f64, f64)) -> Option<[f64; 6]> {
+    pub fn lookup(&self, size: (f64, f64)) -> Option<[f64; 6]> {
+        self.lookup_sized(size, size)
+    }
+
+    pub fn lookup_sized(&self, (bw, bh): (f64, f64), (fw, fh): (f64, f64)) -> Option<[f64; 6]> {
         let s = self.scale();
         if s <= 0.0 || !s.is_finite() {
             return None;
         }
         let [cx, cy] = self.middle();
-        let c = [cx * w, (1.0 - cy) * h];
-        let m = [w / 2.0, h / 2.0];
+        let c = [cx * bw, (1.0 - cy) * bh];
+        let m = [fw / 2.0, fh / 2.0];
         let (sin, cos) = self.turn().to_radians().sin_cos();
         let [fx, fy] =
             [self.flip_horizontal, self.flip_vertical].map(|f| if f { -1.0 } else { 1.0 });
@@ -839,6 +843,17 @@ impl Registers {
         self.left.len() - 1
     }
 
+    fn opt_size(&self, r: usize) -> Option<(u32, u32)> {
+        self.sizes.get(r).copied().flatten()
+    }
+
+    fn size_of(&self, r: usize, fallback: (f64, f64)) -> (f64, f64) {
+        match self.opt_size(r) {
+            Some((w, h)) => (f64::from(w), f64::from(h)),
+            None => fallback,
+        }
+    }
+
     fn taken(&mut self) -> usize {
         self.taken_sized(None)
     }
@@ -849,10 +864,10 @@ impl Registers {
         }
     }
 
-    fn written(&mut self, from: usize) -> usize {
+    fn written_sized(&mut self, from: usize, size: Option<(u32, u32)>) -> usize {
         match self.read(from) {
             true => from,
-            false => self.taken(),
+            false => self.taken_sized(size),
         }
     }
 }
@@ -869,18 +884,18 @@ fn masked(
     regs: &mut Registers,
     made: usize,
     (shaped, mixed): (Masks, f64),
-    size: (f64, f64),
+    (opt_size, size): (Option<(u32, u32)>, (f64, f64)),
 ) -> usize {
     if shaped.is_empty() && mixed == 1.0 {
         return made;
     }
-    let clear = regs.taken();
+    let clear = regs.taken_sized(opt_size);
     stages.push(Stage {
         op: Op::Clear,
         from: Vec::new(),
         to: clear,
     });
-    let out = regs.taken();
+    let out = regs.taken_sized(opt_size);
     stages.push(Stage {
         op: Op::Merge(Merging::of(&Merge::default(), mixed, size, shaped)),
         from: vec![clear, made],
@@ -910,29 +925,26 @@ pub fn composed(
         canvas: [w, h],
         back: frame_back((w, h)),
     };
-    let masks_on = |n: &Node, input: NodeInput| -> Vec<Shaping> {
-        c.masks_on(n, input)
-            .into_iter()
-            .filter(|m| !m.pass_through)
-            .filter_map(|m| {
-                let mask = m.tool.mask()?;
-                let bases = MaskBase::all(m, c, (w, h), &|p: &Pattern| p.area_at(source));
-                Some(Shaping::of(mask, &m.tool, (w, h), &bases))
-            })
-            .collect()
-    };
-    let masks = |n: &Node| masks_on(n, NodeInput::EffectMask);
-    let work = |n: &Node, shaped: Masks, mix: f64, held: i64| {
+    let work = |n: &Node, shaped: Masks, mix: f64, held: i64, (ww, wh): (f64, f64)| {
         let mut working = match &n.tool {
             _ if n.pass_through => return None,
-            Tool::Blur(b) => Working::of_blur(b, mix, w)?,
+            Tool::Blur(b) => Working::of_blur(b, mix, ww)?,
             Tool::Effect(kind) => {
                 let effect = Effect {
                     kind: kind.clone(),
                     blend: Some(mix),
                     ..EffectType::of(kind).made()
                 };
-                let mut working = Working::of(&effect, &OnFrame { held, ..on })?;
+                let at = OnFrame {
+                    size: [ww, wh],
+                    middle: [ww / 2.0, wh / 2.0],
+                    fit: [0.0, 0.0, ww, wh],
+                    canvas: [ww, wh],
+                    back: frame_back((ww, wh)),
+                    held,
+                    ..on
+                };
+                let mut working = Working::of(&effect, &at)?;
                 if let (Work::Blur(b), false) = (&mut working.work, n.blur_alpha) {
                     b.across[3] = 0.0;
                     b.down[3] = 0.0;
@@ -962,6 +974,61 @@ pub fn composed(
                     .and_then(|j| made[j].clone())
             })
             .collect();
+        let own_opt_size = match &n.tool {
+            t if t.image().is_some() => t.image().and_then(|img| img.custom_size((w, h))),
+            Tool::Blur(_) | Tool::Effect(_) | Tool::Merge(_) => inputs
+                .first()
+                .and_then(|f| f.as_ref())
+                .and_then(reg_of)
+                .and_then(|r| regs.opt_size(r)),
+            _ => None,
+        };
+        let own_size = own_opt_size
+            .map(|(ow, oh)| (f64::from(ow), f64::from(oh)))
+            .unwrap_or((w, h));
+        let fore_opt_size = inputs
+            .get(1)
+            .and_then(|f| f.as_ref())
+            .and_then(reg_of)
+            .and_then(|r| regs.opt_size(r));
+        let custom_merge = matches!(&n.tool, Tool::Merge(_))
+            && (own_opt_size.is_some() || fore_opt_size.is_some());
+        let mut bitmap_pics: Vec<usize> = Vec::new();
+        let mut shapes_on = |input: NodeInput, target_size: (f64, f64)| -> Vec<Shaping> {
+            c.masks_on(n, input)
+                .into_iter()
+                .filter(|m| !m.pass_through)
+                .filter_map(|m| match &m.tool {
+                    Tool::Bitmap(b) => {
+                        let from = m
+                            .input
+                            .as_deref()
+                            .and_then(|src| c.index(src))
+                            .and_then(|j| made[j].clone())
+                            .map(|f| {
+                                let r = plain(&mut stages, &mut regs, f, (w, h));
+                                bitmap_pics.push(r);
+                                r
+                            });
+                        Some(Shaping::of_bitmap(b, from, target_size.0))
+                    }
+                    _ => {
+                        let mask = m.tool.mask()?;
+                        let bases =
+                            MaskBase::all(m, c, target_size, &|p: &Pattern| p.area_at(source));
+                        Some(Shaping::of(mask, &m.tool, target_size, &bases))
+                    }
+                })
+                .collect()
+        };
+        let effect_shapes = shapes_on(NodeInput::EffectMask, own_size);
+        let noise_maps = match &n.tool {
+            Tool::FastNoise(_) => [
+                shapes_on(NodeInput::DetailMap, own_size),
+                shapes_on(NodeInput::BrightnessMap, own_size),
+            ],
+            _ => [Vec::new(), Vec::new()],
+        };
         let pictured = c
             .mask_picture(n)
             .map(|p| c.index(&p.name).and_then(|j| made[j].clone()));
@@ -969,7 +1036,7 @@ pub fn composed(
         let picture = pictured.map(|r| match r {
             Some(r) => (r, false),
             None => {
-                let r = regs.taken();
+                let r = regs.taken_sized(own_opt_size);
                 stages.push(Stage {
                     op: Op::Clear,
                     from: Vec::new(),
@@ -979,7 +1046,7 @@ pub fn composed(
             }
         });
         let shaped = Masks {
-            shapes: masks(n),
+            shapes: effect_shapes,
             picture: picture.map(|(from, _)| Picturing::of(n, from)),
         };
         let multiplied =
@@ -988,7 +1055,9 @@ pub fn composed(
             true => (Masks::default(), 1.0, Some((shaped, n.mixed()))),
             false => (shaped, n.mixed(), None),
         };
-        let slot = chain_slot(n, &inputs, (&shaped, mix));
+        let slot = (!custom_merge)
+            .then(|| chain_slot(n, &inputs, (&shaped, mix)))
+            .flatten();
         let mut chain = None;
         let mut came: Vec<Option<usize>> = Vec::new();
         for (k, input) in inputs.into_iter().enumerate() {
@@ -1008,7 +1077,7 @@ pub fn composed(
             false => came.get(k).copied().flatten().map(Fore::Reg),
         };
         let built = match &n.tool {
-            Tool::Merge(m) if !n.pass_through => match (first, taken(1)) {
+            Tool::Merge(m) if !n.pass_through && !custom_merge => match (first, taken(1)) {
                 (Some(b), Some(f)) => Some(merge_tree(m, (b, f), (shaped.clone(), mix), (w, h))),
                 _ => None,
             },
@@ -1026,9 +1095,42 @@ pub fn composed(
         let result = match &n.tool {
             _ if built.is_some() => None,
             Tool::MediaIn if n.pass_through => Some(0),
-            Tool::MediaIn => Some(masked(&mut stages, &mut regs, 0, (shaped, mix), (w, h))),
+            Tool::MediaIn => Some(masked(
+                &mut stages,
+                &mut regs,
+                0,
+                (shaped, mix),
+                (None, (w, h)),
+            )),
             Tool::MediaOut => {
-                out = first;
+                out = first.map(|r| match regs.opt_size(r) {
+                    None => r,
+                    Some(_) => {
+                        let fore_size = regs.size_of(r, (w, h));
+                        let last = regs.read(r);
+                        let clear = regs.taken();
+                        stages.push(Stage {
+                            op: Op::Clear,
+                            from: Vec::new(),
+                            to: clear,
+                        });
+                        let placed = regs.taken();
+                        stages.push(Stage {
+                            op: Op::Merge(Merging::of_sized(
+                                &Merge::default(),
+                                1.0,
+                                (w, h),
+                                fore_size,
+                                Masks::default(),
+                            )),
+                            from: vec![clear, r],
+                            to: placed,
+                        });
+                        regs.freed(clear, true);
+                        regs.freed(r, last);
+                        placed
+                    }
+                });
                 None
             }
             Tool::TextPlus(_) if n.pass_through => {
@@ -1097,87 +1199,179 @@ pub fn composed(
                     to
                 });
                 released(&mut regs, &came);
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (None, (w, h)),
+                ))
             }
-            Tool::Background(_) if n.pass_through => None,
+            Tool::Background(b) if n.pass_through || !b.image.active_at(frame) => None,
             Tool::Background(b) => {
-                let to = regs.taken();
-                let painting = Painting::of(b, (w, h));
+                let to = regs.taken_sized(own_opt_size);
+                let painting = Painting::of(b, own_size);
                 stages.push(Stage {
-                    op: Op::Make(Box::new(Making::Background(painting))),
+                    op: Op::Make(
+                        Box::new(Making::Background(painting)),
+                        GeneratorPost::of(&b.image),
+                    ),
                     from: Vec::new(),
                     to,
                 });
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (own_opt_size, own_size),
+                ))
             }
-            Tool::DaySky(_) if n.pass_through => None,
+            Tool::DaySky(s) if n.pass_through || !s.image.active_at(frame) => None,
             Tool::DaySky(s) => {
-                let to = regs.taken();
+                let to = regs.taken_sized(own_opt_size);
                 stages.push(Stage {
-                    op: Op::Make(Box::new(Making::DaySky(Skying::of(s)))),
+                    op: Op::Make(
+                        Box::new(Making::DaySky(Skying::of(s))),
+                        GeneratorPost::of(&s.image),
+                    ),
                     from: Vec::new(),
                     to,
                 });
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (own_opt_size, own_size),
+                ))
             }
-            Tool::Mandelbrot(_) if n.pass_through => None,
+            Tool::Mandelbrot(m) if n.pass_through || !m.image.active_at(frame) => None,
             Tool::Mandelbrot(m) => {
-                let to = regs.taken();
-                let escaping = Escaping::of(m, (w, h));
+                let to = regs.taken_sized(own_opt_size);
+                let escaping = Escaping::of(m, own_size);
                 stages.push(Stage {
-                    op: Op::Make(Box::new(Making::Mandelbrot(escaping))),
+                    op: Op::Make(
+                        Box::new(Making::Mandelbrot(escaping)),
+                        GeneratorPost::of(&m.image),
+                    ),
                     from: Vec::new(),
                     to,
                 });
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (own_opt_size, own_size),
+                ))
             }
-            Tool::Plasma(_) if n.pass_through => None,
+            Tool::Plasma(p) if n.pass_through || !p.image.active_at(frame) => None,
             Tool::Plasma(p) => {
-                let to = regs.taken();
-                let rippling = Rippling::of(p, (w, h));
+                let to = regs.taken_sized(own_opt_size);
+                let rippling = Rippling::of(p, own_size);
                 stages.push(Stage {
-                    op: Op::Make(Box::new(Making::Plasma(rippling))),
+                    op: Op::Make(
+                        Box::new(Making::Plasma(rippling)),
+                        GeneratorPost::of(&p.image),
+                    ),
                     from: Vec::new(),
                     to,
                 });
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (own_opt_size, own_size),
+                ))
             }
-            Tool::FastNoise(_) if n.pass_through => None,
+            Tool::FastNoise(f) if n.pass_through || !f.image.active_at(frame) => None,
             Tool::FastNoise(f) => {
-                let maps = [NodeInput::DetailMap, NodeInput::BrightnessMap].map(|input| {
+                let maps = noise_maps.map(|shapes| {
                     let shaped = Masks {
-                        shapes: masks_on(n, input),
+                        shapes,
                         picture: None,
                     };
                     if shaped.is_empty() {
                         return None;
                     }
-                    let white = regs.taken();
+                    let white = regs.taken_sized(own_opt_size);
                     let lit = Background {
                         top_left: Some([1.0; 4]),
                         ..Background::default()
                     };
                     stages.push(Stage {
-                        op: Op::Make(Box::new(Making::Background(Painting::of(&lit, (w, h))))),
+                        op: Op::Make(
+                            Box::new(Making::Background(Painting::of(&lit, own_size))),
+                            GeneratorPost::default(),
+                        ),
                         from: Vec::new(),
                         to: white,
                     });
-                    Some(masked(&mut stages, &mut regs, white, (shaped, 1.0), (w, h)))
+                    Some(masked(
+                        &mut stages,
+                        &mut regs,
+                        white,
+                        (shaped, 1.0),
+                        (own_opt_size, own_size),
+                    ))
                 });
-                let to = regs.taken();
+                let to = regs.taken_sized(own_opt_size);
                 let from: Vec<usize> = maps.iter().flatten().copied().collect();
-                let noising = Noising::of(f, (w, h), frame, maps.map(|m| m.is_some()));
+                let noising = Noising::of(f, own_size, frame, maps.map(|m| m.is_some()));
                 stages.push(Stage {
-                    op: Op::Make(Box::new(Making::Noise(noising))),
+                    op: Op::Make(
+                        Box::new(Making::Noise(noising)),
+                        GeneratorPost::of(&f.image),
+                    ),
                     from: from.clone(),
                     to,
                 });
                 for r in from {
                     regs.freed(r, true);
                 }
-                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+                Some(masked(
+                    &mut stages,
+                    &mut regs,
+                    to,
+                    (shaped, mix),
+                    (own_opt_size, own_size),
+                ))
             }
-            t if !t.gives_from(&gives) => None,
+            t if !t.gives_from(&gives) => {
+                released(&mut regs, &came);
+                None
+            }
+            Tool::Merge(m) if !n.pass_through && custom_merge => {
+                match (first, came.get(1).copied().flatten()) {
+                    (Some(b), Some(f)) => {
+                        let back_size = regs.size_of(b, (w, h));
+                        let fore_size = regs.size_of(f, (w, h));
+                        let last = [regs.read(b), regs.read(f)];
+                        let to = regs.taken_sized(own_opt_size);
+                        stages.push(Stage {
+                            op: Op::Merge(Merging::of_sized(m, mix, back_size, fore_size, shaped)),
+                            from: vec![b, f],
+                            to,
+                        });
+                        regs.freed(b, last[0] && f != b);
+                        regs.freed(f, last[1]);
+                        Some(to)
+                    }
+                    (Some(b), None) => {
+                        regs.read(b);
+                        Some(b)
+                    }
+                    (None, f) => {
+                        if let Some(f) = f {
+                            let last = regs.read(f);
+                            regs.freed(f, last);
+                        }
+                        None
+                    }
+                }
+            }
             Tool::Tracker(t) if t.operation().takes_corners() && !n.pass_through => {
                 first.map(|b| {
                     let f = came.get(1).copied().flatten();
@@ -1257,14 +1451,14 @@ pub fn composed(
                     regs.freed(f, last && f != b);
                 }
             }),
-            _ => first.map(
-                |r| match work(n, shaped, mix, held.get(i).copied().unwrap_or(0)) {
+            _ => first.map(|r| {
+                match work(n, shaped, mix, held.get(i).copied().unwrap_or(0), own_size) {
                     None => {
                         regs.read(r);
                         r
                     }
                     Some(working) => {
-                        let to = regs.written(r);
+                        let to = regs.written_sized(r, own_opt_size);
                         stages.push(Stage {
                             op: Op::Work(working),
                             from: vec![r],
@@ -1272,11 +1466,13 @@ pub fn composed(
                         });
                         to
                     }
-                },
-            ),
+                }
+            }),
         };
         let result = match built {
-            Some(tree) if holds[i] && outer.is_none() && picture.is_none() => {
+            Some(tree)
+                if holds[i] && outer.is_none() && picture.is_none() && bitmap_pics.is_empty() =>
+            {
                 for r in tree.all_reads() {
                     regs.hold(r, uses[i] - 1);
                 }
@@ -1291,13 +1487,22 @@ pub fn composed(
             None => result.map(Fore::Reg),
         };
         let result = match (result, outer) {
-            (Some(Fore::Reg(r)), Some(outer)) => {
-                Some(Fore::Reg(masked(&mut stages, &mut regs, r, outer, (w, h))))
-            }
+            (Some(Fore::Reg(r)), Some(outer)) => Some(Fore::Reg(masked(
+                &mut stages,
+                &mut regs,
+                r,
+                outer,
+                (own_opt_size, own_size),
+            ))),
             (result, _) => result,
         };
         if let Some((r, own)) = picture {
             let last = own || regs.read(r);
+            let kept = matches!(result, Some(Fore::Reg(k)) if k == r);
+            regs.freed(r, last && !kept);
+        }
+        for r in bitmap_pics {
+            let last = regs.read(r);
             let kept = matches!(result, Some(Fore::Reg(k)) if k == r);
             regs.freed(r, last && !kept);
         }

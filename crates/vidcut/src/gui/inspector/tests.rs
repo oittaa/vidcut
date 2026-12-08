@@ -81,4 +81,20 @@ mod suite {
         assert_eq!(Field::Pitch.read(&p, &shape, Some(0)), 0.25);
         assert_eq!(Field::Yaw.read(&p, &shape, Some(0)), -0.5);
     }
+
+    #[test]
+    fn image_frame_default_and_clamp_respect_opposite_bound() {
+        use super::super::nodes::{image_frame_clamped, image_frame_default};
+
+        assert_eq!(image_frame_default(None, false), 0);
+        assert_eq!(image_frame_default(None, true), 0);
+        assert_eq!(image_frame_default(Some(10), true), 10);
+        assert_eq!(image_frame_default(Some(-10), true), 0);
+        assert_eq!(image_frame_default(Some(-5), false), -5);
+        assert_eq!(image_frame_default(Some(20), false), 0);
+        assert_eq!(image_frame_clamped(5, Some(10), true), 10);
+        assert_eq!(image_frame_clamped(15, Some(10), true), 15);
+        assert_eq!(image_frame_clamped(5, Some(-5), false), -5);
+        assert_eq!(image_frame_clamped(-8, Some(-5), false), -8);
+    }
 }

@@ -6953,6 +6953,9 @@ pub enum Request {
         /// `false` is Data Level Scopes, the default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         video_levels: Option<bool>,
+        /// Low Pass Filter across all scopes to smooth high-frequency noise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        low_pass: Option<bool>,
         /// What the Waveform shows: `y`, `cbcr` or `rgb`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waveform_mode: Option<crate::preferences::WaveformMode>,
@@ -6965,22 +6968,94 @@ pub enum Request {
         /// In RGB mode, the Waveform shows blue.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waveform_blue: Option<bool>,
+        /// Colorize the Waveform trace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_colorize: Option<bool>,
+        /// Draw unfiltered peak extents on the Waveform.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_extents: Option<bool>,
+        /// Waveform trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_brightness: Option<f64>,
+        /// Waveform graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waveform_graticule: Option<f64>,
         /// What the Parade shows side by side: `rgb`, `yrgb` or `ycbcr`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parade_mode: Option<crate::preferences::ParadeMode>,
+        /// Colorize the Parade channels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_colorize: Option<bool>,
+        /// Draw unfiltered peak extents on the Parade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_extents: Option<bool>,
+        /// Parade trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_brightness: Option<f64>,
+        /// Parade graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parade_graticule: Option<f64>,
         /// The Vectorscope shows a line at the skin tone angle.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         skin_tone: Option<bool>,
+        /// Colorize the Vectorscope trace by chroma hue.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_colorize: Option<bool>,
+        /// Draw unfiltered outer chroma extents on the Vectorscope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_extents: Option<bool>,
+        /// Vectorscope trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_brightness: Option<f64>,
+        /// Vectorscope graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_graticule: Option<f64>,
+        /// Zoom the Vectorscope to 200%.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_zoom: Option<bool>,
+        /// Show the Vectorscope outer circle, crosshairs and targets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_show_graticule: Option<bool>,
+        /// Tonal range of pixels plotted in the Vectorscope: `all`, `low`, `mid` or `high`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_tone: Option<crate::preferences::VectorscopeTone>,
+        /// Upper luma limit of the Vectorscope Low range, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_low: Option<f64>,
+        /// Lower luma limit of the Vectorscope High range, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vectorscope_high: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         histogram: Option<bool>,
         /// The bands of the Histogram: `rgb` or `yrgb`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         histogram_mode: Option<crate::preferences::HistogramMode>,
+        /// Histogram vertical gain, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        histogram_gain: Option<f64>,
+        /// Histogram graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        histogram_graticule: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chromaticity: Option<bool>,
         /// The graph of the CIE Chromaticity scope: `xy` or `uv`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chromaticity_mode: Option<crate::preferences::ChromaticityMode>,
+        /// Additional comparison gamut triangle on the CIE Chromaticity scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_gamut: Option<crate::preferences::ChromaticityGamut>,
+        /// CIE Chromaticity trace brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_brightness: Option<f64>,
+        /// CIE Chromaticity graticule brightness, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_graticule: Option<f64>,
+        /// Zoom the CIE Chromaticity graph to 200%.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_zoom: Option<bool>,
+        /// Show the CIE Chromaticity grid, ticks and axis labels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chromaticity_show_graticule: Option<bool>,
     },
     /// Full screen or the enhanced viewer.
     /// `full_screen` fills the display with the viewer (Shift+F).
@@ -7407,6 +7482,22 @@ pub enum Request {
         /// of the Hue and Sat curves. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve_mode: Option<CurveMode>,
+        /// Show collinear Bezier handles on the selected anchor of the Custom
+        /// curves (`Editable Splines`). Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_splines: Option<bool>,
+        /// Which histogram the Curves palette draws behind the editor: `off`,
+        /// `input` (default) or `output`. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_histogram: Option<CurveHistogram>,
+        /// Open the Curves palette in its floating window (`Expand`). Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_expanded: Option<bool>,
+        /// The Soft Clip channel that the Curves palette edits, and its link.
+        /// Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soft_clip: Option<SoftClipEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7725,6 +7816,21 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The Offline Reference Clip comparison overlay of the Edit page
+    /// Timeline Viewer. Each value left out stays. Answers what `gui.state`
+    /// does.
+    #[serde(rename = "gui.offline_ref")]
+    GuiOfflineRef {
+        /// Comparison mode: `off`, `wipe`, `mix` or `difference`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compare: Option<OfflineCompare>,
+        /// Wipe split or mix blend position, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// Swap the timeline and offline reference sides in `wipe` or `mix`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<bool>,
+    },
     /// The layout of the `edit` page, as the Workspace menu sets it.
     /// `dual_screen` shows the page on two screens: the viewers, the
     /// Inspector and the timeline on the first, and the Media Pool, the

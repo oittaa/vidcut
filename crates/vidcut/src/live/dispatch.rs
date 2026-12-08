@@ -82,16 +82,41 @@ impl Live {
                 vectorscope,
                 scale,
                 video_levels,
+                low_pass,
                 waveform_mode,
                 waveform_red,
                 waveform_green,
                 waveform_blue,
+                waveform_colorize,
+                waveform_extents,
+                waveform_brightness,
+                waveform_graticule,
                 parade_mode,
+                parade_colorize,
+                parade_extents,
+                parade_brightness,
+                parade_graticule,
                 skin_tone,
+                vectorscope_colorize,
+                vectorscope_extents,
+                vectorscope_brightness,
+                vectorscope_graticule,
+                vectorscope_zoom,
+                vectorscope_show_graticule,
+                vectorscope_tone,
+                vectorscope_low,
+                vectorscope_high,
                 histogram,
                 histogram_mode,
+                histogram_gain,
+                histogram_graticule,
                 chromaticity,
                 chromaticity_mode,
+                chromaticity_gamut,
+                chromaticity_brightness,
+                chromaticity_graticule,
+                chromaticity_zoom,
+                chromaticity_show_graticule,
             } => {
                 let patch = vidcut_core::preferences::ScopesPatch {
                     waveform,
@@ -99,16 +124,41 @@ impl Live {
                     vectorscope,
                     scale,
                     video_levels,
+                    low_pass,
                     waveform_mode,
                     waveform_red,
                     waveform_green,
                     waveform_blue,
+                    waveform_colorize,
+                    waveform_extents,
+                    waveform_brightness,
+                    waveform_graticule,
                     parade_mode,
+                    parade_colorize,
+                    parade_extents,
+                    parade_brightness,
+                    parade_graticule,
                     skin_tone,
+                    vectorscope_colorize,
+                    vectorscope_extents,
+                    vectorscope_brightness,
+                    vectorscope_graticule,
+                    vectorscope_zoom,
+                    vectorscope_show_graticule,
+                    vectorscope_tone,
+                    vectorscope_low,
+                    vectorscope_high,
                     histogram,
                     histogram_mode,
+                    histogram_gain,
+                    histogram_graticule,
                     chromaticity,
                     chromaticity_mode,
+                    chromaticity_gamut,
+                    chromaticity_brightness,
+                    chromaticity_graticule,
+                    chromaticity_zoom,
+                    chromaticity_show_graticule,
                 };
                 match crate::preferences::set_scopes(patch, envelope.dry_run) {
                     Ok(v) => {
@@ -827,6 +877,10 @@ impl Live {
                 primaries,
                 curve,
                 curve_mode,
+                curve_splines,
+                curve_histogram,
+                curve_expanded,
+                soft_clip,
                 window,
                 tracker_finds,
                 tracker_frame,
@@ -848,6 +902,10 @@ impl Live {
                     .chain(primaries.map(GuiChange::Primaries))
                     .chain(curve.map(GuiChange::Curve))
                     .chain(curve_mode.map(GuiChange::CurveMode))
+                    .chain(curve_splines.map(GuiChange::CurveSplines))
+                    .chain(curve_histogram.map(GuiChange::CurveHistogram))
+                    .chain(curve_expanded.map(GuiChange::CurveExpanded))
+                    .chain(soft_clip.map(GuiChange::SoftClip))
                     .chain(window.map(GuiChange::Window))
                     .chain(tracker_finds.map(GuiChange::TrackerFinds))
                     .chain(tracker_frame.map(GuiChange::TrackerFrame))
@@ -1043,6 +1101,21 @@ impl Live {
             ),
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
+            Request::GuiOfflineRef {
+                compare,
+                position,
+                invert,
+            } => {
+                if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("position must be from 0 to 1")));
+                }
+                let change = GuiChange::OfflineRef {
+                    compare,
+                    position,
+                    invert,
+                };
+                self.gui_change(vec![change], |s| json!(s))
             }
             Request::GuiWorkspace {
                 dual_screen,

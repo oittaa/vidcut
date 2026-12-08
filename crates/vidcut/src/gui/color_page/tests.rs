@@ -112,6 +112,47 @@ mod suite {
     }
 
     #[test]
+    fn qualified_and_qualifier_changes_handle_matte_finesse_fields() {
+        use vidcut_core::model::MorphMode;
+
+        let from = Qualifier::default();
+        let changes = [
+            Change {
+                field: "qualifier_blur_radius",
+                value: ChangeValue::Float(25.0),
+            },
+            Change {
+                field: "qualifier_clean_black",
+                value: ChangeValue::Float(20.0),
+            },
+            Change {
+                field: "qualifier_clean_white",
+                value: ChangeValue::Float(35.0),
+            },
+            Change {
+                field: "qualifier_morph_mode",
+                value: ChangeValue::MorphMode(MorphMode::Closing),
+            },
+            Change {
+                field: "qualifier_morph_radius",
+                value: ChangeValue::Float(50.0),
+            },
+        ];
+        let to = changes.iter().fold(from.clone(), qualified);
+        let diff = qualifier_changes(&from, &to);
+        assert_eq!(diff.len(), 5);
+        assert_eq!(diff["qualifier_blur_radius"], json!(25.0));
+        assert_eq!(diff["qualifier_clean_black"], json!(20.0));
+        assert_eq!(diff["qualifier_clean_white"], json!(35.0));
+        assert_eq!(diff["qualifier_morph_mode"], json!("closing"));
+        assert_eq!(diff["qualifier_morph_radius"], json!(50.0));
+        assert_eq!(usual("qualifier_blur_radius"), 0.0);
+        assert_eq!(usual("qualifier_clean_black"), 0.0);
+        assert_eq!(usual("qualifier_clean_white"), 0.0);
+        assert_eq!(usual("qualifier_morph_radius"), 0.0);
+    }
+
+    #[test]
     fn badges_reflect_primaries_log_auto_and_curves_without_no_badge_fields() {
         let mut c = Corrector {
             pivot: 0.5,
@@ -209,5 +250,94 @@ mod suite {
             ),
             9
         );
+    }
+
+    #[test]
+    fn curves_badge_differences_and_reset_cover_soft_clip_and_handles() {
+        use super::super::model::curves_reset;
+        use vidcut_core::model::SoftClip;
+        use vidcut_core::request::CurveMode;
+
+        let base = Corrector::default();
+        let mut with_sc = base.clone();
+        with_sc.soft_clip.high_soft = [1.0, 0.0, 0.0];
+        assert_eq!(corrector_badges(&with_sc), (false, false, false, true));
+        let diff_sc = differences(&base, &with_sc);
+        assert_eq!(diff_sc.len(), 1);
+        assert_eq!(diff_sc["soft_clip_high_soft"], json!([1.0, 0.0, 0.0]));
+
+        let mut with_handles = base.clone();
+        with_handles.curve_handles[0] = vec![[[0.0, 0.0], [0.2, 0.5]], [[-0.2, -0.2], [0.0, 0.0]]];
+        assert_eq!(corrector_badges(&with_handles), (false, false, false, true));
+        let diff_h = differences(&base, &with_handles);
+        assert_eq!(diff_h.len(), 1);
+        assert!(diff_h.contains_key("curve_handles"));
+
+        let mut both = with_sc;
+        both.curve_handles = with_handles.curve_handles;
+        let cleared = curves_reset(CurveMode::Custom)
+            .into_iter()
+            .fold(both, |g, c| changed_corrector(g, c.field, c.value));
+        assert_eq!(cleared.soft_clip, SoftClip::default());
+        assert_eq!(cleared.curve_handles, base.curve_handles);
+    }
+
+    #[test]
+    fn graded_is_stale_on_landing_timeout_node_or_keyframe_change() {
+        use super::super::model::{Graded, LANDING};
+        use super::super::palettes::graded_is_stale;
+        use std::time::{Duration, Instant};
+        use vidcut_core::model::{GradeKey, GradeKeyKind, KeyInput, KeyOutput};
+        use vidcut_core::ops::grade::GradeOf;
+
+        let mut stored = Grade::usual([1920.0, 1080.0]);
+        stored.node_mut(1).unwrap().keys.push(GradeKey {
+            frame: 10,
+            kind: GradeKeyKind::Static,
+            start: 0,
+            end: 0,
+            values: Corrector::default(),
+            key: KeyOutput::default(),
+            key_input: KeyInput::default(),
+            qualifier: Qualifier::default(),
+            mix: Vec::new(),
+            edl: false,
+        });
+        let mut edited = stored.clone();
+        if let GradeTool::Corrector(c) = &mut edited.node_mut(1).unwrap().tool {
+            c.contrast = 1.3;
+        }
+        let of = GradeOf::Clip("c1".into(), 1);
+        let t0 = Instant::now();
+        let mut held = Graded {
+            of: of.clone(),
+            node: 1,
+            frame: 0,
+            at: 0,
+            grade: edited,
+            sent: None,
+        };
+        assert!(!graded_is_stale(&held, &of, &stored, Some(1), 5, t0));
+        assert!(graded_is_stale(&held, &of, &stored, Some(1), 10, t0));
+        assert!(graded_is_stale(&held, &of, &stored, Some(2), 0, t0));
+        assert!(graded_is_stale(
+            &held,
+            &GradeOf::Timeline,
+            &stored,
+            Some(1),
+            0,
+            t0
+        ));
+        held.sent = Some(t0);
+        assert!(!graded_is_stale(&held, &of, &stored, Some(1), 0, t0));
+        assert!(graded_is_stale(
+            &held,
+            &of,
+            &stored,
+            Some(1),
+            0,
+            t0 + LANDING + Duration::from_millis(1)
+        ));
+        assert!(graded_is_stale(&held, &of, &held.grade, Some(1), 0, t0));
     }
 }

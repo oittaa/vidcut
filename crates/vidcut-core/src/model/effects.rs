@@ -163,10 +163,11 @@ pub struct EffectKeys {
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border, and the pivot, the angles, the shears and the sizes of its
 /// `transform`, from `shading_pivot` to `shading_size_y`. A `background` has the four channels of each of its four
-/// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`
-/// and `offset` of its gradient. A `fast_noise` has `center`, `detail`,
+/// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`,
+/// `offset` and `gradient` of its gradient. A `bitmap` mask has `level`,
+/// `soft_edge`, `low` and `high`. A `fast_noise` has `center`, `detail`,
 /// `brightness`, `contrast`, `scale`, `y_scale`, `angle`, `seethe`,
-/// `seethe_rate` and the four channels of `color1` and `color2`. A `plasma`
+/// `seethe_rate`, `gradient` and the four channels of `color1` and `color2`. A `plasma`
 /// has `scale`, `phase`, `red_phase`, `green_phase`, `blue_phase`,
 /// `alpha_phase`, and `circle1_center` to `circle4_scale`. A `mandelbrot`
 /// has `x_position`, `y_position`, `zoom`, `escape_limit`, `iterations`,
@@ -426,6 +427,9 @@ pub enum EffectValue {
     TextOutlineSize,
     SearchWidth,
     SearchHeight,
+    Low,
+    High,
+    Gradient,
 }
 
 /// What an effect does, with its own values.

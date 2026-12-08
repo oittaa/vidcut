@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_core::model::{Project, Track, TrackKind};
-use vidcut_core::request::{ClipView, Page, TimelineOptions, ViewerBackground};
+use vidcut_core::request::{ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground};
 use vidcut_core::shortcuts::Action;
 
 use super::paint::Wave;
@@ -159,6 +159,11 @@ impl Workspace {
         o.full_waveforms = set.full_waveforms.unwrap_or(o.full_waveforms);
         o.waveform_borders = set.waveform_borders.unwrap_or(o.waveform_borders);
         o.waveform_zoom = set.waveform_zoom.unwrap_or(o.waveform_zoom);
+        o.scrollbar_mode = set.scrollbar_mode.unwrap_or(o.scrollbar_mode);
+        if let Some(cmp) = set.offline_compare {
+            o.offline_compare = cmp;
+            self.offline_ref.compare = cmp;
+        }
         if let Some(h) = set.video_height {
             self.kind_height(TrackKind::Video, h);
         }
@@ -207,6 +212,16 @@ impl Workspace {
         ui.checkbox(&mut o.durations, "Display Clip Durations");
         ui.separator();
         clip_view_items(ui, &mut o.clip_view);
+        ui.menu_button("Timeline Scrollbar", |ui| {
+            for mode in ScrollbarMode::ALL {
+                if ui
+                    .radio_value(&mut o.scrollbar_mode, mode, mode.label())
+                    .clicked()
+                {
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         let mut bg = self.viewer_background;
         ui.menu_button("Viewer Background", |ui| {
@@ -234,6 +249,8 @@ impl Workspace {
         if *o != before {
             o.save();
         }
+        ui.separator();
+        ui.menu_button("Offline Reference", |ui| self.offline_ref_menu(ui));
         ui.separator();
         for kind in [TrackKind::Video, TrackKind::Audio] {
             let name = match kind {

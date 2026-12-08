@@ -490,3 +490,267 @@ fn project_and_timeline_resize_filter_round_trip() {
     let own_plan = crate::render::flatten_video(f.editor.project(), 0, 1).unwrap();
     assert_eq!(own_plan.resize_filter, ResizeFilter::Box);
 }
+
+#[test]
+fn offline_ref_link_offset_lock_undo_and_unlink() {
+    use crate::model::OfflineRef;
+    use crate::request::Envelope;
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let send = |f: &mut Fixture, method: &str, params: serde_json::Value| {
+        let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
+        f.editor.apply(req, &f.env, None)
+    };
+    send(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
+    assert_eq!(
+        f.editor.project().offline_ref(),
+        Some(&OfflineRef {
+            media: "m1".into(),
+            offset: 0,
+            offset_locked: false,
+        })
+    );
+    send(
+        &mut f,
+        "timeline.set",
+        json!({ "offline_offset": 15, "offline_offset_locked": true }),
+    )
+    .unwrap();
+    let err = send(&mut f, "timeline.set", json!({ "offline_offset": 20 })).unwrap_err();
+    assert_eq!(err.message, "the offline reference offset is locked");
+
+    send(
+        &mut f,
+        "timeline.set",
+        json!({ "offline_offset": -5, "offline_offset_locked": false }),
+    )
+    .unwrap();
+    assert_eq!(f.editor.project().offline_ref().unwrap().offset, -5);
+    assert!(!f.editor.project().offline_ref().unwrap().offset_locked);
+
+    send(&mut f, "history.undo", json!({})).unwrap();
+    assert_eq!(f.editor.project().offline_ref().unwrap().offset, 15);
+    assert!(f.editor.project().offline_ref().unwrap().offset_locked);
+
+    let got = send(&mut f, "timeline.get", json!({})).unwrap();
+    assert_eq!(got.result["offline_ref"]["media"], json!("m1"));
+    assert_eq!(got.result["offline_ref"]["offset"], json!(15));
+    assert_eq!(got.result["offline_ref"]["offset_locked"], json!(true));
+
+    send(&mut f, "timeline.set", json!({ "offline_ref": "" })).unwrap();
+    assert_eq!(f.editor.project().offline_ref(), None);
+}
+
+#[test]
+fn offline_ref_frame_aligns_timecode_and_offset() {
+    use crate::model::{OfflineRef, StartTimecode};
+    use crate::test_support::Fixture;
+
+    let f = Fixture::new(&[(20.0, true)]);
+    let mut p = f.editor.project().clone();
+    p.timeline_mut().unwrap().offline_ref = Some(OfflineRef {
+        media: "m1".into(),
+        offset: 12,
+        offset_locked: false,
+    });
+    assert_eq!(
+        p.offline_ref_frame(50).map(|(m, at)| (m.id.as_str(), at)),
+        Some(("m1", 62))
+    );
+
+    let hour = p.start_tc();
+    p.media[0].info.timecode = Some(StartTimecode {
+        count: hour,
+        rate: p.fps(),
+        drop_frame: false,
+    });
+    assert_eq!(p.offline_ref_frame(50).map(|(_, at)| at), Some(62));
+
+    p.media[0].info.timecode = Some(StartTimecode {
+        count: hour - 300,
+        rate: p.fps(),
+        drop_frame: false,
+    });
+    assert_eq!(p.offline_ref_frame(50).map(|(_, at)| at), Some(362));
+}
+
+#[test]
+fn offline_ref_round_trips_through_otio_and_sqlite_store() {
+    use crate::model::OfflineRef;
+    use crate::otio::{self, Locations};
+    use crate::request::Envelope;
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+    let _ = f.append("m1", 0, 60);
+    let link = Envelope::from_json(json!({
+        "method": "timeline.set",
+        "params": {
+            "offline_ref": "m2",
+            "offline_offset": -12,
+            "offline_offset_locked": true
+        }
+    }))
+    .unwrap();
+    f.editor.apply(link, &f.env, None).unwrap();
+
+    let used = otio::used_media(f.editor.project(), None);
+    assert_eq!(used, vec!["m1".to_string(), "m2".to_string()]);
+
+    let exported =
+        otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
+    let imported = otio::import(&exported, None).unwrap();
+    let or = imported.offline_ref.as_ref().unwrap();
+    assert_eq!((or.offset, or.offset_locked), (-12, true));
+
+    let dir = std::env::temp_dir().join(format!("vidcut-offline-ref-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("proj.vidcut");
+    let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
+    let loaded = store.load().unwrap();
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        loaded.project().offline_ref(),
+        Some(&OfflineRef {
+            media: "m2".into(),
+            offset: -12,
+            offset_locked: true,
+        })
+    );
+}
+
+#[test]
+fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
+    use crate::request::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
+    use serde_json::json;
+
+    let tl = Envelope::from_json(json!({
+        "method": "gui.timeline",
+        "params": { "scrollbar_mode": "filmstrip", "offline_compare": "difference" }
+    }))
+    .unwrap();
+    match tl.request {
+        Request::GuiTimeline(o) => {
+            assert_eq!(o.scrollbar_mode, Some(ScrollbarMode::Filmstrip));
+            assert_eq!(o.offline_compare, Some(OfflineCompare::Difference));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let off = Envelope::from_json(json!({
+        "method": "gui.offline_ref",
+        "params": { "compare": "mix", "position": 0.35, "invert": true }
+    }))
+    .unwrap();
+    match off.request {
+        Request::GuiOfflineRef {
+            compare,
+            position,
+            invert,
+        } => {
+            assert_eq!(compare, Some(OfflineCompare::Mix));
+            assert_eq!(position, Some(0.35));
+            assert_eq!(invert, Some(true));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let show = Envelope::from_json(json!({
+        "method": "gui.show",
+        "params": { "panel": "offline" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        show.request,
+        Request::GuiShow {
+            panel: GuiPanel::Offline,
+            ..
+        }
+    ));
+}
+
+fn send_req(
+    f: &mut crate::test_support::Fixture,
+    method: &str,
+    params: serde_json::Value,
+) -> crate::error::Result<crate::request::Response> {
+    let req = crate::request::Envelope::from_json(serde_json::json!({
+        "method": method,
+        "params": params
+    }))
+    .unwrap();
+    f.editor.apply(req, &f.env, None)
+}
+
+#[test]
+fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let open = f.editor.project().open_id().unwrap().to_string();
+    send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
+    let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
+    assert_eq!(info.result["used_by"], json!([open]));
+
+    send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
+    assert!(f.editor.project().is_used("m1"));
+    assert!(f.editor.project().media("m1").unwrap().removed);
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+
+    send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
+    assert!(f.editor.project().is_used("m1"));
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+
+    send_req(
+        &mut f,
+        "timeline.set",
+        json!({ "timeline": open, "offline_ref": "" }),
+    )
+    .unwrap();
+    assert!(f.editor.project().media("m1").is_none());
+    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+}
+
+#[test]
+fn otio_import_offline_ref_skips_matte_pool_items() {
+    use crate::editor::{Editor, History};
+    use crate::model::{Matte, OfflineRef};
+    use crate::otio::{self, Locations};
+    use crate::test_support::Fixture;
+    use serde_json::json;
+
+    let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+    let _ = f.append("m1", 0, 60);
+    send_req(&mut f, "timeline.set", json!({ "offline_ref": "m2" })).unwrap();
+    let exported =
+        otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
+
+    let mut dest = Fixture::new(&[(10.0, true), (10.0, true)]);
+    let mut p = dest.editor.project().clone();
+    let mut matte = p.media("m2").unwrap().clone();
+    matte.id = "m0".into();
+    matte.matte = Some(Matte { of: None });
+    p.media.insert(0, matte);
+    dest.editor = Editor::new(p, History::default());
+
+    send_req(
+        &mut dest,
+        "timeline.import",
+        json!({ "otio": exported, "name": "Imported" }),
+    )
+    .unwrap();
+    assert_eq!(
+        dest.editor.project().offline_ref(),
+        Some(&OfflineRef {
+            media: "m2".into(),
+            offset: 0,
+            offset_locked: false,
+        })
+    );
+}

@@ -1244,8 +1244,11 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
     - In `ThreeD`, `Qualifier::pack_three_d_strokes` packs enabled positive and negative `QualifierStroke` polylines into a storage buffer (`qualifier_strokes`). `fs_key_qualify` evaluates distance in `Qualifier3dSpace` (`Yuv`, `Hsl`, `Hsp` or `Lab`) with `Qualifier3dMode` falloff.
     - When `Qualifier::despill_chroma` is active in `ThreeD`, a `Pass::Despill` pass (`fs_key_despill`) suppresses spill along the keyed chroma axis while preserving luma.
-    - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
-    - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
+    - A node with only a qualifier and the Qualifier row at its usual values keeps its `Qualify` pass (`key_qualify_into`).
+    - `Qualifier::uses_phi` enables the Q remap for `Lum` and for `Hsl` with a part off. `Rgb` and `ThreeD` do not remap.
+    - Matte Finesse runs inside `key_qualify_into`: Blur Radius (`Qualifier::blur_sigma`) runs before Q, then Clean Black and Clean White (`Qualifier::clean_params`, `Qualifier::clean_sigma`, `fs_key_clean`) run after Q.
+    - Morph (`Qualifier::morph_radius_px`) runs last with `fs_key_morph_disk`, using separable `fs_key_morph_box` bounds for larger radii.
+    - Why: this matches the measured order of Blur Radius, Q, Clean Black, Clean White and Morph ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
     - A Magic Mask with no map of the frame is the flat key 1 (`unmapped`). It needs no pass.
   - A key on a key input with a Blur Radius other than 0 gets a copy and a `KeyBlur` pass. `key_blur_spread` gives the sigma of each axis from `KEY_BLUR_STEP` and the frame height.
@@ -1355,8 +1358,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
   - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
-  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
-  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `curves::chain_with_handles` builds each Custom curve chain from its anchors and optional `curve_handles`, and `curves::on_chain` evaluates it.
+  - Neutral curves with no custom handles give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `SoftClipGrading::of` converts active `SoftClip` channels into threshold and knee half-width values for `fs_grade`. Default channels stay inactive.
   - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
   - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
   - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
@@ -1386,6 +1390,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   7. The Log wheels.
   8. Saturation and Hue.
   9. The Hue and Sat curves (`grade_hsl`).
+  10. Soft Clip (`grade_soft_clip`), using `grade_hermite` on each active RGB channel.
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
 - `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
@@ -1822,7 +1827,7 @@ The draw:
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
   - `made_into` draws an `Op::Make`. `fs_background` fills the register with the colors of a `Painting` as they are. The colors are not multiplied by their alpha. Thus a Merge adds them as premultiplied colors ([spec](../spec/compositions-tools.md#the-background-tool)). The stops go to the shader in a storage buffer.
-  - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
+  - `fs_noise` sums the layers of `fast_noise_octave` in `noise_sum`. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws the shading elements of the op, with premultiplied colors. It gives only the part of the picture that they cover.

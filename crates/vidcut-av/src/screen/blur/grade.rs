@@ -109,6 +109,15 @@ fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
         None => floats.extend(std::iter::repeat_n(0.0, 6 * HSL_TABLE)),
     }
     floats.resize(floats.len().next_multiple_of(4), 0.0);
+    match &g.soft_clip {
+        Some(s) => {
+            for i in 0..3 {
+                floats.extend([s.low[i], s.high[i], s.w_low[i], s.w_high[i]]);
+            }
+            floats.extend([flag(s.active[0]), flag(s.active[1]), flag(s.active[2]), 0.0]);
+        }
+        None => floats.extend(std::iter::repeat_n(0.0, 16)),
+    }
     float_bytes(&floats)
 }
 
@@ -235,7 +244,14 @@ fn pass_into(
             from,
             to,
             qualifying,
-        } => key_qualify_into(gpu, storage, (at[*from], at[*to]), qualifying, encoder),
+        } => key_qualify_into(
+            gpu,
+            storage,
+            (at[*from], at[*to]),
+            (qualifying, spot),
+            scratch,
+            encoder,
+        ),
         GradePass::Mask { to, masking } => {
             mask_into(gpu, storage, at[*to], (masking, spot), &scratch[0], encoder);
         }
@@ -465,7 +481,8 @@ pub(in super::super) fn tapped_into(
         &mut StoragePool,
     ),
     (graded, back, matte_back, frame): (&Graded, &[f64; 8], [f64; 8], [f64; 2]),
-    (atlas, places): (&wgpu::Texture, &[(u32, u32)]),
+    atlas: Option<(&wgpu::Texture, &[(u32, u32)])>,
+    hist_dest: Option<(&wgpu::Buffer, u32)>,
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let spot = Spot::shot(back, matte_back, frame);
@@ -473,11 +490,32 @@ pub(in super::super) fn tapped_into(
     let size = (size.width, size.height);
     let taken = registers_taken(gpu, spare, size, graded.registers);
     let at: Vec<&Texture> = std::iter::once(own).chain(&taken).collect();
+    let places = atlas.map_or(&[][..], |(_, p)| p);
     let mut taps = graded.taps.iter().zip(places).peekable();
     for i in 0..=graded.passes.len() {
-        while let Some((tap, place)) = taps.next_if(|(t, _)| t.after == i) {
-            let from = tap.from.map(|r| at[r]);
-            tap_into(gpu, (tap, from, &at), scratch, (atlas, *place), encoder);
+        if let Some((atlas, _)) = atlas {
+            while let Some((tap, place)) = taps.next_if(|(t, _)| t.after == i) {
+                let from = tap.from.map(|r| at[r]);
+                tap_into(gpu, (tap, from, &at), scratch, (atlas, *place), encoder);
+            }
+        }
+        if let Some((after, reg)) = graded.hist_tap
+            && after == i
+            && let Some((buf, padded)) = hist_dest
+        {
+            let tex_size = at[reg].texture.size();
+            encoder.copy_texture_to_buffer(
+                at[reg].texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(tex_size.height),
+                    },
+                },
+                tex_size,
+            );
         }
         if let Some(pass) = graded.passes.get(i) {
             pass_into(

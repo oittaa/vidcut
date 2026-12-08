@@ -272,6 +272,10 @@ pub struct Timeline {
     /// out when no nested clip holds it, or when it did not get shorter.
     #[serde(default)]
     pub nested_end: Option<i64>,
+    /// The offline reference clip linked to this timeline, with its frame
+    /// offset and lock state. Left out when none is linked.
+    #[serde(default)]
+    pub offline_ref: Option<OfflineRef>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -282,6 +286,24 @@ pub struct Timeline {
     /// Subtitle tracks `S1…`, from the one nearest the video up.
     #[serde(default)]
     pub subtitles: SharedVec<SubtitleTrack>,
+}
+
+/// An offline reference clip linked to a timeline for synced comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OfflineRef {
+    /// The pool media id (`m<N>`) linked as the offline reference clip.
+    pub media: String,
+    /// Signed frame offset added to the timecode-aligned offline frame.
+    /// Left out when zero.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub offset: i64,
+    /// Lock the frame offset against changes. Left out when unlocked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offset_locked: bool,
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
 }
 
 /// What the Export page renders of a timeline.
@@ -503,6 +525,8 @@ struct TimelineOut<'a> {
     automation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     nested_end: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offline_ref: Option<&'a OfflineRef>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -528,6 +552,7 @@ impl<'a> TimelineOut<'a> {
             vcas: &t.vcas,
             automation: t.automation,
             nested_end: t.nested_end,
+            offline_ref: t.offline_ref.as_ref(),
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -1288,6 +1313,24 @@ impl Project {
         self.timelines.iter().find(|t| t.id == id)
     }
 
+    pub fn offline_ref(&self) -> Option<&OfflineRef> {
+        self.compound_path
+            .is_empty()
+            .then(|| self.timeline().and_then(|t| t.offline_ref.as_ref()))
+            .flatten()
+    }
+
+    pub fn offline_ref_frame(&self, timeline_frame: i64) -> Option<(&Media, i64)> {
+        let r = self.offline_ref()?;
+        let m = self.media(&r.media)?;
+        let fps = self.fps();
+        let base = m
+            .info
+            .timecode
+            .map_or(0, |tc| self.start_tc() - tc.frames_at(fps).round() as i64);
+        Some((m, timeline_frame + base + r.offset))
+    }
+
     pub fn whole_timeline(&self, id: &str) -> Option<Timeline> {
         let t = self.find_timeline(id)?;
         Some(match self.checked_out_timeline() == Some(id) {
@@ -1484,6 +1527,7 @@ impl Project {
             vcas: Vec::new(),
             automation: false,
             nested_end: None,
+            offline_ref: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -1888,11 +1932,16 @@ impl Project {
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
         let open = self.checked_out_timeline();
-        (self.timelines.iter())
-            .filter(move |t| Some(t.id.as_str()) != open)
-            .filter(move |t| {
-                (t.tracks.iter().flat_map(|t| t.every_clip())).any(|c| self.clip_uses(c, media))
-            })
+        (self.timelines.iter()).filter(move |t| {
+            let has_offline = t.offline_ref.as_ref().is_some_and(|r| r.media == media);
+            if Some(t.id.as_str()) == open {
+                has_offline
+            } else {
+                has_offline
+                    || (t.tracks.iter().flat_map(|t| t.every_clip()))
+                        .any(|c| self.clip_uses(c, media))
+            }
+        })
     }
 
     pub fn pool(&self) -> HashMap<&str, &Media> {

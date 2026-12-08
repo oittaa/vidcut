@@ -1829,6 +1829,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
         | "gui.timeline"
         | "gui.stacked_timelines"
         | "gui.audio_zoom"
+        | "gui.offline_ref"
         | "gui.workspace"
         | "gui.page"
         | "gui.nodes"
@@ -1992,8 +1993,16 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 );
             }
             println!(
-                "viewer background {}",
-                t["viewer_background"].as_str().unwrap_or("-")
+                "viewer background {}, scrollbar {}, offline compare {} ({:.0}%{})",
+                t["viewer_background"].as_str().unwrap_or("-"),
+                t["scrollbar_mode"].as_str().unwrap_or("-"),
+                v["offline_ref"]["compare"].as_str().unwrap_or("off"),
+                v["offline_ref"]["position"].as_f64().unwrap_or(0.5) * 100.0,
+                if v["offline_ref"]["invert"] == true {
+                    ", inverted"
+                } else {
+                    ""
+                }
             );
             println!(
                 "windows {}",

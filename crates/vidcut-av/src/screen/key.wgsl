@@ -416,6 +416,64 @@ fn fs_key_morph(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(v);
 }
 
+@fragment
+fn fs_key_morph_box(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let last = vec2<i32>(textureDimensions(blur_source)) - vec2<i32>(1);
+    let m = key_morphing.reach;
+    let down = m.z > 0.5;
+    let reach = i32(floor(select(m.x, m.y, down) + MORPH_EDGE));
+    let first = textureLoad(blur_source, px, 0);
+    var lo = first.r;
+    var hi = select(first.r, first.g, down);
+    for (var k = -reach; k <= reach; k++) {
+        let off = select(vec2<i32>(k, 0), vec2<i32>(0, k), down);
+        let s = textureLoad(blur_source, clamp(px + off, vec2<i32>(0), last), 0);
+        lo = min(lo, s.r);
+        hi = max(hi, select(s.r, s.g, down));
+    }
+    return vec4<f32>(lo, hi, 0.0, 1.0);
+}
+
+@fragment
+fn fs_key_morph_disk(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let last = vec2<i32>(textureDimensions(blur_source)) - vec2<i32>(1);
+    let m = key_morphing.reach;
+    let reach = vec2<i32>(floor(m.xy + vec2<f32>(MORPH_EDGE)));
+    let grow = m.w > 0.5;
+    var v = textureLoad(blur_source, px, 0).r;
+    var goal = select(0.0, 1.0, grow);
+    if m.z > 0.5 {
+        let bounds = textureLoad(blur_start, px, 0);
+        goal = select(bounds.r, bounds.g, grow);
+        if (!grow && v <= goal) || (grow && v >= goal) {
+            return vec4<f32>(v);
+        }
+    }
+    let c0 = textureLoad(blur_source, clamp(px + vec2<i32>(reach.x, 0), vec2<i32>(0), last), 0).r;
+    let c1 = textureLoad(blur_source, clamp(px - vec2<i32>(reach.x, 0), vec2<i32>(0), last), 0).r;
+    let c2 = textureLoad(blur_source, clamp(px + vec2<i32>(0, reach.y), vec2<i32>(0), last), 0).r;
+    let c3 = textureLoad(blur_source, clamp(px - vec2<i32>(0, reach.y), vec2<i32>(0), last), 0).r;
+    v = select(min(v, min(min(c0, c1), min(c2, c3))), max(v, max(max(c0, c1), max(c2, c3))), grow);
+    if (!grow && v <= goal) || (grow && v >= goal) {
+        return vec4<f32>(v);
+    }
+    let ry = max(m.y, MORPH_EDGE);
+    for (var j = -reach.y; j <= reach.y; j++) {
+        let ny = f32(j) / ry;
+        let ix = i32(floor(m.x * sqrt(max(1.0 - ny * ny, 0.0)) + MORPH_EDGE));
+        for (var i = -ix; i <= ix; i++) {
+            let s = textureLoad(blur_source, clamp(px + vec2<i32>(i, j), vec2<i32>(0), last), 0).r;
+            v = select(min(v, s), max(v, s), grow);
+            if (!grow && v <= goal) || (grow && v >= goal) {
+                return vec4<f32>(v);
+            }
+        }
+    }
+    return vec4<f32>(v);
+}
+
 struct KeyLeveling {
     levels: vec4<f32>,
 };
@@ -435,6 +493,30 @@ fn fs_key_levels(in: Out) -> @location(0) vec4<f32> {
     let l = key_leveling.levels;
     let v = key_level(textureLoad(blur_source, px, 0).r, l.x, l.y);
     return vec4<f32>(key_level(v, l.z, l.w));
+}
+
+struct KeyCleaning {
+    clean: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_cleaning: KeyCleaning;
+
+@fragment
+fn fs_key_clean(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let a = clamp(textureLoad(blur_source, px, 0).r, 0.0, 1.0);
+    let l = clamp(textureLoad(blur_start, px, 0).r, 0.0, 1.0);
+    let b = key_cleaning.clean.x;
+    let w = key_cleaning.clean.y;
+    let white = key_cleaning.clean.z > 0.5;
+    let mixed = a + w * (l - a);
+    let denom = max(1.0 - b, 1e-6);
+    let out = select(
+        clamp((min(a, mixed) - b) / denom, 0.0, 1.0),
+        clamp(max(a, mixed) / denom, 0.0, 1.0),
+        white,
+    );
+    return vec4<f32>(out);
 }
 
 struct MaskTinting {
@@ -539,6 +621,21 @@ fn qualify_high(v: f32, a: f32, b: f32) -> f32 {
 
 fn qualify_range(v: f32, e: vec4<f32>) -> f32 {
     return qualify_low(v, e.x, e.y) * qualify_high(v, e.z, e.w);
+}
+
+fn qualify_rgb_high(v: f32, a: f32, b: f32) -> f32 {
+    if v >= b {
+        return 0.0;
+    }
+    if v <= a {
+        return 1.0;
+    }
+    return qualify_fall((v - a) / (b - a));
+}
+
+fn qualify_rgb_range(v: f32, e: vec4<f32>) -> f32 {
+    let edges = 4.0 * e - vec4<f32>(2.0);
+    return qualify_low(v, edges.x, edges.y) * qualify_rgb_high(v, edges.z, edges.w);
 }
 
 fn rgb_hue_rad(c: vec3<f32>, mx: f32, d: f32) -> f32 {
@@ -682,15 +779,14 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
     if q.mode.x > 1.5 {
         key = qualify_three_d(c, q);
     } else if q.mode.x > 0.5 {
-        let v = q.chroma.w + c * q.luma.w;
         if q.parts.x > 0.5 {
-            key = min(key, qualify_range(v.r, q.red));
+            key = min(key, qualify_rgb_range(c.r, q.red));
         }
         if q.parts.y > 0.5 {
-            key = min(key, qualify_range(v.g, q.green));
+            key = min(key, qualify_rgb_range(c.g, q.green));
         }
         if q.parts.z > 0.5 {
-            key = min(key, qualify_range(v.b, q.blue));
+            key = min(key, qualify_rgb_range(c.b, q.blue));
         }
     }
     if q.mode.x <= 0.5 && q.parts.x > 0.5 {
@@ -715,7 +811,10 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
         key = 1.0 - key;
     }
     let o = q.out;
-    if o.x > 0.5 {
+    if o.x > 1.5 {
+        key = window_join(0.0, key);
+    }
+    if o.x > 0.5 && o.x < 2.5 {
         let v = o.y * clamp(key, 0.0, 1.0) + o.z;
         key = clamp(select(v, 1.0 - v, o.w > 0.5), 0.0, 1.0);
     }

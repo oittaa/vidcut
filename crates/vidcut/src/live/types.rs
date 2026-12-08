@@ -107,6 +107,10 @@ pub enum GuiChange {
     Primaries(PrimariesView),
     Curve(vidcut_core::request::CurveEdit),
     CurveMode(vidcut_core::request::CurveMode),
+    CurveSplines(bool),
+    CurveHistogram(vidcut_core::request::CurveHistogram),
+    CurveExpanded(bool),
+    SoftClip(vidcut_core::request::SoftClipEdit),
     Window(usize),
     TrackerFinds(Vec<vidcut_core::model::WindowFind>),
     TrackerFrame(bool),
@@ -168,6 +172,28 @@ pub enum GuiChange {
         reset: bool,
     },
     StackedTimelines(StackedTimelinesChange),
+    OfflineRef {
+        compare: Option<vidcut_core::request::OfflineCompare>,
+        position: Option<f64>,
+        invert: Option<bool>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OfflineRefState {
+    pub compare: vidcut_core::request::OfflineCompare,
+    pub position: f64,
+    pub invert: bool,
+}
+
+impl Default for OfflineRefState {
+    fn default() -> Self {
+        Self {
+            compare: vidcut_core::request::OfflineCompare::Off,
+            position: 0.5,
+            invert: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -284,6 +310,8 @@ pub struct TimelineState {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
+    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
+    pub offline_compare: vidcut_core::request::OfflineCompare,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -302,6 +330,10 @@ pub struct GuiState {
     pub primaries: PrimariesView,
     pub curve: vidcut_core::request::CurveEdit,
     pub curve_mode: vidcut_core::request::CurveMode,
+    pub curve_splines: bool,
+    pub curve_histogram: vidcut_core::request::CurveHistogram,
+    pub curve_expanded: bool,
+    pub soft_clip: vidcut_core::request::SoftClipEdit,
     pub window: usize,
     pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
     pub tracker_frame: bool,
@@ -358,6 +390,7 @@ pub struct GuiState {
     pub inspected_track: Option<String>,
     pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
+    pub offline_ref: OfflineRefState,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;

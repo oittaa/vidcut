@@ -293,6 +293,7 @@ struct TimelineRow<'a> {
     vcas: Cow<'a, [crate::model::Vca]>,
     automation: bool,
     nested_end: Option<i64>,
+    offline_ref: Cow<'a, Option<crate::model::OfflineRef>>,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
 }
@@ -313,6 +314,7 @@ impl<'a> TimelineRow<'a> {
             vcas,
             automation,
             nested_end,
+            offline_ref,
             tracks: _,
             marks: _,
             markers: _,
@@ -333,6 +335,7 @@ impl<'a> TimelineRow<'a> {
             vcas: Cow::Borrowed(vcas.as_slice()),
             automation: *automation,
             nested_end: *nested_end,
+            offline_ref: Cow::Borrowed(offline_ref),
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
         }
@@ -1308,6 +1311,7 @@ fn load_project_from_conn(
                 vcas: tr.vcas.into_owned(),
                 automation: tr.automation,
                 nested_end: tr.nested_end,
+                offline_ref: tr.offline_ref.into_owned(),
                 tracks: tracks.into(),
                 marks: tr.marks.into_owned(),
                 markers: tr.markers.into_owned(),
