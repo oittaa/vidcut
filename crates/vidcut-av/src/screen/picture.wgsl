@@ -2111,6 +2111,8 @@ fn fs_masked(in: Out) -> @location(0) vec4<f32> {
     return mix(textureLoad(blur_start, px, 0), textureLoad(blur_source, px, 0), m);
 }
 
+const MERGE_MAX_FOLDS: i32 = 8;
+
 struct Merging {
     x: vec4<f32>,
     y: vec4<f32>,
@@ -2124,10 +2126,10 @@ struct Merging {
     z: vec4<f32>,
     near: vec4<f32>,
     far: vec4<f32>,
-    fold_x: vec4<f32>,
-    fold_y: vec4<f32>,
+    fold_info: vec4<f32>,
     post_x: vec4<f32>,
     post_y: vec4<f32>,
+    folds: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -2163,6 +2165,7 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 
 const MERGE_PI: f32 = 3.14159265;
 const MERGE_CHUNK: i32 = 64;
+const MERGE_FILTERED_MOST: i32 = 512;
 const MERGE_ALONG_MOST: i32 = 4096;
 const MERGE_SPAN: f32 = 1048576.0;
 const MERGE_BESSEL: f32 = 3.2383154;
@@ -2333,6 +2336,9 @@ fn merge_along(q: f32, span: vec2<i32>, wide: f32, at: vec2<i32>, down: bool) ->
     let edges = i32(merging.y.w);
     let size = vec2<i32>(textureDimensions(merge_front));
     let n = select(size.x, size.y, down);
+    if edges == 0 && (span.y < 0 || span.x >= n) {
+        return vec4<f32>(0.0);
+    }
     let step = max((span.y - span.x) / MERGE_ALONG_MOST + 1, 1);
     var total = 0.0;
     var color = vec4<f32>(0.0);
@@ -2341,9 +2347,11 @@ fn merge_along(q: f32, span: vec2<i32>, wide: f32, at: vec2<i32>, down: bool) ->
         if w == 0.0 {
             continue;
         }
-        let k = merge_edge(i, n, edges);
         total += w;
-        color += w * textureLoad(merge_front, select(vec2<i32>(k, at.y), vec2<i32>(at.x, k), down), 0);
+        let k = merge_edge(i, n, edges);
+        if k >= 0 && k < n {
+            color += w * textureLoad(merge_front, select(vec2<i32>(k, at.y), vec2<i32>(at.x, k), down), 0);
+        }
     }
     if abs(total) < 1e-6 {
         return vec4<f32>(0.0);
@@ -2381,7 +2389,7 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) ->
             return vec4<f32>(0.0);
         }
     } else {
-        step = max((hi - lo) / MERGE_CHUNK + 1, vec2<i32>(1));
+        step = max((hi - lo) / MERGE_FILTERED_MOST + 1, vec2<i32>(1));
     }
     var total_x = 0.0;
     for (var i = lo.x; i <= hi.x; i += step.x) {
@@ -2481,16 +2489,25 @@ fn merge_map(at: vec2<f32>) -> vec3<f32> {
             return vec3<f32>(merge_affine(st.xy), st.z);
         }
         default: {
-            if merging.fold_x.w > 0.5 {
-                let u = vec2<f32>(
-                    dot(merging.fold_x.xy, at) + merging.fold_x.z,
-                    dot(merging.fold_y.xy, at) + merging.fold_y.z,
-                );
-                let n = vec2<f32>(textureDimensions(blur_source));
-                let f = merge_fold(u, n, i32(merging.fold_y.w));
+            let fold_count = i32(merging.fold_info.x + 0.5);
+            if fold_count > 0 {
+                let n = merging.fold_info.yz;
+                var cur = at;
+                for (var i = 0; i < MERGE_MAX_FOLDS; i++) {
+                    if i >= fold_count {
+                        break;
+                    }
+                    let fx = merging.folds[2 * i];
+                    let fy = merging.folds[2 * i + 1];
+                    let u = vec2<f32>(
+                        dot(fx.xy, cur) + fx.z,
+                        dot(fy.xy, cur) + fy.z,
+                    );
+                    cur = merge_fold(u, n, i32(fx.w + 0.5));
+                }
                 let q = vec2<f32>(
-                    dot(merging.post_x.xy, f) + merging.post_x.z,
-                    dot(merging.post_y.xy, f) + merging.post_y.z,
+                    dot(merging.post_x.xy, cur) + merging.post_x.z,
+                    dot(merging.post_y.xy, cur) + merging.post_y.z,
                 );
                 return vec3<f32>(q, 1.0);
             }
