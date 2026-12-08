@@ -1538,6 +1538,18 @@ pub struct TextPlus {
     /// each `element` at most. Usual: none, and then only element 1 is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shading: Vec<ShadingElement>,
+    /// The text modifiers attached to Styled Text, evaluated in order. Usual:
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<TextModifier>,
+    #[serde(skip)]
+    pub comp_name: Option<String>,
+    #[serde(skip)]
+    pub comp_fps: Option<f64>,
+    #[serde(skip)]
+    pub resolved_text: Option<String>,
+    #[serde(skip)]
+    pub resolved_chars: Vec<ResolvedChar>,
 }
 
 /// How the text after a tab character aligns on its tab stop.

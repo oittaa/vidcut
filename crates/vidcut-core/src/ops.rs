@@ -67,8 +67,9 @@ pub use tracks::{
     set_track, track_latency_samples,
 };
 pub use transition::{
-    Align, Made, Shape, cross_fade_joins, default_length as default_transition_length, dissolve,
-    dissolve_clips, planned as dissolve_sides, room_at as dissolve_room, set_transition,
+    Align, Made, Shape, cross_fade_joins, default_audio_length as default_audio_transition_length,
+    default_length as default_transition_length, dissolve, dissolve_clips,
+    planned as dissolve_sides, room_at as dissolve_room, set_audio_transition, set_transition,
     sound_paired, split as dissolve_frames, to_cut,
 };
 

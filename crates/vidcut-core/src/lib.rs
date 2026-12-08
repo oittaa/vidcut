@@ -66,6 +66,7 @@ pub mod steps;
 pub mod store;
 pub mod subtitles;
 pub mod temp;
+pub mod text_modifiers;
 pub mod time;
 #[allow(clippy::approx_constant)]
 mod tone_tables;

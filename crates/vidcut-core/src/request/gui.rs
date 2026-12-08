@@ -233,6 +233,9 @@ pub enum GuiPanel {
     /// The Bus Assign window: routes audio tracks and buses to bus outputs
     /// and sends.
     BusAssign,
+    /// The VCA Assign window: assigns audio tracks, buses and VCAs to VCA
+    /// groups (`VCA1` to `VCA128`).
+    VcaAssign,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -270,6 +273,9 @@ pub enum GuiPanel {
     /// The Transitions tab, in the Media tab's place: the transitions to
     /// drag onto an edit.
     Transitions,
+    /// The Audio Transitions bin of the Edit page's Effects Library: the
+    /// cross fades to drag onto an audio edit.
+    AudioTransitions,
     /// The Titles tab, in the Media tab's place: the kinds of title to
     /// drag onto the timeline.
     Titles,
@@ -344,8 +350,8 @@ pub enum GuiPanel {
     /// The Path Settings window of an audio track (`A1`): input Trim gain,
     /// Polarity invert, and the Insert bypass switch.
     PathSettings,
-    /// The Bus Sends window of an audio track (`A1`): Mute, Pre, Send Level
-    /// and Pan for each send of the track.
+    /// The Bus Sends window of an audio track (`A1`) or bus (`B1`): Mute, Pre,
+    /// Send Level and Pan for each send of the strip.
     BusSends,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right
@@ -369,8 +375,9 @@ pub enum GuiPanel {
     SourceViewer,
     /// The Effects Library of the Edit page, in the place of the Media
     /// Pool: a bin list, and the transitions, titles, generators and
-    /// effects of the chosen bin. On the Edit page, `transitions`, `titles`,
-    /// `generators` and `effects` open it at their bin.
+    /// effects of the chosen bin. On the Edit page, `transitions`,
+    /// `audio_transitions`, `titles`, `generators` and `effects` open it at
+    /// their bin.
     EffectsLibrary,
     /// The Edit Index of the Edit page, in the place of the Media Pool: a
     /// row for each clip and transition of the timeline, as

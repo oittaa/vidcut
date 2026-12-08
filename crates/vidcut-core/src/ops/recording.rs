@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::error::{Error, Result};
 use crate::fader::fader_px;
-use crate::model::{Project, Track};
+use crate::model::{Project, Track, Vca};
 
 const FIT_ERROR: f64 = 1e-4;
 
@@ -35,6 +35,14 @@ pub fn glide_frames(p: &Project, ms: u32) -> i64 {
 }
 
 pub fn latched(p: &Project, t: &Track, param: Param) -> Result<bool> {
+    latched_strip(p, &t.id, t.automation_armed, false, param)
+}
+
+pub fn latched_vca(p: &Project, v: &Vca, param: Param) -> Result<bool> {
+    latched_strip(p, &v.id(), v.automation_armed, true, param)
+}
+
+fn latched_strip(p: &Project, id: &str, armed: bool, is_vca: bool, param: Param) -> Result<bool> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -45,6 +53,11 @@ pub fn latched(p: &Project, t: &Track, param: Param) -> Result<bool> {
             "the Automation button is off: turn it on with automation.button",
         ));
     }
+    if is_vca && param == Param::Pan {
+        return Err(Error::invalid(format!(
+            "{id} has no pan: a VCA automates fader and mute"
+        )));
+    }
     if !p.settings.automation_enables.contains(&param) {
         return Err(Error::invalid(format!(
             "the {} Enable is off: turn it on with project.set automation_enables",
@@ -52,9 +65,9 @@ pub fn latched(p: &Project, t: &Track, param: Param) -> Result<bool> {
         )));
     }
     match p.settings.automation_touch {
-        Touch::Off if !t.automation_armed => Err(Error::invalid(format!(
-            "Touch is off and {} is not armed: arm it with track.set automation_armed",
-            t.id
+        Touch::Off if !armed => Err(Error::invalid(format!(
+            "Touch is off and {id} is not armed: arm it with {} automation_armed",
+            if is_vca { "vca.set" } else { "track.set" }
         ))),
         Touch::Off | Touch::Latch => Ok(true),
         Touch::Snap => Ok(false),
@@ -80,20 +93,23 @@ pub fn record(p: &mut Project, moves: &[Move], stop: i64, glide_ms: u32) -> Resu
     }
     let mut out = Vec::new();
     for &(track, param) in &controls {
-        super::automation::shown_mut(p, track)?;
-        let t = p.track(track).expect("found");
-        let latch = latched(p, t, param)?;
+        super::automation::check_shown(p, track, param)?;
         let mine: Vec<&Move> = (moves.iter())
             .filter(|m| m.track == track && m.param == param)
             .collect();
-        let (points, span) = written(t, param, &mine, &pass, latch, stop)?;
+        let (points, span) = if let Some(v) = p.vca(track) {
+            let latch = latched_vca(p, v, param)?;
+            written_vca(v, param, &mine, &pass, latch, stop)?
+        } else {
+            let t = p.track(track).expect("found");
+            let latch = latched(p, t, param)?;
+            written(t, param, &mine, &pass, latch, stop)?
+        };
         out.push((track, param, points, span));
     }
     let mut spans = Vec::new();
     for (track, param, points, (from, to)) in out {
-        *super::automation::shown_mut(p, track)?
-            .automation
-            .points_mut(param) = points;
+        *super::automation::points_mut_shown(p, track, param)? = points;
         let mut v = json!({ "track": track, "param": param, "from": from });
         if let Some(to) = to {
             v["to"] = json!(to);
@@ -121,6 +137,22 @@ pub fn written(
         super::automation::own_value(t, param),
     );
     lines(&t.id, line, param, moves, pass, latch, stop)
+}
+
+pub fn written_vca(
+    v: &Vca,
+    param: Param,
+    moves: &[&Move],
+    pass: &Pass,
+    latch: bool,
+    stop: i64,
+) -> Result<(Vec<Point>, Span)> {
+    let id = v.id();
+    let line = (
+        v.automation.points(param),
+        super::automation::vca_own_value(v, param),
+    );
+    lines(&id, line, param, moves, pass, latch, stop)
 }
 
 pub fn lines(

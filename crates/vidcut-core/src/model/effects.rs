@@ -430,6 +430,9 @@ pub enum EffectValue {
     Low,
     High,
     Gradient,
+    Randomness,
+    CharacterOffset,
+    CharacterOffsetZ,
 }
 
 /// What an effect does, with its own values.

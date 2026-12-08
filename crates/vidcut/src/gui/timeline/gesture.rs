@@ -5,8 +5,8 @@ use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
-    Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media, PictureTransition,
-    Project, SoundFade, Track, TrackKind,
+    AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media,
+    PictureTransition, Project, SoundFade, Track, TrackKind,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
@@ -144,6 +144,10 @@ pub enum Gesture {
     },
     Transition {
         kind: PictureTransition,
+        label: &'static str,
+    },
+    AudioTransition {
+        kind: AudioTransition,
         label: &'static str,
     },
     Effect {
@@ -581,6 +585,7 @@ impl Drag {
                 block_preview(ctx, pos, *len, "adjustment.add", json!({}))
             }
             Gesture::Transition { kind, .. } => transition_preview(ctx, pos, kind),
+            Gesture::AudioTransition { kind, .. } => audio_transition_preview(ctx, pos, *kind),
             Gesture::Effect { kind, .. } => effect_preview(ctx, pos, *kind),
             Gesture::AudioPlugin { format, id, .. } => audio_plugin_preview(ctx, pos, *format, id),
             Gesture::Look { name } => look_preview(ctx, pos, name),
@@ -622,16 +627,21 @@ impl Drag {
                     .unwrap_or((*before, *after));
                 let (b, a) = crate::gui::trim_strips::grown(*before, *after, grow, room);
                 let edge = if *end { a - after } else { before - b };
-                let kind = ctx
-                    .project
-                    .track(track)
-                    .and_then(|t| super::geometry::picture_transition(ctx.project, t, *at))
-                    .map(super::fades::kind)
-                    .unwrap_or_default();
+                let track_obj = ctx.project.track(track);
+                let is_audio = track_obj.is_some_and(|t| t.kind == TrackKind::Audio);
+                let existing =
+                    track_obj.and_then(|t| super::geometry::track_transition(ctx.project, t, *at));
                 Preview {
                     request: ((b, a) != (*before, *after))
                         .then(|| {
-                            let params = super::fades::resized(track, *at, (b, a), *sound, &kind);
+                            let params = if is_audio {
+                                let kind =
+                                    existing.map(super::fades::audio_kind).unwrap_or_default();
+                                super::fades::resized_audio(track, *at, (b, a), kind)
+                            } else {
+                                let kind = existing.map(super::fades::kind).unwrap_or_default();
+                                super::fades::resized(track, *at, (b, a), *sound, &kind)
+                            };
                             request("edit.dissolve", params)
                         })
                         .flatten(),
@@ -1116,6 +1126,64 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
                 "align": align,
                 "transition": kind,
                 "sound": false,
+            }),
+        ),
+        ghost: Some((at - before, at + after)),
+        row: Some(id),
+        ..Preview::default()
+    }
+}
+
+fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Preview {
+    let Some(row) = ctx
+        .rows
+        .at(pos.y)
+        .filter(|r| r.track.starts_with('A') && ctx.rows.area.contains(pos))
+    else {
+        return Preview::default();
+    };
+    let Some(track) = ctx.project.track(&row.track).filter(|t| !t.locked) else {
+        return Preview::default();
+    };
+    let id = row.track.clone();
+    if let Some(at) = transition_over(ctx.project, track, &ctx.scale, pos.x) {
+        return Preview {
+            request: request(
+                "edit.transition",
+                json!({ "at": at, "track": id, "audio_transition": kind }),
+            ),
+            ghost: transition_span(ctx.project, track, at),
+            row: Some(id),
+            ..Preview::default()
+        };
+    }
+    let Some(at) = clip_edge_near(track, &ctx.scale, pos.x, TRANSITION_EDGE_PX) else {
+        return Preview::default();
+    };
+    let dx = pos.x - ctx.scale.xf(at);
+    let align = if dx.abs() <= TRANSITION_CENTER_PX {
+        vidcut_core::ops::Align::Center
+    } else if dx < 0.0 {
+        vidcut_core::ops::Align::End
+    } else {
+        vidcut_core::ops::Align::Start
+    };
+    let length = vidcut_core::ops::default_audio_transition_length(ctx.project);
+    let shape = vidcut_core::ops::Shape::Length(length, align);
+    let Some((before, after)) = vidcut_core::ops::dissolve_sides(ctx.project, &id, at, shape)
+    else {
+        return Preview::default();
+    };
+    Preview {
+        request: request(
+            "edit.dissolve",
+            json!({
+                "at": at,
+                "track": id,
+                "align": align,
+                "picture": false,
+                "sound": true,
+                "audio_transition": kind,
             }),
         ),
         ghost: Some((at - before, at + after)),
@@ -2508,6 +2576,7 @@ mod tests {
             false,
             false,
             &PictureTransition::Dissolve,
+            None,
         )
         .unwrap();
         let wipe = PictureTransition::Wipe {
@@ -2542,7 +2611,8 @@ mod tests {
             },
         };
         let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(&mut w.p, "V1", 100, shape, true, false, false, &wipe).unwrap();
+        vidcut_core::ops::dissolve(&mut w.p, "V1", 100, shape, true, false, false, &wipe, None)
+            .unwrap();
         let r = w.drag(
             Gesture::Fade {
                 track: "V1".into(),
@@ -2799,5 +2869,208 @@ mod tests {
     #[test]
     fn a_swipe_stops_at_the_start() {
         assert_eq!(swipe(2.0, 20.0, 4.0, true, 1000), 0.0);
+    }
+
+    fn audio_world() -> World {
+        let mut w = World::new();
+        let mut a1 = clip("a1", 0, 100, 0);
+        let mut a2 = clip("a2", 100, 100, 200);
+        a1.video = false;
+        a1.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        a2.video = false;
+        a2.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        w.p.tracks.push(Track {
+            clips: vec![a1, a2].into(),
+            ..Track::new("A1", TrackKind::Audio)
+        });
+        w.rows.rows.push(super::super::geometry::Row {
+            track: "A1".into(),
+            rect: super::super::geometry::TrackRect::new(
+                Rect::from_min_size(pos2(0.0, 205.0), vec2(1000.0, 50.0)),
+                1.0,
+            ),
+        });
+        w
+    }
+
+    #[test]
+    fn an_audio_transition_card_drops_on_an_edit_and_replaces_existing() {
+        use vidcut_core::model::{AudioTransition, FadeGain};
+        let mut w = audio_world();
+        let minus3 = AudioTransition::cross_fade(FadeGain::Minus3Db);
+        let add = w.drag(
+            Gesture::AudioTransition {
+                kind: minus3,
+                label: "Cross Fade -3 dB",
+            },
+            pos2(200.0, 20.0),
+            &[pos2(200.0, 230.0)],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            add,
+            Some(json!({"method": "edit.dissolve", "params": {
+                "at": 100,
+                "track": "A1",
+                "align": "center",
+                "picture": false,
+                "sound": true,
+                "audio_transition": {"type": "cross_fade", "curve": "minus_3_db"},
+            }}))
+        );
+        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
+        vidcut_core::ops::dissolve(
+            &mut w.p,
+            "A1",
+            100,
+            shape,
+            false,
+            true,
+            false,
+            &PictureTransition::Dissolve,
+            Some(minus3),
+        )
+        .unwrap();
+        let zero = AudioTransition::cross_fade(FadeGain::ZeroDb);
+        let swap = w.drag(
+            Gesture::AudioTransition {
+                kind: zero,
+                label: "Cross Fade 0 dB",
+            },
+            pos2(200.0, 20.0),
+            &[pos2(200.0, 230.0)],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            swap,
+            Some(json!({"method": "edit.transition", "params": {
+                "at": 100,
+                "track": "A1",
+                "audio_transition": {"type": "cross_fade", "curve": "zero_db"},
+            }}))
+        );
+    }
+
+    #[test]
+    fn dragging_the_edge_of_an_audio_cross_fade_keeps_its_mixed_curves() {
+        use vidcut_core::model::{AudioTransition, FadeGain};
+        let mut w = audio_world();
+        let mixed = AudioTransition::CrossFade {
+            curve: FadeGain::Plus3Db,
+            fade_in: Some(FadeGain::ZeroDb),
+            fade_out: Some(FadeGain::Minus3Db),
+        };
+        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
+        vidcut_core::ops::dissolve(
+            &mut w.p,
+            "A1",
+            100,
+            shape,
+            false,
+            true,
+            false,
+            &PictureTransition::Dissolve,
+            Some(mixed),
+        )
+        .unwrap();
+        let r = w.drag(
+            Gesture::Fade {
+                track: "A1".into(),
+                at: 100,
+                end: true,
+                before: 10,
+                after: 10,
+                sound: true,
+            },
+            pos2(220.0, 230.0),
+            &[pos2(240.0, 230.0)],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            r.map(|r| (
+                r["params"]["picture"].clone(),
+                r["params"]["audio_transition"].clone()
+            )),
+            Some((
+                json!(false),
+                json!({
+                    "type": "cross_fade",
+                    "curve": "plus_3_db",
+                    "fade_in": "zero_db",
+                    "fade_out": "minus_3_db",
+                })
+            ))
+        );
+    }
+
+    #[test]
+    fn linked_audio_transition_beats_audio_edit_outside_roll_and_respects_lock() {
+        use super::super::geometry::{fade_edge_at, transition_at};
+        let mut w = audio_world();
+        w.p.track_mut("V1").unwrap().clips[0].link = Some(1);
+        w.p.track_mut("A1").unwrap().clips[0].link = Some(1);
+        w.p.track_mut("V1").unwrap().clips[1].link = Some(2);
+        w.p.track_mut("A1").unwrap().clips[1].link = Some(2);
+        w.rows.bands = super::super::geometry::Bands::of(&w.p);
+        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
+        vidcut_core::ops::dissolve(
+            &mut w.p,
+            "V1",
+            100,
+            shape,
+            true,
+            true,
+            false,
+            &PictureTransition::Dissolve,
+            None,
+        )
+        .unwrap();
+        let scale = Scale::fit(0.0, 1000.0, 1000);
+        let a1 = w.p.track("A1").unwrap();
+        let a1_row = w.rows.get("A1").unwrap();
+        let v1 = w.p.track("V1").unwrap();
+        let v1_row = w.rows.get("V1").unwrap();
+        let cut_x = scale.xf(100);
+        let at_cut = pos2(cut_x + 1.0, 230.0);
+        assert_eq!(transition_at(&w.p, a1, &scale, &a1_row.rect, at_cut), None);
+        assert!(matches!(
+            hit_rows(&w.p, &w.rows, &scale, at_cut).1,
+            Hit::AudioEdit { .. }
+        ));
+        let in_body = pos2(cut_x + 6.0, 230.0);
+        assert_eq!(
+            transition_at(&w.p, a1, &scale, &a1_row.rect, in_body),
+            Some(100)
+        );
+        assert!(!matches!(
+            hit_rows(&w.p, &w.rows, &scale, in_body).1,
+            Hit::AudioEdit { .. }
+        ));
+        let v1_audio_band = pos2(cut_x + 6.0, v1_row.rect.audio_top + 2.0);
+        assert_eq!(
+            transition_at(&w.p, v1, &scale, &v1_row.rect, v1_audio_band),
+            None
+        );
+        assert!(matches!(
+            hit_rows(&w.p, &w.rows, &scale, v1_audio_band).1,
+            Hit::AudioEdit { .. }
+        ));
+        let at_edge = pos2(scale.xf(110), 230.0);
+        assert_eq!(
+            fade_edge_at(&w.p, a1, &scale, &a1_row.rect, at_edge),
+            Some((100, true))
+        );
+        let mut locked = w.p.clone();
+        locked.track_mut("A1").unwrap().locked = true;
+        assert_eq!(
+            fade_edge_at(
+                &locked,
+                locked.track("A1").unwrap(),
+                &scale,
+                &a1_row.rect,
+                at_edge
+            ),
+            None
+        );
     }
 }

@@ -176,4 +176,201 @@ mod suite {
         assert!((at30.on, at30.prev, at30.next) == (true, true, false));
         assert!(audio_group_mark(&p, 20, &[sound.clone(), sound]).is_none());
     }
+
+    #[test]
+    fn text_modifier_inspector_renders_all_modifiers_and_builds_key_params() {
+        use eframe::egui;
+        use vidcut_core::model::{
+            CharacterLevelStyling, CharacterStyleKey, EffectKeys, FollowerModifier, Keyframe, Node,
+            TextModifier, TextPlus, TextScrambleModifier, TextTimerModifier, TimeCodeModifier,
+            Tool,
+        };
+
+        use super::super::controls::{Act, Inspector};
+        use super::super::fields::{Key, Part};
+        use super::super::nodes::{Sight, node_slot, part_keyed};
+        use super::super::text_modifiers::{modifier_marks, modifier_section};
+
+        let kf = Keyframe {
+            frame: 5,
+            value: 0.5,
+            in_handle: None,
+            out_handle: None,
+            step: None,
+            repeat: None,
+        };
+        let tp = TextPlus {
+            text: "Hello".into(),
+            modifiers: vec![
+                TextModifier::CharacterLevelStyling(Box::new(CharacterLevelStyling {
+                    styles: Vec::new(),
+                    style_keys: vec![CharacterStyleKey {
+                        frame: 5,
+                        styles: Vec::new(),
+                    }],
+                })),
+                TextModifier::CompName,
+                TextModifier::Follower(Box::new(FollowerModifier {
+                    keys: vec![EffectKeys {
+                        value: EffectValue::CharacterAngle,
+                        keys: vec![kf],
+                        y: Vec::new(),
+                    }],
+                    ..FollowerModifier::default()
+                })),
+                TextModifier::TextScramble(TextScrambleModifier {
+                    keys: vec![EffectKeys {
+                        value: EffectValue::Randomness,
+                        keys: vec![kf],
+                        y: Vec::new(),
+                    }],
+                    ..TextScrambleModifier::default()
+                }),
+                TextModifier::TextTimer(TextTimerModifier::default()),
+                TextModifier::TimeCode(TimeCodeModifier::default()),
+            ],
+            ..TextPlus::default()
+        };
+        let mut marks = Vec::new();
+        modifier_marks(&mut marks, node_slot(0), &tp, 5);
+        assert!(marks.iter().any(|(_, p, v, m)| {
+            *p == Some(Part::Modifier(1)) && *v == EffectValue::Gradient && m.on
+        }));
+        assert!(marks.iter().any(|(_, p, v, m)| {
+            *p == Some(Part::Modifier(3)) && *v == EffectValue::CharacterAngle && m.on
+        }));
+        assert!(marks.iter().any(|(_, p, v, m)| {
+            *p == Some(Part::Modifier(4)) && *v == EffectValue::Randomness && m.on
+        }));
+        let k = Key::Part(0, Part::ModifierElement(3, 1), EffectValue::Opacity, 0);
+        assert_eq!(
+            part_keyed(k, json!({ "value": "opacity" })),
+            json!({ "value": "opacity", "modifier": 3, "element": 1 })
+        );
+        let node = Node::new("Text1", Tool::TextPlus(Box::new(tp.clone())), [0.0, 0.0]);
+        let inspector = Inspector::default();
+        let sight = Sight {
+            trackers: Vec::new(),
+            pixels: [1920.0, 1080.0],
+            frame: 5,
+            text_selection: Some((1, 4)),
+        };
+        let ctx = egui::Context::default();
+        let mut acts: Vec<Act> = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                modifier_section(
+                    ui,
+                    &inspector,
+                    (node_slot(0), &node, &tp, &tp),
+                    &sight,
+                    &mut acts,
+                );
+            });
+        });
+        out.textures_delta.clear();
+        assert!(acts.is_empty());
+    }
+
+    #[test]
+    fn follower_node_preview_and_modifier_edits_preserve_keyframes() {
+        use vidcut_core::effect_keys::Keyed;
+        use vidcut_core::model::{
+            EffectKeys, FollowerDelayType, FollowerModifier, Keyframe, Node, ShadingElement,
+            TextModifier, TextPlus, Tool,
+        };
+        use vidcut_core::text_modifiers::evaluate_modifiers;
+
+        use super::super::controls::Act;
+        use super::super::fields::{Key, Part};
+        use super::super::node_panel::apply_node_preview;
+        use super::super::nodes::node_slot;
+        use super::super::text_modifiers::replace_modifier;
+
+        let kf = |frame: i64, value: f64| Keyframe {
+            frame,
+            value,
+            in_handle: None,
+            out_handle: None,
+            step: None,
+            repeat: None,
+        };
+        let mut el1 = ShadingElement::new(1);
+        el1.keys.push(EffectKeys {
+            value: EffectValue::Opacity,
+            keys: vec![kf(0, 0.0), kf(10, 1.0)],
+            y: Vec::new(),
+        });
+        let stored_fl = FollowerModifier {
+            delay_type: Some(FollowerDelayType::BetweenEach),
+            delay: Some(5.0),
+            keys: vec![EffectKeys {
+                value: EffectValue::CharacterAngle,
+                keys: vec![kf(0, 0.0), kf(10, 90.0)],
+                y: Vec::new(),
+            }],
+            shading: vec![el1],
+            ..FollowerModifier::default()
+        };
+        let stored_tp = TextPlus {
+            text: "AB".into(),
+            comp_name: Some("AB".into()),
+            modifiers: vec![
+                TextModifier::Follower(Box::new(stored_fl.clone())),
+                TextModifier::CompName,
+            ],
+            ..TextPlus::default()
+        };
+        let mut node = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(stored_tp.clone())),
+            [0.0, 0.0],
+        );
+        apply_node_preview(
+            &mut node,
+            Key::Part(0, Part::Modifier(1), EffectValue::CharacterAngle, 0),
+            60.0,
+            5.0,
+        );
+        apply_node_preview(
+            &mut node,
+            Key::Part(0, Part::ModifierElement(1, 1), EffectValue::Opacity, 0),
+            0.25,
+            5.0,
+        );
+        let Tool::TextPlus(mut preview_tp) = node.tool.clone() else {
+            panic!("expected text_plus");
+        };
+        let TextModifier::Follower(fl) = &preview_tp.modifiers[0] else {
+            panic!("expected follower");
+        };
+        assert_eq!(fl.keys_of(EffectValue::CharacterAngle).len(), 3);
+        assert_eq!(fl.element(1).keys_of(EffectValue::Opacity).len(), 3);
+        evaluate_modifiers(&mut preview_tp, 5.0);
+        assert_eq!(preview_tp.resolved_chars[0].character.angle, Some(60.0));
+        assert_eq!(preview_tp.resolved_chars[1].character.angle, Some(0.0));
+        assert_eq!(preview_tp.resolved_chars[0].shading[0].opacity, Some(0.25));
+        assert_eq!(preview_tp.resolved_chars[1].shading[0].opacity, Some(0.0));
+
+        let mut next_fl = stored_fl;
+        next_fl.delay = Some(12.0);
+        let mut acts = Vec::new();
+        replace_modifier(
+            node_slot(0),
+            &stored_tp,
+            0,
+            TextModifier::Follower(Box::new(next_fl)),
+            &mut acts,
+        );
+        let Act::EffectSet(_, params) = &acts[0] else {
+            panic!("expected effect set");
+        };
+        let after: Vec<TextModifier> = serde_json::from_value(params["modifiers"].clone()).unwrap();
+        let TextModifier::Follower(saved) = &after[0] else {
+            panic!("expected follower");
+        };
+        assert_eq!(saved.delay, Some(12.0));
+        assert_eq!(saved.keys_of(EffectValue::CharacterAngle).len(), 2);
+        assert_eq!(saved.element(1).keys_of(EffectValue::Opacity).len(), 2);
+    }
 }

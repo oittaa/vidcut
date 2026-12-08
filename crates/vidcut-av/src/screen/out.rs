@@ -970,13 +970,16 @@ impl Screen {
             }
         }
         let pending = self.pending.take();
-        let mut encoder = match &pending {
-            Some(_) => None,
-            None => Some(
-                gpu.device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("vidcut encoding"),
-                    }),
+        let (mut encoder, own_batch) = match &pending {
+            Some(_) => (None, None),
+            None => (
+                Some(
+                    gpu.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("vidcut encoding"),
+                        }),
+                ),
+                Some(gpu.begin_batch()),
             ),
         };
         let mut pending = pending;
@@ -1083,7 +1086,11 @@ impl Screen {
         };
         let submission = match pending {
             Some(p) => self.submit_pending(gpu, p),
-            None => gpu.submit([encoder.expect("made above").finish()]),
+            None => {
+                let s = gpu.submit([encoder.expect("made above").finish()]);
+                drop(own_batch);
+                s
+            }
         };
         let mut out = match sink {
             Sink::Cuda(_, frames) => {

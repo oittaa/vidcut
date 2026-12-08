@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use crate::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
-use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
+use crate::model::{Clip, Project, Track, TrackClip, TrackKind, Vca};
 use crate::shared::SharedVec;
+
+pub const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clear {
@@ -14,18 +16,94 @@ pub enum Clear {
     Hold(i64),
 }
 
+enum Target<'a> {
+    Track(&'a Track),
+    Vca(&'a Vca),
+}
+
+enum TargetMut<'a> {
+    Track(&'a mut Track),
+    Vca(&'a mut Vca),
+}
+
+impl Target<'_> {
+    fn id(&self) -> String {
+        match self {
+            Self::Track(t) => t.id.clone(),
+            Self::Vca(v) => v.id(),
+        }
+    }
+
+    fn automation(&self) -> &Automation {
+        match self {
+            Self::Track(t) => &t.automation,
+            Self::Vca(v) => &v.automation,
+        }
+    }
+
+    fn own(&self, param: Param) -> f64 {
+        match self {
+            Self::Track(t) => own_value(t, param),
+            Self::Vca(v) => vca_own_value(v, param),
+        }
+    }
+
+    fn value_at(&self, param: Param, frame: f64) -> f64 {
+        self.automation()
+            .at(param, frame)
+            .unwrap_or_else(|| self.own(param))
+    }
+
+    fn params(&self) -> &'static [Param] {
+        match self {
+            Self::Track(_) => &Param::ALL,
+            Self::Vca(_) => &VCA_PARAMS,
+        }
+    }
+
+    fn check_param(&self, param: Param) -> Result<()> {
+        if matches!(self, Self::Vca(_)) && param == Param::Pan {
+            return Err(Error::invalid(format!(
+                "{} has no pan: a VCA automates fader and mute",
+                self.id()
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl TargetMut<'_> {
+    fn as_ref(&self) -> Target<'_> {
+        match self {
+            Self::Track(t) => Target::Track(t),
+            Self::Vca(v) => Target::Vca(v),
+        }
+    }
+
+    fn automation_mut(&mut self) -> &mut Automation {
+        match self {
+            Self::Track(t) => &mut t.automation,
+            Self::Vca(v) => &mut v.automation,
+        }
+    }
+}
+
 pub fn list(p: &Project, track: Option<&str>) -> Result<Value> {
-    let tracks: Vec<&Track> = match track {
-        Some(id) => vec![audio(p, id)?],
-        None => (p.tracks.iter())
+    let targets: Vec<Target<'_>> = match track {
+        Some(id) => vec![target(p, id)?],
+        None => p
+            .tracks
+            .iter()
             .filter(|t| t.kind == TrackKind::Audio)
+            .map(Target::Track)
+            .chain(p.vcas().iter().map(Target::Vca))
             .collect(),
     };
-    let rows: Vec<Value> = (tracks.into_iter())
+    let rows: Vec<Value> = (targets.into_iter())
         .map(|t| {
-            let mut row = json!({ "track": t.id });
-            for param in Param::ALL {
-                let points: Vec<Value> = (t.automation.points(param).iter())
+            let mut row = json!({ "track": t.id() });
+            for &param in t.params() {
+                let points: Vec<Value> = (t.automation().points(param).iter())
                     .map(|k| json!({ "frame": k.frame, "tc": p.timecode(k.frame), "value": k.value }))
                     .collect();
                 row[name(param)] = json!(points);
@@ -58,6 +136,20 @@ pub fn own_value(t: &Track, param: Param) -> f64 {
     }
 }
 
+pub fn vca_value_at(v: &Vca, param: Param, frame: f64) -> f64 {
+    v.automation
+        .at(param, frame)
+        .unwrap_or_else(|| vca_own_value(v, param))
+}
+
+pub fn vca_own_value(v: &Vca, param: Param) -> f64 {
+    match param {
+        Param::Fader => v.volume_db,
+        Param::Pan => 0.0,
+        Param::Mute => f64::from(u8::from(v.muted)),
+    }
+}
+
 pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
     let was = p.automation_on();
     if !p.compound_path.is_empty() {
@@ -70,6 +162,9 @@ pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
         .ok_or_else(|| Error::invalid("the project has no timeline: make one with timeline.new"))?;
     open.automation = on;
     if was && !on {
+        for v in &mut open.vcas {
+            keep_vca(v, Clear::Hold(at));
+        }
         for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
             keep(t, Clear::Hold(at));
         }
@@ -94,6 +189,23 @@ fn keep(t: &mut Track, how: Clear) {
     }
 }
 
+fn keep_vca(v: &mut Vca, how: Clear) {
+    for param in VCA_PARAMS {
+        if v.automation.points(param).is_empty() {
+            continue;
+        }
+        let kept = match how {
+            Clear::Reset => 0.0,
+            Clear::Hold(at) => vca_value_at(v, param, at as f64),
+        };
+        match param {
+            Param::Fader => v.volume_db = kept,
+            Param::Mute => v.muted = kept == 1.0,
+            Param::Pan => {}
+        }
+    }
+}
+
 pub fn add(
     p: &mut Project,
     track: &str,
@@ -101,12 +213,13 @@ pub fn add(
     at: i64,
     value: Option<f64>,
 ) -> Result<Point> {
-    let t = shown_mut(p, track)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
     let value = match value {
         Some(v) => param.checked(v)?,
-        None => value_at(t, param, at as f64),
+        None => t.as_ref().value_at(param, at as f64),
     };
-    let points = t.automation.points_mut(param);
+    let points = t.automation_mut().points_mut(param);
     let i = points.partition_point(|k| k.frame < at);
     let point = Point { frame: at, value };
     match points.get_mut(i).filter(|k| k.frame == at) {
@@ -157,7 +270,8 @@ pub fn traveled(param: Param, v: f64, share: f64) -> f64 {
 }
 
 pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Change) -> Result<()> {
-    let t = shown_mut(p, track)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
     let mut at = at.to_vec();
     at.sort_unstable();
     at.dedup();
@@ -171,7 +285,7 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
             "`by` and `travel` change the fader or the pan: the mute only switches",
         ));
     }
-    let points = t.automation.points_mut(param);
+    let points = t.automation_mut().points_mut(param);
     for &frame in &at {
         let i = found(points, param, track, frame)?;
         if let Some(v) = change.value {
@@ -257,19 +371,32 @@ pub enum Pick {
 }
 
 pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
-    let t = shown(p, track)?;
+    let t = shown_target(p, track)?;
+    t.check_param(param)?;
     if let Pick::Range((a, b)) = *pick {
         if b <= a {
             return Err(Error::invalid("the range is empty"));
         }
-        let lines: Vec<CopiedControl> = (Param::ALL.into_iter())
-            .filter(|&q| !t.automation.points(q).is_empty())
+        let lines: Vec<CopiedControl> = (t.params().iter().copied())
+            .filter(|&q| !t.automation().points(q).is_empty())
             .map(|q| {
-                let mut kept: Vec<Point> = (t.automation.points(q).iter().copied())
+                let mut kept: Vec<Point> = (t.automation().points(q).iter().copied())
                     .filter(|k| a < k.frame && k.frame < b)
                     .collect();
-                keep_point(&mut kept, line(t, q, a));
-                keep_point(&mut kept, line(t, q, b));
+                keep_point(
+                    &mut kept,
+                    Point {
+                        frame: a,
+                        value: t.value_at(q, a as f64),
+                    },
+                );
+                keep_point(
+                    &mut kept,
+                    Point {
+                        frame: b,
+                        value: t.value_at(q, b as f64),
+                    },
+                );
                 CopiedControl {
                     param: q,
                     points: from_start(kept, a),
@@ -281,7 +408,7 @@ pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copie
         }
         return Ok(CopiedLine { param, lines });
     }
-    let points = t.automation.points(param);
+    let points = t.automation().points(param);
     if points.is_empty() {
         return Err(Error::invalid(format!(
             "{track} has no {} points to copy",
@@ -364,9 +491,13 @@ pub fn paste(
             first.frame
         )));
     }
-    let t = shown_mut(p, track)?;
-    let edges = [first.frame - 1, last.frame + 1].map(|f| line(t, param, f));
-    let points = t.automation.points_mut(param);
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
+    let edges = [first.frame - 1, last.frame + 1].map(|f| Point {
+        frame: f,
+        value: t.as_ref().value_at(param, f as f64),
+    });
+    let points = t.automation_mut().points_mut(param);
     points.retain(|k| k.frame < first.frame || k.frame > last.frame);
     let i = points.partition_point(|k| k.frame < first.frame);
     points.splice(i..i, pasted);
@@ -377,8 +508,9 @@ pub fn paste(
 }
 
 pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) -> Result<()> {
-    let t = shown_mut(p, track)?;
-    let points = t.automation.points_mut(param);
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
+    let points = t.automation_mut().points_mut(param);
     match at {
         None => points.clear(),
         Some(frames) => {
@@ -398,12 +530,37 @@ pub fn trim(
     span: (i64, i64),
     lift: Lift,
 ) -> Result<()> {
-    let t = shown_mut(p, track)?;
-    *t.automation.points_mut(param) = trimmed(t, param, span, lift)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
+    let own = t.as_ref().own(param);
+    let next = trimmed_points(
+        t.as_ref().automation().points(param),
+        own,
+        param,
+        span,
+        lift,
+    )?;
+    *t.automation_mut().points_mut(param) = next;
     Ok(())
 }
 
-pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), lift: Lift) -> Result<Vec<Point>> {
+pub fn trimmed(t: &Track, param: Param, span: (i64, i64), lift: Lift) -> Result<Vec<Point>> {
+    trimmed_points(
+        t.automation.points(param),
+        own_value(t, param),
+        param,
+        span,
+        lift,
+    )
+}
+
+pub fn trimmed_points(
+    existing: &[Point],
+    own: f64,
+    param: Param,
+    (a, b): (i64, i64),
+    lift: Lift,
+) -> Result<Vec<Point>> {
     if param.switched() {
         return Err(Error::invalid(
             "a trim changes the fader or the pan: the mute only switches",
@@ -414,9 +571,13 @@ pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), lift: Lift) -> Resul
             "the range is too short: a trim needs a frame between its edges",
         ));
     }
-    let mut points = t.automation.points(param).to_vec();
+    let at_frame = |f: i64| Point {
+        frame: f,
+        value: crate::automation::line_at(existing, param.ramp(), f as f64).unwrap_or(own),
+    };
+    let mut points = existing.to_vec();
     for f in [a, b, a + 1, b - 1] {
-        keep_point(&mut points, line(t, param, f));
+        keep_point(&mut points, at_frame(f));
     }
     for k in points.iter_mut().filter(|k| a < k.frame && k.frame < b) {
         k.value = param.checked(lift.moved(param, k.value))?;
@@ -425,11 +586,12 @@ pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), lift: Lift) -> Resul
 }
 
 pub fn close(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> Result<()> {
-    let t = shown_mut(p, track)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
     if b <= a {
         return Err(Error::invalid("the range is empty"));
     }
-    let points = t.automation.points_mut(param);
+    let points = t.automation_mut().points_mut(param);
     points.retain(|k| k.frame < a || k.frame > b);
     for k in points.iter_mut().filter(|k| k.frame > b) {
         k.frame -= b - a;
@@ -498,28 +660,36 @@ pub fn nudge(
     span: (i64, i64),
     by: i64,
 ) -> Result<(i64, i64)> {
-    let t = shown_mut(p, track)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
     if span.1 <= span.0 {
         return Err(Error::invalid("the range is empty"));
     }
-    let (points, moved) = nudged(t.automation.points(param), span, by)?;
-    *t.automation.points_mut(param) = points;
+    let (points, moved) = nudged(t.as_ref().automation().points(param), span, by)?;
+    *t.automation_mut().points_mut(param) = points;
     Ok(moved)
 }
 
 pub fn erase(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> Result<()> {
-    let t = shown_mut(p, track)?;
-    (t.automation.points_mut(param)).retain(|k| k.frame < a || k.frame > b);
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
+    (t.automation_mut().points_mut(param)).retain(|k| k.frame < a || k.frame > b);
     Ok(())
 }
 
 pub fn draw(p: &mut Project, track: &str, param: Param, drawn: &[Point]) -> Result<()> {
-    let t = shown_mut(p, track)?;
-    *t.automation.points_mut(param) = with_drawn(t, param, drawn)?;
+    let mut t = shown_target_mut(p, track)?;
+    t.as_ref().check_param(param)?;
+    let next = with_drawn_points(t.as_ref().automation().points(param), param, drawn)?;
+    *t.automation_mut().points_mut(param) = next;
     Ok(())
 }
 
 pub fn with_drawn(t: &Track, param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
+    with_drawn_points(t.automation.points(param), param, drawn)
+}
+
+pub fn with_drawn_points(existing: &[Point], param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
     let mut drawn = (drawn.iter().rev())
         .map(|k| match k.frame < 0 {
             true => Err(Error::invalid(format!(
@@ -538,7 +708,7 @@ pub fn with_drawn(t: &Track, param: Param, drawn: &[Point]) -> Result<Vec<Point>
         return Err(Error::usage("give the drawn points"));
     };
     let (a, b) = (first.frame, last.frame);
-    let mut points = t.automation.points(param).to_vec();
+    let mut points = existing.to_vec();
     points.retain(|k| k.frame < a || k.frame > b);
     let i = points.partition_point(|k| k.frame < a);
     points.splice(i..i, drawn);
@@ -561,11 +731,20 @@ fn keep_point(points: &mut Vec<Point>, k: Point) {
 
 pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
     let on = p.automation_on();
-    let t = audio_mut(p, track)?;
-    if on || how == Clear::Reset {
-        keep(t, how);
+    match target_mut(p, track)? {
+        TargetMut::Track(t) => {
+            if on || how == Clear::Reset {
+                keep(t, how);
+            }
+            t.automation = Automation::default();
+        }
+        TargetMut::Vca(v) => {
+            if on || how == Clear::Reset {
+                keep_vca(v, how);
+            }
+            v.automation = Automation::default();
+        }
     }
-    t.automation = crate::automation::Automation::default();
     Ok(())
 }
 
@@ -1011,12 +1190,33 @@ fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
     }
 }
 
-pub(super) fn shown_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
-    shown(p, track)?;
-    Ok(p.track_mut(track).expect("found"))
+fn target<'a>(p: &'a Project, id: &str) -> Result<Target<'a>> {
+    if Vca::number_of(id).is_some() {
+        let v = p
+            .vca(id)
+            .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
+        return Ok(Target::Vca(v));
+    }
+    Ok(Target::Track(audio(p, id)?))
 }
 
-fn shown<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
+fn target_mut<'a>(p: &'a mut Project, id: &str) -> Result<TargetMut<'a>> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
+    if Vca::number_of(id).is_some() {
+        let vcas = p.vcas_mut()?;
+        let i = Vca::position(vcas, id)
+            .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
+        return Ok(TargetMut::Vca(&mut vcas[i]));
+    }
+    audio(p, id)?;
+    Ok(TargetMut::Track(p.track_mut(id).expect("found")))
+}
+
+fn shown_target<'a>(p: &'a Project, id: &str) -> Result<Target<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -1027,15 +1227,36 @@ fn shown<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
             "the Automation button is off: turn it on with automation.button",
         ));
     }
-    audio(p, track)
+    target(p, id)
 }
 
-fn audio_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
+fn shown_target_mut<'a>(p: &'a mut Project, id: &str) -> Result<TargetMut<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
         ));
     }
-    audio(p, track)?;
-    Ok(p.track_mut(track).expect("found"))
+    if !p.automation_on() {
+        return Err(Error::invalid(
+            "the Automation button is off: turn it on with automation.button",
+        ));
+    }
+    target_mut(p, id)
+}
+
+pub(super) fn check_shown(p: &Project, id: &str, param: Param) -> Result<()> {
+    shown_target(p, id)?.check_param(param)
+}
+
+pub(super) fn points_mut_shown<'a>(
+    p: &'a mut Project,
+    id: &str,
+    param: Param,
+) -> Result<&'a mut Vec<Point>> {
+    let t = shown_target_mut(p, id)?;
+    t.as_ref().check_param(param)?;
+    Ok(match t {
+        TargetMut::Track(t) => t.automation.points_mut(param),
+        TargetMut::Vca(v) => v.automation.points_mut(param),
+    })
 }

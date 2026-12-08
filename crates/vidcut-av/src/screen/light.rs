@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use vidcut_core::lru::Lru;
 
 use super::{Gpu, Slot};
 use crate::ffmpeg::{format, frame};
@@ -10,9 +12,29 @@ const PEAKS: usize = 3 * STRIDE;
 
 const PARAMS: u64 = 48;
 
+const LIGHT_BINDS_KEPT: usize = 16;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum LightBindKey {
+    Peak(
+        wgpu::TextureView,
+        wgpu::TextureView,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::Buffer,
+    ),
+    Sample(
+        wgpu::TextureView,
+        wgpu::TextureView,
+        wgpu::Buffer,
+        wgpu::Buffer,
+    ),
+}
+
 pub(super) struct Pipes {
     peak: wgpu::ComputePipeline,
     sample: wgpu::ComputePipeline,
+    binds: Mutex<Lru<LightBindKey, wgpu::BindGroup, LIGHT_BINDS_KEPT>>,
 }
 
 impl Pipes {
@@ -34,7 +56,15 @@ impl Pipes {
         Self {
             peak: made("peak"),
             sample: made("sample"),
+            binds: Mutex::new(Lru::default()),
         }
+    }
+
+    pub(super) fn clear_binds(&self) {
+        self.binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -182,41 +212,59 @@ impl Meter {
             .ok_or("no planes for the picture")?;
         let (y, uv) = match self.slot.views.take() {
             Some((y, uv, _)) => (y, uv),
-            None => (
-                planes.y.create_view(&Default::default()),
-                planes.u.create_view(&Default::default()),
-            ),
+            None => (planes.y_view.clone(), planes.u_view.clone()),
         };
         let pipes = gpu.light.get_or_init(|| Pipes::new(device));
         let rank = &self.rank.as_ref().expect("made above").1;
-        let bind = |pipeline: &wgpu::ComputePipeline, more: &[(u32, &wgpu::Buffer)]| {
-            let mut entries = vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&y),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&uv),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: b.params.as_entire_binding(),
-                },
-            ];
-            entries.extend(more.iter().map(|&(binding, buffer)| wgpu::BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            }));
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("vidcut light"),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries,
-            })
-        };
+        let bind =
+            |key: LightBindKey, pipeline: &wgpu::ComputePipeline, more: &[(u32, &wgpu::Buffer)]| {
+                let mut cache = pipes.binds.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(group) = cache.get(&key) {
+                    return group.clone();
+                }
+                let mut entries = vec![
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&y),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&uv),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: b.params.as_entire_binding(),
+                    },
+                ];
+                entries.extend(more.iter().map(|&(binding, buffer)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: buffer.as_entire_binding(),
+                }));
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut light"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &entries,
+                });
+                cache.insert(key, group.clone());
+                group
+            };
         super::checked(device, || {
-            let peaking = bind(&pipes.peak, &[(3, rank), (4, &b.peaks)]);
-            let sampling = bind(&pipes.sample, &[(5, &b.samples)]);
+            let peaking = bind(
+                LightBindKey::Peak(
+                    y.clone(),
+                    uv.clone(),
+                    b.params.clone(),
+                    rank.clone(),
+                    b.peaks.clone(),
+                ),
+                &pipes.peak,
+                &[(3, rank), (4, &b.peaks)],
+            );
+            let sampling = bind(
+                LightBindKey::Sample(y.clone(), uv.clone(), b.params.clone(), b.samples.clone()),
+                &pipes.sample,
+                &[(5, &b.samples)],
+            );
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("vidcut light"),
                 timestamp_writes: None,

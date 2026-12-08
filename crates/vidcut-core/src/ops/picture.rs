@@ -6,19 +6,22 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BitmapMask, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, BrushImage, CellShape, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
+    BlurFilter, Border, BrushImage, CellShape, CharacterLevelStyling, CharacterShading,
+    CharacterStyle, CharacterStyleKey, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
     ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, Crop, DaySky, DynamicZoom,
     Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientKey,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageColorSpace, ImageDepth,
-    ImageEdges, ImageFormat, ImageSampling, ImageSource, InterpolationSpace, Mandelbrot,
-    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
-    PointOutput, ProcessMode, Project, ReferenceTime, RotationOrder, ShadingElement,
-    ShadingMapping, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TabStop, TextLayout,
-    TextPlus, TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    FindValues, FitCharacters, FollowerDelayType, FollowerModifier, FollowerOrder, FollowerRange,
+    GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientKey, GradientRepeat,
+    GradientStop, GradientType, GrainComposite, ImageColorSpace, ImageDepth, ImageEdges,
+    ImageFormat, ImageSampling, ImageSource, InterpolationSpace, Mandelbrot, MandelbrotGradient,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
+    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode,
+    Project, ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy,
+    Stabilization, Stabilizing, SubPixel, TabStop, TextLayout, TextModifier, TextPlus,
+    TextScrambleModifier, TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier, Tool,
+    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
+    WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1308,12 +1311,18 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         })
         .collect();
     let named = |n: &Option<String>| n.clone().filter(|n| !n.trim().is_empty());
+    let modifiers = modifiers_checked(&t.modifiers)?;
     Ok(TextPlus {
         font: named(&t.font),
         style: named(&t.style).filter(|s| s != TextPlus::STYLE),
         size: t.size.filter(|v| *v != TextPlus::SIZE),
         tabs,
         shading,
+        modifiers,
+        comp_name: None,
+        comp_fps: None,
+        resolved_text: None,
+        resolved_chars: Vec::new(),
         tracking: t.tracking.filter(|v| *v != 1.0),
         line_spacing: t.line_spacing.filter(|v| *v != 1.0),
         vertical_anchor: t.vertical_anchor.filter(|v| *v != 0.0),
@@ -1449,6 +1458,363 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         timeline_colors: crate::model::TimelineSpace::Sdr,
         ..s.clone()
     })
+}
+
+fn transform_values_checked(what: &str, c: &TextTransform) -> Result<()> {
+    let why = format!("{what} angles are from -1000000 to 1000000 degrees");
+    for v in [c.angle, c.x_rotation, c.y_rotation] {
+        within(v, Mask::TURNS, &why)?;
+    }
+    let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
+    for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
+        let why = format!("{what} pivot, shears and sizes are from -1000000 to 1000000");
+        within(v, TextPlus::VALUES, &why)?;
+    }
+    Ok(())
+}
+
+fn char_shading_checked(s: &CharacterShading) -> Result<CharacterShading> {
+    if !(1..=ShadingElement::ELEMENTS).contains(&s.element) {
+        return Err(Error::invalid("a text's shading elements are 1 to 8"));
+    }
+    for v in s.color.into_iter().flatten() {
+        within(
+            Some(v),
+            ShadingElement::COLORS,
+            "a shading override's color is from -1000000 to 1000000",
+        )?;
+    }
+    within(
+        s.opacity,
+        ShadingElement::OPACITIES,
+        "a shading override's opacity is from 0 to 1",
+    )?;
+    for (what, v) in [("glow", s.softness_glow), ("blend", s.softness_blend)] {
+        let why = format!("a shading override's softness {what} is from 0 to 1");
+        within(v, ShadingElement::PARTS, &why)?;
+    }
+    for (what, v) in [
+        ("thickness", s.thickness),
+        ("round", s.round),
+        ("softness x", s.softness_x),
+        ("softness y", s.softness_y),
+    ] {
+        let why = format!("a shading override's {what} is from 0 to 1000000");
+        within(v, ShadingElement::AMOUNTS, &why)?;
+    }
+    let [ox, oy] = s.offset.map_or([None; 2], |o| o.map(Some));
+    for (what, v) in [
+        ("extend horizontal", s.extend_horizontal),
+        ("extend vertical", s.extend_vertical),
+        ("priority", s.priority),
+        ("offset", ox),
+        ("offset", oy),
+        ("offset z", s.offset_z),
+        ("mapping size", s.mapping_size),
+        ("mapping aspect", s.mapping_aspect),
+    ] {
+        let why = format!("a shading override's {what} is from -1000000 to 1000000");
+        within(v, ShadingElement::SHIFTS, &why)?;
+    }
+    within(
+        s.mapping_angle,
+        Mask::TURNS,
+        "a shading override's mapping angle is from -1000000 to 1000000 degrees",
+    )?;
+    transform_values_checked("a shading override's", &s.transform)?;
+    Ok(s.clone())
+}
+
+fn char_styles_checked(styles: &[CharacterStyle]) -> Result<Vec<CharacterStyle>> {
+    let mut cleaned = Vec::with_capacity(styles.len());
+    for s in styles {
+        if s.start >= s.end {
+            return Err(Error::invalid(
+                "a character style range needs start less than end",
+            ));
+        }
+        within(
+            s.size,
+            Mask::SIZES,
+            "a character style's size is from 0 to 1000000",
+        )?;
+        within(
+            s.tracking,
+            TextPlus::VALUES,
+            "a character style's tracking is from -1000000 to 1000000",
+        )?;
+        for v in s.offset.into_iter().flatten() {
+            within(
+                Some(v),
+                TextPlus::VALUES,
+                "a character style's offset is from -1000000 to 1000000",
+            )?;
+        }
+        within(
+            s.offset_z,
+            TextPlus::VALUES,
+            "a character style's offset z is from -1000000 to 1000000",
+        )?;
+        transform_values_checked("a character style's", &s.transform)?;
+        let mut shading = Vec::new();
+        for sh in &s.shading {
+            let checked = char_shading_checked(sh)?;
+            if !checked.is_empty() {
+                shading.push(checked);
+            }
+        }
+        shading.sort_by_key(|x| x.element);
+        if shading.windows(2).any(|w| w[0].element == w[1].element) {
+            return Err(Error::invalid(
+                "a character style has one override per shading element",
+            ));
+        }
+        let named = |n: &Option<String>| n.clone().filter(|x| !x.trim().is_empty());
+        cleaned.push(CharacterStyle {
+            font: named(&s.font),
+            style: named(&s.style),
+            shading,
+            ..s.clone()
+        });
+    }
+    let normalized = crate::text_modifiers::normalize_styles(&cleaned);
+    if normalized.len() > CharacterLevelStyling::MAX_STYLES {
+        return Err(Error::invalid(format!(
+            "character level styling keeps at most {} ranges",
+            CharacterLevelStyling::MAX_STYLES
+        )));
+    }
+    Ok(normalized)
+}
+
+fn cls_checked(cls: &CharacterLevelStyling) -> Result<CharacterLevelStyling> {
+    let styles = char_styles_checked(&cls.styles)?;
+    if cls.style_keys.windows(2).any(|w| w[0].frame >= w[1].frame) {
+        return Err(Error::invalid(
+            "character style keyframes out of order or on one frame",
+        ));
+    }
+    let mut style_keys = Vec::with_capacity(cls.style_keys.len());
+    for k in &cls.style_keys {
+        style_keys.push(CharacterStyleKey {
+            frame: k.frame,
+            styles: char_styles_checked(&k.styles)?,
+        });
+    }
+    Ok(CharacterLevelStyling { styles, style_keys })
+}
+
+fn plain_follower_checked(f: &FollowerModifier) -> Result<FollowerModifier> {
+    for (what, idx) in [
+        ("first character", f.first_character),
+        ("last character", f.last_character),
+    ] {
+        if idx.is_some_and(|i| i > FollowerModifier::INDEX_MAX) {
+            return Err(Error::invalid(format!(
+                "a follower's {what} is from 0 to {}",
+                FollowerModifier::INDEX_MAX
+            )));
+        }
+    }
+    within(
+        f.delay,
+        TextPlus::VALUES,
+        "a follower's delay is from -1000000 to 1000000",
+    )?;
+    if f.manual_delays.len() > FollowerModifier::MAX_MANUAL_DELAYS {
+        return Err(Error::invalid(format!(
+            "a follower has at most {} manual delays",
+            FollowerModifier::MAX_MANUAL_DELAYS
+        )));
+    }
+    for &d in &f.manual_delays {
+        within(
+            Some(d),
+            TextPlus::VALUES,
+            "a follower's manual delay is from -1000000 to 1000000",
+        )?;
+    }
+    within(
+        f.size,
+        Mask::SIZES,
+        "a follower's size is from 0 to 1000000",
+    )?;
+    for (what, v) in [
+        ("tracking", f.tracking),
+        ("line spacing", f.line_spacing),
+        ("vertical anchor", f.vertical_anchor),
+        ("horizontal anchor", f.horizontal_anchor),
+        ("word spacing", f.word_spacing),
+        ("character offset z", f.character_offset_z),
+    ] {
+        let why = format!("a follower's {what} is from -1000000 to 1000000");
+        within(v, TextPlus::VALUES, &why)?;
+    }
+    for v in f.character_offset.into_iter().flatten() {
+        within(
+            Some(v),
+            TextPlus::VALUES,
+            "a follower's character offset is from -1000000 to 1000000",
+        )?;
+    }
+    for (what, c) in [
+        ("a follower's character", &f.character),
+        ("a follower's word", &f.word),
+        ("a follower's line", &f.line),
+    ] {
+        transform_values_checked(what, c)?;
+    }
+    let mut shading = Vec::new();
+    for s in &f.shading {
+        let checked = shading_checked(s)?;
+        if !checked.plain() {
+            shading.push(checked);
+        }
+    }
+    shading.sort_by_key(|s| s.element);
+    if shading.windows(2).any(|w| w[0].element == w[1].element) {
+        return Err(Error::invalid("a follower has one of each shading element"));
+    }
+    Ok(FollowerModifier {
+        range: f.range.filter(|r| *r != FollowerRange::default()),
+        first_character: f
+            .first_character
+            .filter(|v| *v != FollowerModifier::FIRST_USUAL),
+        last_character: f
+            .last_character
+            .filter(|v| *v != FollowerModifier::LAST_USUAL),
+        order: f.order.filter(|o| *o != FollowerOrder::default()),
+        delay_type: f.delay_type.filter(|d| *d != FollowerDelayType::default()),
+        delay: f.delay.filter(|v| *v != 0.0),
+        manual_delays: f.manual_delays.clone(),
+        size: f.size.filter(|v| *v != TextPlus::SIZE),
+        tracking: f.tracking.filter(|v| *v != 1.0),
+        line_spacing: f.line_spacing.filter(|v| *v != 1.0),
+        vertical_anchor: f.vertical_anchor.filter(|v| *v != 0.0),
+        horizontal_anchor: f.horizontal_anchor.filter(|v| *v != 0.0),
+        word_spacing: f.word_spacing.filter(|v| *v != 1.0),
+        character_offset: f.character_offset.filter(|v| *v != [0.0, 0.0]),
+        character_offset_z: f.character_offset_z.filter(|v| *v != 0.0),
+        character: f.character.plain(),
+        word: f.word.plain(),
+        line: f.line.plain(),
+        shading,
+        keys: f.keys.clone(),
+    })
+}
+
+fn follower_checked(f: &FollowerModifier) -> Result<FollowerModifier> {
+    let keys = keys_checked(f, "follower", plain_follower_checked)?;
+    Ok(FollowerModifier {
+        keys,
+        ..plain_follower_checked(f)?
+    })
+}
+
+fn plain_scramble_checked(ts: &TextScrambleModifier) -> Result<TextScrambleModifier> {
+    within(
+        ts.randomness,
+        TextScrambleModifier::RANDOMNESSES,
+        "a text scramble's randomness is from 0 to 1000000",
+    )?;
+    Ok(TextScrambleModifier {
+        randomness: ts.randomness.filter(|v| *v != 0.0),
+        substitute_chars: ts
+            .substitute_chars
+            .clone()
+            .filter(|s| s != TextScrambleModifier::SUBSTITUTE_USUAL),
+        ..ts.clone()
+    })
+}
+
+fn scramble_checked(ts: &TextScrambleModifier) -> Result<TextScrambleModifier> {
+    let keys = keys_checked(ts, "text scramble", plain_scramble_checked)?;
+    Ok(TextScrambleModifier {
+        keys,
+        ..plain_scramble_checked(ts)?
+    })
+}
+
+fn timer_checked(tt: &TextTimerModifier) -> Result<TextTimerModifier> {
+    if tt.start_hrs.is_some_and(|h| h > 23) {
+        return Err(Error::invalid(
+            "a text timer's start hours are from 0 to 23",
+        ));
+    }
+    if tt.start_mins.is_some_and(|m| m > 59) {
+        return Err(Error::invalid(
+            "a text timer's start minutes are from 0 to 59",
+        ));
+    }
+    if tt.start_secs.is_some_and(|s| s > 59) {
+        return Err(Error::invalid(
+            "a text timer's start seconds are from 0 to 59",
+        ));
+    }
+    let (lo, hi) = TextTimerModifier::START_FRAMES;
+    if tt.start_frame.is_some_and(|f| !(lo..=hi).contains(&f)) {
+        return Err(Error::invalid(
+            "a text timer's start frame is from -1000000 to 1000000",
+        ));
+    }
+    Ok(TextTimerModifier {
+        mode: tt.mode.filter(|m| *m != TextTimerMode::default()),
+        start_hrs: tt.start_hrs.filter(|v| *v != 0),
+        start_mins: tt
+            .start_mins
+            .filter(|v| *v != TextTimerModifier::START_MINS_USUAL),
+        start_secs: tt.start_secs.filter(|v| *v != 0),
+        start_frame: tt.start_frame.filter(|v| *v != 0),
+        ..tt.clone()
+    })
+}
+
+fn time_code_checked(tc: &TimeCodeModifier) -> Result<TimeCodeModifier> {
+    within(
+        tc.start_offset,
+        TimeCodeModifier::START_OFFSETS,
+        "a time code's start offset is from -1000000 to 1000000000",
+    )?;
+    within(
+        tc.fps,
+        TimeCodeModifier::FPS_RANGE,
+        "a time code's frames per second is from 1 to 1000",
+    )?;
+    let (lo, hi) = TimeCodeModifier::PAD_RANGE;
+    if tc.pad_digits.is_some_and(|p| !(lo..=hi).contains(&p)) {
+        return Err(Error::invalid("a time code's pad digits are from 1 to 8"));
+    }
+    Ok(TimeCodeModifier {
+        start_offset: tc.start_offset.filter(|v| *v != 0.0),
+        fps: tc.fps.filter(|v| *v != TimeCodeModifier::FPS_USUAL),
+        pad_digits: tc.pad_digits.filter(|v| *v != TimeCodeModifier::PAD_USUAL),
+        ..tc.clone()
+    })
+}
+
+fn modifiers_checked(modifiers: &[TextModifier]) -> Result<Vec<TextModifier>> {
+    if modifiers.len() > TextModifier::MAX {
+        return Err(Error::invalid(format!(
+            "a text has at most {} modifiers, not {}",
+            TextModifier::MAX,
+            modifiers.len()
+        )));
+    }
+    modifiers
+        .iter()
+        .map(|m| {
+            Ok(match m {
+                TextModifier::CharacterLevelStyling(cls) => {
+                    TextModifier::CharacterLevelStyling(Box::new(cls_checked(cls)?))
+                }
+                TextModifier::CompName => TextModifier::CompName,
+                TextModifier::Follower(f) => TextModifier::Follower(Box::new(follower_checked(f)?)),
+                TextModifier::TextScramble(ts) => TextModifier::TextScramble(scramble_checked(ts)?),
+                TextModifier::TextTimer(tt) => TextModifier::TextTimer(timer_checked(tt)?),
+                TextModifier::TimeCode(tc) => TextModifier::TimeCode(time_code_checked(tc)?),
+            })
+        })
+        .collect()
 }
 
 fn tracker_checked(t: &Tracker) -> Result<Tracker> {

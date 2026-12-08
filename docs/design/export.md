@@ -603,8 +603,10 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - `render::flatten` sets that index to the monitor bus of the timeline (`Project::monitor`). Thus playback and `analyze.loudness` hear that bus. An export sets it to its first Output Track.
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
-  - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
-  - The fader of a bus is `Project::bus_db`, with the faders of its VCAs added. A mute of one of its VCAs mutes the bus.
+  - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, `BusMix::outputs`, `BusMix::sends`, `BusMix::vca_faders` and `BusMix::vca_mutes`.
+  - The fader of a bus is `Project::bus_db`, with static VCA faders added. Automated VCAs pass as curves (`Strip::vca_faders`, `Strip::vca_mutes`, `BusMix::vca_faders`, `BusMix::vca_mutes`).
+  - `Routed::apply_level` evaluates bus fader and VCA curves per sample after pre-fader bus sends (`BusSent`) and before bus outputs and post-fader bus sends.
+  - `bus_send_matrix` routes a Stereo bus send into a Mono bus at -3 dB per channel and ignores the pan of the bus.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
   - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
   - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader.
@@ -635,7 +637,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - An Adaptive track into a bus, by an output or by a send, is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
   - Why not `placed`: the speakers of an Adaptive type are only the usual layout of its channels. The bus takes the channels by number.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
-  - `AudioMix::through_buses` processes buses in topological order (`render::bus_order`) across outputs and bus sidechain edges.
+  - `AudioMix::through_buses` processes buses in topological order (`render::bus_order`) across outputs, bus sends and bus sidechain edges.
     - Each bus runs its inserts (`Inserted::process_slice`, including `Denoiser::process_slice`) and `Dynamics::bus` (`AudioMix::run_bus_dynamics`) in `EffectsOrder` before its fader.
     - A bus sidechain reads the source bus after its fader. A Stereo source bus keys off channel 0 only (`Dynamics::run_keyed_with`).
     - `AudioMix::read_metered` collects `StripMeter` peaks and `DynamicsMeter` gain reductions for `Levels::strips`.
@@ -1753,8 +1755,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
   - `ShadingElement::uses_tool_image` selects elements that read a connected node input texture. `ShadingElement::uses_clip_image` marks clip fills, which `render::tag_text_clip_colors` tags with `TimelineSpace`.
   - `burn::inked` resolves Clip fills with `VideoReader::open_as` (`gpus::decoding`), cached readers and `ByBytes` float RGBA frames in `TimelineSpace`, and Brush fills with an `Lru`.
-  - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
-  - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
+  - With `SortBy::Distance`, or with per-character order overrides (`TextPlus::has_char_order_override`), one `Op::Text` holds all the elements.
+  - `TextPlus::drawn_with_overrides` gives the order and includes elements enabled on any character. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
@@ -1866,7 +1868,7 @@ The draw:
       - `tinted` then draws the place in the picture in the place of a color. Red and green hold it, multiplied by the alpha (`picture_at`).
       - Two shapes of an image that meet go into different layers, unless they have the same `Turn`.
       - Why: the blend of two places in the picture is not the place of the blend of their colors.
-    - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
+    - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, font, text values, element values, `CharKey` overrides, and picture size. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
     - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.

@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 
 use super::{EDITOR, VIDCUT, gap, rt, schema};
 use crate::model::{
-    Clip, Course, EdgeWipe, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, Media, Motion, MotionEase,
-    PictureTransition, Project, PushPreset, SlidePreset, SmoothMode, SmoothProcess, Track,
-    TrackKind, Transition, WHITE,
+    AudioTransition, Clip, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
+    Media, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
+    SmoothProcess, Track, TrackKind, Transition, WHITE,
 };
 use crate::render::Curve;
 
@@ -626,21 +626,134 @@ pub fn cross_fade(t: &Transition) -> Option<Curve> {
     cross_fade_in(&t.otio)
 }
 
-fn cross_fade_in(o: &Value) -> Option<Curve> {
+pub fn audio_kind_of(t: &Transition) -> Option<AudioTransition> {
+    audio_kind_in(&t.otio)
+}
+
+pub fn cross_fade_curves(t: &Transition) -> Option<(Curve, Curve)> {
+    let kind = audio_kind_of(t)?;
+    Some((
+        kind.out_curve().render_curve(),
+        kind.in_curve().render_curve(),
+    ))
+}
+
+fn fade_gain_code(g: FadeGain) -> usize {
+    match g {
+        FadeGain::ZeroDb => 0,
+        FadeGain::Plus3Db => 1,
+        FadeGain::Minus3Db => 2,
+    }
+}
+
+fn fade_gain_from_code(code: u64) -> Option<FadeGain> {
+    match code {
+        0 => Some(FadeGain::ZeroDb),
+        1 => Some(FadeGain::Plus3Db),
+        2 => Some(FadeGain::Minus3Db),
+        _ => None,
+    }
+}
+
+pub fn cross_fade_otio(kind: AudioTransition) -> Value {
+    let kind = kind.normalized();
+    let base = kind.curve();
+    let (name, transition_type, otio_type, kind_num) = match base {
+        FadeGain::Plus3Db => (
+            "Cross Fade +3 dB",
+            "Custom_Transition",
+            "Cross Fade +3DB",
+            41,
+        ),
+        FadeGain::ZeroDb => ("Cross Fade 0 dB", "SMPTE_Dissolve", "Cross Fade 0DB", 40),
+        FadeGain::Minus3Db => (
+            "Cross Fade -3 dB",
+            "Custom_Transition",
+            "Cross Fade -3DB",
+            26,
+        ),
+    };
+    let in_c = kind.in_curve();
+    let out_c = kind.out_curve();
+    let mut parameters = Vec::new();
+    if in_c != base || out_c != base {
+        if in_c != FadeGain::ZeroDb {
+            parameters.push(uint("fade in", fade_gain_code(in_c)));
+        }
+        if out_c != FadeGain::ZeroDb {
+            parameters.push(uint("fade out", fade_gain_code(out_c)));
+        }
+        if parameters.is_empty() {
+            parameters.push(uint("fade in", 0));
+            parameters.push(uint("fade out", 0));
+        }
+    }
+    json!({
+        "OTIO_SCHEMA": "Transition.1",
+        "name": name,
+        "transition_type": transition_type,
+        "metadata": { EDITOR: {
+            "Effects": {
+                "Display Type": 1,
+                "Effect Name": name,
+                "Enabled": true,
+                "Name": "Cross Fade",
+                "Parameters": parameters,
+                "Type": kind_num,
+            },
+            "Transition Type": otio_type,
+        }}
+    })
+}
+
+fn cross_fade_base_in(o: &Value) -> Option<FadeGain> {
     let meta = &o["metadata"][EDITOR];
     match meta["Effects"]["Type"].as_i64() {
-        Some(41) => return Some(Curve::Plus3Db),
-        Some(40) => return Some(Curve::ZeroDb),
-        Some(26) => return Some(Curve::Minus3Db),
+        Some(41) => return Some(FadeGain::Plus3Db),
+        Some(40) => return Some(FadeGain::ZeroDb),
+        Some(26) => return Some(FadeGain::Minus3Db),
         _ => {}
     }
     match meta["Transition Type"].as_str() {
-        Some("Cross Fade +3DB") => Some(Curve::Plus3Db),
-        Some("Cross Fade 0DB") => Some(Curve::ZeroDb),
-        Some("Cross Fade -3DB") => Some(Curve::Minus3Db),
+        Some("Cross Fade +3DB") => Some(FadeGain::Plus3Db),
+        Some("Cross Fade 0DB") => Some(FadeGain::ZeroDb),
+        Some("Cross Fade -3DB") => Some(FadeGain::Minus3Db),
         Some(_) => None,
-        None => (o["transition_type"] == "SMPTE_Dissolve").then_some(Curve::ZeroDb),
+        None => (o["transition_type"] == "SMPTE_Dissolve").then_some(FadeGain::ZeroDb),
     }
+}
+
+fn audio_kind_in(o: &Value) -> Option<AudioTransition> {
+    let base = cross_fade_base_in(o)?;
+    let params = o["metadata"][EDITOR]["Effects"]["Parameters"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let fade_in = value(params, "fade in")
+        .and_then(Value::as_u64)
+        .and_then(fade_gain_from_code);
+    let fade_out = value(params, "fade out")
+        .and_then(Value::as_u64)
+        .and_then(fade_gain_from_code);
+    let (in_c, out_c) = if fade_in.is_none() && fade_out.is_none() {
+        (base, base)
+    } else {
+        (
+            fade_in.unwrap_or(FadeGain::ZeroDb),
+            fade_out.unwrap_or(FadeGain::ZeroDb),
+        )
+    };
+    Some(
+        AudioTransition::CrossFade {
+            curve: base,
+            fade_in: Some(in_c),
+            fade_out: Some(out_c),
+        }
+        .normalized(),
+    )
+}
+
+fn cross_fade_in(o: &Value) -> Option<Curve> {
+    cross_fade_base_in(o).map(FadeGain::render_curve)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -719,7 +832,8 @@ pub fn heard_at(fades: &[Playing], c: &Clip, at: i64) -> Option<f64> {
     }
     let share = |f: &Playing, falling: bool| {
         let x = (at - f.frames.0) as f64 / (f.frames.1 - f.frames.0) as f64;
-        let curve = cross_fade(f.transition).expect("plays");
+        let (out_curve, in_curve) = cross_fade_curves(f.transition).expect("plays");
+        let curve = if falling { out_curve } else { in_curve };
         curve.gain(if falling { 1.0 - x } else { x })
     };
     Some(match (into, out_of) {
@@ -935,5 +1049,63 @@ mod tests {
                 .into(),
         });
         assert_eq!(prune(&mut p), 1);
+    }
+
+    #[test]
+    fn cross_fade_otio_round_trips_presets_and_independent_curves() {
+        use super::{audio_kind_of, cross_fade_curves, cross_fade_otio};
+        use crate::model::{AudioTransition, FadeGain};
+        use crate::render::Curve;
+
+        let make = |k: AudioTransition| Transition {
+            id: "t1".into(),
+            from: Some("c1".into()),
+            to: Some("c2".into()),
+            before: 12,
+            after: 12,
+            otio: cross_fade_otio(k).into(),
+        };
+        for (gain, expected_type, expected_curve) in [
+            (FadeGain::Plus3Db, 41, Curve::Plus3Db),
+            (FadeGain::ZeroDb, 40, Curve::ZeroDb),
+            (FadeGain::Minus3Db, 26, Curve::Minus3Db),
+        ] {
+            let k = AudioTransition::cross_fade(gain);
+            let t = make(k);
+            assert_eq!(
+                t.otio["metadata"]["Resolve_OTIO"]["Effects"]["Type"],
+                expected_type
+            );
+            assert_eq!(audio_kind_of(&t), Some(k));
+            assert_eq!(
+                cross_fade_curves(&t),
+                Some((expected_curve, expected_curve))
+            );
+        }
+        let mixed = AudioTransition::CrossFade {
+            curve: FadeGain::Plus3Db,
+            fade_in: Some(FadeGain::ZeroDb),
+            fade_out: Some(FadeGain::Minus3Db),
+        };
+        let t = make(mixed);
+        let params = t.otio["metadata"]["Resolve_OTIO"]["Effects"]["Parameters"]
+            .as_array()
+            .unwrap();
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0]["Parameter ID"], "fade out");
+        assert_eq!(params[0]["Parameter Value"], 2);
+        assert_eq!(audio_kind_of(&t), Some(mixed));
+        assert_eq!(
+            cross_fade_curves(&t),
+            Some((Curve::Minus3Db, Curve::ZeroDb))
+        );
+        let both_zero = AudioTransition::CrossFade {
+            curve: FadeGain::Plus3Db,
+            fade_in: Some(FadeGain::ZeroDb),
+            fade_out: Some(FadeGain::ZeroDb),
+        };
+        let t0 = make(both_zero);
+        assert_eq!(audio_kind_of(&t0), Some(both_zero));
+        assert_eq!(cross_fade_curves(&t0), Some((Curve::ZeroDb, Curve::ZeroDb)));
     }
 }

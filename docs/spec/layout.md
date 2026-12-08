@@ -379,10 +379,10 @@
   - OpenFX shows all its filters, transitions and generators at once. Its Filters bin has the filters (p. 803).
   - Audio FX has the audio plugins (p. 803).
   - A click at the right of an effect marks it as a favorite. The favorites show in a Favorites area at the bottom of the bin list (p. 804).
-  - vidcut: the bin list has Toolbox, Video Transitions, Titles, Generators, Effects, OpenFX, Filters and Audio FX.
-  - vidcut: each bin shows the cards of the Cut page tab, with their drags, double-clicks and menus.
-  - vidcut: on the Edit page, `gui.show` with `transitions`, `titles`, `generators` or `effects` opens the library at the bin. `effects` opens Filters.
-  - vidcut: Audio Transitions, the sort menu and the favorites are still to do ([todo](../todo/edit-page.md), [favorites](../todo/effects-library.md)).
+  - vidcut: the bin list has Toolbox, Video Transitions, Audio Transitions, Titles, Generators, Effects, OpenFX, Filters and Audio FX.
+  - vidcut: each bin shows its cards with drags, double-clicks and menus.
+  - vidcut: on the Edit page, `gui.show` with `transitions`, `audio_transitions`, `titles`, `generators` or `effects` opens the library at the bin. `effects` opens Filters.
+  - vidcut: the sort menu and the favorites are still to do ([todo](../todo/edit-page.md), [favorites](../todo/effects-library.md)).
 - **Index** (pp. 794, 804–810):
   - The Index has three tabs: Edit Index, Tracks and Markers (p. 804).
   - vidcut: `gui.show` with `edit_index`, `track_index` or `marker_index` opens the Index at the tab.

@@ -851,6 +851,19 @@ impl Workspace {
         });
     }
 
+    pub(crate) fn start_audio_transition_drag(
+        &mut self,
+        (kind, label): (vidcut_core::model::AudioTransition, &'static str),
+        press: Pos2,
+    ) {
+        self.timeline.snap_flipped = false;
+        self.timeline.drag = Some(ActiveDrag {
+            drag: Drag::new(Gesture::AudioTransition { kind, label }, press),
+            upper: false,
+            preview: Preview::default(),
+        });
+    }
+
     pub(crate) fn start_effect_drag(
         &mut self,
         (kind, label): (vidcut_core::model::EffectType, &'static str),
@@ -933,6 +946,14 @@ impl Workspace {
                     0,
                     self.project()
                         .map_or(0, |p| vidcut_core::ops::default_transition_length(p, kind)),
+                )),
+            ),
+            Gesture::AudioTransition { label, .. } => (
+                (*label).to_string(),
+                Some((
+                    0,
+                    self.project()
+                        .map_or(0, vidcut_core::ops::default_audio_transition_length),
                 )),
             ),
             Gesture::Effect { label, .. } => ((*label).to_string(), None),

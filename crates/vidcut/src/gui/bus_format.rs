@@ -112,7 +112,7 @@ fn bus_in_use(p: &Project, id: &str) -> bool {
             .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio)
             .any(|t| {
                 t.outputs.iter().any(|o| o == id)
-                    || t.sends.iter().any(|s| s.bus == id)
+                    || t.sends.iter().any(|s| s.targets(id))
                     || t.dynamics
                         .as_ref()
                         .and_then(|d| d.sidechain.source.as_deref())
@@ -124,6 +124,7 @@ fn bus_in_use(p: &Project, id: &str) -> bool {
     p.buses().iter().any(|b| {
         b.id() != id
             && (b.outputs.iter().any(|o| o == id)
+                || b.sends.iter().any(|s| s.targets(id))
                 || b.dynamics
                     .as_ref()
                     .and_then(|d| d.sidechain.source.as_deref())
@@ -288,6 +289,13 @@ impl Workspace {
             .clicked()
         {
             let _ = self.open_bus_assign();
+            ui.close();
+        }
+        if ui
+            .add_enabled(can, egui::Button::new("VCA Assign…"))
+            .clicked()
+        {
+            let _ = self.open_vca_assign();
             ui.close();
         }
         ui.menu_button("Automation", |ui| self.automation_edit_menu(ui));
@@ -548,7 +556,7 @@ mod tests {
         vidcut_core::ops::buses::add_send(
             &mut p,
             "A1",
-            &b2,
+            std::slice::from_ref(&b2),
             &vidcut_core::ops::buses::SendProps::default(),
         )
         .unwrap();

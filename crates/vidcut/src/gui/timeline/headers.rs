@@ -1474,6 +1474,7 @@ impl Workspace {
             );
             if area.clicked() {
                 self.target = (t.id != MAIN).then(|| t.id.clone());
+                self.automation.focus = None;
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             area.union(pick)
@@ -1499,8 +1500,8 @@ impl Workspace {
                 icon::UNLOCKED
             };
             let [lock_at, solo_at, mute_at] = parts.buttons;
-            let vca = p.vca_level(t.vca.as_deref());
             let now = self.snap.player(PlayerId::Timeline).position as f64;
+            let vca = p.vca_level_at(t.vca.as_deref(), now);
             let auto = |param: Param| {
                 (!p.followed(t).points(param).is_empty())
                     .then(|| ops::automation::value_at(t, param, now))

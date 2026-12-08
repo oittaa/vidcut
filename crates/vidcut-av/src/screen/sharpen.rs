@@ -1,13 +1,21 @@
+use std::num::NonZeroU64;
+use std::sync::{Mutex, PoisonError};
+
+use vidcut_core::lru::Lru;
 use vidcut_core::place::Sharpening;
 
 use super::Gpu;
-use crate::compute::{buffer, buffer_with, group};
+use crate::compute::buffer;
 
 const LABEL: &str = "vidcut sharpen";
 
 const STORED: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE;
 
 const WIDE: u32 = 16;
+
+const PARAMS_BYTES: u64 = 48;
+
+const SHARPEN_BINDS_KEPT: usize = 32;
 
 const LIGHT: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
@@ -19,11 +27,30 @@ const SOLVES: [(f64, u32); 3] = [(1.0, 15), (4.0, 15), (32.0, 20)];
 
 const FIRST: usize = 1;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum SharpenBindKey {
+    Split(wgpu::Buffer, wgpu::TextureView, wgpu::Buffer, wgpu::Buffer),
+    Linked(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer),
+    Sweep(
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::Buffer,
+    ),
+    Collect(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer),
+}
+
 pub(super) struct Pipes {
+    split_layout: wgpu::BindGroupLayout,
+    linked_layout: wgpu::BindGroupLayout,
+    sweep_layout: wgpu::BindGroupLayout,
+    collect_layout: wgpu::BindGroupLayout,
     split: wgpu::ComputePipeline,
     linked: wgpu::ComputePipeline,
     sweep: wgpu::ComputePipeline,
     collect: wgpu::ComputePipeline,
+    binds: Mutex<Lru<SharpenBindKey, wgpu::BindGroup, SHARPEN_BINDS_KEPT>>,
 }
 
 impl Pipes {
@@ -32,22 +59,99 @@ impl Pipes {
             label: Some(LABEL),
             source: wgpu::ShaderSource::Wgsl(include_str!("sharpen.wgsl").into()),
         });
-        let made = |entry| {
+        let uniform = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(PARAMS_BYTES),
+            },
+            count: None,
+        };
+        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let taken = wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let group_layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(LABEL),
+                entries,
+            })
+        };
+        let split_layout = group_layout(&[uniform, taken, storage(2, false), storage(3, false)]);
+        let linked_layout = group_layout(&[
+            uniform,
+            storage(1, true),
+            storage(2, false),
+            storage(3, false),
+        ]);
+        let sweep_layout = group_layout(&[
+            uniform,
+            storage(1, true),
+            storage(2, true),
+            storage(3, true),
+            storage(4, false),
+        ]);
+        let collect_layout = group_layout(&[
+            uniform,
+            storage(1, true),
+            storage(2, false),
+            storage(3, false),
+        ]);
+        let made = |entry, layout: &wgpu::BindGroupLayout| {
+            let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(LABEL),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(LABEL),
-                layout: None,
+                layout: Some(&pipe_layout),
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
         };
+        let split = made("split", &split_layout);
+        let linked = made("linked", &linked_layout);
+        let sweep = made("sweep", &sweep_layout);
+        let collect = made("collect", &collect_layout);
         Self {
-            split: made("split"),
-            linked: made("linked"),
-            sweep: made("sweep"),
-            collect: made("collect"),
+            split_layout,
+            linked_layout,
+            sweep_layout,
+            collect_layout,
+            split,
+            linked,
+            sweep,
+            collect,
+            binds: Mutex::new(Lru::default()),
         }
+    }
+
+    pub(super) fn clear_binds(&self) {
+        self.binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -86,15 +190,18 @@ struct Call {
     gain: f64,
 }
 
-fn call_bytes(c: &Call, (w, h): (u32, u32)) -> Vec<u8> {
-    let mut out = Vec::with_capacity(48);
-    for v in [w, h, c.at, c.parity] {
-        out.extend_from_slice(&v.to_le_bytes());
+fn call_bytes(c: &Call, (w, h): (u32, u32)) -> [u8; 48] {
+    let mut out = [0u8; 48];
+    for (k, v) in [w, h, c.at, c.parity].into_iter().enumerate() {
+        out[4 * k..4 * k + 4].copy_from_slice(&v.to_le_bytes());
     }
     let keep = if c.keep { 1.0 } else { 0.0 };
     let [r, g, b] = c.weights;
-    for v in [r, g, b, c.strength, keep, c.gain, 0.0, 0.0] {
-        out.extend_from_slice(&(v as f32).to_le_bytes());
+    for (k, v) in [r, g, b, c.strength, keep, c.gain, 0.0, 0.0]
+        .into_iter()
+        .enumerate()
+    {
+        out[16 + 4 * k..20 + 4 * k].copy_from_slice(&(v as f32).to_le_bytes());
     }
     out
 }
@@ -134,16 +241,158 @@ struct Solving<'a> {
     size: (u32, u32),
     taken: &'a wgpu::TextureView,
     fine: f64,
+    cached: Option<(wgpu::Buffer, [wgpu::BindGroup; 4])>,
 }
 
 impl Solving<'_> {
-    fn params(&self, c: &Call) -> wgpu::Buffer {
-        buffer_with(
-            &self.gpu.device,
-            LABEL,
-            &call_bytes(c, self.size),
-            wgpu::BufferUsages::UNIFORM,
-        )
+    fn params(&self, c: &Call) -> (wgpu::Buffer, u32) {
+        self.gpu
+            .write_uniform(&call_bytes(c, self.size), PARAMS_BYTES)
+    }
+
+    fn uniform_entry(params: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: params,
+                offset: 0,
+                size: NonZeroU64::new(PARAMS_BYTES),
+            }),
+        }
+    }
+
+    fn group_for(&mut self, params: &wgpu::Buffer, slot: usize) -> wgpu::BindGroup {
+        if let Some((buf, groups)) = &self.cached
+            && buf == params
+        {
+            return groups[slot].clone();
+        }
+        let p = self.planes;
+        let device = &self.gpu.device;
+        let mut cache = self
+            .pipes
+            .binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut get_or = |key: SharpenBindKey,
+                          layout: &wgpu::BindGroupLayout,
+                          entries: &[wgpu::BindGroupEntry<'_>]| {
+            if let Some(bind) = cache.get(&key) {
+                return bind.clone();
+            }
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(LABEL),
+                layout,
+                entries,
+            });
+            cache.insert(key, bind.clone());
+            bind
+        };
+        let split = get_or(
+            SharpenBindKey::Split(
+                params.clone(),
+                self.taken.clone(),
+                p.guide.clone(),
+                p.solved.clone(),
+            ),
+            &self.pipes.split_layout,
+            &[
+                Self::uniform_entry(params),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(self.taken),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: p.guide.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: p.solved.as_entire_binding(),
+                },
+            ],
+        );
+        let linked = get_or(
+            SharpenBindKey::Linked(
+                params.clone(),
+                p.guide.clone(),
+                p.across.clone(),
+                p.down.clone(),
+            ),
+            &self.pipes.linked_layout,
+            &[
+                Self::uniform_entry(params),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: p.guide.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: p.across.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: p.down.as_entire_binding(),
+                },
+            ],
+        );
+        let sweep = get_or(
+            SharpenBindKey::Sweep(
+                params.clone(),
+                p.guide.clone(),
+                p.across.clone(),
+                p.down.clone(),
+                p.solved.clone(),
+            ),
+            &self.pipes.sweep_layout,
+            &[
+                Self::uniform_entry(params),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: p.guide.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: p.across.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: p.down.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: p.solved.as_entire_binding(),
+                },
+            ],
+        );
+        let collect = get_or(
+            SharpenBindKey::Collect(
+                params.clone(),
+                p.guide.clone(),
+                p.solved.clone(),
+                p.made.clone(),
+            ),
+            &self.pipes.collect_layout,
+            &[
+                Self::uniform_entry(params),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: p.guide.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: p.solved.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: p.made.as_entire_binding(),
+                },
+            ],
+        );
+        let groups = [split, linked, sweep, collect];
+        let out = groups[slot].clone();
+        self.cached = Some((params.clone(), groups));
+        out
     }
 
     fn all(&self, pass: &mut wgpu::ComputePass<'_>) {
@@ -151,94 +400,56 @@ impl Solving<'_> {
         pass.dispatch_workgroups(w.div_ceil(WIDE), h.div_ceil(WIDE), 1);
     }
 
-    fn split(&self, pass: &mut wgpu::ComputePass<'_>, base: &Call) {
-        let params = self.params(base);
-        let bind = self
-            .gpu
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(LABEL),
-                layout: &self.pipes.split.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(self.taken),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.planes.guide.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.planes.solved.as_entire_binding(),
-                    },
-                ],
-            });
+    fn split(&mut self, pass: &mut wgpu::ComputePass<'_>, base: &Call) {
+        let (params, offset) = self.params(base);
+        let bind = self.group_for(&params, 0);
         pass.set_pipeline(&self.pipes.split);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, &bind, &[offset]);
         self.all(pass);
     }
 
-    fn collect(&self, pass: &mut wgpu::ComputePass<'_>, c: &Call) {
-        let p = self.planes;
-        let params = self.params(c);
-        let bind = group(
-            &self.gpu.device,
-            &self.pipes.collect,
-            &[&params, &p.guide, &p.solved, &p.made],
-        );
+    fn collect(&mut self, pass: &mut wgpu::ComputePass<'_>, c: &Call) {
+        let (params, offset) = self.params(c);
+        let bind = self.group_for(&params, 3);
         pass.set_pipeline(&self.pipes.collect);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, &bind, &[offset]);
         self.all(pass);
     }
 
-    fn links(&self, pass: &mut wgpu::ComputePass<'_>, base: &Call) {
-        let p = self.planes;
-        let params = self.params(base);
-        let bind = group(
-            &self.gpu.device,
-            &self.pipes.linked,
-            &[&params, &p.guide, &p.across, &p.down],
-        );
+    fn links(&mut self, pass: &mut wgpu::ComputePass<'_>, base: &Call) {
+        let (params, offset) = self.params(base);
+        let bind = self.group_for(&params, 1);
         pass.set_pipeline(&self.pipes.linked);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, &bind, &[offset]);
         self.all(pass);
     }
 
     fn solve(
-        &self,
+        &mut self,
         pass: &mut wgpu::ComputePass<'_>,
         base: &Call,
         (wide, half_sweeps): (f64, u32),
     ) {
-        let p = self.planes;
         let strength = wide * self.fine * self.fine;
         let binds = [0, 1].map(|parity| {
-            let params = self.params(&Call {
+            let (params, offset) = self.params(&Call {
                 parity,
                 strength,
                 ..*base
             });
-            group(
-                &self.gpu.device,
-                &self.pipes.sweep,
-                &[&params, &p.guide, &p.across, &p.down, &p.solved],
-            )
+            (self.group_for(&params, 2), offset)
         });
         pass.set_pipeline(&self.pipes.sweep);
         let mut parity = FIRST;
         for _ in 0..half_sweeps {
-            pass.set_bind_group(0, &binds[parity], &[]);
+            let (bind, offset) = &binds[parity];
+            pass.set_bind_group(0, bind, &[*offset]);
             self.all(pass);
             parity = 1 - parity;
         }
     }
 
-    fn plane(&self, pass: &mut wgpu::ComputePass<'_>, n: usize, plane: &Plane) {
+    fn plane(&mut self, pass: &mut wgpu::ComputePass<'_>, n: usize, plane: &Plane) {
         let (w, h) = self.size;
         let base = Call {
             at: n as u32 * w * h,
@@ -285,13 +496,14 @@ pub(super) fn planes<'a>(
         *kept = Some(Planes::new(device, each, count));
     }
     let planes = kept.as_ref().expect("made above");
-    let solving = Solving {
+    let mut solving = Solving {
         gpu,
         pipes: gpu.sharpen.get_or_init(|| Pipes::new(device)),
         planes,
         size: (w, h),
         taken,
         fine: s.size,
+        cached: None,
     };
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some(LABEL),

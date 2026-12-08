@@ -187,7 +187,13 @@ pub fn describe_at(
         "edit.transition" => format!(
             "Make the transition at {}{} {}",
             d.time("at"),
-            d.track_or_v1(),
+            d.track_or(
+                if !d.params["audio_transition"].is_null() && d.params["transition"].is_null() {
+                    "A1"
+                } else {
+                    "V1"
+                }
+            ),
             asked(&d).0
         ),
         "edit.remove_transition" if d.flag("all") => {
@@ -375,7 +381,17 @@ pub fn describe_at(
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
         "bus.remove" => format!("Delete Bus {}", d.text("bus")),
-        "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "send.add" => {
+            let target = match params.get("bus") {
+                Some(Value::Array(list)) => list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+                _ => d.text("bus"),
+            };
+            format!("Add Bus Send {} to {target}", d.text("track"))
+        }
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
         "insert.add" => format!(
@@ -1220,6 +1236,11 @@ pub fn describe_at(
 }
 
 fn asked(d: &Words) -> (&'static str, &'static str) {
+    if d.params["audio_transition"]["type"].as_str() == Some("cross_fade")
+        && d.params["transition"].is_null()
+    {
+        return ("a cross fade", "cross fades");
+    }
     match d.params["transition"]["type"].as_str() {
         Some("wipe") => ("a wipe", "wipes"),
         Some("push") => ("a push", "pushes"),
@@ -1504,7 +1525,11 @@ impl Words<'_> {
     }
 
     fn track_or_v1(&self) -> String {
-        format!(" on {}", self.params["track"].as_str().unwrap_or("V1"))
+        self.track_or("V1")
+    }
+
+    fn track_or(&self, default: &str) -> String {
+        format!(" on {}", self.params["track"].as_str().unwrap_or(default))
     }
 
     fn on_media(&self, media: Option<&Media>, key: &str) -> String {
