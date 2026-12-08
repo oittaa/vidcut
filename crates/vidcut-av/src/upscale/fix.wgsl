@@ -22,6 +22,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3
         finish(i);
         return;
     }
+    if (p.stage >= 4u) {
+        extra(p.stage, i);
+        return;
+    }
     let x = i % p.w;
     let y = i / p.w;
     if (p.stage == 0u) {

@@ -1,11 +1,11 @@
-struct P { w8: u32, h8: u32, wm: u32, plane: u32, f: u32, pad0: u32, pad1: u32, pad2: u32, slots: vec4<u32> }
+struct P { w8: u32, h8: u32, wm: u32, plane: u32, f: u32, space: u32, pad1: u32, pad2: u32, slots: vec4<u32> }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> frames: array<f32>;
 @group(0) @binding(2) var<storage, read> latents: array<f32>;
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 
 fn value(at: u32, c: u32) -> f32 {
-    return clamp(frames[at * 3u + c], 0.0, 1.0) * 2.0 - 1.0;
+    return to_model(frames[at * 3u + c], p.space) * 2.0 - 1.0;
 }
 
 @compute @workgroup_size(256)
