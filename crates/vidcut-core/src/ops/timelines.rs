@@ -37,10 +37,7 @@ pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (p.sheets())
         .map(|(t, s)| {
             let f = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
-            let frames = (s.tracks.iter())
-                .flat_map(|t| t.clips.iter().map(|c| c.end()))
-                .max()
-                .unwrap_or(0);
+            let frames = s.end();
             let tc = crate::time::format_timecode(0, f.fps, t.start_tc, f.counts_drop_frame());
             let mut v = json!({
                 "id": t.id,

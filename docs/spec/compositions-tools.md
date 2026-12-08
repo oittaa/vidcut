@@ -342,8 +342,7 @@ The shading elements:
 - vidcut, for the image:
   - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
   - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the box under a square pixel, with each picture.
-  - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
-- Apply Softness to Fill Color is off on a new node. It is not in vidcut ([todo](../todo/title-nodes.md)).
+- Apply Softness to Fill Color is off on a new node.
 
 The values of the shading elements of a new node:
 

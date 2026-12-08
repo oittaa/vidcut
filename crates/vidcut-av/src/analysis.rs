@@ -13,7 +13,7 @@ use crate::export::audio::{AudioMix, Resampler, discard_others, loudness_weights
 use crate::ffmpeg::{self, codec, format, frame, media, software::scaling};
 
 #[derive(Clone, Copy)]
-enum Level {
+pub(crate) enum Level {
     Peak,
     Rms,
 }
@@ -69,6 +69,20 @@ fn levels(
     level: Level,
     split: bool,
 ) -> Result<(u32, f64, Vec<Vec<f32>>)> {
+    levels_with(path, ordinal, per_second, level, split, |_, _, s| s)
+}
+
+pub(crate) fn levels_with<F>(
+    path: &Path,
+    ordinal: u32,
+    per_second: u32,
+    level: Level,
+    split: bool,
+    mut transform: F,
+) -> Result<(u32, f64, Vec<Vec<f32>>)>
+where
+    F: FnMut(usize, u32, f32) -> f32,
+{
     crate::cancel::stop()?;
     crate::init();
     let mut input = crate::decode::open_file(path)?;
@@ -136,8 +150,9 @@ fn levels(
                 }
                 filled += 1;
             }
-            for (k, s) in frame.iter().enumerate() {
-                current[if split { k } else { 0 }].add(*s);
+            for (k, &s) in frame.iter().enumerate() {
+                let v = transform(k, *rate, s);
+                current[if split { k } else { 0 }].add(v);
             }
             n += 1;
         }

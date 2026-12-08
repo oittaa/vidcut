@@ -51,6 +51,7 @@ pub struct Imaged {
     pub fit: ShadingMapping,
     pub edges: ImageEdges,
     pub sampling: ImageSampling,
+    pub soft_fill: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -182,6 +183,7 @@ impl Lettering {
                     fit: s.fitting(),
                     edges: s.edges(),
                     sampling: s.sampling(),
+                    soft_fill: s.softness_on_fill,
                 }),
             }),
             soft,
@@ -1069,6 +1071,54 @@ fn layered(shapes: Vec<(usize, Shape)>, looks: &[Look], ordered: bool) -> Vec<(u
     out
 }
 
+fn unmasked_image(
+    shapes: &[Shape],
+    (all, pad, room, size): ([u32; 4], f64, [f64; 2], (f64, f64)),
+    (stroke, outside): (Option<zeno::Stroke>, bool),
+    alpha: f32,
+) -> Vec<[f32; 4]> {
+    let width = all[2] - all[0];
+    let mut out = vec![[0.0_f32; 4]; (width * (all[3] - all[1])) as usize];
+    for (path, seen) in shapes {
+        let (Some(seen), Some(e)) = (seen, edged(path, pad, size)) else {
+            continue;
+        };
+        let span = grown(e, room, size);
+        let x0 = span[0].max(all[0]);
+        let y0 = span[1].max(all[1]);
+        let x1 = span[2].min(all[2]);
+        let y1 = span[3].min(all[3]);
+        for y in y0..y1 {
+            let row = (y - all[1]) * width;
+            for x in x0..x1 {
+                let spot = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                let [s, t, _, o] = picture_at(seen, spot).map(|v| v as f32);
+                out[(row + x - all[0]) as usize] = [s, t, o, 0.0];
+            }
+        }
+        let line = alphas(path, e, stroke);
+        let fill = outside.then(|| alphas(path, e, None));
+        let mw = e[2] - e[0];
+        for (k, l) in line.iter().enumerate() {
+            let (i, j) = (k as u32 % mw, k as u32 / mw);
+            let mut a = f32::from(*l) / 255.0;
+            if let Some(f) = &fill {
+                let f = f32::from(f[k]) / 255.0;
+                a = a.max(f) - f;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
+            if d[2] > 0.5 {
+                let cover = a * alpha;
+                d[3] = cover + d[3] * (1.0 - cover);
+            }
+        }
+    }
+    out
+}
+
 fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64)) -> Inked {
     let edges = reach(shapes, look.pad, (w, h));
     let cover = || match (look.stroke, look.outside) {
@@ -1098,6 +1148,9 @@ fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64))
                 Background::color_at(stops, level, InterpolationSpace::Rgb)
             };
             faded(tinted(shapes, (all, look.pad, (w, h)), style, color))
+        }
+        (None, Some(image)) if !image.soft_fill && !look.sharp() => {
+            unmasked_image(shapes, (all, look.pad, look.room, (w, h)), style, alpha)
         }
         (None, Some(_)) => faded(tinted(shapes, (all, look.pad, (w, h)), style, picture_at)),
         (None, None) => cover()
@@ -1977,5 +2030,56 @@ mod tests {
     fn a_full_vertical_justify_spreads_the_lines_to_both_edges() {
         let bases = box_baselines(2, [8.0, 2.0], (10.0, 100.0), [0.0, 1.0]);
         assert_eq!(bases, vec![42.0, -48.0]);
+    }
+
+    fn soft_image_layer(softness_on_fill: bool) -> super::Inked {
+        use vidcut_core::model::{Appearance, ColorType, MappingLevel, ShadingElement, TextPlus};
+        let mut s = ShadingElement::new(1);
+        s.appearance = Some(Appearance::BorderFill);
+        s.color_type = Some(ColorType::Image);
+        s.mapping_level = Some(MappingLevel::FullImage);
+        s.softness_x = Some(15.0);
+        s.softness_y = Some(15.0);
+        s.softness_on_fill = softness_on_fill;
+        let t = TextPlus {
+            text: "H".into(),
+            size: Some(0.3),
+            shading: vec![s],
+            ..TextPlus::default()
+        };
+        let key = super::Lettering::of(&t, &t.element(1), (128, 64));
+        super::inked(&[key], 3.0).unwrap().drawn().next().unwrap()
+    }
+
+    #[test]
+    fn image_fill_with_softness_on_fill_off_writes_unmasked_uv_into_blur_halo() {
+        let layer = soft_image_layer(false);
+        assert_eq!(layer.image.map(|(_, i)| i.soft_fill), Some(false));
+        let interior = layer
+            .rgba
+            .iter()
+            .filter(|p| p[3] > 0.5 && p[2] == 1.0)
+            .count();
+        let halo = layer
+            .rgba
+            .iter()
+            .filter(|p| p[3] == 0.0 && p[2] == 1.0)
+            .count();
+        assert!(interior > 0);
+        assert!(halo > 0);
+    }
+
+    #[test]
+    fn image_fill_with_softness_on_fill_on_masks_uv_to_sharp_shape() {
+        let layer = soft_image_layer(true);
+        assert_eq!(layer.image.map(|(_, i)| i.soft_fill), Some(true));
+        let interior = layer.rgba.iter().filter(|p| p[3] > 0.5).count();
+        let nonzero_in_halo = layer
+            .rgba
+            .iter()
+            .filter(|p| p[3] == 0.0 && *p != &[0.0; 4])
+            .count();
+        assert!(interior > 0);
+        assert_eq!(nonzero_in_halo, 0);
     }
 }
