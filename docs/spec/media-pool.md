@@ -134,11 +134,15 @@
   - A media item has a camera name (`camera`). It is text, such as a letter or a number.
   - The Camera row of Clip Info edits it. `media.set` sets it on one or more items. An empty name clears it.
   - `media.get` and the metadata strip show it.
-  - vidcut does not read the name from a file.
+  - vidcut reads `moov/meta` (`mdta` `keys` and `ilst`) of MOV and MP4 files, in classic and ISO FullBox form. It ignores `moov/udta/meta`.
+  - `com.arri.camera.CameraIndex` sets `camera` first, and adds `Camera Manufacturer` "ARRI" to clip details. Else `com.apple.proapps.cameraName` sets `camera`.
+  - `com.apple.quicktime.camera.identifier`, `com.apple.proapps.cameraID` and `com.blackmagic-design.camera.*` do not set `camera`.
 - **Date Created, Scene, Shot, Take and Comment** (pp. 661–663, 750):
   - A media item can have `created`, `scene`, `shot`, `take` and `comment`. Each is text, and `created` has the form `YYYY-MM-DD`.
   - The rows of Clip Info edit them. `media.set` sets them on one or more items. An empty value clears the field.
   - `media.get` shows them. The metadata strip shows the scene, the shot and the take.
+  - vidcut reads `scene`, `take` and `comment` from `moov/meta` and WAV `iXML` (`SCENE`, `TAKE`, `NOTE`). `com.apple.proapps.shot` sets `take`, and `com.apple.proapps.take` is ignored.
+  - Clip details also show `Camera ID`, `Angle`, `Reel Number`, `Clip Number`, `Sound Roll #`, `Production Name` and camera tags.
   - vidcut does not read Date Created from a file.
 - **Input LUT** (p. 3480, and [§13](order-of-operations.md#the-lut-tables)):
   - A media item with pictures has an Input LUT (`input_lut`). Each of its clips on the timeline gets it in place of the Input LUT of the project.
@@ -210,16 +214,15 @@
     - A match at another place in stream 2 or in R plays no part, whatever its level or noise.
     - An inverted copy in stream 2 or in R does not stop the match.
     - A match that is only in stream 2 or in R is not found. Resolve shows "Auto Sync Failed", and both files stay at the start.
-    - vidcut does not copy this fault.
   - `multicam.clip` and `multicam.layout` use this rule. A file that does not match stays at the start, and `unmatched` names it.
+    - When `unmatched` is not empty, New Multicam Clip shows "Auto Sync Failed" ("No match was found when attempting to align these clips"). The clip is still created.
   - The Sync Clips window hears each channel of each sound stream.
     - A match that is only in stream 2, or only in R, is found at its place.
     - When two streams or two channels match at two places, one place is taken. The order of the streams and channels plays no part.
-    - At the same level, the larger shift is taken.
-    - At different levels, the louder match is taken.
+    - At different levels (0.01 dB or more apart), the louder match is taken.
+    - Within 0.01 dB, the match with the longer overlap is taken.
   - `multicam.create` and `multicam.layout` with `group` use this rule.
     - The level of a match is the level of the sound that the two files share. Steady noise does not add to it.
-    - vidcut takes two levels less than 3 dB apart as the same level.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](../gotchas.md#resolves-edits)).
     - The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
@@ -247,27 +250,36 @@
   - `multicam.place` moves one file as a drag does, by the rules of overlap in [§7.5](edit-functions.md#75-sync-clips-window-pp-706708). It refuses a file on a row with the sync lock.
 - **Multicam clip** (pp. 1036–1040):
   - Select files in the pool, right-click and choose Create Multicam Clip Using Selected Clips (p. 1036). The New Multicam Clip window opens.
-    - It has the name, the Angle Sync and Use Full Clip Extents. `multicam.clip` does the same.
+    - It has the name, the Angle Sync, the Audio mode and Use Full Clip Extents. `multicam.clip` does the same.
     - The new multicam clip goes into the selected bin (p. 1037). The pool shows it with a multicam badge.
   - Each row of `multicam.layout` is one angle, with the name "Angle n".
   - The multicam clip runs from the first used frame of any angle to the last one. It starts at the start timecode of the layout.
   - The multicam clip has no markers of its own.
-  - A clip of it on a timeline shows Angle 1, and its name is "<name> - Angle 1".
+    - At creation, vidcut copies all markers of each source file onto both its video and audio subtrack clips.
+    - Later edits to the source markers do not change the copied markers.
+  - A clip of it on a timeline shows Angle 1, and its video name is "<name> - Angle 1".
+    - Its audio name is "<name> - Angle 1" in `source` and `reference`, and "<name>" in `adaptive` and `all`.
   - A clip of it on a timeline has a multicam badge left of its name (p. 1039).
     - A clip on a video track shows the picture of its angle. A clip on an audio track plays the sound of its angle.
+  - **Audio mode** (`audio`): `source` (default), `reference`, `adaptive` or `all`:
+    - `source`: angles with the same sound tracks keep those tracks. Mixed sound layouts give Mono tracks up to the widest angle.
+    - `reference`: uses the sound tracks of Angle 1, and copies Angle 1's audio clips onto each audio subtrack.
+    - `adaptive`: uses one Adaptive 2 track.
+    - `all`: joins the sound tracks of each angle with sound. Angles without sound are skipped ([gotchas](../gotchas.md#resolves-edits)).
   - **Open in Timeline** in the menu of the pool item or of a clip opens the multicam clip in the timeline (p. 1040).
     - vidcut: a multicam clip is a compound clip. On the Cut page, its clip menu has no Open in Timeline, and its Decompose in Place is gray ([§8.18](compound-clips.md#818-compound-clips-pp-10521054-1126)).
     - vidcut: on the Cut page, Open in Timeline of a multicam clip is only in the menu of the pool item.
     - Each angle has one video track and one audio track. V1 and A1 hold Angle 1, V2 and A2 hold Angle 2, and so on.
     - The tracks have the angle names. A track with a new name gives the angle that name (p. 1040).
     - The clips lie at the places of the layout, and the ruler starts at its start timecode.
-    - With mono files, the audio tracks are Mono. vidcut gives the audio track of an angle the format of the first sound track of its first file.
+    - Each audio subtrack is Adaptive K, where K is the total audio channel count of that angle. An angle without sound gets an empty Adaptive 2 track.
     - A nudge there changes the multicam clip. The clips of it on a timeline keep their places and angles.
   - **vidcut:**
     - With no `name`, the name is "Multicam Clip" and a number.
     - The Source viewer plays Angle 1 of a multicam clip.
     - While the GUI runs, `multicam.clip` by sound is a job.
-    - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
+    - An OTIO export writes each clip as a `Stack` with `Sequence Type` "Multicam Clip", audio `Channels`, and copied subtrack markers in source timecode frames.
+    - An import reads such a `Stack` back as a multicam clip.
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](interchange.md#decisions)).
 - **Cut and switch angles** (pp. 1041–1044):
   - On Windows:

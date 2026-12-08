@@ -255,6 +255,7 @@ pub fn sound_match(a: &SoundEnvelope, b: &SoundEnvelope) -> Option<SoundMatch> {
             &a.rms[x_from..x_from + common],
             &b.rms[y_from..y_from + common],
         ),
+        overlap: common as f64 / f64::from(a.per_second),
     })
 }
 

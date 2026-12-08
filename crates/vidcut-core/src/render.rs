@@ -3831,6 +3831,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             markers: Vec::new(),
             kept_otio: None,
             multicam: false,
+            multicam_audio: Default::default(),
         });
         hollows.insert(cid, hid);
     }
@@ -3939,23 +3940,62 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
                     let laid = inner_layout(&out, n, part);
-                    v.transitions = laid.transitions;
-                    let mut clips: Vec<(Clip, Nest)> = laid
-                        .clips
-                        .into_iter()
-                        .map(|(y, run)| {
+                    let mut passes: Vec<Vec<(Clip, Nest)>> = Vec::new();
+                    if k.multicam && t.kind == TrackKind::Audio && !c.sound_channels.is_empty() {
+                        for (y, run) in laid.clips {
                             let nest = Nest {
                                 outer: chain.clone(),
                                 run: Some(run),
                                 flat: None,
                                 opened: 0,
                             };
-                            (y, nest)
-                        })
-                        .collect();
-                    clips.sort_by_key(|(y, _)| y.start);
-                    let (clips, nests) = clips.into_iter().unzip();
-                    v.clips = clips;
+                            let Some(m) = out.media(&y.media) else {
+                                if passes.is_empty() {
+                                    passes.push(Vec::new());
+                                }
+                                passes[0].push((y, nest));
+                                continue;
+                            };
+                            let mut by_stream: Vec<(u32, Vec<u32>)> = Vec::new();
+                            for &ch in &c.sound_channels {
+                                if let Some((s, sc)) = m.info.of_embedded(ch + 1) {
+                                    if let Some((_, list)) =
+                                        by_stream.iter_mut().find(|(id, _)| *id == s)
+                                    {
+                                        list.push(sc);
+                                    } else {
+                                        by_stream.push((s, vec![sc]));
+                                    }
+                                }
+                            }
+                            for (pi, (stream, chs)) in by_stream.into_iter().enumerate() {
+                                if passes.len() <= pi {
+                                    passes.push(Vec::new());
+                                }
+                                let mut cp = y.clone();
+                                if let Some(au) = cp.audio.as_mut() {
+                                    au.stream = stream;
+                                    au.channels = chs;
+                                }
+                                passes[pi].push((cp, nest.clone()));
+                            }
+                        }
+                    } else {
+                        let clips: Vec<(Clip, Nest)> = laid
+                            .clips
+                            .into_iter()
+                            .map(|(y, run)| {
+                                let nest = Nest {
+                                    outer: chain.clone(),
+                                    run: Some(run),
+                                    flat: None,
+                                    opened: 0,
+                                };
+                                (y, nest)
+                            })
+                            .collect();
+                        passes.push(clips);
+                    }
                     let held = laid.held.then_some(part.start).or(w.shown.held);
                     let shown = match w.shown.held {
                         Some(_) => Shown { held, ..w.shown },
@@ -3966,16 +4006,28 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                         },
                     };
                     let fades: Vec<Fading> = w.fades.iter().chain(&fading).copied().collect();
-                    inner.push((
-                        v,
-                        Inner {
-                            nests,
-                            shown,
-                            fades,
-                            host: Some(at),
-                            quiet: !n.in_mix(n.muted, VcaLevel::default(), inner_solo),
-                        },
-                    ));
+                    let quiet = !n.in_mix(n.muted, VcaLevel::default(), inner_solo);
+                    for (pi, mut clips) in passes.into_iter().enumerate() {
+                        let mut track_pass = v.clone();
+                        if pi == 0 {
+                            track_pass.transitions = laid.transitions.clone();
+                        } else {
+                            track_pass.transitions.clear();
+                        }
+                        clips.sort_by_key(|(y, _)| y.start);
+                        let (clips, nests) = clips.into_iter().unzip();
+                        track_pass.clips = clips;
+                        inner.push((
+                            track_pass,
+                            Inner {
+                                nests,
+                                shown,
+                                fades: fades.clone(),
+                                host: Some(at),
+                                quiet,
+                            },
+                        ));
+                    }
                 }
             }
             tracks.push(host);

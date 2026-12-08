@@ -82,6 +82,7 @@ pub struct FakeEnv {
     pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
     pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<crate::voices::Library>,
+    pub tags: HashMap<PathBuf, crate::model::MediaTags>,
 }
 
 pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
@@ -216,6 +217,7 @@ impl Env for FakeEnv {
             sequence: None,
             fingerprint: self.fingerprints.get(path).cloned(),
             subtitles: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }
 
@@ -239,6 +241,7 @@ impl Env for FakeEnv {
             sequence: Some(s.clone()),
             fingerprint: self.fingerprints.get(first).cloned(),
             subtitles: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }
 

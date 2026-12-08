@@ -355,6 +355,11 @@ struct CompoundRow<'a> {
     kept_otio: Cow<'a, Option<Kept>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     multicam: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::MulticamAudio::is_source"
+    )]
+    multicam_audio: crate::model::MulticamAudio,
 }
 
 impl<'a> CompoundRow<'a> {
@@ -374,6 +379,7 @@ impl<'a> CompoundRow<'a> {
             markers: _,
             kept_otio,
             multicam,
+            multicam_audio,
         } = k;
         let (_, marks, markers) = compound_sheet(p, k);
         Self {
@@ -390,6 +396,7 @@ impl<'a> CompoundRow<'a> {
             markers: Cow::Borrowed(markers.as_slice()),
             kept_otio: Cow::Borrowed(kept_otio),
             multicam: *multicam,
+            multicam_audio: *multicam_audio,
         }
     }
 }
@@ -1320,6 +1327,7 @@ fn load_project_from_conn(
                 markers: kr.markers.into_owned(),
                 kept_otio: kr.kept_otio.into_owned(),
                 multicam: kr.multicam,
+                multicam_audio: kr.multicam_audio,
             });
         }
         out
@@ -2827,6 +2835,8 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
         }
     }
 

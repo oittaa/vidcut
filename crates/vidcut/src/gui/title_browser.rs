@@ -514,6 +514,8 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
         });
         let p2 = Arc::new(raw);
         let mut thumbs = Thumbs::default();

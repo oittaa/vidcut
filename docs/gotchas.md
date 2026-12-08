@@ -1145,6 +1145,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
   - From the Source Viewer, the same command marks the range of the inner clip.
   - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
+- **Multicam audio mode All crashes Resolve when an angle has no sound.**
+  - In Resolve Studio 21.2.1, `CreateMulticamClip` with `MULTICAM_AUDIO_ALL` crashes when any angle has zero audio channels.
+  - vidcut does not copy this fault. `multicam::audio_layout` skips angles without sound.
 
 ## Resolve's scopes
 

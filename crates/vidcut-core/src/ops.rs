@@ -348,6 +348,8 @@ pub(crate) fn block_clip(
         camera_raw: None,
         rendered: false,
         grade_modified: None,
+        sound_channels: Vec::new(),
+        markers: Vec::new(),
     }
 }
 
@@ -456,6 +458,8 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         camera_raw: None,
         rendered: false,
         grade_modified: None,
+        sound_channels: Vec::new(),
+        markers: Vec::new(),
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -482,6 +486,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     }
     let frames = p.compound_frames(k);
     let multicam = k.multicam;
+    let layout = (multicam && !video).then(|| crate::multicam::audio_layout(p, k));
     let (a, b) = src.range;
     if a < 0 || b > frames || a >= b {
         return Err(Error::invalid(format!(
@@ -493,7 +498,16 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     c.source_in = a;
     c.video = video;
     c.compound = Some(cid.to_string());
-    c.angle = multicam.then_some(1);
+    c.angle = multicam.then(|| {
+        layout
+            .as_ref()
+            .and_then(|l| l.first())
+            .and_then(|t| t.angle)
+            .unwrap_or(1)
+    });
+    if let Some(first) = layout.and_then(|mut l| (!l.is_empty()).then(|| l.remove(0))) {
+        c.sound_channels = first.channels;
+    }
     Ok(c)
 }
 
@@ -643,6 +657,11 @@ fn new_sound_track(p: &mut Project, c: &Clip) -> usize {
 }
 
 pub(crate) fn sound_format(p: &Project, c: &Clip) -> TrackFormat {
+    if let Some(k) = p.clip_compound(c).filter(|k| k.multicam) {
+        return crate::multicam::audio_layout(p, k)
+            .first()
+            .map_or(TrackFormat::Stereo, |t| t.format);
+    }
     match (c.audio.as_ref(), p.media(&c.media)) {
         (Some(a), Some(m)) => TrackFormat::of_stream(m.info.heard(a).len() as u16),
         _ => TrackFormat::Stereo,

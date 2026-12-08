@@ -469,6 +469,7 @@ impl Env for AvEnv {
                 info,
                 sequence: None,
                 subtitles: Some(file),
+                tags: Default::default(),
             });
         }
         let decoder = crate::preferences::gpu_decoding().own_decoder();
@@ -482,6 +483,7 @@ impl Env for AvEnv {
             info: convert(&info)?,
             sequence: None,
             subtitles: None,
+            tags: info.tags,
         })
     }
 

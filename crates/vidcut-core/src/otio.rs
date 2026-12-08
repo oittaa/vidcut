@@ -755,17 +755,18 @@ fn export_with(
                 enabled: bool,
                 meta: Value,
                 effects: Vec<Value>| {
-        let (start, reference) = match m {
-            Some(m) if m.is_still() => (0.0, media_reference(p, m, locations, rate)),
-            Some(m) if m.sequence.is_some() => (
-                m.skipped_at(fps) + source,
-                media_reference(p, m, locations, rate),
-            ),
-            Some(m) => (
-                start_tc(m, fps) + m.skipped_at(fps) + source,
-                media_reference(p, m, locations, rate),
-            ),
+        let (origin, start, reference) = match m {
+            Some(m) if m.is_still() => (0.0, 0.0, media_reference(p, m, locations, rate)),
+            Some(m) if m.sequence.is_some() => {
+                let o = m.skipped_at(fps);
+                (o, o + source, media_reference(p, m, locations, rate))
+            }
+            Some(m) => {
+                let o = start_tc(m, fps) + m.skipped_at(fps);
+                (o, o + source, media_reference(p, m, locations, rate))
+            }
             None => (
+                0.0,
                 source,
                 match (&c.title, &c.generator) {
                     (Some(t), _) => {
@@ -777,16 +778,33 @@ fn export_with(
                 },
             ),
         };
+        let clip_markers: Vec<Value> = c
+            .markers
+            .iter()
+            .map(|k| {
+                json!({
+                    "OTIO_SCHEMA": "Marker.2",
+                    "name": k.name,
+                    "comment": k.note,
+                    "color": otio_color(&k.color),
+                    "marked_range": range(origin + k.at as f64, k.duration as f64, rate),
+                    "metadata": {
+                        VIDCUT: { "marker": k.id, "color": k.color },
+                        EDITOR: { "Note": k.note },
+                    },
+                })
+            })
+            .collect();
         with(
             json!({
                 "OTIO_SCHEMA": "Clip.2",
                 "name": label,
                 "active_media_reference_key": "DEFAULT_MEDIA",
-                "markers": [],
                 "enabled": enabled,
             }),
             [
                 ("source_range", range(start, frames as f64, rate)),
+                ("markers", Value::Array(clip_markers)),
                 (
                     "media_references",
                     with(json!({}), [("DEFAULT_MEDIA", reference)]),
@@ -1130,6 +1148,14 @@ fn export_with(
                     );
                     let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
                     tie(&mut it, k, group);
+                    if !c.sound_channels.is_empty() {
+                        it["metadata"][EDITOR]["Channels"] = json!(
+                            c.sound_channels
+                                .iter()
+                                .map(|&ch| json!({ "Source Channel ID": ch, "Source Track ID": 0 }))
+                                .collect::<Vec<_>>()
+                        );
+                    }
                     own_pace(&mut it["metadata"][VIDCUT], c, s);
                     audio.push(it);
                     if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
@@ -1417,6 +1443,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let compound_id = item["metadata"][VIDCUT]["compound"]
         .as_str()
         .map(str::to_string);
+    let multicam_audio = read_json(&item["metadata"][VIDCUT]["multicam_audio"]).unwrap_or_default();
     let stack = clean_stack(item);
     let sequence_id = sequence_id.unwrap_or_else(|| stack_id(&stack));
     ImportedCompound {
@@ -1429,6 +1456,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         sequence_id,
         compound_id,
         drop_frame,
+        multicam_audio,
     }
 }
 
@@ -1444,12 +1472,21 @@ fn clean_stack(item: &Value) -> Value {
         .and_then(Value::as_object_mut)
     {
         m.remove("Link Group ID");
+        m.remove("Channels");
     }
     if let Some(m) = stack
         .pointer_mut(&format!("/metadata/{VIDCUT}"))
         .and_then(Value::as_object_mut)
     {
-        for key in ["markers", "start_tc", "drop_frame", "compound", "fps"] {
+        for key in [
+            "markers",
+            "start_tc",
+            "drop_frame",
+            "compound",
+            "fps",
+            "multicam_audio",
+            "sound_channels",
+        ] {
             m.remove(key);
         }
     }
@@ -1574,6 +1611,12 @@ fn compound_item(
     }
     if let Some(n) = c.angle {
         v["metadata"][VIDCUT]["angle"] = json!(n);
+    }
+    if k.multicam && k.multicam_audio != crate::model::MulticamAudio::Source {
+        v["metadata"][VIDCUT]["multicam_audio"] = json!(k.multicam_audio);
+    }
+    if !c.sound_channels.is_empty() {
+        v["metadata"][VIDCUT]["sound_channels"] = json!(c.sound_channels);
     }
     if let Some(x) = c.linked_at {
         v["metadata"][VIDCUT]["linked_at"] = json!(x);
@@ -1718,6 +1761,7 @@ pub struct ImportedCompound {
     pub sequence_id: String,
     pub compound_id: Option<String>,
     pub drop_frame: bool,
+    pub multicam_audio: crate::model::MulticamAudio,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -1754,6 +1798,7 @@ pub struct ImportedClip {
     pub audio: bool,
     pub stream: Option<u32>,
     pub channels: Vec<u32>,
+    pub sound_channels: Vec<u32>,
     pub sources: Vec<(u32, u32)>,
     pub gain_db: f64,
     pub gain_keys: Vec<Keyframe>,
@@ -1864,6 +1909,8 @@ impl ImportedClip {
             audio: false,
             stream: None,
             channels: Vec::new(),
+            sound_channels: read_json(&item["metadata"][VIDCUT]["sound_channels"])
+                .unwrap_or_default(),
             sources: Vec::new(),
             gain_db: 0.0,
             gain_keys: Vec::new(),

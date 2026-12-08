@@ -748,6 +748,8 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
         }
     }
 

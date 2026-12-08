@@ -468,6 +468,7 @@ fn build(
         markers: Vec::new(),
         kept_otio: None,
         multicam: false,
+        multicam_audio: Default::default(),
     });
     let mut warnings = Vec::new();
     let dropped = otio::transitions::prune(p);

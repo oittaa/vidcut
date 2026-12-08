@@ -45,6 +45,7 @@ pub struct ProbedMedia {
     pub sequence: Option<ImageSequence>,
     pub fingerprint: Option<String>,
     pub subtitles: Option<crate::model::SubtitleFile>,
+    pub tags: crate::model::MediaTags,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4737,12 +4738,14 @@ fn edited(
             full_extents,
             name,
             bin,
+            audio,
         } => {
             let new = crate::multicam::NewClip {
                 sync: *sync,
                 full_extents: *full_extents,
                 name: name.as_deref(),
                 bin: bin.as_deref().unwrap_or_default(),
+                audio: *audio,
             };
             let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
             let mut v = json!({ "compound": made.id });
@@ -9451,12 +9454,12 @@ fn add_media(
         proxy: None,
         color: None,
         flags: Vec::new(),
-        camera: None,
+        camera: probed.tags.camera,
         created: None,
-        scene: None,
+        scene: probed.tags.scene,
         shot: None,
-        take: None,
-        comment: None,
+        take: probed.tags.take,
+        comment: probed.tags.comment,
         fingerprint: probed.fingerprint,
         subtitles: probed.subtitles,
         subclip: None,
@@ -10180,6 +10183,7 @@ fn register_imported_compound(
         markers: ic.markers.clone(),
         kept_otio: Some(ic.stack.clone()),
         multicam: ic.angle.is_some(),
+        multicam_audio: ic.multicam_audio,
     });
     seen.insert(key.clone(), id.clone());
     id
@@ -10337,6 +10341,8 @@ fn place_imported(
                 camera_raw: None,
                 rendered: false,
                 grade_modified: None,
+                sound_channels: c.sound_channels.clone(),
+                markers: Vec::new(),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10510,6 +10516,8 @@ fn place_imported(
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));

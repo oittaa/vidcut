@@ -8,8 +8,9 @@ use crate::analysis::{Listen, SoundMatch};
 use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::{
-    AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound, GroupClip, GroupRow,
-    Marks, Media, Project, SyncGroup, Track, TrackKind,
+    ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
+    GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
+    TrackFormat, TrackKind,
 };
 use crate::ops::{self, has_bin};
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
@@ -39,7 +40,7 @@ pub struct Layout {
 
 pub const SOUND_MATCH_SCORE: f32 = 12.0;
 
-const SAME_LEVEL_DB: f32 = 3.0;
+const SAME_LEVEL_DB: f32 = 0.01;
 
 pub fn loudest_match(found: &[SoundMatch]) -> Option<SoundMatch> {
     let heard: Vec<&SoundMatch> = found
@@ -55,7 +56,12 @@ pub fn loudest_match(found: &[SoundMatch]) -> Option<SoundMatch> {
     heard
         .into_iter()
         .filter(|m| m.level >= loudest - SAME_LEVEL_DB)
-        .max_by(|p, q| p.shift.abs().total_cmp(&q.shift.abs()))
+        .max_by(|p, q| {
+            p.overlap
+                .total_cmp(&q.overlap)
+                .then_with(|| p.level.total_cmp(&q.level))
+                .then_with(|| p.score.total_cmp(&q.score))
+        })
         .copied()
 }
 
@@ -624,6 +630,14 @@ pub struct NewClip<'a> {
     pub full_extents: bool,
     pub name: Option<&'a str>,
     pub bin: &'a str,
+    pub audio: MulticamAudio,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MulticamTrack {
+    pub format: TrackFormat,
+    pub angle: Option<u32>,
+    pub channels: Vec<u32>,
 }
 
 pub fn angle_name(n: usize) -> String {
@@ -640,47 +654,169 @@ fn clip_name(p: &Project, name: Option<&str>) -> String {
     }
 }
 
+fn copied_markers(p: &Project, m: &Media) -> Vec<Marker> {
+    m.markers
+        .iter()
+        .map(|k| {
+            let ((at, duration), _) = p.on_rate(m, (k.at, k.duration), p.settings.fps);
+            Marker {
+                at,
+                duration: duration.max(1),
+                ..k.clone()
+            }
+        })
+        .collect()
+}
+
 fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [Track; 2] {
     let mut picture = Track::new(format!("V{n}"), TrackKind::Video);
     let mut sound = Track::new(format!("A{n}"), TrackKind::Audio);
     picture.name = Some(angle_name(n));
     sound.name = Some(angle_name(n));
-    let mut formats = Vec::new();
+    let mut max_channels = 0u32;
     for c in &row.clips {
-        let Some(m) = p.media(&c.media) else {
+        let Some(m) = p.media(&c.media).cloned() else {
             continue;
         };
-        let heard = m.info.sound_tracks().into_iter().next();
+        let embedded = m.info.embedded_count();
+        max_channels = max_channels.max(embedded);
+        let heard = (embedded > 0)
+            .then(|| m.info.sound_tracks().into_iter().next())
+            .flatten();
         let seen = m.info.video.is_some();
         let shared = (seen && heard.is_some()).then(|| {
             *link += 1;
             *link
         });
         let span = (c.at, visible(p, c));
+        let marks = copied_markers(p, &m);
         if seen {
             let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
             clip.media = c.media.clone();
             clip.source_in = c.head;
             clip.link = shared;
+            clip.markers = marks.clone();
             picture.clips.push(clip);
         }
         if let Some(t) = heard {
-            formats.push(t.format);
             let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
             clip.media = c.media.clone();
             clip.source_in = c.head;
             clip.video = false;
-            clip.audio = Some(ClipAudio::of_track(&t));
+            let mut audio = ClipAudio::of_track(&t);
+            if m.info.audio.len() == 1 {
+                audio.channels.clear();
+            }
+            clip.audio = Some(audio);
             clip.link = shared;
+            clip.markers = marks;
             sound.clips.push(clip);
         }
     }
-    if let Some(format) = formats.first() {
-        sound.format = *format;
-    }
+    sound.format = match max_channels {
+        0 => TrackFormat::Adaptive(2),
+        ch => TrackFormat::Adaptive(ch.min(u32::from(ADAPTIVE_MOST)) as u8),
+    };
     picture.sort();
     sound.sort();
     [picture, sound]
+}
+
+fn angle_source_formats(p: &Project, track: &Track) -> Vec<TrackFormat> {
+    let Some(c) = track.clips.first() else {
+        return Vec::new();
+    };
+    match p.media(&c.media) {
+        Some(m) => m
+            .info
+            .sound_tracks()
+            .into_iter()
+            .map(|t| t.format)
+            .collect(),
+        None => vec![track.format],
+    }
+}
+
+pub fn audio_layout(p: &Project, k: &Compound) -> Vec<MulticamTrack> {
+    let tracks = p.compound_tracks(k);
+    let count = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Video)
+        .count()
+        .max(tracks.iter().filter(|t| t.kind == TrackKind::Audio).count());
+    let per_angle: Vec<Vec<TrackFormat>> = (1..=count)
+        .map(|n| {
+            tracks
+                .iter()
+                .find(|t| t.kind == TrackKind::Audio && t.number() == n)
+                .map_or_else(Vec::new, |t| angle_source_formats(p, t))
+        })
+        .collect();
+    let consecutive = |formats: &[TrackFormat], angle: Option<u32>| -> Vec<MulticamTrack> {
+        let mut off = 0u32;
+        formats
+            .iter()
+            .map(|&format| {
+                let width = format.channels().max(1) as u32;
+                let channels = (off..off + width).collect();
+                off += width;
+                MulticamTrack {
+                    format,
+                    angle,
+                    channels,
+                }
+            })
+            .collect()
+    };
+    match k.multicam_audio {
+        MulticamAudio::Source => {
+            let non_empty: Vec<&Vec<TrackFormat>> =
+                per_angle.iter().filter(|l| !l.is_empty()).collect();
+            let Some(&first) = non_empty.first() else {
+                return Vec::new();
+            };
+            if non_empty.iter().all(|l| *l == first) {
+                consecutive(first, None)
+            } else {
+                let max_ch = non_empty
+                    .iter()
+                    .map(|l| l.iter().map(|f| f.channels()).sum::<usize>())
+                    .max()
+                    .unwrap_or(0);
+                (0..max_ch)
+                    .map(|ch| MulticamTrack {
+                        format: TrackFormat::Mono,
+                        angle: None,
+                        channels: vec![ch as u32],
+                    })
+                    .collect()
+            }
+        }
+        MulticamAudio::Reference => per_angle
+            .first()
+            .map_or_else(Vec::new, |first| consecutive(first, None)),
+        MulticamAudio::Adaptive => {
+            if per_angle.iter().all(Vec::is_empty) {
+                Vec::new()
+            } else {
+                vec![MulticamTrack {
+                    format: TrackFormat::Adaptive(2),
+                    angle: None,
+                    channels: vec![0, 1],
+                }]
+            }
+        }
+        MulticamAudio::All => {
+            let mut out = Vec::new();
+            for (i, formats) in per_angle.iter().enumerate() {
+                if formats.is_empty() {
+                    continue;
+                }
+                out.extend(consecutive(formats, Some(i as u32 + 1)));
+            }
+            out
+        }
+    }
 }
 
 pub fn new_clip(
@@ -714,6 +850,24 @@ pub fn new_clip(
         pictures.push(picture);
         sounds.push(sound);
     }
+    if new.audio == MulticamAudio::Reference
+        && let Some((first, rest)) = sounds.split_first_mut()
+    {
+        let ref_format = first.format;
+        let ref_clips: Vec<Clip> = first.clips.iter().cloned().collect();
+        for other in rest {
+            other.format = ref_format;
+            other.clips = ref_clips
+                .iter()
+                .map(|c| {
+                    let mut cp = c.clone();
+                    cp.id = p.alloc_clip_id();
+                    cp.link = None;
+                    cp
+                })
+                .collect();
+        }
+    }
     pictures.extend(sounds);
     let id = p.alloc_compound_id();
     let sequence_id = crate::otio::stack_id(&json!({
@@ -737,6 +891,7 @@ pub fn new_clip(
         markers: Vec::new(),
         kept_otio: None,
         multicam: true,
+        multicam_audio: new.audio,
     });
     Ok(Created {
         id,
@@ -1330,4 +1485,506 @@ pub fn group_json(p: &Project, g: &SyncGroup) -> Value {
         v["dropped"] = json!(g.dropped);
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::editor::Editor;
+    use crate::model::{AudioInfo, MediaTags, Settings, StartTimecode, StreamTracks};
+    use crate::otio::{Locations, export, import};
+    use crate::request::Envelope;
+    use crate::test_support::{FakeEnv, media_info};
+
+    fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
+        let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
+        ed.apply(req, env, None).unwrap().result
+    }
+
+    fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> String {
+        ok(ed, env, "media.add", json!({ "paths": [path] }))["media"][0]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn audio_stream(index: usize, channels: u16, tracks: StreamTracks) -> AudioInfo {
+        AudioInfo {
+            index: index as u32,
+            codec: "pcm_s16le".into(),
+            sample_rate: 48_000,
+            channels,
+            tracks,
+            first_pts: 0.0,
+            duration: 5.0,
+        }
+    }
+
+    fn clip_info(streams: &[(u16, StreamTracks)]) -> crate::model::MediaInfo {
+        let mut info = media_info(5.0, Rational::new(24, 1).unwrap(), false);
+        info.audio = streams
+            .iter()
+            .enumerate()
+            .map(|(i, &(ch, tr))| audio_stream(i, ch, tr))
+            .collect();
+        info
+    }
+
+    #[test]
+    fn loudest_match_uses_0_01_db_threshold_and_longer_overlap() {
+        let short_loud = SoundMatch {
+            shift: 5.0,
+            score: 30.0,
+            level: -10.00,
+            overlap: 5.0,
+        };
+        let long_quieter = SoundMatch {
+            shift: 2.0,
+            score: 30.0,
+            level: -10.02,
+            overlap: 8.0,
+        };
+        assert_eq!(
+            loudest_match(&[short_loud, long_quieter]).unwrap().shift,
+            5.0
+        );
+        let long_same = SoundMatch {
+            shift: 2.0,
+            score: 25.0,
+            level: -10.005,
+            overlap: 8.0,
+        };
+        assert_eq!(loudest_match(&[short_loud, long_same]).unwrap().shift, 2.0);
+        assert_eq!(loudest_match(&[long_same, short_loud]).unwrap().shift, 2.0);
+    }
+
+    #[test]
+    fn multicam_subtracks_use_adaptive_k_and_empty_adaptive_2() {
+        let mut env = FakeEnv::default();
+        let specs: [(&str, &[(u16, StreamTracks)]); 7] = [
+            ("a_m1.mov", &[(1, StreamTracks::One)]),
+            ("b_st.mov", &[(2, StreamTracks::One)]),
+            (
+                "c_m2.mov",
+                &[(1, StreamTracks::One), (1, StreamTracks::One)],
+            ),
+            (
+                "d_st2.mov",
+                &[(2, StreamTracks::One), (2, StreamTracks::One)],
+            ),
+            ("e_s51.mov", &[(6, StreamTracks::FiveOne)]),
+            (
+                "f_st4.mov",
+                &[
+                    (2, StreamTracks::One),
+                    (2, StreamTracks::One),
+                    (2, StreamTracks::One),
+                    (2, StreamTracks::One),
+                ],
+            ),
+            ("g_nosound.mov", &[]),
+        ];
+        for (name, streams) in specs {
+            env.files.insert(PathBuf::from(name), clip_info(streams));
+        }
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let mut ids = Vec::new();
+        for (name, _) in specs {
+            ids.push(add_file(&mut ed, &env, name));
+        }
+        let made = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": ids, "sync": "timecode" }),
+        );
+        let cid = made["compound"].as_str().unwrap();
+        let k = ed.project().compound(cid).unwrap();
+        let audio: Vec<(TrackFormat, usize)> = k
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map(|t| (t.format, t.clips.len()))
+            .collect();
+        assert_eq!(
+            audio,
+            vec![
+                (TrackFormat::Adaptive(1), 1),
+                (TrackFormat::Adaptive(2), 1),
+                (TrackFormat::Adaptive(2), 1),
+                (TrackFormat::Adaptive(4), 1),
+                (TrackFormat::Adaptive(6), 1),
+                (TrackFormat::Adaptive(8), 1),
+                (TrackFormat::Adaptive(2), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn multicam_source_audio_keeps_homogeneous_and_collapses_mixed_to_mono() {
+        let mut env = FakeEnv::default();
+        env.files.insert(
+            PathBuf::from("st1.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        env.files.insert(
+            PathBuf::from("st2.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        env.files.insert(
+            PathBuf::from("mono.mov"),
+            clip_info(&[(1, StreamTracks::One)]),
+        );
+        env.files
+            .insert(PathBuf::from("nosound.mov"), clip_info(&[]));
+        env.files.insert(
+            PathBuf::from("s51.mov"),
+            clip_info(&[(6, StreamTracks::FiveOne)]),
+        );
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let (st1, st2, mono, nosound, s51) = (
+            add_file(&mut ed, &env, "st1.mov"),
+            add_file(&mut ed, &env, "st2.mov"),
+            add_file(&mut ed, &env, "mono.mov"),
+            add_file(&mut ed, &env, "nosound.mov"),
+            add_file(&mut ed, &env, "s51.mov"),
+        );
+        let layout_of = |ed: &mut Editor, media: Value| {
+            let cid = ok(ed, &env, "multicam.clip", json!({ "media": media }))["compound"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let k = ed.project().compound(&cid).unwrap();
+            audio_layout(ed.project(), k)
+        };
+        assert_eq!(
+            layout_of(&mut ed, json!([st1, st2])),
+            vec![MulticamTrack {
+                format: TrackFormat::Stereo,
+                angle: None,
+                channels: vec![0, 1],
+            }]
+        );
+        assert_eq!(
+            layout_of(&mut ed, json!([st1, nosound])),
+            vec![MulticamTrack {
+                format: TrackFormat::Stereo,
+                angle: None,
+                channels: vec![0, 1],
+            }]
+        );
+        assert_eq!(
+            layout_of(&mut ed, json!([mono, st1])),
+            vec![
+                MulticamTrack {
+                    format: TrackFormat::Mono,
+                    angle: None,
+                    channels: vec![0],
+                },
+                MulticamTrack {
+                    format: TrackFormat::Mono,
+                    angle: None,
+                    channels: vec![1],
+                },
+            ]
+        );
+        let mixed = layout_of(&mut ed, json!([s51, st1, nosound, mono]));
+        assert_eq!(mixed.len(), 6);
+        assert!(mixed.iter().all(|t| t.format == TrackFormat::Mono));
+        assert_eq!(
+            mixed.iter().map(|t| t.channels.clone()).collect::<Vec<_>>(),
+            vec![vec![0], vec![1], vec![2], vec![3], vec![4], vec![5]]
+        );
+    }
+
+    #[test]
+    fn multicam_reference_audio_copies_angle_one() {
+        let mut env = FakeEnv::default();
+        env.files.insert(
+            PathBuf::from("a_s51.mov"),
+            clip_info(&[(6, StreamTracks::FiveOne)]),
+        );
+        env.files
+            .insert(PathBuf::from("b_nosound.mov"), clip_info(&[]));
+        env.files.insert(
+            PathBuf::from("c_st.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let (s51, st, nosound) = (
+            add_file(&mut ed, &env, "a_s51.mov"),
+            add_file(&mut ed, &env, "c_st.mov"),
+            add_file(&mut ed, &env, "b_nosound.mov"),
+        );
+        let ref_id = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": [&s51, &st, &nosound], "audio": "reference" }),
+        )["compound"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ref_k = ed.project().compound(&ref_id).unwrap();
+        let ref_audio_tracks: Vec<(TrackFormat, String)> = ref_k
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map(|t| (t.format, t.clips[0].media.clone()))
+            .collect();
+        assert_eq!(
+            ref_audio_tracks,
+            vec![
+                (TrackFormat::Adaptive(6), s51.clone()),
+                (TrackFormat::Adaptive(6), s51.clone()),
+                (TrackFormat::Adaptive(6), s51),
+            ]
+        );
+        assert_eq!(
+            audio_layout(ed.project(), ref_k),
+            vec![MulticamTrack {
+                format: TrackFormat::FiveOne,
+                angle: None,
+                channels: vec![0, 1, 2, 3, 4, 5],
+            }]
+        );
+    }
+
+    #[test]
+    fn multicam_adaptive_and_all_audio_modes() {
+        let mut env = FakeEnv::default();
+        env.files.insert(
+            PathBuf::from("a_s51.mov"),
+            clip_info(&[(6, StreamTracks::FiveOne)]),
+        );
+        env.files
+            .insert(PathBuf::from("b_nosound.mov"), clip_info(&[]));
+        env.files.insert(
+            PathBuf::from("c_st.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let (s51, st, nosound) = (
+            add_file(&mut ed, &env, "a_s51.mov"),
+            add_file(&mut ed, &env, "c_st.mov"),
+            add_file(&mut ed, &env, "b_nosound.mov"),
+        );
+        let adap_id = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": [&s51, &st], "audio": "adaptive" }),
+        )["compound"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            audio_layout(ed.project(), ed.project().compound(&adap_id).unwrap()),
+            vec![MulticamTrack {
+                format: TrackFormat::Adaptive(2),
+                angle: None,
+                channels: vec![0, 1],
+            }]
+        );
+        let all_id = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": [&s51, &nosound, &st], "audio": "all" }),
+        )["compound"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            audio_layout(ed.project(), ed.project().compound(&all_id).unwrap()),
+            vec![
+                MulticamTrack {
+                    format: TrackFormat::FiveOne,
+                    angle: Some(1),
+                    channels: vec![0, 1, 2, 3, 4, 5],
+                },
+                MulticamTrack {
+                    format: TrackFormat::Stereo,
+                    angle: Some(3),
+                    channels: vec![0, 1],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
+        let mut env = FakeEnv::default();
+        let mut info = clip_info(&[(2, StreamTracks::One)]);
+        info.timecode = Some(StartTimecode {
+            count: 86_400,
+            rate: Rational::new(24, 1).unwrap(),
+            drop_frame: false,
+        });
+        env.files.insert(PathBuf::from("a.mov"), info);
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let id = add_file(&mut ed, &env, "a.mov");
+        let k1 = ok(
+            &mut ed,
+            &env,
+            "markers.add",
+            json!({ "media": &id, "at": "10f", "name": "Sync", "color": "blue" }),
+        )["marker"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ok(
+            &mut ed,
+            &env,
+            "markers.add",
+            json!({ "media": &id, "at": "40f", "name": "Note", "color": "red" }),
+        );
+        let cid = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": [&id], "name": "MC" }),
+        )["compound"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ok(&mut ed, &env, "markers.remove", json!({ "marker": k1 }));
+        ok(
+            &mut ed,
+            &env,
+            "markers.add",
+            json!({ "media": &id, "at": "80f", "name": "Later" }),
+        );
+        let k = ed.project().compound(&cid).unwrap();
+        assert!(k.markers.is_empty());
+        let v_marks: Vec<(&str, i64)> = k.tracks[0].clips[0]
+            .markers
+            .iter()
+            .map(|m| (m.name.as_str(), m.at))
+            .collect();
+        let a_marks: Vec<(&str, i64)> = k.tracks[1].clips[0]
+            .markers
+            .iter()
+            .map(|m| (m.name.as_str(), m.at))
+            .collect();
+        assert_eq!(v_marks, vec![("Sync", 10), ("Note", 40)]);
+        assert_eq!(a_marks, vec![("Sync", 10), ("Note", 40)]);
+        ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
+        let doc = export(ed.project(), "T", None, Locations::Absolute).unwrap();
+        let stack = &doc["tracks"]["children"][0]["children"][0];
+        let v_otio_marks = stack["children"][0]["children"][0]["markers"]
+            .as_array()
+            .unwrap();
+        assert_eq!(v_otio_marks.len(), 2);
+        assert_eq!(
+            v_otio_marks[0]["marked_range"]["start_time"]["value"].as_f64(),
+            Some(86410.0)
+        );
+        assert_eq!(
+            v_otio_marks[1]["marked_range"]["start_time"]["value"].as_f64(),
+            Some(86440.0)
+        );
+    }
+
+    #[test]
+    fn multicam_otio_stack_names_channels_and_round_trip() {
+        let mut env = FakeEnv::default();
+        env.files
+            .insert(PathBuf::from("a.mov"), clip_info(&[(2, StreamTracks::One)]));
+        env.files
+            .insert(PathBuf::from("b.mov"), clip_info(&[(1, StreamTracks::One)]));
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let a = add_file(&mut ed, &env, "a.mov");
+        let b = add_file(&mut ed, &env, "b.mov");
+        let all_id = ok(
+            &mut ed,
+            &env,
+            "multicam.clip",
+            json!({ "media": [&a, &b], "name": "Show", "audio": "all" }),
+        )["compound"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ok(&mut ed, &env, "edit.append", json!({ "compound": &all_id }));
+        let doc = export(ed.project(), "T", None, Locations::Absolute).unwrap();
+        let tracks = doc["tracks"]["children"].as_array().unwrap();
+        let v_stack = &tracks[0]["children"][0];
+        let a1_stack = &tracks[1]["children"][0];
+        let a2_stack = &tracks[2]["children"][0];
+        assert_eq!(v_stack["name"].as_str(), Some("Show - Angle 1"));
+        assert_eq!(a1_stack["name"].as_str(), Some("Show"));
+        assert_eq!(a2_stack["name"].as_str(), Some("Show"));
+        assert_eq!(
+            a1_stack["metadata"]["Resolve_OTIO"]["Channels"],
+            json!([
+                { "Source Channel ID": 0, "Source Track ID": 0 },
+                { "Source Channel ID": 1, "Source Track ID": 0 },
+            ])
+        );
+        assert_eq!(
+            a2_stack["metadata"]["Resolve_OTIO"]["Channels"],
+            json!([{ "Source Channel ID": 0, "Source Track ID": 0 }])
+        );
+        let imported = import(&doc, None).unwrap();
+        let audio_clips: Vec<_> = imported.clips.iter().filter(|c| !c.video).collect();
+        assert_eq!(audio_clips.len(), 2);
+        assert_eq!(
+            audio_clips[0].compound.as_ref().unwrap().multicam_audio,
+            MulticamAudio::All
+        );
+        assert_eq!(audio_clips[0].sound_channels, vec![0, 1]);
+        assert_eq!(audio_clips[1].sound_channels, vec![0]);
+    }
+
+    #[test]
+    fn media_add_populates_tags_and_groups_multicam_by_camera() {
+        let mut env = FakeEnv::default();
+        env.files.insert(
+            PathBuf::from("c1.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        env.files.insert(
+            PathBuf::from("c2.mov"),
+            clip_info(&[(2, StreamTracks::One)]),
+        );
+        env.tags.insert(
+            PathBuf::from("c1.mov"),
+            MediaTags {
+                camera: Some("B".into()),
+                scene: Some("4A".into()),
+                take: Some("2".into()),
+                comment: Some("Wide".into()),
+            },
+        );
+        env.tags.insert(
+            PathBuf::from("c2.mov"),
+            MediaTags {
+                camera: Some("A".into()),
+                ..Default::default()
+            },
+        );
+        let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
+        let id1 = add_file(&mut ed, &env, "c1.mov");
+        let id2 = add_file(&mut ed, &env, "c2.mov");
+        let m1 = ed.project().media(&id1).unwrap();
+        assert_eq!(m1.camera.as_deref(), Some("B"));
+        assert_eq!(m1.scene.as_deref(), Some("4A"));
+        assert_eq!(m1.take.as_deref(), Some("2"));
+        assert_eq!(m1.comment.as_deref(), Some("Wide"));
+        let laid = layout(
+            ed.project(),
+            &env,
+            &[id1, id2],
+            AngleSync::Timecode,
+            false,
+            Listen::FirstChannel,
+        )
+        .unwrap();
+        assert_eq!(laid.rows[0].camera.as_deref(), Some("A"));
+        assert_eq!(laid.rows[1].camera.as_deref(), Some("B"));
+    }
 }

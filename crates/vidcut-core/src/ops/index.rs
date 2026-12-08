@@ -243,17 +243,25 @@ fn clip_row(p: &Project, t: &Track, c: &Clip) -> IndexRow {
     }
 }
 
-fn clip_markers<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a Marker> {
+fn clip_markers<'a>(p: &'a Project, c: &'a Clip) -> Vec<&'a Marker> {
     let (lo, hi) = c.shown();
-    (p.media(&c.media).into_iter())
-        .flat_map(|m| m.markers.iter())
-        .filter(move |k| k.at < hi && k.at + k.duration.max(1) > lo)
+    let in_range = |k: &&Marker| k.at < hi && k.at + k.duration.max(1) > lo;
+    if p.open_compound().is_some_and(|k| k.multicam) {
+        c.markers.iter().filter(in_range).collect()
+    } else {
+        c.markers
+            .iter()
+            .chain(p.media(&c.media).into_iter().flat_map(|m| m.markers.iter()))
+            .filter(in_range)
+            .collect()
+    }
 }
 
 fn colors(p: &Project, c: &Clip) -> String {
     let flags = (p.media(&c.media).into_iter()).flat_map(|m| m.flags.iter());
+    let markers = clip_markers(p, c);
     let mut out: Vec<&str> = Vec::new();
-    for color in flags.chain(clip_markers(p, c).map(|k| &k.color)) {
+    for color in flags.chain(markers.into_iter().map(|k| &k.color)) {
         if !out.contains(&color.as_str()) {
             out.push(color);
         }
@@ -264,7 +272,9 @@ fn colors(p: &Project, c: &Clip) -> String {
 fn notes(p: &Project, c: &Clip) -> String {
     let of_timeline =
         (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
-    (clip_markers(p, c).chain(of_timeline))
+    clip_markers(p, c)
+        .into_iter()
+        .chain(of_timeline)
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()
