@@ -730,12 +730,16 @@ impl Workspace {
                 if r.middle_clicked() {
                     *act = Some(Act::ApplyMemory(slot));
                 }
+                let clip_mode = self.shown_level() == GradeLevel::Clip;
                 r.context_menu(|ui| {
                     if ui.button("Apply Grade").clicked() {
                         *act = Some(Act::ApplyMemory(slot));
                         ui.close();
                     }
-                    if ui.button("Apply Active Layer").clicked() {
+                    if ui
+                        .add_enabled(clip_mode, egui::Button::new("Apply Active Layer"))
+                        .clicked()
+                    {
                         *act = Some(Act::ApplyMemoryLayer(slot));
                         ui.close();
                     }
@@ -877,13 +881,18 @@ impl Workspace {
                         if picture.secondary_clicked() && !chosen {
                             *act = Some(Act::Pick(s.id.clone(), false));
                         }
-                        let timeline_mode = self.shown_level() == GradeLevel::Timeline;
+                        let level = self.shown_level();
+                        let clip_mode = level == GradeLevel::Clip;
+                        let timeline_mode = level == GradeLevel::Timeline;
                         picture.context_menu(|ui| {
                             if ui.button("Apply Grade").clicked() {
                                 *act = Some(Act::Apply(s.id.clone()));
                                 ui.close();
                             }
-                            if ui.button("Apply Active Layer").clicked() {
+                            if ui
+                                .add_enabled(clip_mode, egui::Button::new("Apply Active Layer"))
+                                .clicked()
+                            {
                                 *act = Some(Act::ApplyLayer(s.id.clone()));
                                 ui.close();
                             }
@@ -957,14 +966,17 @@ impl Workspace {
                 self.send("selection.set", json!({ "stills": [id] }));
             }
             Some(Act::Apply(id)) => self.apply_still(&id),
-            Some(Act::ApplyLayer(id)) => {
-                let grade = self.shown_level();
-                let mut params = json!({ "still": id, "grade": grade });
-                if matches!(grade, GradeLevel::Clip) {
-                    params["layer"] = json!(self.shown_layer());
-                }
-                self.send("gallery.apply", params);
+            Some(Act::ApplyLayer(id)) if self.shown_level() == GradeLevel::Clip => {
+                self.send(
+                    "gallery.apply",
+                    json!({
+                        "still": id,
+                        "grade": GradeLevel::Clip,
+                        "layer": self.shown_layer(),
+                    }),
+                );
             }
+            Some(Act::ApplyLayer(_)) => {}
             Some(Act::ApplyClip(id)) => {
                 self.send(
                     "gallery.apply",
@@ -1038,14 +1050,17 @@ impl Workspace {
                     json!({ "memory": slot, "grade": grade }),
                 );
             }
-            Some(Act::ApplyMemoryLayer(slot)) => {
-                let grade = self.shown_level();
-                let mut params = json!({ "memory": slot, "grade": grade });
-                if matches!(grade, GradeLevel::Clip) {
-                    params["layer"] = json!(self.shown_layer());
-                }
-                self.send("gallery.memory.apply", params);
+            Some(Act::ApplyMemoryLayer(slot)) if self.shown_level() == GradeLevel::Clip => {
+                self.send(
+                    "gallery.memory.apply",
+                    json!({
+                        "memory": slot,
+                        "grade": GradeLevel::Clip,
+                        "layer": self.shown_layer(),
+                    }),
+                );
             }
+            Some(Act::ApplyMemoryLayer(_)) => {}
             Some(Act::ClearMemory(slot)) => {
                 self.send("gallery.memory.clear", json!({ "memory": slot }));
             }

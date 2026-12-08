@@ -769,7 +769,7 @@ fn to_timeline(
         grade::store(p, &GradeOf::Timeline, &g)?;
         return Ok(());
     };
-    if keyed(&g) {
+    if keyed(&g) || g.is_tracked() {
         let last = p.end().saturating_sub(1).max(0);
         let from = StillSource {
             first: 0,
@@ -1488,5 +1488,170 @@ mod tests {
             .message,
             "give `clips` or `group`, not both"
         );
+    }
+
+    #[test]
+    fn grade_set_mixer_rejects_compound_and_matte_nodes() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let a = f.append("m1", 0, 40);
+        let b = f.append("m1", 0, 40);
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "contrast": 1.6 } }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        f.ok(json!({
+            "method": "gallery.append",
+            "params": { "still": "s1", "clips": b, "compound": true }
+        }));
+        let matte = f.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": b, "add": "matte", "matte": "m1" }
+        }));
+        let matte_node = matte.result["node"].as_u64().unwrap() as u32;
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": b, "node": 2, "mixer": "layer_mixer" }
+            }))
+            .message,
+            "node 2 is a compound node"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": b, "node": matte_node, "mixer": "parallel_mixer" }
+            }))
+            .message,
+            format!("node {matte_node} is a matte node")
+        );
+        let g = crate::ops::grade::whole(f.editor.project(), &b)
+            .unwrap()
+            .unwrap();
+        assert!(g.node(2).unwrap().tool.compound().is_some());
+        assert!(matches!(
+            g.node(matte_node).unwrap().tool,
+            crate::model::GradeTool::Matte(_)
+        ));
+    }
+
+    #[test]
+    fn compound_inner_keys_do_not_break_grade_key_frames_and_remove() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let a = f.append("m1", 0, 40);
+        let b = f.append("m1", 0, 40);
+        f.ok(json!({
+            "method": "grade.keys.add",
+            "params": { "clip": a, "node": 1, "at": "25f", "kind": "static" }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        f.ok(json!({
+            "method": "grade.keys.add",
+            "params": { "clip": b, "node": 1, "at": "50f", "kind": "static" }
+        }));
+        f.ok(json!({
+            "method": "gallery.append",
+            "params": { "still": "s1", "clips": b, "compound": true }
+        }));
+        let g = crate::ops::grade::whole(f.editor.project(), &b)
+            .unwrap()
+            .unwrap();
+        assert!(g.is_keyed());
+        assert_eq!(g.key_frames(), vec![10]);
+        f.ok(json!({
+            "method": "grade.keys.remove",
+            "params": { "clip": b, "frames": g.key_frames() }
+        }));
+        let after = crate::ops::grade::whole(f.editor.project(), &b)
+            .unwrap()
+            .unwrap();
+        assert!(after.key_frames().is_empty());
+        assert!(after.is_keyed());
+    }
+
+    #[test]
+    fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let a = f.append("m1", 0, 40);
+        let b = f.append("m1", 0, 40);
+        f.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": a, "add": "matte", "matte": "m1" }
+        }));
+        let mut g = crate::ops::grade::whole(f.editor.project(), &a)
+            .unwrap()
+            .unwrap();
+        g.nodes[0].windows[0].track = Some(crate::model::WindowTrack {
+            first: 0,
+            matrices: std::sync::Arc::new(vec![Some([
+                1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+            ])]),
+        });
+        f.ok(json!({
+            "method": "grade.apply",
+            "params": { "clips": a, "grade": g, "exact": true }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        f.ok(json!({
+            "method": "gallery.append",
+            "params": { "still": "s1", "clips": b, "compound": true }
+        }));
+        let p = f.editor.project();
+        let clip_b = p.clip(&b).unwrap();
+        assert!(crate::ops::clip_filter::admits(
+            p,
+            clip_b,
+            &crate::model::ClipFilter::MatteNodes
+        ));
+        assert!(crate::ops::clip_filter::admits(
+            p,
+            clip_b,
+            &crate::model::ClipFilter::Tracked
+        ));
+    }
+
+    #[test]
+    fn timeline_apply_folds_and_shifts_unkeyed_window_moves() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        f.append("m1", 0, 60);
+        f.ok(json!({
+            "method": "grade.window.set",
+            "params": { "timeline": true, "node": 1, "window": 0, "on": true }
+        }));
+        f.ok(json!({
+            "method": "grade.window.set",
+            "params": {
+                "timeline": true,
+                "node": 1,
+                "window": 0,
+                "at": "10f",
+                "frame_mode": true,
+                "pan": 15.0
+            }
+        }));
+        f.ok(json!({
+            "method": "gallery.grab",
+            "params": { "at": "10f", "grade": "timeline" }
+        }));
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": { "still": "s1", "grade": "timeline", "keyframes": "none" }
+        }));
+        let folded = f.editor.project().timeline_grade().unwrap();
+        assert!(folded.nodes[0].windows[0].moves.is_empty());
+        assert_eq!(folded.nodes[0].windows[0].pan, 15.0);
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": {
+                "still": "s1",
+                "grade": "timeline",
+                "keyframes": "current_frame",
+                "at": "25f"
+            }
+        }));
+        let shifted = f.editor.project().timeline_grade().unwrap();
+        let frames: Vec<i64> = shifted.nodes[0].windows[0]
+            .moves
+            .iter()
+            .map(|m| m.frame)
+            .collect();
+        assert_eq!(frames, vec![15, 25]);
     }
 }

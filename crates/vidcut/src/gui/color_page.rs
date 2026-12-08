@@ -1740,8 +1740,13 @@ fn place_at(whole: &Grade, layer: usize) -> ShotPlace {
     }
 }
 
-fn shot_of(shots: &NodeShots, n: u32, at: ShotPlace) -> Shot {
-    let n = at.stand_in.unwrap_or(at.start + n);
+fn shot_node(g: &Grade, n: u32, at: ShotPlace) -> u32 {
+    at.stand_in
+        .unwrap_or_else(|| at.start + g.stacked_node(1, n))
+}
+
+fn shot_of(shots: &NodeShots, g: &Grade, n: u32, at: ShotPlace) -> Shot {
+    let n = shot_node(g, n, at);
     let cell = shots.cells.iter().find(|(k, ..)| *k == n);
     Shot {
         picture: cell.and_then(|&(_, uv, size)| Some((shots.texture?, uv, size))),
@@ -1791,7 +1796,7 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                     key_input(KEY_PORT, "Key Input".into()),
                 ],
                 vec![outlet(0, "RGB Output"), outlet(KEY_PORT, "Key Output")],
-                shots.map(|(s, at)| shot_of(s, n, at)),
+                shots.map(|(s, at)| shot_of(s, g, n, at)),
             ),
             GradeTool::KeyMixer { .. } => (
                 kind(&d.tool).to_string(),
@@ -4113,6 +4118,7 @@ impl Workspace {
         let n = g.and_then(|g| self.current_grade_node(g));
         let current = g.zip(n).and_then(|(g, n)| g.node(n));
         let corrector = current.filter(|d| !d.tool.is_mixer());
+        let serial = current.filter(|d| !d.tool.is_mixer() || d.tool.compound().is_some());
         let can = |item: NodesItem| match item {
             NodesItem::Key(Action::PreviousNode | Action::NextNode) => {
                 g.is_some_and(|g| correctors(g).next().is_some())
@@ -4130,9 +4136,9 @@ impl Workspace {
             NodesItem::Act(NodeAct::Add(_)) => corrector.is_some(),
             NodesItem::Key(Action::SwitchAllNodes) => g.is_some_and(|g| !g.nodes.is_empty()),
             NodesItem::Key(Action::ExtractNode) => {
-                corrector.is_some_and(|d| d.inputs.iter().any(Option::is_some))
+                serial.is_some_and(|d| d.inputs.iter().any(Option::is_some))
             }
-            NodesItem::Act(NodeAct::Label) => corrector.is_some(),
+            NodesItem::Act(NodeAct::Label) => serial.is_some(),
             NodesItem::Key(_) | NodesItem::Act(_) => current.is_some(),
         };
         let mut picked = None;
@@ -4560,18 +4566,21 @@ impl Workspace {
             return;
         };
         self.settle_grade(&of, &g);
-        let corrector = self
-            .current_grade_node(&g)
-            .filter(|n| g.corrector(*n).is_some());
-        for (action, act) in [
-            (Action::ExtractNode, NodeAct::Extract),
-            (Action::ResetNodeGrade, NodeAct::Reset),
-        ] {
-            if let Some(n) = corrector
-                && struck(action)
-            {
-                self.grade_node_act(&of, &g, (act, n));
-            }
+        let current = self.current_grade_node(&g);
+        let corrector = current.filter(|n| g.corrector(*n).is_some());
+        let extractable = current.filter(|n| {
+            g.node(*n)
+                .is_some_and(|d| !d.tool.is_mixer() || d.tool.compound().is_some())
+        });
+        if let Some(n) = extractable
+            && struck(Action::ExtractNode)
+        {
+            self.grade_node_act(&of, &g, (NodeAct::Extract, n));
+        }
+        if let Some(n) = corrector
+            && struck(Action::ResetNodeGrade)
+        {
+            self.grade_node_act(&of, &g, (NodeAct::Reset, n));
         }
         if let Some(n) = corrector
             && struck(Action::AutoColor)
@@ -5262,5 +5271,83 @@ mod tests {
         });
         c.hue_vs_hue = vec![[0.0, 10.0]];
         assert_eq!(corrector_badges(&c), (true, true, true, true));
+    }
+
+    #[test]
+    fn shot_node_accounts_for_preceding_compound_node() {
+        let frame = [1920.0, 1080.0];
+        let mut inner = Grade::usual(frame);
+        inner.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        inner.output = Some(GradeLink::picture(2));
+        let mut layer = Grade::usual(frame);
+        layer.nodes[0].tool = GradeTool::Compound {
+            grade: Box::new(inner),
+        };
+        layer.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        layer.output = Some(GradeLink::picture(2));
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            3
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            7
+        );
+        layer.nodes[0].on = false;
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            1
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            5
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: Some(9),
+                },
+            ),
+            9
+        );
     }
 }

@@ -1236,11 +1236,20 @@ fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
             (GradeTool::Combiner, _) => {
                 return Err(Error::invalid(format!("node {n} is a combiner")));
             }
+            (GradeTool::Matte(_), _) => {
+                return Err(Error::invalid(format!("node {n} is a matte node")));
+            }
+            (GradeTool::Compound { .. }, _) => {
+                return Err(Error::invalid(format!("node {n} is a compound node")));
+            }
             (GradeTool::LayerMixer { .. }, GradeMixer::LayerMixer) => d.tool.clone(),
-            (_, GradeMixer::LayerMixer) => GradeTool::LayerMixer {
+            (GradeTool::ParallelMixer, GradeMixer::LayerMixer) => GradeTool::LayerMixer {
                 mode: Default::default(),
             },
-            (_, GradeMixer::ParallelMixer) => GradeTool::ParallelMixer,
+            (
+                GradeTool::ParallelMixer | GradeTool::LayerMixer { .. },
+                GradeMixer::ParallelMixer,
+            ) => GradeTool::ParallelMixer,
         };
     }
     if let Some(mode) = change.mode {

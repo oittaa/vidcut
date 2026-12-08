@@ -1713,14 +1713,7 @@ impl Grade {
     }
 
     pub fn key_frames(&self) -> Vec<i64> {
-        let mut frames: Vec<i64> = self
-            .nodes
-            .iter()
-            .flat_map(|d| match d.tool.compound() {
-                Some(inner) => inner.key_frames(),
-                None => d.key_frames(),
-            })
-            .collect();
+        let mut frames: Vec<i64> = self.nodes.iter().flat_map(GradeNode::key_frames).collect();
         frames.sort_unstable();
         frames.dedup();
         frames

@@ -669,6 +669,12 @@ pub fn describe_at(
         "gallery.memory.apply" if d.text("grade") == "timeline" => {
             format!("Apply the timeline grade of memory {}", d.text("memory"))
         }
+        "gallery.memory.apply" if !d.params["layer"].is_null() => format!(
+            "Apply layer {} of memory {} to {}",
+            d.text("layer"),
+            d.text("memory"),
+            d.clips("clips")
+        ),
         "gallery.memory.apply" => format!(
             "Apply the grade of memory {} to {}",
             d.text("memory"),
