@@ -314,6 +314,28 @@ pub fn usual() -> TrackEqualizer {
     }
 }
 
+pub fn from_clip(eq: &crate::model::Equalizer, base: &TrackEqualizer) -> TrackEqualizer {
+    TrackEqualizer {
+        on: eq.on,
+        bands: std::array::from_fn(|i| {
+            let b = eq.bands[i];
+            let kind = if kinds(i).contains(&b.kind) {
+                b.kind
+            } else {
+                EqKind::Bell
+            };
+            EqBand {
+                on: b.on,
+                kind,
+                freq: b.freq.clamp(*FREQUENCY.start(), *FREQUENCY.end()),
+                gain: b.gain.clamp(*GAIN.start(), *GAIN.end()),
+                q: stepped(b.q.clamp(*Q.start(), *Q.end())),
+            }
+        }),
+        ..base.clone()
+    }
+}
+
 fn checked_band(i: usize, kind: Option<EqKind>, set: &EqBandSet) -> Result<()> {
     if let Some(k) = kind.filter(|k| !kinds(i).contains(k)) {
         return Err(Error::invalid(format!(

@@ -84,6 +84,11 @@ impl Recorder {
         self.hold(track, param, now, Some(value));
         self.hold(track, param, now, None);
     }
+
+    #[cfg(test)]
+    pub(super) fn moves(&self) -> &[Move] {
+        &self.moves
+    }
 }
 
 impl Workspace {

@@ -32,16 +32,30 @@ fn under(p: &Project, id: &str, t: i64) -> Result<Clip> {
 }
 
 pub(super) fn latest_first(p: &Project, ids: &[String]) -> Vec<(String, bool)> {
-    let leads = linked::leads(p, ids);
-    let mut list: Vec<(i64, bool, String)> = linked::with_ties(p, ids)
+    let parts = linked::parts(p, ids);
+    let mut groups: Vec<(i64, String, Vec<String>)> = parts
+        .leads
         .into_iter()
-        .map(|id| {
-            let lead = leads.contains(&id);
-            (p.clip(&id).map_or(0, |c| c.start), lead, id)
+        .map(|lead| {
+            let start = p.clip(&lead).map_or(0, |c| c.start);
+            let rest = parts
+                .rest
+                .iter()
+                .filter(|(_, of)| *of == lead)
+                .map(|(id, _)| id.clone())
+                .collect();
+            (start, lead, rest)
         })
         .collect();
-    list.sort_by_key(|&(start, lead, _)| (std::cmp::Reverse(start), lead));
-    list.into_iter().map(|(_, lead, id)| (id, lead)).collect()
+    groups.sort_by_key(|&(start, _, _)| std::cmp::Reverse(start));
+    let mut list = Vec::new();
+    for (_, lead, rest) in groups {
+        for id in rest {
+            list.push((id, false));
+        }
+        list.push((lead, true));
+    }
+    list
 }
 
 fn sections(c: &Clip) -> (Vec<Section>, i64) {
@@ -926,6 +940,141 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
             && let Some(a) = p.tracks[ti].clips[ci].audio.as_mut()
         {
             a.elastic_wave = ElasticWave::Off;
+        }
+    }
+    Ok(())
+}
+
+fn source_span(c: &Clip) -> f64 {
+    let h = c.heard();
+    let pace = h.pace();
+    h.runs(h.start, h.end())
+        .into_iter()
+        .map(|(a, b)| (b - a) as f64 * pace.rate(a - h.start).abs())
+        .sum()
+}
+
+pub(super) fn paste(
+    p: &mut Project,
+    from: &Clip,
+    ids: &[String],
+    timing: KeyTiming,
+    ripple: bool,
+) -> Result<()> {
+    let takers: Vec<String> = ids
+        .iter()
+        .filter(|id| p.clip(id).is_some_and(Clip::takes_speed))
+        .cloned()
+        .collect();
+    if takers.is_empty() {
+        return Ok(());
+    }
+    let fit = match ripple {
+        true => Refit::Ripple,
+        false => Refit::Keep,
+    };
+    if from.speed.as_ref().is_none_or(|s| s.scalar().is_some()) {
+        let speed = from.constant_speed().unwrap_or(1.0);
+        return change_speed(p, &takers, speed, (fit, None), KeyTiming::Maintain);
+    }
+    let (src_map, src_skip) = sections(from);
+    let src_end = src_skip + from.duration;
+    let i0 = index(&src_map, src_skip);
+    let mut template: Vec<(i64, f64, Option<[f64; 2]>)> = vec![(0, src_map[i0].speed, None)];
+    for sec in &src_map[i0 + 1..] {
+        if sec.at >= src_end {
+            break;
+        }
+        if sec.at > src_skip {
+            template.push((sec.at - src_skip, sec.speed, sec.ease));
+        }
+    }
+    if template.len() == 1 {
+        return change_speed(p, &takers, template[0].1, (fit, None), KeyTiming::Maintain);
+    }
+    let src_pace = from.pace();
+    let src_span: f64 = from
+        .runs(from.start, from.end())
+        .into_iter()
+        .map(|(a, b)| (b - a) as f64 * src_pace.rate(a - from.start).abs())
+        .sum();
+    for (id, lead) in latest_first(p, &takers) {
+        let c = p.clip(&id).expect("found").clone();
+        let raw_span = source_span(&c);
+        let frozen = raw_span == 0.0;
+        let dst_span = if frozen { c.duration as f64 } else { raw_span };
+        let scale = match timing {
+            KeyTiming::Maintain => 1.0,
+            KeyTiming::Stretch if ripple && !frozen && src_span > 0.0 => {
+                let target_len = (from.duration as f64 * (dst_span / src_span))
+                    .round()
+                    .max(1.0);
+                target_len / from.duration.max(1) as f64
+            }
+            KeyTiming::Stretch => c.duration as f64 / from.duration.max(1) as f64,
+        };
+        let mut map = vec![Section {
+            at: 0,
+            from: 0.0,
+            speed: template[0].1,
+            ease: None,
+        }];
+        for &(rel, spd, ease) in &template[1..] {
+            let at = (rel as f64 * scale).round() as i64;
+            if at <= map.last().expect("first").at {
+                let multi = map.len() > 1;
+                let last = map.last_mut().expect("first");
+                let last_at = last.at;
+                last.speed = spd;
+                if multi {
+                    last.ease = ease.map(|[a, b]| [(a * scale).max(-(last_at as f64)), b * scale]);
+                }
+                continue;
+            }
+            let prev = *map.last().expect("first");
+            map.push(Section {
+                at,
+                from: prev.from + (at - prev.at) as f64 * prev.speed,
+                speed: spd,
+                ease: ease.map(|[a, b]| [(a * scale).max(-(at as f64)), b * scale]),
+            });
+        }
+        let heard = c.heard();
+        let (first, last) = (
+            heard.source_at(heard.start),
+            heard.source_at(heard.end() - 1),
+        );
+        let back = match heard.constant_speed() {
+            Some(v) => v < 0.0,
+            None => last < first,
+        };
+        let mut n = c.clone();
+        n.source_in = if (map[0].speed < 0.0) != back {
+            last
+        } else {
+            first
+        };
+        let speed = Speed {
+            sections: map.into(),
+            skip: 0,
+            effect: None,
+        };
+        n.speed = (speed.scalar() != Some(1.0)).then_some(speed);
+        if has_keys(&n)
+            && let Some(a) = n.audio.as_mut()
+            && a.elastic_wave.is_off()
+        {
+            a.elastic_wave = ElasticWave::Voice;
+        }
+        let want = if ripple && !frozen {
+            curve_len(&n, dst_span).unwrap_or(c.duration).max(1)
+        } else {
+            c.duration
+        };
+        if lead {
+            retimed(p, &c, n, want, fit, "with this speed")?;
+        } else {
+            repaced(p, &c, n, want, "with this speed")?;
         }
     }
     Ok(())

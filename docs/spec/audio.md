@@ -600,7 +600,10 @@
     - Resolve does not clamp `eq frequency` above 19000 Hz to `maxValue` on import.
     - A `Fairlight Equaliser Band` without `Fairlight Clip Equaliser` does nothing.
     - Resolve drops a `Fairlight Clip Equaliser` with `Enabled` false on import.
-  - vidcut: the Equalizer section follows the Audio section of the Inspector. It has the switch, Reset, the graph and a row for each band.
+  - vidcut: the Equalizer section follows the Audio section of the Inspector. It has the switch, Copy, Paste, Reset, the graph and a row for each band.
+  - vidcut: Copy and Paste work between clip equalizers and between a clip equalizer and a track equalizer.
+    - Pasting into a track equalizer clamps band gain and Q to the track ranges and maps Notch on band 1 or 6 to Bell.
+    - The Track Equalizer window and the Mixer EQ indicator menu share the same Copy and Paste actions.
   - vidcut: a change applies at once. A drag on a handle or on a field makes one change when it stops.
   - vidcut: with several clips with sound selected, the section shows the first clip.
     - A change of a band goes to all of them, and turns on the equalizer of each.
@@ -644,7 +647,8 @@
   - The Output Gain changes the sound only with Reduce Loud Dialogue on. With it, it adds its full value.
   - An OTIO export writes no effect for the Dialogue Leveler.
   - vidcut: the Dialogue Leveler section of the Inspector comes after the Equalizer section.
-    - It has the switch, Mode, Reduce Loud Dialogue, Lift Soft Dialogue, Reduce Background and Output Gain.
+    - It has the switch, Reset, Mode, Reduce Loud Dialogue, Lift Soft Dialogue, Reduce Background and Output Gain with a reset arrow.
+    - Reset sends `null` to turn the Dialogue Leveler off and restore its initial state.
     - A new clip has no Dialogue Leveler. Its switch is off.
     - The first switch-on gives the same values as in Resolve, with an Output Gain of 2 dB.
     - Off keeps the values. The playback and the export then do not use them.
@@ -686,10 +690,15 @@
   - vidcut: `track.set` sets `dialogue_leveler` with the rules of `clip.set`. null takes it off.
   - vidcut: `track.set` refuses a Dialogue Leveler on a track of more than two channels.
   - vidcut: a track that changes to a type of more than two channels keeps its Dialogue Leveler, but it is not heard.
-  - vidcut: the Inspector does not show an audio track. It has no Dialogue Leveler of a track.
+  - vidcut: the Inspector shows an audio track in Track mode, with Volume, Mute, Solo, Pan, Equalizer, Dynamics, Voice Isolation, Ducking and Dialogue Leveler.
+    - Selecting a track in the Mixer, clicking Track in the Inspector header, or calling `gui.show` with `inspector` and `track` opens it.
+    - Calling `gui.show` with `inspector` and no `track` (or an empty `track`) switches back to Clip mode without changing clip selection.
+    - Volume, Mute and Pan follow active track automation and recording passes, matching the Mixer.
+    - The Dialogue Leveler section shows on tracks of one or two channels. Its controls show only while its switch is on, with Reset in the header.
+    - Changes in the Inspector and in the Dialogue Leveler window update the same track state at once.
   - vidcut: the strip of a track in the Mixer has the row FX with the slot "Dial Lev". The dot switches the leveler on or off.
   - vidcut: Controls opens the Dialogue Leveler window of the track. `gui.show` with `dialogue_leveler` and a `track` opens it too.
-    - The window has the switch, Mode, the three processes and Output Gain with a Reset button. Close is at the bottom.
+    - The window has the switch, Mode, the three processes and Output Gain with a Reset button. Reset and Close are at the bottom.
     - It has no preset menu and no A and B buttons.
     - The controls are gray while the switch is off.
     - A drag on Output Gain makes one change when it stops.

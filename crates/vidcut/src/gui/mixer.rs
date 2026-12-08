@@ -27,6 +27,7 @@ pub struct Mixer {
     pub(super) bus_sends: super::bus_sends::BusSendsUi,
     pub(super) pending_sends: Option<(String, Vec<String>)>,
     pub(super) selected: Vec<String>,
+    pub(super) picked_track: Option<String>,
     last_selected: Option<String>,
     pub(super) copied: Option<super::inserts::Copied>,
     pub(super) copied_effect: Option<super::inserts::CopiedEffect>,
@@ -642,6 +643,10 @@ impl Workspace {
                         mods.command,
                         mods.shift,
                     );
+                    if self.mixer.selected.contains(&t.id) {
+                        self.mixer.picked_track = Some(t.id.clone());
+                        ui.ctx().request_repaint();
+                    }
                 }
                 r.context_menu(|ui| self.strip_menu(ui, t));
                 if p.automation_on() && p.compound_path.is_empty() {
@@ -673,7 +678,7 @@ impl Workspace {
                 self.fader(ui, f, own, fader_above, bars, held)
             });
             let (value, fader, dragged) = row.inner;
-            if let (Some(now), Some(_)) = (pass, &rec_fader) {
+            if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
                 let own = dragged.map(|v| own_fader(v, fader_above));
                 self.recording.hold(&t.id, Param::Fader, now, own);
             }
@@ -741,7 +746,7 @@ impl Workspace {
                 pan = pan.at(r.value).recording(pass.is_some(), r.color());
             }
             let dragged = self.pan_controls(ui, pan);
-            if let (Some(now), Some(_)) = (pass, &rec_pan) {
+            if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_pan, dragged) {
                 self.recording.hold(&t.id, Param::Pan, now, dragged);
             }
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
@@ -760,7 +765,7 @@ impl Workspace {
         above: f64,
         bars: f32,
         held: bool,
-    ) -> (f64, Rect, Option<f64>) {
+    ) -> (f64, Rect, Option<Option<f64>>) {
         let key = f.id().to_string();
         let current = shown_fader(own, above);
         let grab = ui.make_persistent_id(("held-fader", &key));
@@ -805,13 +810,19 @@ impl Workspace {
         }
         let m = r.union(knob.clone());
         if held {
-            match m.dragged() {
+            let was = ui.data(|d| d.get_temp::<f64>(grab)).is_some();
+            let hold = match m.dragged() {
                 true => {
                     ui.data_mut(|d| d.insert_temp(grab, value));
+                    Some(Some(value))
                 }
-                false => ui.data_mut(|d| d.remove::<f64>(grab)),
-            }
-            return (current, r.rect, m.dragged().then_some(value));
+                false if was => {
+                    ui.data_mut(|d| d.remove::<f64>(grab));
+                    Some(None)
+                }
+                false => None,
+            };
+            return (current, r.rect, hold);
         }
         if knob.double_clicked() {
             self.mixer.dragging.remove(&key);

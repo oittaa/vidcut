@@ -702,3 +702,28 @@ fn apply_post_roll_appends_black_and_silence_only_when_enabled() {
         }]
     );
 }
+
+#[test]
+fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
+    let parse = |params| {
+        let req: Request = serde_json::from_value(json!({
+            "method": "gui.show",
+            "params": params,
+        }))
+        .unwrap();
+        match req {
+            Request::GuiShow {
+                panel: vidcut_core::request::GuiPanel::Inspector,
+                track,
+                ..
+            } => dispatch::inspector_track_target(track),
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    assert_eq!(
+        parse(json!({ "panel": "inspector", "track": "A1" })),
+        Some("A1".into())
+    );
+    assert_eq!(parse(json!({ "panel": "inspector" })), None);
+    assert_eq!(parse(json!({ "panel": "inspector", "track": "" })), None);
+}
