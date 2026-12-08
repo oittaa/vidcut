@@ -1244,8 +1244,11 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
     - In `ThreeD`, `Qualifier::pack_three_d_strokes` packs enabled positive and negative `QualifierStroke` polylines into a storage buffer (`qualifier_strokes`). `fs_key_qualify` evaluates distance in `Qualifier3dSpace` (`Yuv`, `Hsl`, `Hsp` or `Lab`) with `Qualifier3dMode` falloff.
     - When `Qualifier::despill_chroma` is active in `ThreeD`, a `Pass::Despill` pass (`fs_key_despill`) suppresses spill along the keyed chroma axis while preserving luma.
-    - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
-    - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
+    - A node with only a qualifier and the Qualifier row at its usual values keeps its `Qualify` pass (`key_qualify_into`).
+    - `Qualifier::uses_phi` enables the Q remap for `Lum` and for `Hsl` with a part off. `Rgb` and `ThreeD` do not remap.
+    - Matte Finesse runs inside `key_qualify_into`: Blur Radius (`Qualifier::blur_sigma`) runs before Q, then Clean Black and Clean White (`Qualifier::clean_params`, `Qualifier::clean_sigma`, `fs_key_clean`) run after Q.
+    - Morph (`Qualifier::morph_radius_px`) runs last with `fs_key_morph_disk`, using separable `fs_key_morph_box` bounds for larger radii.
+    - Why: this matches the measured order of Blur Radius, Q, Clean Black, Clean White and Morph ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
     - A Magic Mask with no map of the frame is the flat key 1 (`unmapped`). It needs no pass.
   - A key on a key input with a Blur Radius other than 0 gets a copy and a `KeyBlur` pass. `key_blur_spread` gives the sigma of each axis from `KEY_BLUR_STEP` and the frame height.

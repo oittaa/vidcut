@@ -438,6 +438,17 @@ patch_struct! {
         qualifier_luma_high_soft_3d: f64,
         /// Replace the stroke list of the 3D qualifier.
         qualifier_strokes: Vec<crate::model::QualifierStroke>,
+        /// Matte Finesse Blur Radius of the qualifier, from 0 to 2000.
+        qualifier_blur_radius: f64,
+        /// Matte Finesse Clean Black of the qualifier, from 0 to 100.
+        qualifier_clean_black: f64,
+        /// Matte Finesse Clean White of the qualifier, from 0 to 100.
+        qualifier_clean_white: f64,
+        /// Matte Finesse Morph Operation of the qualifier: `shrink`, `grow`,
+        /// `opening` or `closing`.
+        qualifier_morph_mode: crate::model::MorphMode,
+        /// Matte Finesse Morph Radius of the qualifier, from 0 to 100.
+        qualifier_morph_radius: f64,
         /// The input of a key mixer, from 0, that the `mix_` values change.
         input: u32,
         /// The key of `input` is turned over: 1 minus it.

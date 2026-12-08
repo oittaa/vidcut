@@ -2,11 +2,8 @@
 
 - The HSL picker. Its rule also gives the Hue and Sat values that the LUM picker sets. (Resolve GUI)
 - Measure exact 3D Qualifier volume falloff and Despill constants against reference renders. (Resolve GUI)
-- Matte Finesse of the Qualifier: measure Blur Radius at other radii and frame sizes, and the rules of Clean Black and Morph.
-- The RGB qualifier with a switch off and soft edges: measure if the key gets Q.
 - The qualifier picker: measure if it reads the input or the output of the node. (Resolve GUI)
 - Find why the LUM picker of Resolve sets Lum up to 0.001 higher than vidcut in 3 of 5 cases. (Resolve GUI)
-- Find why a channel value exactly on a hard RGB edge gives the key 1 in one case and 0 in another.
 - The other modes of the Sizing palette: Edit, Output, Node and Reference Sizing, and the Input Sizing presets.
 - Measure the place of a stabilization between Edit Sizing and Input Sizing. (Resolve GUI)
 - Measure the blend between two Input Sizing keyframes. (Resolve GUI)

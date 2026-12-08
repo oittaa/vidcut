@@ -872,6 +872,7 @@ pub const MATTE_RADIUS_STEP: f64 = 1.0 / 1920.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Qualifying {
     pub qualifier: Qualifier,
+    pub phi: bool,
     pub output: Option<KeyOutput>,
 }
 
@@ -1124,13 +1125,14 @@ impl Uses {
             return Some(Key::Map(to));
         }
         let q = &node.qualifier;
-        let plain = q.all_on() && q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
+        let plain = q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
         if let [(KeySource::Qualifier, _)] = steps[..]
             && plain
         {
             let to = r.kept(count);
             let qualifying = Box::new(Qualifying {
                 qualifier: q.clone(),
+                phi: q.uses_phi(),
                 output: Some(node.key),
             });
             passes.push(Pass::Qualify {
@@ -1140,8 +1142,10 @@ impl Uses {
             });
             return Some(Key::Map(to));
         }
+        let qual_phi = q.uses_phi() && q.has_post_phi_finesse();
         let mut acc = Key::Flat(0.0);
         for (i, (source, fold)) in steps.iter().enumerate() {
+            let mut fold = *fold;
             let input = match *source {
                 KeySource::Windows => {
                     let to = r.kept(1);
@@ -1157,6 +1161,7 @@ impl Uses {
                     let to = r.kept(1);
                     let qualifying = Box::new(Qualifying {
                         qualifier: q.clone(),
+                        phi: qual_phi,
                         output: None,
                     });
                     passes.push(Pass::Qualify {
@@ -1164,6 +1169,9 @@ impl Uses {
                         to,
                         qualifying,
                     });
+                    if i == 0 && (!q.uses_phi() || qual_phi) {
+                        fold.alone = true;
+                    }
                     Key::Map(to)
                 }
                 KeySource::Mask if whole_mask(node) => Key::Flat(1.0),
@@ -1196,7 +1204,7 @@ impl Uses {
                         to,
                         acc: acc.clone(),
                         input: input.clone(),
-                        fold: *fold,
+                        fold,
                     });
                     r.used(&acc);
                     r.used(&input);
@@ -1883,6 +1891,168 @@ mod tests {
             .filter(|p| matches!(p, Pass::Gray { alpha: None, .. }))
             .count();
         assert_eq!(opaque_grays, 2);
+    }
+
+    #[test]
+    fn qualifier_blur_sigma_scales_linearly_with_frame_height() {
+        let cases = [
+            (0.0, 1080.0, 0.0),
+            (10.0, 1080.0, 1.0692),
+            (20.0, 1080.0, 2.1384),
+            (100.0, 1080.0, 10.692),
+            (20.0, 720.0, 1.4256),
+            (20.0, 1920.0, 3.8016),
+            (20.0, 2160.0, 4.2768),
+            (100.0, 2160.0, 21.384),
+        ];
+        for (radius, height, want) in cases {
+            let got = Qualifier::blur_sigma(radius, height);
+            assert!(
+                (got - want).abs() < 1e-9,
+                "r={radius} h={height} got={got} want={want}"
+            );
+        }
+    }
+
+    #[test]
+    fn qualifier_morph_radius_matches_quadratic_height_formula() {
+        let cases = [
+            (0.0, 1080.0, 0),
+            (13.0, 1080.0, 0),
+            (14.0, 1080.0, 1),
+            (20.0, 1080.0, 2),
+            (50.0, 1080.0, 13),
+            (100.0, 1080.0, 54),
+            (100.0, 720.0, 36),
+            (100.0, 1920.0, 96),
+            (10.0, 2160.0, 1),
+            (100.0, 2160.0, 108),
+        ];
+        for (radius, height, want) in cases {
+            assert_eq!(Qualifier::morph_radius_px(radius, height), want);
+        }
+    }
+
+    #[test]
+    fn qualifier_uses_phi_only_for_lum_and_hsl_with_switch_off() {
+        let hsl_all = Qualifier::default();
+        let hsl_off = Qualifier {
+            hue: false,
+            ..Qualifier::default()
+        };
+        let lum = Qualifier {
+            mode: QualifierMode::Lum,
+            ..Qualifier::default()
+        };
+        let rgb_all = Qualifier {
+            mode: QualifierMode::Rgb,
+            ..Qualifier::default()
+        };
+        let rgb_off = Qualifier {
+            mode: QualifierMode::Rgb,
+            green: false,
+            blue: false,
+            ..Qualifier::default()
+        };
+        let three_d = Qualifier {
+            mode: QualifierMode::ThreeD,
+            ..Qualifier::default()
+        };
+        assert_eq!(
+            [
+                hsl_all.uses_phi(),
+                hsl_off.uses_phi(),
+                lum.uses_phi(),
+                rgb_all.uses_phi(),
+                rgb_off.uses_phi(),
+                three_d.uses_phi(),
+            ],
+            [false, true, true, false, false, false]
+        );
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        g.nodes[0].qualifier = rgb_off;
+        let graded = Graded::of(&g).unwrap();
+        assert!(graded.passes.iter().any(|p| matches!(
+            p,
+            Pass::Qualify { qualifying, .. } if !qualifying.phi && qualifying.output.is_some()
+        )));
+        assert!(
+            !graded
+                .passes
+                .iter()
+                .any(|p| matches!(p, Pass::KeyFold { .. }))
+        );
+    }
+
+    #[test]
+    fn qualifier_clean_params_follow_sqrt_threshold_curve() {
+        let cases = [
+            (0.0, (0.0, 0.0)),
+            (20.0, (0.268_328_157, 0.785_515_673)),
+            (50.0, (0.424_264_069, 0.901_250_463)),
+            (100.0, (0.6, 1.0)),
+        ];
+        for (amount, (want_b, want_w)) in cases {
+            let (b, w) = Qualifier::clean_params(amount);
+            assert!((b - want_b).abs() < 1e-6 && (w - want_w).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn qualifier_at_first_step_sets_fold_alone_for_post_phi_and_non_phi() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].windows[0].on = true;
+        let mut n2 =
+            GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut n2.tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        n2.qualifier = Qualifier {
+            mode: QualifierMode::Lum,
+            lum_low: 40.0,
+            clean_black: 20.0,
+            ..Qualifier::default()
+        };
+        n2.key_from = Some(GradeLink::key(1));
+        g.nodes.push(n2);
+        g.output = Some(GradeLink::picture(2));
+        let graded = Graded::of(&g).unwrap();
+        let folds: Vec<&KeyFold> = graded
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(folds.len(), 2);
+        assert!(folds[0].alone);
+        assert!(!folds[1].alone);
+
+        let mut g_rgb = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g_rgb.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        g_rgb.nodes[0].qualifier = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 40.0,
+            gain: 0.5,
+            ..Qualifier::default()
+        };
+        let graded_rgb = Graded::of(&g_rgb).unwrap();
+        let rgb_folds: Vec<&KeyFold> = graded_rgb
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rgb_folds.len(), 1);
+        assert!(rgb_folds[0].alone);
     }
 
     #[test]

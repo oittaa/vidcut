@@ -233,6 +233,10 @@ pub(super) fn usual(field: &str) -> f64 {
             "luma_high_3d" => d.luma_high_3d,
             "luma_low_soft_3d" => d.luma_low_soft_3d,
             "luma_high_soft_3d" => d.luma_high_soft_3d,
+            "blur_radius" => d.blur_radius,
+            "clean_black" => d.clean_black,
+            "clean_white" => d.clean_white,
+            "morph_radius" => d.morph_radius,
             _ => 0.0,
         };
     }
