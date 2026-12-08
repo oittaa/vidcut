@@ -1061,6 +1061,21 @@ pub struct Sheet<'a> {
     pub subtitles: &'a [SubtitleTrack],
 }
 
+impl Sheet<'_> {
+    pub fn end(&self) -> i64 {
+        crate::ops::compound::end_of(self.tracks).max(subtitles_end(self.subtitles))
+    }
+}
+
+pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
+    subtitles
+        .iter()
+        .flat_map(|t| t.cues.iter())
+        .map(Cue::end)
+        .max()
+        .unwrap_or(0)
+}
+
 impl Timeline {
     pub fn sheet(&self) -> Sheet<'_> {
         Sheet {
@@ -16800,7 +16815,7 @@ impl Project {
     }
 
     pub fn end(&self) -> i64 {
-        crate::ops::compound::end_of(&self.tracks)
+        self.sheet().end()
     }
 
     pub fn media_frames(&self, media: &Media) -> i64 {
