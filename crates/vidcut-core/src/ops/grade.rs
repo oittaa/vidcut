@@ -1497,7 +1497,7 @@ pub fn get(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Value> {
 }
 
 fn takers(g: &Grade, n: u32) -> Vec<(u32, usize)> {
-    let picture = Some(GradeLink::picture(n));
+    let picture = GradeLink::picture(n);
     g.nodes
         .iter()
         .zip(1..)
@@ -1506,7 +1506,7 @@ fn takers(g: &Grade, n: u32) -> Vec<(u32, usize)> {
             d.inputs
                 .iter()
                 .enumerate()
-                .filter(move |(_, v)| **v == picture)
+                .filter(move |(_, v)| v.is_some_and(|l| l.same_output(picture)))
                 .map(move |(i, _)| (k, i))
         })
         .collect()
@@ -1518,12 +1518,12 @@ fn retake(g: &mut Grade, from: GradeLink, to: Option<GradeLink>, except: u32) {
             continue;
         }
         for v in d.inputs.iter_mut().chain([&mut d.key_from]) {
-            if *v == Some(from) {
+            if v.is_some_and(|l| l.same_output(from)) {
                 *v = to;
             }
         }
     }
-    ends_moved(g, |v| *v == Some(from), to);
+    ends_moved(g, |v| v.is_some_and(|l| l.same_output(from)), to);
 }
 
 fn ends_moved(g: &mut Grade, from: impl Fn(&Option<GradeLink>) -> bool, to: Option<GradeLink>) {
@@ -1580,7 +1580,11 @@ fn beside(g: &mut Grade, n: u32, kind: GradeAdd, frame: [f64; 2]) -> Result<u32>
     let added = g.last() + 1;
     let takers = takers(g, n);
     let mixes = |m: u32| g.node(m).is_some_and(|d| d.tool.takes_inputs());
-    let mixer = match (takers.as_slice(), g.output == Some(GradeLink::picture(n))) {
+    let mixer = match (
+        takers.as_slice(),
+        g.output
+            .is_some_and(|l| l.same_output(GradeLink::picture(n))),
+    ) {
         ([(m, _)], false) => Some(*m).filter(|m| mixes(*m)),
         _ => None,
     };
@@ -1611,7 +1615,7 @@ fn oldest_taker(g: &mut Grade, from: GradeLink) -> Option<&mut Option<GradeLink>
         .iter_mut()
         .flat_map(|d| d.inputs.iter_mut().chain([&mut d.key_from]))
         .chain([output])
-        .filter(|v| **v == Some(from))
+        .filter(|v| v.is_some_and(|l| l.same_output(from)))
         .min_by_key(|v| v.map(|l| l.made))
 }
 
@@ -1626,7 +1630,7 @@ fn stamped(before: &Grade, g: &mut Grade) {
     let mut fresh = |v: &mut Option<GradeLink>, was: Option<GradeLink>| {
         if let Some(l) = v {
             l.made = match was {
-                Some(w) if w == *l => w.made,
+                Some(w) if w.same_output(*l) => w.made,
                 _ => {
                     next += 1;
                     next - 1
