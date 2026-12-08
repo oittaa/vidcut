@@ -409,6 +409,52 @@ fn shown_scale() -> f32 {
     return select(p.levels[4].z * p.placed.y, p.placed.y, bare);
 }
 
+fn lens_ab(d: f32, size: vec2<f32>) -> vec2<f32> {
+    if d < 0.0 {
+        let b = -0.8 * d;
+        return vec2<f32>(1.0 - b, b);
+    }
+    let q = 16.0 * pow(max(d, 0.0), 2.5);
+    let k = -q / (1.0 + q);
+    let m = min(size.x, size.y);
+    let r2_edge = (m * m) / max(dot(size, size), 1.0);
+    let a = 1.0 / (1.0 + k * r2_edge);
+    return vec2<f32>(a, a * k);
+}
+
+fn lens_uv(uv: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
+    if d == 0.0 {
+        return uv;
+    }
+    let ab = lens_ab(d, size);
+    let dp = uv - 0.5;
+    let px = dp * size;
+    let r2 = dot(px, px) / max(0.25 * dot(size, size), 1.0);
+    let root = sqrt(max(1.0 - 4.0 * ab.x * ab.y * r2, 0.0));
+    let scale = (2.0 * ab.x) / (1.0 + root);
+    return vec2<f32>(0.5) + dp * scale;
+}
+
+fn lens_step(uv: vec2<f32>, step: vec2<f32>, size: vec2<f32>, d: f32) -> vec2<f32> {
+    if d == 0.0 {
+        return step;
+    }
+    let ab = lens_ab(d, size);
+    let dp = uv - 0.5;
+    let px = dp * size;
+    let r_diag_sq = max(0.25 * dot(size, size), 1.0);
+    let r2 = dot(px, px) / r_diag_sq;
+    let raw = sqrt(max(1.0 - 4.0 * ab.x * ab.y * r2, 0.0));
+    let scale = (2.0 * ab.x) / (1.0 + raw);
+    let ds_dr2 = scale * scale * ab.y / max(raw, 0.05);
+    let dr2 = (2.0 / r_diag_sq) * dot(px, step * size);
+    return step * scale + dp * (ds_dr2 * dr2);
+}
+
+fn lens_aspect() -> vec2<f32> {
+    return select(p.upright.xy, p.place.zw, p.place.z > 0.0 && p.place.w > 0.0);
+}
+
 fn sample_shown(px: vec2<f32>) -> vec4<f32> {
     shown_hit = true;
     if p.made.x > 6.5 {
@@ -461,10 +507,18 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
         if (p.flags.w & 32u) != 0u {
             c = pre_sampled(px);
         } else {
-            let spans = vec2<f32>(length(across * p.upright.xy), length(down * p.upright.xy));
-            c = textureSampleLevel(halved, bilinear, uv, 0.0);
-            if resamples(uv, spans) {
-                c = resized(uv, spans);
+            let size = p.upright.xy;
+            let lens = p.levels[7].w;
+            let aspect = lens_aspect();
+            let at_uv = lens_uv(uv, aspect, lens);
+            let at_across = lens_step(uv, across, aspect, lens);
+            let at_down = lens_step(uv, down, aspect, lens);
+            let spans = vec2<f32>(length(at_across * size), length(at_down * size));
+            let half = vec2<f32>(0.5) / size;
+            let q = select(at_uv, clamp(at_uv, half, vec2<f32>(1.0) - half), lens != 0.0);
+            c = textureSampleLevel(halved, bilinear, q, 0.0);
+            if resamples(q, spans) {
+                c = resized(q, spans);
             }
         }
         if c.a <= 0.0 {
@@ -489,16 +543,21 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(s.rgb, placed_share * file_alpha);
     }
     let size = p.upright.xy;
-    let spans = vec2<f32>(length(across * size), length(down * size));
-    file_alpha = opacity(uv);
+    let aspect = lens_aspect();
+    let lens = p.levels[7].w;
+    let at_uv = lens_uv(uv, aspect, lens);
+    let at_across = lens_step(uv, across, aspect, lens);
+    let at_down = lens_step(uv, down, aspect, lens);
+    let spans = vec2<f32>(length(at_across * size), length(at_down * size));
+    file_alpha = opacity(at_uv);
     placed_share = cover;
     let a = placed_share * file_alpha;
     if (p.flags.w & 64u) != 0u {
         let half = vec2<f32>(0.5) / size;
-        return vec4<f32>(pixel(clamp(uv, half, vec2<f32>(1.0) - half)), a);
+        return vec4<f32>(pixel(clamp(at_uv, half, vec2<f32>(1.0) - half)), a);
     }
-    if resamples(uv, spans) {
-        return vec4<f32>(sharp(uv, spans), a);
+    if resamples(at_uv, spans) {
+        return vec4<f32>(sharp(at_uv, spans), a);
     }
     let taps = box_taps(spans);
     let half = vec2<f32>(0.5) / size;
@@ -506,7 +565,7 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
     for (var j = 0u; j < taps.y; j++) {
         for (var i = 0u; i < taps.x; i++) {
             let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(taps) - 0.5;
-            let q = uv + across * o.x + down * o.y;
+            let q = at_uv + at_across * o.x + at_down * o.y;
             sum += pixel(clamp(q, half, vec2<f32>(1.0) - half));
         }
     }
@@ -1019,7 +1078,17 @@ fn fs_halve(in: Out) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_composed_in(in: Out) -> @location(0) vec4<f32> {
-    let u = in.position.xy / p.upright.xy;
+    let size = p.upright.xy;
+    let u = in.position.xy / size;
+    let lens = p.levels[7].w;
+    if lens != 0.0 {
+        let at_uv = lens_uv(u, lens_aspect(), lens);
+        let half = vec2<f32>(0.5) / size;
+        let q = clamp(at_uv, half, vec2<f32>(1.0) - half);
+        let c = textureSampleLevel(halved, bilinear, stored(q), 0.0);
+        let a = opacity(q);
+        return vec4<f32>(select(c.rgb * a, c.rgb, premultiplied()), a);
+    }
     let c = textureLoad(halved, vec2<i32>(stored(u) * stored_size()), 0);
     let a = opacity(u);
     return vec4<f32>(select(c.rgb * a, c.rgb, premultiplied()), a);

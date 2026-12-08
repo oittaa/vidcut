@@ -8,6 +8,7 @@ pub(crate) mod openexr;
 pub mod renderer;
 pub mod still;
 pub mod subtitles;
+mod tiff;
 pub mod video;
 pub(crate) mod worker;
 
@@ -779,6 +780,7 @@ struct FrameFiles {
     written: i64,
     associated: bool,
     exr: Option<openexr::Writer>,
+    tiff_deflate: Option<tiff::Writer>,
 }
 
 const TIFF_EXTRA_SAMPLES: u16 = 338;
@@ -819,6 +821,10 @@ impl FrameFiles {
             (Container::Exr, Some(v)) => Some(openexr::Writer::new(v, size, fps)),
             _ => None,
         };
+        let tiff_deflate = match (settings.container, &settings.video) {
+            (Container::Tiff, Some(v)) if v.tiff_deflate() => Some(tiff::Writer::new(v, size)),
+            _ => None,
+        };
         Ok(Self {
             dir: vidcut_core::temp::dir(output)?,
             settings: settings.clone(),
@@ -828,6 +834,7 @@ impl FrameFiles {
             written: 0,
             associated,
             exr,
+            tiff_deflate,
         })
     }
 
@@ -848,6 +855,11 @@ impl FrameFiles {
                 })
                 .flatten();
             exr.write(data, time, &path)?;
+            self.written += 1;
+            return Ok(());
+        }
+        if let Some(tiff) = &self.tiff_deflate {
+            tiff.write(data, &path)?;
             self.written += 1;
             return Ok(());
         }

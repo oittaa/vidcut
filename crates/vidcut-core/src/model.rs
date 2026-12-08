@@ -6567,6 +6567,19 @@ pub struct Picture {
     /// nothing. Usual: on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub crop_off: bool,
+    /// Radial lens distortion correction, from -1 to 1. Negative corrects
+    /// pincushion distortion; positive corrects barrel distortion. Usual: 0.
+    /// With `distortion_keys`, the distortion at a frame is that curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distortion: Option<f64>,
+    /// Lens Correction distortion keyframes, from -1 to 1. Left out when the
+    /// distortion has no keyframes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distortion_keys: Vec<Keyframe>,
+    /// Turned off, the lens distortion stays on the clip and does nothing.
+    /// Usual: on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lens_correction_off: bool,
     /// How the picture goes into the frame before its crop and its
     /// transform: its size and its place about the middle of the frame.
     /// Left out at `project`, the scaling of the timeline.
@@ -14472,13 +14485,16 @@ impl CompositeMode {
 
 /// Which of a picture's tools: `transform` (its position, zoom, rotation,
 /// anchor, pitch, yaw and flips), `crop` (its sides and softness),
-/// `dynamic_zoom`, `composite` (its composite mode and opacity) or
-/// `stabilization` (its values and its correction).
+/// `lens_correction` (its distortion and keyframes), `dynamic_zoom`,
+/// `composite` (its composite mode and opacity) or `stabilization` (its
+/// values and its correction).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PictureTool {
     Transform,
     Crop,
+    #[serde(rename = "lens_correction")]
+    LensCorrection,
     #[serde(rename = "dynamic_zoom")]
     DynamicZoom,
     Composite,
@@ -14507,6 +14523,7 @@ impl Picture {
     pub const TURNS: f64 = 100_000.0;
     pub const LEAN: f64 = 1.5;
     pub const SOFT: f64 = 100.0;
+    pub const DISTORTION: f64 = 1.0;
 
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
@@ -14538,6 +14555,10 @@ impl Picture {
 
     pub fn softness(&self) -> f64 {
         self.crop_softness.unwrap_or(0.0)
+    }
+
+    pub fn distortion(&self) -> f64 {
+        self.distortion.unwrap_or(0.0)
     }
 
     pub fn opaque(&self) -> f64 {

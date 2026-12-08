@@ -802,7 +802,11 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
                 (_, false) => Pixel::RGB48LE,
                 (_, true) => Pixel::RGBA64LE,
             };
-            (pixel, vec![opt("compression_algo", compression)])
+            let algo = match compression {
+                "deflate" => "raw",
+                other => other,
+            };
+            (pixel, vec![opt("compression_algo", algo)])
         }
         "rawvideo" => {
             c.profile = Some(v.named_profile().to_string());

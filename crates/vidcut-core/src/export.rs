@@ -171,6 +171,9 @@ pub const EXR_PROFILES: [&str; 14] = [
 
 pub const DWA_LEVEL: u32 = 45;
 pub const DWA_LEVELS: std::ops::RangeInclusive<u32> = 0..=300;
+pub const EXR_ZIP_LEVEL: u32 = 4;
+pub const TIFF_ZIP_LEVEL: u32 = 5;
+pub const ZIP_LEVELS: std::ops::RangeInclusive<u32> = 0..=9;
 
 impl VideoCodec {
     pub const ALL: [Self; 8] = [
@@ -542,8 +545,8 @@ pub struct VideoSettings {
     /// TIFF: rgb8, rgb16 (the default), each also with `_packbits`, `_lzw` or
     /// `_deflate`; without one it has no compression. OpenEXR: half (the
     /// default), float, each also with `_rle`, `_zip1`, `_zip16`, `_piz`,
-    /// `_dwaa` or `_dwab`; without one it has no compression. DWAA and DWAB
-    /// lose detail, by `compression_level`.
+    /// `_dwaa` or `_dwab`; without one it has no compression. OpenEXR `_zip1`,
+    /// `_zip16`, `_dwaa`, `_dwab` and TIFF `_deflate` take `compression_level`.
     #[serde(default)]
     pub profile: Option<String>,
     /// 8 or 10. Unset: 10 for HDR, and for SDR when most of the shown
@@ -637,8 +640,10 @@ pub struct VideoSettings {
     /// with `per_clip` the source timecode of the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_frame: Option<u32>,
-    /// The Compression Level of an OpenEXR with DWAA or DWAB, from 0 to 300.
-    /// A higher level gives a smaller file with more loss. Unset: 45.
+    /// Compression Level for OpenEXR `_zip1` or `_zip16` (0 to 9, default 4;
+    /// 0 uses 4), OpenEXR `_dwaa` or `_dwab` (0 to 300, default 45; higher
+    /// gives a smaller file with more loss), or TIFF `_deflate` (0 to 9,
+    /// default 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compression_level: Option<u32>,
     /// Bypass Re-encode When Possible: the file gets the packets of the
@@ -722,6 +727,34 @@ impl VideoSettings {
                 .profile
                 .as_deref()
                 .is_some_and(|p| p.ends_with("_dwaa") || p.ends_with("_dwab"))
+    }
+
+    pub fn exr_zip(&self) -> bool {
+        self.codec == VideoCodec::Exr
+            && self
+                .profile
+                .as_deref()
+                .is_some_and(|p| p.ends_with("_zip1") || p.ends_with("_zip16"))
+    }
+
+    pub fn tiff_deflate(&self) -> bool {
+        self.codec == VideoCodec::Tiff
+            && self
+                .profile
+                .as_deref()
+                .is_some_and(|p| p.ends_with("_deflate"))
+    }
+
+    pub fn compression_levels(&self) -> Option<(u32, std::ops::RangeInclusive<u32>)> {
+        if self.dwa() {
+            Some((DWA_LEVEL, DWA_LEVELS))
+        } else if self.exr_zip() {
+            Some((EXR_ZIP_LEVEL, ZIP_LEVELS))
+        } else if self.tiff_deflate() {
+            Some((TIFF_ZIP_LEVEL, ZIP_LEVELS))
+        } else {
+            None
+        }
     }
 
     pub fn holds_alpha(&self) -> bool {
@@ -1699,16 +1732,16 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
             )));
         }
         if let Some(level) = v.compression_level {
-            if !v.dwa() {
+            let Some((_, range)) = v.compression_levels() else {
                 return Err(Error::usage(
-                    "video.compression_level is for OpenEXR with profile _dwaa or _dwab",
+                    "video.compression_level is for OpenEXR _zip1, _zip16, _dwaa, _dwab and TIFF _deflate",
                 ));
-            }
-            if !DWA_LEVELS.contains(&level) {
+            };
+            if !range.contains(&level) {
                 return Err(Error::usage(format!(
                     "video.compression_level {level} is outside {}..{}",
-                    DWA_LEVELS.start(),
-                    DWA_LEVELS.end()
+                    range.start(),
+                    range.end()
                 )));
             }
         }
@@ -1821,6 +1854,13 @@ mod tests {
         );
     }
 
+    fn tiff(profile: &str, level: Option<u32>) -> ExportSettings {
+        let mut v = VideoSettings::new(VideoCodec::Tiff, EncoderChoice::Cpu);
+        v.profile = Some(profile.to_string());
+        v.compression_level = level;
+        frames(Container::Tiff, v)
+    }
+
     #[test]
     fn a_dwab_level_of_300_is_valid() {
         assert!(validate(&exr("float_dwab", Some(300))).is_ok());
@@ -1836,11 +1876,32 @@ mod tests {
     }
 
     #[test]
-    fn a_level_without_dwa_is_refused() {
-        let e = validate(&exr("half_piz", Some(45))).unwrap_err();
+    fn exr_zip_accepts_0_to_9_and_refuses_10() {
+        assert!(validate(&exr("half_zip1", Some(0))).is_ok());
+        assert!(validate(&exr("float_zip16", Some(9))).is_ok());
+        let e = validate(&exr("half_zip16", Some(10))).unwrap_err();
+        assert_eq!(e.to_string(), "video.compression_level 10 is outside 0..9");
+    }
+
+    #[test]
+    fn tiff_deflate_accepts_0_to_9_and_refuses_10() {
+        assert!(validate(&tiff("rgb8_deflate", Some(0))).is_ok());
+        assert!(validate(&tiff("rgb16_deflate", Some(9))).is_ok());
+        let e = validate(&tiff("rgb16_deflate", Some(10))).unwrap_err();
+        assert_eq!(e.to_string(), "video.compression_level 10 is outside 0..9");
+    }
+
+    #[test]
+    fn a_level_without_supported_compression_is_refused() {
+        let exr_err = validate(&exr("half_piz", Some(45))).unwrap_err();
         assert_eq!(
-            e.to_string(),
-            "video.compression_level is for OpenEXR with profile _dwaa or _dwab"
+            exr_err.to_string(),
+            "video.compression_level is for OpenEXR _zip1, _zip16, _dwaa, _dwab and TIFF _deflate"
+        );
+        let tiff_err = validate(&tiff("rgb16_lzw", Some(5))).unwrap_err();
+        assert_eq!(
+            tiff_err.to_string(),
+            "video.compression_level is for OpenEXR _zip1, _zip16, _dwaa, _dwab and TIFF _deflate"
         );
     }
 

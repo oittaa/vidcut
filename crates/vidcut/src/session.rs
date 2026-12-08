@@ -590,6 +590,9 @@ pub fn run_with(
                 Request::PictureStabilize { .. } if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-stabilize")?;
                 }
+                Request::PictureAnalyzeLens { .. } if !envelope.dry_run => {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-lens")?;
+                }
                 Request::GalleryGrab { .. } if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
                 }

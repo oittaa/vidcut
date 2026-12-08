@@ -80,15 +80,15 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - the input LUT of a media item and of the project, and the output LUT, from a `.cube`, `.vlt` or CLF file ([§13](order-of-operations.md#the-lut-tables))
 - the Video Monitor LUT, the Color Viewer LUT and the Scopes LUT ([§13](order-of-operations.md#the-lut-tables))
 - Camera Raw decoding and settings for CinemaDNG and Blackmagic RAW ([§8.39](camera-raw.md#839-camera-raw-ch-7-pp-165177-ch-130-pp-31353140))
+- Lens Correction with Distortion, keyframes and Analyze (§8.15)
 - Quick Export (§10) and the Export page (§10.1)
 - the Audio page: the rows of the audio tracks, their headers, the meters and the Mixer (§9.1)
 
 **Later (later):**
 - other effects, other transitions, other titles, other generators
-- keyframes other than Transform, Crop, Composite, speed, the clip volume, effect values and the Position, Zoom, Rotation and Opacity of a title
+- keyframes other than Transform, Crop, Lens Correction, Composite, speed, the clip volume, effect values and the Position, Zoom, Rotation and Opacity of a title
 - the Fusion tools that §8.19 does not have
 - LUT files other than `.cube`, `.vlt` and CLF ([todo](../todo/luts.md))
-- Lens Correction ([todo](../todo/lens-correction.md))
 - angle switches ([todo](../todo/sync-bin.md)), Live Overwrite
 - Replay, voiceover
 - AI tools other than Create Subtitles from Audio and Voice Isolation: the other voice and dialogue tools

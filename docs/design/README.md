@@ -132,6 +132,7 @@ A clip skips each step that it does not use. The steps run in this order:
 - `Screen::draw` places the picture and mixes the layers (`place::Placing`, `screen::kernel`, [export](export.md#placed-pictures)).
   - The correction of a stabilization goes into the same map from the frame to the source (`Placed::steadied`, [analysis](analysis.md#stabilization)). Thus the picture is sampled once.
   - The Input Sizing goes into that map too, in front of the Edit Sizing (`place::sized_back`, [export](export.md#placed-pictures)).
+  - Lens Correction warps source UV coordinates before Edit Sizing and before compositing (`lens::source_uv`, `lens_uv`).
   - A transition's two sides, and each clip placed over another, are layers of the same draw.
   - A title is a layer of the same draw, as a generator is ([export](export.md#titles)). Burned subtitles are draws in that same pass (`fs_title`).
   - A clip with effects is placed into a picture of its own first. The effects work on it there (`fs_blur`, `fs_mosaic`, `fs_vignette`, `fs_sharpen`, `fs_color_transform`, [export](export.md#effects)).
@@ -154,7 +155,7 @@ The AI stages get the picture in the timeline color space (`Single`).
 
 vidcut has none of the other stages of the spec:
 
-- Lens Correction and Fusion;
+- Fusion;
 - Open FX, the Resolve FX other than Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette and Sharpen, Output Sizing and Data Burn-In.
 
 ### LUT files
