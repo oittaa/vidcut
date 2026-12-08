@@ -21,8 +21,8 @@ use serde::Serialize;
 use vidcut_core::export::color::{self, ColorChoice, PictureKind};
 use vidcut_core::export::metadata::{self, Measured, MetadataChoice, PieceMeta};
 use vidcut_core::export::{
-    AlphaOut, AudioSettings, Container, EncoderChoice, ExportSettings, HdrMetadata, HdrMode,
-    Numbering, Rounded, VideoSettings, validate,
+    AlphaOut, AudioSettings, Container, DataBurnIn, EncoderChoice, ExportSettings, HdrMetadata,
+    HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
 use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
 use vidcut_core::render::{RenderPlan, VideoPiece};
@@ -618,6 +618,7 @@ pub struct More {
     pub settings: ExportSettings,
     pub output: PathBuf,
     pub numbering: Numbering,
+    pub data_burn_in: DataBurnIn,
 }
 
 type Chosen = (ExportSettings, Option<ColorChoice>, Option<MetadataChoice>);
@@ -751,6 +752,7 @@ pub fn run_decoding_on(
             part: part.path(),
             output: &m.output,
             numbering: &m.numbering,
+            data_burn_in: m.data_burn_in,
         })
         .collect();
     let first = Target {
@@ -758,6 +760,7 @@ pub fn run_decoding_on(
         part: part.path(),
         output,
         numbering: &numbering,
+        data_burn_in: DataBurnIn::SameAsProject,
     };
     let mut reports = encode(
         plan,
@@ -1682,6 +1685,7 @@ fn encode(
         part,
         output,
         numbering,
+        ..
     } = first;
     let started = Instant::now();
     let fps = ffmpeg_rate(plan.fps);
@@ -2252,7 +2256,9 @@ fn encode(
             metadata: None,
             copies: Default::default(),
             subtitle_streams: f.subtitle_streams,
-            burned_in: burned_in.clone(),
+            burned_in: (t.data_burn_in == DataBurnIn::SameAsProject)
+                .then(|| burned_in.clone())
+                .flatten(),
             rounded,
             bypass: None,
         });
@@ -2265,6 +2271,7 @@ struct Target<'a> {
     part: &'a Path,
     output: &'a Path,
     numbering: &'a Numbering,
+    data_burn_in: DataBurnIn,
 }
 
 fn none_opened(mut failed: Vec<(Option<String>, Error)>) -> Error {
@@ -2524,6 +2531,7 @@ fn open_more(
         alpha: v.alpha.then_some(v.alpha_mode),
         handoff,
         dynamic: enc.dynamic,
+        burn_in: t.data_burn_in != DataBurnIn::None,
     };
     let files = match t.settings.container.image_sequence() {
         true => Some(FrameFiles::new(

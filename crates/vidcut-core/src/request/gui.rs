@@ -255,6 +255,9 @@ pub enum GuiPanel {
     /// Manage Render Cache: the render cache of each project that vidcut
     /// opened on this computer (`cache.list`), to clear (`cache.clear`).
     ManageRenderCache,
+    /// Media Storage browser: folders and files on disk, such as rendered
+    /// outputs revealed from the render queue.
+    MediaStorage,
     /// The Media tab. `gui.close` hides the pool, and the viewer takes
     /// its room.
     Media,

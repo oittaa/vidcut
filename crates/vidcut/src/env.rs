@@ -1560,6 +1560,8 @@ fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
                 .then(|| f64::from(v.avg_frame_rate.0) / f64::from(v.avg_frame_rate.1));
             Some(VideoInfo {
                 codec: v.codec.clone(),
+                profile: v.profile.clone(),
+                level: v.level,
                 width: v.width,
                 height: v.height,
                 sar: [v.sar.0, v.sar.1],
@@ -1714,6 +1716,8 @@ mod tests {
         let fps = Rational::new(30000, 1001).unwrap();
         let video = VideoInfo {
             codec: "h264".into(),
+            profile: None,
+            level: None,
             width: 1920,
             height: 1080,
             sar: [1, 1],

@@ -321,6 +321,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("presets.get", &["name"]),
     ("presets.save", &["name"]),
     ("presets.delete", &["name"]),
+    ("presets.export", &["name", "path"]),
+    ("presets.import", &["path"]),
     ("history.undo", &["steps"]),
     ("history.redo", &["steps"]),
     ("history.go", &["step"]),
