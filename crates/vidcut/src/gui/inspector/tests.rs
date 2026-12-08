@@ -373,4 +373,61 @@ mod suite {
         assert_eq!(saved.keys_of(EffectValue::CharacterAngle).len(), 2);
         assert_eq!(saved.element(1).keys_of(EffectValue::Opacity).len(), 2);
     }
+
+    #[test]
+    fn still_clip_excluded_from_paced_speed_controls() {
+        use super::super::actions::paced_clip;
+        use vidcut_core::model::{Clip, Media, Project, Settings, Track, TrackKind};
+
+        let mut p = Project::new(Settings::default());
+        for (id, codec, still) in [("m_vid", "h264", false), ("m_still", "png", true)] {
+            let m: Media = serde_json::from_value(json!({
+                "id": id,
+                "path": format!("{id}.mov"),
+                "name": format!("{id}.mov"),
+                "size": 100,
+                "mtime_ns": 0,
+                "info": {
+                    "format": codec,
+                    "duration": 4.0,
+                    "start_time": 0.0,
+                    "video": {
+                        "codec": codec,
+                        "width": 1920,
+                        "height": 1080,
+                        "sar": [1, 1],
+                        "pix_fmt": "yuv420p",
+                        "fps": "24/1",
+                        "vfr": false,
+                        "first_pts": 0.0,
+                        "duration": 4.0,
+                        "rotation": 0,
+                        "fields": null,
+                        "hdr": null,
+                        "still": still
+                    },
+                    "audio": []
+                }
+            }))
+            .unwrap();
+            p.media.push(m);
+        }
+        let mut t = Track::new("V1", TrackKind::Video);
+        for (id, media) in [("c_vid", "m_vid"), ("c_still", "m_still")] {
+            let c: Clip = serde_json::from_value(json!({
+                "id": id,
+                "media": media,
+                "start": 0,
+                "duration": 24,
+                "source_in": 0,
+                "video": true,
+                "enabled": true
+            }))
+            .unwrap();
+            t.clips.push(c);
+        }
+        p.tracks.push(t);
+        assert!(paced_clip(&p, "c_vid").is_some());
+        assert!(paced_clip(&p, "c_still").is_none());
+    }
 }

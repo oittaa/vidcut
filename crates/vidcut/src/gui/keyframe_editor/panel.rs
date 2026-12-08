@@ -47,9 +47,10 @@ use super::model::{
     Axis, BAR_H, Boxing, DETAIL, Deleting, GROUP_H, KeyCmd, LABEL, LEAST_FRAMES, Lane, Mark, Nudge,
     Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, TRAY_ROWS, Target, TimeMap,
     ZOOM_W, active_tray_clip, add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta,
-    dedup_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of, handle_body,
-    lane_name, locked, move_body, nudge_step, paired, retarget, ruler_label, shaped_picks,
-    speed_key_count, speed_key_upto, takes_speed, tick_step_for, unique_params,
+    dedup_params, dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of,
+    handle_body, lane_name, locked, mark_groups, move_body, nudge_step, paired, retarget,
+    ruler_label, shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for,
+    unique_params,
 };
 
 impl Workspace {
@@ -785,12 +786,9 @@ impl Workspace {
     }
 
     pub(super) fn remove_marks(&self, id: &str, marks: &[Mark]) {
-        let parts = unique_params(marks)
+        let parts = mark_groups(marks)
             .into_iter()
-            .map(|param| {
-                let frames = frames_of(marks, param);
-                json!({ "clips": [id], "param": param, "frames": frames })
-            })
+            .map(|(param, frames)| json!({ "clips": [id], "param": param, "frames": frames }))
             .collect();
         self.send_each("keyframes.remove", parts);
     }
@@ -1055,26 +1053,26 @@ impl Workspace {
         }
         match cmd {
             KeyCmd::Add => {
-                let parts = t
-                    .rows
-                    .iter()
-                    .filter(|&&r| t.takes(r) && !t.keyed_here(r))
-                    .map(|r| json!({ "clips": [id], "param": r, "at": t.play }))
-                    .collect();
+                let parts = dedup_speed_params(
+                    t.rows
+                        .iter()
+                        .copied()
+                        .filter(|&r| t.takes(r) && !t.keyed_here(r)),
+                )
+                .into_iter()
+                .map(|r| json!({ "clips": [id], "param": r, "at": t.play }))
+                .collect();
                 self.send_each("keyframes.add", parts);
             }
             KeyCmd::Delete => {
-                let parts = t
-                    .rows
-                    .iter()
-                    .filter(|&&r| t.keyed_here(r))
+                let parts = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.keyed_here(r)))
+                    .into_iter()
                     .map(|r| json!({ "clips": [id], "param": r, "at": [t.play] }))
                     .collect();
                 self.send_each("keyframes.remove", parts);
             }
             KeyCmd::DeleteAll => {
-                let rows: Vec<KeyParam> =
-                    t.rows.iter().copied().filter(|&r| t.count(r) > 0).collect();
+                let rows = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.count(r) > 0));
                 let count: usize = rows.iter().map(|&r| t.count(r)).sum();
                 let names: Vec<String> = rows.iter().map(|&r| lane_name(r)).collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1126,9 +1124,8 @@ impl Workspace {
             return;
         };
         if done == Some(true) {
-            let parts = ask
-                .params
-                .iter()
+            let parts = dedup_speed_params(ask.params)
+                .into_iter()
                 .map(|r| json!({ "clips": ask.clips, "param": r }))
                 .collect();
             self.send_each("keyframes.remove", parts);

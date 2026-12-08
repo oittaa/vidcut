@@ -392,6 +392,9 @@ impl Shown {
                 let vx = hx.map_or(0.0, |h| h.value);
                 let vy = hy.map_or(0.0, |h| h.value);
                 let end = self.path_spot([px + vx, py + vy], frame);
+                if end.distance(origin) <= 1.0 {
+                    continue;
+                }
                 let frames = match (hx, hy) {
                     (Some(a), Some(b)) => (a.frames.abs() + b.frames.abs()) * 0.5,
                     (Some(a), None) => a.frames.abs(),
@@ -1985,36 +1988,19 @@ impl Workspace {
             PictureTool::Transform => s.path(selected_frame),
             _ => MotionPath::default(),
         };
-        let on_path_handle = |p: Pos2| {
-            path.handles
-                .iter()
-                .find(|h| h.end.distance(p) <= GRAB * 1.4)
-                .map(|h| Hold::PathHandle(h.frame, h.out))
-        };
-        let on_path_accel = |p: Pos2| {
-            path.handles
-                .iter()
-                .find(|h| h.accel.is_some_and(|a| a.distance(p) <= GRAB * 1.3))
-                .map(|h| Hold::PathAccel(h.frame, h.out))
-        };
         let on_point = |p: Pos2| {
             path.points
                 .iter()
                 .find(|(_, q)| q.distance(p) <= GRAB * 1.6)
                 .map(|(f, _)| *f)
         };
-        let grip = |p: Pos2| {
-            on_path_handle(p)
-                .or_else(|| on_path_accel(p))
-                .or_else(|| on_point(p).map(Hold::Path))
-                .or_else(|| s.grip(p, tool))
-        };
+        let grip = |p: Pos2| pick_path_grip(&path, p).or_else(|| s.grip(p, tool));
         if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
             if let Some(f) = on_point(p) {
                 self.timeline.picture_grab.path_selected = Some((s.clip.clone(), f));
-            } else if on_path_handle(p).is_none() && on_path_accel(p).is_none() {
+            } else if pick_path_grip(&path, p).is_none() {
                 self.timeline.picture_grab.path_selected = None;
             }
         }
@@ -2374,6 +2360,37 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
         .then_some(params)
 }
 
+fn pick_path_grip(path: &MotionPath, p: Pos2) -> Option<Hold> {
+    let point = path
+        .points
+        .iter()
+        .filter_map(|&(f, q)| {
+            let d = q.distance(p);
+            (d <= GRAB * 1.6).then_some((f, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let handle = path
+        .handles
+        .iter()
+        .filter_map(|h| {
+            let d = h.end.distance(p);
+            (d <= GRAB * 1.4).then_some((Hold::PathHandle(h.frame, h.out), d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((f, dp)) = point
+        && handle.is_none_or(|(_, dh)| dp <= dh)
+    {
+        return Some(Hold::Path(f));
+    }
+    if let Some((h, _)) = handle {
+        return Some(h);
+    }
+    path.handles
+        .iter()
+        .find(|h| h.accel.is_some_and(|a| a.distance(p) <= GRAB * 1.3))
+        .map(|h| Hold::PathAccel(h.frame, h.out))
+}
+
 #[cfg(test)]
 mod tests {
     use vidcut_core::model::{ClipCache, ClipRetime, Settings};
@@ -2613,5 +2630,32 @@ mod tests {
         assert_eq!(after.position_y_keys[1].out_handle.unwrap().frames, 10.0);
         assert_eq!(after.position_keys[1].out_handle.unwrap().value, 0.075);
         assert_eq!(after.position_y_keys[1].out_handle.unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn zero_length_motion_path_handle_does_not_block_point_drag() {
+        let mut flat = smoothed_picture();
+        flat.position_keys[1].in_handle = Some(Handle {
+            frames: -5.0,
+            value: 0.0,
+        });
+        flat.position_keys[1].out_handle = Some(Handle {
+            frames: 5.0,
+            value: 0.0,
+        });
+        let (_, s) = path_shown(flat);
+        let path = s.path(Some(20));
+        assert!(path.handles.is_empty());
+        let (_, spot) = path.points.iter().find(|(f, _)| *f == 20).copied().unwrap();
+        assert_eq!(pick_path_grip(&path, spot), Some(Hold::Path(20)));
+
+        let (_, s2) = path_shown(smoothed_picture());
+        let path2 = s2.path(Some(20));
+        let out_h = path2.handles.iter().find(|h| h.out).unwrap();
+        assert_eq!(pick_path_grip(&path2, out_h.origin), Some(Hold::Path(20)));
+        assert_eq!(
+            pick_path_grip(&path2, out_h.end),
+            Some(Hold::PathHandle(20, true))
+        );
     }
 }

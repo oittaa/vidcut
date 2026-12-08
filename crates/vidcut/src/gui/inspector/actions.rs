@@ -11,12 +11,14 @@ use std::time::Instant;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::Axis;
 use vidcut_core::keyframes::PictureValue;
+use vidcut_core::model::Clip;
 use vidcut_core::model::ClipRetime;
 use vidcut_core::model::Ease;
 use vidcut_core::model::Effect;
 use vidcut_core::model::EffectValue;
 use vidcut_core::model::Picture;
 use vidcut_core::model::PictureTool;
+use vidcut_core::model::Project;
 use vidcut_core::model::Retime;
 use vidcut_core::model::Speed;
 use vidcut_core::model::TrackKind;
@@ -35,6 +37,11 @@ use super::fields::{
     Direction, FIELD_WIDTH, Field, Key, SAME, Shape, TOOL_FIELD_WIDTH, effect_key_times,
     effect_param, effect_put, knob_picture,
 };
+
+pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
+    p.clip(id)
+        .filter(|c| crate::gui::keyframe_editor::takes_speed(Some(p), c))
+}
 
 impl Workspace {
     pub(super) fn chosen(&self) -> Vec<Chosen> {
@@ -126,7 +133,7 @@ impl Workspace {
         let position = self.snap.timeline.position;
         ids.iter()
             .filter_map(|id| {
-                let c = p.clip(id).filter(|c| c.takes_speed())?;
+                let c = paced_clip(p, id)?;
                 let at = position.clamp(c.start, c.end() - 1);
                 let stored = (c.speed_at(at), c.duration);
                 let shown = retimed

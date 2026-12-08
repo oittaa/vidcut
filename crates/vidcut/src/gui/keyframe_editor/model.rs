@@ -1291,6 +1291,41 @@ pub(super) fn group_at(items: &[(KeyParam, i64, i64)], at: i64) -> Vec<Mark> {
         .collect()
 }
 
+pub(super) fn canonical_param(param: KeyParam) -> KeyParam {
+    if param.is_speed() {
+        KeyParam::Speed
+    } else {
+        param
+    }
+}
+
+pub(super) fn dedup_speed_params(params: impl IntoIterator<Item = KeyParam>) -> Vec<KeyParam> {
+    let mut out = Vec::new();
+    for param in params {
+        let param = canonical_param(param);
+        if !out.contains(&param) {
+            out.push(param);
+        }
+    }
+    out
+}
+
+pub(super) fn mark_groups(marks: &[Mark]) -> Vec<(KeyParam, Vec<i64>)> {
+    let mut out: Vec<(KeyParam, Vec<i64>)> = Vec::new();
+    for m in marks {
+        let param = canonical_param(m.param);
+        match out.iter_mut().find(|(p, _)| *p == param) {
+            Some((_, frames)) => {
+                if !frames.contains(&m.frame) {
+                    frames.push(m.frame);
+                }
+            }
+            None => out.push((param, vec![m.frame])),
+        }
+    }
+    out
+}
+
 pub(super) fn unique_params(marks: &[Mark]) -> Vec<KeyParam> {
     let mut out = Vec::new();
     for m in marks {
@@ -1428,17 +1463,24 @@ pub(super) fn ease_parts(
     ease: Ease,
 ) -> Vec<(&'static str, Value)> {
     let keys = eased_keys(lanes, marks);
-    unique_params(marks)
-        .into_iter()
-        .filter_map(|param| {
-            let frames: Vec<i64> = keys
-                .iter()
-                .filter(|(lane, i)| lane.param == param && takes_ease(clip, lane, *i, ease))
-                .map(|(lane, i)| lane.keys[*i].frame)
-                .collect();
-            (!frames.is_empty())
-                .then(|| ("keyframes.set", ease_body(&clip.id, param, &frames, ease)))
-        })
+    let mut out: Vec<(KeyParam, Vec<i64>)> = Vec::new();
+    for (lane, i) in keys {
+        if !takes_ease(clip, lane, i, ease) {
+            continue;
+        }
+        let param = canonical_param(lane.param);
+        let frame = lane.keys[i].frame;
+        match out.iter_mut().find(|(p, _)| *p == param) {
+            Some((_, frames)) => {
+                if !frames.contains(&frame) {
+                    frames.push(frame);
+                }
+            }
+            None => out.push((param, vec![frame])),
+        }
+    }
+    out.into_iter()
+        .map(|(param, frames)| ("keyframes.set", ease_body(&clip.id, param, &frames, ease)))
         .collect()
 }
 

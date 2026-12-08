@@ -653,4 +653,50 @@ mod suite {
         let still_lanes = lanes_of(Some(&p), &still, false);
         assert!(!still_lanes.iter().any(|l| l.param.is_speed()));
     }
+
+    #[test]
+    fn speed_param_dedup_and_retime_frame_at_negative_speed() {
+        use super::super::lanes::retime_frame_at;
+        use super::super::model::{dedup_speed_params, mark_groups};
+
+        let marks = vec![
+            Mark {
+                param: KeyParam::RetimeFrame,
+                frame: 10,
+            },
+            Mark {
+                param: KeyParam::Speed,
+                frame: 10,
+            },
+            Mark {
+                param: KeyParam::Speed,
+                frame: 25,
+            },
+            Mark {
+                param: KeyParam::Opacity,
+                frame: 10,
+            },
+        ];
+        assert_eq!(
+            mark_groups(&marks),
+            vec![
+                (KeyParam::Speed, vec![10, 25]),
+                (KeyParam::Opacity, vec![10]),
+            ]
+        );
+        assert_eq!(
+            dedup_speed_params([KeyParam::RetimeFrame, KeyParam::Speed, KeyParam::ZoomX]),
+            vec![KeyParam::Speed, KeyParam::ZoomX]
+        );
+        let rev: Clip = serde_json::from_value(json!({
+            "id": "c_rev", "media": "m1", "start": 10, "duration": 20,
+            "source_in": 100, "video": true, "enabled": true,
+            "speed": { "sections": [{ "at": 0, "from": 0.0, "speed": -2.0 }] }
+        }))
+        .unwrap();
+        assert_eq!(retime_frame_at(&rev, rev.key_at(10.0)), 100.0);
+        assert_eq!(retime_frame_at(&rev, rev.key_at(15.0)), 90.0);
+        assert_eq!(rev.source_at(10), 100);
+        assert_eq!(rev.source_at(15), 90);
+    }
 }

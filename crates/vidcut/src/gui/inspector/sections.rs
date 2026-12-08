@@ -1228,7 +1228,9 @@ impl Workspace {
                     let state = (&self.inspector, &**p, dropped);
                     let at = self.snap.timeline.position;
                     speed_section(ui, state, (&paced, at), ripple, &mut acts);
-                } else if tab == Tab::Video && !first.takes_speed() {
+                } else if tab == Tab::Video
+                    && !crate::gui::keyframe_editor::takes_speed(Some(p), first)
+                {
                     shut_group(ui, "Speed");
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
