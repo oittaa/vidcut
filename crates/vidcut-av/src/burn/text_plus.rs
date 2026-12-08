@@ -2,13 +2,19 @@ use cosmic_text::{
     Attrs, Buffer, CacheKeyFlags, Family, Metrics, Shaping, Stretch, Style, Weight, Wrap, fontdb,
 };
 use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
 
 use vidcut_core::model::{
-    Appearance, Background, BorderLevel, ColorType, CurvePoint, FitCharacters, GradientStop,
-    ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MappingLevel, RotationOrder,
-    ShadingElement, ShadingMapping, SortBy, TextLayout, TextPlus, TitlePart,
+    Appearance, Background, BorderLevel, BrushImage, ClipExtend, ColorType, CurvePoint,
+    FitCharacters, GradientStop, ImageEdges, ImageSampling, ImageSource, InterpolationSpace,
+    JoinStyle, MappingLevel, RotationOrder, ShadingElement, ShadingMapping, SortBy, TabAlignment,
+    TextLayout, TextPlus, TitlePart,
 };
 
+use super::text_plus_image::{
+    PictureBuffer, blur_alpha, brush_picture, clip_picture, file_stamp, sample_picture,
+};
 use super::{
     Fonts, Letter, Letters, emoji_split, face_of, font_location, fonts, installed, installed_usual,
     layout_runs, plain_key, straightened, varied_layouts, with_face_weight,
@@ -54,11 +60,23 @@ pub struct Imaged {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum LocalSource {
+    Brush(BrushImage),
+    Clip {
+        file: String,
+        frame: i64,
+        extend: ClipExtend,
+        stamp: Option<(u64, i64)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Tint {
     level: MappingLevel,
     mapping: [u64; 3],
     stops: Vec<[u64; 5]>,
     image: Option<Imaged>,
+    local: Option<(LocalSource, Imaged)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -70,6 +88,7 @@ pub struct Lettering {
     moves: [u64; 40],
     orders: [RotationOrder; 5],
     path: Vec<[u64; 6]>,
+    tabs: Vec<(u64, TabAlignment)>,
     look: Appearance,
     join: JoinStyle,
     level: BorderLevel,
@@ -144,6 +163,65 @@ impl Lettering {
                 std::array::from_fn(|i| f[i].to_bits())
             })
             .collect();
+        let tabs = t
+            .tabs
+            .iter()
+            .map(|tab| (tab.position.to_bits(), tab.alignment))
+            .collect();
+        let tint = match s.coloring() {
+            ColorType::Solid => None,
+            ColorType::Gradient => Some(Tint {
+                level: s.mapped(),
+                mapping: s.mapping().map(f64::to_bits),
+                stops: (s.colors().iter())
+                    .map(|g| {
+                        let [r, green, b, a] = g.color;
+                        [g.position, r, green, b, a].map(f64::to_bits)
+                    })
+                    .collect(),
+                image: None,
+                local: None,
+            }),
+            ColorType::Image => {
+                let imaged = Imaged {
+                    fit: s.fitting(),
+                    edges: s.edges(),
+                    sampling: s.sampling(),
+                    soft_fill: s.softness_on_fill,
+                };
+                match s.source() {
+                    ImageSource::Tool => Some(Tint {
+                        level: s.mapped(),
+                        mapping: s.mapping().map(f64::to_bits),
+                        stops: Vec::new(),
+                        image: Some(imaged),
+                        local: None,
+                    }),
+                    ImageSource::Brush => Some(Tint {
+                        level: s.mapped(),
+                        mapping: s.mapping().map(f64::to_bits),
+                        stops: Vec::new(),
+                        image: None,
+                        local: Some((LocalSource::Brush(s.brush_image()), imaged)),
+                    }),
+                    ImageSource::Clip => s.file().map(|file| Tint {
+                        level: s.mapped(),
+                        mapping: s.mapping().map(f64::to_bits),
+                        stops: Vec::new(),
+                        image: None,
+                        local: Some((
+                            LocalSource::Clip {
+                                file: file.to_string(),
+                                frame: s.offset_frame(),
+                                extend: s.extend(),
+                                stamp: file_stamp(Path::new(file)),
+                            },
+                            imaged,
+                        )),
+                    }),
+                }
+            }
+        };
         Self {
             text: t.text.clone(),
             font: t.font.clone(),
@@ -158,6 +236,7 @@ impl Lettering {
                 t.line.order(),
             ],
             path,
+            tabs,
             look: s.look(),
             join: s.join(),
             level: s.reach(),
@@ -166,25 +245,7 @@ impl Lettering {
             wrap: t.wraps(),
             clip: t.clip_to_box,
             fit: t.fit(),
-            tint: s.coloring().mapped().then(|| Tint {
-                level: s.mapped(),
-                mapping: s.mapping().map(f64::to_bits),
-                stops: match s.coloring() {
-                    ColorType::Gradient => (s.colors().iter())
-                        .map(|g| {
-                            let [r, green, b, a] = g.color;
-                            [g.position, r, green, b, a].map(f64::to_bits)
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                },
-                image: (s.coloring() == ColorType::Image).then(|| Imaged {
-                    fit: s.fitting(),
-                    edges: s.edges(),
-                    sampling: s.sampling(),
-                    soft_fill: s.softness_on_fill,
-                }),
-            }),
+            tint,
             soft,
             far: t.sorting() == SortBy::Distance,
             size,
@@ -228,6 +289,7 @@ struct Look {
     alpha: f32,
     colors: Option<(Vec<GradientStop>, [f64; 3])>,
     image: Option<Imaged>,
+    local_image: Option<(Arc<PictureBuffer>, Imaged)>,
     key: usize,
     soft: [f64; 4],
 }
@@ -238,7 +300,7 @@ impl Look {
     }
 
     fn ordered(&self) -> bool {
-        self.colors.is_some() || self.image.is_some()
+        self.colors.is_some() || self.image.is_some() || self.local_image.is_some()
     }
 }
 
@@ -350,6 +412,7 @@ struct Cell {
     pen: f64,
     advance: f64,
     blank: bool,
+    tab: bool,
 }
 
 #[derive(Clone)]
@@ -364,7 +427,7 @@ struct Shaped {
 
 fn spaced(shaped: &mut [Shaped], factor: f64) {
     let grown: Vec<(f64, f64)> = (shaped.iter())
-        .filter(|g| g.cell.blank)
+        .filter(|g| g.cell.blank && !g.cell.tab)
         .map(|g| (g.cell.pen, g.cell.advance * (factor - 1.0)))
         .collect();
     for g in shaped.iter_mut() {
@@ -373,7 +436,7 @@ fn spaced(shaped: &mut [Shaped], factor: f64) {
             .filter(|(at, _)| *at < pen)
             .map(|(_, d)| d)
             .sum::<f64>();
-        if g.cell.blank {
+        if g.cell.blank && !g.cell.tab {
             g.cell.advance *= factor;
         }
     }
@@ -485,6 +548,131 @@ fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>, first: usize) -> Line
         })
         .collect();
     Line { glyphs, end, first }
+}
+
+fn laid_tabbed(
+    shaped: &[Shaped],
+    back: bool,
+    track: f64,
+    tabs: &[(u64, TabAlignment)],
+    (across, boxed, frame_w, w): (f64, bool, f64, f64),
+    start: usize,
+) -> (f64, Line) {
+    let mut ordered: Vec<Shaped> = shaped.to_vec();
+    if back {
+        ordered.reverse();
+    }
+    let mut segments: Vec<Vec<Shaped>> = vec![Vec::new()];
+    let mut tab_glyphs: Vec<Shaped> = Vec::new();
+    for g in ordered {
+        if g.cell.tab {
+            tab_glyphs.push(g);
+            segments.push(Vec::new());
+        } else if let Some(seg) = segments.last_mut() {
+            seg.push(g);
+        }
+    }
+    let mut placed: Vec<(f64, Glyph)> = Vec::with_capacity(shaped.len());
+    let mut prev_end: Option<f64> = None;
+    for (m, mut seg) in segments.into_iter().enumerate() {
+        if back {
+            seg.reverse();
+        }
+        let cells: Vec<Cell> = seg.iter().map(|g| g.cell).collect();
+        let seg_w = width(&cells, track);
+        let base = lowest(&cells);
+        let seg_x = if m == 0 {
+            match boxed {
+                true => -frame_w / 2.0 + (1.0 + across) / 2.0 * (frame_w - seg_w),
+                false => -(1.0 + across) / 2.0 * seg_w,
+            }
+        } else {
+            let tg = &tab_glyphs[m - 1];
+            let stop = tabs.get(m - 1).or_else(|| {
+                (m > TextPlus::TABS)
+                    .then(|| tabs.get(TextPlus::TABS - 1))
+                    .flatten()
+            });
+            match stop {
+                Some(&(pos_bits, align)) => {
+                    let stop_x = f64::from_bits(pos_bits) * w;
+                    match align {
+                        TabAlignment::Left => stop_x,
+                        TabAlignment::Center => stop_x - seg_w / 2.0,
+                        TabAlignment::Right => stop_x - seg_w,
+                    }
+                }
+                None => prev_end.unwrap_or(0.0) + tg.cell.advance,
+            }
+        };
+        if m >= 1 {
+            let tg = &tab_glyphs[m - 1];
+            let (tx, tadv) = match prev_end {
+                Some(pe) if seg_x >= pe => (pe, seg_x - pe),
+                _ => (seg_x, 0.0),
+            };
+            placed.push((
+                tx,
+                Glyph {
+                    at: [tx, tg.rise],
+                    key: tg.key,
+                    advance: tadv,
+                    blank: true,
+                    chars: tg.chars.clone(),
+                    rtl: tg.rtl,
+                },
+            ));
+        }
+        for (k, g) in seg.iter().enumerate() {
+            let gx = seg_x + g.cell.pen - base + g.nudge + k as f64 * track;
+            placed.push((
+                gx,
+                Glyph {
+                    at: [gx, g.rise],
+                    key: g.key,
+                    advance: g.cell.advance,
+                    blank: g.cell.blank,
+                    chars: g.chars.clone(),
+                    rtl: g.rtl,
+                },
+            ));
+        }
+        if !seg.is_empty() {
+            prev_end = Some(seg_x + seg_w);
+        } else if m >= 1 {
+            prev_end = Some(seg_x);
+        }
+    }
+    let min_x = placed
+        .iter()
+        .map(|(x, _)| *x)
+        .reduce(f64::min)
+        .unwrap_or(0.0);
+    let max_x = placed
+        .iter()
+        .map(|(x, g)| x + g.advance)
+        .reduce(f64::max)
+        .unwrap_or(min_x);
+    let first = placed
+        .iter()
+        .map(|(_, g)| g.chars.start)
+        .min()
+        .unwrap_or(start);
+    let glyphs = placed
+        .into_iter()
+        .map(|(x, mut g)| {
+            g.at[0] = x - min_x;
+            g
+        })
+        .collect();
+    (
+        min_x,
+        Line {
+            glyphs,
+            end: (max_x - min_x).max(0.0),
+            first,
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -977,12 +1165,40 @@ fn fitted(
     m.as_flattened().iter().all(|v| v.is_finite()).then_some(m)
 }
 
-fn picture_at(seen: &Turn, [x, y]: [f64; 2]) -> [f64; 4] {
+fn uv_of(seen: &Turn, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
     let [s, t, q] = turned(*seen, [x, y, 1.0]);
     let at = [s / q, t / q];
-    match at.iter().all(|v| v.is_finite()) {
-        true => [at[0], at[1], 0.0, 1.0],
-        false => [0.0; 4],
+    at.iter().all(|v| v.is_finite()).then_some(at)
+}
+
+fn uv_step(seen: &Turn, spot: [f64; 2], d: [f64; 2], st: [f64; 2]) -> [f64; 2] {
+    if let Some(u) = uv_of(seen, [spot[0] + d[0], spot[1] + d[1]]) {
+        return [u[0] - st[0], u[1] - st[1]];
+    }
+    if let Some(u) = uv_of(seen, [spot[0] - d[0], spot[1] - d[1]]) {
+        return [st[0] - u[0], st[1] - u[1]];
+    }
+    [0.0, 0.0]
+}
+
+fn sampled_local(pic: &PictureBuffer, imaged: Imaged, seen: &Turn, spot: [f64; 2]) -> [f32; 4] {
+    let Some(st) = uv_of(seen, spot) else {
+        return [0.0; 4];
+    };
+    let (across, down) = match imaged.sampling {
+        ImageSampling::Area => (
+            uv_step(seen, spot, [1.0, 0.0], st),
+            uv_step(seen, spot, [0.0, 1.0], st),
+        ),
+        _ => ([0.0; 2], [0.0; 2]),
+    };
+    sample_picture(pic, st, across, down, imaged)
+}
+
+fn picture_at(seen: &Turn, [x, y]: [f64; 2]) -> [f64; 4] {
+    match uv_of(seen, [x, y]) {
+        Some([s, t]) => [s, t, 0.0, 1.0],
+        None => [0.0; 4],
     }
 }
 
@@ -1050,7 +1266,8 @@ fn layered(shapes: Vec<(usize, Shape)>, looks: &[Look], ordered: bool) -> Vec<(u
         let sharp = looks[e].sharp();
         let alike = |i: usize| {
             let (o, (_, other)) = &shapes[i];
-            *o == e && (looks[e].image.is_none() || other == seen)
+            let imaged = looks[e].image.is_some() || looks[e].local_image.is_some();
+            *o == e && (!imaged || other == seen)
         };
         let near: Vec<(usize, bool)> = (0..j)
             .filter(|&i| touch(spans[i], spans[j]))
@@ -1129,7 +1346,112 @@ fn unmasked_image(
     out
 }
 
-fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64)) -> Inked {
+fn local_tinted(
+    shapes: &[Shape],
+    (all, pad, size): ([u32; 4], f64, (f64, f64)),
+    (stroke, outside): (Option<zeno::Stroke>, bool),
+    (pic, imaged, alpha): (&PictureBuffer, Imaged, f32),
+) -> Vec<[f32; 4]> {
+    let width = all[2] - all[0];
+    let mut out = vec![[0.0_f32; 4]; (width * (all[3] - all[1])) as usize];
+    for (path, seen) in shapes {
+        let (Some(seen), Some(e)) = (seen, edged(path, pad, size)) else {
+            continue;
+        };
+        let line = alphas(path, e, stroke);
+        let fill = outside.then(|| alphas(path, e, None));
+        let mw = e[2] - e[0];
+        for (k, l) in line.iter().enumerate() {
+            let (i, j) = (k as u32 % mw, k as u32 / mw);
+            let mut a = f32::from(*l) / 255.0;
+            if let Some(f) = &fill {
+                let f = f32::from(f[k]) / 255.0;
+                a = a.max(f) - f;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let spot = [f64::from(e[0] + i) + 0.5, f64::from(e[1] + j) + 0.5];
+            let c = sampled_local(pic, imaged, seen, spot);
+            let cover = a * alpha;
+            let src = c.map(|v| v * cover);
+            let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
+            *d = std::array::from_fn(|n| src[n] + d[n] * (1.0 - src[3]));
+        }
+    }
+    out
+}
+
+fn unmasked_local_image(
+    shapes: &[Shape],
+    (all, pad, room, size): ([u32; 4], f64, [f64; 2], (f64, f64)),
+    (stroke, outside): (Option<zeno::Stroke>, bool),
+    (pic, imaged, alpha, soft, sigmas): (&PictureBuffer, Imaged, f32, [f64; 4], f64),
+) -> Vec<[f32; 4]> {
+    let width = all[2] - all[0];
+    let height = all[3] - all[1];
+    let len = (width * height) as usize;
+    let mut sharp_color = vec![[0.0_f32; 4]; len];
+    let mut valid = vec![false; len];
+    let mut sharp_alpha = vec![0.0_f32; len];
+    for (path, seen) in shapes {
+        let (Some(seen), Some(e)) = (seen, edged(path, pad, size)) else {
+            continue;
+        };
+        let span = grown(e, room, size);
+        let x0 = span[0].max(all[0]);
+        let y0 = span[1].max(all[1]);
+        let x1 = span[2].min(all[2]);
+        let y1 = span[3].min(all[3]);
+        for y in y0..y1 {
+            let row = (y - all[1]) * width;
+            for x in x0..x1 {
+                let spot = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                let idx = (row + x - all[0]) as usize;
+                sharp_color[idx] = sampled_local(pic, imaged, seen, spot);
+                valid[idx] = true;
+            }
+        }
+        let line = alphas(path, e, stroke);
+        let fill = outside.then(|| alphas(path, e, None));
+        let mw = e[2] - e[0];
+        for (k, l) in line.iter().enumerate() {
+            let (i, j) = (k as u32 % mw, k as u32 / mw);
+            let mut a = f32::from(*l) / 255.0;
+            if let Some(f) = &fill {
+                let f = f32::from(f[k]) / 255.0;
+                a = a.max(f) - f;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let idx = ((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize;
+            if valid[idx] {
+                let cover = a * alpha;
+                sharp_alpha[idx] = cover + sharp_alpha[idx] * (1.0 - cover);
+            }
+        }
+    }
+    let blurred = blur_alpha(&sharp_alpha, (width, height), [soft[0], soft[1]], sigmas);
+    let gain = soft[2] as f32;
+    let blend = soft[3] as f32;
+    let mut out = vec![[0.0_f32; 4]; len];
+    for idx in 0..len {
+        let cover = blend * gain * blurred[idx] + (1.0 - blend) * sharp_alpha[idx];
+        if cover > 0.0 && valid[idx] {
+            out[idx] = sharp_color[idx].map(|v| v * cover);
+        }
+    }
+    out
+}
+
+fn layer_inked(
+    shapes: &[Shape],
+    look: &Look,
+    all: [u32; 4],
+    (w, h): (f64, f64),
+    sigmas: f64,
+) -> Inked {
     let edges = reach(shapes, look.pad, (w, h));
     let cover = || match (look.stroke, look.outside) {
         (None, _) => painted(&edges, all, None),
@@ -1151,19 +1473,32 @@ fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64))
             .map(|c| c.map(|v| v * alpha))
             .collect()
     };
-    let rgba = match (&look.colors, look.image) {
-        (Some((stops, mapping)), _) => {
+    let mut soft = look.soft;
+    let rgba = match (&look.colors, look.image, &look.local_image) {
+        (Some((stops, mapping)), _, _) => {
             let color = |seen: &Turn, spot: [f64; 2]| {
                 let level = level_at(seen, spot, *mapping);
                 Background::color_at(stops, level, InterpolationSpace::Rgb)
             };
             faded(tinted(shapes, (all, look.pad, (w, h)), style, color))
         }
-        (None, Some(image)) if !image.soft_fill && !look.sharp() => {
+        (None, Some(image), _) if !image.soft_fill && !look.sharp() => {
             unmasked_image(shapes, (all, look.pad, look.room, (w, h)), style, alpha)
         }
-        (None, Some(_)) => faded(tinted(shapes, (all, look.pad, (w, h)), style, picture_at)),
-        (None, None) => cover()
+        (None, Some(_), _) => faded(tinted(shapes, (all, look.pad, (w, h)), style, picture_at)),
+        (None, None, Some((pic, image))) if !image.soft_fill && !look.sharp() => {
+            soft = [0.0, 0.0, 1.0, 1.0];
+            unmasked_local_image(
+                shapes,
+                (all, look.pad, look.room, (w, h)),
+                style,
+                (pic, *image, alpha, look.soft, sigmas),
+            )
+        }
+        (None, None, Some((pic, image))) => {
+            local_tinted(shapes, (all, look.pad, (w, h)), style, (pic, *image, alpha))
+        }
+        (None, None, None) => cover()
             .into_iter()
             .map(|c| {
                 let a = c * alpha;
@@ -1177,7 +1512,7 @@ fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64))
         width: right - left,
         height: bottom - up,
         rgba,
-        soft: look.soft,
+        soft,
         image: look.image.map(|i| (look.key, i)),
     }
 }
@@ -1186,6 +1521,7 @@ pub struct Inks {
     layers: Vec<(usize, Vec<Shape>, [u32; 4])>,
     looks: Vec<Look>,
     size: (f64, f64),
+    sigmas: f64,
 }
 
 impl Inks {
@@ -1223,8 +1559,9 @@ impl Inks {
     }
 
     pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
-        (self.layers.iter())
-            .map(|(e, shapes, all)| layer_inked(shapes, &self.looks[*e], *all, self.size))
+        (self.layers.iter()).map(|(e, shapes, all)| {
+            layer_inked(shapes, &self.looks[*e], *all, self.size, self.sigmas)
+        })
     }
 }
 
@@ -1256,6 +1593,7 @@ pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
         layers,
         looks,
         size,
+        sigmas,
     })
 }
 
@@ -1430,6 +1768,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
                     pen: f64::from(g.x),
                     advance: f64::from(g.w),
                     blank: typed.chars().all(char::is_whitespace),
+                    tab: typed == "\t",
                 },
                 nudge: f64::from(g.x_offset * g.font_size),
                 rise: f64::from(g.y_offset * g.font_size - g.y),
@@ -1447,12 +1786,24 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     let boxed = key.arrangement == TextLayout::TextBox;
     let frame = [box_w * w, box_h * h];
     let room = (boxed && key.wrap).then_some(frame[0]);
-    let mut lines: Vec<Line> = Vec::new();
+    let mut lines: Vec<(Option<f64>, Line)> = Vec::new();
     for (i, (shaped, &back)) in paragraphs.iter().zip(&backward).enumerate() {
+        let start = starts.get(i).copied().unwrap_or(n);
+        if !key.tabs.is_empty() && shaped.iter().any(|g| g.cell.tab) {
+            let (shift, line) = laid_tabbed(
+                shaped,
+                back,
+                track,
+                &key.tabs,
+                (across, boxed, frame[0], w),
+                start,
+            );
+            lines.push((Some(shift), line));
+            continue;
+        }
         let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
         let cut = broken(&cells, room, track);
         let last = cut.len() - 1;
-        let start = starts.get(i).copied().unwrap_or(n);
         for (j, r) in cut.into_iter().enumerate() {
             let mut part = shaped[r].to_vec();
             if back {
@@ -1461,7 +1812,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
             let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
             let extra = (boxed && j < last).then(|| (frame[0] - width(&cells, track)) * spread_x);
             let first = part.iter().map(|g| g.chars.start).min().unwrap_or(start);
-            lines.push(laid(&part, track, extra, first));
+            lines.push((None, laid(&part, track, extra, first)));
         }
     }
     let count = lines.len();
@@ -1499,11 +1850,11 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     };
     let half = frame.map(|v| v / 2.0);
     let shown: Vec<(f64, f64, Line)> = (lines.into_iter().zip(bases))
-        .map(|(mut own, base)| {
-            let mut shift = match boxed {
+        .map(|((fixed, mut own), base)| {
+            let mut shift = fixed.unwrap_or_else(|| match boxed {
                 true => -half[0] + (1.0 + across) / 2.0 * (frame[0] - own.end),
                 false => -(1.0 + across) / 2.0 * own.end,
-            };
+            });
             if boxed && key.clip {
                 let rows = base - font[1] >= -half[1] - EDGE && base + font[0] <= half[1] + EDGE;
                 own.glyphs.retain(|g| {
@@ -1690,6 +2041,22 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
     };
     let placed: Vec<Placed<'_>> = shown.iter().map(|(s, b, own)| (*s, *b, own)).collect();
     let tint = key.tint.as_ref();
+    let local_image = tint.and_then(|t| {
+        let (source, imaged) = t.local.as_ref()?;
+        let pic = match source {
+            LocalSource::Brush(kind) => Some(brush_picture(*kind, [r, g, b].map(|v| v as f32))),
+            LocalSource::Clip {
+                file,
+                frame,
+                extend,
+                stamp,
+            } => clip_picture(Path::new(file), *stamp, *frame, *extend),
+        }?;
+        Some((pic, *imaged))
+    });
+    let pic_size = local_image
+        .as_ref()
+        .map_or((w, h), |(p, _)| (f64::from(p.width), f64::from(p.height)));
     let whole_text = {
         let left = placed.iter().map(|p| p.0).reduce(f64::min).unwrap_or(0.0);
         let right = (placed.iter().map(|p| p.0 + p.2.end))
@@ -1715,9 +2082,10 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
                 (seen_of(corners)?, [x1 - x0, y1 - y0])
             }
         };
-        match (t.image, mapping) {
+        let imaged = t.image.or_else(|| local_image.as_ref().map(|(_, i)| *i));
+        match (imaged, mapping) {
             (Some(image), Some(mapping)) => {
-                let fit = fitted((image, t.level), sides, mapping, (w, h))?;
+                let fit = fitted((image, t.level), sides, mapping, pic_size)?;
                 Some(times(fit, boxed))
             }
             _ => Some(boxed),
@@ -1849,18 +2217,20 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         false => 0.0,
     };
     let soft = key.softened().unwrap_or([0.0, 0.0, 1.0, 1.0]);
-    let colors = tint.filter(|t| t.image.is_none()).map(|t| {
-        let stops = (t.stops.iter())
-            .map(|v| {
-                let [position, r, g, b, a] = v.map(f64::from_bits);
-                GradientStop {
-                    position,
-                    color: [r, g, b, a],
-                }
-            })
-            .collect();
-        (stops, t.mapping.map(f64::from_bits))
-    });
+    let colors = tint
+        .filter(|t| t.image.is_none() && t.local.is_none())
+        .map(|t| {
+            let stops = (t.stops.iter())
+                .map(|v| {
+                    let [position, r, g, b, a] = v.map(f64::from_bits);
+                    GradientStop {
+                        position,
+                        color: [r, g, b, a],
+                    }
+                })
+                .collect();
+            (stops, t.mapping.map(f64::from_bits))
+        });
     let look = Look {
         stroke: outlined.then_some(stroke),
         outside: key.outside,
@@ -1870,6 +2240,7 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         alpha: opacity as f32,
         colors,
         image: tint.and_then(|t| t.image),
+        local_image,
         key: 0,
         soft,
     };
@@ -1885,12 +2256,14 @@ mod tests {
         let mut pen = 0.0;
         text.chars()
             .map(|c| {
-                let blank = c == ' ';
+                let tab = c == '\t';
+                let blank = c == ' ' || tab;
                 let advance = if blank { 5.0 } else { 10.0 };
                 let cell = Cell {
                     pen,
                     advance,
                     blank,
+                    tab,
                 };
                 pen += advance;
                 cell
@@ -2129,5 +2502,196 @@ mod tests {
             x1 - x0
         };
         assert!(span(&l_cond) < span(&l_reg));
+    }
+
+    #[test]
+    fn tab_stops_align_left_center_and_right_columns_across_lines() {
+        use vidcut_core::model::{TabAlignment, TabStop, TextPlus};
+
+        let text = "A\tB\tC\tD\nLonger\tBB\tCC\tDD";
+        let t = TextPlus {
+            text: text.into(),
+            size: Some(0.05),
+            tabs: vec![
+                TabStop {
+                    position: -0.2,
+                    alignment: TabAlignment::Left,
+                },
+                TabStop {
+                    position: 0.0,
+                    alignment: TabAlignment::Center,
+                },
+                TabStop {
+                    position: 0.3,
+                    alignment: TabAlignment::Right,
+                },
+            ],
+            ..TextPlus::default()
+        };
+        let laid = super::text_plus_letters(&super::Arrangement::of(&t, (1000, 400)))
+            .expect("tabbed letters");
+        let box_of = |start: usize, len: usize| {
+            let mut lo = f32::MAX;
+            let mut hi = f32::MIN;
+            for at in start..start + len {
+                let l = laid.letters.iter().find(|l| l.at == at).unwrap();
+                lo = lo.min(l.x[0]);
+                hi = hi.max(l.x[1]);
+            }
+            (lo, hi)
+        };
+        let (b0, _) = box_of(2, 1);
+        let (bb0, _) = box_of(15, 2);
+        assert!((b0 - 300.0).abs() < 0.5, "col1 line1 start={b0}");
+        assert!((bb0 - 300.0).abs() < 0.5, "col1 line2 start={bb0}");
+        let (c0, c1) = box_of(4, 1);
+        let (cc0, cc1) = box_of(18, 2);
+        assert!(((c0 + c1) * 0.5 - 500.0).abs() < 0.5);
+        assert!(((cc0 + cc1) * 0.5 - 500.0).abs() < 0.5);
+        let (_, d1) = box_of(6, 1);
+        let (_, dd1) = box_of(21, 2);
+        assert!((d1 - 800.0).abs() < 0.5, "col3 line1 end={d1}");
+        assert!((dd1 - 800.0).abs() < 0.5, "col3 line2 end={dd1}");
+    }
+
+    #[test]
+    fn ninth_tab_clamps_to_eighth_tab_stop() {
+        use vidcut_core::model::{TabAlignment, TabStop, TextPlus};
+
+        let tabs: Vec<TabStop> = (0..TextPlus::TABS)
+            .map(|i| TabStop {
+                position: TextPlus::usual_tab_position(i),
+                alignment: TabAlignment::Left,
+            })
+            .collect();
+        let t = TextPlus {
+            text: "A\tB\tC\tD\tE\tF\tG\tH\tI\tJ".into(),
+            size: Some(0.04),
+            tabs,
+            ..TextPlus::default()
+        };
+        let laid = super::text_plus_letters(&super::Arrangement::of(&t, (1000, 400)))
+            .expect("clamped letters");
+        let i_letter = laid.letters.iter().find(|l| l.at == 16).unwrap();
+        let j_letter = laid.letters.iter().find(|l| l.at == 18).unwrap();
+        assert!((i_letter.x[0] - 1500.0).abs() < 0.5);
+        assert!((j_letter.x[0] - 1500.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn brush_image_source_fills_text_and_respects_softness_on_fill() {
+        use vidcut_core::model::{
+            Appearance, BrushImage, ColorType, ImageSource, MappingLevel, ShadingElement, TextPlus,
+        };
+
+        let mut s = ShadingElement::new(1);
+        s.appearance = Some(Appearance::BorderFill);
+        s.color_type = Some(ColorType::Image);
+        s.image_source = Some(ImageSource::Brush);
+        s.brush = Some(BrushImage::Checker);
+        s.color = Some([0.0, 1.0, 0.0]);
+        s.mapping_level = Some(MappingLevel::Text);
+        let t = TextPlus {
+            text: "HH".into(),
+            size: Some(0.3),
+            shading: vec![s.clone()],
+            ..TextPlus::default()
+        };
+        let key = super::Lettering::of(&t, &t.element(1), (128, 64));
+        assert!(!key.imaged());
+        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        assert!(layer.image.is_none());
+        let green = layer
+            .rgba
+            .iter()
+            .filter(|p| p[1] > 0.8 && p[0] < 0.05 && p[3] > 0.8)
+            .count();
+        let clear = layer.rgba.iter().filter(|p| p[3] < 0.05).count();
+        assert!(green > 0);
+        assert!(clear > 0);
+
+        s.brush = Some(BrushImage::SoftCircle);
+        s.softness_x = Some(12.0);
+        s.softness_y = Some(12.0);
+        s.softness_on_fill = false;
+        let t_soft = TextPlus {
+            shading: vec![s],
+            ..t
+        };
+        let key_soft = super::Lettering::of(&t_soft, &t_soft.element(1), (128, 64));
+        let soft_layer = super::inked(&[key_soft], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap();
+        assert_eq!(soft_layer.soft, [0.0, 0.0, 1.0, 1.0]);
+        assert!(soft_layer.rgba.iter().any(|p| p[3] > 0.05 && p[3] < 0.5));
+    }
+
+    #[test]
+    fn clip_image_source_decodes_exr_file_and_falls_back_when_missing() {
+        use vidcut_core::model::{
+            Appearance, ColorType, ImageEdges, ImageSampling, ImageSource, MappingLevel,
+            ShadingElement, TextPlus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("split.exr");
+        exr::prelude::write_rgba_file(&path, 8, 8, |x, _y| {
+            if x < 4 {
+                (2.5_f32, 0.0, 0.0, 1.0)
+            } else {
+                (0.0_f32, 0.0, 1.0, 1.0)
+            }
+        })
+        .unwrap();
+        let mut s = ShadingElement::new(1);
+        s.appearance = Some(Appearance::BorderFill);
+        s.color_type = Some(ColorType::Image);
+        s.image_source = Some(ImageSource::Clip);
+        s.image_file = Some(path.to_string_lossy().into_owned());
+        s.mapping_level = Some(MappingLevel::FullImage);
+        s.image_sampling = Some(ImageSampling::None);
+        s.image_edges = Some(ImageEdges::Duplicate);
+        let t = TextPlus {
+            text: "HH".into(),
+            size: Some(0.35),
+            shading: vec![s.clone()],
+            ..TextPlus::default()
+        };
+        let key = super::Lettering::of(&t, &t.element(1), (128, 64));
+        assert!(!key.imaged());
+        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let hdr_red = layer
+            .rgba
+            .iter()
+            .filter(|p| p[0] > 2.0 && p[2] < 0.05 && p[3] > 0.8)
+            .count();
+        let blue = layer
+            .rgba
+            .iter()
+            .filter(|p| p[2] > 0.8 && p[0] < 0.05 && p[3] > 0.8)
+            .count();
+        assert!(hdr_red > 0);
+        assert!(blue > 0);
+
+        s.image_file = Some(
+            dir.path()
+                .join("missing.exr")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        s.color = Some([0.0, 1.0, 0.0]);
+        let t_miss = TextPlus {
+            shading: vec![s],
+            ..t
+        };
+        let key_miss = super::Lettering::of(&t_miss, &t_miss.element(1), (128, 64));
+        let fallback = super::inked(&[key_miss], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap();
+        assert!(fallback.rgba.iter().any(|p| p[1] > 0.8 && p[0] < 0.05));
     }
 }

@@ -3,15 +3,15 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect, DaySky,
-    EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat,
-    GradientStop, GradientType, ImageEdges, ImageFormat, ImageSampling, InterpolationSpace,
-    JoinStyle, Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge,
-    MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement,
-    ShadingMapping, SortBy, SubPixel, TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker,
-    TrackerMerge, TrackerOperation, WindowMethod,
+    BlurFilter, BorderLevel, BrushImage, CircleShape, Clip, ClipExtend, ColorType, Composition,
+    Connect, DaySky, EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters,
+    GradientRepeat, GradientStop, GradientType, ImageEdges, ImageFormat, ImageSampling,
+    ImageSource, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingLevel,
+    MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
+    NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
+    PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project, ReferenceTime,
+    RotationOrder, ShadingElement, ShadingMapping, SortBy, SubPixel, TabAlignment, TextLayout,
+    TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1339,6 +1339,12 @@ impl TextPlus {
     pub const VALUES: (f64, f64) = (-1e6, 1e6);
     pub const BOX: f64 = 0.5;
     pub const ALONG: f64 = 0.5;
+    pub const TABS: usize = 8;
+    pub const TAB_STEP: f64 = 0.125;
+
+    pub fn usual_tab_position(index: usize) -> f64 {
+        (index + 1) as f64 * Self::TAB_STEP
+    }
 
     pub fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SIZE)
@@ -1523,6 +1529,84 @@ impl RotationOrder {
             RotationOrder::Yzx => [1, 2, 0],
             RotationOrder::Zxy => [2, 0, 1],
             RotationOrder::Zyx => [2, 1, 0],
+        }
+    }
+}
+
+impl TabAlignment {
+    pub const ALL: [TabAlignment; 3] = [
+        TabAlignment::Left,
+        TabAlignment::Center,
+        TabAlignment::Right,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TabAlignment::Left => "Left",
+            TabAlignment::Center => "Center",
+            TabAlignment::Right => "Right",
+        }
+    }
+
+    pub fn is_left(&self) -> bool {
+        *self == TabAlignment::Left
+    }
+}
+
+impl ImageSource {
+    pub const ALL: [ImageSource; 3] = [ImageSource::Tool, ImageSource::Clip, ImageSource::Brush];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageSource::Tool => "Tool",
+            ImageSource::Clip => "Clip",
+            ImageSource::Brush => "Brush",
+        }
+    }
+}
+
+impl ClipExtend {
+    pub const ALL: [ClipExtend; 4] = [
+        ClipExtend::Hold,
+        ClipExtend::Loop,
+        ClipExtend::PingPong,
+        ClipExtend::Black,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ClipExtend::Hold => "Hold",
+            ClipExtend::Loop => "Loop",
+            ClipExtend::PingPong => "Ping Pong",
+            ClipExtend::Black => "Black",
+        }
+    }
+}
+
+impl BrushImage {
+    pub const ALL: [BrushImage; 9] = [
+        BrushImage::SoftCircle,
+        BrushImage::Circle,
+        BrushImage::Square,
+        BrushImage::Horizontal,
+        BrushImage::Vertical,
+        BrushImage::Cross,
+        BrushImage::Checker,
+        BrushImage::Stripes,
+        BrushImage::Rings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BrushImage::SoftCircle => "Soft Circle",
+            BrushImage::Circle => "Circle",
+            BrushImage::Square => "Square",
+            BrushImage::Horizontal => "Horizontal",
+            BrushImage::Vertical => "Vertical",
+            BrushImage::Cross => "Cross",
+            BrushImage::Checker => "Checker",
+            BrushImage::Stripes => "Stripes",
+            BrushImage::Rings => "Rings",
         }
     }
 }
@@ -1754,6 +1838,7 @@ impl ShadingElement {
     pub const DIMMEST: f64 = 1e-5;
     pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);
+    pub const CLIP_OFFSETS: (i64, i64) = (-1_000_000, 1_000_000);
 
     pub fn new(element: u8) -> Self {
         Self {
@@ -1831,6 +1916,30 @@ impl ShadingElement {
 
     pub fn edges(&self) -> ImageEdges {
         self.image_edges.unwrap_or_default()
+    }
+
+    pub fn source(&self) -> ImageSource {
+        self.image_source.unwrap_or_default()
+    }
+
+    pub fn uses_tool_image(&self) -> bool {
+        self.coloring() == ColorType::Image && self.source() == ImageSource::Tool
+    }
+
+    pub fn file(&self) -> Option<&str> {
+        self.image_file.as_deref().filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn offset_frame(&self) -> i64 {
+        self.clip_offset.unwrap_or(0)
+    }
+
+    pub fn extend(&self) -> ClipExtend {
+        self.clip_extend.unwrap_or_default()
+    }
+
+    pub fn brush_image(&self) -> BrushImage {
+        self.brush.unwrap_or_default()
     }
 
     pub fn width(&self) -> f64 {

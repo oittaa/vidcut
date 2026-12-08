@@ -10,8 +10,8 @@ use vidcut_core::composition::Frames;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Background, BackgroundFill, Clip, ColorType, Composition, EffectValue, Mask, Merge, Node,
-    Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
+    Background, BackgroundFill, Clip, Composition, EffectValue, Mask, Merge, Node, Pattern,
+    PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_core::motion::Area;
 use vidcut_core::ops::grade::GradeOf;
@@ -600,7 +600,7 @@ fn shown_inputs(n: &Node) -> impl Iterator<Item = NodeInput> + Clone + '_ {
     let image = |k: usize| {
         n.tool
             .text_plus()
-            .is_some_and(|t| t.element(k as u8 + 1).coloring() == ColorType::Image)
+            .is_some_and(|t| t.element(k as u8 + 1).uses_tool_image())
     };
     n.tool
         .inputs()

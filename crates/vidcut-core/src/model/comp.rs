@@ -1408,10 +1408,40 @@ pub struct TextPlus {
     /// The order in which the shading elements draw. Usual: `priority`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_by: Option<SortBy>,
+    /// The tab stops of the text, at most 8. The k-th tab character on a line
+    /// aligns the text after it to the k-th stop. Usual: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<TabStop>,
     /// The shading elements that are not at their usual values, one for
     /// each `element` at most. Usual: none, and then only element 1 is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shading: Vec<ShadingElement>,
+}
+
+/// How the text after a tab character aligns on its tab stop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TabAlignment {
+    /// The text starts at the tab stop.
+    #[default]
+    Left,
+    /// The middle of the text lies on the tab stop.
+    Center,
+    /// The text ends at the tab stop.
+    Right,
+}
+
+/// One tab stop of a `text_plus`, for the matching tab character on each line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TabStop {
+    /// Where the tab stop lies across the picture from `center`, in picture
+    /// widths, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub position: f64,
+    /// How the text after the tab character aligns on `position`. Usual:
+    /// `left`.
+    #[serde(default, skip_serializing_if = "TabAlignment::is_left")]
+    pub alignment: TabAlignment,
 }
 
 /// The order in which the shading elements of a text draw, from the back to
@@ -1446,9 +1476,64 @@ pub enum ColorType {
     /// The `stops` of a gradient, from the bottom to the top of the box of
     /// its `mapping_level`.
     Gradient,
-    /// The picture of the node on its color image input, on the box of its
-    /// `mapping_level`. With no node there, the element draws in its `color`.
+    /// The picture given by `image_source` (`tool`, `clip` or `brush`), on the
+    /// box of its `mapping_level`. When `tool` has no node on its input or
+    /// `clip` has no readable file, the element draws in its `color`.
     Image,
+}
+
+/// Where an `image` shading element of a `text_plus` gets its picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSource {
+    /// The picture of the node on the element's color image input.
+    #[default]
+    Tool,
+    /// A still image or video file read from disk.
+    Clip,
+    /// A built-in procedural brush picture tinted by `color`.
+    Brush,
+}
+
+/// What a `clip` image source shows before its first frame or past its last
+/// frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipExtend {
+    /// Holds the first or the last frame.
+    #[default]
+    Hold,
+    /// Repeats the clip from its first frame.
+    Loop,
+    /// Plays forward and backward between its ends.
+    PingPong,
+    /// Shows clear black outside the clip.
+    Black,
+}
+
+/// Which built-in brush picture a `brush` image source uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushImage {
+    /// A soft round spot, brightest at the middle and clear at the edge.
+    #[default]
+    SoftCircle,
+    /// A hard round spot, solid inside and clear outside.
+    Circle,
+    /// A centered square.
+    Square,
+    /// A horizontal band across the middle.
+    Horizontal,
+    /// A vertical band down the middle.
+    Vertical,
+    /// Horizontal and vertical bands crossing at the middle.
+    Cross,
+    /// Alternating squares in a 4 × 4 grid.
+    Checker,
+    /// Repeating horizontal bands across the tile.
+    Stripes,
+    /// Smooth concentric rings from the middle.
+    Rings,
 }
 
 /// How the picture of an `image` shading element fits the box of its
@@ -1638,6 +1723,23 @@ pub struct ShadingElement {
     /// What an `image` shows past the edges of its picture. Usual: `wrap`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_edges: Option<ImageEdges>,
+    /// Where an `image` gets its picture. Usual: `tool`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_source: Option<ImageSource>,
+    /// The file path of a `clip` image source. Usual: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_file: Option<String>,
+    /// Frame offset added to the composition frame when reading a `clip` image
+    /// source, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_offset: Option<i64>,
+    /// What a `clip` image source shows outside its frame range. Usual: `hold`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_extend: Option<ClipExtend>,
+    /// Which built-in brush picture a `brush` image source uses. Usual:
+    /// `soft_circle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush: Option<BrushImage>,
     /// The width of an outline, thickness × S × W, from 0 to 1000000. The
     /// outline is centered on the edge. Usual: 0.02.
     #[serde(default, skip_serializing_if = "Option::is_none")]

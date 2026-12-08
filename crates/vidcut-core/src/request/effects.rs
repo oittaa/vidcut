@@ -3,16 +3,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CircleShape, ColorType, CompositeMode, Connect, CurvePoint,
-    DynamicZoom, Ease, EffectMaskShape, FillMethod, FilterMethod, FindValues, FitCharacters,
-    GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MandelbrotGradient,
-    MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, NoiseColoring,
-    NumberConnect, PaintMode, PathCenter, PatternChannel, PivotType, PlasmaOperation,
-    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
-    Stabilizing, SubPixel, TextLayout, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    Border, BorderLevel, BrushImage, CellShape, CircleShape, ClipExtend, ColorType, CompositeMode,
+    Connect, CurvePoint, DynamicZoom, Ease, EffectMaskShape, FillMethod, FilterMethod, FindValues,
+    FitCharacters, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType,
+    GrainComposite, GrainPreset, ImageEdges, ImageSampling, ImageSource, InterpolationSpace,
+    JoinStyle, MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges,
+    MergeOperator, NoiseColoring, NumberConnect, PaintMode, PathCenter, PatternChannel, PivotType,
+    PlasmaOperation, ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization,
+    StabilizeMode, Stabilizing, SubPixel, TabStop, TextLayout, TrackerMerge, TrackerOperation,
+    TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 
 use super::*;
@@ -372,6 +372,10 @@ patch_struct! {
         rotation_order: RotationOrder,
         /// The order in which the shading elements of a `text_plus` draw.
         sort_by: SortBy,
+        /// The tab stops of a `text_plus`, at most 8. Each stop holds
+        /// `position` (in picture widths from center) and `alignment` (`left`,
+        /// `center` or `right`). An empty list clears all tab stops.
+        tabs: Vec<TabStop>,
         /// How far the axis of each character of a `text_plus` moves away from the
         /// viewer, in picture widths.
         character_pivot_z: f64,
@@ -499,6 +503,19 @@ patch_struct! {
         image_sampling: ImageSampling,
         /// What an image shading element shows past the edges of its picture.
         image_edges: ImageEdges,
+        /// Where an image shading element gets its picture (`tool`, `clip` or
+        /// `brush`).
+        image_source: ImageSource,
+        /// File path of a `clip` image shading element. An empty path clears
+        /// it.
+        image_file: String,
+        /// Frame offset added to the composition frame when reading a `clip`
+        /// image shading element, from -1000000 to 1000000.
+        clip_offset: i64,
+        /// What a `clip` image shading element shows outside its frame range.
+        clip_extend: ClipExtend,
+        /// Which built-in brush picture a `brush` image shading element uses.
+        brush: BrushImage,
         /// The place of the shading element in the stack, from -1000000 to
         /// 1000000. A higher priority draws over a lower one.
         priority: f64,

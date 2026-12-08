@@ -1738,6 +1738,7 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
   - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
+  - `ShadingElement::uses_tool_image` selects elements that read a connected node input texture. Clip and Brush elements resolve their float RGBA fills inside `burn::inked` with `Lru` and `ByBytes` caches.
   - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.

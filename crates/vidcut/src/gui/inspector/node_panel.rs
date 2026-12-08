@@ -72,7 +72,7 @@ use super::nodes::{
     FILLS, Sight, TRANSFORM_ROWS, background_rows, center_row, channels_folded, channels_row,
     fill_label, fixed_row, font_row, hooks, ink_row, keyed_row, mandelbrot_rows, node_effect,
     node_set, node_slot, node_value, node_value_of, noise_rows, number_row, order_row, part_keyed,
-    part_of, passes_row, plasma_rows, shading_rows, sky_rows, slot_node, style_row,
+    part_of, passes_row, plasma_rows, shading_rows, sky_rows, slot_node, style_row, tab_rows,
     text_layout_rows, text_row, transform_level,
 };
 
@@ -187,6 +187,7 @@ pub(super) fn node_rows(
             value(ui, acts, V::VerticalJustify, "V Justify");
             value(ui, acts, V::HorizontalAnchor, "H Anchor");
             value(ui, acts, V::HorizontalJustify, "H Justify");
+            tab_rows(ui, (slot, &n.name), t, acts);
             text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::CenterZ, "Center Z");

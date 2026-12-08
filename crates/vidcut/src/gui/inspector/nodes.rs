@@ -12,7 +12,9 @@ use vidcut_core::model::Background;
 use vidcut_core::model::BackgroundFill;
 use vidcut_core::model::Blur;
 use vidcut_core::model::BorderLevel;
+use vidcut_core::model::BrushImage;
 use vidcut_core::model::CircleShape;
+use vidcut_core::model::ClipExtend;
 use vidcut_core::model::ColorType;
 use vidcut_core::model::Composition;
 use vidcut_core::model::Connect;
@@ -28,6 +30,7 @@ use vidcut_core::model::GradientStop;
 use vidcut_core::model::GradientType;
 use vidcut_core::model::ImageEdges;
 use vidcut_core::model::ImageSampling;
+use vidcut_core::model::ImageSource;
 use vidcut_core::model::InterpolationSpace;
 use vidcut_core::model::JoinStyle;
 use vidcut_core::model::Mandelbrot;
@@ -45,6 +48,8 @@ use vidcut_core::model::ShadingElement;
 use vidcut_core::model::ShadingMapping;
 use vidcut_core::model::SortBy;
 use vidcut_core::model::SubPixel;
+use vidcut_core::model::TabAlignment;
+use vidcut_core::model::TabStop;
 use vidcut_core::model::TextLayout;
 use vidcut_core::model::TextPlus;
 use vidcut_core::model::Tool;
@@ -608,7 +613,8 @@ pub(super) fn text_row(
     let field = ui.add(
         egui::TextEdit::multiline(&mut text)
             .desired_rows(3)
-            .desired_width(NAME_WIDTH),
+            .desired_width(NAME_WIDTH)
+            .lock_focus(true),
     );
     if field.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
@@ -672,6 +678,114 @@ pub(super) fn ink_row(ui: &mut egui::Ui, slot: usize, s: &ShadingElement, acts: 
     }
     if reset(ui, set) {
         acts.push(element_set(slot, s.element, "color", json!(s.usual_ink())));
+    }
+    ui.end_row();
+}
+
+pub(super) fn tab_rows(
+    ui: &mut egui::Ui,
+    (slot, name): (usize, &str),
+    t: &TextPlus,
+    acts: &mut Vec<Act>,
+) {
+    let id = ui.make_persistent_id(("inspector-text-tab", slot, name));
+    let mut picked = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
+    if !t.tabs.is_empty() && picked >= t.tabs.len() {
+        picked = t.tabs.len() - 1;
+    }
+    label(ui, "Tab Stops", !t.tabs.is_empty());
+    ui.horizontal(|ui| {
+        for i in 0..t.tabs.len() {
+            if ui
+                .selectable_label(i == picked, (i + 1).to_string())
+                .clicked()
+            {
+                picked = i;
+            }
+        }
+        let can_add = t.tabs.len() < TextPlus::TABS;
+        if ui
+            .add_enabled(can_add, egui::Button::new("+"))
+            .on_hover_text("Add Tab Stop")
+            .clicked()
+        {
+            let mut next = t.tabs.clone();
+            let pos = TextPlus::usual_tab_position(next.len());
+            next.push(TabStop {
+                position: pos,
+                ..TabStop::default()
+            });
+            picked = next.len() - 1;
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+        if !t.tabs.is_empty() && ui.button("-").on_hover_text("Remove Tab Stop").clicked() {
+            let mut next = t.tabs.clone();
+            next.remove(picked);
+            picked = picked.min(next.len().saturating_sub(1));
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+    });
+    if reset(ui, !t.tabs.is_empty()) {
+        picked = 0;
+        acts.push(node_set(slot, "tabs", json!([])));
+    }
+    ui.data_mut(|d| d.insert_temp(id, picked));
+    ui.end_row();
+    let Some(stop) = t.tabs.get(picked).copied() else {
+        return;
+    };
+    let (lo, hi) = TextPlus::VALUES;
+    let usual_pos = TextPlus::usual_tab_position(picked);
+    label(ui, "Tab Position", stop.position != usual_pos);
+    let pos_id = ui.make_persistent_id(("inspector-text-tab-pos", slot, name, picked));
+    let mut pos = ui
+        .data(|d| d.get_temp::<f64>(pos_id))
+        .unwrap_or(stop.position);
+    let field = ui.add_sized(
+        [FIELD_WIDTH, 18.0],
+        egui::DragValue::new(&mut pos)
+            .speed(0.005)
+            .range(lo..=hi)
+            .fixed_decimals(3),
+    );
+    if field.dragged() {
+        ui.data_mut(|d| d.insert_temp(pos_id, pos));
+    }
+    if field.drag_stopped() || (field.changed() && !field.dragged()) {
+        ui.data_mut(|d| d.remove::<f64>(pos_id));
+        if pos != stop.position {
+            let mut next = t.tabs.clone();
+            next[picked].position = pos;
+            acts.push(node_set(slot, "tabs", json!(next)));
+        }
+    }
+    if reset(ui, stop.position != usual_pos) {
+        ui.data_mut(|d| d.remove::<f64>(pos_id));
+        let mut next = t.tabs.clone();
+        next[picked].position = usual_pos;
+        acts.push(node_set(slot, "tabs", json!(next)));
+    }
+    ui.end_row();
+    label(ui, "Tab Alignment", stop.alignment != TabAlignment::Left);
+    egui::ComboBox::from_id_salt(("inspector-text-tab-align", slot, name, picked))
+        .selected_text(stop.alignment.label())
+        .show_ui(ui, |ui| {
+            for a in TabAlignment::ALL {
+                if ui
+                    .selectable_label(a == stop.alignment, a.label())
+                    .clicked()
+                    && a != stop.alignment
+                {
+                    let mut next = t.tabs.clone();
+                    next[picked].alignment = a;
+                    acts.push(node_set(slot, "tabs", json!(next)));
+                }
+            }
+        });
+    if reset(ui, stop.alignment != TabAlignment::Left) {
+        let mut next = t.tabs.clone();
+        next[picked].alignment = TabAlignment::Left;
+        acts.push(node_set(slot, "tabs", json!(next)));
     }
     ui.end_row();
 }
@@ -791,6 +905,71 @@ pub(super) fn element_name_row(
     ui.end_row();
 }
 
+fn clip_image_rows(
+    ui: &mut egui::Ui,
+    (slot, name): (usize, &str),
+    s: &ShadingElement,
+    own: &mut Vec<Act>,
+) {
+    let now = s.file().unwrap_or("");
+    let set = !now.is_empty();
+    label(ui, "Clip File", set);
+    ui.horizontal(|ui| {
+        let id = ui.make_persistent_id(("inspector-shading-clip-file", slot, name, s.element));
+        let typed = ui.data_mut(|d| d.get_temp::<String>(id));
+        let mut text = typed.unwrap_or_else(|| now.to_string());
+        let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(NAME_WIDTH - 56.0));
+        if field.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+        if field.lost_focus() && text != now {
+            own.push(node_set(slot, "image_file", json!(text)));
+        }
+        if ui.button("Browse").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title("Choose Image or Clip")
+                .pick_file()
+        {
+            own.push(node_set(slot, "image_file", json!(path.to_string_lossy())));
+        }
+    });
+    if reset(ui, set) {
+        own.push(node_set(slot, "image_file", json!("")));
+    }
+    ui.end_row();
+    let offset = s.offset_frame();
+    label(ui, "Clip Offset", offset != 0);
+    let (lo, hi) = ShadingElement::CLIP_OFFSETS;
+    let off_id = ui.make_persistent_id(("inspector-shading-clip-offset", slot, name, s.element));
+    let mut val = ui.data(|d| d.get_temp::<i64>(off_id)).unwrap_or(offset);
+    let field = ui.add_sized(
+        [FIELD_WIDTH, 18.0],
+        egui::DragValue::new(&mut val).speed(1.0).range(lo..=hi),
+    );
+    if field.dragged() {
+        ui.data_mut(|d| d.insert_temp(off_id, val));
+    }
+    if field.drag_stopped() || (field.changed() && !field.dragged()) {
+        ui.data_mut(|d| d.remove::<i64>(off_id));
+        if val != offset {
+            own.push(node_set(slot, "clip_offset", json!(val)));
+        }
+    }
+    if reset(ui, offset != 0) {
+        ui.data_mut(|d| d.remove::<i64>(off_id));
+        own.push(node_set(slot, "clip_offset", json!(0)));
+    }
+    ui.end_row();
+    let extends = (
+        &ClipExtend::ALL[..],
+        ClipExtend::label as fn(ClipExtend) -> &'static str,
+    );
+    let now = (s.extend(), ClipExtend::default());
+    choice_row(ui, (slot, "Clip Extend", "clip_extend"), now, extends, own);
+}
+
 pub(super) fn shading_rows(
     ui: &mut egui::Ui,
     i: &Inspector,
@@ -891,6 +1070,33 @@ pub(super) fn shading_rows(
             gradient_rows(ui, (slot, &name), stops, &mut own);
         }
         ColorType::Image => {
+            let sources = (
+                &ImageSource::ALL[..],
+                ImageSource::label as fn(ImageSource) -> &'static str,
+            );
+            let now = (s.source(), ImageSource::default());
+            choice_row(
+                ui,
+                (slot, "Image Source", "image_source"),
+                now,
+                sources,
+                &mut own,
+            );
+            match s.source() {
+                ImageSource::Tool => {}
+                ImageSource::Clip => {
+                    clip_image_rows(ui, (slot, &n.name), &s, &mut own);
+                }
+                ImageSource::Brush => {
+                    let brushes = (
+                        &BrushImage::ALL[..],
+                        BrushImage::label as fn(BrushImage) -> &'static str,
+                    );
+                    let now = (s.brush_image(), BrushImage::default());
+                    choice_row(ui, (slot, "Brush", "brush"), now, brushes, &mut own);
+                    ink_row(ui, slot, &s, &mut own);
+                }
+            }
             let samplings = (
                 &ImageSampling::ALL[..],
                 ImageSampling::label as fn(ImageSampling) -> &'static str,
