@@ -1,16 +1,16 @@
 # Edit page
 
 - The Audio Transitions bin of the Effects Library: the crossfades (p. 803).
-- The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
-- Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805).
-- Measure a click and a double-click on a row of the Edit Index.
+- The sort menu of the bin list of the Effects Library (p. 802). Measure its categories. (Resolve GUI)
+- Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805). (Resolve GUI)
+- Measure a click and a double-click on a row of the Edit Index. (Resolve GUI)
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline mode of the Source Viewer: the offline reference clip of a timeline, synced playback and the Offset field (pp. 474–476, 815).
 - The Annotations and Immersive modes of the Source Viewer.
-- Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
-- Measure Display Scaled Waveforms (p. 847).
-- Measure whether a project keeps the track heights of each timeline after it opens again.
-- Measure the first state of the four Audio View Options (p. 847).
+- Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815). (Resolve GUI)
+- Measure Display Scaled Waveforms (p. 847). (Resolve GUI)
+- Measure whether a project keeps the track heights of each timeline after it opens again. (Resolve GUI)
+- Measure the first state of the four Audio View Options (p. 847). (Resolve GUI)
 - A horizontal scroll bar under the timeline, with a mark for the playhead out of view (pp. 824, 853).
 - A drag of the source destination controls, and their keys (pp. 896–897).
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
@@ -18,41 +18,41 @@
 - The track color in the Mixer and the audio meters (p. 823).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
-- Measure a drop from the Media Pool with Ctrl or Shift held.
-- Measure an Overwrite with split marks over clips: the frames of the range outside each part.
-- Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
-- Measure a drop with split marks where the other part would start before frame 0.
-- Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks.
-- Measure Match Frame from the Timeline Viewer when the file has split marks.
-- Measure a new take from a Media Pool clip with split marks.
-- Measure Show Preview Marks in a new project.
-- Measure an edit with an implied timeline In before frame 0.
-- Measure the preview mark of an implied source In before the start of the media.
+- Measure a drop from the Media Pool with Ctrl or Shift held. (Resolve GUI)
+- Measure an Overwrite with split marks over clips: the frames of the range outside each part. (Resolve GUI)
+- Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler. (Resolve GUI)
+- Measure a drop with split marks where the other part would start before frame 0. (Resolve GUI)
+- Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks. (Resolve GUI)
+- Measure Match Frame from the Timeline Viewer when the file has split marks. (Resolve GUI)
+- Measure a new take from a Media Pool clip with split marks. (Resolve GUI)
+- Measure Show Preview Marks in a new project. (Resolve GUI)
+- Measure an edit with an implied timeline In before frame 0. (Resolve GUI)
+- Measure the preview mark of an implied source In before the start of the media. (Resolve GUI)
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
-- Measure more drops above the top video track with an audio track of the number of the new video track.
-- Measure Replace with the playhead before the first clip and after the last clip of a track.
-- Measure a drag of several pool clips onto the overlay of the Timeline Viewer.
-- Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
+- Measure more drops above the top video track with an audio track of the number of the new video track. (Resolve GUI)
+- Measure Replace with the playhead before the first clip and after the last clip of a track. (Resolve GUI)
+- Measure a drag of several pool clips onto the overlay of the Timeline Viewer. (Resolve GUI)
+- Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind. (Resolve GUI)
 - A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
-- Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
+- Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline. (Resolve GUI)
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
-- Measure the playhead after a gap ripple. It moved with the edge in one try.
-- Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off.
-- Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off.
+- Measure the playhead after a gap ripple. It moved with the edge in one try. (Resolve GUI)
+- Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off. (Resolve GUI)
+- Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off. (Resolve GUI)
 - With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
-- Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
-- Measure the first state of Ripple Timeline in the Inspector of the Edit page.
-- Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was.
+- Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page. (Resolve GUI)
+- Measure the first state of Ripple Timeline in the Inspector of the Edit page. (Resolve GUI)
+- Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was. (Resolve GUI)
 - The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110).
-- Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
-- Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
-- Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
+- Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110). (Resolve GUI)
+- Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112). (Resolve GUI)
+- Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113). (Resolve GUI)
+- Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113). (Resolve GUI)
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Measure the first current color of the Flag button.
+- Measure the first current color of the Flag button. (Resolve GUI)
 - Measure whether an OTIO file keeps the flags of a clip.
 - Timelines as takes of a take selector.
 - Nested timelines in the Source Viewer: a double-click, a drag into it, In and Out, and Swap Timeline and Source Viewer (p. 1056).
@@ -63,39 +63,39 @@
 - Decompose in Place of the subtitles of a nested timeline (p. 1058).
 - The subtitles and the timeline grade of a nested timeline on its clip.
 - A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
-- Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
+- Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit. (Resolve GUI)
 - The Timelines browser, the Metadata Editor and the Sound Library on the second screen of Dual Screen (pp. 831–832).
 - Primary Display on Linux: the names and the places of the monitors.
-- Measure the names in Primary Display on another PC, with other monitors (p. 58).
+- Measure the names in Primary Display on another PC, with other monitors (p. 58). (Resolve GUI)
 - Dual Screen on the Media, Effects, Color and Audio pages (p. 57).
-- Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
-- Measure whether the Dual Screen layout stays after a restart.
+- Measure Dual Screen on one 16:9 monitor (pp. 57, 831). (Resolve GUI)
+- Measure whether the Dual Screen layout stays after a restart. (Resolve GUI)
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
-- Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
+- Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6). (Resolve GUI)
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.
-- Measure whether the Duration field of the Speed tool takes a typed value (p. 769).
-- Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
-- Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
-- Measure one side with a Ctrl+clicked edit on each page.
-- Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
-- Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
-- Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
-- Measure Shift+`,` as a key on each page, with a US keyboard layout.
-- Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
-- Measure Delete on a through edit whose linked parts do not join, for example with the picture of one part off.
-- Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
+- Measure whether the Duration field of the Speed tool takes a typed value (p. 769). (Resolve GUI)
+- Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases). (Resolve GUI)
+- Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page. (Resolve GUI)
+- Measure one side with a Ctrl+clicked edit on each page. (Resolve GUI)
+- Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip. (Resolve GUI)
+- Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip. (Resolve GUI)
+- Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it. (Resolve GUI)
+- Measure Shift+`,` as a key on each page, with a US keyboard layout. (Resolve GUI)
+- Measure Delete on a through edit whose parts have another speed, other settings or a dissolve. (Resolve GUI)
+- Measure Delete on a through edit whose linked parts do not join, for example with the picture of one part off. (Resolve GUI)
+- Measure a lift and a delete with Ripple On off of a clip with a part on a locked track. (Resolve GUI)
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
-- Measure Delete Track on a locked track and on a pair with a locked track, on each page.
+- Measure Delete Track on a locked track and on a pair with a locked track, on each page. (Resolve GUI)
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure a Trim tool ripple with edits within 1 second before and after the old Out or In on another track.
-- Measure a Trim tool ripple on another track with only an edit after the old Out or In, and with a longer In.
+- Measure a Trim tool ripple with edits within 1 second before and after the old Out or In on another track. (Resolve GUI)
+- Measure a Trim tool ripple on another track with only an edit after the old Out or In, and with a longer In. (Resolve GUI)
 - The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
-- Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
-- Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
-- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
+- Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape. (Resolve GUI)
+- Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient. (Resolve GUI)
+- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page. (Resolve GUI)
+- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them. (Resolve GUI)
 - Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
-- Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
-- Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
+- Measure Insert and Place On Top with a lone timeline Out and more picture-only files. (Resolve GUI)
+- Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead. (Resolve GUI)
 - The Edit page timeline scrolls to show the clip that Ctrl+Up or Ctrl+Down selects.

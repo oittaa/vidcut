@@ -1,3 +1,3 @@
 # Float pictures
 
-- ProRes 4444, ProRes 4444 XQ and DNxHR 444 cache files: keep the values outside 0..1 with the curve of [X24](../deviations.md#x24-prores-4444-and-dnxhr-444-render-cache-files-hold-only-01). This needs 12-bit input in FFmpeg's ProRes and DNxHR encoders. First measure the ends of that curve and color patches.
+- ProRes 4444, ProRes 4444 XQ and DNxHR 444 cache files: keep the values outside 0..1 with the curve of [X24](../deviations.md#x24-prores-4444-and-dnxhr-444-render-cache-files-hold-only-01). This needs 12-bit input in FFmpeg's ProRes and DNxHR encoders. First measure the ends of that curve and color patches. (Resolve GUI)
