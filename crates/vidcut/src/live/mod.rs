@@ -180,7 +180,33 @@ pub enum GuiChange {
     },
     ColorGroup(String),
     PageTime(PageTime),
+    Keyframes {
+        tab_filter: Option<vidcut_core::request::KeyframeFilter>,
+        tray_filter: Option<vidcut_core::request::KeyframeFilter>,
+        params: Option<Vec<vidcut_core::request::KeyParam>>,
+        ruler: Option<vidcut_core::request::TimeRulerUnit>,
+        reset: bool,
+    },
     StackedTimelines(StackedTimelinesChange),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KeyframesState {
+    pub tab_filter: vidcut_core::request::KeyframeFilter,
+    pub tray_filter: vidcut_core::request::KeyframeFilter,
+    pub params: Vec<vidcut_core::request::KeyParam>,
+    pub ruler: vidcut_core::request::TimeRulerUnit,
+}
+
+impl Default for KeyframesState {
+    fn default() -> Self {
+        Self {
+            tab_filter: vidcut_core::request::KeyframeFilter::All,
+            tray_filter: vidcut_core::request::KeyframeFilter::Keyed,
+            params: Vec::new(),
+            ruler: vidcut_core::request::TimeRulerUnit::Seconds,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -348,6 +374,7 @@ pub struct GuiState {
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
     pub automation_pencil: bool,
     pub elastic_view: Option<String>,
+    pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
 }
 
@@ -4469,6 +4496,22 @@ impl Live {
                 }
                 let time = PageTime { at, fast, speed };
                 self.gui_change(vec![GuiChange::PageTime(time)], |s| json!(s))
+            }
+            Request::GuiKeyframes {
+                tab_filter,
+                tray_filter,
+                params,
+                ruler,
+                reset,
+            } => {
+                let change = GuiChange::Keyframes {
+                    tab_filter,
+                    tray_filter,
+                    params,
+                    ruler,
+                    reset,
+                };
+                self.gui_change(vec![change], |s| json!(s))
             }
             Request::GuiState {} => self.gui_change(Vec::new(), |s| json!(s)),
             Request::GuiOnly {

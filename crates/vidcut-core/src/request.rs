@@ -7640,6 +7640,25 @@ pub enum Request {
         #[serde(default)]
         speed: Option<f64>,
     },
+    /// The display options of the Keyframes tab and the keyframe tray.
+    /// `tab_filter` and `tray_filter` choose which parameter tracks show.
+    /// `params` sets the parameters shown when a filter is `selected`.
+    /// `ruler` sets the time ruler unit of the Keyframes tab (`seconds` or
+    /// `frames`). `reset` restores the Keyframe UI options to their defaults.
+    /// Each value left out stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.keyframes")]
+    GuiKeyframes {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_filter: Option<KeyframeFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tray_filter: Option<KeyframeFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<Vec<KeyParam>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ruler: Option<TimeRulerUnit>,
+        #[serde(default)]
+        reset: bool,
+    },
     /// What only the GUI keeps: the page, the clip of the effects page, its
     /// nodes selected, its viewers and its playhead (`time`, in frames from
     /// the In), the
@@ -10213,6 +10232,32 @@ impl GroupGrade {
     }
 }
 
+/// Which parameter tracks show in the Keyframes tab or the keyframe tray.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyframeFilter {
+    /// Every parameter track of the clip.
+    #[default]
+    All,
+    /// Only the tracks that have keyframes.
+    Keyed,
+    /// Every non-audio parameter track.
+    Video,
+    /// Only the parameters chosen in `params`.
+    Selected,
+}
+
+/// The unit of the time ruler in the Keyframes tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeRulerUnit {
+    /// Timecode (`HH:MM:SS:FF`).
+    #[default]
+    Seconds,
+    /// Frame numbers.
+    Frames,
+}
+
 /// A window `gui.show` opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -10281,7 +10326,7 @@ pub enum GuiPanel {
     /// On the other pages it takes the Media tab's place.
     Keyframes,
     /// The keyframe tray under the timeline's tracks: the keyed values of
-    /// the first selected clip, on the timeline's time.
+    /// the selected clips, on the timeline's time.
     KeyframeTray,
     /// The Keyframes tab in a window of its own, on the Edit page. Closing
     /// it puts the tab back in its panel.
@@ -11148,6 +11193,10 @@ patch_struct! {
         /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
         /// from 0 to 1.
         blend: f64,
+        /// On, a Color Space Transform node divides RGB by alpha before the
+        /// transform and multiplies by alpha afterward. Off, it transforms raw
+        /// premultiplied RGB.
+        pre_divide_post_multiply: bool,
         /// On, with a mask on its effect mask, a tool works on the full picture,
         /// and its picture is then multiplied by the masks and by its `blend`:
         /// outside the masks, it is clear. With no mask, and on a `tracker`, it
@@ -12136,8 +12185,7 @@ patch_struct! {
         /// and HLG gammas is 203 nits, not 100.
         diffuse_white_203: bool,
         /// Whether a Color Space Transform uses the standard HDR conversion.
-        /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
-        /// does nothing while the forward OOTF is on.
+        /// Off, an OOTF of an HLG gamma is the HLG OOTF.
         hdr_standard_conversion: bool,
     }
 
@@ -13025,6 +13073,7 @@ impl Request {
                 | Self::GuiSplitScreen { .. }
                 | Self::GuiViewers { .. }
                 | Self::GuiPageTime { .. }
+                | Self::GuiKeyframes { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
                 | Self::GuiAutomation { .. }

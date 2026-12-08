@@ -1,18 +1,17 @@
 use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Stretch, Style, Weight,
-    Wrap, fontdb,
+    Attrs, Buffer, CacheKeyFlags, Family, Metrics, Shaping, Stretch, Style, Weight, Wrap, fontdb,
 };
 use std::ops::Range;
 
 use vidcut_core::model::{
     Appearance, Background, BorderLevel, ColorType, CurvePoint, FitCharacters, GradientStop,
     ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MappingLevel, RotationOrder,
-    ShadingElement, ShadingMapping, SortBy, TextLayout, TextPlus,
+    ShadingElement, ShadingMapping, SortBy, TextLayout, TextPlus, TitlePart,
 };
 
 use super::{
-    Fonts, Letter, Letters, emoji_split, face_of, fonts, installed, installed_usual, plain_key,
-    straightened, with_face_weight,
+    Fonts, Letter, Letters, emoji_split, face_of, font_location, fonts, installed, installed_usual,
+    layout_runs, plain_key, straightened, varied_layouts, with_face_weight,
 };
 
 const LINE: f64 = 0.8;
@@ -267,10 +266,21 @@ fn face_parts(style: &str) -> (Weight, Style, Stretch) {
     (weight, slant, stretch)
 }
 
-fn heights(system: &FontSystem, id: fontdb::ID) -> Option<[f64; 3]> {
+fn heights(f: &Fonts, id: fontdb::ID, weight: Weight) -> Option<[f64; 3]> {
+    use skrifa::MetadataProvider;
     use skrifa::raw::TableProvider;
-    system.db().with_face_data(id, |data, index| {
+    f.system.db().with_face_data(id, |data, index| {
         let font = skrifa::FontRef::from_index(data, index).ok()?;
+        if f.variations.contains_key(&id) {
+            let location = font_location(&f.variations, id, &font, weight);
+            let m = font.metrics(skrifa::instance::Size::unscaled(), &location);
+            let (upm, ascent, descent) = (
+                f64::from(m.units_per_em),
+                f64::from(m.ascent),
+                f64::from(-m.descent),
+            );
+            return (upm > 0.0 && ascent + descent > 0.0).then_some([upm, ascent, descent]);
+        }
         let upm = f64::from(font.head().ok()?.units_per_em());
         let hhea = font.hhea().ok()?;
         let ascent = f64::from(hhea.ascender().to_i16());
@@ -1380,7 +1390,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         .stretch(stretch)
         .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
     let attrs = with_face_weight(&f.system, attrs);
-    let [upm, ascent, descent] = heights(&f.system, face_of(&f.system, &attrs)?)?;
+    let [upm, ascent, descent] = heights(f, face_of(&f.system, &attrs)?, attrs.weight)?;
     let line = LINE * size * w;
     let em = line * upm / (ascent + descent);
     let top = em - em * descent / upm;
@@ -1396,6 +1406,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         None,
     );
     buffer.shape_until_scroll(&mut f.system, false);
+    let varied = varied_layouts(f, &buffer, None, Wrap::None, None);
     let mut starts = Vec::with_capacity(buffer.lines.len());
     let mut n = 0;
     for l in &buffer.lines {
@@ -1405,7 +1416,7 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     let mut paragraphs: Vec<Vec<Shaped>> =
         (0..buffer.lines.len().max(1)).map(|_| Vec::new()).collect();
     let mut backward = vec![false; paragraphs.len()];
-    for run in buffer.layout_runs() {
+    for run in layout_runs(&buffer, varied.as_deref()) {
         let Some(own) = paragraphs.get_mut(run.line_i) else {
             continue;
         };
@@ -1588,6 +1599,7 @@ pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
         })
         .collect();
     Some(Letters {
+        part: TitlePart::Whole,
         letters,
         pivot: middle.map(|v| v as f32),
         stretch: 1.0,
@@ -1727,7 +1739,7 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
                         Some(None) => continue,
                         s => s.flatten(),
                     };
-                    let Some(path) = f.cache.get_outline_commands(&mut f.system, glyph.key) else {
+                    let Some(path) = f.outline_commands(glyph.key) else {
                         continue;
                     };
                     let own_axis = Some([middle, base]);
@@ -2084,5 +2096,38 @@ mod tests {
             .count();
         assert!(interior > 0);
         assert_eq!(nonzero_in_halo, 0);
+    }
+
+    #[test]
+    fn text_plus_variable_width_face_is_narrower_than_default() {
+        use vidcut_core::model::TextPlus;
+        let has_bahn = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            super::installed(&f, "Bahnschrift Condensed").is_some()
+                && super::installed(&f, "Bahnschrift").is_some()
+        };
+        if !has_bahn {
+            return;
+        }
+        let condensed = TextPlus {
+            text: "Sample".into(),
+            font: Some("Bahnschrift Condensed".into()),
+            size: Some(0.15),
+            ..TextPlus::default()
+        };
+        let regular = TextPlus {
+            font: Some("Bahnschrift".into()),
+            ..condensed.clone()
+        };
+        let l_cond = super::text_plus_letters(&super::Arrangement::of(&condensed, (640, 360)))
+            .expect("condensed letters");
+        let l_reg = super::text_plus_letters(&super::Arrangement::of(&regular, (640, 360)))
+            .expect("regular letters");
+        let span = |l: &super::Letters| {
+            let x0 = l.letters.iter().map(|c| c.x[0]).fold(f32::MAX, f32::min);
+            let x1 = l.letters.iter().map(|c| c.x[1]).fold(f32::MIN, f32::max);
+            x1 - x0
+        };
+        assert!(span(&l_cond) < span(&l_reg));
     }
 }

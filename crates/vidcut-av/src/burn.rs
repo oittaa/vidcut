@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Fallback, Family, Font, FontSystem,
-    LayoutGlyph, LayoutRun, Metrics, PlatformFallback, Renderer, Shaping, Style, SwashCache,
-    SwashContent, UnderlineStyle, Weight, Wrap, fontdb,
+    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Fallback, Family, FontSystem,
+    LayoutGlyph, LayoutLine, LayoutRun, Metrics, PlatformFallback, Renderer, Shaping, Style,
+    SwashCache, SwashContent, UnderlineStyle, Weight, Wrap, fontdb,
 };
 use unicode_properties::{EmojiStatus, UnicodeEmoji};
 use unicode_script::{Script, UnicodeScript};
@@ -72,6 +73,7 @@ pub struct Letter {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Letters {
+    pub part: TitlePart,
     pub letters: Vec<Letter>,
     pub pivot: [f32; 2],
     pub stretch: f32,
@@ -94,9 +96,13 @@ impl Sprite {
 
 const GLYPH_BYTES: usize = 64 << 20;
 
+type AxisCoords = Vec<([u8; 4], f32)>;
+type Variations = HashMap<fontdb::ID, AxisCoords>;
+
 struct Fonts {
     system: FontSystem,
     cache: SwashCache,
+    variations: Variations,
 }
 
 impl Fonts {
@@ -110,6 +116,132 @@ impl Fonts {
             self.cache.outline_command_cache.clear();
         }
     }
+
+    fn outline_commands(&mut self, key: CacheKey) -> Option<&[zeno::Command]> {
+        if !self.variations.contains_key(&key.font_id) {
+            return self.cache.get_outline_commands(&mut self.system, key);
+        }
+        self.cache
+            .outline_command_cache
+            .entry(key)
+            .or_insert_with(|| varied_outline(&self.system, &self.variations, key))
+            .as_deref()
+    }
+}
+
+fn font_location(
+    variations: &Variations,
+    id: fontdb::ID,
+    font: &skrifa::FontRef<'_>,
+    weight: Weight,
+) -> skrifa::instance::Location {
+    use skrifa::MetadataProvider;
+    let mut settings: Vec<(skrifa::Tag, f32)> = variations
+        .get(&id)
+        .into_iter()
+        .flatten()
+        .map(|&(tag, at)| (skrifa::Tag::new(&tag), at))
+        .collect();
+    settings.push((skrifa::Tag::new(b"wght"), f32::from(weight.0)));
+    font.axes().location(settings)
+}
+
+fn shaper_location(
+    variations: &Variations,
+    id: fontdb::ID,
+    font: &cosmic_text::skrifa::FontRef<'_>,
+    weight: Weight,
+) -> cosmic_text::skrifa::instance::Location {
+    use cosmic_text::skrifa::{MetadataProvider, Tag};
+    let mut settings: Vec<(Tag, f32)> = variations
+        .get(&id)
+        .into_iter()
+        .flatten()
+        .map(|&(tag, at)| (Tag::new(&tag), at))
+        .collect();
+    settings.push((Tag::new(b"wght"), f32::from(weight.0)));
+    font.axes().location(settings)
+}
+
+struct PathPen {
+    path: Vec<zeno::Command>,
+    skew: f32,
+}
+
+impl PathPen {
+    fn at(&self, x: f32, y: f32) -> zeno::Vector {
+        zeno::Vector::new(x + y * self.skew, y)
+    }
+}
+
+impl skrifa::outline::OutlinePen for PathPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.push(zeno::Command::MoveTo(self.at(x, y)));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.push(zeno::Command::LineTo(self.at(x, y)));
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.path
+            .push(zeno::Command::QuadTo(self.at(cx0, cy0), self.at(x, y)));
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.path.push(zeno::Command::CurveTo(
+            self.at(cx0, cy0),
+            self.at(cx1, cy1),
+            self.at(x, y),
+        ));
+    }
+
+    fn close(&mut self) {
+        self.path.push(zeno::Command::Close);
+    }
+}
+
+fn varied_outline(
+    system: &FontSystem,
+    variations: &Variations,
+    key: CacheKey,
+) -> Option<Box<[zeno::Command]>> {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::Size;
+    use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions};
+    let size = f32::from_bits(key.font_size_bits);
+    let skew = if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+        14.0_f32.to_radians().tan()
+    } else {
+        0.0
+    };
+    system
+        .db()
+        .with_face_data(key.font_id, |data, index| {
+            let font = skrifa::FontRef::from_index(data, index).ok()?;
+            let location = font_location(variations, key.font_id, &font, key.font_weight);
+            let outlines = font.outline_glyphs();
+            let glyph = outlines.get(skrifa::GlyphId::from(key.glyph_id))?;
+            let mut pen = PathPen {
+                path: Vec::new(),
+                skew,
+            };
+            let hinted = !key.flags.contains(CacheKeyFlags::DISABLE_HINTING);
+            let drawn = if hinted
+                && let Ok(instance) = HintingInstance::new(
+                    &outlines,
+                    Size::new(size),
+                    &location,
+                    HintingOptions::default(),
+                ) {
+                glyph.draw(DrawSettings::hinted(&instance, false), &mut pen)
+            } else {
+                glyph.draw(DrawSettings::unhinted(Size::new(size), &location), &mut pen)
+            };
+            drawn.ok()?;
+            Some(pen.path.into_boxed_slice())
+        })
+        .flatten()
 }
 
 fn installed_usual(system: &FontSystem) -> Option<&'static str> {
@@ -132,7 +264,7 @@ fn family_names(data: &[u8], index: u32) -> Vec<String> {
     })
 }
 
-fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16)> {
+fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16, AxisCoords)> {
     use skrifa::MetadataProvider;
     use skrifa::raw::TableProvider;
     use skrifa::raw::tables::stat::{AxisValue, AxisValueTableFlags};
@@ -179,13 +311,12 @@ fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16)> {
                 .map(|axis| axis.tag())
                 .zip(instance.user_coords())
                 .collect();
-            let moved = axes
+            let extras: Vec<([u8; 4], f32)> = axes
                 .iter()
                 .zip(&coords)
-                .any(|(axis, &(tag, at))| tag != wght && at != axis.default_value());
-            if moved {
-                return None;
-            }
+                .filter(|(axis, (tag, at))| *tag != wght && *at != axis.default_value())
+                .map(|(_, &(tag, at))| (tag.to_be_bytes(), at))
+                .collect();
             let weight = coords
                 .iter()
                 .find(|(tag, _)| *tag == wght)
@@ -214,31 +345,42 @@ fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16)> {
             Some((
                 family.chars().take(FAMILY_NAME_MOST).collect(),
                 weight.round() as u16,
+                extras,
             ))
         })
         .collect()
 }
 
-fn add_instance_faces(db: &mut fontdb::Database) {
-    let added: Vec<fontdb::FaceInfo> = db
+fn add_instance_faces(db: &mut fontdb::Database) -> Variations {
+    let added: Vec<(fontdb::FaceInfo, AxisCoords)> = db
         .faces()
         .flat_map(|face| {
             let names = db
                 .with_face_data(face.id, instance_names)
                 .unwrap_or_default();
-            names.into_iter().filter_map(move |(name, weight)| {
+            names.into_iter().filter_map(move |(name, weight, extras)| {
                 let known = face.families.iter().any(|(n, _)| *n == name);
-                (!known).then(|| fontdb::FaceInfo {
-                    families: vec![(name, fontdb::Language::Unknown)],
-                    weight: Weight(weight),
-                    ..face.clone()
+                (!known).then(|| {
+                    (
+                        fontdb::FaceInfo {
+                            families: vec![(name, fontdb::Language::Unknown)],
+                            weight: Weight(weight),
+                            ..face.clone()
+                        },
+                        extras,
+                    )
                 })
             })
         })
         .collect();
-    for face in added {
-        db.push_face_info(face);
+    let mut variations = Variations::new();
+    for (face, extras) in added {
+        let id = db.push_face_info(face);
+        if !extras.is_empty() {
+            variations.insert(id, extras);
+        }
     }
+    variations
 }
 
 fn add_family_names(db: &mut fontdb::Database) {
@@ -309,7 +451,7 @@ fn fonts() -> &'static Mutex<Fonts> {
     FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
         add_family_names(&mut db);
-        add_instance_faces(&mut db);
+        let variations = add_instance_faces(&mut db);
         let fallback = Linked::new(&locale);
         let mut system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         if let Some(name) = installed_usual(&system) {
@@ -318,6 +460,7 @@ fn fonts() -> &'static Mutex<Fonts> {
         Mutex::new(Fonts {
             system,
             cache: SwashCache::new(),
+            variations,
         })
     })
 }
@@ -604,17 +747,30 @@ impl Rules<'_> {
         Title::small_size(f64::from(px), f64::from(self.scale())) as f32
     }
 
-    fn tracked(&self, system: &mut FontSystem, attrs: &Attrs<'_>, tracking: f32, full: f32) -> f32 {
+    fn tracked(
+        &self,
+        system: &mut FontSystem,
+        variations: &Variations,
+        attrs: &Attrs<'_>,
+        tracking: f32,
+        full: f32,
+    ) -> f32 {
         if tracking == 0.0 {
             return 0.0;
         }
         let scale = self.scale();
         let unzoomed = full / scale;
-        let letter = letter_x_width(system, attrs, unzoomed).unwrap_or(unzoomed);
+        let letter = letter_x_width(system, variations, attrs, unzoomed).unwrap_or(unzoomed);
         Title::tracking_pixels(f64::from(tracking), f64::from(letter)) as f32 * scale
     }
 
-    fn gap(&self, system: &mut FontSystem, attrs: &Attrs<'_>, px: f32) -> f32 {
+    fn gap(
+        &self,
+        system: &mut FontSystem,
+        variations: &Variations,
+        attrs: &Attrs<'_>,
+        px: f32,
+    ) -> f32 {
         match self {
             Rules::Plain { .. } => None,
             Rules::Title(t) => face_of(system, attrs).and_then(|id| {
@@ -627,7 +783,7 @@ impl Rules<'_> {
                     let screen = screen_height(system, id, attrs.weight, em)?;
                     return Some(Title::scroll_gap(screen, t.pixel) as f32);
                 }
-                let own = font_heights(system, id, attrs.weight)?;
+                let own = font_heights(system, variations, id, attrs.weight)?;
                 let zoom = f64::from(t.scale) / t.pixel;
                 Some(Title::line_gap(own, f64::from(px), t.pixel, zoom) as f32)
             }),
@@ -635,22 +791,34 @@ impl Rules<'_> {
         .unwrap_or(px * self.line())
     }
 
-    fn tall(&self, system: &mut FontSystem, attrs: &Attrs<'_>, px: f32) -> f32 {
+    fn tall(
+        &self,
+        system: &mut FontSystem,
+        variations: &Variations,
+        attrs: &Attrs<'_>,
+        px: f32,
+    ) -> f32 {
         match self {
             Rules::Plain { .. } => None,
             Rules::Title(_) => face_of(system, attrs).and_then(|id| {
-                let [ascent, descent, _] = font_heights(system, id, attrs.weight)?;
+                let [ascent, descent, _] = font_heights(system, variations, id, attrs.weight)?;
                 Some(((ascent + descent) * f64::from(px)) as f32)
             }),
         }
         .unwrap_or(px * self.line())
     }
 
-    fn middle(&self, system: &mut FontSystem, attrs: &Attrs<'_>, px: f32) -> f32 {
+    fn middle(
+        &self,
+        system: &mut FontSystem,
+        variations: &Variations,
+        attrs: &Attrs<'_>,
+        px: f32,
+    ) -> f32 {
         match self {
             Rules::Plain { .. } => None,
             Rules::Title(_) => face_of(system, attrs).and_then(|id| {
-                let [ascent, descent, _] = font_heights(system, id, attrs.weight)?;
+                let [ascent, descent, _] = font_heights(system, variations, id, attrs.weight)?;
                 Some(((ascent - descent) / 2.0 * f64::from(px)) as f32)
             }),
         }
@@ -688,12 +856,17 @@ impl Rules<'_> {
         Some([left as f32 + pad, top.ceil()])
     }
 
-    fn start_pad(&self, system: &FontSystem, runs: &[LayoutRun<'_>]) -> f32 {
+    fn start_pad(
+        &self,
+        system: &FontSystem,
+        variations: &Variations,
+        runs: &[LayoutRun<'_>],
+    ) -> f32 {
         match self {
             Rules::Title(t) if t.seat.is_some() => runs
                 .iter()
                 .filter_map(|run| run.glyphs.iter().min_by(|a, b| a.x.total_cmp(&b.x)))
-                .filter_map(|g| hinted_left(system, g, t.scale))
+                .filter_map(|g| hinted_left(system, variations, g, t.scale))
                 .map(|left| (-left.round()).max(0.0) * t.scale)
                 .fold(0.0, f32::max),
             _ => 0.0,
@@ -1046,6 +1219,29 @@ impl Renderer for Painter<'_> {
     fn glyph(&mut self, glyph: cosmic_text::PhysicalGlyph, color: Color) {
         let canvas = &mut *self.canvas;
         let fonts = &mut *self.fonts;
+        if fonts.variations.contains_key(&glyph.cache_key.font_id) {
+            if let Some(path) = fonts.outline_commands(glyph.cache_key) {
+                let offset = if glyph.cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
+                    zeno::Vector::new(
+                        glyph.cache_key.x_bin.as_float().round(),
+                        glyph.cache_key.y_bin.as_float().round(),
+                    )
+                } else {
+                    zeno::Vector::new(
+                        glyph.cache_key.x_bin.as_float(),
+                        glyph.cache_key.y_bin.as_float(),
+                    )
+                };
+                let traced = Traced {
+                    x: glyph.x,
+                    y: glyph.y,
+                    path: path.to_vec(),
+                    offset,
+                };
+                canvas.fill(&traced, color);
+            }
+            return;
+        }
         fonts
             .cache
             .with_pixels(&mut fonts.system, glyph.cache_key, color, |x, y, ink| {
@@ -1064,6 +1260,7 @@ struct TextLine {
 
 fn text_lines(
     system: &mut FontSystem,
+    variations: &Variations,
     run: &LayoutRun<'_>,
     (lift, freed): (&[f32], &[f32]),
     (scale, origin, nudge, ceiling): (f32, f32, f32, f32),
@@ -1091,7 +1288,7 @@ fn text_lines(
         let full = deco.underline_metrics.thickness * span.font_size;
         let ascent = glyphs
             .first()
-            .and_then(|g| font_heights(system, g.font_id, g.font_weight))
+            .and_then(|g| font_heights(system, variations, g.font_id, g.font_weight))
             .map_or(deco.ascent, |[ascent, ..]| ascent as f32)
             * span.font_size;
         let mut line = |middle: f32| {
@@ -1182,7 +1379,7 @@ fn plain_key(g: &LayoutGlyph) -> CacheKey {
 }
 
 fn letter(g: &LayoutGlyph, (x, y): (f32, f32), f: &mut Fonts) -> Option<Traced> {
-    let path = f.cache.get_outline_commands(&mut f.system, plain_key(g))?;
+    let path = f.outline_commands(plain_key(g))?;
     let x = x + g.x + g.x_offset * g.font_size;
     let y = y + g.y - g.y_offset * g.font_size;
     let (across, down) = (x.floor(), y.ceil());
@@ -1210,11 +1407,11 @@ fn letters(
             .filter(|(g, _)| g.metadata & HIDDEN == 0)
         {
             let ink = g.color_opt.unwrap_or(white);
-            let colored = f
-                .cache
-                .get_image(&mut f.system, plain_key(g))
-                .as_ref()
-                .is_some_and(|i| i.content == SwashContent::Color);
+            let colored = !f.variations.contains_key(&g.font_id)
+                && f.cache
+                    .get_image(&mut f.system, plain_key(g))
+                    .as_ref()
+                    .is_some_and(|i| i.content == SwashContent::Color);
             let traced = (!colored)
                 .then(|| letter(g, (nudge[0], run.line_y + nudge[1] + up), f))
                 .flatten();
@@ -1252,7 +1449,7 @@ fn traces(
                 continue;
             }
             let p = g.physical((0., run.line_y + up), 1.0);
-            let path = f.cache.get_outline_commands(&mut f.system, p.cache_key)?;
+            let path = f.outline_commands(p.cache_key)?;
             bars.0.push(Traced {
                 x: p.x,
                 y: p.y,
@@ -1421,7 +1618,12 @@ impl skrifa::outline::OutlinePen for LeftEdge {
     fn close(&mut self) {}
 }
 
-fn hinted_left(system: &FontSystem, g: &LayoutGlyph, scale: f32) -> Option<f32> {
+fn hinted_left(
+    system: &FontSystem,
+    variations: &Variations,
+    g: &LayoutGlyph,
+    scale: f32,
+) -> Option<f32> {
     use skrifa::MetadataProvider;
     use skrifa::instance::Size;
     use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions, Target};
@@ -1430,7 +1632,7 @@ fn hinted_left(system: &FontSystem, g: &LayoutGlyph, scale: f32) -> Option<f32> 
         .db()
         .with_face_data(g.font_id, |data, index| {
             let font = skrifa::FontRef::from_index(data, index).ok()?;
-            let location = font.axes().location([("wght", f32::from(g.font_weight.0))]);
+            let location = font_location(variations, g.font_id, &font, g.font_weight);
             let outlines = font.outline_glyphs();
             let glyph = outlines.get(skrifa::GlyphId::from(g.glyph_id))?;
             let options = HintingOptions {
@@ -1542,13 +1744,25 @@ fn with_face_weight<'a>(system: &FontSystem, attrs: Attrs<'a>) -> Attrs<'a> {
     attrs.weight(weight)
 }
 
-fn font_heights(system: &mut FontSystem, id: fontdb::ID, weight: Weight) -> Option<[f64; 3]> {
+fn font_heights(
+    system: &mut FontSystem,
+    variations: &Variations,
+    id: fontdb::ID,
+    weight: Weight,
+) -> Option<[f64; 3]> {
+    use cosmic_text::skrifa::MetadataProvider;
     use skrifa::raw::TableProvider;
     use skrifa::raw::tables::os2::SelectionFlags;
     let index = system.db().face(id)?.index;
     let font = system.get_font(id, weight)?;
-    let m = font.metrics();
     let face = skrifa::FontRef::from_index(font.data(), index).ok()?;
+    let m = if variations.contains_key(&id) {
+        let cf = cosmic_text::skrifa::FontRef::from_index(font.data(), index).ok()?;
+        let location = shaper_location(variations, id, &cf, weight);
+        cf.metrics(cosmic_text::skrifa::instance::Size::unscaled(), &location)
+    } else {
+        *font.metrics()
+    };
     let line = m.ascent - m.descent + m.leading;
     let parts = face
         .os2()
@@ -1613,7 +1827,12 @@ fn vdmx_height(table: &[u8], em: u32) -> Option<u32> {
     })
 }
 
-fn letter_x_width(system: &mut FontSystem, attrs: &Attrs<'_>, size: f32) -> Option<f32> {
+fn letter_x_width(
+    system: &mut FontSystem,
+    variations: &Variations,
+    attrs: &Attrs<'_>,
+    size: f32,
+) -> Option<f32> {
     use skrifa::MetadataProvider;
     use skrifa::outline::pen::NullPen;
     use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions, Target};
@@ -1624,7 +1843,8 @@ fn letter_x_width(system: &mut FontSystem, attrs: &Attrs<'_>, size: f32) -> Opti
     let glyph = face.charmap().map('X').unwrap_or(skrifa::GlyphId::NOTDEF);
     let whole = (size + 0.5).floor();
     let at = skrifa::instance::Size::new(whole);
-    let place = skrifa::instance::LocationRef::default();
+    let location = font_location(variations, id, &face, attrs.weight);
+    let place = skrifa::instance::LocationRef::from(&location);
     let plain = face.glyph_metrics(at, place).advance_width(glyph)?.round();
     let linear = face
         .table_data(skrifa::Tag::new(b"LTSH"))
@@ -1654,7 +1874,13 @@ fn letter_x_width(system: &mut FontSystem, attrs: &Attrs<'_>, size: f32) -> Opti
     Some(fitted.map_or(plain, f32::round))
 }
 
-fn shifts(system: &mut FontSystem, run: &LayoutRun<'_>, seat: bool) -> Vec<f32> {
+fn shifts(
+    system: &mut FontSystem,
+    variations: &Variations,
+    run: &LayoutRun<'_>,
+    seat: bool,
+) -> Vec<f32> {
+    use cosmic_text::skrifa::MetadataProvider;
     let shifted = |g: &LayoutGlyph| g.metadata & (RAISED | LOWERED) != 0;
     let whole = run.glyphs.iter().all(shifted);
     run.glyphs
@@ -1666,9 +1892,17 @@ fn shifts(system: &mut FontSystem, run: &LayoutRun<'_>, seat: bool) -> Vec<f32> 
             let Some(font) = font else {
                 return 0.0;
             };
-            let m = font.metrics();
+            let m = if variations.contains_key(&g.font_id)
+                && let Some(index) = system.db().face(g.font_id).map(|face| face.index)
+                && let Ok(face) = cosmic_text::skrifa::FontRef::from_index(font.data(), index)
+            {
+                let location = shaper_location(variations, g.font_id, &face, g.font_weight);
+                face.metrics(cosmic_text::skrifa::instance::Size::unscaled(), &location)
+            } else {
+                *font.metrics()
+            };
             let em = g.font_size / f32::from(m.units_per_em);
-            let own = font_heights(system, g.font_id, g.font_weight).filter(|_| seat);
+            let own = font_heights(system, variations, g.font_id, g.font_weight).filter(|_| seat);
             let height = own.map_or((m.ascent - m.descent) * em, |[ascent, descent, _]| {
                 (ascent + descent) as f32 * g.font_size
             });
@@ -1683,14 +1917,13 @@ fn shifts(system: &mut FontSystem, run: &LayoutRun<'_>, seat: bool) -> Vec<f32> 
         .collect()
 }
 
-fn ascents(system: &mut FontSystem, buffer: &Buffer) -> Vec<f32> {
-    buffer
-        .layout_runs()
+fn ascents(system: &mut FontSystem, variations: &Variations, runs: &[LayoutRun<'_>]) -> Vec<f32> {
+    runs.iter()
         .map(|r| {
             r.glyphs
                 .iter()
                 .filter_map(|g| {
-                    let [ascent, ..] = font_heights(system, g.font_id, g.font_weight)?;
+                    let [ascent, ..] = font_heights(system, variations, g.font_id, g.font_weight)?;
                     let size = if g.metadata & (RAISED | LOWERED) != 0 {
                         f32::from_bits((g.metadata >> FULL_SIZE_BIT) as u32)
                     } else {
@@ -1705,15 +1938,15 @@ fn ascents(system: &mut FontSystem, buffer: &Buffer) -> Vec<f32> {
 
 fn spaced<'a>(
     system: &mut FontSystem,
-    buffer: &'a Buffer,
+    variations: &Variations,
+    runs: &[LayoutRun<'a>],
     below: &[f32],
     seat: bool,
 ) -> Vec<LayoutRun<'a>> {
-    let count = buffer.layout_runs().count();
-    let fulls = ascents(system, buffer);
+    let count = runs.len();
+    let fulls = ascents(system, variations, runs);
     let mut shift = 0.0;
-    buffer
-        .layout_runs()
+    runs.iter()
         .enumerate()
         .map(|(i, r)| {
             let own = below.get(r.line_i).copied().unwrap_or(0.0);
@@ -1724,10 +1957,15 @@ fn spaced<'a>(
                 r.line_y
             };
             let run = LayoutRun {
+                line_i: r.line_i,
+                text: r.text,
+                rtl: r.rtl,
+                glyphs: r.glyphs,
+                decorations: r.decorations,
                 line_y: y + shift,
                 line_top: r.line_top + shift,
                 line_height: r.line_height + grown,
-                ..r
+                line_w: r.line_w,
             };
             shift += own;
             run
@@ -1735,7 +1973,42 @@ fn spaced<'a>(
         .collect()
 }
 
-fn pair_kerning(font: &Font, first: &str, next: &str) -> f32 {
+fn pair_kerning(
+    system: &mut FontSystem,
+    variations: &Variations,
+    id: fontdb::ID,
+    weight: Weight,
+    first: &str,
+    next: &str,
+) -> f32 {
+    let Some(font) = system.get_font(id, weight) else {
+        return 0.0;
+    };
+    if variations.contains_key(&id)
+        && let Some(index) = system.db().face(id).map(|face| face.index)
+        && let Ok(face) = cosmic_text::skrifa::FontRef::from_index(font.data(), index)
+    {
+        let location = shaper_location(variations, id, &face, weight);
+        let data = cosmic_text::harfrust::ShaperData::new(&face);
+        let instance = cosmic_text::harfrust::ShaperInstance::from_coords(
+            &face,
+            location.coords().iter().copied(),
+        );
+        let shaper = data.shaper(&face).instance(Some(&instance)).build();
+        let width = |text: &str| {
+            let mut buffer = cosmic_text::harfrust::UnicodeBuffer::new();
+            buffer.push_str(text);
+            buffer.guess_segment_properties();
+            shaper
+                .shape(buffer, &[])
+                .glyph_positions()
+                .iter()
+                .map(|p| p.x_advance)
+                .sum::<i32>()
+        };
+        let units = width(&format!("{first}{next}")) - width(first) - width(next);
+        return units as f32 / f32::from(font.metrics().units_per_em);
+    }
     let width = |text: &str| {
         let mut buffer = cosmic_text::harfrust::UnicodeBuffer::new();
         buffer.push_str(text);
@@ -1768,7 +2041,7 @@ fn free_line_ends(buffer: &mut Buffer) -> Vec<f32> {
     freed
 }
 
-fn kern_words(system: &mut FontSystem, buffer: &mut Buffer) -> bool {
+fn kern_words(system: &mut FontSystem, variations: &Variations, buffer: &mut Buffer) -> bool {
     let mut changed = false;
     for line in &mut buffer.lines {
         let mut list = line.attrs_list().clone();
@@ -1783,11 +2056,13 @@ fn kern_words(system: &mut FontSystem, buffer: &mut Buffer) -> bool {
                 if a.font_id != b.font_id || own != line.attrs_list().get_span(b.start) {
                     continue;
                 }
-                let Some(font) = system.get_font(a.font_id, a.font_weight) else {
-                    continue;
-                };
                 let text = line.text();
-                let kerning = pair_kerning(&font, &text[a.start..a.end], &text[b.start..b.end]);
+                let (first, next) = (&text[a.start..a.end], &text[b.start..b.end]);
+                if first == "\t" || next == "\t" {
+                    continue;
+                }
+                let kerning =
+                    pair_kerning(system, variations, a.font_id, a.font_weight, first, next);
                 if kerning != 0.0 {
                     let spacing = own.letter_spacing_opt.map_or(0.0, |s| s.0) + kerning;
                     list.add_span(a.start..a.end, &own.letter_spacing(spacing));
@@ -1801,6 +2076,306 @@ fn kern_words(system: &mut FontSystem, buffer: &mut Buffer) -> bool {
         }
     }
     changed
+}
+
+fn reshape_run(
+    f: &mut Fonts,
+    text: &str,
+    attrs_list: &cosmic_text::AttrsList,
+    range: std::ops::Range<usize>,
+    font_id: fontdb::ID,
+    weight: Weight,
+    span_rtl: bool,
+) -> Option<Vec<cosmic_text::ShapeGlyph>> {
+    use cosmic_text::skrifa::MetadataProvider;
+    let info = f.system.db().face(font_id)?;
+    let index = info.index;
+    let italic_or_oblique = matches!(info.style, Style::Italic | Style::Oblique);
+    let font = f.system.get_font(font_id, weight)?;
+    let font_ref = cosmic_text::skrifa::FontRef::from_index(font.data(), index).ok()?;
+    let location = shaper_location(&f.variations, font_id, &font_ref, weight);
+    let metrics = font_ref.metrics(cosmic_text::skrifa::instance::Size::unscaled(), &location);
+    let font_scale = f32::from(metrics.units_per_em);
+    if font_scale <= 0.0 {
+        return None;
+    }
+    let ascent = metrics.ascent / font_scale;
+    let descent = -metrics.descent / font_scale;
+    let shaper_data = cosmic_text::harfrust::ShaperData::new(&font_ref);
+    let shaper_instance = cosmic_text::harfrust::ShaperInstance::from_coords(
+        &font_ref,
+        location.coords().iter().copied(),
+    );
+    let shaper = shaper_data
+        .shaper(&font_ref)
+        .instance(Some(&shaper_instance))
+        .build();
+    let mut ubuf = cosmic_text::harfrust::UnicodeBuffer::new();
+    ubuf.set_direction(if span_rtl {
+        cosmic_text::harfrust::Direction::RightToLeft
+    } else {
+        cosmic_text::harfrust::Direction::LeftToRight
+    });
+    let slice = &text[range.clone()];
+    if slice.contains('\t') {
+        ubuf.push_str(&slice.replace('\t', " "));
+    } else {
+        ubuf.push_str(slice);
+    }
+    ubuf.guess_segment_properties();
+    let attrs = attrs_list.get_span(range.start);
+    let features: Vec<cosmic_text::harfrust::Feature> = attrs
+        .font_features
+        .features
+        .iter()
+        .map(|feat| {
+            cosmic_text::harfrust::Feature::new(
+                cosmic_text::harfrust::Tag::new(feat.tag.as_bytes()),
+                feat.value,
+                0..usize::MAX,
+            )
+        })
+        .collect();
+    let shaped = shaper.shape(ubuf, &features);
+    let mut glyphs = Vec::with_capacity(shaped.len());
+    for (info, pos) in shaped
+        .glyph_infos()
+        .iter()
+        .zip(shaped.glyph_positions().iter())
+    {
+        let start = range.start + info.cluster as usize;
+        let a = attrs_list.get_span(start);
+        let mut flags = a.cache_key_flags;
+        if !italic_or_oblique && matches!(a.style, Style::Italic | Style::Oblique) {
+            flags |= CacheKeyFlags::FAKE_ITALIC;
+        }
+        glyphs.push(cosmic_text::ShapeGlyph {
+            start,
+            end: range.end,
+            x_advance: pos.x_advance as f32 / font_scale
+                + a.letter_spacing_opt.map_or(0.0, |s| s.0),
+            y_advance: pos.y_advance as f32 / font_scale,
+            x_offset: pos.x_offset as f32 / font_scale,
+            y_offset: pos.y_offset as f32 / font_scale,
+            ascent,
+            descent,
+            font_monospace_em_width: font.monospace_em_width(),
+            font_id,
+            font_weight: a.weight,
+            glyph_id: info.glyph_id.try_into().ok()?,
+            color_opt: a.color_opt,
+            metadata: a.metadata,
+            cache_key_flags: flags,
+            metrics_opt: a.metrics_opt.map(Into::into),
+        });
+    }
+    if span_rtl {
+        for i in 1..glyphs.len() {
+            let (next_start, next_end) = (glyphs[i - 1].start, glyphs[i - 1].end);
+            let prev = &mut glyphs[i];
+            prev.end = if prev.start == next_start {
+                next_end
+            } else {
+                next_start
+            };
+        }
+    } else {
+        for i in (1..glyphs.len()).rev() {
+            let (next_start, next_end) = (glyphs[i].start, glyphs[i].end);
+            let prev = &mut glyphs[i - 1];
+            prev.end = if prev.start == next_start {
+                next_end
+            } else {
+                next_start
+            };
+        }
+    }
+    Some(glyphs)
+}
+
+fn space_advance(f: &mut Fonts, id: fontdb::ID, weight: Weight, spacing: f32) -> Option<f32> {
+    use skrifa::MetadataProvider;
+    let index = f.system.db().face(id)?.index;
+    let font = f.system.get_font(id, weight)?;
+    let face = skrifa::FontRef::from_index(font.data(), index).ok()?;
+    let location = font_location(&f.variations, id, &face, weight);
+    let upem = f32::from(
+        face.metrics(skrifa::instance::Size::unscaled(), &location)
+            .units_per_em,
+    );
+    let space = face.charmap().map(' ')?;
+    let adv = face
+        .glyph_metrics(skrifa::instance::Size::unscaled(), &location)
+        .advance_width(space)?;
+    (upem > 0.0).then_some(adv / upem + spacing)
+}
+
+fn varied_layouts(
+    f: &mut Fonts,
+    buffer: &Buffer,
+    width: Option<f32>,
+    wrap: Wrap,
+    align: Option<Align>,
+) -> Option<Vec<(bool, Vec<LayoutLine>)>> {
+    let any = buffer.lines.iter().any(|line| {
+        line.shape_opt().is_some_and(|shape| {
+            shape.spans.iter().any(|span| {
+                span.words.iter().any(|word| {
+                    word.glyphs
+                        .iter()
+                        .any(|g| f.variations.contains_key(&g.font_id))
+                })
+            })
+        })
+    });
+    if !any {
+        return None;
+    }
+    let font_size = buffer.metrics().font_size;
+    let tab_width = f32::from(buffer.tab_width());
+    let mut out = Vec::with_capacity(buffer.lines.len());
+    for line in &buffer.lines {
+        let Some(orig) = line.shape_opt() else {
+            out.push((false, Vec::new()));
+            continue;
+        };
+        let has_varied = orig.spans.iter().any(|span| {
+            span.words.iter().any(|word| {
+                word.glyphs
+                    .iter()
+                    .any(|g| f.variations.contains_key(&g.font_id))
+            })
+        });
+        if !has_varied {
+            out.push((orig.rtl, line.layout_opt().cloned().unwrap_or_default()));
+            continue;
+        }
+        let mut shape = orig.clone();
+        let text = line.text();
+        let attrs_list = line.attrs_list();
+        for span in &mut shape.spans {
+            let span_rtl = span.level.is_rtl();
+            for word in &mut span.words {
+                if !word
+                    .glyphs
+                    .iter()
+                    .any(|g| f.variations.contains_key(&g.font_id))
+                {
+                    continue;
+                }
+                if shape.rtl {
+                    word.glyphs.reverse();
+                }
+                let mut rebuilt = Vec::with_capacity(word.glyphs.len());
+                let mut i = 0;
+                while i < word.glyphs.len() {
+                    let key = (
+                        word.glyphs[i].font_id,
+                        word.glyphs[i].font_weight,
+                        word.glyphs[i].cache_key_flags,
+                    );
+                    let mut j = i + 1;
+                    while j < word.glyphs.len()
+                        && (
+                            word.glyphs[j].font_id,
+                            word.glyphs[j].font_weight,
+                            word.glyphs[j].cache_key_flags,
+                        ) == key
+                    {
+                        j += 1;
+                    }
+                    let chunk = &word.glyphs[i..j];
+                    if f.variations.contains_key(&key.0) {
+                        let start = chunk.iter().map(|g| g.start).min().unwrap_or(0);
+                        let end = chunk.iter().map(|g| g.end).max().unwrap_or(start);
+                        if let Some(shaped) =
+                            reshape_run(f, text, attrs_list, start..end, key.0, key.1, span_rtl)
+                        {
+                            rebuilt.extend(shaped);
+                        } else {
+                            rebuilt.extend_from_slice(chunk);
+                        }
+                    } else {
+                        rebuilt.extend_from_slice(chunk);
+                    }
+                    i = j;
+                }
+                if shape.rtl {
+                    rebuilt.reverse();
+                }
+                word.glyphs = rebuilt;
+            }
+        }
+        if text.contains('\t') {
+            let mut x = 0.0;
+            for span in &mut shape.spans {
+                for word in &mut span.words {
+                    for glyph in &mut word.glyphs {
+                        if text.get(glyph.start..glyph.end) == Some("\t") {
+                            let spacing = attrs_list
+                                .get_span(glyph.start)
+                                .letter_spacing_opt
+                                .map_or(0.0, |s| s.0);
+                            if let Some(adv) =
+                                space_advance(f, glyph.font_id, glyph.font_weight, spacing)
+                            {
+                                let tab_x = tab_width * adv;
+                                if tab_x > 0.0 {
+                                    let stop = ((x / tab_x).floor() + 1.0) * tab_x;
+                                    glyph.x_advance = stop - x;
+                                }
+                            }
+                        }
+                        x += glyph.x_advance;
+                    }
+                }
+            }
+        }
+        let laid = shape.layout(
+            font_size,
+            width,
+            wrap,
+            line.align().or(align),
+            None,
+            cosmic_text::Hinting::Disabled,
+        );
+        out.push((shape.rtl, laid));
+    }
+    Some(out)
+}
+
+fn layout_runs<'a>(
+    buffer: &'a Buffer,
+    varied: Option<&'a [(bool, Vec<LayoutLine>)]>,
+) -> Vec<LayoutRun<'a>> {
+    let Some(lines) = varied else {
+        return buffer.layout_runs().collect();
+    };
+    let default_height = buffer.metrics().line_height;
+    let mut line_top = 0.0;
+    let mut out = Vec::new();
+    for (line_i, (line, (rtl, laid))) in buffer.lines.iter().zip(lines).enumerate() {
+        for layout_line in laid {
+            let line_height = layout_line.line_height_opt.unwrap_or(default_height);
+            let glyph_height = layout_line.max_ascent + layout_line.max_descent;
+            let centering_offset = (line_height - glyph_height) / 2.0;
+            let line_y = line_top + centering_offset + layout_line.max_ascent;
+            let top = line_top;
+            line_top += line_height;
+            out.push(LayoutRun {
+                line_i,
+                text: line.text(),
+                rtl: *rtl,
+                glyphs: &layout_line.glyphs,
+                decorations: &layout_line.decorations,
+                line_y,
+                line_top: top,
+                line_height,
+                line_w: layout_line.w,
+            });
+        }
+    }
+    out
 }
 
 fn letters_of(buffer: &Buffer, runs: &[LayoutRun<'_>], empty: f32) -> Vec<Letter> {
@@ -1866,9 +2441,9 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         None => Family::SansSerif,
     };
     let base = with_face_weight(&f.system, Attrs::new().family(family));
-    let gap = look.rules.gap(&mut f.system, &base, size);
-    let tall = look.rules.tall(&mut f.system, &base, size);
-    let middle = look.rules.middle(&mut f.system, &base, size);
+    let gap = look.rules.gap(&mut f.system, &f.variations, &base, size);
+    let tall = look.rules.tall(&mut f.system, &f.variations, &base, size);
+    let middle = look.rules.middle(&mut f.system, &f.variations, &base, size);
     let mut buffer = Buffer::new(&mut f.system, Metrics::new(size, gap));
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(Some(wrap), None);
@@ -1933,7 +2508,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
                     let drawn = look.rules.drawn(s * f64::from(per));
                     (drawn as f32).max(1.0)
                 });
-                let gap = look.rules.gap(&mut f.system, &a, full);
+                let gap = look.rules.gap(&mut f.system, &f.variations, &a, full);
                 let px = match r.look.shift {
                     Some(_) => look.rules.shifted(full),
                     None => full,
@@ -1945,7 +2520,9 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
                     None => 0,
                 });
                 let tracking = r.look.tracking.map_or(look.tracking, |t| t as f32);
-                let pixels = look.rules.tracked(&mut f.system, &a, tracking, full);
+                let pixels = look
+                    .rules
+                    .tracked(&mut f.system, &f.variations, &a, tracking, full);
                 let pieces = r.look.case.unwrap_or(look.case).pieces(&r.text, &before);
                 before.push_str(&r.text);
                 let rules = look.rules;
@@ -1968,7 +2545,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         Some(look.align),
     );
     buffer.shape_until_scroll(&mut f.system, false);
-    if seat && kern_words(&mut f.system, &mut buffer) {
+    if seat && kern_words(&mut f.system, &f.variations, &mut buffer) {
         buffer.shape_until_scroll(&mut f.system, false);
     }
     let freed = if seat {
@@ -1979,7 +2556,9 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
     if freed.iter().any(|space| *space > 0.0) {
         buffer.shape_until_scroll(&mut f.system, false);
     }
-    if buffer.layout_runs().map(|r| r.line_height).sum::<f32>() <= 0.0 {
+    let varied = varied_layouts(f, &buffer, Some(wrap), Wrap::WordOrGlyph, Some(look.align));
+    let raw_runs = layout_runs(&buffer, varied.as_deref());
+    if raw_runs.iter().map(|r| r.line_height).sum::<f32>() <= 0.0 {
         return None;
     }
     let below: Vec<f32> = match look.markup {
@@ -1992,7 +2571,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
             .collect(),
         Markup::Pieces(..) => Vec::new(),
     };
-    let runs = spaced(&mut f.system, &buffer, &below, seat);
+    let runs = spaced(&mut f.system, &f.variations, &raw_runs, &below, seat);
     let spots = match look.markup {
         Markup::Rich(..) => {
             let lined = match look.align {
@@ -2006,14 +2585,14 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
     };
     let lifts: Vec<Vec<f32>> = runs
         .iter()
-        .map(|r| shifts(&mut f.system, r, seat))
+        .map(|r| shifts(&mut f.system, &f.variations, r, seat))
         .collect();
     let lines: f32 = runs.iter().map(|r| r.line_height).sum();
     let first = runs.first().map_or(0.0, |r| r.line_y.floor()) - middle;
     let rise = runs.iter().map(|r| r.line_top).fold(0.0, f32::min);
     let inked = runs
         .iter()
-        .zip(buffer.layout_runs())
+        .zip(&raw_runs)
         .map(|(r, plain)| r.line_top + plain.line_height)
         .fold(lines, f32::max);
     let widest = runs.iter().map(|r| r.line_w).fold(0.0_f32, f32::max);
@@ -2035,7 +2614,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
             (r.line_w, end)
         })
         .collect();
-    let pad = look.rules.start_pad(&f.system, &runs);
+    let pad = look.rules.start_pad(&f.system, &f.variations, &runs);
     let seated = look
         .rules
         .seated(&ends, (widest, look.wrap), (lines, above), pad);
@@ -2114,7 +2693,16 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         let place = (look.rules.scale(), origin, nudge, rise);
         runs.iter()
             .zip(&lifts)
-            .map(|(run, lift)| text_lines(&mut f.system, run, (lift, &freed), place, white))
+            .map(|(run, lift)| {
+                text_lines(
+                    &mut f.system,
+                    &f.variations,
+                    run,
+                    (lift, &freed),
+                    place,
+                    white,
+                )
+            })
             .collect()
     });
     if let Some(at) = exact.filter(|_| !look.bare) {
@@ -2618,6 +3206,7 @@ pub fn title_letters(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<L
             };
             let (s, letters) = upright_block(t, b, (width, height), timeline)?;
             Some(Letters {
+                part: b.part,
                 letters: letters
                     .into_iter()
                     .map(|l| Letter {
@@ -3069,5 +3658,159 @@ mod tests {
 
         assert!(super::text_plus_letters(&super::Arrangement::of(&ok, (640, 360))).is_some());
         assert!(super::text_plus_letters(&super::Arrangement::of(&missing, (640, 360))).is_none());
+    }
+
+    #[test]
+    fn path_pen_applies_fake_italic_skew() {
+        use skrifa::outline::OutlinePen;
+        let mut pen = super::PathPen {
+            path: Vec::new(),
+            skew: 0.25,
+        };
+        pen.move_to(0.0, 0.0);
+        pen.line_to(10.0, 20.0);
+        pen.quad_to(2.0, 4.0, 6.0, 8.0);
+        pen.curve_to(1.0, 4.0, 2.0, 8.0, 3.0, 12.0);
+        pen.close();
+        assert_eq!(
+            pen.path,
+            vec![
+                zeno::Command::MoveTo(zeno::Vector::new(0.0, 0.0)),
+                zeno::Command::LineTo(zeno::Vector::new(15.0, 20.0)),
+                zeno::Command::QuadTo(zeno::Vector::new(3.0, 4.0), zeno::Vector::new(8.0, 8.0)),
+                zeno::Command::CurveTo(
+                    zeno::Vector::new(2.0, 4.0),
+                    zeno::Vector::new(4.0, 8.0),
+                    zeno::Vector::new(6.0, 12.0),
+                ),
+                zeno::Command::Close,
+            ]
+        );
+    }
+
+    #[test]
+    fn variable_font_optical_size_draws_distinct_width_from_default() {
+        use vidcut_core::model::{Title, TitleStyle};
+        let has_sitka = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            super::installed(&f, "Sitka Small").is_some()
+                && super::installed(&f, "Sitka Text").is_some()
+        };
+        if !has_sitka {
+            return;
+        }
+        let mut small = Title::new("Sample");
+        small.style = TitleStyle {
+            font: Some("Sitka Small".into()),
+            size: Some(96.0 / 1080.0),
+            ..TitleStyle::default()
+        };
+        let mut text = small.clone();
+        text.style.font = Some("Sitka Text".into());
+        let s_small = &super::title(&small, 1920, 1080, 1080)[0];
+        let s_text = &super::title(&text, 1920, 1080, 1080)[0];
+        assert!(s_small.width > s_text.width);
+        assert_ne!(s_small.rgba, s_text.rgba);
+    }
+
+    #[test]
+    fn variable_font_width_face_is_narrower_than_default() {
+        use vidcut_core::model::{Title, TitleStyle};
+        let has_bahn = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            super::installed(&f, "Bahnschrift Condensed").is_some()
+                && super::installed(&f, "Bahnschrift").is_some()
+        };
+        if !has_bahn {
+            return;
+        }
+        let mut condensed = Title::new("Sample");
+        condensed.style = TitleStyle {
+            font: Some("Bahnschrift Condensed".into()),
+            size: Some(96.0 / 1080.0),
+            ..TitleStyle::default()
+        };
+        let mut regular = condensed.clone();
+        regular.style.font = Some("Bahnschrift".into());
+        let s_condensed = &super::title(&condensed, 1920, 1080, 1080)[0];
+        let s_regular = &super::title(&regular, 1920, 1080, 1080)[0];
+        assert!(s_condensed.width < s_regular.width);
+    }
+
+    #[test]
+    fn variable_font_scroll_hinted_face_draws_distinct_width() {
+        use vidcut_core::model::{Title, TitleKind, TitleStyle};
+        let has_bahn = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            super::installed(&f, "Bahnschrift Condensed").is_some()
+                && super::installed(&f, "Bahnschrift").is_some()
+        };
+        if !has_bahn {
+            return;
+        }
+        let mut condensed = Title::new("Sample");
+        condensed.kind = TitleKind::Scroll;
+        condensed.style = TitleStyle {
+            font: Some("Bahnschrift Condensed".into()),
+            size: Some(96.0 / 1080.0),
+            ..TitleStyle::default()
+        };
+        let mut regular = condensed.clone();
+        regular.style.font = Some("Bahnschrift".into());
+        let s_condensed = &super::title(&condensed, 1920, 1080, 1080)[0];
+        let s_regular = &super::title(&regular, 1920, 1080, 1080)[0];
+        assert!(s_condensed.width < s_regular.width);
+    }
+
+    #[test]
+    fn variable_font_truncated_named_instance_resolves_at_31_chars() {
+        let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+        if super::installed(&f, "Segoe UI Variable").is_none() {
+            return;
+        }
+        assert_eq!(
+            super::installed(&f, "Segoe UI Variable Small Semibol"),
+            Some("Segoe UI Variable Small Semibol".into())
+        );
+        assert_eq!(
+            super::installed(&f, "Segoe UI Variable Small Semibold"),
+            None
+        );
+        assert_eq!(
+            super::installed(&f, "Segoe UI Variable Display Light"),
+            Some("Segoe UI Variable Display Light".into())
+        );
+    }
+
+    #[test]
+    fn tab_character_advances_title_width_and_letter_box() {
+        use vidcut_core::model::Title;
+        let plain = Title::new("AB");
+        let tabbed = Title::new("A\tB");
+        let s_plain = &super::title(&plain, 1280, 720, 720)[0];
+        let s_tabbed = &super::title(&tabbed, 1280, 720, 720)[0];
+        assert!(s_tabbed.width > s_plain.width);
+        let blocks = super::title_letters(&tabbed, 1280, 720, 720);
+        assert_eq!(blocks.len(), 1);
+        let ls = &blocks[0].letters;
+        assert_eq!(ls.len(), 3);
+        assert_eq!((ls[0].at, ls[1].at, ls[2].at), (0, 1, 2));
+        assert!(ls[1].x[1] > ls[1].x[0]);
+        assert!(ls[2].x[0] >= ls[1].x[1] - 0.5);
+    }
+
+    #[test]
+    fn lower_third_letters_tag_upper_and_lower_parts() {
+        use vidcut_core::model::{Title, TitleKind, TitlePart};
+        let mut t = Title::new("TITLE\nSample");
+        t.kind = TitleKind::LowerThird;
+        let blocks = super::title_letters(&t, 1280, 720, 720);
+        assert_eq!(blocks.len(), 2);
+        let lower = blocks.iter().find(|b| b.part == TitlePart::Lower).unwrap();
+        let upper = blocks.iter().find(|b| b.part == TitlePart::Upper).unwrap();
+        assert_eq!(upper.letters.first().map(|l| l.at), Some(0));
+        assert_eq!(upper.letters.last().map(|l| l.at), Some(4));
+        assert_eq!(lower.letters.first().map(|l| l.at), Some(6));
+        assert_eq!(lower.letters.last().map(|l| l.at), Some(11));
     }
 }

@@ -65,8 +65,9 @@
     - The double-click puts the caret at the pointer. A click or a drag in the text moves the caret or selects letters.
     - A typed letter takes the style of the letter before it. At the start of a line, it takes the style of the letter after it.
     - Esc or a click outside the title keeps the change and ends the edit. Then each step of the edit goes in as its own `titles.set`.
-    - A word typed without a pause is one step. A space, a deletion and a paste are each a step of their own.
-    - vidcut edits the two lines of a lower third as one text, inside one outline. vidcut also edits a Scroll in place.
+    - A word typed without a pause is one step. A space, a tab, a deletion and a paste are each a step of their own.
+    - Tab types a tab character in the viewer and in the Title section.
+    - vidcut edits the line of a lower third under the pointer, inside an outline of that line. vidcut also edits a Scroll in place.
     - `gui.show` with `title_text` starts the edit, and `gui.close` ends it.
   - With several titles selected, the Inspector shows nothing.
   - vidcut: the Title section does not show then. The Keyframes tab still shows the item selected first (§2).
@@ -262,11 +263,10 @@
       - A name has 31 letters at most. "Segoe UI Variable Small Semibol" draws its face, and the full name of 32 letters draws Tahoma.
       - The family of the font draws its Regular face at weight 400. At 700, it draws its Bold face, with no false bold.
       - Bahnschrift draws a narrow face for its family name. vidcut does not copy this fault ([gotchas](../gotchas.md#resolves-renders)).
-    - vidcut gives such a name to each face whose axes other than weight are at the font's defaults:
+    - vidcut gives such a name to each named face of a variable font:
       - The name is the family, then the names of the face's axis values in the order of the font's `STAT` table, cut to 31 letters.
       - It leaves out Regular, Bold and Italic, and each name that the table marks as elidable.
-      - The face draws at its own weight.
-      - It does not find a face with another optical size or width, such as Sitka Small ([todo](../todo/titles.md)).
+      - The face draws with its own axis values, such as weight, optical size and width.
     - Curves are straight lines within 1/6 of a pixel.
     - Zoom draws the letters as the bigger font. The height of a line is its height at zoom 1, in whole pixels, times the zoom.
     - A scroll keeps hinted letters. Subtitles keep them too.
