@@ -957,11 +957,17 @@ pub const FILENAME_DIGITS: u8 = 8;
 pub const FILENAME_DIGIT_COUNTS: std::ops::RangeInclusive<u8> = 1..=18;
 
 impl ExportSettings {
-    pub fn frame_file(&self, output: &Path, number: i64) -> PathBuf {
+    pub fn frame_file_with(
+        &self,
+        output: &Path,
+        number: i64,
+        separator: &str,
+        suffix: &str,
+    ) -> PathBuf {
         let digits = self.video.as_ref().and_then(|v| v.filename_digits);
         let digits = usize::from(digits.unwrap_or(FILENAME_DIGITS));
         let mut name = output.file_stem().unwrap_or_default().to_os_string();
-        name.push(format!("{number:0digits$}."));
+        name.push(format!("{separator}{number:0digits$}{suffix}."));
         match output.extension() {
             Some(ext) => name.push(ext),
             None => name.push(self.container.extension()),
@@ -969,9 +975,17 @@ impl ExportSettings {
         output.with_file_name(name)
     }
 
-    pub fn first_file(&self, output: &Path, number: i64) -> PathBuf {
+    pub fn frame_file(&self, output: &Path, number: i64) -> PathBuf {
+        self.frame_file_with(output, number, "", "")
+    }
+
+    pub fn numbered_file(&self, output: &Path, numbering: &Numbering, number: i64) -> PathBuf {
+        self.frame_file_with(output, number, numbering.separator, &numbering.suffix)
+    }
+
+    pub fn first_file(&self, output: &Path, numbering: &Numbering) -> PathBuf {
         match self.container.image_sequence() {
-            true => self.frame_file(output, number),
+            true => self.numbered_file(output, numbering, numbering.first),
             false => output.to_path_buf(),
         }
     }
@@ -986,15 +1000,21 @@ impl ExportSettings {
             first: self.first_number(record_frame),
             record: record_frame,
             drop_frame,
+            timecode: true,
+            separator: "",
+            suffix: String::new(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbering {
     pub first: i64,
     pub record: i64,
     pub drop_frame: bool,
+    pub timecode: bool,
+    pub separator: &'static str,
+    pub suffix: String,
 }
 
 /// One more file of a render: the frames of `output` in a format of its
@@ -1116,13 +1136,25 @@ impl MoreOutput {
     }
 }
 
-pub fn written_twice(output: &Path, more: &[MoreOutput]) -> Option<PathBuf> {
+pub fn written_twice_in(
+    output: &Path,
+    subfolder: Option<&str>,
+    more: &[MoreOutput],
+) -> Option<PathBuf> {
     let key = |p: &Path| {
         p.components()
             .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
             .collect::<Vec<_>>()
     };
-    let mut seen = vec![key(output)];
+    let first = match subfolder.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sub) => {
+            let dir = output.parent().unwrap_or(Path::new(""));
+            let file = output.file_name().unwrap_or_default();
+            dir.join(sub).join(file)
+        }
+        None => output.to_path_buf(),
+    };
+    let mut seen = vec![key(&first)];
     for m in more {
         let path = m.path(output);
         if seen.contains(&key(&path)) {
@@ -1131,6 +1163,10 @@ pub fn written_twice(output: &Path, more: &[MoreOutput]) -> Option<PathBuf> {
         seen.push(key(&path));
     }
     None
+}
+
+pub fn written_twice(output: &Path, more: &[MoreOutput]) -> Option<PathBuf> {
+    written_twice_in(output, None, more)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1948,6 +1984,54 @@ mod tests {
         assert_eq!(
             size_on("youtube-1080p", (1080, 1920)),
             (Some(1920), Some(1080))
+        );
+    }
+
+    #[test]
+    fn written_twice_in_separates_single_clip_subfolder_from_more_outputs() {
+        let base = Path::new("renders/out.mp4");
+        let plain = [MoreOutput {
+            container: Container::Mp4,
+            codec: VideoCodec::H264,
+            encoder: EncoderChoice::Auto,
+            profile: None,
+            folder: None,
+        }];
+        assert_eq!(written_twice_in(base, Some("sub_a/sub_b"), &plain), None);
+        let same = [MoreOutput {
+            folder: Some("sub_a/sub_b".into()),
+            ..plain[0].clone()
+        }];
+        assert_eq!(
+            written_twice_in(base, Some("sub_a/sub_b"), &same),
+            Some(PathBuf::from("renders/sub_a/sub_b/out.mp4"))
+        );
+    }
+
+    #[test]
+    fn numbered_file_places_separator_before_digits_and_suffix_after_digits() {
+        let mut s = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == "openexr")
+            .unwrap()
+            .settings;
+        s.video.as_mut().unwrap().filename_digits = Some(4);
+        let mut n = s.numbering(86400, false);
+        n.suffix = "_v2".into();
+        assert_eq!(
+            s.numbered_file(Path::new("renders/stem.exr"), &n, 86400),
+            PathBuf::from("renders/stem86400_v2.exr")
+        );
+        n.separator = "_";
+        assert_eq!(
+            s.numbered_file(Path::new("renders/stem1.exr"), &n, 1),
+            PathBuf::from("renders/stem1_0001_v2.exr")
+        );
+        n.separator = ".";
+        n.suffix.clear();
+        assert_eq!(
+            s.numbered_file(Path::new("renders/clip_o0.exr"), &n, 12),
+            PathBuf::from("renders/clip_o0.0012.exr")
         );
     }
 }

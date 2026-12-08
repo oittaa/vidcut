@@ -1271,6 +1271,10 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Each horizontal edge then moves by one row in every second file.
   - vidcut does not copy this fault. It makes the missing rows with `bwdif` ([D34](spec/order-of-operations.md#decisions)).
   - The largest differences between the two renders are in those rows at horizontal edges, up to 153 of 255.
+- **Individual clips bleeds three fields around an interlaced clip.**
+  - On an interlaced source, Resolve adds up to three extra fields before and after the clip.
+  - The first field index clamps at 1, so a clip from source frame 0 gets frame count 1.
+  - vidcut does not copy this fault. The file holds only the fields that the clip shows, and its frame count starts at 0 ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **A title with only the family name Bahnschrift draws a narrow face of the font.**
   - Bahnschrift is a variable font. At weight 300, 350 and 400, the title draws Bahnschrift SemiLight SemiCondensed. At weight 200, it draws Bahnschrift Light SemiCondensed.
   - The Inspector does the same. The family Bahnschrift with the face Normal draws SemiLight SemiCondensed, the same in every pixel.

@@ -16279,6 +16279,18 @@ impl Project {
         }
     }
 
+    pub fn set_open_size(&mut self, (width, height): (u32, u32)) {
+        let mut f = self.format();
+        (f.width, f.height) = (width, height);
+        match self.timeline_mut() {
+            Some(t) => t.own = Some(f),
+            None => {
+                self.settings.width = width;
+                self.settings.height = height;
+            }
+        }
+    }
+
     pub fn flat_settings(&self) -> Settings {
         let f = self.format();
         Settings {
