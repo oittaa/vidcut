@@ -2022,9 +2022,36 @@ fn undo_step(p: &mut Project, change: &Change, forward: bool) -> std::result::Re
     let (mut timelines, mut compounds) = p.take_sheets();
     let mut stepped = Ok(());
     if !rest.is_empty() {
-        let kept = std::mem::take(&mut p.media);
+        let kept_media = std::mem::take(&mut p.media);
+        let kept_stills = (!rest.contains_key("stills")).then(|| std::mem::take(&mut p.stills));
+        let kept_shared =
+            (!rest.contains_key("shared_nodes")).then(|| std::mem::take(&mut p.shared_nodes));
+        let kept_memories =
+            (!rest.contains_key("memories")).then(|| std::mem::take(&mut p.memories));
+        let kept_color_groups =
+            (!rest.contains_key("color_groups")).then(|| std::mem::take(&mut p.color_groups));
+        let kept_groups = (!rest.contains_key("groups")).then(|| std::mem::take(&mut p.groups));
+        let kept_queue = (!rest.contains_key("queue")).then(|| std::mem::take(&mut p.queue));
         stepped = apply_json(p, &Change::Fields(rest), forward);
-        p.media = kept;
+        p.media = kept_media;
+        if let Some(v) = kept_stills {
+            p.stills = v;
+        }
+        if let Some(v) = kept_shared {
+            p.shared_nodes = v;
+        }
+        if let Some(v) = kept_memories {
+            p.memories = v;
+        }
+        if let Some(v) = kept_color_groups {
+            p.color_groups = v;
+        }
+        if let Some(v) = kept_groups {
+            p.groups = v;
+        }
+        if let Some(v) = kept_queue {
+            p.queue = v;
+        }
     }
     for (name, c) in lists {
         if stepped.is_err() {
@@ -16643,6 +16670,42 @@ mod tests {
         assert!(p.settings.position_lock);
         assert_eq!(p.settings.scaling, Scaling::Fill);
         assert_eq!(p.settings.loudness_scale, LoudnessScale::Ebu18);
+    }
+
+    #[test]
+    fn grade_link_made_only_edit_produces_change_and_round_trips() {
+        use super::{changed, to_json, undo_step};
+        use crate::model::{Grade, GradeLink, Project, Settings};
+
+        let mut before = Project::new(Settings::default());
+        let mut tl = before.new_timeline("T1".into(), String::new());
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.output = Some(GradeLink {
+            made: 1,
+            ..GradeLink::picture(1)
+        });
+        tl.grade = Some(g);
+        before.add_timeline(tl);
+
+        let mut after = before.clone();
+        after.timeline_mut().unwrap().grade.as_mut().unwrap().output = Some(GradeLink {
+            made: 2,
+            ..GradeLink::picture(1)
+        });
+
+        let diff = changed(&mut before, &mut after).unwrap();
+        let val = serde_json::to_value(&diff).unwrap();
+        assert_eq!(
+            val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["grade"]["fields"]["output"]
+                ["fields"]["made"],
+            serde_json::json!({"set": {"was": 1, "is": 2}})
+        );
+
+        let mut round_trip = after.clone();
+        undo_step(&mut round_trip, &diff, false).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&before));
+        undo_step(&mut round_trip, &diff, true).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&after));
     }
 
     #[test]
