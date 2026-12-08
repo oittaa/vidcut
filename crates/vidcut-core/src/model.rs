@@ -5695,6 +5695,12 @@ pub struct TitleStyle {
     /// A size set here goes on both lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    /// For a `scroll`, `size` is in points rather than pixels: glyphs draw at
+    /// `size * 4/3` rounded to whole pixels, line distance uses `size`, and
+    /// frame `-1` places the top of the first line's em box at the bottom of
+    /// the picture. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_in_points: bool,
     /// Pixels of the timeline added below each line, from -4096 to 4096.
     /// Below the last line, it only makes the block taller. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6041,6 +6047,23 @@ impl Title {
 
     pub fn scroll_em(text: f64, pixel: f64) -> u32 {
         (text / pixel * Self::SCROLL_POINT).round().max(1.0) as u32
+    }
+
+    pub fn scroll_drawn(text: f64, pixel: f64, in_points: bool) -> f64 {
+        let raw = Self::scroll_size(text, pixel);
+        if in_points {
+            f64::from(Self::scroll_em(raw, pixel)) * pixel
+        } else {
+            raw
+        }
+    }
+
+    pub fn scroll_metrics_em(drawn: f64, pixel: f64, in_points: bool) -> u32 {
+        if in_points {
+            (drawn / pixel).round().max(1.0) as u32
+        } else {
+            Self::scroll_em(drawn, pixel)
+        }
     }
 
     pub fn scroll_gap(screen: u32, pixel: f64) -> f64 {
@@ -17225,6 +17248,7 @@ impl Hash for TitleStyle {
         let TitleStyle {
             font,
             size,
+            size_in_points,
             line_spacing,
             tracking,
             case,
@@ -17237,6 +17261,7 @@ impl Hash for TitleStyle {
         (
             font,
             floats_bits(*size),
+            size_in_points,
             floats_bits(*line_spacing),
             floats_bits(*tracking),
             case,
