@@ -2632,11 +2632,21 @@ fn run(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = canvas.texture.size();
-    let more = program.registers() - 1;
-    registers.retain(|t| t.texture.size() == size);
-    registers.truncate(more);
-    while registers.len() < more {
-        registers.push(Texture::new(gpu, (size.width, size.height)));
+    let wanted = program.register_sizes((size.width, size.height));
+    let mut dropped = registers.len() > wanted.len();
+    registers.truncate(wanted.len());
+    for (i, &want) in wanted.iter().enumerate() {
+        match registers.get(i) {
+            Some(t) if (t.texture.width(), t.texture.height()) == want => {}
+            Some(_) => {
+                registers[i] = Texture::new(gpu, want);
+                dropped = true;
+            }
+            None => registers.push(Texture::new(gpu, want)),
+        }
+    }
+    if dropped {
+        gpu.blur().clear_binds();
     }
     let registers: &[Texture] = registers;
     let at = |k: usize| match k {
@@ -2671,12 +2681,12 @@ fn run(
                     }
                 };
                 let most = gpu.device.limits().max_texture_dimension_2d;
-                let columns = merge_columns(merging, (size.width, size.height))
-                    .filter(|&(_, count)| count <= most);
+                let to_size = (to.texture.width(), to.texture.height());
+                let columns = merge_columns(merging, to_size).filter(|&(_, count)| count <= most);
                 let bytes = merge_bytes(merging, on.is_some(), columns.map(|c| c.0));
                 let mut second = &fore.view;
                 if let Some((_, count)) = columns {
-                    let room = across_room(gpu, &mut worked.across, (count, size.height));
+                    let room = across_room(gpu, &mut worked.across, (count, fore.texture.height()));
                     let views = Views {
                         second: &fore.view,
                         ..Views::same(&back.view)

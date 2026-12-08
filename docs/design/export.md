@@ -1692,7 +1692,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
 - A Merge with a foreground and a moving Tracker first give a `place::Chained`. It holds the background register, the foreground, the `Merging` and the registers that it reads.
   - `place::materialize` draws a `Chained` into a free register (`place::expand`).
-  - A node keeps its `Chained` when each node that takes its picture moves it, and Flatten Transform is off (`place::held_back`).
+  - A node keeps its `Chained` when each node that takes its picture moves it (`place::held_back`).
+  - With Flatten Transform on, `place::expand` draws the inner `Chained` onto the needed pixel box (`place::Bounds`, `Program::register_sizes`). Then the outer node reads that picture shifted into its texture.
   - Those inputs are the foreground of a Merge, the foreground of FG Over BG and FG Only, and the background of BG Over FG (`place::chain_input`).
   - The registers of a kept `Chained` stay held for each node that takes it.
   - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).

@@ -6214,4 +6214,193 @@ mod tests {
             .expect("encoded");
         assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.6, 0.9, 1.0]);
     }
+
+    fn render_comp_16(
+        comp: vidcut_core::model::Composition,
+        source: i64,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+
+        let on = super::offscreen().expect("offscreen");
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.2, 0.7, 0.9, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let placed = [vec![vidcut_core::render::Placed {
+            clip: "c1".into(),
+            picture: Picture {
+                composition: Some(comp),
+                ..Picture::default()
+            },
+            mapped: None,
+            run: None,
+            source,
+            frame: source,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        }]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_merge_preserves_out_of_frame_pixels_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "center": [0.5 + 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true
+                },
+                {
+                    "name": "Merge2",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge1",
+                    "center": [0.5 - 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_16(comp, 0);
+        assert_rgba(read_rgba(&out, 4, 8), [0.8, 0.2, 0.1, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.2, 0.7, 0.9, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_tracker_preserves_out_of_frame_pixels_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Tracker1",
+                    "tool": "tracker",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "operation": "match_move",
+                    "merge": "fg_only",
+                    "filter_method": "nearest_neighbor",
+                    "flatten_transform": true,
+                    "patterns": [{
+                        "name": "Pattern 1",
+                        "enabled": true,
+                        "path": {
+                            "samples": [
+                                {"frame": 0, "center": [0.5, 0.5], "size": [0.1, 0.1]},
+                                {"frame": 1, "center": [0.5 + 10.0 / 16.0, 0.5], "size": [0.1, 0.1]}
+                            ]
+                        }
+                    }]
+                },
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Tracker1",
+                    "center": [0.5 - 10.0 / 16.0, 0.5],
+                    "filter_method": "nearest_neighbor"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge1"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_16(comp, 1);
+        assert_rgba(read_rgba(&out, 4, 8), [0.8, 0.2, 0.1, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.2, 0.7, 0.9, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn flatten_transform_still_breaks_concatenation_for_scale_round_trip_on_gpu() {
+        let _guard = offscreen_test_lock();
+        if super::offscreen().is_err() {
+            return;
+        }
+        let build = |flatten: bool| {
+            serde_json::from_value(serde_json::json!({
+                "nodes": [
+                    {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                    {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                    {
+                        "name": "Merge1",
+                        "tool": "merge",
+                        "place": [1.0, 0.0],
+                        "input": "Background1",
+                        "foreground": "MediaIn1",
+                        "size": 0.25,
+                        "flatten_transform": flatten
+                    },
+                    {
+                        "name": "Merge2",
+                        "tool": "merge",
+                        "place": [2.0, 0.0],
+                        "input": "Background1",
+                        "foreground": "Merge1",
+                        "size": 4.0
+                    },
+                    {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+                ]
+            }))
+            .unwrap()
+        };
+        let sharp = render_comp_16(build(false), 0);
+        let soft = render_comp_16(build(true), 0);
+        assert_rgba(read_rgba(&sharp, 8, 8), [0.2, 0.7, 0.9, 1.0]);
+        assert!(read_rgba(&soft, 8, 8)[0] > 0.3);
+    }
 }
