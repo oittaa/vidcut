@@ -4,7 +4,11 @@ mod suite {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::edit_points::{Side, nearest_edit, repaint_in};
+    use super::super::TrackRef;
+    use super::super::dialogs::track_toggle_plan;
+    use super::super::edit_points::{
+        EditSel, Side, edit_at_on, edit_points_on, nearest_edit, nearest_edit_on, repaint_in,
+    };
     use super::super::gesture;
     use super::super::gesture::Preview;
     use super::super::{TimelineView, drag_moved_with};
@@ -192,5 +196,82 @@ mod suite {
         assert!(Arc::ptr_eq(&pool_a, &view.pool_for(&p)));
         assert!(Arc::ptr_eq(&sync_a, &view.sync_for(&p)));
         assert!(!Arc::ptr_eq(&pool_a, &view.pool_for(&q)));
+    }
+
+    #[test]
+    fn auto_select_filters_nearest_edit_and_edit_points() {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut v1 = Track::new("V1", TrackKind::Video);
+        v1.auto_select = false;
+        v1.clips = vec![clip("c1", 0, 100, false)].into();
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.clips = vec![clip("c2", 30, 50, false)].into();
+        p.tracks = vec![v1, v2].into();
+        assert_eq!(edit_points_on(&p, true), vec![0, 30, 80]);
+        assert_eq!(edit_at_on(&p, 0, true), None);
+        assert_eq!(
+            nearest_edit_on(&p, 5, true),
+            Some((
+                30,
+                EditSel {
+                    at: 30,
+                    side: Side::In,
+                    track: TrackRef::of("V2").unwrap(),
+                },
+            ))
+        );
+        p.tracks[1].auto_select = false;
+        assert_eq!(nearest_edit_on(&p, 5, true), None);
+    }
+
+    #[test]
+    fn track_toggle_plan_handles_single_and_all_video_and_audio_tracks() {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        p.tracks = vec![
+            Track::new("V1", TrackKind::Video),
+            Track::new("V2", TrackKind::Video),
+            Track::new("A1", TrackKind::Audio),
+            Track::new("A2", TrackKind::Audio),
+        ]
+        .into();
+        let (c, label) = track_toggle_plan(&p, TrackKind::Video, Some(1), true);
+        assert_eq!(
+            (c, label),
+            (vec![("V1".into(), false)], "Auto Select V1".into())
+        );
+        let (c, _) = track_toggle_plan(&p, TrackKind::Video, Some(5), true);
+        assert!(c.is_empty());
+        let (c, label) = track_toggle_plan(&p, TrackKind::Video, None, true);
+        assert_eq!(
+            (c, label),
+            (
+                vec![("V1".into(), false), ("V2".into(), false)],
+                "Auto Select Off for Video".into(),
+            )
+        );
+        p.tracks[0].auto_select = false;
+        let (c, label) = track_toggle_plan(&p, TrackKind::Video, None, true);
+        assert_eq!(
+            (c, label),
+            (vec![("V1".into(), true)], "Auto Select On for Video".into())
+        );
+        let (c, label) = track_toggle_plan(&p, TrackKind::Audio, None, false);
+        assert_eq!(
+            (c, label),
+            (
+                vec![("A1".into(), true), ("A2".into(), true)],
+                "Lock All Audio Tracks".into(),
+            )
+        );
+        p.tracks[2].locked = true;
+        p.tracks[3].locked = true;
+        let (c, label) = track_toggle_plan(&p, TrackKind::Audio, None, false);
+        assert_eq!(
+            (c, label),
+            (
+                vec![("A1".into(), false), ("A2".into(), false)],
+                "Unlock All Audio Tracks".into(),
+            )
+        );
     }
 }

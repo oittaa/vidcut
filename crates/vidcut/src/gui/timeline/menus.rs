@@ -123,7 +123,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return false;
         };
-        let Some((_, a, b)) = self.selected_gap(p) else {
+        let Some((track, a, b)) = self.selected_gap(p) else {
             return false;
         };
         let edit = self.effects_page.page == Page::Edit;
@@ -133,7 +133,7 @@ impl Workspace {
         match self.effects_page.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "across": true }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true, "track": track.id() }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }

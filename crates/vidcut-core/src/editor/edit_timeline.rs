@@ -464,15 +464,26 @@ pub(super) fn try_edit(
                 range,
                 lift,
                 across,
+                auto_select,
+                track,
             } => {
                 let (a, b) = ctx(p, playhead).range(range)?;
-                let ripple = !*lift && (*across || p.settings.ripple_on);
-                ops::delete_range(p, a, b, ripple)?;
-                if (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
+                let held = *across && !*lift && track.is_none() && ops::position_held(p);
+                let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
+                let moved = ops::delete_range_tracks(
+                    p,
+                    a,
+                    b,
+                    ripple,
+                    *across,
+                    *auto_select,
+                    track.as_deref(),
+                )?;
+                if moved && (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
                     p.marks.mark_in = None;
                     p.marks.mark_out = None;
                 }
-                match ripple {
+                match ripple && moved {
                     true => past_cuts(playhead, &[(a, b)]),
                     false => Value::Null,
                 }
@@ -840,14 +851,15 @@ pub(super) fn try_edit(
                 duration,
                 ripple,
                 extend,
+                across,
             } => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ripple = Some(ripple.unwrap_or(true));
                 if matches!(duration, TimeSpec::Keyword(crate::time::Keyword::End)) {
-                    ops::extend_to_media_end(p, &ids, ripple)?;
+                    ops::extend_to_media_end(p, &ids, ripple, *across)?;
                 } else {
                     let frames = length(p, duration)?;
-                    ops::change_duration(p, &ids, frames, ripple, *extend)?;
+                    ops::change_duration(p, &ids, frames, ripple, *extend, *across)?;
                 }
                 Value::Null
             }
@@ -855,6 +867,7 @@ pub(super) fn try_edit(
                 clips,
                 speed,
                 ripple,
+                across,
                 at,
                 keyframes,
                 download,
@@ -868,7 +881,7 @@ pub(super) fn try_edit(
                     p,
                     &ids,
                     *speed,
-                    (ops::Refit::of(p, *ripple), at),
+                    (ops::Refit::of(p, *ripple, *across), at),
                     *keyframes,
                 )?;
                 if *download && !dry_run {
@@ -882,18 +895,19 @@ pub(super) fn try_edit(
                 speed,
                 ripple,
                 overwrite,
+                across,
                 download,
             } => {
-                if *overwrite && *ripple == Some(true) {
+                if *overwrite && (*ripple == Some(true) || *across) {
                     return Err(Error::usage(
-                        "speed.set cannot take `overwrite` with `ripple` true",
+                        "speed.set cannot take `overwrite` with `ripple` true or `across`",
                     ));
                 }
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.set")?;
                 let fit = match overwrite {
                     true => ops::Refit::Overwrite,
-                    false => ops::Refit::of(p, *ripple),
+                    false => ops::Refit::of(p, *ripple, *across),
                 };
                 ops::speed::set(p, &ids, at, *speed, fit)?;
                 if *download && !dry_run {
@@ -901,10 +915,15 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::SpeedFreeze { clips, at, ripple } => {
+            Request::SpeedFreeze {
+                clips,
+                at,
+                ripple,
+                across,
+            } => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.freeze")?;
-                ops::speed::freeze(p, &ids, at, *ripple)?;
+                ops::speed::freeze(p, &ids, at, *ripple, *across)?;
                 Value::Null
             }
             Request::SpeedReverse {

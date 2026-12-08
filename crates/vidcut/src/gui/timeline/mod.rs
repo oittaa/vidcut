@@ -25,13 +25,14 @@ pub use edit_points::JUMP_FRAMES;
 pub use edit_points::SentTrim;
 pub use edit_points::Side;
 pub use edit_points::ZOOM;
-pub(crate) use edit_points::all_edit_points;
 pub(crate) use edit_points::audio_at_cut;
 pub(crate) use edit_points::audio_edge;
 pub(crate) use edit_points::audio_edit_at;
-pub(crate) use edit_points::edit_at;
+pub(crate) use edit_points::edit_at_on;
 pub(crate) use edit_points::edit_exists;
+pub(crate) use edit_points::edit_points_on;
 pub(crate) use edit_points::gap_at;
+pub(crate) use edit_points::nearest_edit_on;
 pub(crate) use edit_points::repaint_in;
 pub(crate) use edit_points::ripples;
 use geometry::{NEW_TRACK_STRIP, Rows};
@@ -538,11 +539,15 @@ impl SpeedDialog {
         }
     }
 
-    pub fn params(&self, clips: &[String]) -> Value {
+    pub fn params(&self, clips: &[String], across: bool) -> Value {
         let keyframes = if self.stretch { "stretch" } else { "maintain" };
-        json!({
+        let mut params = json!({
             "clips": clips, "speed": self.speed(), "ripple": self.ripple, "keyframes": keyframes,
-        })
+        });
+        if across && self.ripple {
+            params["across"] = json!(true);
+        }
+        params
     }
 }
 

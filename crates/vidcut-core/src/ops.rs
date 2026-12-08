@@ -1790,14 +1790,39 @@ pub fn delete_range_on(
     ripple: bool,
     auto_select: bool,
 ) -> Result<()> {
+    delete_range_tracks(p, a, b, ripple, false, auto_select, None)?;
+    Ok(())
+}
+
+pub fn delete_range_tracks(
+    p: &mut Project,
+    a: i64,
+    b: i64,
+    ripple: bool,
+    across: bool,
+    auto_select: bool,
+    track: Option<&str>,
+) -> Result<bool> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
+    }
+    if let Some(id) = track
+        && p.track(id).is_none()
+    {
+        return Err(Error::not_found(format!("there is no {id}")));
     }
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
     take_out(p, a, b, ripple, |t| {
-        !auto_select || t.auto_select || (ripple && t.sync_lock)
+        let home = track == Some(t.id.as_str());
+        if auto_select {
+            home || t.auto_select || (ripple && t.sync_lock)
+        } else if across && ripple {
+            home || t.sync_lock
+        } else {
+            true
+        }
     })
 }
 
@@ -1807,22 +1832,76 @@ fn take_out(
     b: i64,
     ripple: bool,
     joins: impl Fn(&Track) -> bool,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut any = false;
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
             continue;
         }
+        any = true;
         clear_range(p, ti, a, b);
         if ripple {
             close_span(p, ti, a, b)?;
         }
     }
-    subtitles::remap(p, |x| match x {
-        x if a <= x && x < b => None,
-        x if ripple && x >= b => Some(x - (b - a)),
-        x => Some(x),
+    if any {
+        subtitles::remap(p, |x| match x {
+            x if a <= x && x < b => None,
+            x if ripple && x >= b => Some(x - (b - a)),
+            x => Some(x),
+        });
+    }
+    Ok(any)
+}
+
+pub fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
+    if t.clips.iter().any(|c| c.start <= f && f < c.end()) {
+        return None;
+    }
+    let next = t.clips.iter().map(|c| c.start).filter(|&s| s > f).min()?;
+    let prev = t.clips.iter().map(Clip::end).filter(|&e| e <= f).max();
+    Some((prev.unwrap_or(0), next))
+}
+
+pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
+    let filled = merged(
+        p.tracks
+            .iter()
+            .filter(|t| !auto_select || t.auto_select)
+            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+            .collect(),
+    );
+    let mut gaps = Vec::new();
+    if let Some(&(first, _)) = filled.first()
+        && first > 0
+    {
+        gaps.push((0, first));
+    }
+    gaps.extend(filled.windows(2).map(|w| (w[0].1, w[1].0)));
+    gaps
+}
+
+pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
+    let mut tracks: Vec<&Track> = p
+        .tracks
+        .iter()
+        .filter(|t| !auto_select || t.auto_select)
+        .collect();
+    tracks.sort_by_key(|t| match t.kind {
+        TrackKind::Video => (0, t.number()),
+        _ => (1, t.number()),
     });
-    Ok(())
+    tracks
+        .iter()
+        .find_map(|t| t.clip_at(at).map(|i| (t.clips[i].start, t.clips[i].end())))
+        .or_else(|| tracks.iter().find_map(|t| gap_at(t, at)))
+}
+
+pub fn mark_clip(p: &mut Project, at: i64, auto_select: bool) -> Result<(i64, i64)> {
+    let (a, b) = mark_clip_span(p, at, auto_select)
+        .ok_or_else(|| Error::invalid(format!("no clip or gap under {}", p.timecode(at))))?;
+    set_marks(p, None, Some(Some(a)), Some(Some(b)))?;
+    Ok((a, b))
 }
 
 pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
@@ -2943,8 +3022,12 @@ pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) ->
     let joins = |t: &Track| t.id == track || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
-        (true, Edge::Head) => take_out(p, a, a - grow, true, joins)?,
-        (true, Edge::Tail) => take_out(p, b + grow, b, true, joins)?,
+        (true, Edge::Head) => {
+            take_out(p, a, a - grow, true, joins)?;
+        }
+        (true, Edge::Tail) => {
+            take_out(p, b + grow, b, true, joins)?;
+        }
         (false, Edge::Head) => open_all(p, a, grow, joins),
         (false, Edge::Tail) => open_all(p, b, grow, joins),
     }
@@ -2988,6 +3071,7 @@ pub fn change_duration(
     frames: i64,
     ripple: Option<bool>,
     extend: bool,
+    across: bool,
 ) -> Result<()> {
     if frames < 1 {
         return Err(Error::invalid("duration must be at least one frame"));
@@ -3003,16 +3087,64 @@ pub fn change_duration(
         targets.push((c.start, id.clone(), c.duration, room));
     }
     targets.sort();
+    let ripple_across = across && ripple == Some(true);
     for (_, id, duration, room) in targets.into_iter().rev() {
         let by = (frames - duration).min(room);
         if by != 0 {
-            trim(p, &id, Edge::Tail, by, ripple)?;
+            if ripple_across {
+                trim_across(p, &[(id.clone(), Edge::Tail)], by)?;
+            } else {
+                trim(p, &id, Edge::Tail, by, ripple)?;
+            }
         }
         let rest = frames - duration - by;
         if extend && rest > 0 {
-            gap_after(p, &id, rest, ripple)?;
+            if ripple_across {
+                gap_after_across(p, &id, rest)?;
+            } else {
+                gap_after(p, &id, rest, ripple)?;
+            }
         }
     }
+    Ok(())
+}
+
+fn gap_after_across(p: &mut Project, id: &str, frames: i64) -> Result<()> {
+    let parts = linked::parts(p, &[id.to_string()]);
+    let lead = parts.leads.first().map_or(id, String::as_str);
+    let (ti, ci) = locate(p, lead)?;
+    let first = p.tracks[ti].clips[ci].end();
+    let mut homes: Vec<(String, i64)> = vec![(p.tracks[ti].id.clone(), first)];
+    for (other, _) in &parts.rest {
+        let (oti, oci) = locate(p, other)?;
+        let tid = p.tracks[oti].id.clone();
+        if !homes.iter().any(|(t, _)| *t == tid) {
+            homes.push((tid, p.tracks[oti].clips[oci].end()));
+        }
+    }
+    for ti in 0..p.tracks.len() {
+        let home = homes.iter().find(|(t, _)| *t == p.tracks[ti].id);
+        if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
+            continue;
+        }
+        let at = match home {
+            Some(&(_, end)) => end,
+            None => edit_near(p, &p.tracks[ti], first, 0).unwrap_or(first),
+        };
+        if home.is_some() {
+            layers::spanning(p, ti, at, at, frames)?;
+        } else {
+            split_at(p, ti, at);
+        }
+        shift_from(p, ti, at, frames);
+    }
+    subtitles::remap(p, |x| {
+        if x >= first {
+            Some(x + frames)
+        } else {
+            Some(x)
+        }
+    });
     Ok(())
 }
 
@@ -3035,12 +3167,14 @@ fn gap_after(p: &mut Project, id: &str, frames: i64, ripple: Option<bool>) -> Re
 pub enum Refit {
     Keep,
     Ripple,
+    RippleAcross,
     Overwrite,
 }
 
 impl Refit {
-    pub fn of(p: &Project, ripple: Option<bool>) -> Self {
+    pub fn of(p: &Project, ripple: Option<bool>, across: bool) -> Self {
         match ripple.unwrap_or(p.settings.ripple_on) {
+            true if across => Self::RippleAcross,
             true => Self::Ripple,
             false => Self::Keep,
         }
@@ -3108,7 +3242,7 @@ pub fn change_speed(
         };
         let at_speed = format!("at {}%", Speed::percent(speed));
         if lead {
-            retimed(p, &c, n, want, fit == Refit::Ripple, &at_speed)?;
+            retimed(p, &c, n, want, fit, &at_speed)?;
         } else {
             repaced(p, &c, n, want, &at_speed)?;
         }
@@ -3145,10 +3279,19 @@ fn stretched(p: &mut Project, old: &Clip, speed: f64, steady: Option<f64>) -> Re
     Ok(())
 }
 
-fn retimed(p: &mut Project, c: &Clip, n: Clip, want: i64, ripple: bool, how: &str) -> Result<()> {
+fn retimed(p: &mut Project, c: &Clip, n: Clip, want: i64, fit: Refit, how: &str) -> Result<()> {
     let lo = repaced(p, c, n, want, how)?;
     if lo != c.duration {
-        trim(p, &c.id, Edge::Tail, lo - c.duration, Some(ripple))?;
+        match fit {
+            Refit::RippleAcross => trim_across(p, &[(c.id.clone(), Edge::Tail)], lo - c.duration)?,
+            _ => trim(
+                p,
+                &c.id,
+                Edge::Tail,
+                lo - c.duration,
+                Some(fit == Refit::Ripple),
+            )?,
+        }
     }
     Ok(())
 }
@@ -3536,7 +3679,12 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     Ok(())
 }
 
-pub fn extend_to_media_end(p: &mut Project, ids: &[String], ripple: Option<bool>) -> Result<()> {
+pub fn extend_to_media_end(
+    p: &mut Project,
+    ids: &[String],
+    ripple: Option<bool>,
+    across: bool,
+) -> Result<()> {
     let mut targets = Vec::new();
     for id in &linked::leads(p, ids) {
         let c = p
@@ -3552,9 +3700,14 @@ pub fn extend_to_media_end(p: &mut Project, ids: &[String], ripple: Option<bool>
         targets.push((c.start, id.clone(), room));
     }
     targets.sort();
+    let ripple_across = across && ripple == Some(true);
     for (_, id, room) in targets.into_iter().rev() {
         if room != 0 {
-            trim(p, &id, Edge::Tail, room, ripple)?;
+            if ripple_across {
+                trim_across(p, &[(id.clone(), Edge::Tail)], room)?;
+            } else {
+                trim(p, &id, Edge::Tail, room, ripple)?;
+            }
         }
     }
     Ok(())

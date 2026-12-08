@@ -13,8 +13,6 @@
 - Measure the first state of the four Audio View Options (p. 847). (Resolve GUI)
 - A horizontal scroll bar under the timeline, with a mark for the playhead out of view (pp. 824, 853).
 - A drag of the source destination controls, and their keys (pp. 896–897).
-- The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
-- Auto Select in the gap delete, Mark Clip, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
@@ -28,7 +26,6 @@
 - Measure Show Preview Marks in a new project. (Resolve GUI)
 - Measure an edit with an implied timeline In before frame 0. (Resolve GUI)
 - Measure the preview mark of an implied source In before the start of the media. (Resolve GUI)
-- The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure more drops above the top video track with an audio track of the number of the new video track. (Resolve GUI)
 - Measure Replace with the playhead before the first clip and after the last clip of a track. (Resolve GUI)
@@ -41,7 +38,6 @@
 - Measure the playhead after a gap ripple. It moved with the edge in one try. (Resolve GUI)
 - Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off. (Resolve GUI)
 - Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off. (Resolve GUI)
-- With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page. (Resolve GUI)
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page. (Resolve GUI)
 - Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was. (Resolve GUI)

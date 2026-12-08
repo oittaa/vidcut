@@ -70,9 +70,13 @@
     - vidcut: the menu has V1 on a video track and A1 on an audio track. The choice makes the track the target.
   - A click on the number of a track turns its Auto Select on or off (pp. 823, 905).
     - A Shift-click turns all Auto Select controls of that type on or off. An Option-click leaves that control on and turns off the others of that type (p. 906).
-    - vidcut: Alt is the Option key. `track.set` with `auto_select` sets it.
+    - Option-F1 to Option-F8 toggle Auto Select on V1 to V8, and Option-F9 toggles all video tracks (p. 905).
+    - Command-Option-F1 to Command-Option-F8 toggle Auto Select on A1 to A8, and Command-Option-F9 toggles all audio tracks (p. 905).
+    - vidcut: Alt is the Option key, and Ctrl is Command on Windows and Linux. `track.set` with `auto_select` sets it.
     - Auto Select is on at first, on a new timeline and on a new track.
   - A Shift-click on a Lock locks or unlocks all tracks (p. 907).
+    - Option-Shift-1 to Option-Shift-8 lock or unlock V1 to V8, and Option-Shift-9 locks or unlocks all video tracks (p. 907).
+    - Option-Shift-F1 to Option-Shift-F8 lock or unlock A1 to A8, and Option-Shift-F9 locks or unlocks all audio tracks (p. 907).
   - A Command-click on a Lock gives that track Position Lock. A click on that Lock ends it (p. 908).
     - vidcut: Ctrl is the Command key on Windows and Linux. The Lock of a track with Position Lock is red.
   - Sync Lock is on at first (p. 824). A Shift-click on one Sync Lock turns all Sync Locks of that type on or off (p. 913).

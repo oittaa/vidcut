@@ -864,7 +864,7 @@ impl Workspace {
                         d.mark();
                         d.stripes.iter_mut().for_each(|s| s.keep = false);
                     }
-                    ui.label(dim(match bindings.first(Action::KeepStripe) {
+                    ui.label(dim(match bindings.first(Action::MarkClip) {
                         Some(key) => format!("click one to keep it; {key} at the playhead"),
                         None => "click one to keep it".to_string(),
                     }));
@@ -905,7 +905,7 @@ impl Workspace {
         let Some(d) = &mut self.timeline.silence else {
             return;
         };
-        if fired.pressed(Action::KeepStripe)
+        if fired.pressed(Action::MarkClip)
             && let Some(i) = d.at(at)
         {
             d.mark();
@@ -1152,12 +1152,17 @@ impl Workspace {
             && let Some(p) = self.project()
             && p.end() > 0
         {
-            let at = ops::nearest_edit(p, self.snap.timeline.position);
-            self.timeline.set_edit(Some(EditSel {
-                at,
-                side: Side::Both,
-                track: TrackRef::MAIN,
-            }));
+            let sel = if self.effects_page.page == Page::Edit {
+                super::nearest_edit_on(p, self.snap.timeline.position, true).map(|(_, s)| s)
+            } else {
+                let at = ops::nearest_edit(p, self.snap.timeline.position);
+                Some(EditSel {
+                    at,
+                    side: Side::Both,
+                    track: TrackRef::MAIN,
+                })
+            };
+            self.timeline.set_edit(sel);
         }
         self.timeline.dynamic = Some(Dynamic::default());
         self.show_timeline();

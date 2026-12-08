@@ -45,6 +45,15 @@ pub(super) fn try_edit(
                 ops::set_marks(p, *part, Some(None), Some(None))?;
                 Value::Null
             }
+            Request::MarksClip { at, auto_select } => {
+                let at = match at {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => playhead
+                        .ok_or_else(|| Error::usage("marks.clip needs `at` or a playhead"))?,
+                };
+                ops::mark_clip(p, at, *auto_select)?;
+                marks_json(&p.marks)
+            }
             Request::MarkersAdd {
                 media: Some(_),
                 clip: Some(_),

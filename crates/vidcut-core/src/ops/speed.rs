@@ -168,7 +168,14 @@ pub fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(Stri
         let u = skip + t - c.start;
         split(&mut map, u);
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this speed keyframe")?;
+        retimed(
+            p,
+            &c,
+            n,
+            c.duration,
+            Refit::Keep,
+            "with this speed keyframe",
+        )?;
         out.push((c.id, u));
     }
     Ok(out)
@@ -202,7 +209,14 @@ pub fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<
             }
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "without these speed keyframes")?;
+        retimed(
+            p,
+            &c,
+            n,
+            c.duration,
+            Refit::Keep,
+            "without these speed keyframes",
+        )?;
     }
     Ok(())
 }
@@ -290,7 +304,7 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
         let n = with(&c, map, skip);
         let how = format!("at {}%", Speed::percent(speed));
         if lead {
-            retimed(p, &c, n, want, fit == Refit::Ripple, &how)?;
+            retimed(p, &c, n, want, fit, &how)?;
         } else {
             repaced(p, &c, n, want, &how)?;
         }
@@ -298,8 +312,15 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
     Ok(())
 }
 
-pub fn freeze(p: &mut Project, ids: &[String], t: i64, ripple: Option<bool>) -> Result<()> {
-    let ripple_on = ripple.unwrap_or(p.settings.ripple_on);
+pub fn freeze(
+    p: &mut Project,
+    ids: &[String],
+    t: i64,
+    ripple: Option<bool>,
+    across: bool,
+) -> Result<()> {
+    let fit = Refit::of(p, ripple, across);
+    let ripple_on = fit != Refit::Keep;
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
     for (id, lead) in latest_first(p, ids) {
         let c = under(p, &id, t)?;
@@ -331,7 +352,7 @@ pub fn freeze(p: &mut Project, ids: &[String], t: i64, ripple: Option<bool>) -> 
         };
         let n = with(&c, map, skip);
         if lead {
-            retimed(p, &c, n, want, ripple_on, "with a freeze frame")?;
+            retimed(p, &c, n, want, fit, "with a freeze frame")?;
         } else {
             repaced(p, &c, n, want, "with a freeze frame")?;
         }
@@ -385,7 +406,7 @@ pub fn reverse(p: &mut Project, ids: &[String], t: i64, backward: bool) -> Resul
                  the media doesn't have"
             )));
         }
-        retimed(p, &c, n, c.duration, false, how)?;
+        retimed(p, &c, n, c.duration, Refit::Keep, how)?;
     }
     Ok(())
 }
@@ -484,7 +505,7 @@ pub fn ease(p: &mut Project, ids: &[String], t: i64, ease: Ease) -> Result<()> {
             eased(p, &mut map, i + 1, last, edges);
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this ease")?;
+        retimed(p, &c, n, c.duration, Refit::Keep, "with this ease")?;
     }
     Ok(())
 }
@@ -513,7 +534,7 @@ pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) 
             }
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this ease")?;
+        retimed(p, &c, n, c.duration, Refit::Keep, "with this ease")?;
     }
     Ok(())
 }

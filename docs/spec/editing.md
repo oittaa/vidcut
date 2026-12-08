@@ -293,7 +293,7 @@
     - A clip of another track over the gap loses those frames.
     - Backspace and Shift+Backspace on a selected gap close it, as Delete does (p. 912). A playhead after the gap moves left by the length of the gap.
     - A track with Sync Lock on loses the frames of the gap and ripples. A track with Sync Lock off keeps its clips and does not ripple (p. 912).
-    - vidcut: each unlocked track acts as a track with Sync Lock on, whatever its Sync Lock is ([todo](../todo/edit-page.md)).
+    - vidcut: on the Edit page, a delete of a selected gap sends `edit.delete_range` with `track` and `across`. That track and each unlocked track with Sync Lock on ripple.
   - Edit > Delete Gaps closes the gaps that span all tracks. It ripples each track with Sync Lock on (p. 912). Auto Select does not change it.
     - vidcut: the Edit menu of the Edit page has Delete Gaps. It sends `edit.delete_gaps`. A locked track does not move.
   - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
@@ -325,8 +325,11 @@
   - The playhead moves by the rule of the Edit page above, on both pages.
   - On the Edit page, the Delete key of a Mac lifts the range on the tracks with Destination on and leaves a gap (p. 909).
   - On the Edit page, Forward Delete takes out the range and ripples the tracks with Sync Lock on (p. 910).
-  - vidcut: each unlocked track acts as a track with Destination on and Sync Lock on.
-  - vidcut: on the Edit page, Backspace lifts the range. Delete and Shift+Backspace ripple it whatever Ripple On is (`edit.delete_range` with `across`).
+  - vidcut: on the Edit page, Backspace lifts the range on unlocked tracks with Auto Select on (`edit.delete_range` with `lift`, `across` and `auto_select`).
+  - vidcut: Delete and Shift+Backspace ripple unlocked tracks with Auto Select or Sync Lock on, whatever Ripple On is.
+  - Mark Clip (X, Mark > Mark Clip) marks the clip or gap under the playhead (p. 906). It picks the lowest track with Auto Select on.
+  - vidcut: `marks.clip` sets those marks. With `auto_select`, it skips tracks with Auto Select off.
+  - Previous Gap (Ctrl+Alt+;) and Next Gap (Ctrl+Alt+') move the playhead to the start of the previous or next gap across tracks with Auto Select on (p. 906).
   - The timeline In and Out are cleared after the delete, on both pages.
   - One undo gives back the clips, the marks and the playhead.
   - vidcut: `edit.delete_range` clears the timeline In and Out when they mark the range. A lift of the range clears them too.
@@ -507,6 +510,7 @@
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
   - On the Edit page, the window has a Ripple Timeline box. It is off at the first open.
   - Change keeps a tick of the box for the next open. Cancel does not.
+  - vidcut: on the Edit page, a ripple sends `across`, and ripples each unlocked track with Sync Lock on as a Trim drag does.
   - vidcut: on the other pages, the box starts as Ripple On.
   - vidcut: the Speed section of the Inspector tab.
     - It has no Pitch Correction. Sound always keeps its pitch (D48).
@@ -525,7 +529,7 @@
   - A duration longer than the media stops at the end of the media. No error shows.
   - On Track 1 it ripples, also with Ripple On off.
   - On the Edit page, the tool decides. The Trim tool ripples. Selection writes over the next clip or leaves a gap (p. 946).
-  - vidcut: on the Edit page, the Trim tool ripples as on the Cut page. Blade does not ripple.
+  - vidcut: on the Edit page, the Trim tool sends `across`, and ripples each unlocked track with Sync Lock on as a Trim drag does. Blade does not ripple.
   - **Extend Beyond Clip Length** (checkbox):
     - It is off at first. The dialog keeps its state, also after Cancel.
     - On Track 1, the rest of the duration becomes a gap after the clip. The later clips move by the full amount.
@@ -789,7 +793,7 @@
   - vidcut: `editing.pre_roll_secs` and `editing.post_roll_secs` set those lengths, 2 s at first.
 - **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
   - The Smart Indicator, Smart Insert and the alignment of Place On Top on the Cut page use the edits of Track 1, the main story.
-  - V, Up and Down use the edits of all tracks. On both pages:
+  - V, Up and Down use the edits of all tracks. On the Edit page, they skip tracks with Auto Select off (p. 906). On both pages:
     - V selects the edit nearest the playhead, and moves the playhead to it.
     - Up and Down move the playhead to the previous or the next edit.
     - On the Edit page, a selected edit moves with the playhead, also to another track. On the Cut page, it stays.
@@ -856,6 +860,7 @@
     - A click on a speed opens a list: 20%, 30%, 40%, 50%, 60%, 70%, 100% and Set.
     - Set opens the Set Speed Change window, with a Speed field.
     - On the Edit page, a speed change there makes the clip shorter or longer. The Trim tool ripples the later clips (pp. 1219, 1221).
+    - vidcut: with the Trim tool, `speed.set` sends `ripple` and `across`, and ripples each unlocked track with Sync Lock on as a Trim drag does.
     - With Selection, the later clips do not move, and a longer clip writes over the next clip (p. 1221).
     - vidcut: with Selection, a shorter clip leaves a gap. Blade acts as Selection there (`speed.set` with `overwrite`).
     - Add Speed Point in the clip's right-click menu adds a speed keyframe.
@@ -916,6 +921,7 @@
     - vidcut: `gui.show speed_tool` shows the tool, and `gui.close speed_tool` hides it. The edits send the requests of the Inspector.
   - **Requests:** `keyframes.add` and `keyframes.remove` with the `param` `speed` add and remove speed keyframes.
     - `speed.set`, `speed.freeze`, `speed.reverse` and `speed.ease` change the sections. All six act at a time, the playhead by default.
+    - `edit.change_speed`, `speed.set` and `speed.freeze` take `across` to ripple each unlocked track with Sync Lock on as a Trim drag does.
     - `keyframes.add` skips a clip that cannot take a speed keyframe at `at`. It fails only when no clip can.
     - `speed.reverse` turns a section at its speed keyframe ([gotchas](../gotchas.md#resolves-edits)).
     - `speed.set` takes 0.01% to 100000% forward, in a section that plays forward.

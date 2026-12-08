@@ -123,10 +123,12 @@
 | K held + J/L held, or a tap of J/L† | Half-speed play / single-frame step (D54) |
 | ← / → (Shift: 1 s)† | Step a frame |
 | Up / Down | Previous / next edit |
+| Ctrl+Alt+; / Ctrl+Alt+' | Previous / next gap (§8.4) |
 | Shift+Up / Shift+Down | Previous / next marker |
 | Home / End† | Timeline start / end |
 | Ctrl+/ | Loop playback |
 | I / O | Mark In / Out |
+| X | Mark Clip (§8.4); while Ripple Delete Silence is open, keep or cut the stripe at the playhead |
 | Shift+I / Shift+O† | Go to In / Out |
 | Alt+X | Clear In and Out |
 | Alt+Shift+I / Alt+Shift+O | Mark Video In / Out (Edit page, §4.4) |
@@ -190,6 +192,10 @@
 | E (Edit page) | Extend Edit (§8.6) |
 | Shift+[ / Shift+] (Edit page) | Trim Start / Trim End (§8.6) |
 | Ctrl+Shift+[ / Ctrl+Shift+] (Edit page) | Ripple Start / Ripple End (§8.6) |
+| Alt+F1 to Alt+F9 (Edit page) | Auto Select V1 to V8, or all video tracks (§5) |
+| Ctrl+Alt+F1 to Ctrl+Alt+F9 (Edit page) | Auto Select A1 to A8, or all audio tracks (§5) |
+| Alt+Shift+1 to Alt+Shift+9 | Lock or unlock V1 to V8, or all video tracks (§5) |
+| Alt+Shift+F1 to Alt+Shift+F9 | Lock or unlock A1 to A8, or all audio tracks (§5) |
 | Shift+S | Audio scrubbing on/off |
 | Alt+wheel | Zoom the lower timeline |
 | Ctrl+wheel | Move along the timeline |
@@ -231,7 +237,7 @@
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069).
       - vidcut: Transform has no key. The Transform button of the viewer's Tools row and the clip menu show its handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
-    - The manual says that V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). V takes the edits of all tracks (D36).
+    - The manual says that V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). On the Edit page, V skips tracks with Auto Select off (p. 906, D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909). On Windows, Backspace lifts, and Delete and Shift+Backspace ripple all tracks (§8.4).
       - On a selected gap, the Delete key of a Mac closes the gap (p. 912). On Windows, Backspace closes it too.
     - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
