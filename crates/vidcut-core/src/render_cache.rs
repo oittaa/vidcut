@@ -251,11 +251,12 @@ impl Setup<'_> {
 
     fn stem(&self, plan: &RenderPlan) -> String {
         format!(
-            "{}x{}|{}|{:?}|{}|{}",
+            "{}x{}|{}|{:?}|{:?}|{}|{}",
             self.look.width,
             self.look.height,
             plan.fps,
             plan.colors,
+            plan.resize_filter,
             self.look.codec,
             env!("CARGO_PKG_VERSION")
         )
@@ -270,8 +271,9 @@ impl Setup<'_> {
 
     fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
         format!(
-            "clip|{w}x{h}|{:?}|{}|{}",
+            "clip|{w}x{h}|{:?}|{:?}|{}|{}",
             plan.colors,
+            plan.resize_filter,
             self.look.codec,
             env!("CARGO_PKG_VERSION")
         )
@@ -1048,6 +1050,7 @@ fn clip_plan(plan: &RenderPlan, layer: VideoPiece, (width, height): (u32, u32)) 
         name: plan.name.clone(),
         colors: plan.colors,
         output_colors: None,
+        resize_filter: plan.resize_filter,
         output_lut: None,
         timeline_grade: None,
         fields: plan.fields,
@@ -1083,6 +1086,7 @@ pub fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> Rende
         name: plan.name.clone(),
         colors: plan.colors,
         output_colors: None,
+        resize_filter: plan.resize_filter,
         output_lut: None,
         timeline_grade: None,
         fields: plan.fields,
@@ -1376,6 +1380,7 @@ mod tests {
             name: "blocked".into(),
             colors: crate::model::TimelineSpace::Sdr,
             output_colors: None,
+            resize_filter: Default::default(),
             output_lut: None,
             timeline_grade: None,
             fields: false,
@@ -1428,6 +1433,57 @@ mod tests {
         assert_eq!(
             std::fs::read(dir.path().join("notes.made")).unwrap(),
             b"side"
+        );
+    }
+
+    #[test]
+    fn render_cache_stems_include_resize_filter() {
+        use crate::model::ResizeFilter;
+
+        let project = Project::new(Settings::default());
+        let prefs = RenderCachePrefs::default();
+        let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
+        let slow = |_: &str| false;
+        let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+        let setup = Setup {
+            mode: RenderCache::Smart,
+            prefs: &prefs,
+            project: &project,
+            slow: &slow,
+            upscaled: &up,
+            look: &look,
+        };
+        let sharper = RenderPlan {
+            fps: Rational::new(25, 1).unwrap(),
+            width: 320,
+            height: 180,
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 1,
+            video: Vec::new(),
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 1),
+            lead: 0,
+            name: "stem".into(),
+            colors: crate::model::TimelineSpace::Sdr,
+            output_colors: None,
+            resize_filter: ResizeFilter::Sharper,
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        };
+        let boxed = RenderPlan {
+            resize_filter: ResizeFilter::Box,
+            ..sharper.clone()
+        };
+        assert_ne!(setup.stem(&sharper), setup.stem(&boxed));
+        assert_ne!(
+            setup.clip_stem(&sharper, (320, 180)),
+            setup.clip_stem(&boxed, (320, 180))
         );
     }
 }

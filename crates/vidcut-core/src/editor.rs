@@ -7561,6 +7561,7 @@ fn edited(
                 composite_mode: change.composite_mode,
                 opacity: change.opacity,
                 scaling: change.scaling,
+                resize_filter: change.resize_filter,
                 follow,
             };
             ops::picture::set(p, &ids, &change, at)?;
@@ -8266,6 +8267,8 @@ fn edited(
                 rotate: change.rotate,
                 width: change.width,
                 height: change.height,
+                pitch: change.pitch,
+                yaw: change.yaw,
                 flip_horizontal: change.flip_horizontal,
                 flip_vertical: change.flip_vertical,
             };
@@ -12357,6 +12360,7 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
             json!([s.width, s.height]),
             json!(s.timeline_colors),
             json!(s.scaling),
+            json!(s.resize_filter),
             json!(s.retime),
             json!(s.upscaler),
             json!(s.input_lut),
@@ -14192,6 +14196,7 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         timeline_colors,
         output_colors,
         scaling,
+        resize_filter,
         retime,
         upscaler,
         render_cache,
@@ -17622,5 +17627,35 @@ mod tests {
             .map(|c| (c.start, c.end()))
             .collect();
         assert_eq!(v1, vec![(0, 10), (30, 60)]);
+    }
+
+    #[test]
+    fn project_and_timeline_resize_filter_round_trip() {
+        use crate::model::ResizeFilter;
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let _ = f.append("m1", 0, 30);
+        assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Sharper);
+        let set_proj = Envelope::from_json(json!({
+            "method": "project.set",
+            "params": { "resize_filter": "lanczos" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(set_proj, &f.env, None).unwrap();
+        assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
+        let plan = crate::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+        assert_eq!(plan.resize_filter, ResizeFilter::Lanczos);
+        let new_tl = Envelope::from_json(json!({
+            "method": "timeline.new",
+            "params": { "name": "BoxTL", "own": { "resize_filter": "box" } }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(new_tl, &f.env, None).unwrap();
+        assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Box);
+        let own_plan = crate::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+        assert_eq!(own_plan.resize_filter, ResizeFilter::Box);
     }
 }

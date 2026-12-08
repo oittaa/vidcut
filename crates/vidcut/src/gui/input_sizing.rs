@@ -31,7 +31,7 @@ fn field(
 pub(super) fn body(ui: &mut Ui, v: &Sizing, (w, h): (f64, f64)) -> Map<String, Value> {
     let mut out = Map::new();
     let (lo, hi) = Sizing::SCALE;
-    let (reach, turns) = (Sizing::REACH, Picture::TURNS);
+    let (reach, turns, lean) = (Sizing::REACH, Picture::TURNS, Picture::LEAN);
     egui::Grid::new("input_sizing")
         .num_columns(4)
         .show(ui, |ui| {
@@ -47,6 +47,10 @@ pub(super) fn body(ui: &mut Ui, v: &Sizing, (w, h): (f64, f64)) -> Map<String, V
                 [
                     ("Width", "width", v.width, (lo, hi, 0.005), 1.0),
                     ("Height", "height", v.height, (lo, hi, 0.005), 1.0),
+                ],
+                [
+                    ("Pitch", "pitch", v.pitch, (-lean, lean, 0.005), 1.0),
+                    ("Yaw", "yaw", v.yaw, (-lean, lean, 0.005), 1.0),
                 ],
             ];
             for row in rows {

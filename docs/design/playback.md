@@ -296,7 +296,7 @@ The audio device:
     - Why: the spec converts the input before the sizing ([spec §13](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407)). A conversion that is not linear gives other edges after a scale.
   - It reads the chroma of each frame at the site that the frame's chroma location gives (`chroma_site`). An H.264 or HEVC 4:2:0 frame with no chroma location is sited left, the default of these formats (`color::default_site`). Another frame with no chroma location is read as centered.
   - The viewer enlarges with one bilinear sample, and shrinks with a box of bilinear samples.
-  - An export, a proxy and a thumbnail scale with the filter of the spec (`resized`, [spec §13](../spec/order-of-operations.md#the-scaling-filter)).
+  - An export, a proxy and a thumbnail scale with the timeline or clip Resize Filter (`filter_kernel`, `resized`, `sharp_rgba`, [spec §13](../spec/order-of-operations.md#the-scaling-filter)).
     - Each pixel reads the same number of samples at any scale.
     - A pixel with no scale and a whole-pixel place reads one sample (`resamples`).
     - A scale that differs from 1 only by a rounding error counts as no scale.

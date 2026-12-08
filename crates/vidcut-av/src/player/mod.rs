@@ -1107,6 +1107,7 @@ impl Player {
         let scales = plan.scales_at(pos);
         let colors = plan.plan.colors;
         let size = plan.size();
+        let resize_filter = plan.plan.resize_filter;
         let output_lut = match plan.output_lut() {
             Ok(lut) => lut.clone(),
             Err(why) => {
@@ -1145,6 +1146,7 @@ impl Player {
                     output_lut,
                     timeline_grade,
                     size,
+                    resize_filter,
                 };
                 p.shown = Some(shown.clone());
                 p.shown_landing = landed.0;
@@ -1169,6 +1171,7 @@ impl Player {
                         output_lut: output_lut.clone(),
                         timeline_grade: timeline_grade.clone(),
                         size,
+                        resize_filter,
                     });
                 }
                 p.shown.clone().map(|s| Shown {
@@ -1181,6 +1184,7 @@ impl Player {
                     output_lut,
                     timeline_grade,
                     size,
+                    resize_filter,
                     ..s
                 })
             }
@@ -1212,6 +1216,7 @@ impl Player {
             output_lut: plan.output_lut().as_ref().ok().cloned().flatten(),
             timeline_grade,
             size: plan.size(),
+            resize_filter: plan.plan.resize_filter,
         })
     }
 
@@ -1519,6 +1524,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            resize_filter: Default::default(),
         };
         let config = Config {
             audio_scrubbing: false,
@@ -1593,6 +1599,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            resize_filter: Default::default(),
         }
     }
 

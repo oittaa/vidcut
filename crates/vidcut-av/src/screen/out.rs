@@ -992,6 +992,7 @@ impl Screen {
                 drawn,
                 to,
                 writing.alpha,
+                self.resize_filter,
                 (&mut writing.scale_h, &mut writing.resampler),
                 enc,
             );
@@ -1231,6 +1232,7 @@ fn scale_whole(
     from: &Wide,
     to: &Wide,
     keep_alpha: bool,
+    filter: vidcut_core::model::ResizeFilter,
     (horiz, resampler): (
         &mut Option<super::blur::Texture>,
         &mut super::blur::ResampleScratch,
@@ -1238,7 +1240,7 @@ fn scale_whole(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let level = vidcut_core::place::Level::centered(from.size, to.size);
-    let kernel = super::RESIZE | super::WIDENS;
+    let kernel = super::filter_kernel(filter) | super::WIDENS;
     let bounds = [0, 0, to.size.0 as i32, to.size.1 as i32];
     let max_tex = gpu.device.limits().max_texture_dimension_2d;
     let spec = super::blur::ResampleSpec::of_level(

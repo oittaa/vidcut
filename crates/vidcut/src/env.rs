@@ -641,7 +641,7 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, plan.resize_filter);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -688,7 +688,7 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, plan.resize_filter);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -919,7 +919,7 @@ impl Env for AvEnv {
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, plan.resize_filter);
         let (w, h, pixels) = vidcut_av::export::still::floats_sized(
             piece,
             plan.fps,
@@ -1090,7 +1090,12 @@ impl Env for AvEnv {
                                 piece,
                                 fps,
                                 (160, 90),
-                                (vidcut_core::model::TimelineSpace::Sdr, None, None),
+                                (
+                                    vidcut_core::model::TimelineSpace::Sdr,
+                                    None,
+                                    None,
+                                    p.resize_filter(),
+                                ),
                             )
                             .ok()
                     })?;

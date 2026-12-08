@@ -1928,6 +1928,7 @@ pub struct VideoFrames {
     graded_from: i64,
     fields: bool,
     frame_size: Option<(u32, u32)>,
+    resize_filter: vidcut_core::model::ResizeFilter,
     whole: Option<(u32, u32)>,
     input_luts: vidcut_core::lru::Lru<String, crate::screen::Lut, INPUT_LUTS_KEPT>,
     kept: crate::hdr::Dynamic,
@@ -2492,6 +2493,7 @@ impl VideoFrames {
             graded_from: 0,
             fields: false,
             frame_size: None,
+            resize_filter: Default::default(),
             whole: None,
             input_luts: Default::default(),
             kept: Default::default(),
@@ -2566,6 +2568,22 @@ impl VideoFrames {
     pub fn in_frame(mut self, size: (u32, u32)) -> Self {
         self.frame_size = Some(size);
         self
+    }
+
+    pub fn with_resize_filter(mut self, filter: vidcut_core::model::ResizeFilter) -> Self {
+        self.set_resize_filter(filter);
+        self
+    }
+
+    pub fn set_resize_filter(&mut self, filter: vidcut_core::model::ResizeFilter) {
+        if self.resize_filter != filter {
+            self.resize_filter = filter;
+            self.flats.clear();
+            self.mattes.clear();
+        }
+        if let Some(drawer) = &mut self.drawer {
+            drawer.screen.set_resize_filter(filter);
+        }
     }
 
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
@@ -2735,6 +2753,7 @@ impl VideoFrames {
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
+            drawer.screen.set_resize_filter(self.resize_filter);
             self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
@@ -4070,7 +4089,8 @@ impl VideoFrames {
         if !self.flats.contains(&key) {
             let pixel = format::Pixel::GBRAPF32LE;
             let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
-                .writing_alpha(Some(AlphaOut::Premultiplied));
+                .writing_alpha(Some(AlphaOut::Premultiplied))
+                .with_resize_filter(self.resize_filter);
             reader.timeline = self.timeline;
             reader.decoder = self.decoder.clone();
             self.flats.insert(key, FlatSide::new(pieces, reader));
@@ -4099,7 +4119,8 @@ impl VideoFrames {
             let pixel = format::Pixel::RGBAF32LE;
             let mut reader = VideoFrames::new(pieces, rate, w, h, pixel, self.timeline)
                 .writing_alpha(alpha.then_some(AlphaOut::Premultiplied))
-                .encode_on((!alpha).then_some(Handoff::Held));
+                .encode_on((!alpha).then_some(Handoff::Held))
+                .with_resize_filter(self.resize_filter);
             reader.decoder = self.decoder.clone();
             self.mattes.insert(key, FlatSide::new(pieces, reader));
         }
@@ -4653,5 +4674,56 @@ mod tests {
         let mut f = frame::Video::new(Pixel::NV12, 16, 16);
         fill_black(&mut f).unwrap();
         assert_eq!((f.data(0)[0], f.data(1)[0]), (16, 128));
+    }
+
+    #[test]
+    fn set_resize_filter_propagates_and_clears_cached_sub_readers() {
+        use super::{FlatSide, VideoFrames};
+        use vidcut_core::model::{ResizeFilter, TimelineSpace};
+        use vidcut_core::render::VideoPiece;
+        use vidcut_core::time::Rational;
+
+        let mut frames = VideoFrames::new(
+            &[],
+            Rational::new(24, 1).unwrap(),
+            64,
+            36,
+            Pixel::RGBA,
+            TimelineSpace::Sdr,
+        )
+        .with_resize_filter(ResizeFilter::Lanczos);
+        assert_eq!(frames.resize_filter, ResizeFilter::Lanczos);
+        let pieces: std::sync::Arc<[VideoPiece]> = std::sync::Arc::from([VideoPiece::black(1)]);
+        let sub_a = VideoFrames::new(
+            &pieces,
+            frames.fps,
+            64,
+            36,
+            Pixel::GBRAPF32LE,
+            TimelineSpace::Sdr,
+        )
+        .with_resize_filter(frames.resize_filter);
+        let sub_b = VideoFrames::new(
+            &pieces,
+            frames.fps,
+            64,
+            36,
+            Pixel::RGBAF32LE,
+            TimelineSpace::Sdr,
+        )
+        .with_resize_filter(frames.resize_filter);
+        frames
+            .flats
+            .insert((1, (64, 36)), FlatSide::new(&pieces, sub_a));
+        frames
+            .mattes
+            .insert((2, (64, 36)), FlatSide::new(&pieces, sub_b));
+        frames.set_resize_filter(ResizeFilter::Lanczos);
+        assert!(frames.flats.contains(&(1, (64, 36))));
+        assert!(frames.mattes.contains(&(2, (64, 36))));
+        frames.set_resize_filter(ResizeFilter::Box);
+        assert_eq!(frames.resize_filter, ResizeFilter::Box);
+        assert!(!frames.flats.contains(&(1, (64, 36))));
+        assert!(!frames.mattes.contains(&(2, (64, 36))));
     }
 }

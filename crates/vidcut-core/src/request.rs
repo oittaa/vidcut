@@ -8047,6 +8047,12 @@ patch_struct! {
         width: f64,
         /// From 0.25 to 4.
         height: f64,
+        /// Forward and backward lean about the horizontal middle, from -1.5 to
+        /// 1.5. Positive pitch puts the top farther away.
+        pitch: f64,
+        /// Side-to-side lean about the vertical middle, from -1.5 to 1.5.
+        /// Positive yaw puts the left closer.
+        yaw: f64,
         flip_horizontal: bool,
         flip_vertical: bool,
     }
@@ -8203,6 +8209,11 @@ patch_struct! {
         /// `project` (the scaling of the timeline), `crop` (at its own
         /// size), `fit`, `fill` or `stretch`.
         scaling: crate::model::ClipScaling,
+        /// The resize filter for this clip's scaled picture: `project` (the
+        /// filter of the timeline), `sharper`, `smoother`, `bicubic`,
+        /// `bilinear`, `box`, `lanczos`, `mitchell`, `nearest_neighbor`,
+        /// `quadratic` or `sinc`.
+        resize_filter: crate::model::ClipResizeFilter,
         ;
         /// A slow push or pull and pan across the clip, from a start box to
         /// an end box; null takes it off. `{}` turns it on as it starts.
@@ -11056,6 +11067,11 @@ patch_struct! {
         /// How the pictures of its clips go into its frame, for the clips that
         /// follow it: `crop` (at their own size), `fit`, `fill` or `stretch`.
         scaling: crate::model::Scaling,
+        /// The resize filter for scaled pictures on this timeline, for clips
+        /// that follow it: `sharper` (the default), `smoother`, `bicubic`,
+        /// `bilinear`, `box`, `lanczos`, `mitchell`, `nearest_neighbor`,
+        /// `quadratic` or `sinc`.
+        resize_filter: crate::model::ResizeFilter,
     }
 }
 
@@ -11105,6 +11121,11 @@ patch_struct! {
         /// (at their own size, with no resizing), `fit` (the default), `fill`
         /// or `stretch`.
         scaling: crate::model::Scaling,
+        /// The resize filter for scaled pictures on timelines that use the
+        /// project's settings: `sharper` (the default), `smoother`, `bicubic`,
+        /// `bilinear`, `box`, `lanczos`, `mitchell`, `nearest_neighbor`,
+        /// `quadratic` or `sinc`.
+        resize_filter: crate::model::ResizeFilter,
         /// The Retime Process of the clips that follow the project: `auto`
         /// (the default), `nearest`, `frame_blend`, `ai_fast`, `ai_slow` or
         /// `macos`. `auto` gives slow motion the AI of the computer that plays

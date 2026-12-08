@@ -639,6 +639,11 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         screen.set_scopes_lut(scoped);
         screen.set_timeline_grade(shown.as_ref().and_then(|s| s.timeline_grade.as_ref()));
         screen.set_frame_size(shown.as_ref().map(|s| s.size));
+        screen.set_resize_filter(
+            shown
+                .as_ref()
+                .map_or_else(Default::default, |s| s.resize_filter),
+        );
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
         let placed = shown.as_ref().map_or(&[][..], |s| &s.placed[..]);
@@ -771,6 +776,7 @@ fn draw_prepared(
     screen.set_display_lut(luts.shown[0].clone());
     screen.set_timeline_grade(shown.timeline_grade.as_ref());
     screen.set_frame_size(Some(shown.size));
+    screen.set_resize_filter(shown.resize_filter);
     Some(screen.draw(
         gpu,
         Some(&shown.picture),

@@ -453,6 +453,7 @@ fn frames_of(
     )
     .written_at(written)
     .in_frame((plan.width, plan.height))
+    .with_resize_filter(plan.resize_filter)
     .with_timeline(plan.colors)
     .with_output_lut(plan.output_lut.as_deref())?
     .with_timeline_grade(plan.timeline_grade.as_ref())
@@ -2856,6 +2857,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            resize_filter: Default::default(),
         };
         for space in [
             TimelineSpace::Sdr,

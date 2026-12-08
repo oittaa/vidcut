@@ -1932,6 +1932,9 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     if a.scaling != b.scaling {
         params["scaling"] = json!(b.scaling);
     }
+    if a.resize_filter != b.resize_filter {
+        params["resize_filter"] = json!(b.resize_filter);
+    }
     if a.follow != b.follow {
         params["follow"] = b.follow.as_ref().map_or(Value::Null, follow_json);
     }

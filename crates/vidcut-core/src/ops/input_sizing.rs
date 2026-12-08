@@ -19,6 +19,8 @@ pub struct SizingChange {
     pub rotate: Option<f64>,
     pub width: Option<f64>,
     pub height: Option<f64>,
+    pub pitch: Option<f64>,
+    pub yaw: Option<f64>,
     pub flip_horizontal: Option<bool>,
     pub flip_vertical: Option<bool>,
 }
@@ -36,6 +38,8 @@ impl SizingChange {
             rotate: self.rotate.unwrap_or(s.rotate),
             width: self.width.unwrap_or(s.width),
             height: self.height.unwrap_or(s.height),
+            pitch: self.pitch.unwrap_or(s.pitch),
+            yaw: self.yaw.unwrap_or(s.yaw),
             flip_horizontal: self.flip_horizontal.unwrap_or(s.flip_horizontal),
             flip_vertical: self.flip_vertical.unwrap_or(s.flip_vertical),
         }
@@ -65,6 +69,14 @@ fn values_checked(s: &Sizing) -> Result<()> {
             "the Input Sizing rotate goes from -{turns} to {turns} degrees, not {}",
             s.rotate
         )));
+    }
+    let lean = Picture::LEAN;
+    for (name, v) in [("pitch", s.pitch), ("yaw", s.yaw)] {
+        if !(-lean..=lean).contains(&v) {
+            return Err(Error::invalid(format!(
+                "the Input Sizing {name} goes from -{lean} to {lean}, not {v}"
+            )));
+        }
     }
     Ok(())
 }
@@ -118,7 +130,7 @@ fn values_at<'a>(c: &Clip, s: &'a mut InputSizing, at: Option<i64>) -> Result<&'
 pub fn set(p: &mut Project, id: &str, at: Option<i64>, change: &SizingChange) -> Result<()> {
     if change.is_empty() {
         return Err(Error::usage(
-            "grade.sizing.set needs a pan, tilt, zoom, rotate, width, height or flip",
+            "grade.sizing.set needs a pan, tilt, zoom, rotate, width, height, pitch, yaw or flip",
         ));
     }
     edited(p, id, |c, s| {
@@ -253,8 +265,62 @@ pub fn shown(s: Option<&InputSizing>) -> Value {
         "rotate": v.rotate,
         "width": v.width,
         "height": v.height,
+        "pitch": v.pitch,
+        "yaw": v.yaw,
         "flip_horizontal": v.flip_horizontal,
         "flip_vertical": v.flip_vertical,
         "keys": s.keys,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SizingChange, checked, shown};
+    use crate::model::{GradeKeyKind, InputSizing, Sizing, SizingKey};
+
+    #[test]
+    fn sizing_pitch_and_yaw_validate_bounds_and_blend_across_keys() {
+        let mut s = InputSizing {
+            values: SizingChange {
+                pitch: Some(0.5),
+                yaw: Some(-1.0),
+                ..Default::default()
+            }
+            .on(&Sizing::default()),
+            keys: vec![
+                SizingKey {
+                    frame: 0,
+                    kind: GradeKeyKind::Dynamic,
+                    start: 10,
+                    end: 10,
+                    values: Sizing {
+                        pitch: -1.5,
+                        yaw: 0.5,
+                        ..Default::default()
+                    },
+                },
+                SizingKey {
+                    frame: 10,
+                    kind: GradeKeyKind::Dynamic,
+                    start: 10,
+                    end: 10,
+                    values: Sizing {
+                        pitch: 1.5,
+                        yaw: -0.5,
+                        ..Default::default()
+                    },
+                },
+            ],
+        };
+        let valid = checked(&s).unwrap().unwrap();
+        let mid = valid.at(5.0);
+        assert_eq!((mid.pitch, mid.yaw), (0.0, 0.0));
+        assert_eq!(shown(Some(&valid))["pitch"], 0.5);
+        assert_eq!(shown(Some(&valid))["yaw"], -1.0);
+        s.values.pitch = 1.6;
+        assert!(checked(&s).is_err());
+        s.values.pitch = 0.0;
+        s.values.yaw = -1.6;
+        assert!(checked(&s).is_err());
+    }
 }

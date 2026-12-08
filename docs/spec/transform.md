@@ -142,7 +142,7 @@
     - Auto gives slow motion the AI of the computer that plays or exports: AI on macOS, AI Fast elsewhere.
     - Auto gives Nearest to clips at 100% or faster, and to frozen and backward clips.
     - The lists name the process that Auto and Project Settings give on this computer, as in Project Settings (AI Fast).
-  - vidcut: Scaling is in a Scaling group after Composite ([input scaling](order-of-operations.md#input-scaling-pp-292293)).
+  - vidcut: Scaling and Resize Filter are in a Scaling group after Composite ([input scaling](order-of-operations.md#input-scaling-pp-292293)).
   - The Audio panel opens in Clip mode when the user selects an audio clip (p. 742).
   - The Audio panel has Volume, Pan, Pitch, Equalizer, Voice Isolation, Dialogue Leveler and Music Remixer (p. 743).
   - vidcut: an Inspector tab in the place of the Media Pool (X12).

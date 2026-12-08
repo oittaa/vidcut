@@ -3419,6 +3419,10 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
         0.0,
     ];
     let (pitch, yaw) = (felt(p.pitch()), felt(p.yaw()));
+    let sizing_lean = p
+        .input_sizing
+        .as_ref()
+        .is_some_and(|s| felt(s.values.pitch) != 0.0 || felt(s.values.yaw) != 0.0);
     let back = leaned(affine, [u0, v0], [k * sx, k * sy], pitch, yaw);
     let back = match &p.input_sizing {
         Some(s) => chain(&sized_back(&s.values, frame), &back),
@@ -3434,7 +3438,7 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
         sized: steadied.map(|_| back),
         shown: crop,
         edge,
-        outset: match pitch == 0.0 && yaw == 0.0 {
+        outset: match pitch == 0.0 && yaw == 0.0 && !sizing_lean {
             true => 0.0,
             false => LEAN_OUTSET,
         },
@@ -3457,22 +3461,36 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
 
 pub fn sized_back(s: &Sizing, (w, h): (f64, f64)) -> [f64; 8] {
     let flip = |on: bool| if on { -1.0 } else { 1.0 };
-    let zx = flip(s.flip_horizontal) * s.zoom * s.width;
-    let zy = flip(s.flip_vertical) * s.zoom * s.height;
+    let (fx, fy) = (flip(s.flip_horizontal), flip(s.flip_vertical));
+    let (sx, sy) = (s.zoom * s.width, s.zoom * s.height);
     let (sin, cos) = s.rotate.to_radians().sin_cos();
-    let (a, b, c, d) = (cos / zx, sin / zx, -sin / zy, cos / zy);
     let (cx, cy) = (w / 2.0, h / 2.0);
     let (ox, oy) = (cx + s.pan * w, cy - s.tilt * h);
-    [
-        a,
-        b,
-        cx - a * ox - b * oy,
-        c,
-        d,
-        cy - c * ox - d * oy,
-        0.0,
-        0.0,
-    ]
+    let (a0, b0) = (cos / sx, sin / sx);
+    let e0 = -a0 * ox - b0 * oy;
+    let (c0, d0) = (-sin / sy, cos / sy);
+    let f0 = -c0 * ox - d0 * oy;
+    let (pitch, yaw) = (felt(s.pitch), felt(s.yaw));
+    if pitch == 0.0 && yaw == 0.0 {
+        let (a, b, c, d) = (fx * a0, fx * b0, fy * c0, fy * d0);
+        return [a, b, cx + fx * e0, c, d, cy + fy * f0, 0.0, 0.0];
+    }
+    let gp = if cx > 0.0 { -yaw / cx } else { 0.0 };
+    let hp = if cy > 0.0 { pitch / cy } else { 0.0 };
+    let g = gp * a0 + hp * c0;
+    let hr = gp * b0 + hp * d0;
+    let i = gp * e0 + hp * f0 + 1.0;
+    unit([
+        fx * a0 + cx * g,
+        fx * b0 + cx * hr,
+        fx * e0 + cx * i,
+        fy * c0 + cy * g,
+        fy * d0 + cy * hr,
+        fy * f0 + cy * i,
+        g,
+        hr,
+        i,
+    ])
 }
 
 fn turn_of((sin, cos): (f64, f64), p: f64) -> ((f64, f64), [f64; 2]) {
@@ -3732,11 +3750,13 @@ impl Placing {
         let [u0, v0, u1, v1] = own.edge;
         let quad = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|c| ahead(own.area(), c));
         let at = p.source as f64;
+        let sizing = p.picture.input_sizing.as_ref().map(|s| s.at(at));
         let plain = full
             && p.picture.crop_at(at).is_none()
             && p.picture.channel_at(PictureValue::CropSoftness, at)[0] >= 0.0
             && p.picture.channel_at(PictureValue::Pitch, at)[0] == 0.0
-            && p.picture.channel_at(PictureValue::Yaw, at)[0] == 0.0;
+            && p.picture.channel_at(PictureValue::Yaw, at)[0] == 0.0
+            && sizing.is_none_or(|s| s.pitch == 0.0 && s.yaw == 0.0);
         if plain && u0 < u1 && v0 < v1 && no_bars(quad, frame) {
             own.edge = [-1.0, -1.0, 2.0, 2.0];
             own.soft = Soft::default();
@@ -5511,5 +5531,139 @@ mod tests {
         assert_eq!(fold.steps.len(), 1);
         assert_eq!(fold.steps[0].edges, MergeEdges::Wrap);
         assert_ne!(sizes[fg_stage.to - 1], (512, 256));
+    }
+
+    #[test]
+    fn sized_back_pitch_and_yaw_match_projective_homography() {
+        let s = crate::model::Sizing {
+            pitch: 0.5,
+            yaw: 0.3,
+            ..Default::default()
+        };
+        let m = sized_back(&s, (1920.0, 1080.0));
+        let [xs, ys] = apply(&m, [1440.0, 810.0]);
+        assert!((xs - 1_396.363_636).abs() < 1e-5, "xs={xs}");
+        assert!((ys - 785.454_545).abs() < 1e-5, "ys={ys}");
+        let s_pitch = crate::model::Sizing {
+            pitch: 1.5,
+            ..Default::default()
+        };
+        let m_pitch = sized_back(&s_pitch, (1920.0, 1080.0));
+        assert!((m_pitch[7] - 1.5 / 540.0 / (1.0 - 1.5)).abs() < 1e-9);
+        let [px, py] = apply(&m_pitch, [1440.0, 810.0]);
+        assert!((px - 1_234.285_714).abs() < 1e-5, "px={px}");
+        assert!((py - 694.285_714).abs() < 1e-5, "py={py}");
+    }
+
+    #[test]
+    fn sized_back_follows_flip_pitch_yaw_zoom_rotate_pan_order() {
+        let s = crate::model::Sizing {
+            pan: 120.0 / 1920.0,
+            tilt: -60.0 / 1080.0,
+            zoom: 2.0,
+            width: 1.0,
+            height: 0.5,
+            rotate: 30.0,
+            pitch: 0.5,
+            yaw: 0.3,
+            flip_horizontal: true,
+            flip_vertical: false,
+        };
+        let m = sized_back(&s, (1920.0, 1080.0));
+        for (dst, want) in [
+            ([1080.0, 600.0], [960.0, 540.0]),
+            ([1440.0, 810.0], [737.511_190, 541.991_588]),
+            ([600.0, 300.0], [1_224.330_038, 521.489_053]),
+        ] {
+            let got = apply(&m, dst);
+            assert!(
+                (got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5,
+                "dst={dst:?} got={got:?} want={want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn input_sizing_pitch_sets_lean_outset() {
+        let p = Picture {
+            input_sizing: Some(InputSizing {
+                values: crate::model::Sizing {
+                    pitch: 0.5,
+                    ..Default::default()
+                },
+                keys: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let placed = crate::render::Placed {
+            clip: "c1".into(),
+            picture: p,
+            mapped: None,
+            run: None,
+            source: 0,
+            frame: 0,
+            start: 0,
+            ready: false,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: crate::render::FileClock::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        };
+        let placing = Placing::new(
+            &[placed],
+            (1920.0, 1080.0),
+            [0.0, 0.0, 1920.0, 1080.0],
+            (1920.0, 1080.0),
+        );
+        assert_eq!(placing.level.outset, LEAN_OUTSET);
+    }
+
+    #[test]
+    fn input_sizing_pitch_keeps_exact_edge_bounds_in_placing() {
+        let make = |pitch: f64| {
+            let p = Picture {
+                input_sizing: Some(InputSizing {
+                    values: crate::model::Sizing {
+                        pitch,
+                        ..Default::default()
+                    },
+                    keys: Vec::new(),
+                }),
+                ..Default::default()
+            };
+            let placed = crate::render::Placed {
+                clip: "c1".into(),
+                picture: p,
+                mapped: None,
+                run: None,
+                source: 0,
+                frame: 0,
+                start: 0,
+                ready: false,
+                ramp: None,
+                crossing: false,
+                moving: None,
+                clock: crate::render::FileClock::default(),
+                adjustment: false,
+                overlay: None,
+                mattes: Vec::new(),
+                follow: None,
+                effect_follows: Vec::new(),
+            };
+            Placing::new(
+                &[placed],
+                (1920.0, 1080.0),
+                [0.0, 0.0, 1920.0, 1080.0],
+                (1920.0, 1080.0),
+            )
+        };
+        assert_eq!(make(0.0).level.edge, [-1.0, -1.0, 2.0, 2.0]);
+        assert_eq!(make(0.5).level.edge, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(make(1e-6).level.edge, [0.0, 0.0, 1.0, 1.0]);
     }
 }

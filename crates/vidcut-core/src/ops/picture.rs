@@ -6,17 +6,18 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, ColorType, CompositeMode,
-    Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue,
-    FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow,
-    GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, Mandelbrot, MandelbrotGradient,
-    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
-    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
-    ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Stabilization,
-    Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    Border, CellShape, Clip, ClipResizeFilter, ClipScaling, ColorSpaceTransform, ColorType,
+    CompositeMode, Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind,
+    EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters,
+    GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop,
+    GradientType, GrainComposite, ImageEdges, ImageFormat, ImageSampling, InterpolationSpace,
+    Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern,
+    PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle,
+    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement,
+    ShadingMapping, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus,
+    TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1950,6 +1951,7 @@ pub struct PictureChange {
     pub composite_mode: Option<CompositeMode>,
     pub opacity: Option<f64>,
     pub scaling: Option<ClipScaling>,
+    pub resize_filter: Option<ClipResizeFilter>,
     pub follow: Option<Option<super::motion::PathFollowPatch>>,
 }
 
@@ -2050,10 +2052,13 @@ pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
     if let Some(s) = change.scaling {
         p.scaling = s;
     }
+    if let Some(f) = change.resize_filter {
+        p.resize_filter = f;
+    }
     p
 }
 
-const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, distortion, switch, Dynamic Zoom, composite mode, opacity, scaling, stabilization or follow";
+const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, distortion, switch, Dynamic Zoom, composite mode, opacity, scaling, resize filter, stabilization or follow";
 
 pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i64>) -> Result<()> {
     if change.is_empty() {
@@ -2130,6 +2135,10 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
             picture.scaling = next.scaling;
             wrote = true;
         }
+        if change.resize_filter.is_some() {
+            picture.resize_filter = next.resize_filter;
+            wrote = true;
+        }
         if let Some(follow) = &change.follow {
             picture.follow = match follow {
                 None => None,
@@ -2175,6 +2184,7 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
                 composition: old.composition.clone(),
                 grade: old.grade.clone(),
                 scaling: old.scaling,
+                resize_filter: old.resize_filter,
                 input_sizing: old.input_sizing.clone(),
                 ..Picture::default()
             },
@@ -2208,6 +2218,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             composition: old.composition,
             grade: old.grade,
             scaling: old.scaling,
+            resize_filter: old.resize_filter,
             stabilization: old.stabilization,
             input_sizing: old.input_sizing,
             follow: old.follow,
@@ -2298,6 +2309,7 @@ pub fn shown(c: &Clip) -> Value {
         "composite_mode": p.mode(),
         "opacity": p.opaque(),
         "scaling": p.scaling,
+        "resize_filter": p.resize_filter,
         "stabilization": stabilization_shown(p.stabilization.as_ref()),
         "input_sizing": super::input_sizing::shown(p.input_sizing.as_ref()),
         "follow": p.follow,
@@ -2783,5 +2795,38 @@ mod tests {
             vec![40, 49]
         );
         assert_eq!(pic.sampled(49.0).distortion(), 0.4);
+    }
+
+    #[test]
+    fn picture_resize_filter_sets_clears_and_resolves_project_fallback() {
+        use crate::model::{ClipResizeFilter, ResizeFilter};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let cid = f.append("m1", 0, 60);
+        f.ok(json!({
+            "method": "picture.set",
+            "params": { "clips": cid, "resize_filter": "lanczos", "rotation": 15.0 }
+        }));
+        let got = f.ok(json!({ "method": "picture.get", "params": { "clip": cid } }));
+        assert_eq!(got.result["resize_filter"], json!("lanczos"));
+        assert_eq!(
+            ClipResizeFilter::Lanczos.or(ResizeFilter::Mitchell),
+            ResizeFilter::Lanczos
+        );
+        assert_eq!(
+            ClipResizeFilter::Project.or(ResizeFilter::Mitchell),
+            ResizeFilter::Mitchell
+        );
+        f.ok(json!({ "method": "picture.clear", "params": { "clips": cid } }));
+        let after = f.ok(json!({ "method": "picture.get", "params": { "clip": cid } }));
+        assert_eq!(after.result["rotation"], json!(0.0));
+        assert_eq!(after.result["resize_filter"], json!("lanczos"));
+        f.ok(json!({
+            "method": "picture.set",
+            "params": { "clips": cid, "resize_filter": "project" }
+        }));
+        assert!(f.editor.project().clip(&cid).unwrap().picture.is_none());
     }
 }

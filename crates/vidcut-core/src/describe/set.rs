@@ -361,6 +361,14 @@ fn scaling(v: &Value) -> String {
         .map_or_else(|_| word(v), |s| s.title().to_string())
 }
 
+fn resize_filter(v: &Value) -> String {
+    if let Ok(f) = serde_json::from_value::<crate::model::ClipResizeFilter>(v.clone()) {
+        return f.title().to_string();
+    }
+    serde_json::from_value::<crate::model::ResizeFilter>(v.clone())
+        .map_or_else(|_| word(v), |f| f.title().to_string())
+}
+
 fn on_off(v: &Value) -> String {
     match v.as_bool() {
         Some(true) => "On".into(),
@@ -698,6 +706,9 @@ impl Words<'_> {
             json!(q.opacity)
         });
         s.put("scaling", "Scaling", &scaling, |q| json!(q.scaling));
+        s.put("resize_filter", "Resize Filter", &resize_filter, |q| {
+            json!(q.resize_filter)
+        });
         if let Some(zoom) = p.get("dynamic_zoom") {
             let on = json!(!zoom.is_null());
             s.add("Dynamic Zoom", &on, &raw, Value::Null, |q| {
@@ -1188,6 +1199,9 @@ impl Words<'_> {
         s.put("retime", "Retime Process", &retime, |x| json!(x.retime));
         s.put("scaling", "Mismatched Resolution Files", &scaling, |x| {
             json!(x.scaling)
+        });
+        s.put("resize_filter", "Resize Filter", &resize_filter, |x| {
+            json!(x.resize_filter)
         });
         s.put("upscaler", "Upscaler", &upscaler, |x| json!(x.upscaler));
         s.put("render_cache", "Render Cache", &word, |x| {

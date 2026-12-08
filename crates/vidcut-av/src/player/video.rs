@@ -50,7 +50,14 @@ enum Direction {
     Back,
 }
 
-type ReaderKey = (Rational, u32, u32, vidcut_core::model::TimelineSpace, bool);
+type ReaderKey = (
+    Rational,
+    u32,
+    u32,
+    vidcut_core::model::TimelineSpace,
+    vidcut_core::model::ResizeFilter,
+    bool,
+);
 
 struct Decoder {
     shared: Arc<Shared>,
@@ -659,7 +666,14 @@ impl Decoder {
     fn reader(&mut self) -> &mut VideoFrames {
         let plan = self.plan.clone();
         let p = &plan.plan;
-        let key = (p.fps, p.width, p.height, p.colors, self.hardware);
+        let key = (
+            p.fps,
+            p.width,
+            p.height,
+            p.colors,
+            p.resize_filter,
+            self.hardware,
+        );
         if self.frames.as_ref().is_none_or(|(k, _)| *k != key) {
             let frames = self.new_reader(p);
             if self.frames.replace((key, frames)).is_some() {
@@ -680,6 +694,7 @@ impl Decoder {
             vidcut_core::model::TimelineSpace::Sdr,
         )
         .with_timeline(p.colors)
+        .with_resize_filter(p.resize_filter)
         .clear_gaps();
         if !self.hardware {
             crate::debug!(

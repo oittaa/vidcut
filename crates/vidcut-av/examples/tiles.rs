@@ -75,7 +75,12 @@ fn main() {
                     &piece,
                     fps,
                     (width, height),
-                    (vidcut_core::model::TimelineSpace::Sdr, None, None),
+                    (
+                        vidcut_core::model::TimelineSpace::Sdr,
+                        None,
+                        None,
+                        Default::default(),
+                    ),
                 )
                 .expect("tile");
             first.get_or_insert(t.elapsed());

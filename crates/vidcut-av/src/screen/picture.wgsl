@@ -116,6 +116,22 @@ fn matte() -> bool {
 var<private> placed_share: f32 = 1.0;
 var<private> file_alpha: f32 = 1.0;
 
+fn kernel_kind(flags: u32) -> u32 {
+    return (flags & 7u) | ((flags >> 5u) & 8u);
+}
+
+fn kernel_lobes(kind: u32) -> f32 {
+    switch kind {
+        case 1u, 5u: { return 2.0; }
+        case 2u: { return 3.0; }
+        case 3u, 6u: { return 4.0; }
+        case 7u: { return 1.5; }
+        case 8u: { return 1.0; }
+        case 9u: { return 0.5; }
+        default: { return 4.0; }
+    }
+}
+
 fn weight(x: f32, kind: u32) -> f32 {
     let a = abs(x);
     if kind == 1u {
@@ -125,6 +141,47 @@ fn weight(x: f32, kind: u32) -> f32 {
         }
         if a < 2.0 {
             return ((k * a - 5.0 * k) * a + 8.0 * k) * a - 4.0 * k;
+        }
+        return 0.0;
+    }
+    if kind == 5u {
+        if a < 1.0 {
+            return ((7.0 / 6.0) * a - 2.0) * a * a + 8.0 / 9.0;
+        }
+        if a < 2.0 {
+            return (((-7.0 / 18.0) * a + 2.0) * a - 10.0 / 3.0) * a + 16.0 / 9.0;
+        }
+        return 0.0;
+    }
+    if kind == 6u {
+        if a < 1e-5 {
+            return 1.0;
+        }
+        if a >= 4.0 {
+            return 0.0;
+        }
+        let t = 3.14159265 * a;
+        return (sin(t) / t) * (0.5 + 0.5 * cos(t / 4.0));
+    }
+    if kind == 7u {
+        if a < 0.5 {
+            return 0.75 - a * a;
+        }
+        if a < 1.5 {
+            let d = 1.5 - a;
+            return 0.5 * d * d;
+        }
+        return 0.0;
+    }
+    if kind == 8u {
+        return max(1.0 - a, 0.0);
+    }
+    if kind == 9u {
+        if a < 0.5 {
+            return 1.0;
+        }
+        if a == 0.5 {
+            return 0.5;
         }
         return 0.0;
     }
@@ -196,7 +253,7 @@ fn resamples(u: vec2<f32>, spans: vec2<f32>) -> bool {
     if (p.flags.w & 64u) != 0u {
         return false;
     }
-    let kind = p.flags.w & 7u;
+    let kind = kernel_kind(p.flags.w);
     if kind == 0u {
         return false;
     }
@@ -205,7 +262,7 @@ fn resamples(u: vec2<f32>, spans: vec2<f32>) -> bool {
             return true;
         }
         let t = u * p.upright.xy - 0.5;
-        return kind == 4u && any(abs(t - round(t)) > vec2<f32>(1e-3));
+        return any(abs(t - round(t)) > vec2<f32>(1e-3));
     }
     return max(spans.x, spans.y) < 1.0;
 }
@@ -226,33 +283,45 @@ fn pre_sampled(px: vec2<f32>) -> vec4<f32> {
     return textureLoad(halved, q, 0);
 }
 
-fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
-    let kind = p.flags.w & 7u;
+fn sharp_rgba(u: vec2<f32>, spans: vec2<f32>) -> vec4<f32> {
+    let kind = kernel_kind(p.flags.w);
     if kind == 4u {
-        return resized(u, spans).rgb;
+        return resized(u, spans);
     }
     let level = clamp(ceil(log2(max(spans.x, spans.y) / 4.0)), 0.0, p.shrunk.x);
     let scale = exp2(level);
     let size = p.upright.xy / scale;
-    let lobes = select(select(4.0, 3.0, kind == 2u), 2.0, kind == 1u);
+    let lobes = kernel_lobes(kind);
     let wide = clamp(spans / scale, vec2<f32>(1.0), vec2<f32>(4.0));
     let reach = vec2<i32>(ceil(lobes * wide));
+    let lo = select(vec2<i32>(1) - reach, -reach, kind == 9u);
     let t = u * size - 0.5;
     let base = floor(t);
     let f = t - base;
     let half = vec2<f32>(0.5) / size;
-    var sum = vec3<f32>(0.0);
+    var sum = vec4<f32>(0.0);
     var total = 0.0;
-    for (var j = 1 - reach.y; j <= reach.y; j++) {
+    for (var j = lo.y; j <= reach.y; j++) {
         let wy = weight((f32(j) - f.y) / wide.y, kind);
-        for (var i = 1 - reach.x; i <= reach.x; i++) {
-            let w = weight((f32(i) - f.x) / wide.x, kind) * wy;
+        if abs(wy) < 1e-6 {
+            continue;
+        }
+        for (var i = lo.x; i <= reach.x; i++) {
+            let wx = weight((f32(i) - f.x) / wide.x, kind);
+            if abs(wx) < 1e-6 {
+                continue;
+            }
+            let w = wx * wy;
             let q = (base + vec2<f32>(f32(i), f32(j)) + 0.5) / size;
-            sum += sample_at(clamp(q, half, vec2<f32>(1.0) - half), level).rgb * w;
+            sum += sample_at(clamp(q, half, vec2<f32>(1.0) - half), level) * w;
             total += w;
         }
     }
     return sum / total;
+}
+
+fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
+    return sharp_rgba(u, spans).rgb;
 }
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -518,7 +587,7 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
             let q = select(at_uv, clamp(at_uv, half, vec2<f32>(1.0) - half), lens != 0.0);
             c = textureSampleLevel(halved, bilinear, q, 0.0);
             if resamples(q, spans) {
-                c = resized(q, spans);
+                c = sharp_rgba(q, spans);
             }
         }
         if c.a <= 0.0 {
@@ -5637,11 +5706,15 @@ fn fs_resample_h(in: Out) -> @location(0) vec4<f32> {
             sum += textureLoad(blur_source, stored_texel(ix, iy, sw, sh, turns), mip) * w;
         }
     } else {
-        let lobes = select(select(4.0, 3.0, kind == 2u), 2.0, kind == 1u);
+        let lobes = kernel_lobes(kind);
         let wide = clamp(resampling.origin.z / scale, 1.0, 4.0);
         let reach = i32(ceil(lobes * wide));
-        for (var i = 1 - reach; i <= reach; i++) {
+        let lo = select(1 - reach, -reach, kind == 9u);
+        for (var i = lo; i <= reach; i++) {
             let w = weight((f32(i) - f) / wide, kind);
+            if abs(w) < 1e-6 {
+                continue;
+            }
             let ix = clamp(base + i, 0, sw - 1);
             sum += textureLoad(blur_source, stored_texel(ix, iy, sw, sh, turns), mip) * w;
             total += w;
@@ -5676,11 +5749,15 @@ fn fs_resample_v(in: Out) -> @location(0) vec4<f32> {
             sum += textureLoad(blur_source, vec2<i32>(pos.x, iy), 0) * w;
         }
     } else {
-        let lobes = select(select(4.0, 3.0, kind == 2u), 2.0, kind == 1u);
+        let lobes = kernel_lobes(kind);
         let wide = clamp(resampling.origin.w / scale, 1.0, 4.0);
         let reach = i32(ceil(lobes * wide));
-        for (var j = 1 - reach; j <= reach; j++) {
+        let lo = select(1 - reach, -reach, kind == 9u);
+        for (var j = lo; j <= reach; j++) {
             let w = weight((f32(j) - f) / wide, kind);
+            if abs(w) < 1e-6 {
+                continue;
+            }
             let iy = clamp(base + j, 0, sh - 1);
             sum += textureLoad(blur_source, vec2<i32>(pos.x, iy), 0) * w;
             total += w;
