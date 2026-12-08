@@ -4,7 +4,7 @@ pub type Xy = [f64; 2];
 pub type Matrix = [[f64; 3]; 3];
 
 pub const D65: Xy = [0.3127, 0.3290];
-const ACES_WHITE: Xy = [0.32168, 0.33767];
+pub const ACES_WHITE: Xy = [0.32168, 0.33767];
 pub const D60_WHITE: Xy = [0.32169, 0.3378];
 pub const DCI_WHITE: Xy = [0.314, 0.351];
 const E_WHITE: Xy = [1.0 / 3.0, 1.0 / 3.0];
@@ -19,6 +19,8 @@ pub const BT709: [Xy; 3] = [[0.640, 0.330], [0.300, 0.600], [0.150, 0.060]];
 pub const SMPTE170M: [Xy; 3] = [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070]];
 pub const P3: [Xy; 3] = [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]];
 pub const BT2020: [Xy; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
+pub const ACES_AP0: [Xy; 3] = [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]];
+pub const ACES_AP1: [Xy; 3] = [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]];
 pub const DAVINCI_WIDE_GAMUT: [Xy; 3] = [[0.8000, 0.3130], [0.1682, 0.9877], [0.0790, -0.1155]];
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 pub const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
@@ -856,8 +858,8 @@ impl TransformSpace {
             _ => D65,
         };
         let p = match self {
-            S::AcesAp0 => [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]],
-            S::AcesAp1 => [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]],
+            S::AcesAp0 => ACES_AP0,
+            S::AcesAp1 => ACES_AP1,
             S::XyzCie | S::Dcdm => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
             S::UseTimeline => return self.on(TimelineSpace::Sdr).primaries(),
             S::Rec709 | S::Srgb => BT709,

@@ -14,8 +14,12 @@ struct Params {
     to_xyz: array<vec4<f32>, 3>,
     from_xyz: array<vec4<f32>, 3>,
     chart: vec4<u32>,
-    curve: array<vec4<f32>, 78>,
+    curve: array<vec4<f32>, 80>,
     grid: vec4<f32>,
+    flags: vec4<u32>,
+    extra: vec4<u32>,
+    tone: vec4<f32>,
+    chart_win: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -38,6 +42,8 @@ const BLUE: vec3<f32> = vec3<f32>(0.35, 0.45, 1.0);
 const CHART_LINE: f32 = 190.0 / 255.0;
 
 const GAMUT_LINE: f32 = 76.0 / 255.0;
+
+const ADD_GAMUT: vec3<f32> = vec3<f32>(205.0 / 255.0, 200.0 / 255.0, 145.0 / 255.0);
 
 const WHITE_POINT: f32 = 229.0 / 255.0;
 
@@ -76,12 +82,58 @@ fn add(x: u32, y: u32) {
     add_in(0u, x, y);
 }
 
+fn add_color(x: u32, y: u32, c: vec3<f32>) {
+    add_in(0u, x, y);
+    if params.parts.z == 4u {
+        let q = vec3<u32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * 64.0 + vec3<f32>(0.5));
+        let idx = y * params.size.x + x;
+        let stride = params.size.y * params.size.x;
+        atomicAdd(&hits[stride + idx], q.r);
+        atomicAdd(&hits[2u * stride + idx], q.g);
+        atomicAdd(&hits[3u * stride + idx], q.b);
+    }
+}
+
+fn record_extent(lane: u32, x: u32, y: u32) {
+    let base = params.extra.x + lane * 2u * params.size.x + 2u * x;
+    atomicMax(&hits[base], params.size.y - y);
+    atomicMax(&hits[base + 1u], y + 1u);
+}
+
+fn in_tone(y: f32) -> bool {
+    let mode = params.extra.z;
+    if mode == 1u {
+        return y <= params.tone.x;
+    }
+    if mode == 2u {
+        return y >= params.tone.x && y <= params.tone.y;
+    }
+    if mode == 3u {
+        return y >= params.tone.y;
+    }
+    return true;
+}
+
 fn outside(id: vec3<u32>) -> bool {
     return id.x >= params.canvas.x || id.y >= params.canvas.y;
 }
 
-fn color_at(id: vec3<u32>) -> vec3<f32> {
+fn raw_color_at(id: vec3<u32>) -> vec3<f32> {
     return textureLoad(canvas, id.xy, 0).rgb;
+}
+
+fn color_at(id: vec3<u32>) -> vec3<f32> {
+    let c = raw_color_at(id);
+    if params.flags.z == 0u {
+        return c;
+    }
+    let last = i32(params.canvas.x) - 1;
+    let x = i32(id.x);
+    let c_m2 = textureLoad(canvas, vec2<u32>(u32(clamp(x - 2, 0, last)), id.y), 0).rgb;
+    let c_m1 = textureLoad(canvas, vec2<u32>(u32(clamp(x - 1, 0, last)), id.y), 0).rgb;
+    let c_p1 = textureLoad(canvas, vec2<u32>(u32(clamp(x + 1, 0, last)), id.y), 0).rgb;
+    let c_p2 = textureLoad(canvas, vec2<u32>(u32(clamp(x + 2, 0, last)), id.y), 0).rgb;
+    return (c_m2 + 4.0 * c_m1 + 6.0 * c + 4.0 * c_p1 + c_p2) * (1.0 / 16.0);
 }
 
 @compute @workgroup_size(16, 16)
@@ -92,15 +144,31 @@ fn waveform(@builtin(global_invocation_id) id: vec3<u32>) {
     let x = id.x * params.size.x / params.canvas.x;
     let c = color_at(id);
     if params.how.w == 0u {
-        add(x, row(shown(dot(c, params.luma.xyz))));
+        add_color(x, row(shown(dot(c, params.luma.xyz))), c);
     } else if params.how.w == 1u {
         let d = differences(c);
-        add(x, row(shown_difference(d.x)));
-        add(x, row(shown_difference(d.y)));
+        add_color(x, row(shown_difference(d.x)), c);
+        add_color(x, row(shown_difference(d.y)), c);
     } else {
         for (var i = 0u; i < 3u; i++) {
             if (params.parts.y & (1u << i)) != 0u {
                 add_in(i, x, row(shown(c[i])));
+            }
+        }
+    }
+    if params.flags.y != 0u {
+        let r = raw_color_at(id);
+        if params.how.w == 0u {
+            record_extent(0u, x, row(shown(dot(r, params.luma.xyz))));
+        } else if params.how.w == 1u {
+            let rd = differences(r);
+            record_extent(0u, x, row(shown_difference(rd.x)));
+            record_extent(0u, x, row(shown_difference(rd.y)));
+        } else {
+            for (var i = 0u; i < 3u; i++) {
+                if (params.parts.y & (1u << i)) != 0u {
+                    record_extent(i, x, row(shown(r[i])));
+                }
             }
         }
     }
@@ -130,6 +198,12 @@ fn parade(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var s = 0u; s < params.parts.x; s++) {
         add(x + s * part, row(parade_value(c, s)));
     }
+    if params.flags.y != 0u {
+        let raw = raw_color_at(id);
+        for (var s = 0u; s < params.parts.x; s++) {
+            record_extent(0u, x + s * part, row(parade_value(raw, s)));
+        }
+    }
 }
 
 @compute @workgroup_size(16, 16)
@@ -137,13 +211,29 @@ fn vectorscope(@builtin(global_invocation_id) id: vec3<u32>) {
     if outside(id) {
         return;
     }
+    let middle = vec2<f32>(params.size) * 0.5;
     let c = color_at(id);
     let y = dot(c, params.luma.xyz);
-    let middle = vec2<f32>(params.size) * 0.5;
-    let at = middle + vec2<f32>((c.b - y) * params.chroma.x, (y - c.r) * params.chroma.y) * params.range.w;
-    let last = params.size - vec2<u32>(1u);
-    let p = min(vec2<u32>(clamp(at, vec2<f32>(0.0), vec2<f32>(last))), last);
-    add(p.x, p.y);
+    if in_tone(y) {
+        let at = middle + vec2<f32>((c.b - y) * params.chroma.x, (y - c.r) * params.chroma.y) * params.range.w;
+        if at.x >= 0.0 && at.y >= 0.0 && at.x < f32(params.size.x) && at.y < f32(params.size.y) {
+            add(u32(at.x), u32(at.y));
+        }
+    }
+    if params.flags.y != 0u {
+        let raw = raw_color_at(id);
+        let raw_y = dot(raw, params.luma.xyz);
+        if in_tone(raw_y) {
+            let d = vec2<f32>((raw.b - raw_y) * params.chroma.x, (raw_y - raw.r) * params.chroma.y) * params.range.w;
+            let r = length(d);
+            if r >= 0.5 {
+                let sec_f = fract(atan2(d.y, d.x) / 6.28318530718) * 360.0;
+                let sec = min(u32(sec_f), 359u);
+                let q = u32(round(r * 16.0)) + 1u;
+                atomicMax(&hits[params.extra.x + sec], q);
+            }
+        }
+    }
 }
 
 fn bin(v: f32) -> u32 {
@@ -190,8 +280,9 @@ fn xy_of(uv: vec2<f32>) -> vec2<f32> {
 
 fn chart_place(xy: vec2<f32>) -> vec2<f32> {
     let c = select(xy, uv_of(xy), params.how.w == 1u);
+    let n = (c - params.chart_win.xy) / params.chart_win.z;
     let r = params.plot;
-    return vec2<f32>(r.x + c.x * (r.z - r.x), r.w - c.y * (r.w - r.y));
+    return vec2<f32>(r.x + n.x * (r.z - r.x), r.w - n.y * (r.w - r.y));
 }
 
 @compute @workgroup_size(16, 16)
@@ -206,6 +297,10 @@ fn chromaticity(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let at = chart_place(xyz.xy / sum);
+    let r = params.plot;
+    if at.x < r.x || at.y < r.y || at.x >= r.z || at.y >= r.w {
+        return;
+    }
     if at.x < 0.0 || at.y < 0.0 || at.x >= f32(params.size.x) || at.y >= f32(params.size.y) {
         return;
     }
@@ -324,6 +419,9 @@ fn on_skin(p: vec2<f32>) -> bool {
 }
 
 fn on_graticule(p: vec2<f32>) -> bool {
+    if params.flags.w == 0u {
+        return false;
+    }
     let middle = floor(vec2<f32>(params.size) * 0.5);
     let d = p - middle;
     let circle = params.chroma.z;
@@ -347,6 +445,86 @@ fn on_graticule(p: vec2<f32>) -> bool {
     return false;
 }
 
+fn vectorscope_tint(p: vec2<f32>) -> vec3<f32> {
+    if params.flags.x == 0u {
+        return WHITE;
+    }
+    let middle = vec2<f32>(params.size) * 0.5;
+    let d = (p + vec2<f32>(0.5) - middle) / max(params.range.w, 1e-6);
+    let by = d.x / params.chroma.x;
+    let ry = -d.y / params.chroma.y;
+    let gy = -(params.luma.x * ry + params.luma.z * by) / max(params.luma.y, 1e-4);
+    let rgb = max(vec3<f32>(0.5) + vec3<f32>(ry, gy, by), vec3<f32>(0.0));
+    let peak = max(max(rgb.r, rgb.g), max(rgb.b, 1e-4));
+    return rgb / peak;
+}
+
+fn on_vectorscope_extent(p: vec2<f32>) -> bool {
+    let middle = vec2<f32>(params.size) * 0.5;
+    let d = p + vec2<f32>(0.5) - middle;
+    let r = length(d);
+    if r < 0.5 {
+        return false;
+    }
+    let sec_f = fract(atan2(d.y, d.x) / 6.28318530718) * 360.0;
+    let s0 = min(u32(sec_f), 359u);
+    let s1 = (s0 + 1u) % 360u;
+    let t = fract(sec_f);
+    let e0 = counted[params.extra.x + s0];
+    let e1 = counted[params.extra.x + s1];
+    if e0 > 0u && e1 > 0u {
+        let r0 = f32(e0 - 1u) / 16.0;
+        let r1 = f32(e1 - 1u) / 16.0;
+        let want = mix(r0, r1, t);
+        if abs(r - want) < 0.85 {
+            return true;
+        }
+        let step_dist = abs(r1 - r0);
+        if step_dist > 1.0 && r >= min(r0, r1) && r <= max(r0, r1) && abs(t - 0.5) * r * 0.01745329 < 0.6 {
+            return true;
+        }
+    } else if e0 > 0u {
+        let r0 = f32(e0 - 1u) / 16.0;
+        if abs(r - r0) < 0.85 {
+            return true;
+        }
+    } else if e1 > 0u && t > 0.5 {
+        let r1 = f32(e1 - 1u) / 16.0;
+        if abs(r - r1) < 0.85 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn extent_hit(lane: u32, x: u32, y: i32, has_left: bool) -> bool {
+    let base = params.extra.x + lane * 2u * params.size.x;
+    let inv_min = counted[base + 2u * x];
+    let max_p1 = counted[base + 2u * x + 1u];
+    if inv_min == 0u || max_p1 == 0u {
+        return false;
+    }
+    let top = i32(params.size.y - inv_min);
+    let bot = i32(max_p1 - 1u);
+    if y == top || y == bot {
+        return true;
+    }
+    if has_left && x > 0u {
+        let l_inv = counted[base + 2u * (x - 1u)];
+        let l_max = counted[base + 2u * (x - 1u) + 1u];
+        if l_inv > 0u && l_max > 0u {
+            let l_top = i32(params.size.y - l_inv);
+            let l_bot = i32(l_max - 1u);
+            let on_top = y >= min(top, l_top) && y <= max(top, l_top);
+            let on_bot = y >= min(bot, l_bot) && y <= max(bot, l_bot);
+            if on_top || on_bot {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn spread(x: i32, y: i32) -> f32 {
     var most = hit(x, y);
     for (var dy = -1; dy <= 1; dy++) {
@@ -359,7 +537,8 @@ fn spread(x: i32, y: i32) -> f32 {
 
 fn chart_color(p: vec2<f32>) -> vec3<f32> {
     let r = params.plot;
-    let c = vec2<f32>((p.x + 0.5 - r.x) / (r.z - r.x), (r.w - p.y - 0.5) / (r.w - r.y));
+    let n = vec2<f32>((p.x + 0.5 - r.x) / (r.z - r.x), (r.w - p.y - 0.5) / (r.w - r.y));
+    let c = params.chart_win.xy + n * params.chart_win.z;
     let xy = select(c, xy_of(c), params.how.w == 1u);
     let y = max(xy.y, 1e-4);
     let xyz = vec3<f32>(xy.x / y, 1.0, (1.0 - xy.x - xy.y) / y);
@@ -379,40 +558,62 @@ fn near(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> bool {
     return length(p - (a + t * ab)) < 0.75;
 }
 
-fn chart_line(p: vec2<f32>) -> f32 {
+fn chart_line(p: vec2<f32>) -> vec3<f32> {
+    let r = params.plot;
+    if p.x < floor(r.x) || p.x > r.z || p.y < floor(r.y) || p.y > r.w {
+        return vec3<f32>(0.0);
+    }
     let locus = params.chart.y;
     let planck = params.chart.z;
     let gamut = locus + planck;
-    let side = params.plot.z - params.plot.x;
+    let ticks = gamut + 4u;
+    let add_gamut = ticks + 2u * params.chart.w;
+    let side = r.z - r.x;
+    let radius = max(side * WHITE_RADIUS, LEAST_RADIUS);
+    if params.extra.y != 0u {
+        let add_white = length(p - point(add_gamut + 3u));
+        if abs(add_white - radius) < 0.75 {
+            return ADD_GAMUT;
+        }
+    }
     let white = length(p - point(gamut + 3u));
-    if abs(white - max(side * WHITE_RADIUS, LEAST_RADIUS)) < 0.75 {
-        return WHITE_POINT;
+    if abs(white - radius) < 0.75 {
+        return vec3<f32>(WHITE_POINT);
+    }
+    if params.extra.y != 0u {
+        for (var i = 0u; i < 3u; i++) {
+            if near(p, point(add_gamut + i), point(add_gamut + (i + 1u) % 3u)) {
+                return ADD_GAMUT;
+            }
+        }
     }
     for (var i = 0u; i < locus; i++) {
         if near(p, point(i), point((i + 1u) % locus)) {
-            return CHART_LINE;
+            return vec3<f32>(CHART_LINE);
         }
     }
-    let ticks = gamut + 4u;
     for (var i = 0u; i < params.chart.w; i++) {
         if near(p, point(ticks + 2u * i), point(ticks + 2u * i + 1u)) {
-            return CHART_LINE;
+            return vec3<f32>(CHART_LINE);
         }
     }
     for (var i = 1u; i < planck; i++) {
         if near(p, point(locus + i - 1u), point(locus + i)) {
-            return CHART_LINE;
+            return vec3<f32>(CHART_LINE);
         }
     }
     for (var i = 0u; i < 3u; i++) {
         if near(p, point(gamut + i), point(gamut + (i + 1u) % 3u)) {
-            return GAMUT_LINE;
+            return vec3<f32>(GAMUT_LINE);
         }
     }
-    return 0.0;
+    return vec3<f32>(0.0);
 }
 
 fn on_chart_grid(p: vec2<f32>) -> bool {
+    if params.flags.w == 0u {
+        return false;
+    }
     let r = params.plot;
     if p.x < floor(r.x) || p.x > r.z || p.y < floor(r.y) || p.y > r.w {
         return false;
@@ -436,13 +637,18 @@ fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let x = i32(p.x);
     let y = i32(p.y);
     if params.how.x == 2u {
-        let skin = select(vec3<f32>(0.0), SKIN, on_skin(p));
+        let skin = select(vec3<f32>(0.0), SKIN * params.grid.w, on_skin(p));
         let grid = select(skin, params.grid.rgb, on_graticule(p));
-        return vec4<f32>(max(grid, vec3<f32>(level(spread(x, y)))), 1.0);
+        let tint = vectorscope_tint(p);
+        var trace = tint * level(spread(x, y));
+        if params.flags.y != 0u && on_vectorscope_extent(p) {
+            trace = max(trace, tint * 0.85);
+        }
+        return vec4<f32>(max(grid, min(trace, WHITE)), 1.0);
     }
     if params.how.x == 4u {
         let grid = select(vec3<f32>(0.0), params.grid.rgb, on_chart_grid(p));
-        let lines = max(grid, vec3<f32>(chart_line(p)));
+        let lines = max(grid, chart_line(p));
         return vec4<f32>(max(lines, chart_color(p) * level(spread(x, y))), 1.0);
     }
     if params.how.x == 3u {
@@ -458,16 +664,48 @@ fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         edge = u32(x) % part == 0u && section > 0u && section < sections;
         if section < sections {
             let even = evened(u32(x) % part, part);
-            color = parade_tint(section) * level(hit(x, y) * even);
+            let tint = select(WHITE, parade_tint(section), params.flags.x != 0u);
+            color = tint * level(hit(x, y) * even);
+            if params.flags.y != 0u && extent_hit(0u, u32(x), y, u32(x) % part != 0u) {
+                color = max(color, tint * 0.85);
+            }
         }
     } else {
         let even = evened(u32(x), params.size.x);
-        if params.parts.z == 3u {
-            for (var i = 0u; i < 3u; i++) {
-                color += channel_tint(i) * level(hit_in(i, x, y) * even);
+        if params.how.w == 2u {
+            if params.flags.x != 0u {
+                for (var i = 0u; i < 3u; i++) {
+                    color += channel_tint(i) * level(hit_in(i, x, y) * even);
+                }
+            } else {
+                var v = 0.0;
+                for (var i = 0u; i < 3u; i++) {
+                    v = max(v, level(hit_in(i, x, y) * even));
+                }
+                color = WHITE * v;
+            }
+            if params.flags.y != 0u {
+                var ext = vec3<f32>(0.0);
+                for (var i = 0u; i < 3u; i++) {
+                    if (params.parts.y & (1u << i)) != 0u && extent_hit(i, u32(x), y, true) {
+                        ext += select(WHITE, channel_tint(i), params.flags.x != 0u) * 0.85;
+                    }
+                }
+                color = max(min(color, WHITE), min(ext, WHITE));
             }
         } else {
-            color = WHITE * level(hit(x, y) * even);
+            let cnt = hit(x, y);
+            if params.parts.z == 4u && cnt > 0.0 {
+                let avg = vec3<f32>(hit_in(1u, x, y), hit_in(2u, x, y), hit_in(3u, x, y)) / (cnt * 64.0);
+                let peak = max(max(avg.r, avg.g), avg.b);
+                let tint = select(WHITE, avg / peak, peak > 1e-4);
+                color = tint * level(cnt * even);
+            } else {
+                color = WHITE * level(cnt * even);
+            }
+            if params.flags.y != 0u && extent_hit(0u, u32(x), y, true) {
+                color = max(color, WHITE * 0.85);
+            }
         }
     }
     let grid = select(vec3<f32>(0.0), params.grid.rgb, edge || ruled(p));

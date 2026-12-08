@@ -489,22 +489,25 @@ What they read:
 How the GPU makes one scope (`scope.wgsl`, `Plots::paint`):
 
 - A compute pass adds one to a counter for each pixel of the canvas (`hits`). There is one entry point for each `Scope`: `waveform`, `parade`, `vectorscope`, `histogram` and `chromaticity`.
-  - `waveform` reads its mode from `WaveformMode`. In RGB mode, the counters have three planes, one for each color (`planes`). The other modes have one plane.
+  - `color_at` reads the canvas, with a five-tap horizontal low-pass filter when `low_pass` is on. `raw_color_at` reads the unfiltered pixel for `Extents`.
+  - `waveform` reads its mode from `WaveformMode`. RGB mode uses three planes, colorized Y and CbCr use four planes (`add_color`), and monochrome Y and CbCr use one plane (`planes`).
   - `parade` puts three or four sections side by side (`sections`). `ParadeMode` gives the value of each section (`parade_value`).
+  - `record_extent` records unfiltered per-column min and max rows for Waveform and Parade (`extent_hit`). Vectorscope records unfiltered radial peaks in 360 sectors (`on_vectorscope_extent`).
   - A color difference of zero is at the middle of the scale (`shown_difference`).
-  - A change of the count of planes makes the `Plot` again.
+  - A change of `hits_words` (planes or extents storage) makes the `Plot` again.
+  - `vectorscope` filters pixels by `in_tone` (`VectorscopeTone`, `vectorscope_low`, `vectorscope_high`) and colors points by hue in `vectorscope_tint`.
   - `histogram` adds one to the bin of each band (`band_value`). A bin is one column of the scope. Its scale lines are columns.
-  - `chromaticity` makes each pixel linear (`linear`) and converts it to XYZ with the primaries of the timeline (`timeline_to_xyz`). It adds one at the place of its chromaticity (`chart_place`).
+  - `chromaticity` makes each pixel linear (`linear`) and converts it to XYZ with the primaries of the timeline (`timeline_to_xyz`). It adds one at the place of its chromaticity (`chart_place`, scaled by `chart_window`).
   - `linear` uses `decode` of `transfer.wgsl`. The picture shader and the scope shader both start with that file. Thus there is one copy of the curves.
   - The render pass paints each place of the chart in the color of its chromaticity (`chart_color`).
-  - `curve_points` gives the lines of the chart: the horseshoe (`LOCUS`), the black body locus (`PLANCK`), the gamut and the white point.
+  - `curve_points` gives the horseshoe (`LOCUS`), the black body locus (`PLANCK`), the primary gamut and `wave_ticks`. It also appends any comparison gamut from `gamut_primaries`.
   - The two tables come from the CIE 1931 2-degree observer. `wave_ticks` adds a tick outside the horseshoe each 10 nm.
-  - `chart_line` paints these lines. `on_chart_grid` paints the grid and the ticks of the axes.
-  - `chart_marks` gives the labels of the axes, the name of the gamut and its coordinates. The name of the gamut and its coordinates have their own color (`TEXT_COLOR`).
+  - `chart_line` paints these lines, with the comparison gamut and its white point in `ADD_GAMUT_COLOR`. `on_chart_grid` paints the grid and the ticks of the axes when `chromaticity_show_graticule` is on.
+  - `chart_marks` gives the labels of the axes, the primary gamut block (`TEXT_COLOR`) and any comparison gamut label and block (`ADD_GAMUT_COLOR`).
 - A render pass then paints the counters into a `Target` of the scope's own size (`fs`).
-  - The brightness is the square root of the count, so that a thin trace still shows.
-  - The lines of the graticule are in `GRID_COLOR`. The parameters carry it (`grid`), so that the labels and the lines use one value.
-  - The labels of the scales are in `SCALE_COLOR`.
+  - `trace_gain` scales trace intensity and Histogram bar height from each scope's slider (centered at 0.5). The brightness is the square root of the scaled count.
+  - The lines of the graticule scale `GRID_COLOR` by each scope's graticule slider (`scaled_color`). The parameters carry `grid`, so that labels and lines use one value.
+  - The labels of the scales use `SCALE_COLOR`, scaled by the scope's graticule slider.
   - One column of a scope can take more columns of the canvas than the next one. `evened` scales each count for that. Thus the trace has no stripes.
   - The pass adds the lines of the scale.
 - Each size is clamped from `SMALLEST` to `LARGEST`.

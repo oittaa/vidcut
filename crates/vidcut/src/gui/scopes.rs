@@ -8,7 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 use vidcut_av::screen::scope::marks;
 use vidcut_core::preferences::{
-    ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, WaveformMode,
+    ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
+    VectorscopeTone, WaveformMode,
 };
 
 use super::theme;
@@ -105,6 +106,44 @@ impl Workspace {
                 }
             }
         });
+        let mut low_pass = self.snap.scopes.low_pass;
+        if ui.checkbox(&mut low_pass, "Low Pass Filter").clicked() {
+            self.send("viewer.scopes", json!({ "low_pass": low_pass }));
+        }
+    }
+
+    fn scope_toggle(&self, ui: &mut egui::Ui, label: &str, key: &str, value: bool) {
+        let mut on = value;
+        if ui.checkbox(&mut on, label).clicked() {
+            self.send("viewer.scopes", json!({ key: on }));
+        }
+    }
+
+    fn scope_slider(
+        &self,
+        ui: &mut egui::Ui,
+        label: &str,
+        key: &str,
+        value: f64,
+        range: std::ops::RangeInclusive<f64>,
+    ) {
+        let id = ui.scope_id().with(("scope_slider", key));
+        let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(value);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let slider = egui::Slider::new(&mut v, range)
+                .show_value(false)
+                .clamping(egui::SliderClamping::Always);
+            let r = ui.add(slider);
+            if r.dragged() {
+                ui.data_mut(|d| d.insert_temp(id, v));
+            } else {
+                ui.data_mut(|d| d.remove_temp::<f64>(id));
+            }
+            if (r.drag_stopped() && (v - value).abs() > 1e-9) || (r.changed() && !r.dragged()) {
+                self.send("viewer.scopes", json!({ key: v }));
+            }
+        });
     }
 
     fn choose<T: Copy + PartialEq + Serialize>(
@@ -134,26 +173,114 @@ impl Workspace {
                         ("G", "waveform_green", s.waveform_green),
                         ("B", "waveform_blue", s.waveform_blue),
                     ] {
-                        let mut on = on;
-                        if ui.checkbox(&mut on, name).clicked() {
-                            self.send("viewer.scopes", json!({ key: on }));
-                        }
+                        self.scope_toggle(ui, name, key, on);
                     }
                 });
+                ui.separator();
+                self.scope_toggle(ui, "Colorize", "waveform_colorize", s.waveform_colorize);
+                self.scope_toggle(ui, "Extents", "waveform_extents", s.waveform_extents);
+                self.scope_slider(
+                    ui,
+                    "Waveform",
+                    "waveform_brightness",
+                    s.waveform_brightness,
+                    0.0..=1.0,
+                );
+                self.scope_slider(
+                    ui,
+                    "Graticule",
+                    "waveform_graticule",
+                    s.waveform_graticule,
+                    0.0..=1.0,
+                );
             }
             Scope::Parade => {
                 let modes = (&ParadeMode::ALL[..], ParadeMode::name as fn(_) -> _);
                 self.choose(ui, "parade_mode", s.parade_mode, modes);
+                ui.separator();
+                self.scope_toggle(ui, "Colorize", "parade_colorize", s.parade_colorize);
+                self.scope_toggle(ui, "Extents", "parade_extents", s.parade_extents);
+                self.scope_slider(
+                    ui,
+                    "Parade",
+                    "parade_brightness",
+                    s.parade_brightness,
+                    0.0..=1.0,
+                );
+                self.scope_slider(
+                    ui,
+                    "Graticule",
+                    "parade_graticule",
+                    s.parade_graticule,
+                    0.0..=1.0,
+                );
             }
             Scope::Vectorscope => {
-                let mut on = s.skin_tone;
-                if ui.checkbox(&mut on, "Show Skin Tone Indicator").clicked() {
-                    self.send("viewer.scopes", json!({ "skin_tone": on }));
-                }
+                let tones = (
+                    &VectorscopeTone::ALL[..],
+                    VectorscopeTone::name as fn(_) -> _,
+                );
+                ui.horizontal(|ui| {
+                    self.choose(ui, "vectorscope_tone", s.vectorscope_tone, tones);
+                });
+                ui.separator();
+                self.scope_toggle(
+                    ui,
+                    "Colorize",
+                    "vectorscope_colorize",
+                    s.vectorscope_colorize,
+                );
+                self.scope_toggle(ui, "Extents", "vectorscope_extents", s.vectorscope_extents);
+                self.scope_slider(
+                    ui,
+                    "Vectorscope",
+                    "vectorscope_brightness",
+                    s.vectorscope_brightness,
+                    0.0..=1.0,
+                );
+                self.scope_slider(
+                    ui,
+                    "Graticule",
+                    "vectorscope_graticule",
+                    s.vectorscope_graticule,
+                    0.0..=1.0,
+                );
+                self.scope_slider(
+                    ui,
+                    "Low Range",
+                    "vectorscope_low",
+                    s.vectorscope_low,
+                    0.0..=s.vectorscope_high,
+                );
+                self.scope_slider(
+                    ui,
+                    "High Range",
+                    "vectorscope_high",
+                    s.vectorscope_high,
+                    s.vectorscope_low..=1.0,
+                );
+                ui.separator();
+                self.scope_toggle(ui, "Show 2x Zoom", "vectorscope_zoom", s.vectorscope_zoom);
+                self.scope_toggle(ui, "Show Skin Tone Indicator", "skin_tone", s.skin_tone);
+                self.scope_toggle(
+                    ui,
+                    "Show Graticule",
+                    "vectorscope_show_graticule",
+                    s.vectorscope_show_graticule,
+                );
             }
             Scope::Histogram => {
                 let modes = (&HistogramMode::ALL[..], HistogramMode::name as fn(_) -> _);
                 self.choose(ui, "histogram_mode", s.histogram_mode, modes);
+                ui.separator();
+                self.scope_slider(ui, "Gain", "histogram_gain", s.histogram_gain, 0.0..=1.0);
+                self.scope_slider(
+                    ui,
+                    "Graticule",
+                    "histogram_graticule",
+                    s.histogram_graticule,
+                    0.0..=1.0,
+                );
             }
             Scope::Chromaticity => {
                 let modes = (
@@ -161,7 +288,42 @@ impl Workspace {
                     ChromaticityMode::name as fn(_) -> _,
                 );
                 self.choose(ui, "chromaticity_mode", s.chromaticity_mode, modes);
+                ui.separator();
+                let gamuts = (
+                    &ChromaticityGamut::ALL[..],
+                    ChromaticityGamut::name as fn(_) -> _,
+                );
+                ui.menu_button("Additional Gamut", |ui| {
+                    self.choose(ui, "chromaticity_gamut", s.chromaticity_gamut, gamuts);
+                });
+                self.scope_slider(
+                    ui,
+                    "CIE Chromaticity",
+                    "chromaticity_brightness",
+                    s.chromaticity_brightness,
+                    0.0..=1.0,
+                );
+                self.scope_slider(
+                    ui,
+                    "Graticule",
+                    "chromaticity_graticule",
+                    s.chromaticity_graticule,
+                    0.0..=1.0,
+                );
+                self.scope_toggle(ui, "Show 2x Zoom", "chromaticity_zoom", s.chromaticity_zoom);
+                self.scope_toggle(
+                    ui,
+                    "Show Graticule",
+                    "chromaticity_show_graticule",
+                    s.chromaticity_show_graticule,
+                );
             }
+        }
+        ui.separator();
+        if ui.button("Reset View").clicked()
+            && let Ok(v) = serde_json::to_value(Scopes::reset_patch(scope))
+        {
+            self.send("viewer.scopes", v);
         }
     }
 
