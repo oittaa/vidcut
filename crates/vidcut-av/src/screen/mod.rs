@@ -1034,6 +1034,8 @@ struct Target {
 struct Wide {
     size: (u32, u32),
     colors: TimelineSpace,
+    alpha: bool,
+    params: wgpu::Buffer,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind: wgpu::BindGroup,
@@ -1097,10 +1099,22 @@ impl Wide {
         Self {
             size,
             colors: space,
+            alpha: false,
+            params,
             texture,
             view,
             bind,
         }
+    }
+
+    fn set_alpha(&mut self, gpu: &Gpu, alpha: bool) {
+        if self.alpha == alpha {
+            return;
+        }
+        self.alpha = alpha;
+        let flag = if alpha { 1.0f32 } else { 0.0f32 };
+        gpu.queue
+            .write_buffer(&self.params, 76, &flag.to_le_bytes());
     }
 }
 
@@ -1225,6 +1239,7 @@ pub struct Screen {
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
     drawn_scoping: bool,
+    drawn_alpha: bool,
     draws: u64,
     plots: scope::Plots,
     scope_wanted: Vec<(Scope, (u32, u32))>,
@@ -2107,6 +2122,10 @@ impl Screen {
         Self::default()
     }
 
+    pub fn set_alpha(&mut self, alpha: bool) {
+        self.alpha = alpha;
+    }
+
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.target.as_ref().map(|t| &t.view)
     }
@@ -2253,6 +2272,7 @@ impl Screen {
                 && self.drawn_timeline_grade == self.timeline_grade
                 && self.drawn_wipe == self.wipe
                 && self.drawn_scoping == self.scoping
+                && self.drawn_alpha == self.alpha
                 && !self.shots.stale();
             if same {
                 return Drawn::Same;
@@ -3014,7 +3034,13 @@ impl Screen {
         keep_canvas(&mut self.scoped, scoping, gpu, (size, colors));
     }
 
-    fn after_timeline(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+    fn after_timeline(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(w) = self.wide.as_mut() {
+            w.set_alpha(gpu, self.alpha);
+        }
+        if let Some(d) = self.displayed.as_mut() {
+            d.set_alpha(gpu, self.alpha);
+        }
         let (Some(w), Some(target)) = (self.wide.as_ref(), self.target.as_ref()) else {
             return;
         };
@@ -3053,7 +3079,11 @@ impl Screen {
             }
             _ => &w.bind,
         };
-        let mut pass = begin(encoder, &target.view, Some(wgpu::Color::BLACK));
+        let clear = match self.alpha {
+            true => wgpu::Color::TRANSPARENT,
+            false => wgpu::Color::BLACK,
+        };
+        let mut pass = begin(encoder, &target.view, Some(clear));
         pass.set_pipeline(&gpu.screen);
         pass.set_bind_group(0, shown, &[]);
         pass.draw(0..3, 0..1);
@@ -3076,6 +3106,7 @@ impl Screen {
         self.drawn_timeline_grade = self.timeline_grade.clone();
         self.drawn_wipe = self.wipe.clone();
         self.drawn_scoping = self.scoping;
+        self.drawn_alpha = self.alpha;
         self.draws += 1;
     }
 }
@@ -7201,6 +7232,84 @@ mod tests {
                 want[c]
             );
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
+        use vidcut_core::model::TimelineSpace;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+        let mut item = placed_with_grade(None);
+        item.picture.zoom = Some([0.5, 0.5]);
+        let placed = [vec![item]];
+        let at = |img: &super::Image, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * img.width + x) * 4) as usize;
+            [
+                img.rgba[i],
+                img.rgba[i + 1],
+                img.rgba[i + 2],
+                img.rgba[i + 3],
+            ]
+        };
+
+        let mut screen = super::Screen::new();
+        screen.set_alpha(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let direct = screen.read(&on.gpu).expect("direct viewer read");
+        assert_eq!(at(&direct, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&direct, 32, 18)[3], 255);
+
+        screen.scoping(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let wide_sdr = screen.read(&on.gpu).expect("wide sdr viewer read");
+        assert_eq!(at(&wide_sdr, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_sdr, 32, 18)[3], 255);
+
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Pq),
+            w,
+            h,
+        );
+        let wide_pq = screen.read(&on.gpu).expect("wide pq viewer read");
+        assert_eq!(at(&wide_pq, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_pq, 32, 18)[3], 255);
+
+        screen.set_alpha(false);
+        screen.scoping(false);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let opaque = screen.read(&on.gpu).expect("opaque viewer read");
+        assert_eq!(at(&opaque, 2, 2), [0, 0, 0, 255]);
+        assert_eq!(at(&opaque, 32, 18)[3], 255);
     }
 
     #[test]

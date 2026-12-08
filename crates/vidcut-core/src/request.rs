@@ -10005,6 +10005,9 @@ patch_struct! {
         /// The flag colors that the Edit page timeline hides (View > Show
         /// Flags). An empty list shows all.
         hidden_flags: Vec<String>,
+        /// The color of the clear parts in the viewer: `black`, `checkerboard`,
+        /// `grey` or `alert_red`.
+        viewer_background: ViewerBackground,
         ;
         /// Heights of single tracks of the open timeline on the Edit page, 22
         /// to 300 points, by track id.
@@ -10051,6 +10054,21 @@ pub enum ClipView {
     Thumbnail,
     /// Only its color.
     None,
+}
+
+/// The color of the clear parts in the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewerBackground {
+    /// Solid black.
+    #[default]
+    Black,
+    /// A grey checkerboard.
+    Checkerboard,
+    /// Mid-grey.
+    Grey,
+    /// Bright red.
+    AlertRed,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -13794,6 +13812,26 @@ mod tests {
             for wrapper in ["target", "change", "speech"] {
                 assert!(!known.contains(wrapper), "{method} leaked {wrapper}");
             }
+        }
+    }
+
+    #[test]
+    fn gui_timeline_viewer_background_round_trips_all_modes() {
+        for (wire, expected) in [
+            ("black", ViewerBackground::Black),
+            ("checkerboard", ViewerBackground::Checkerboard),
+            ("grey", ViewerBackground::Grey),
+            ("alert_red", ViewerBackground::AlertRed),
+        ] {
+            let params = serde_json::json!({ "viewer_background": wire });
+            let request = Request::from_parts("gui.timeline", Some(params.clone())).unwrap();
+            match &request {
+                Request::GuiTimeline(opts) => assert_eq!(opts.viewer_background, Some(expected)),
+                other => panic!("unexpected request: {other:?}"),
+            }
+            let out = serde_json::to_value(&request).unwrap();
+            assert_eq!(out["method"], "gui.timeline");
+            assert_eq!(out["params"]["viewer_background"], wire);
         }
     }
 }

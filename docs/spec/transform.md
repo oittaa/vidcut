@@ -426,10 +426,12 @@
     - One `picture.set` follows on release, or when the wheel has been still for 400 ms.
     - It also follows when the handles hide, the clip changes or a drag starts.
   - **Tools row:**
+    - Transform shows Zoom X and Y with a link button, Position X and Y, Rotation, Pitch, Yaw, Flip Horizontal, Flip Vertical and Reset.
+    - Each field uses the same units and range as the Inspector, previews while dragged and sends one `picture.set` on release.
     - Each flip is one `picture.set`.
     - Reset is `picture.clear`, as in the right-click menu.
     - They act on the clip that the handles go on: the selected clip at the playhead, else the top clip there.
-    - While there is no such clip, the buttons of the row are greyed out.
+    - While there is no such clip, the controls of the row are greyed out.
     - A lit Transform or Crop is not greyed out, and still hides its handles.
   - `picture.get`, `picture.set` and `picture.clear` do the same from a script.
   - `edit.copy` and `edit.paste` carry the picture of a clip.
