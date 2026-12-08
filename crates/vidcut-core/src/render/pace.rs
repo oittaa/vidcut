@@ -132,6 +132,45 @@ impl Pace {
             .unwrap_or_else(|| self.linear(i, x))
     }
 
+    pub fn bent_rate(&self, i: usize, x: f64) -> Option<f64> {
+        let [a, c] = self.bend(i)?;
+        let s = &self.map[i];
+        let k = s.at as f64;
+        if x <= k + a || x >= k + c {
+            return None;
+        }
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..60 {
+            let t: f64 = (lo + hi) / 2.0;
+            if a * (1.0 - t).powi(3) + c * t.powi(3) < x - k {
+                lo = t;
+            } else {
+                hi = t;
+            }
+        }
+        let t: f64 = (lo + hi) / 2.0;
+        let head = self.linear(i - 1, k + a) - s.from;
+        let u = 1.0 - t;
+        let num = -head * u * u + c * s.speed * t * t;
+        let den = -a * u * u + c * t * t;
+        Some(if den.abs() > 1e-12 {
+            num / den
+        } else {
+            s.speed
+        })
+    }
+
+    pub fn instantaneous_speed(&self, x: f64) -> f64 {
+        let i = self.index(x);
+        self.bent_rate(i, x)
+            .or_else(|| self.bent_rate(i + 1, x))
+            .unwrap_or(self.map[i].speed)
+    }
+
+    pub fn section_speed(&self, x: f64) -> f64 {
+        self.map[self.index(x)].speed
+    }
+
     pub(super) fn bends(&self, u: i64) -> bool {
         let i = self.index(u as f64);
         [i, i + 1].into_iter().any(|j| {
@@ -455,4 +494,35 @@ fn composed_from(own: &crate::model::Speed, u0: f64, v: f64) -> Vec<Section> {
                 .map(|e| e.map(|x| x / v)),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instantaneous_speed_eases_across_bend_while_section_speed_steps() {
+        let pace = Pace::mapped(
+            Arc::from([
+                Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 1.0,
+                    ease: None,
+                },
+                Section {
+                    at: 20,
+                    from: 20.0,
+                    speed: 3.0,
+                    ease: Some([-10.0, 10.0]),
+                },
+            ]),
+            0,
+        );
+        assert_eq!(pace.instantaneous_speed(5.0), 1.0);
+        assert_eq!(pace.instantaneous_speed(35.0), 3.0);
+        assert!((pace.instantaneous_speed(20.0) - 2.0).abs() < 1e-6);
+        assert_eq!(pace.section_speed(19.0), 1.0);
+        assert_eq!(pace.section_speed(20.0), 3.0);
+    }
 }

@@ -395,6 +395,9 @@ pub(super) enum Act {
     EffectKey(usize, Option<Ease>),
     GroupStep(PictureTool, i64),
     GroupKey(PictureTool, Option<Ease>),
+    AudioGroupStep(i64),
+    AudioGroupKey(Option<Ease>),
+    AudioGroupReset,
     EffectReset(usize),
     EffectRemove(usize),
     EffectMove(usize, usize),
@@ -946,6 +949,21 @@ pub(super) fn group_mark(
         .flat_map(|v| {
             (c.picture.as_ref()).map_or_else(Vec::new, |pic| pic.keys_of(*v).into_owned())
         })
+        .collect();
+    Some(mark(c, &keys, at))
+}
+
+pub(super) fn audio_group_mark(p: &Project, at: i64, sounds: &[Sound]) -> Option<KeyMark> {
+    let [one] = sounds else {
+        return None;
+    };
+    let c = p.clip(&one.id)?;
+    let a = c.audio.as_ref()?;
+    let keys: Vec<Keyframe> = a
+        .gain_keys
+        .iter()
+        .chain(a.pan_keys.iter())
+        .copied()
         .collect();
     Some(mark(c, &keys, at))
 }

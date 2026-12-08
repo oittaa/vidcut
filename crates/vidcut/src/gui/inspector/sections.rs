@@ -26,6 +26,7 @@ use vidcut_core::model::ClipResizeFilter;
 use vidcut_core::model::ClipScaling;
 use vidcut_core::model::CompositeMode;
 use vidcut_core::model::DynamicZoom;
+use vidcut_core::model::Ease;
 use vidcut_core::model::EbuLevel;
 use vidcut_core::model::EffectKind;
 use vidcut_core::model::Picture;
@@ -36,10 +37,10 @@ use vidcut_core::validate::GAIN;
 use vidcut_core::validate::PAN;
 
 use super::controls::{
-    Act, Chosen, Finding, Held, Inspector, Lists, Recolored, Sound, Tab, Tinted, Wanted,
-    color_rows, composite, crop, dynamic_zoom, ebu_level_label, ebu_level_of, field, field_rest,
-    follow_section, gradient_of, group, keyed_look, label, lens_correction, mark, name, scaling,
-    shut_group, transform,
+    Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted, Wanted,
+    audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label, ebu_level_of,
+    field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look, label,
+    lens_correction, mark, name, scaling, shut_group, transform,
 };
 use super::effects::{effects, model_needs, speed_section, tab_has, tint_bytes, with_model};
 use super::fields::{Direction, Key};
@@ -368,20 +369,32 @@ impl Workspace {
         acts: &mut Vec<Act>,
     ) {
         let count = sounds.len();
+        let audio_keys = audio_group_mark(p, self.snap.timeline.position, sounds);
+        let volume_pan_set = sounds.iter().any(|s| {
+            s.keyed || s.gain != Key::Volume.usual() || s.pan_keyed || s.pan != Key::Pan.usual()
+        });
         let header = |ui: &mut egui::Ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let normalize = ui.button("Normalize…").clicked();
-                if count > 1 {
-                    ui.label(dim(format!("{count} clips")));
-                }
-                normalize
-            })
-            .inner
+            let click = audio_keys
+                .as_ref()
+                .and_then(|k| key_buttons(ui, k, &Ease::ALL, None));
+            let (normalize, cleared) = ui
+                .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let normalize = ui.button("Normalize…").clicked();
+                    let cleared = ui
+                        .add_enabled(volume_pan_set, egui::Button::new("Reset"))
+                        .clicked();
+                    if count > 1 {
+                        ui.label(dim(format!("{count} clips")));
+                    }
+                    (normalize, cleared)
+                })
+                .inner;
+            (normalize, cleared, click)
         };
         let mut edit_compressor = false;
         let mut edit_noise = false;
         let mut edit_reverb = false;
-        let normalize = group(ui, "Audio", header, |ui| {
+        let (normalize, cleared, audio_click) = group(ui, "Audio", header, |ui| {
             let first = &sounds[0];
             let off = count > 1 && sounds.iter().any(|s| s.keyed);
             let set = !off
@@ -495,6 +508,15 @@ impl Workspace {
             });
             ui.end_row();
         });
+        if cleared {
+            acts.push(Act::AudioGroupReset);
+        }
+        match audio_click {
+            Some(KeyClick::Step(dir)) => acts.push(Act::AudioGroupStep(dir)),
+            Some(KeyClick::Toggle) => acts.push(Act::AudioGroupKey(None)),
+            Some(KeyClick::Ease(e)) => acts.push(Act::AudioGroupKey(Some(e))),
+            None => {}
+        }
         let first_id = sounds[0].id.clone();
         let clip_plugins: Vec<vidcut_core::model::AudioPlugin> = p
             .clip(&first_id)
@@ -846,6 +868,9 @@ impl Workspace {
             Act::EffectKey(n, ease) => self.key_effect(n, ease, chosen),
             Act::GroupStep(tool, dir) => self.step_group(tool, dir, chosen),
             Act::GroupKey(tool, ease) => self.key_group(tool, ease, chosen),
+            Act::AudioGroupStep(dir) => self.step_audio_group(dir, sounds),
+            Act::AudioGroupKey(ease) => self.key_audio_group(ease, sounds),
+            Act::AudioGroupReset => self.reset_audio_group(sounds),
             Act::EffectReset(n) => self.send_effect("effects.reset", chosen, n, json!({})),
             Act::EffectRemove(n) => self.send_effect("effects.remove", chosen, n, json!({})),
             Act::EffectMove(n, to) => {
@@ -1203,7 +1228,9 @@ impl Workspace {
                     let state = (&self.inspector, &**p, dropped);
                     let at = self.snap.timeline.position;
                     speed_section(ui, state, (&paced, at), ripple, &mut acts);
-                } else if tab == Tab::Video && !first.takes_speed() {
+                } else if tab == Tab::Video
+                    && !crate::gui::keyframe_editor::takes_speed(Some(p), first)
+                {
                     shut_group(ui, "Speed");
                 }
                 if tab == Tab::Video && !chosen.is_empty() {

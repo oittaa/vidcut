@@ -19,27 +19,31 @@ pub fn value_at(keys: &[Keyframe], frame: f64) -> Option<f64> {
     mapped(keys, frame, ValueOffset::Handle, |i| keys[i].value)
 }
 
-fn repeated(keys: &[Keyframe], frame: f64) -> (f64, Option<(usize, usize, f64)>) {
+fn repeat_span(keys: &[Keyframe], frame: f64) -> Option<(usize, usize)> {
     let starts = |k: &Keyframe| {
         matches!(
             k.repeat,
             Some(KeyRepeat::Loop | KeyRepeat::PingPong | KeyRepeat::Relative)
         )
     };
-    let Some(s) = keys
+    let s = keys
         .iter()
-        .rposition(|k| k.frame as f64 <= frame && starts(k))
-    else {
-        return (frame, None);
-    };
-    let Some(e) = (keys[s + 1..].iter().position(|k| k.repeat.is_some())).map(|j| s + 1 + j) else {
-        return (frame, None);
-    };
+        .rposition(|k| k.frame as f64 <= frame && starts(k))?;
+    let e = (keys[s + 1..].iter().position(|k| k.repeat.is_some())).map(|j| s + 1 + j)?;
     let until = keys.get(e + 1).map_or(f64::INFINITY, |k| k.frame as f64);
     let (f, l) = (keys[s].frame as f64, keys[e].frame as f64);
-    if keys[e].repeat != Some(KeyRepeat::End) || frame >= until || l <= f {
+    (keys[e].repeat == Some(KeyRepeat::End) && frame < until && l > f).then_some((s, e))
+}
+
+pub fn is_repeated(keys: &[Keyframe], frame: f64) -> bool {
+    repeat_span(keys, frame).is_some_and(|(_, e)| frame > keys[e].frame as f64)
+}
+
+fn repeated(keys: &[Keyframe], frame: f64) -> (f64, Option<(usize, usize, f64)>) {
+    let Some((s, e)) = repeat_span(keys, frame) else {
         return (frame, None);
-    }
+    };
+    let (f, l) = (keys[s].frame as f64, keys[e].frame as f64);
     let span = l - f;
     match keys[s].repeat {
         Some(KeyRepeat::PingPong) => {
@@ -1872,5 +1876,23 @@ mod tests {
             ..Picture::default()
         };
         assert_eq!(p.place_at(15.0)[1], 0.0);
+    }
+
+    #[test]
+    fn is_repeated_marks_only_cycles_after_loop_end_until_next_key() {
+        let mut a = key(10, 0.0);
+        a.repeat = Some(KeyRepeat::Loop);
+        let mut b = key(20, 1.0);
+        b.repeat = Some(KeyRepeat::End);
+        let keys = vec![a, b, key(45, 0.5)];
+        assert!(!is_repeated(&keys, 5.0));
+        assert!(!is_repeated(&keys, 10.0));
+        assert!(!is_repeated(&keys, 20.0));
+        assert!(is_repeated(&keys, 20.5));
+        assert!(is_repeated(&keys, 44.5));
+        assert!(!is_repeated(&keys, 45.0));
+        assert!(!is_repeated(&keys, 60.0));
+        let open = vec![keys[0], keys[1]];
+        assert!(is_repeated(&open, 80.0));
     }
 }

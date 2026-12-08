@@ -468,6 +468,8 @@ patch_struct! {
         durations: bool,
         /// Display Clip Status.
         status: bool,
+        /// Display Speed Keyframes.
+        speed_keyframes: bool,
         /// How a video clip shows its pictures.
         clip_view: ClipView,
         /// Display Audio Waveforms. Off, the audio tracks of the Edit page are

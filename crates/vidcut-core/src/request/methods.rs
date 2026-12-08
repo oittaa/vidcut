@@ -3510,17 +3510,19 @@ pub enum Request {
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
-    /// Shape Box: stretch keyframes of `clip`. `time` moves each one away
-    /// from the timeline frame `about` by the factor `by`, to the nearest
+    /// Shape Box: stretch or skew keyframes of `clip`. `time` moves each one
+    /// away from the timeline frame `about` by the factor `by`, to the nearest
     /// frame. `value` moves each value away from `about` by `by`, within
-    /// the limits of the value. The handles stretch with them. One of
-    /// them needs a `by` other than 1. Two keyframes of a value cannot land
-    /// on one frame. A keyframe takes the place of a keyframe on its new
-    /// frame. A value with two numbers takes no `value`. A stretched
-    /// keyframe loses its step, and a repeat that starts or ends on one
-    /// goes. `keys` picks as in `keyframes.copy`. Without `keys`, every
-    /// keyframe of the clip. Returns the `keyframes` with their clip, value
-    /// and source frame.
+    /// the limits of the value. `skew` maps the box `[from_t, from_v]`
+    /// bilinearly into `corners` and cannot be combined with `time` or
+    /// `value`. The handles stretch or skew with them. One of `time` or
+    /// `value` needs a `by` other than 1 when `skew` is absent. Two keyframes
+    /// of a value cannot land on one frame. A keyframe takes the place of a
+    /// keyframe on its new frame. A value with two numbers takes no `value`
+    /// scale, and `skew` moves only its times. A stretched or skewed keyframe
+    /// loses its step, and a repeat that starts or ends on one goes. `keys`
+    /// picks as in `keyframes.copy`. Without `keys`, every keyframe of the
+    /// clip. Returns the `keyframes` with their clip, value and source frame.
     #[serde(rename = "keyframes.scale")]
     KeyframesScale {
         clip: ClipRef,
@@ -3530,6 +3532,8 @@ pub enum Request {
         time: Option<KeyScale>,
         #[serde(default)]
         value: Option<KeyScale>,
+        #[serde(default)]
+        skew: Option<KeySkew>,
     },
     /// Step In or Step Out: each change between two keyframes of `clip`
     /// that are next to each other and both picked becomes a step. The
@@ -7882,7 +7886,9 @@ pub enum Request {
     /// `tab_filter` and `tray_filter` choose which parameter tracks show.
     /// `params` sets the parameters shown when a filter is `selected`.
     /// `ruler` sets the time ruler unit of the Keyframes tab (`seconds` or
-    /// `frames`). `reset` restores the Keyframe UI options to their defaults.
+    /// `frames`). `legacy_speed_mode` switches the Retime Speed curve between
+    /// eased ramps (false) and flat stepped sections (true). `reset` restores
+    /// the Keyframe UI options to their defaults.
     /// Each value left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.keyframes")]
     GuiKeyframes {
@@ -7894,6 +7900,8 @@ pub enum Request {
         params: Option<Vec<KeyParam>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ruler: Option<TimeRulerUnit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        legacy_speed_mode: Option<bool>,
         #[serde(default)]
         reset: bool,
     },

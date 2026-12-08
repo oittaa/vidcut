@@ -1054,6 +1054,7 @@ impl Live {
                 tray_filter,
                 params,
                 ruler,
+                legacy_speed_mode,
                 reset,
             } => {
                 let change = GuiChange::Keyframes {
@@ -1061,6 +1062,7 @@ impl Live {
                     tray_filter,
                     params,
                     ruler,
+                    legacy_speed_mode,
                     reset,
                 };
                 self.gui_change(vec![change], |s| json!(s))
