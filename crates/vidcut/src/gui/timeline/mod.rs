@@ -2124,12 +2124,15 @@ impl Workspace {
                 vidcut_core::request::Page::Audio if p.automation_on() => &[
                     T::Title,
                     T::Monitor,
+                    T::BusAssign,
                     T::Automation,
                     T::FollowsEdit,
                     T::Pencil,
                     T::Recording,
                 ],
-                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
+                vidcut_core::request::Page::Audio => {
+                    &[T::Title, T::Monitor, T::BusAssign, T::Automation]
+                }
                 vidcut_core::request::Page::Edit => &[
                     T::ViewOptions,
                     T::Title,
@@ -2165,6 +2168,7 @@ impl Workspace {
                 | T::Clips
                 | T::Filter
                 | T::Monitor
+                | T::BusAssign
                 | T::Automation
                 | T::FollowsEdit
                 | T::Pencil
@@ -2217,6 +2221,21 @@ impl Workspace {
                     r.response
                 }
                 T::Monitor => ws.monitor_menu(ui, p),
+                T::BusAssign => {
+                    let can = p.compound_path.is_empty();
+                    let r = ui.add_enabled(
+                        can,
+                        egui::Button::selectable(ws.bus_assign_open(), "Bus Assign"),
+                    );
+                    if r.clicked() {
+                        if ws.bus_assign_open() {
+                            ws.close_bus_assign();
+                        } else {
+                            let _ = ws.open_bus_assign();
+                        }
+                    }
+                    r
+                }
                 T::Automation => {
                     let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
@@ -3478,7 +3497,12 @@ impl Workspace {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
-            let parts = geometry::audio_header_parts(rect, width);
+            let parts = geometry::audio_header_parts(
+                rect,
+                width,
+                p.compound_path.is_empty(),
+                p.automation_on(),
+            );
             let area = child.interact(
                 rect,
                 egui::Id::unique(("audio-header", &t.id)),
@@ -3558,15 +3582,11 @@ impl Workspace {
                     self.fader_field(&mut child, parts.fader, t, vca.volume_db);
                 }
             }
-            if p.automation_on() {
-                let h = parts.fader.height();
-                let line = Rect::from_min_max(
-                    pos2(rect.left(), parts.fader.bottom() + 4.0),
-                    pos2(parts.fader.right(), parts.fader.bottom() + 4.0 + h),
-                );
-                if line.bottom() <= rect.bottom() {
-                    self.automation_menu(&mut child, line, t);
-                }
+            if let Some(at) = parts.outputs {
+                self.audio_header_outputs(&mut child, at, p, t);
+            }
+            if let Some(line) = parts.automation {
+                self.automation_menu(&mut child, line, t);
             }
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -3660,6 +3680,7 @@ impl Workspace {
             ui.close();
         }
         self.clear_automation_item(ui, t);
+        self.audio_header_bus_menu(ui, p, t);
         self.track_type_menu(ui, t);
         let text = match t.clips.len() {
             0 => "Delete Track".to_string(),
@@ -7085,6 +7106,7 @@ enum Toolbar {
     Clips,
     Filter,
     Monitor,
+    BusAssign,
     Automation,
     FollowsEdit,
     Pencil,

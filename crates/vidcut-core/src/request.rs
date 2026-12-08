@@ -7373,9 +7373,9 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `pan`,
-        /// `dialogue_leveler` or `insert` window. The `pan` window also
-        /// takes a bus.
+        /// The track of the `equalizer`, `dynamics`, `path_settings`,
+        /// `bus_sends`, `pan`, `dialogue_leveler` or `insert` window. The
+        /// `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
         /// The number of the insert of the `insert` window, from 1.
@@ -10198,6 +10198,9 @@ pub enum GuiPanel {
     /// The Bus Format window: the buses of the open timeline. Each change
     /// in it applies at once.
     BusFormat,
+    /// The Bus Assign window: routes audio tracks and buses to bus outputs
+    /// and sends.
+    BusAssign,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -10306,6 +10309,9 @@ pub enum GuiPanel {
     /// The Path Settings window of an audio track (`A1`): input Trim gain,
     /// Polarity invert, and the Insert bypass switch.
     PathSettings,
+    /// The Bus Sends window of an audio track (`A1`): Mute, Pre, Send Level
+    /// and Pan for each send of the track.
+    BusSends,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right
     /// only.
@@ -10919,6 +10925,9 @@ patch_struct! {
         drop_frame: bool,
         /// The timeline color space (decision D50).
         timeline_colors: crate::model::TimelineColors,
+        /// The output color space of exports; `same_as_timeline` follows the
+        /// timeline color space.
+        output_colors: crate::model::OutputColors,
         /// How the pictures of its clips go into its frame, for the clips that
         /// follow it: `crop` (at their own size), `fit`, `fill` or `stretch`.
         scaling: crate::model::Scaling,
@@ -10963,6 +10972,9 @@ patch_struct! {
         /// The timeline color space: every mix happens in it, and each export
         /// converts to its own colors (decision D50).
         timeline_colors: crate::model::TimelineColors,
+        /// The output color space of exports; `same_as_timeline` follows the
+        /// timeline color space.
+        output_colors: crate::model::OutputColors,
         /// How the pictures of clips go into the frame of each timeline that
         /// uses the project's settings, for the clips that follow it: `crop`
         /// (at their own size, with no resizing), `fit` (the default), `fill`

@@ -122,6 +122,12 @@ Buses:
   - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
   - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
   - Duplicate sends `bus.add` with the format of the selected row.
+- `Workspace::bus_assign_window` draws the Bus Assign window (`BusAssign`) in List or Icon view.
+  - It sends `track.set`, `bus.set`, `send.add` and `send.remove`, and batches Assign All and Unassign All with `apply`.
+  - `Workspace::audio_header_outputs` and `Workspace::audio_header_bus_menu` put Bus Outputs and Bus Assign on Audio page track headers.
+- `Workspace::bus_sends_window` draws the Bus Sends window (`BusSendsUi`) for one audio track.
+  - `Workspace::sends_row` opens it on click, lists the buses in `Workspace::send_menu`, and batches Ctrl+Click picks in the plus menu.
+- `select_strip` tracks Mixer strip selection for `Copied::paste_selected_request`. `CopiedEffect` backs Options Copy and Paste across effect windows.
 - `Workspace::monitor_menu` puts the monitor label in the toolbar of the timeline on the Audio page. Its menu sends `timeline.set` with `monitor`.
 - `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
   - A bus that outputs to another bus also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
@@ -1439,7 +1445,7 @@ sequenceDiagram
 - `crates/vidcut/src/gui/trim_strips.rs`, `crates/vidcut/src/gui/timeline/`
 - `crates/vidcut/src/gui/subtitles.rs`, `crates/vidcut/src/gui/titles.rs`
 - `crates/vidcut/src/gui/speech.rs`, `crates/vidcut/src/gui/retime.rs`
-- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
+- `crates/vidcut/src/gui/mixer.rs`, `crates/vidcut/src/gui/bus_format.rs`, `crates/vidcut/src/gui/bus_assign.rs`, `crates/vidcut/src/gui/bus_sends.rs`, `crates/vidcut/src/gui/inserts.rs`, `crates/vidcut/src/gui/ducking.rs`, `crates/vidcut/src/gui/loudness.rs`
 - `crates/vidcut/src/gui/dialog.rs`, `crates/vidcut/src/gui/look_tiles.rs`
 - `crates/vidcut/src/gui/placing.rs`, `crates/vidcut/src/gui/inspector.rs`, `crates/vidcut/src/gui/equalizer.rs`, `crates/vidcut/src/gui/window.rs`
 - `crates/vidcut/src/live/`

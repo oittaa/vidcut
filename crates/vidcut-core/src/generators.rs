@@ -3,7 +3,8 @@ use std::ops::RangeInclusive;
 use serde_json::{Value, json};
 
 use crate::color_spaces::{
-    BT709, BT2020_LUMA, D65, DAVINCI_WIDE_GAMUT, HLG_GAMMA, between, di_encode, mul,
+    BT709, BT2020_LUMA, D65, DAVINCI_WIDE_GAMUT, HLG_GAMMA, between, di_encode, mul, signed_pow,
+    timeline_matrix,
 };
 use crate::error::{Error, Result};
 use crate::keyframes::{checked_handle, value_at};
@@ -186,6 +187,12 @@ fn in_timeline(c: [f64; 3], colors: TimelineSpace) -> [f64; 3] {
             let lin = c.map(|v| v.max(0.0).powf(2.4));
             let m = between((BT709, D65), (DAVINCI_WIDE_GAMUT, D65));
             mul(m, lin).map(di_encode)
+        }
+        other => {
+            let g = other.gamma().expect("sdr range gamma");
+            let lin = c.map(|v| signed_pow(v, 2.4));
+            let m = timeline_matrix(TimelineSpace::Sdr, other);
+            mul(m, lin).map(|v| signed_pow(v, 1.0 / g))
         }
     }
 }

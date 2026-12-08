@@ -82,6 +82,7 @@ fn main() {
         lead: 0,
         name: "passes".into(),
         colors: vidcut_core::model::TimelineSpace::Sdr,
+        output_colors: None,
     };
     let mut settings: ExportSettings = builtin_presets()
         .into_iter()

@@ -17,18 +17,6 @@ const LARGEST: u32 = 8192;
 
 const PLANES: [usize; 4] = [1, 2, 0, 3];
 
-const WIDE: [[f32; 3]; 3] = [
-    [0.6274, 0.3293, 0.0433],
-    [0.0691, 0.9195, 0.0114],
-    [0.0164, 0.0880, 0.8956],
-];
-
-const DWG: [[f32; 3]; 3] = [
-    [0.562_767_45, 0.323_516_58, 0.113_715_96],
-    [0.077_754_64, 0.749_577_34, 0.172_668_02],
-    [0.064_669_2, 0.191_998_69, 0.743_332_1],
-];
-
 const PQ_M1: f32 = 0.159_301_76;
 const PQ_M2: f32 = 78.843_75;
 const PQ_C1: f32 = 0.835_937_5;
@@ -227,6 +215,9 @@ fn encoded(c: f32, space: TimelineSpace) -> f32 {
     if space == TimelineSpace::DaVinciWideGamut {
         return vidcut_core::color_spaces::di_encode(f64::from(c)) as f32;
     }
+    if let Some(g) = space.gamma() {
+        return vidcut_core::color_spaces::signed_pow(f64::from(c), 1.0 / g) as f32;
+    }
     let c = c.max(0.0);
     match space {
         TimelineSpace::Pq => {
@@ -240,7 +231,7 @@ fn encoded(c: f32, space: TimelineSpace) -> f32 {
                 false => HLG_A * (12.0 * l - HLG_B).max(1e-30).ln() + HLG_C,
             }
         }
-        TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => c,
+        _ => c,
     }
 }
 
@@ -252,12 +243,10 @@ fn widened(rgb: [f32; 3], space: TimelineSpace) -> [f32; 3] {
             false => ((s + 0.055) / 1.055).powf(2.4),
         }
     });
-    let matrix = match space {
-        TimelineSpace::DaVinciWideGamut => DWG,
-        _ => WIDE,
-    };
-    matrix.map(|row| {
-        let out = encoded(row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2], space);
+    let m = vidcut_core::color_spaces::timeline_matrix(TimelineSpace::Sdr, space);
+    let moved = vidcut_core::color_spaces::mul(m, lin.map(f64::from));
+    moved.map(|v| {
+        let out = encoded(v as f32, space);
         match space {
             TimelineSpace::DaVinciWideGamut => out,
             _ => out.clamp(0.0, 1.0),

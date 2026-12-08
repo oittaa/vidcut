@@ -5,8 +5,8 @@ pub type Matrix = [[f64; 3]; 3];
 
 pub const D65: Xy = [0.3127, 0.3290];
 const ACES_WHITE: Xy = [0.32168, 0.33767];
-const D60_WHITE: Xy = [0.32169, 0.3378];
-const DCI_WHITE: Xy = [0.314, 0.351];
+pub const D60_WHITE: Xy = [0.32169, 0.3378];
+pub const DCI_WHITE: Xy = [0.314, 0.351];
 const E_WHITE: Xy = [1.0 / 3.0, 1.0 / 3.0];
 const DCI_WHITE_NITS: f64 = 48.0;
 const DCI_PEAK_NITS: f64 = 52.37;
@@ -41,12 +41,111 @@ pub fn di_encode(l: f64) -> f64 {
     }
 }
 
-#[cfg(test)]
-fn di_decode(c: f64) -> f64 {
+pub fn di_decode(c: f64) -> f64 {
     if c <= DI_LOG_CUT {
         c / DI_M
     } else {
         2.0_f64.powf(c / DI_C - DI_B) - DI_A
+    }
+}
+
+pub fn signed_pow(v: f64, gamma: f64) -> f64 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v.signum() * v.abs().powf(gamma)
+    }
+}
+
+pub fn timeline_primaries(space: TimelineSpace) -> ([Xy; 3], Xy) {
+    match space {
+        TimelineSpace::Sdr => (BT709, D65),
+        TimelineSpace::P3D65 | TimelineSpace::P3D65Gamma24 => (P3, D65),
+        TimelineSpace::P3Dci => (P3, DCI_WHITE),
+        TimelineSpace::P3D60 => (P3, D60_WHITE),
+        TimelineSpace::Rec2020 | TimelineSpace::Pq | TimelineSpace::Hlg => (BT2020, D65),
+        TimelineSpace::DaVinciWideGamut => (DAVINCI_WIDE_GAMUT, D65),
+    }
+}
+
+pub fn timeline_matrix(from: TimelineSpace, to: TimelineSpace) -> Matrix {
+    let (a, b) = (timeline_primaries(from), timeline_primaries(to));
+    adapted(a, b, [a.1, b.1])
+}
+
+fn pq_encode_val(l: f64) -> f64 {
+    const M1: f64 = 2610.0 / 16384.0;
+    const M2: f64 = 2523.0 / 32.0;
+    const C1: f64 = 3424.0 / 4096.0;
+    const C2: f64 = 2413.0 / 128.0;
+    const C3: f64 = 2392.0 / 128.0;
+    let y = l.max(0.0).powf(M1);
+    ((C1 + C2 * y) / (1.0 + C3 * y)).powf(M2)
+}
+
+fn pq_decode_val(c: f64) -> f64 {
+    const M1: f64 = 2610.0 / 16384.0;
+    const M2: f64 = 2523.0 / 32.0;
+    const C1: f64 = 3424.0 / 4096.0;
+    const C2: f64 = 2413.0 / 128.0;
+    const C3: f64 = 2392.0 / 128.0;
+    let p = c.max(0.0).powf(1.0 / M2);
+    ((p - C1).max(0.0) / (C2 - C3 * p).max(1e-30)).powf(1.0 / M1)
+}
+
+fn hlg_encode_val(l: f64) -> f64 {
+    const A: f64 = 0.17883277;
+    const B: f64 = 0.28466892;
+    const C: f64 = 0.55991073;
+    if l <= 1.0 / 12.0 {
+        l.signum() * (3.0 * l.abs()).sqrt()
+    } else {
+        A * (12.0 * l - B).max(1e-30).ln() + C
+    }
+}
+
+fn hlg_decode_val(c: f64) -> f64 {
+    const A: f64 = 0.17883277;
+    const B: f64 = 0.28466892;
+    const C: f64 = 0.55991073;
+    if c <= 0.5 {
+        c * c.abs() / 3.0
+    } else {
+        (((c - C) / A).exp() + B) / 12.0
+    }
+}
+
+pub fn convert_timeline_rgb(rgb: [f64; 3], from: TimelineSpace, to: TimelineSpace) -> [f64; 3] {
+    if from == to {
+        return rgb;
+    }
+    let lin = match from {
+        TimelineSpace::DaVinciWideGamut => rgb.map(di_decode),
+        TimelineSpace::Pq => rgb.map(|v| pq_decode_val(v) * PQ_PEAK / REFERENCE_WHITE),
+        TimelineSpace::Hlg => {
+            rgb.map(|v| hlg_decode_val(v.max(0.0)).powf(HLG_GAMMA) * HLG_PEAK / REFERENCE_WHITE)
+        }
+        other => {
+            let g = other.gamma().expect("sdr range gamma");
+            rgb.map(|v| signed_pow(v, g))
+        }
+    };
+    let moved = mul(timeline_matrix(from, to), lin);
+    let nits = if from.is_sdr_range() && to.hdr().is_some() {
+        SDR_PEAK
+    } else {
+        REFERENCE_WHITE
+    };
+    match to {
+        TimelineSpace::DaVinciWideGamut => moved.map(di_encode),
+        TimelineSpace::Pq => moved.map(|v| pq_encode_val(v * nits / PQ_PEAK)),
+        TimelineSpace::Hlg => {
+            moved.map(|v| hlg_encode_val((v.max(0.0) * nits / HLG_PEAK).powf(1.0 / HLG_GAMMA)))
+        }
+        other => {
+            let g = other.gamma().expect("sdr range gamma");
+            moved.map(|v| signed_pow(v, 1.0 / g))
+        }
     }
 }
 const PQ_PEAK: f64 = 10000.0;
@@ -386,7 +485,14 @@ fn canon(a: f64, c: f64, high: f64, low: f64, line: (f64, f64, f64)) -> Curve {
 impl TransformGamma {
     pub fn on(self, timeline: TimelineSpace) -> Self {
         match (self, timeline) {
-            (Self::UseTimeline, TimelineSpace::Sdr) => Self::Gamma24,
+            (
+                Self::UseTimeline,
+                TimelineSpace::Sdr | TimelineSpace::P3D65Gamma24 | TimelineSpace::Rec2020,
+            ) => Self::Gamma24,
+            (
+                Self::UseTimeline,
+                TimelineSpace::P3D65 | TimelineSpace::P3Dci | TimelineSpace::P3D60,
+            ) => Self::Gamma26,
             (Self::UseTimeline, TimelineSpace::Pq) => Self::Rec2100St2084,
             (Self::UseTimeline, TimelineSpace::Hlg) => Self::Rec2100Hlg,
             (Self::UseTimeline, TimelineSpace::DaVinciWideGamut) => Self::DaVinciIntermediate,
@@ -643,6 +749,10 @@ impl TransformSpace {
     pub fn on(self, timeline: TimelineSpace) -> Self {
         match (self, timeline) {
             (Self::UseTimeline, TimelineSpace::Sdr) => Self::Rec709,
+            (Self::UseTimeline, TimelineSpace::P3D65 | TimelineSpace::P3D65Gamma24) => Self::P3D65,
+            (Self::UseTimeline, TimelineSpace::P3Dci) => Self::P3Dci,
+            (Self::UseTimeline, TimelineSpace::P3D60) => Self::P3D60,
+            (Self::UseTimeline, TimelineSpace::Rec2020) => Self::Rec2020,
             (Self::UseTimeline, TimelineSpace::Pq | TimelineSpace::Hlg) => Self::Rec2100,
             (Self::UseTimeline, TimelineSpace::DaVinciWideGamut) => Self::DaVinciWideGamut,
             (space, _) => space,
@@ -760,5 +870,103 @@ mod tests {
             TransformGamma::UseTimeline.on(TimelineSpace::DaVinciWideGamut),
             TransformGamma::DaVinciIntermediate
         );
+    }
+
+    #[test]
+    fn use_timeline_resolves_for_p3_and_rec2020_spaces() {
+        for (timeline, space, gamma) in [
+            (
+                TimelineSpace::P3D65,
+                TransformSpace::P3D65,
+                TransformGamma::Gamma26,
+            ),
+            (
+                TimelineSpace::P3D65Gamma24,
+                TransformSpace::P3D65,
+                TransformGamma::Gamma24,
+            ),
+            (
+                TimelineSpace::P3Dci,
+                TransformSpace::P3Dci,
+                TransformGamma::Gamma26,
+            ),
+            (
+                TimelineSpace::P3D60,
+                TransformSpace::P3D60,
+                TransformGamma::Gamma26,
+            ),
+            (
+                TimelineSpace::Rec2020,
+                TransformSpace::Rec2020,
+                TransformGamma::Gamma24,
+            ),
+        ] {
+            assert_eq!(TransformSpace::UseTimeline.on(timeline), space);
+            assert_eq!(TransformGamma::UseTimeline.on(timeline), gamma);
+        }
+    }
+
+    #[test]
+    fn p3_d65_gamma26_uses_signed_power_without_clamping() {
+        let mid = convert_timeline_rgb([0.5, 0.5, 0.5], TimelineSpace::Sdr, TimelineSpace::P3D65);
+        let hi = convert_timeline_rgb([1.5, 1.5, 1.5], TimelineSpace::Sdr, TimelineSpace::P3D65);
+        let neg =
+            convert_timeline_rgb([-0.2, -0.2, -0.2], TimelineSpace::Sdr, TimelineSpace::P3D65);
+        for c in 0..3 {
+            assert!((mid[c] - 0.527_383).abs() < 1e-5, "{mid:?}");
+            assert!((hi[c] - 1.453_938).abs() < 1e-5, "{hi:?}");
+            assert!((neg[c] + 0.226_359).abs() < 1e-5, "{neg:?}");
+        }
+    }
+
+    #[test]
+    fn p3_dci_and_p3_d60_use_cat02_chromatic_adaptation() {
+        let to_dci = timeline_matrix(TimelineSpace::Sdr, TimelineSpace::P3Dci);
+        let to_d60 = timeline_matrix(TimelineSpace::Sdr, TimelineSpace::P3D60);
+        for m in [to_dci, to_d60] {
+            for row in m {
+                assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-9, "{m:?}");
+            }
+        }
+        let dci_white =
+            convert_timeline_rgb([0.5, 0.5, 0.5], TimelineSpace::Sdr, TimelineSpace::P3Dci);
+        let d60_white =
+            convert_timeline_rgb([0.5, 0.5, 0.5], TimelineSpace::Sdr, TimelineSpace::P3D60);
+        for c in 0..3 {
+            assert!((dci_white[c] - 0.527_383).abs() < 1e-5, "{dci_white:?}");
+            assert!((d60_white[c] - 0.527_383).abs() < 1e-5, "{d60_white:?}");
+        }
+        let dci_red = mul(to_dci, [1.0, 0.0, 0.0]);
+        let d60_red = mul(to_d60, [1.0, 0.0, 0.0]);
+        assert!((dci_red[0] - 0.875_905).abs() < 1e-5, "{dci_red:?}");
+        assert!((dci_red[1] - 0.035_332).abs() < 1e-5, "{dci_red:?}");
+        assert!((dci_red[2] - 0.016_382).abs() < 1e-5, "{dci_red:?}");
+        assert!((d60_red[0] - 0.806_410).abs() < 1e-5, "{d60_red:?}");
+        assert!((d60_red[1] - 0.032_528).abs() < 1e-5, "{d60_red:?}");
+        assert!((d60_red[2] - 0.016_707).abs() < 1e-5, "{d60_red:?}");
+    }
+
+    #[test]
+    fn rec709_to_pq_maps_white_to_100_nits() {
+        let white = convert_timeline_rgb([1.0, 1.0, 1.0], TimelineSpace::Sdr, TimelineSpace::Pq);
+        let mid = convert_timeline_rgb([0.5, 0.5, 0.5], TimelineSpace::Sdr, TimelineSpace::Pq);
+        for c in 0..3 {
+            assert!((white[c] - 0.508_078).abs() < 1e-5, "{white:?}");
+            assert!((mid[c] - 0.352_352).abs() < 1e-5, "{mid:?}");
+        }
+    }
+
+    #[test]
+    fn rec2020_timeline_round_trips_unclamped_to_rec709_output() {
+        let super_white = [1.1, 1.5, 1.8];
+        let in_tl = convert_timeline_rgb(super_white, TimelineSpace::Sdr, TimelineSpace::Rec2020);
+        let back = convert_timeline_rgb(in_tl, TimelineSpace::Rec2020, TimelineSpace::Sdr);
+        for c in 0..3 {
+            assert!((back[c] - super_white[c]).abs() < 1e-6, "{back:?}");
+        }
+        let pure_2020_green =
+            convert_timeline_rgb([0.0, 1.0, 0.0], TimelineSpace::Rec2020, TimelineSpace::Sdr);
+        assert!(pure_2020_green[0] < -0.5, "{pure_2020_green:?}");
+        assert!(pure_2020_green[1] > 1.0, "{pure_2020_green:?}");
     }
 }

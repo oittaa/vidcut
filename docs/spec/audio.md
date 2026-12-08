@@ -98,9 +98,13 @@
     - On hover, a slot shows a dot (Enable or Disable), Controls, Replace and Delete.
     - A drop on "+" puts the insert after the last.
     - Alt during the drop puts a copy there.
-  - vidcut: Copy and Paste are in the right-click menu of the name of a Mixer strip.
+  - vidcut: Copy, Paste and Paste to Selected are in the right-click menu of the name of a Mixer strip.
+    - A click selects a Mixer strip. Ctrl+Click toggles it, and Shift+Click selects a range.
+    - Paste to Selected applies the copied strip settings to all selected strips of the same kind in one undo step.
     - Paste also gives the track the fader, the pan, the EQ and the Dynamics of the copied track.
     - Effects In stays as it was.
+  - vidcut: the Options menu of the Noise Reduction, Reverb and audio plugin windows has Copy and Paste.
+    - Paste is enabled when the clipboard holds settings of the same effect or plugin.
   - vidcut: a track of more than 2 channels takes no Reverb insert that is on. A track that changes to more channels keeps its Reverb insert, but it is not heard.
     - An export with such a Reverb tells that it is not heard. It names the media of the track.
   - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
