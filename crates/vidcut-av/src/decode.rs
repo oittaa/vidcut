@@ -71,10 +71,19 @@ impl DngDecodeState {
     }
 }
 
+const HEVC_HDR10PLUS_KEPT: usize = 256;
+
+struct HevcHdr10PlusState {
+    nal_length_size: Option<usize>,
+    packets: vidcut_core::lru::Lru<(u8, i64), bool, HEVC_HDR10PLUS_KEPT>,
+}
+
 pub(crate) struct VideoDecoder {
     decoder: ffmpeg::decoder::Video,
     exr: Option<openexr::Planes>,
     dng: Option<DngDecodeState>,
+    hevc_hdr10plus: Option<HevcHdr10PlusState>,
+    stream_dv: Option<vidcut_core::model::DolbyVision>,
 }
 
 impl VideoDecoder {
@@ -95,6 +104,23 @@ impl VideoDecoder {
             None => openexr::Planes::take(&mut ctx),
         };
         let is_tiff = codec.is_none() && exr.is_none() && ctx.id() == codec::Id::TIFF;
+        let is_hevc = ctx.id() == codec::Id::HEVC;
+        let hevc_hdr10plus = is_hevc.then(|| {
+            // SAFETY: reads static extradata buffer on the unopened decoder context.
+            let extra = unsafe {
+                let raw = &*ctx.as_ptr();
+                if raw.extradata.is_null() || raw.extradata_size <= 0 {
+                    &[][..]
+                } else {
+                    std::slice::from_raw_parts(raw.extradata, raw.extradata_size as usize)
+                }
+            };
+            HevcHdr10PlusState {
+                nal_length_size: crate::hdr::hevc_nal_length_size(extra),
+                packets: vidcut_core::lru::Lru::new(),
+            }
+        });
+        let stream_dv = crate::dovi::from_codec_context(&ctx);
         let decoder = match codec {
             Some(codec) => ctx.decoder().open_as(codec)?.video()?,
             None => ctx.decoder().video()?,
@@ -105,7 +131,13 @@ impl VideoDecoder {
             last_hash: None,
             cached: None,
         });
-        Ok(Self { decoder, exr, dng })
+        Ok(Self {
+            decoder,
+            exr,
+            dng,
+            hevc_hdr10plus,
+            stream_dv,
+        })
     }
 
     pub(crate) fn whole_frames(mut self) -> Self {
@@ -126,6 +158,9 @@ impl VideoDecoder {
         self.decoder.flush();
         if let Some(dng) = &mut self.dng {
             dng.cached = None;
+        }
+        if let Some(state) = &mut self.hevc_hdr10plus {
+            state.packets = vidcut_core::lru::Lru::new();
         }
     }
 
@@ -178,10 +213,24 @@ impl Decoder for VideoDecoder {
         if let Some(cleaned) = &cleaned_dng {
             return self.decoder.send_packet(cleaned);
         }
-        match &self.exr {
+        let res = match &self.exr {
             Some(exr) => self.decoder.send_packet(&exr.packet(packet)?),
             None => self.decoder.send_packet(packet),
+        };
+        if res.is_ok()
+            && let Some(state) = &mut self.hevc_hdr10plus
+        {
+            let has = packet
+                .data()
+                .is_some_and(|d| crate::hdr::hevc_packet_has_hdr10plus(d, state.nal_length_size));
+            if let Some(pts) = packet.pts() {
+                state.packets.insert((0, pts), has);
+            }
+            if let Some(dts) = packet.dts() {
+                state.packets.insert((1, dts), has);
+            }
         }
+        res
     }
 
     fn receive_frame(
@@ -230,6 +279,64 @@ impl Decoder for VideoDecoder {
                     let mut dev = developed;
                     ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), dev.as_mut_ptr());
                 }
+            }
+        }
+        if let Some(state) = &mut self.hevc_hdr10plus
+            // SAFETY: checks whether FFmpeg attached dynamic HDR10+ side data on `frame`.
+            && unsafe {
+                !ffmpeg::ffi::av_frame_get_side_data(
+                    frame.as_ptr(),
+                    ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS,
+                )
+                .is_null()
+            }
+        {
+            // SAFETY: reads timestamps copied from the source packet onto `frame`.
+            let (pts, dts) = unsafe {
+                let raw = &*frame.as_ptr();
+                (raw.pts, raw.pkt_dts)
+            };
+            let keep = (pts != ffmpeg::ffi::AV_NOPTS_VALUE)
+                .then(|| state.packets.get(&(0, pts)).copied())
+                .flatten()
+                .or_else(|| {
+                    (dts != ffmpeg::ffi::AV_NOPTS_VALUE)
+                        .then(|| state.packets.get(&(1, dts)).copied())
+                        .flatten()
+                });
+            if keep == Some(false) {
+                // SAFETY: removes stale HDR10+ side data carried over by the HEVC decoder.
+                unsafe {
+                    ffmpeg::ffi::av_frame_remove_side_data(
+                        frame.as_mut_ptr(),
+                        ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS,
+                    );
+                }
+            }
+        }
+        // SAFETY: checks for Dolby Vision metadata side data on the decoded frame.
+        let has_dovi = unsafe {
+            !ffmpeg::ffi::av_frame_get_side_data(
+                frame.as_ptr(),
+                ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
+            )
+            .is_null()
+        };
+        if has_dovi {
+            let mut video = frame::Video::empty();
+            // SAFETY: moves decoded frame into temporary Video wrapper for Profile 5/7 adaptation.
+            unsafe {
+                ffmpeg::ffi::av_frame_move_ref(video.as_mut_ptr(), frame.as_mut_ptr());
+            }
+            if let Err(err) = crate::dovi::adapt_decoded_frame(&mut video, self.stream_dv) {
+                return Err(match err {
+                    Error::Ffmpeg { source, .. } => source,
+                    _ => ffmpeg::Error::InvalidData,
+                });
+            }
+            // SAFETY: moves adapted frame back into caller's frame.
+            unsafe {
+                ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), video.as_mut_ptr());
             }
         }
         Ok(())
@@ -2120,5 +2227,75 @@ mod tests {
         still.seek(still_first.unwrap_or(0)).unwrap();
         assert_eq!(read_all_barcodes(&mut still), still_truth);
         assert_eq!(still.reopens, 0);
+    }
+
+    #[test]
+    fn hevc_decoder_strips_stale_hdr10plus_after_it_stops() {
+        use crate::ffmpeg::{self, codec, format, frame};
+        crate::init();
+        let codec = ffmpeg::encoder::find_by_name("libx265").unwrap();
+        let mut enc = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()
+            .unwrap();
+        enc.set_width(64);
+        enc.set_height(64);
+        enc.set_format(format::Pixel::YUV420P10LE);
+        enc.set_time_base((1, 24));
+        enc.set_frame_rate(Some((24, 1)));
+        let mut opts = ffmpeg::Dictionary::new();
+        opts.set("x265-params", "log-level=none");
+        let mut enc = enc.open_with(opts).unwrap();
+        let t35 = crate::hdr::Hdr10Plus {
+            targeted_max_luminance: 0,
+            maxscl: [400.0, 400.0, 400.0],
+            average_maxrgb: 100.0,
+            percentiles: vec![(50, 80.0)],
+        }
+        .t35();
+        let mut packets = Vec::new();
+        let drain = |enc: &mut ffmpeg::encoder::Video, out: &mut Vec<ffmpeg::Packet>| {
+            let mut pkt = ffmpeg::Packet::empty();
+            while enc.receive_packet(&mut pkt).is_ok() {
+                if pkt.pts() == Some(0) {
+                    crate::hdr::insert_hdr10plus(&mut pkt, codec::Id::HEVC, &t35).unwrap();
+                }
+                out.push(pkt);
+                pkt = ffmpeg::Packet::empty();
+            }
+        };
+        for j in 0..3i64 {
+            let mut f = frame::Video::new(format::Pixel::YUV420P10LE, 64, 64);
+            f.set_pts(Some(j));
+            for p in 0..3 {
+                f.data_mut(p).fill(0);
+            }
+            enc.send_frame(&f).unwrap();
+            drain(&mut enc, &mut packets);
+        }
+        enc.send_eof().unwrap();
+        drain(&mut enc, &mut packets);
+        assert_eq!(packets.len(), 3);
+
+        let dec_codec = ffmpeg::decoder::find(codec::Id::HEVC).unwrap();
+        let dec_ctx = codec::context::Context::new_with_codec(dec_codec);
+        let mut dec = super::VideoDecoder::open(dec_ctx, None).unwrap();
+        let mut got = Vec::new();
+        let recv = |dec: &mut super::VideoDecoder, got: &mut Vec<(Option<i64>, bool)>| {
+            let mut f = frame::Video::empty();
+            while super::Decoder::receive_frame(dec, &mut f).is_ok() {
+                got.push((f.pts(), crate::hdr::has_hdr10plus(&f)));
+            }
+        };
+        for pkt in &packets {
+            super::Decoder::send_packet(&mut dec, pkt).unwrap();
+            recv(&mut dec, &mut got);
+        }
+        super::Decoder::send_eof(&mut dec).unwrap();
+        recv(&mut dec, &mut got);
+        assert_eq!(
+            got,
+            vec![(Some(0), true), (Some(1), false), (Some(2), false)]
+        );
     }
 }

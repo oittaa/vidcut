@@ -280,16 +280,16 @@ impl HdrMode {
 pub enum HdrMetadata {
     /// From the sources: the mastering display and content light levels
     /// (PQ output), HDR10+ when any picture has it (made for the frames
-    /// without), and Dolby Vision when every picture has it. With a grade
-    /// or a LUT: the content light levels of the output frames.
+    /// without), and Dolby Vision when any picture has it (made for the
+    /// frames without). With a grade or a LUT: the content light levels of
+    /// the output frames.
     #[default]
     Auto,
     /// The mastering display and content light levels only.
     Static,
     /// Those, and HDR10+ kept from the sources' frames.
     Hdr10plus,
-    /// Those, and Dolby Vision kept from the sources' frames (libx265 and
-    /// libsvtav1 write it).
+    /// Those, and Dolby Vision kept from the sources' frames (HEVC and AV1).
     DolbyVision,
     /// Those, HDR10+ and Dolby Vision.
     All,
@@ -341,8 +341,8 @@ pub enum HdrValues {
     #[default]
     Automatic,
     /// From `manual_hdr`: with `embed` on, PQ output gets its mastering
-    /// display and content light levels; with it off, the export writes no
-    /// HDR metadata. It writes no HDR10+ and no Dolby Vision.
+    /// display, content light levels and optional per-shot HDR10+; with it
+    /// off, the export writes no HDR metadata. It writes no Dolby Vision.
     Manual,
 }
 
@@ -363,6 +363,73 @@ pub enum MasteringPrimaries {
     P3,
 }
 
+/// Mastering display preset from the Dolby Vision display list (`manual_hdr.dolby_vision_display`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum DolbyVisionDisplay {
+    /// 4000 cd/m², P3, D65 (min 0.005 cd/m²).
+    #[serde(rename = "p3_4000")]
+    P3_4000,
+    /// 4000 cd/m², BT.2020, D65 (min 0.005 cd/m²).
+    #[serde(rename = "bt2020_4000")]
+    Bt2020_4000,
+    /// 2000 cd/m², P3, D65 (min 0.0001 cd/m²).
+    #[serde(rename = "p3_2000")]
+    P3_2000,
+    /// 2000 cd/m², BT.2020, D65 (min 0.0001 cd/m²).
+    #[serde(rename = "bt2020_2000")]
+    Bt2020_2000,
+    /// 1000 cd/m², P3, D65 (min 0.0001 cd/m²).
+    #[serde(rename = "p3_1000")]
+    P3_1000,
+    /// 1000 cd/m², BT.2020, D65 (min 0.0001 cd/m²).
+    #[serde(rename = "bt2020_1000")]
+    Bt2020_1000,
+}
+
+impl DolbyVisionDisplay {
+    pub const ALL: [Self; 6] = [
+        Self::P3_4000,
+        Self::Bt2020_4000,
+        Self::P3_2000,
+        Self::Bt2020_2000,
+        Self::P3_1000,
+        Self::Bt2020_1000,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::P3_4000 => "4000-nit, P3, D65",
+            Self::Bt2020_4000 => "4000-nit, BT.2020, D65",
+            Self::P3_2000 => "2000-nit, P3, D65",
+            Self::Bt2020_2000 => "2000-nit, BT.2020, D65",
+            Self::P3_1000 => "1000-nit, P3, D65",
+            Self::Bt2020_1000 => "1000-nit, BT.2020, D65",
+        }
+    }
+
+    pub fn primaries(self) -> MasteringPrimaries {
+        match self {
+            Self::P3_4000 | Self::P3_2000 | Self::P3_1000 => MasteringPrimaries::P3,
+            Self::Bt2020_4000 | Self::Bt2020_2000 | Self::Bt2020_1000 => MasteringPrimaries::Output,
+        }
+    }
+
+    pub fn max_nits(self) -> u32 {
+        match self {
+            Self::P3_4000 | Self::Bt2020_4000 => 4000,
+            Self::P3_2000 | Self::Bt2020_2000 => 2000,
+            Self::P3_1000 | Self::Bt2020_1000 => 1000,
+        }
+    }
+
+    pub fn min_nits(self) -> f64 {
+        match self {
+            Self::P3_4000 | Self::Bt2020_4000 => 0.005,
+            Self::P3_2000 | Self::Bt2020_2000 | Self::P3_1000 | Self::Bt2020_1000 => 0.0001,
+        }
+    }
+}
+
 pub const MASTERING_PEAKS: std::ops::RangeInclusive<u32> = 100..=10_000;
 pub const MASTERING_BLACKS: std::ops::RangeInclusive<f64> = 0.0001..=5.0;
 pub const LIGHT_LEVELS: std::ops::RangeInclusive<u32> = 1..=10_000;
@@ -375,6 +442,14 @@ pub struct ManualHdr {
     /// content light levels below. Off, the export writes no HDR metadata.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub embed: bool,
+    /// Mastering display preset from the Dolby Vision display list. When set,
+    /// overrides `primaries`, `max_nits` and `min_nits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dolby_vision_display: Option<DolbyVisionDisplay>,
+    /// Analyze each shot on the output frames and write one HDR10+ metadata
+    /// set per shot (HEVC and AV1, PQ output).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hdr10plus: bool,
     /// The primaries of the mastering display. Unset: `output`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primaries: Option<MasteringPrimaries>,
@@ -459,15 +534,18 @@ impl ManualHdr {
     }
 
     pub fn primaries(&self) -> MasteringPrimaries {
-        self.primaries.unwrap_or_default()
+        self.dolby_vision_display
+            .map_or_else(|| self.primaries.unwrap_or_default(), |d| d.primaries())
     }
 
     pub fn max_nits(&self) -> u32 {
-        self.max_nits.unwrap_or(Self::MAX_NITS)
+        self.dolby_vision_display
+            .map_or_else(|| self.max_nits.unwrap_or(Self::MAX_NITS), |d| d.max_nits())
     }
 
     pub fn min_nits(&self) -> f64 {
-        self.min_nits.unwrap_or(Self::MIN_NITS)
+        self.dolby_vision_display
+            .map_or_else(|| self.min_nits.unwrap_or(Self::MIN_NITS), |d| d.min_nits())
     }
 
     pub fn max_cll(&self) -> u32 {
@@ -604,10 +682,10 @@ pub struct VideoSettings {
     /// HDR metadata (decision D46): `auto` writes the mastering display and
     /// content light levels of the sources into PQ output, keeps HDR10+
     /// when any picture has it (made for the frames without), and Dolby
-    /// Vision when every picture has it. With a grade or a LUT, it takes
-    /// nothing from the sources: PQ output gets the content light levels
-    /// of its own frames. `static`, `hdr10plus`, `dolby_vision` and `all`
-    /// say which; `none` writes none.
+    /// Vision when any picture has it (made for the frames without). With a
+    /// grade or a LUT, it takes nothing from the sources: PQ output gets the
+    /// content light levels of its own frames. `static`, `hdr10plus`,
+    /// `dolby_vision` and `all` say which; `none` writes none.
     #[serde(default, skip_serializing_if = "HdrMetadata::is_default")]
     pub hdr_metadata: HdrMetadata,
     /// The mastering display PQ output says it was made on, as x265 writes

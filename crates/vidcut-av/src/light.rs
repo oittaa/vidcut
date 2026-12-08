@@ -20,6 +20,7 @@ const SDR_WHITE: f32 = 203.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FrameLight {
+    pub min: f32,
     pub max: f32,
     pub average: f32,
     pub maxscl: [f32; 3],
@@ -556,6 +557,7 @@ fn step_of(w: usize, h: usize) -> usize {
 
 struct Spread {
     hist: Vec<u32>,
+    min: f32,
     sum: f64,
     n: u64,
 }
@@ -564,6 +566,7 @@ impl Spread {
     fn new() -> Self {
         Self {
             hist: vec![0u32; bin(10_000.0) + 1],
+            min: f32::INFINITY,
             sum: 0.0,
             n: 0,
         }
@@ -575,9 +578,22 @@ impl Spread {
 
     fn add_light(&mut self, rgb: [f32; 3]) {
         let m = rgb[0].max(rgb[1]).max(rgb[2]);
+        self.min = self.min.min(m);
         self.sum += f64::from(m);
         self.n += 1;
         self.hist[bin(m)] += 1;
+    }
+
+    fn merge(&mut self, other: &Self) {
+        if other.n == 0 {
+            return;
+        }
+        self.min = self.min.min(other.min);
+        self.sum += other.sum;
+        self.n += other.n;
+        for (a, &b) in self.hist.iter_mut().zip(&other.hist) {
+            *a = a.saturating_add(b);
+        }
     }
 
     fn light(self, maxscl: [f32; 3]) -> FrameLight {
@@ -594,6 +610,7 @@ impl Spread {
             }
         }
         FrameLight {
+            min: if self.n == 0 { 0.0 } else { self.min },
             max: maxscl[0].max(maxscl[1]).max(maxscl[2]),
             average: (self.sum / self.n.max(1) as f64) as f32,
             maxscl,
@@ -602,10 +619,10 @@ impl Spread {
     }
 }
 
-fn measure_with(
+fn measure_spread_with(
     f: &frame::Video,
     relayout: &mut crate::export::normalize::Relayout,
-) -> Result<FrameLight> {
+) -> Result<(Spread, [f32; 3])> {
     let f = relayout.run(f, crate::decode::Reading::Stream)?;
     if let Some(planar) = Planar::of(f.format()) {
         return Ok(measure_rgb(&f, planar));
@@ -621,10 +638,18 @@ fn measure_with(
             spread.add(&r, s.luma(x, y), cb, cr);
         }
     }
+    Ok((spread, maxscl))
+}
+
+fn measure_with(
+    f: &frame::Video,
+    relayout: &mut crate::export::normalize::Relayout,
+) -> Result<FrameLight> {
+    let (spread, maxscl) = measure_spread_with(f, relayout)?;
     Ok(spread.light(maxscl))
 }
 
-fn measure_rgb(f: &frame::Video, planar: Planar) -> FrameLight {
+fn measure_rgb(f: &frame::Video, planar: Planar) -> (Spread, [f32; 3]) {
     let r = Reading::of(&crate::color::pq_light(f), 16);
     let (w, h) = (f.width() as usize, f.height() as usize);
     let planes = [2, 0, 1].map(|plane| (f.data(plane), f.stride(plane)));
@@ -653,7 +678,7 @@ fn measure_rgb(f: &frame::Video, planar: Planar) -> FrameLight {
             spread.add_light(light(x, y));
         }
     }
-    spread.light(maxscl)
+    (spread, maxscl)
 }
 
 struct Ranks {
@@ -702,7 +727,7 @@ struct Read {
 }
 
 impl Read {
-    fn light(self) -> FrameLight {
+    fn spread(self) -> (Spread, [f32; 3]) {
         let (r, peaks) = (&self.reading, &self.readout.peaks);
         let stride = crate::screen::light::STRIDE;
         let n = 1u16 << self.bits;
@@ -725,7 +750,12 @@ impl Read {
             let at = |shift: u32| ((p >> shift) & 1023) as u16;
             spread.add(r, at(0), at(10), at(20));
         }
-        spread.light(r.light(most))
+        (spread, r.light(most))
+    }
+
+    fn light(self) -> FrameLight {
+        let (spread, maxscl) = self.spread();
+        spread.light(maxscl)
     }
 }
 
@@ -875,6 +905,44 @@ pub(crate) fn made_level(
     Ok(most.flatten().map(level))
 }
 
+pub(crate) fn made_shots(
+    shots: &[(i64, i64)],
+    feed: impl FnOnce(&mut dyn FnMut((i64, frame::Video)) -> bool) -> Result<bool>,
+) -> Result<Vec<crate::hdr::Hdr10Plus>> {
+    let acc: Mutex<Vec<(Spread, [f32; 3])>> = Mutex::new(
+        (0..shots.len())
+            .map(|_| (Spread::new(), [0f32; 3]))
+            .collect(),
+    );
+    on_threads(
+        threads(),
+        Meter::new,
+        feed,
+        |meter, (j, f): (i64, frame::Video)| {
+            let idx = shots.partition_point(|&(_, end)| end <= j);
+            let Some(&(start, end)) = shots.get(idx) else {
+                return Ok(());
+            };
+            if j < start || j >= end {
+                return Ok(());
+            }
+            let (spread, maxscl) = meter.measure_spread(&f)?;
+            let mut acc = acc.lock().unwrap_or_else(|e| e.into_inner());
+            let (target, peak) = &mut acc[idx];
+            target.merge(&spread);
+            for i in 0..3 {
+                peak[i] = peak[i].max(maxscl[i]);
+            }
+            Ok(())
+        },
+    )?;
+    let acc = acc.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok(acc
+        .into_iter()
+        .map(|(spread, maxscl)| spread.light(maxscl).hdr10plus())
+        .collect())
+}
+
 fn on_threads<T: Send, R: Send, S>(
     threads: usize,
     state: impl Fn() -> S + Sync,
@@ -958,8 +1026,8 @@ fn origin(input: &Input, space: ColorSpace) -> Origin {
 }
 
 fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12 + a.spans.len() * 16 + a.frames.len() * 64);
-    out.extend_from_slice(b"VCLIGHT2");
+    let mut out = Vec::with_capacity(12 + a.spans.len() * 16 + a.frames.len() * 68);
+    out.extend_from_slice(b"VCLIGHT3");
     out.extend_from_slice(&(a.spans.len() as u32).to_le_bytes());
     for (from, to) in &a.spans {
         out.extend_from_slice(&from.to_le_bytes());
@@ -967,7 +1035,7 @@ fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
     }
     for (t, l) in &a.frames {
         out.extend_from_slice(&t.to_le_bytes());
-        for v in [l.max, l.average]
+        for v in [l.min, l.max, l.average]
             .iter()
             .chain(&l.maxscl)
             .chain(&l.percentiles)
@@ -979,7 +1047,7 @@ fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
 }
 
 fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
-    let rest = b.strip_prefix(b"VCLIGHT2")?;
+    let rest = b.strip_prefix(b"VCLIGHT3")?;
     let f64_at = |b: &[u8], i: usize| -> Option<f64> {
         Some(f64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?))
     };
@@ -988,7 +1056,7 @@ fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
         .map(|i| Some((f64_at(rest, 4 + i * 16)?, f64_at(rest, 12 + i * 16)?)))
         .collect::<Option<Vec<_>>>()?;
     let rest = rest.get(4 + count * 16..)?;
-    const ENTRY: usize = 8 + 14 * 4;
+    const ENTRY: usize = 8 + 15 * 4;
     let (entries, []) = rest.as_chunks::<ENTRY>() else {
         return None;
     };
@@ -1005,10 +1073,11 @@ fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
             (
                 t,
                 FrameLight {
-                    max: v[0],
-                    average: v[1],
-                    maxscl: [v[2], v[3], v[4]],
-                    percentiles: v[5..14].try_into().expect("9"),
+                    min: v[0],
+                    max: v[1],
+                    average: v[2],
+                    maxscl: [v[3], v[4], v[5]],
+                    percentiles: v[6..15].try_into().expect("9"),
                 },
             )
         })
@@ -1085,15 +1154,20 @@ impl Meter {
     }
 
     pub(crate) fn measure(&mut self, f: &frame::Video) -> Result<FrameLight> {
+        let (spread, maxscl) = self.measure_spread(f)?;
+        Ok(spread.light(maxscl))
+    }
+
+    fn measure_spread(&mut self, f: &frame::Video) -> Result<(Spread, [f32; 3])> {
         if let Some(read) = self.1.read(f) {
-            return Ok(read.light());
+            return Ok(read.spread());
         }
         let f = if crate::hw::on_gpu(f) {
             crate::hw::to_read(f)?
         } else {
             crate::export::video::frame_ref(f)?
         };
-        measure_with(&f, &mut self.0)
+        measure_spread_with(&f, &mut self.0)
     }
 }
 

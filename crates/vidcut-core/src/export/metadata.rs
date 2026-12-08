@@ -103,8 +103,12 @@ pub fn choose_manual(v: &VideoSettings) -> MetadataChoice {
     }
     let m = manual_mastering(&v.manual_hdr, out);
     let l = manual_light(&v.manual_hdr);
+    let from = match v.manual_hdr.dolby_vision_display {
+        Some(d) => d.label(),
+        None => "manual",
+    };
     choice.why.push(format!(
-        "Mastering display: {} (manual)",
+        "Mastering display: {} ({from})",
         describe_mastering(&m)
     ));
     choice.why.push(format!(
@@ -113,7 +117,19 @@ pub fn choose_manual(v: &VideoSettings) -> MetadataChoice {
     ));
     choice.mastering = Some(m);
     choice.light = Some(l);
-    choice.mode = HdrMetadata::Static;
+    if v.manual_hdr.hdr10plus {
+        if matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1) {
+            choice.mode = HdrMetadata::Hdr10plus;
+            choice
+                .why
+                .push("HDR10+: analyzed per shot on the output frames".into());
+        } else {
+            choice.mode = HdrMetadata::Static;
+            choice.why.push("No HDR10+: it needs HEVC or AV1".into());
+        }
+    } else {
+        choice.mode = HdrMetadata::Static;
+    }
     choice
 }
 
@@ -366,20 +382,13 @@ pub fn choose(
         .collect();
     let total: i64 = shown.iter().map(|(n, _)| n).sum();
     let metas: Vec<PieceMeta> = shown.iter().map(|(_, m)| *m).collect();
-    let black_in = |pieces: &mut dyn Iterator<Item = &VideoPiece>| -> i64 {
-        pieces
-            .map(|p| match p {
-                VideoPiece::Black { frames, .. } | VideoPiece::Generated { frames, .. } => *frames,
-                _ => 0,
-            })
-            .sum()
-    };
-    let black = black_in(&mut video.iter());
-    let leading_black = black_in(
-        &mut video
-            .iter()
-            .take_while(|p| matches!(p, VideoPiece::Black { .. } | VideoPiece::Generated { .. })),
-    );
+    let black = video
+        .iter()
+        .map(|p| match p {
+            VideoPiece::Black { frames, .. } | VideoPiece::Generated { frames, .. } => *frames,
+            _ => 0,
+        })
+        .sum::<i64>();
 
     if out == Hdr::Pq {
         choice.mastering = match &v.mastering_display {
@@ -482,50 +491,57 @@ pub fn choose(
     }
     let mut dolby_vision = false;
     if auto || asked.dolby_vision() {
-        let first = metas.iter().find_map(|m| m.dolby_vision);
         let usable = |d: DolbyVision| {
             matches!(
                 (d.profile, d.compatibility, out),
-                (8 | 10, 1, Hdr::Pq) | (8 | 10, 4, Hdr::Hlg)
+                (5, 0, Hdr::Pq) | (7, 6, Hdr::Pq) | (8 | 10, 1, Hdr::Pq) | (8 | 10, 4, Hdr::Hlg)
             )
+        };
+        let has_usable = |m: &PieceMeta| {
+            m.dolby_vision
+                .is_some_and(|d| usable(d) && (d.profile == 5 || kept_as_is(m)))
         };
         let with: i64 = shown
             .iter()
-            .filter(|(_, m)| m.dolby_vision.is_some() && m.dolby_vision == first && kept_as_is(m))
+            .filter(|(_, m)| has_usable(m))
             .map(|(n, _)| n)
             .sum();
-        let why = match first {
-            None if asked.dolby_vision() => Some("no picture has it".to_string()),
-            None => None,
-            Some(d) if !usable(d) => Some(format!(
-                "profile {}.{} can't be kept in {} output",
-                d.profile,
-                d.compatibility,
-                if out == Hdr::Pq { "PQ" } else { "HLG" }
-            )),
-            Some(_) if with < total => Some(format!(
-                "{} of the picture has none (or another profile)",
-                percent(total - with, total)
-            )),
-            Some(_) if leading_black > 0 => Some(format!(
-                "the frames with no file at the start ({}) have none, and every frame needs it",
-                percent(leading_black, total + black)
-            )),
-            Some(_) if !matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1) => {
-                Some("it needs HEVC or AV1".into())
-            }
-            Some(_) if !dv_writer => {
-                Some("only libx265 and libsvtav1 write it, and the encoder is set".into())
-            }
-            Some(d) => {
-                dolby_vision = true;
-                choice.why.push(format!(
-                    "Dolby Vision: kept (profile {}.{}), every picture has it",
-                    if v.codec == VideoCodec::Av1 { 10 } else { 8 },
-                    d.compatibility
-                ));
-                None
-            }
+        let any_dv = metas.iter().find_map(|m| m.dolby_vision);
+        let all = total + black;
+        let out_profile = if v.codec == VideoCodec::Av1 { 10 } else { 8 };
+        let out_compat = if out == Hdr::Hlg { 4 } else { 1 };
+        let why = if !matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1) {
+            (asked.dolby_vision() || any_dv.is_some()).then(|| "it needs HEVC or AV1".to_string())
+        } else if !dv_writer {
+            (asked.dolby_vision() || with > 0).then(|| "the encoder writes none".to_string())
+        } else if with > 0 || asked.dolby_vision() {
+            dolby_vision = true;
+            choice.why.push(if with == 0 {
+                format!(
+                    "Dolby Vision: made (profile {out_profile}.{out_compat}) from each frame's \
+                     measured light"
+                )
+            } else if with < all {
+                format!(
+                    "Dolby Vision: kept (profile {out_profile}.{out_compat}), and made from the \
+                     measured light of the {} without it",
+                    percent(all - with, all)
+                )
+            } else {
+                format!(
+                    "Dolby Vision: kept (profile {out_profile}.{out_compat}), every picture has it"
+                )
+            });
+            None
+        } else {
+            any_dv.map(|d| {
+                format!(
+                    "profile {}.{} can't be kept in {} output",
+                    d.profile,
+                    d.compatibility,
+                    if out == Hdr::Pq { "PQ" } else { "HLG" }
+                )
+            })
         };
         if let Some(why) = why {
             choice.why.push(format!("No Dolby Vision: {why}"));
@@ -703,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn black_frames_take_dolby_vision_from_the_picture_before() {
+    fn sparse_and_leading_black_frames_synthesize_dolby_vision() {
         let v = settings(HdrMode::Pq, HdrMetadata::Auto);
         let mut dv = pq(1000.0, Some((1000, 400)));
         dv.dolby_vision = Some(DolbyVision {
@@ -716,13 +732,67 @@ mod tests {
         assert_eq!(c.mode, HdrMetadata::All, "{:?}", c.why);
         let video = vec![VideoPiece::black(10), piece(30, "m0")];
         let c = choose(&v, &video, |_| dv, true);
-        assert_eq!(c.mode, HdrMetadata::Hdr10plus, "{:?}", c.why);
+        assert_eq!(c.mode, HdrMetadata::All, "{:?}", c.why);
         assert!(
             c.why.iter().any(|w| w
-                == "No Dolby Vision: the frames with no file at the start (25%) have none, and \
-                    every frame needs it"),
+                == "Dolby Vision: kept (profile 8.1), and made from the measured light of the \
+                    25% without it"),
             "{:?}",
             c.why
+        );
+        let plain = pq(1000.0, Some((1000, 400)));
+        let mixed = run(&v, &[(10, dv), (30, plain)], true);
+        assert_eq!(mixed.mode, HdrMetadata::All, "{:?}", mixed.why);
+        assert!(
+            mixed.why.iter().any(|w| w.contains("75% without it")),
+            "{:?}",
+            mixed.why
+        );
+    }
+
+    #[test]
+    fn profiles_five_and_seven_are_usable_in_pq_output() {
+        let v = settings(HdrMode::Pq, HdrMetadata::Auto);
+        let p5 = PieceMeta {
+            dolby_vision: Some(DolbyVision {
+                profile: 5,
+                compatibility: 0,
+            }),
+            ..pq(1000.0, Some((1000, 400)))
+        };
+        let c5 = run(&v, &[(10, p5)], true);
+        assert_eq!(c5.mode, HdrMetadata::DolbyVision, "{:?}", c5.why);
+        let p7 = PieceMeta {
+            dolby_vision: Some(DolbyVision {
+                profile: 7,
+                compatibility: 6,
+            }),
+            ..pq(1000.0, Some((1000, 400)))
+        };
+        let c7 = run(&v, &[(10, p7)], true);
+        assert_eq!(c7.mode, HdrMetadata::DolbyVision, "{:?}", c7.why);
+    }
+
+    #[test]
+    fn manual_dolby_vision_display_and_hdr10plus_presets_apply() {
+        use crate::export::DolbyVisionDisplay as D;
+
+        let mut v = manual(true, None);
+        v.manual_hdr.dolby_vision_display = Some(D::P3_4000);
+        v.manual_hdr.hdr10plus = true;
+        let c = choose_manual(&v);
+        assert_eq!(c.mode, HdrMetadata::Hdr10plus, "{:?}", c.why);
+        let m = c.mastering.unwrap();
+        assert_eq!((m.primaries, m.max_nits, m.min_nits), (P3, 4000.0, 0.005));
+
+        v.manual_hdr.dolby_vision_display = Some(D::Bt2020_1000);
+        v.codec = VideoCodec::Prores;
+        let c = choose_manual(&v);
+        assert_eq!(c.mode, HdrMetadata::Static, "{:?}", c.why);
+        let m = c.mastering.unwrap();
+        assert_eq!(
+            (m.primaries, m.max_nits, m.min_nits),
+            (BT2020, 1000.0, 0.0001)
         );
     }
 

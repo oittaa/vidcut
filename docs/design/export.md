@@ -101,7 +101,7 @@ Colors:
   - SDR takes 10 bits only from the encoder that an 8-bit export starts with. Why: vidcut does not move to a slower encoder for 10 bits.
   - DNxHR HQ in 10 bits becomes HQX (`ColorChoice::apply`).
 - `export::choose_metadata` picks the HDR metadata, by the rules of `vidcut_core::export` (spec D46). With an SDR timeline, each picture counts as SDR.
-- With `HdrValues::Manual`, `metadata::choose_manual` gives the values of `ManualHdr`. It looks at no source and no grade. Why: the user typed these values.
+- With `HdrValues::Manual`, `metadata::choose_manual` gives the values of `ManualHdr`, including any `DolbyVisionDisplay` preset. It looks at no source and no grade. Why: the user typed these values.
 - `MetadataChoice::apply` writes each choice as given values with `HdrValues::Automatic`. Thus the encoder reads one form.
 - With a grade or a LUT in the plan (`RenderPlan::changes_light`), `metadata::choose_graded` takes nothing from the sources. Why: a grade or a LUT changes the light of the picture.
   - A grade counts only when it has keyframes or `Graded::of` gives passes (`Grade::is_active`). The grades inside compound clips count too.
@@ -139,7 +139,6 @@ The plan:
 | `cpu` | the first CPU encoder of the codec that this FFmpeg has (`parts`) |
 
 - The export takes the first candidate that opens. Why: a detected encoder can fail, for example when NVENC has no free session.
-- With Dolby Vision, `auto` has only the CPU's candidates.
 - Quality or bitrate, profile and depth become the options of each encoder. `bit_depth` 10, `main10` or HDR give 10 bits.
 - Only the first candidate that vidcut can use gets the `speed`. Why: encoders name their speeds differently.
 - The encoder records the speed and profile that it takes (`Chosen`). `export.plan` returns them, and the Export page shows them.
@@ -174,10 +173,11 @@ The plan:
 - Static values go to the encoder and to the container. x265 repeats them at each keyframe.
   - FFmpeg copies the side data of the encoder (`set_on_encoder`) into the boxes of the file. Thus the SEI and the boxes hold the same values.
 - `hdr` puts HDR10+ into each HEVC or AV1 frame. Why: the FFmpeg encoders do not do this.
-- vidcut keeps Dolby Vision from a source of profile 8 or 10, with compatibility 1 in PQ or 4 in HLG.
-  - It writes profile 8, or profile 10 in AV1. Only libx265 and libsvtav1 write it.
-  - Each frame needs it. Thus a black or generated frame takes the metadata of the frame before it.
-  - Black or generated frames at the start have no frame before them. Then the export has no Dolby Vision.
+- With `HdrValues::Manual` and `ManualHdr::hdr10plus`, `output_hdr10plus_shots` measures rendered frames per shot (`primary_shots`, `light::made_shots`). `Feed` writes each shot's `ShotHdr10Plus` payload into its frames.
+- `dovi` writes Dolby Vision for all HEVC and AV1 encoders, including GPU encoders.
+  - `dovi::adapt_decoded_frame` reshapes Profile 5 frames to `GBRPF32LE` PQ BT.2020 and adapts Profile 5 and Profile 7 metadata to Profile 8.1. Profile 5 hardware frames transfer to memory for reshaping while Profiles 7, 8 and 10 stay on the GPU.
+  - `Feed::fed` keeps valid source metadata on matching frames and synthesizes Level 1 metadata (`dovi::synthesize`) for gaps, generators and other clips.
+  - `libx265` and `libsvtav1` write Dolby Vision natively (`encode::native_dolby_vision`). Other HEVC and AV1 encoders write the stream configuration (`dovi::attach_stream_config`) and packet RPU (`dovi::insert_dolby_vision`).
 
 **Export Alpha** ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 

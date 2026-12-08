@@ -689,6 +689,14 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                         .map(|d| d.name().to_string())
                         .unwrap_or_default()
                 };
+                let dolby_vision = crate::hdr::dolby_vision(&params);
+                let transfer = if dolby_vision.is_some_and(|d| d.profile == 5)
+                    && matches!(transfer.as_str(), "unknown" | "unspecified")
+                {
+                    "smpte2084".to_string()
+                } else {
+                    transfer
+                };
                 video = Some(VideoStreamInfo {
                     index: stream.index(),
                     codec,
@@ -712,7 +720,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     still,
                     alpha: raw_info.is_none() && crate::export::normalize::has_alpha(pix_fmt),
                     hdr: crate::hdr::Metadata {
-                        dolby_vision: crate::hdr::dolby_vision(&params),
+                        dolby_vision,
                         ..first.map(|f| f.hdr).unwrap_or_default()
                     },
                     raw: raw_info,
