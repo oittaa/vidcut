@@ -64,11 +64,11 @@ fn renumber(p: &mut Project) {
     }
 }
 
-pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
+pub(crate) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
     p.tracks.insert(at, Track::new(String::new(), kind));
     renumber(p);
-    let names = before
+    let names: std::collections::HashMap<String, String> = before
         .into_iter()
         .enumerate()
         .map(|(i, id)| {
@@ -76,6 +76,13 @@ pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
             (id, p.tracks[now].id.clone())
         })
         .collect();
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
+        && let Some(mon) = tl.monitor.as_deref()
+        && let Some(next) = names.get(mon)
+    {
+        tl.monitor = Some(next.clone());
+    }
     crate::duck::renamed(p, &names);
     crate::dynamics::renamed(p, &names);
     p.tracks[at].id.clone()
@@ -118,9 +125,83 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
         .map(|(_, id)| id)
         .zip(p.tracks.iter().map(|t| t.id.clone()))
         .collect();
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
+        && let Some(mon) = tl.monitor.as_deref()
+        && mon.starts_with('A')
+    {
+        tl.monitor = names.get(mon).cloned();
+    }
     crate::duck::renamed(p, &names);
     crate::dynamics::renamed(p, &names);
     Ok(())
+}
+
+pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
+    if from.starts_with('S') || to.starts_with('S') {
+        if !(from.starts_with('S') && to.starts_with('S')) {
+            return Err(Error::invalid(format!(
+                "cannot move {from} to {to}: tracks must have the same kind"
+            )));
+        }
+        return super::subtitles::move_track(p, from, to);
+    }
+    let fi = p
+        .track_index(from)
+        .ok_or_else(|| Error::not_found(format!("no track {from}")))?;
+    let ti = p
+        .track_index(to)
+        .ok_or_else(|| Error::not_found(format!("no track {to}")))?;
+    if p.tracks[fi].kind != p.tracks[ti].kind {
+        return Err(Error::invalid(format!(
+            "cannot move {from} to {to}: tracks must have the same kind"
+        )));
+    }
+    if fi == ti {
+        return Ok(());
+    }
+    let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
+    let mut order: Vec<usize> = (0..before.len()).collect();
+    let moved_idx = order.remove(fi);
+    order.insert(ti, moved_idx);
+    let track = p.tracks.remove(fi);
+    p.tracks.insert(ti, track);
+    renumber(p);
+    let names: std::collections::HashMap<String, String> = order
+        .into_iter()
+        .enumerate()
+        .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks[new_i].id.clone()))
+        .collect();
+    if p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
+        && let Some(mon) = tl.monitor.as_deref()
+        && let Some(next) = names.get(mon)
+    {
+        tl.monitor = Some(next.clone());
+    }
+    crate::duck::renamed(p, &names);
+    crate::dynamics::renamed(p, &names);
+    Ok(())
+}
+
+pub fn denoise_latency_samples(sample_rate: u32) -> u32 {
+    let wanted = (1024.0 * f64::from(sample_rate) / 48000.0).round() as u32;
+    wanted.max(256).next_power_of_two() / 2
+}
+
+pub fn track_latency_samples(t: &Track, sample_rate: u32) -> u32 {
+    if t.kind != TrackKind::Audio || !t.effects_in {
+        return 0;
+    }
+    let mut total = 0u32;
+    for ins in &t.inserts {
+        if let crate::model::Insert::NoiseReduction(nr) = ins
+            && nr.on
+        {
+            total = total.saturating_add(denoise_latency_samples(sample_rate));
+        }
+    }
+    total
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -153,6 +234,8 @@ pub struct TrackProps {
     pub auto_select: Option<bool>,
     pub color: Option<Option<String>>,
     pub position_lock: Option<bool>,
+    pub monitor: Option<bool>,
+    pub adc: Option<bool>,
 }
 
 pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
@@ -203,6 +286,11 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
             "close the open compound clip first: automation is on the tracks of a timeline",
         ));
     }
+    if props.monitor.is_some() && !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: monitoring is on the tracks of a timeline",
+        ));
+    }
     let t = p
         .track_mut(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
@@ -229,7 +317,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         || props.trim_db.is_some()
         || props.polarity.is_some()
         || props.inserts.is_some()
-        || props.automation_armed.is_some();
+        || props.automation_armed.is_some()
+        || props.monitor.is_some()
+        || props.adc.is_some();
     if sound && t.kind == TrackKind::Video {
         return Err(Error::invalid(format!(
             "{id} is a video track: it has no sound"
@@ -323,6 +413,19 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(n) = &props.name {
         t.name = n.clone();
+    }
+    if let Some(m) = props.monitor {
+        t.monitor = m;
+    }
+    if let Some(a) = props.adc {
+        t.adc = a;
+    }
+    if props.monitor == Some(false)
+        && p.compound_path.is_empty()
+        && let Some(tl) = p.timeline_mut()
+        && tl.monitor.as_deref() == Some(id)
+    {
+        tl.monitor = None;
     }
     if props.exclusive && props.solo == Some(true) {
         for other in p.tracks.iter_mut().filter(|o| o.id != id && !o.solo_safe) {

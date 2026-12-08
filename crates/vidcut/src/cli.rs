@@ -16,6 +16,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.delete", &["name"]),
     ("keys.export", &["set", "path"]),
     ("keys.import", &["path"]),
+    ("index.layouts.save", &["name"]),
+    ("index.layouts.use", &["name"]),
+    ("index.layouts.delete", &["name"]),
     ("probe", &["path"]),
     ("schema", &["method"]),
     ("project.create", &["path"]),
@@ -72,6 +75,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("compound.close", &["to"]),
     ("track.add", &["kind"]),
     ("track.remove", &["track"]),
+    ("track.move", &["track", "to"]),
     ("track.set", &["track"]),
     ("bus.add", &["format"]),
     ("bus.set", &["bus"]),
@@ -117,6 +121,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("markers.move", &["marker"]),
     ("markers.remove", &["marker"]),
     ("markers.set", &["marker"]),
+    ("markers.export", &["out"]),
     ("subtitles.list", &["track"]),
     ("subtitles.add", &["text"]),
     ("subtitles.set", &["cue"]),
@@ -346,6 +351,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.viewers", &["left", "right"]),
     ("gui.page_time", &["at"]),
     ("gui.target", &["track"]),
+    ("gui.stacked_timelines", &["action"]),
     ("gui.trim_editor", &["at"]),
 ];
 
@@ -403,6 +409,11 @@ const GROUPS: &[(&str, &str)] = &[
         "The memories of the Gallery: stills in slots A to Z",
     ),
     ("generators", "Pictures made with no file"),
+    ("index", "Edit Index settings and saved column layouts"),
+    (
+        "index.layouts",
+        "Saved Edit Index column layouts: list, save, use and delete",
+    ),
     (
         "grade",
         "The grades of clips and of the timeline: nodes of primary corrections and mixers",
