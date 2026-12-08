@@ -575,6 +575,9 @@ pub fn run_with(
                 } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
                 }
+                Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
+                }
                 _ => {}
             }
             if envelope.request.is_mutation() {

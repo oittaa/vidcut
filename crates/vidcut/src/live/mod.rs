@@ -2343,6 +2343,25 @@ impl Live {
                 Ok(())
             }));
         }
+        if let Request::MulticamSmartSwitch { .. } = &envelope.request {
+            let looks = vidcut_core::editor::smart_switch_looks(p, &envelope.request, playhead);
+            if looks.envelopes.is_empty() && looks.faces.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                use vidcut_core::Env;
+                let env = AvEnv::new();
+                for (media, stream, better) in &looks.envelopes {
+                    env.smart_switch_envelope(media, *stream, *better)
+                        .map(drop)?;
+                }
+                for (media, look, download) in &looks.faces {
+                    env.subjects(media, vidcut_core::model::Subject::Face, *look, *download)
+                        .map(drop)?;
+                }
+                Ok(())
+            }));
+        }
         if let Request::GalleryGrab { .. } = &envelope.request {
             let looks = vidcut_core::editor::still_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
@@ -4833,6 +4852,37 @@ impl Live {
                     _ => ("Re-time Subtitles to Speech", "retime"),
                 };
                 Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+            }
+            Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Encode(
+                        measure,
+                        Box::new(envelope),
+                        "Multicam SmartSwitch".into(),
+                        "smart_switch",
+                    ),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MulticamSmartSwitch { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
             }
             Request::MulticamCreate {
                 sync: vidcut_core::model::AngleSync::Sound,
@@ -7856,7 +7906,8 @@ fn runs_long(r: &Request) -> bool {
         | Request::MulticamLayout {
             sync: AngleSync::Sound,
             ..
-        } => true,
+        }
+        | Request::MulticamSmartSwitch { .. } => true,
         Request::EditRippleDeleteSilence { parts, .. } => parts.is_none(),
         Request::MediaSet { download: true, .. }
         | Request::ClipSet { download: true, .. }
@@ -8314,6 +8365,25 @@ fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
                     bind_cue(c, context);
                 }
             }
+        }
+    }
+    if let Request::MulticamSmartSwitch { clips, at, .. } = &mut envelope.request
+        && clips.is_empty()
+        && let Some(playhead) = context.playhead
+    {
+        match at {
+            None => *at = Some(TimeSpec::Frames(playhead)),
+            Some(spec)
+                if matches!(
+                    spec,
+                    TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                ) =>
+            {
+                if let Ok(f) = context.resolve_from(spec, playhead) {
+                    *spec = TimeSpec::Frames(f);
+                }
+            }
+            Some(_) => {}
         }
     }
     envelope

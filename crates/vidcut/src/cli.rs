@@ -30,6 +30,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("multicam.clip", &["media"]),
     ("multicam.cut", &["angle"]),
     ("multicam.switch", &["angle"]),
+    ("multicam.smart_switch", &[]),
     ("multicam.remove", &["group"]),
     ("multicam.rename", &["group", "name"]),
     ("multicam.move", &["group", "bin"]),

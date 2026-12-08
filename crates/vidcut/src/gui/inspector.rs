@@ -1518,6 +1518,17 @@ fn shading_rows(
     value(ui, &mut own, V::SoftnessY, "Softness Y");
     value(ui, &mut own, V::SoftnessGlow, "Softness Glow");
     value(ui, &mut own, V::SoftnessBlend, "Softness Blend");
+    check(
+        ui,
+        (
+            slot,
+            "Apply Softness to Fill Color",
+            s.softness_on_fill,
+            false,
+        ),
+        "softness_on_fill",
+        &mut own,
+    );
     if t.sorting() == SortBy::Priority {
         value(ui, &mut own, V::Priority, "Priority");
     }
@@ -5851,6 +5862,7 @@ fn with_model(method: &str, params: &mut Value) {
             | "motion.track"
             | "edit.close_up"
             | "picture.reframe"
+            | "multicam.smart_switch"
             | "grade.mask.click"
             | "grade.mask.set"
             | "grade.mask.clear"

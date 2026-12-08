@@ -201,6 +201,7 @@ Timelines (spec §3):
     - While one is open, `Project::checked_out_compound` names it. `Project::format` uses its `fps` and `drop_frame`, and `Project::start_tc` gives `Compound::start_tc`.
   - `Project::checked_out_timeline` and `Project::sheet_key` name what is checked out. Exports while open export that compound clip with no `project` metadata, and `steps::since` reads `sheets_of` including open compounds.
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
+  - `Sheet::end` and `Project::end` give the end of a timeline: the latest clip, trailing transition or subtitle cue (`subtitles_end`).
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
 - `Timeline::buses` holds the buses of a timeline (`Bus`): a number, a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
   - Without them, the timeline has one bus: `Bus::first`, a stereo Bus 1. `Project::buses_mut` writes that bus into the timeline before the first change.

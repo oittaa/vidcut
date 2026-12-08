@@ -174,6 +174,7 @@ The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a LU
   - The key holds the path, the size and the time of the file (`cube::stamp`). Thus a changed file gives a new table on the next piece or plan.
 - `cube::read` reads a `.vlt` file with `cube::parse_vlt`, a `.clf` or `.xml` file with `clf::parse`, and another extension with `cube::parse`.
 - `Cube` holds an ordered list of `Step` operations (`Lut1D`, `Lut1DHalf`, `Lut3D`, `Matrix`, `Range`, `AscCdl`, `Log`, `Exponent`). `Cube::apply` evaluates them on the CPU.
+- `cube::parse` emits unclamped `Step::Range` operations before and after the tables for `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE`.
 - `cube::parse` refuses a file that does not give a whole table, and names the reason:
   - no size line, or a size below 2;
   - a keyword in lower case;
