@@ -587,10 +587,7 @@ impl Shared {
     fn smooth_speed(&self, speed: f64) -> bool {
         let mut ctl = self.control();
         let now = Instant::now();
-        let sample = match ctl.mode {
-            Mode::Playing { epoch, .. } => self.clock_sample(epoch, now),
-            Mode::Paused { .. } => None,
-        };
+        let _ = self.position(&mut ctl, now);
         let Mode::Playing {
             from,
             speed: old_speed,
@@ -602,14 +599,9 @@ impl Shared {
         if old_speed.signum() != speed.signum() {
             return false;
         }
-        let current = sample.unwrap_or(from as f64).round() as i64;
         ctl.motion = 0.0;
         ctl.followed = false;
-        ctl.mode = Mode::Playing {
-            from: current,
-            speed,
-            epoch,
-        };
+        ctl.mode = Mode::Playing { from, speed, epoch };
         self.notify(ctl);
         true
     }
@@ -1053,24 +1045,6 @@ impl Player {
             return;
         }
         self.shared.change(true, |ctl, pos, sample| {
-            if smooth
-                && let Mode::Playing {
-                    from,
-                    speed: old_speed,
-                    epoch,
-                } = ctl.mode
-                && old_speed.signum() == speed.signum()
-            {
-                let current = sample.unwrap_or(from as f64).round() as i64;
-                ctl.motion = 0.0;
-                ctl.followed = false;
-                ctl.mode = Mode::Playing {
-                    from: current,
-                    speed,
-                    epoch,
-                };
-                return;
-            }
             let from = match (ctl.mode, sample) {
                 (Mode::Playing { .. }, Some(s)) => s.round() as i64,
                 _ => {
@@ -1744,22 +1718,62 @@ mod tests {
     }
 
     #[test]
-    fn smooth_speed_same_epoch_does_not_interrupt_busy_video_decode() {
-        use super::{Busy, Mode, lock};
-        use std::sync::atomic::Ordering;
+    fn smooth_speed_keeps_epoch_and_origin_without_interrupting_and_stops_at_bound() {
+        use super::{Control, Mode};
         let config = Config {
             audio_scrubbing: false,
             ..Config::default()
         };
         let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
-        player.play(1.0);
-        *lock(&player.shared.busy) = Some((Busy::Ahead, Instant::now()));
-        player.shared.interrupt.store(false, Ordering::Relaxed);
-        player.play_at(2.5, true);
-        assert!(!player.shared.interrupt.load(Ordering::Relaxed));
-        match player.shared.control().mode {
-            Mode::Playing { speed, .. } => assert_eq!(speed, 2.5),
-            other => panic!("unexpected mode {other:?}"),
+        let shared = &player.shared;
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.bounds = Some((0, 1));
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 1.0,
+                epoch: 7,
+            };
         }
+        shared
+            .interrupt
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let (v0, c0) = {
+            let ctl = shared.control();
+            (ctl.version, ctl.changes)
+        };
+        assert!(shared.smooth_speed(2.5));
+        assert!(!shared.interrupt.load(std::sync::atomic::Ordering::Relaxed));
+        {
+            let ctl = shared.control();
+            assert_eq!(ctl.version, v0);
+            assert!(ctl.changes > c0);
+            match ctl.mode {
+                Mode::Playing { from, speed, epoch } => {
+                    assert_eq!((from, speed, epoch), (0, 2.5, 7));
+                }
+                other => panic!("unexpected mode {other:?}"),
+            }
+        }
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.bounds = Some((0, 1));
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 2.5,
+                epoch: 7,
+            };
+        }
+        shared
+            .heard
+            .record(10_000, 100, Instant::now() - Duration::from_secs(1));
+        shared.markers.push(super::clock::Marker {
+            counter: 0,
+            sample: 0,
+            speed: 2.5,
+            epoch: 7,
+        });
+        assert!(!shared.smooth_speed(3.0));
+        assert!(matches!(shared.control().mode, Mode::Paused { .. }));
     }
 }

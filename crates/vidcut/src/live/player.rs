@@ -529,6 +529,13 @@ impl Player {
         }
     }
 
+    pub fn smooth_play(&mut self, speed: f64) {
+        self.bouncing = self.bounced().map(|_| speed);
+        if let Some(e) = self.shown_engine() {
+            e.play_at(speed, true);
+        }
+    }
+
     fn bounced(&self) -> Option<(i64, i64)> {
         match self.bounds {
             Some((range, Wrap::PingPong)) if self.active == PlayerId::Timeline => Some(range),

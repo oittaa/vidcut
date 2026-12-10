@@ -2380,6 +2380,15 @@ impl Workspace {
         }
     }
 
+    fn cancel_shuttle_ramp(&mut self) {
+        if let Some(prior) = self.shuttle.cancel_ramp() {
+            match prior == 0.0 {
+                true => self.send("player.pause", json!({})),
+                false => self.send("player.play", json!({ "speed": prior, "smooth": true })),
+            }
+        }
+    }
+
     fn keys(&mut self, ctx: &egui::Context) {
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
@@ -2400,15 +2409,15 @@ impl Workspace {
             });
         }
         if !ctx.input(|i| i.focused) {
-            self.shuttle.cancel_ramp();
+            self.cancel_shuttle_ramp();
         }
         if self.capture_key(ctx) {
-            self.shuttle.cancel_ramp();
+            self.cancel_shuttle_ramp();
             return;
         }
         self.take_timecode_paste(ctx);
         if ctx.egui_wants_keyboard_input() {
-            self.shuttle.cancel_ramp();
+            self.cancel_shuttle_ramp();
             return;
         }
         let bindings = self.snap.bindings.clone();
@@ -2417,7 +2426,7 @@ impl Workspace {
         }
         self.sync_clips_keys(ctx);
         if self.asking() {
-            self.shuttle.cancel_ramp();
+            self.cancel_shuttle_ramp();
             ctx.input_mut(|i| {
                 i.events.retain(|e| match e {
                     egui::Event::Key {

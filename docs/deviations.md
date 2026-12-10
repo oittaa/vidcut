@@ -396,6 +396,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **vidcut:**
   - `shuttle_ramp` defaults to `true`.
   - Holding J or L longer than 0.5 s ramps playback speed continuously up to 64×, returning smoothly on release.
-  - Sound / Playback preferences lets the user disable Shuttle Ramp to match Resolve.
+  - Sound / Playback preferences lets the user disable Shuttle Hold Ramp to match Resolve.
 - **Why:**
   - Modern editors let editors scrub rapidly across long interviews and b-roll with one held key without repeated taps.

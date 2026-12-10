@@ -152,8 +152,8 @@ impl Shuttle {
         )
     }
 
-    pub fn cancel_ramp(&mut self) {
-        self.ramp = None;
+    pub fn cancel_ramp(&mut self) -> Option<f64> {
+        self.ramp.take().filter(|r| r.ramping).map(|r| r.prior)
     }
 
     pub fn due(&self, now: f64) -> Option<f64> {
@@ -364,7 +364,7 @@ mod tests {
         s.keys_with(&[1.0], false, false, true, 0.0, true, 32.0, 2.0);
         let ramped = s.keys_with(&[], false, false, true, 0.6, true, 64.0, 2.0);
         assert_eq!(ramped, [Jkl::Ramp(64.0)]);
-        s.cancel_ramp();
+        assert_eq!(s.cancel_ramp(), Some(32.0));
         assert_eq!(
             s.keys_with(&[], false, false, false, 0.7, true, 64.0, 2.0),
             Vec::new()

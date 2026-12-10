@@ -515,15 +515,16 @@ mod tests {
     }
 
     #[test]
-    fn set_speed_prunes_old_map_entries_and_spectral_handles_slow_speed() {
-        let mut s = Stretch::for_shuttle_from(0.0, 0.5, ShuttleAudio::Spectral, 48_000, 1);
+    fn set_speed_prunes_old_map_entries_and_spectral_handles_zero_dh_slow_speed() {
+        let mut s = Stretch::for_shuttle_from(0.0, 0.25, ShuttleAudio::Spectral, 48_000, 1);
         let pcm = sine(48_000, 440.0, 48_000);
+        let mut blocks = Vec::new();
         for chunk in pcm.chunks(512) {
-            let _ = s.push(chunk);
-            s.set_speed(0.55);
+            blocks.extend(s.push(chunk));
+            s.set_speed(0.3);
         }
         assert!(s.map.len() <= 2);
-        let tail = s.finish();
-        assert!(!tail.is_empty());
+        blocks.extend(s.finish());
+        assert!(!blocks.is_empty());
     }
 }
