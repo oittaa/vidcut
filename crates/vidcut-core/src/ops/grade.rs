@@ -848,14 +848,33 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
         )));
     }
     for (n, k) in g.nodes.iter().zip(1..) {
+        let GradeNode {
+            tool,
+            inputs,
+            on: _,
+            place,
+            label: _,
+            keys: _,
+            animated: _,
+            key,
+            key_from: _,
+            key_input: _,
+            qualifier: _,
+            locked: _,
+            auto_key: _,
+            windows,
+            magic_mask,
+            effect,
+            shared: _,
+        } = n;
         links_checked(g, n, k)?;
-        finite(&n.place, "place")?;
-        match &n.tool {
+        finite(place, "place")?;
+        match tool {
             GradeTool::Corrector(c) => {
-                if n.inputs.len() != 1 {
+                if inputs.len() != 1 {
                     return Err(Error::invalid(format!("corrector {k} has one input")));
                 }
-                let kinds = n.windows.iter().map(|w| w.shape.kind());
+                let kinds = windows.iter().map(|w| w.shape.kind());
                 if !kinds.take(WindowKind::ALL.len()).eq(WindowKind::ALL) {
                     return Err(Error::invalid(format!(
                         "corrector {k} starts its windows with a linear, a circle, a polygon, a curve and a gradient window"
@@ -863,18 +882,18 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
                 }
                 corrector_checked(c)?;
             }
-            GradeTool::Splitter if n.inputs.len() != 1 => {
+            GradeTool::Splitter if inputs.len() != 1 => {
                 return Err(Error::invalid(format!("splitter {k} has one input")));
             }
-            GradeTool::Combiner if n.inputs.len() != COMBINER_INPUTS => {
+            GradeTool::Combiner if inputs.len() != COMBINER_INPUTS => {
                 return Err(Error::invalid(format!("combiner {k} has three inputs")));
             }
-            GradeTool::Matte(_) if !n.inputs.is_empty() => {
+            GradeTool::Matte(_) if !inputs.is_empty() => {
                 return Err(Error::invalid(format!("matte node {k} has no input")));
             }
             GradeTool::Matte(m) => matte_checked(m)?,
             GradeTool::Compound { grade: inner } => {
-                if n.inputs.len() != 1 {
+                if inputs.len() != 1 {
                     return Err(Error::invalid(format!("compound node {k} has one input")));
                 }
                 if !inner.layers.is_empty() || !inner.kept_layers.is_empty() {
@@ -884,32 +903,32 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
                 }
                 checked_depth(inner, depth + 1)?;
             }
-            _ if n.inputs.is_empty() => {
+            _ if inputs.is_empty() => {
                 return Err(Error::invalid(format!("mixer {k} needs an input")));
             }
             _ => {}
         }
-        if n.tool.is_mixer() && !n.takes_keys() && !n.key.is_usual() {
+        if tool.is_mixer() && !n.takes_keys() && !key.is_usual() {
             return Err(Error::invalid(format!("mixer {k} gives out no key")));
         }
-        key_checked(&n.key)?;
+        key_checked(key)?;
         keys_checked(n, k)?;
-        if n.tool.is_mixer() && !n.windows.is_empty() {
+        if tool.is_mixer() && !windows.is_empty() {
             return Err(Error::invalid(format!("mixer {k} has no windows")));
         }
-        for w in &n.windows {
+        for w in windows {
             super::grade_windows::checked(w)?;
         }
-        if let Some(m) = &n.magic_mask {
-            if !matches!(n.tool, GradeTool::Corrector(_)) {
+        if let Some(m) = magic_mask {
+            if !matches!(tool, GradeTool::Corrector(_)) {
                 return Err(Error::invalid(format!(
                     "node {k} is not a corrector, which has no Magic Mask"
                 )));
             }
             super::grade_masks::checked(m)?;
         }
-        if let Some(e) = &n.effect {
-            if !matches!(n.tool, GradeTool::Corrector(_)) {
+        if let Some(e) = effect {
+            if !matches!(tool, GradeTool::Corrector(_)) {
                 return Err(Error::invalid(format!(
                     "node {k} is not a corrector, which takes no effect"
                 )));
@@ -2487,18 +2506,37 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
     let g = stored(p, of)?;
     let d = g.node(n).ok_or_else(|| no_node(n))?;
     let start = start_of(p, of)?;
+    let GradeNode {
+        tool: _,
+        inputs: _,
+        on,
+        place: _,
+        label,
+        keys,
+        animated: _,
+        key,
+        key_from: _,
+        key_input,
+        qualifier,
+        locked: _,
+        auto_key: _,
+        windows,
+        magic_mask: _,
+        effect,
+        shared,
+    } = d;
     Ok(CopiedNode {
         values: values(d, n)?.clone(),
-        keys: shifted_keys(&d.keys, -start),
-        label: d.label.clone(),
-        on: d.on,
+        keys: shifted_keys(keys, -start),
+        label: label.clone(),
+        on: *on,
         animated: d.is_animated(),
-        key: d.key,
-        key_input: d.key_input,
-        qualifier: d.qualifier.clone(),
-        windows: shifted_windows(&d.windows, -start),
-        effect: d.effect.as_ref().map(|e| shifted_effect(e, -start)),
-        shared: d.shared,
+        key: *key,
+        key_input: *key_input,
+        qualifier: qualifier.clone(),
+        windows: shifted_windows(windows, -start),
+        effect: effect.as_ref().map(|e| shifted_effect(e, -start)),
+        shared: *shared,
     })
 }
 
@@ -2767,17 +2805,36 @@ pub fn swap(p: &mut Project, of: &GradeOf, n: u32, with: u32) -> Result<()> {
         values(&a, n)?;
         values(&b, with)?;
         for (k, from) in [(n, b), (with, a)] {
+            let GradeNode {
+                tool,
+                inputs: _,
+                on,
+                place: _,
+                label,
+                keys,
+                animated,
+                key,
+                key_from: _,
+                key_input,
+                qualifier,
+                locked: _,
+                auto_key: _,
+                windows,
+                magic_mask: _,
+                effect,
+                shared: _,
+            } = from;
             let d = node(g, k)?;
-            d.tool = from.tool;
-            d.keys = from.keys;
-            d.label = from.label;
-            d.on = from.on;
-            d.animated = from.animated;
-            d.key = from.key;
-            d.key_input = from.key_input;
-            d.qualifier = from.qualifier;
-            d.windows = from.windows;
-            d.effect = from.effect;
+            d.tool = tool;
+            d.keys = keys;
+            d.label = label;
+            d.on = on;
+            d.animated = animated;
+            d.key = key;
+            d.key_input = key_input;
+            d.qualifier = qualifier;
+            d.windows = windows;
+            d.effect = effect;
         }
         Ok(())
     })
