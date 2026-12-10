@@ -397,6 +397,8 @@ impl Rows {
             let others: f32 = heights.iter().sum::<f32>() - heights[b];
             heights[b] = if fit && total > room {
                 (room - others).floor().max(min)
+            } else if !fit {
+                want[b].min(room.max(min))
             } else {
                 want[b]
             };

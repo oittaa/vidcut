@@ -750,19 +750,18 @@ pub(super) fn source_rows(
                 "no track of the source goes on the timeline",
             ));
         };
-        let base = match &s.track {
-            Some(t) => audio_number(t).unwrap_or(1),
-            None => 1,
-        };
+        let explicit = s.track.clone();
+        let base = explicit.as_deref().and_then(audio_number).unwrap_or(1);
         s.lead_sound = lead;
         for (i, _) in tracks.iter().enumerate() {
             if let Some(pos) = matching.iter().position(|&k| k == i) {
-                s.sound_rows.insert(i, Some(format!("A{}", base + pos)));
+                if explicit.is_some() {
+                    s.sound_rows.insert(i, Some(format!("A{}", base + pos)));
+                }
             } else {
                 s.sound_rows.insert(i, None);
             }
         }
-        s.track = Some(format!("A{base}"));
         return Ok(s);
     }
     if params.source_tracks.is_empty() {
@@ -1150,7 +1149,7 @@ pub(super) fn marked_parts(
             p,
             media,
             params.video_only,
-            params.audio_only,
+            params.audio_only || params.audio_stream.is_some(),
         )),
     }
 }

@@ -1289,11 +1289,13 @@ pub(crate) fn media_mismatch_note(
     p: &Project,
     media: &Media,
     audio_stream: Option<u32>,
+    video_only: bool,
+    audio_only: bool,
 ) -> Option<String> {
     let mut parts = Vec::new();
-    let audio_only = audio_stream.is_some();
-    if !audio_only && let Some(v) = &media.info.video {
-        if (v.fps.as_f64() - p.settings.fps.as_f64()).abs() > 0.05 {
+    let no_video = audio_only || audio_stream.is_some();
+    if !no_video && let Some(v) = &media.info.video {
+        if v.fps != p.settings.fps {
             parts.push(format!(
                 "{} vs {} fps",
                 v.fps.decimal(),
@@ -1308,17 +1310,21 @@ pub(crate) fn media_mismatch_note(
             ));
         }
     }
-    let stream = audio_stream
-        .and_then(|i| media.info.audio.get(i as usize))
-        .or_else(|| media.info.audio.first());
+    let stream = (!video_only)
+        .then(|| {
+            audio_stream
+                .and_then(|i| media.info.audio.get(i as usize))
+                .or_else(|| media.info.audio.first())
+        })
+        .flatten();
     if let Some(a) = stream
         && a.sample_rate > 0
         && a.sample_rate != p.settings.sample_rate
     {
         parts.push(format!(
             "{} vs {} kHz",
-            a.sample_rate / 1000,
-            p.settings.sample_rate / 1000
+            crate::gui::pool::format_khz(a.sample_rate),
+            crate::gui::pool::format_khz(p.settings.sample_rate),
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -1374,7 +1380,7 @@ fn media_preview(
     pv.note = all
         .first()
         .and_then(|(id, _)| ctx.project.media(id))
-        .and_then(|m| media_mismatch_note(ctx.project, m, audio_stream));
+        .and_then(|m| media_mismatch_note(ctx.project, m, audio_stream, video_only, audio_only));
     pv
 }
 
@@ -3138,24 +3144,26 @@ mod tests {
         let p = Project::new(vidcut_core::model::Settings::default());
         let mut m = media("m9", 100);
         if let Some(v) = &mut m.info.video {
-            v.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
+            v.fps = vidcut_core::time::Rational::new(24_000, 1001).unwrap();
             v.width = 3840;
             v.height = 2160;
         }
         m.info.audio[0].sample_rate = 44_100;
-        let both = media_mismatch_note(&p, &m, None).unwrap();
-        assert!(both.contains(&format!("24 vs {} fps", p.settings.fps.decimal())));
+        let both = media_mismatch_note(&p, &m, None, false, false).unwrap();
+        assert!(both.contains(&format!("23.976 vs {} fps", p.settings.fps.decimal())));
         assert!(both.contains("3840x2160 vs 1920x1080"));
-        assert!(both.contains("44 vs 48 kHz"));
-        let audio_only = media_mismatch_note(&p, &m, Some(0)).unwrap();
-        assert!(!audio_only.contains("fps"));
-        assert!(audio_only.contains("44 vs 48 kHz"));
+        assert!(both.contains("44.1 vs 48 kHz"));
+        let v_only = media_mismatch_note(&p, &m, None, true, false).unwrap();
+        assert!(!v_only.contains("kHz"));
+        let a_only = media_mismatch_note(&p, &m, Some(0), false, true).unwrap();
+        assert!(!a_only.contains("fps"));
+        assert!(a_only.contains("44.1 vs 48 kHz"));
         let mut clean = media("m10", 100);
         if let Some(v) = &mut clean.info.video {
             v.fps = vidcut_core::time::Rational::new(30, 1).unwrap();
             v.width = 1920;
             v.height = 1080;
         }
-        assert_eq!(media_mismatch_note(&p, &clean, None), None);
+        assert_eq!(media_mismatch_note(&p, &clean, None, false, false), None);
     }
 }

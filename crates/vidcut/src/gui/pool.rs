@@ -49,6 +49,12 @@ const CARD_LINES: [f32; 3] = [28.0, 50.0, 72.0];
 const CLUSTER_HEADING: f32 = 26.0;
 const NO_VALUE: &str = "---";
 
+type UsageCache = (
+    Arc<Project>,
+    String,
+    Arc<std::collections::HashMap<String, usize>>,
+);
+
 #[derive(Default)]
 pub(super) struct BinsUi {
     pub(super) targets: Vec<(Rect, String)>,
@@ -61,36 +67,55 @@ pub(super) struct BinsUi {
     list: Option<ListLayout>,
     places: Vec<Rect>,
     boxing: Option<Boxing>,
-    usage: Option<(
-        Arc<Project>,
-        String,
-        std::collections::HashMap<String, usize>,
-    )>,
+    usage: Option<UsageCache>,
+}
+
+pub(in crate::gui) fn format_khz(rate: u32) -> String {
+    if rate.is_multiple_of(1000) {
+        format!("{}", rate / 1000)
+    } else {
+        let s = format!("{:.1}", f64::from(rate) / 1000.0);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn can_expand(p: &Project, id: &str) -> bool {
+    p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
 pub(super) fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
     let mut counts = std::collections::HashMap::new();
+    let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
     for track in &p.tracks {
-        for clip in &track.clips {
-            if !clip.media.is_empty() {
-                *counts.entry(clip.media.clone()).or_insert(0) += 1;
+        for clip in track.every_clip() {
+            if clip.media.is_empty() {
+                continue;
             }
+            if let Some(link) = clip.link
+                && !seen_links.insert((link, clip.media.clone()))
+            {
+                continue;
+            }
+            *counts.entry(clip.media.clone()).or_insert(0) += 1;
         }
     }
     counts
 }
 
 impl BinsUi {
-    fn usage_map(&mut self, project: &Arc<Project>) -> std::collections::HashMap<String, usize> {
+    fn usage_map(
+        &mut self,
+        project: &Arc<Project>,
+    ) -> Arc<std::collections::HashMap<String, usize>> {
         let tl_id = project.timeline().map_or("", |t| t.id.as_str());
         if let Some((cached_p, cached_tl, counts)) = &self.usage
             && Arc::ptr_eq(cached_p, project)
             && cached_tl == tl_id
         {
-            return counts.clone();
+            return Arc::clone(counts);
         }
-        let counts = media_usage(project);
-        self.usage = Some((project.clone(), tl_id.to_string(), counts.clone()));
+        let counts = Arc::new(media_usage(project));
+        self.usage = Some((project.clone(), tl_id.to_string(), Arc::clone(&counts)));
         counts
     }
 }
@@ -595,6 +620,7 @@ impl Workspace {
             ui.painter().rect_filled(line, 0.0, theme::colors().accent);
         }
         self.hover = None;
+        let prev_pool_hover = self.pool_hovered_media.take();
         self.bins.targets.clear();
         self.bins.area = Some(ui.max_rect());
         let press = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_pressed()));
@@ -718,7 +744,7 @@ impl Workspace {
             None => Default::default(),
         };
         if let Some(p) = project {
-            (self.bins.open).retain(|id| p.clip_mattes(id).next().is_some());
+            (self.bins.open).retain(|id| can_expand(p, id));
         }
         let open = &self.bins.open;
         let media: Vec<&Media> = match (project, snap.pool.view) {
@@ -819,6 +845,9 @@ impl Workspace {
             ui.ctx().request_repaint();
         }
         self.rename_bin_window(ui.ctx());
+        if self.pool_hovered_media != prev_pool_hover {
+            ui.ctx().request_repaint();
+        }
     }
 
     fn pooled_compounds(&mut self, ui: &mut egui::Ui, p: &Project, bin: &str) -> bool {
@@ -2138,7 +2167,12 @@ impl Workspace {
                 }
             }
             6 => {
-                let text = format!("{} {} ch {} kHz", a.codec, a.channels, a.sample_rate / 1000);
+                let text = format!(
+                    "{} {} ch {} kHz",
+                    a.codec,
+                    a.channels,
+                    format_khz(a.sample_rate)
+                );
                 ui.label(dim(text));
             }
             _ => {
@@ -2158,9 +2192,8 @@ impl Workspace {
         match c {
             0 => {
                 let selected = self.snap.selection.media.contains(&m.id);
-                let expandable = m.info.audio.len() > 1
-                    || (m.matte.is_none()
-                        && (self.project()).is_some_and(|p| p.clip_mattes(&m.id).next().is_some()));
+                let expandable =
+                    m.matte.is_none() && (self.project()).is_some_and(|p| can_expand(p, &m.id));
                 let icon = egui_phosphor::regular::SELECTION_BACKGROUND;
                 let mut name = RichText::new(match m.matte.as_ref().map(|x| x.of.is_some()) {
                     Some(true) => format!("      {icon} {}", elide(&m.name, 36)),
@@ -2279,13 +2312,8 @@ impl Workspace {
     }
 
     fn media_interaction(&mut self, resp: &egui::Response, m: &Media) {
-        if resp.hovered()
-            && !matches!(
-                &self.hover,
-                Some(super::workspace::PoolHover::Media(id, _)) if id == &m.id
-            )
-        {
-            self.hover = Some(super::workspace::PoolHover::Media(m.id.clone(), 0));
+        if resp.hovered() {
+            self.pool_hovered_media = Some(m.id.clone());
         }
         if resp.drag_started()
             && m.subtitles.is_some()

@@ -491,10 +491,13 @@ impl Workspace {
             _ => None,
         };
         let elastic_view = self.elastic_clip(drawn).map(str::to_string);
-        let hovered_media = match &self.hover {
-            Some(super::super::workspace::PoolHover::Media(id, _)) => Some(id.clone()),
-            _ => None,
-        };
+        let hovered_media = self
+            .pool_hovered_media
+            .clone()
+            .or_else(|| match &self.hover {
+                Some(super::super::workspace::PoolHover::Media(id, _)) => Some(id.clone()),
+                _ => None,
+            });
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),

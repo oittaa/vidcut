@@ -195,6 +195,7 @@ pub struct Tiles {
     used: Uncapped<TileKey, u64>,
     versions: HashMap<String, Seen>,
     epochs: HashMap<String, u64>,
+    thumbs_ready: HashSet<String>,
     clock: u64,
     bytes: usize,
     budget: usize,
@@ -218,6 +219,7 @@ impl Tiles {
             used: Uncapped::new(),
             versions: HashMap::new(),
             epochs: HashMap::new(),
+            thumbs_ready: HashSet::new(),
             clock: 0,
             bytes: 0,
             budget: MEMORY,
@@ -260,7 +262,30 @@ impl Tiles {
         }
     }
 
-    pub fn begin_frame(&mut self, ctx: &egui::Context, p: Option<&Project>) {
+    pub fn begin_frame(
+        &mut self,
+        ctx: &egui::Context,
+        p: Option<&Project>,
+        thumbs: &HashSet<String>,
+    ) {
+        let newly_ready: Vec<String> = thumbs
+            .iter()
+            .filter(|id| !self.thumbs_ready.contains(*id))
+            .cloned()
+            .collect();
+        if !newly_ready.is_empty() {
+            let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            let mut strips = self.strips.borrow_mut();
+            for id in &newly_ready {
+                w.failed.remove(&TileKey {
+                    media: id.clone(),
+                    frame: STAND_INS_JOB,
+                    height: STAND_INS,
+                });
+                strips.remove(id);
+                self.thumbs_ready.insert(id.clone());
+            }
+        }
         if !self.started {
             self.started = true;
             for n in 0..WORKERS {
@@ -335,8 +360,30 @@ impl Tiles {
                     .collect()
             })
             .unwrap_or_default();
+        let ready = self.disk && self.thumbs_ready.contains(&m.id);
         if samples.is_empty() {
-            self.thumbs(p, m, true);
+            if ready {
+                self.thumbs(p, m, true);
+            } else {
+                let total = p.media_frames(m).max(1);
+                let aspect = media_aspect(m).unwrap_or(16.0 / 9.0);
+                let h = 36u32;
+                let w = ((h as f32 * aspect).round() as u32).clamp(16, 128);
+                let mut prev = -1i64;
+                for i in 0..6i64 {
+                    let frame = if total <= 1 { 0 } else { (i * (total - 1)) / 5 };
+                    if frame == prev {
+                        continue;
+                    }
+                    prev = frame;
+                    let key = TileKey {
+                        media: m.id.clone(),
+                        frame,
+                        height: h,
+                    };
+                    self.want(&key, || self.job(p, m, &key, w));
+                }
+            }
             return None;
         }
         let has_standins = self.kept.get(&m.id).is_some_and(|k| {
@@ -344,7 +391,7 @@ impl Tiles {
                 .next()
                 .is_some()
         });
-        if !has_standins {
+        if !has_standins && ready {
             self.thumbs(p, m, true);
         }
         let strip = Arc::new(strip_from_samples(samples));

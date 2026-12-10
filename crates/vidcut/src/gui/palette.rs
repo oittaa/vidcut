@@ -677,15 +677,18 @@ impl Workspace {
             filter: PaletteFilter::Settings,
             available: true,
             kind: EntryKind::Cycle {
-                current: format!("{:?}", tl.clip_view),
+                current: match tl.clip_view {
+                    ClipView::ColorStrip => "Color Strip".into(),
+                    v => format!("{v:?}"),
+                },
                 options: [
-                    ClipView::Filmstrip,
-                    ClipView::Thumbnail,
-                    ClipView::ColorStrip,
-                    ClipView::None,
+                    (ClipView::Filmstrip, "Filmstrip"),
+                    (ClipView::Thumbnail, "Thumbnail"),
+                    (ClipView::ColorStrip, "Color Strip"),
+                    (ClipView::None, "None"),
                 ]
                 .into_iter()
-                .map(|v| (format!("{v:?}"), json!({ "clip_view": v })))
+                .map(|(v, label)| (label.to_string(), json!({ "clip_view": v })))
                 .collect(),
                 method: "gui.timeline",
             },

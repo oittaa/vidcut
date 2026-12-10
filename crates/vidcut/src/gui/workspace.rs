@@ -122,6 +122,7 @@ pub struct Workspace {
     pub(super) compound_rename: Option<super::compound::CompoundRename>,
     pub(super) edit_subclip: Option<super::subclip::EditSubclip>,
     pub(super) hover: Option<PoolHover>,
+    pub(super) pool_hovered_media: Option<String>,
     pub(super) pool_clicked: Option<String>,
     pub(super) left: LeftTab,
     pub(super) titles: super::title_browser::Browser,
@@ -334,6 +335,7 @@ impl Workspace {
             compound_rename: None,
             edit_subclip: None,
             hover: None,
+            pool_hovered_media: None,
             pool_clicked: None,
             left: Default::default(),
             titles: Default::default(),
@@ -3719,7 +3721,7 @@ impl Workspace {
             self.title = title;
         }
         if let Some(tiles) = &mut self.tiles {
-            tiles.begin_frame(&ctx, self.snap.project());
+            tiles.begin_frame(&ctx, self.snap.project(), &self.snap.thumbs);
         }
         self.asked = self.asking();
         self.keys(&ctx);

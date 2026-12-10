@@ -1002,7 +1002,9 @@ impl Workspace {
             theme::colors().clip,
         );
         painter.galley(at, galley, Color32::WHITE);
-        let extra_y = if let Some(note) = &d.preview.note {
+        let extra_y = if d.preview.request.is_none()
+            && let Some(note) = &d.preview.note
+        {
             painter.text(
                 at + vec2(0.0, 20.0),
                 Align2::LEFT_TOP,

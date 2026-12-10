@@ -1347,22 +1347,20 @@ fn color_strip(
     c: &Clip,
     assets: &Assets,
 ) {
-    let Some(tiles) = assets.tiles else {
-        return;
-    };
-    let Some(media) = assets.pool.get(c.media.as_str()) else {
-        return;
-    };
-    if let Some(strip) = tiles.color_strip(p, media) {
+    if let Some(tiles) = assets.tiles
+        && let Some(media) = assets.pool.get(c.media.as_str())
+        && let Some(strip) = tiles.color_strip(p, media)
+    {
         let clip_rect = painter.clip_rect().intersect(rect);
         let step = 3.0f32;
         let mut x = rect.left().max(clip_rect.left());
         let right = rect.right().min(clip_rect.right());
+        let pace = c.pace();
         while x < right {
             let x_end = (x + step).min(right);
             let t_frame = (scale.frame(0.5 * (x + x_end)).round() as i64)
                 .clamp(c.start, (c.end() - 1).max(c.start));
-            let src_frame = c.source_at(t_frame);
+            let src_frame = c.source_in + pace.offset(t_frame - c.start);
             if let Some([r, g, b]) = strip.sample_color(src_frame) {
                 let band = Rect::from_x_y_ranges(x..=x_end, rect.y_range());
                 painter.rect_filled(band, CornerRadius::ZERO, Color32::from_rgb(r, g, b));
@@ -1371,15 +1369,20 @@ fn color_strip(
         }
     }
     let marker_h = (rect.height() * 0.25).clamp(2.0, 4.0);
-    for mk in &p.markers {
-        if mk.at >= c.start && mk.at < c.end() {
-            let mx = scale.xf(mk.at);
+    let draw_pip = |at_frame: i64, color_name: &str| {
+        if at_frame >= c.start && at_frame < c.end() {
+            let mx = scale.xf(at_frame);
             if mx >= rect.left() && mx <= rect.right() {
-                let color = theme::clip_color(&mk.color).unwrap_or(theme::colors().accent);
                 let pip = Rect::from_min_size(pos2(mx - 1.0, rect.top()), vec2(2.0, marker_h));
-                painter.rect_filled(pip, CornerRadius::ZERO, color);
+                painter.rect_filled(pip, CornerRadius::ZERO, marker_color(color_name));
             }
         }
+    };
+    for mk in &p.markers {
+        draw_pip(mk.at, &mk.color);
+    }
+    for mk in &c.markers {
+        draw_pip(c.start + (mk.at - c.source_in), &mk.color);
     }
 }
 
