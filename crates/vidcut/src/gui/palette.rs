@@ -335,12 +335,8 @@ impl Workspace {
         match action.panel() {
             Panel::Color => self.effects_page.page == Page::Color,
             Panel::Effects => self.effects_page.page == Page::Effects,
-            Panel::Keyframes => {
-                self.key_tray
-                    || self.left == super::title_browser::LeftTab::Keyframes
-                    || (self.effects_page.page == Page::Edit && self.edit_page.keyframes)
-            }
-            Panel::Transcription => self.transcription.over,
+            Panel::Keyframes => self.keys_in_view(),
+            Panel::Transcription => self.transcription.open,
             Panel::App => true,
         }
     }
@@ -1273,7 +1269,18 @@ impl Workspace {
                 self.palette.focus = true;
             }
             EntryKind::Command { method, params, .. } => {
-                self.send(method, params.clone());
+                if *method == "preferences.set" {
+                    if let (Some(state), Some(theme)) = (
+                        &mut self.palette.prefs_state,
+                        params["appearance"]["theme"].as_str(),
+                    ) {
+                        state["appearance"]["theme"] = json!(theme);
+                    }
+                    self.palette.prefs_ask =
+                        Some(Ask::send(&self.live, ctx, method, params.clone()));
+                } else {
+                    self.send(method, params.clone());
+                }
                 self.close_palette();
             }
         }

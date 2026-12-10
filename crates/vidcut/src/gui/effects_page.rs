@@ -3546,7 +3546,7 @@ impl Workspace {
         let shuttle_step = self.snap.shuttle_step;
         for jkl in self
             .shuttle
-            .input_with(&bindings, input, false, speed, shuttle_step)
+            .input_with(fired, &bindings, input, false, speed, shuttle_step)
         {
             asks.push(match jkl {
                 Jkl::Play(dir) => {

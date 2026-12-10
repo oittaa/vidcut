@@ -167,6 +167,10 @@ impl Fired {
     pub(crate) fn struck(&self, action: Action) -> bool {
         self.0.iter().any(|(a, repeat)| *a == action && !repeat)
     }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Action, bool)> + '_ {
+        self.0.iter().copied()
+    }
 }
 
 pub(super) fn take(b: &Bindings, input: &mut egui::InputState, action: Action) -> bool {
@@ -174,6 +178,46 @@ pub(super) fn take(b: &Bindings, input: &mut egui::InputState, action: Action) -
         .events
         .iter()
         .position(|e| owner(b, action.panel(), e).is_some_and(|(a, _)| a == action));
+    if let Some(at) = found {
+        input.events.remove(at);
+    }
+    found.is_some()
+}
+
+pub(super) fn take_struck(
+    b: &Bindings,
+    input: &mut egui::InputState,
+    action: Action,
+    allow_plain: bool,
+) -> bool {
+    let non_text = |e: &Event| match e {
+        Event::Key { key, modifiers, .. } => {
+            modifiers.command
+                || modifiers.ctrl
+                || modifiers.alt
+                || matches!(
+                    key,
+                    Key::Escape
+                        | Key::F1
+                        | Key::F2
+                        | Key::F3
+                        | Key::F4
+                        | Key::F5
+                        | Key::F6
+                        | Key::F7
+                        | Key::F8
+                        | Key::F9
+                        | Key::F10
+                        | Key::F11
+                        | Key::F12
+                )
+        }
+        _ => false,
+    };
+    let found = input.events.iter().position(|e| {
+        owner(b, action.panel(), e).is_some_and(|(a, repeat)| a == action && !repeat)
+            && (allow_plain || non_text(e))
+    });
     if let Some(at) = found {
         input.events.remove(at);
     }

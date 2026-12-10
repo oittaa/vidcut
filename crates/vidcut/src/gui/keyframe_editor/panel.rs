@@ -510,7 +510,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn keys_in_view(&self) -> bool {
+    pub(in crate::gui) fn keys_in_view(&self) -> bool {
         matches!(self.effects_page.page, Page::Cut | Page::Edit)
             && (self.tab_shown() || self.key_tray)
     }

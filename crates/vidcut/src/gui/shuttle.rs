@@ -1,7 +1,7 @@
 use eframe::egui;
-use vidcut_core::shortcuts::{Action, Bindings, Panel};
+use vidcut_core::shortcuts::{Action, Bindings};
 
-use super::shortcuts::{held, owner};
+use super::shortcuts::{Fired, held};
 
 pub const HOLD: f64 = 0.25;
 pub const SLOW: f64 = 0.5;
@@ -123,20 +123,21 @@ impl Shuttle {
         out
     }
 
-    pub fn input_with(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn input_with(
         &mut self,
+        fired: &Fired,
         b: &Bindings,
         input: &egui::InputState,
         ramp_enabled: bool,
         current_speed: f64,
         step: f64,
     ) -> Vec<Jkl> {
-        let pressed: Vec<f64> = input
-            .events
+        let pressed: Vec<f64> = fired
             .iter()
-            .filter_map(|e| match owner(b, Panel::App, e) {
-                Some((Action::PlayForward, false)) => Some(1.0),
-                Some((Action::PlayBackward, false)) => Some(-1.0),
+            .filter_map(|(action, repeat)| match (action, repeat) {
+                (Action::PlayForward, false) => Some(1.0),
+                (Action::PlayBackward, false) => Some(-1.0),
                 _ => None,
             })
             .collect();
@@ -186,7 +187,8 @@ impl Shuttle {
     }
 
     fn input(&mut self, b: &Bindings, input: &egui::InputState) -> Vec<Jkl> {
-        self.input_with(b, input, false, 0.0, 2.0)
+        let fired = Fired::of(b, input);
+        self.input_with(&fired, b, input, false, 0.0, 2.0)
     }
 }
 

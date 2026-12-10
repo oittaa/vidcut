@@ -2486,8 +2486,11 @@ impl Workspace {
             return;
         }
         let bindings = self.snap.bindings.clone();
+        let allow_plain = !ctx.egui_wants_keyboard_input();
         if self.palette.open
-            && ctx.input_mut(|i| super::shortcuts::take(&bindings, i, Action::CommandPalette))
+            && ctx.input_mut(|i| {
+                super::shortcuts::take_struck(&bindings, i, Action::CommandPalette, allow_plain)
+            })
         {
             self.close_palette();
             return;
@@ -2523,7 +2526,9 @@ impl Workspace {
             }
             return;
         }
-        if ctx.input_mut(|i| super::shortcuts::take(&bindings, i, Action::CommandPalette)) {
+        if ctx.input_mut(|i| {
+            super::shortcuts::take_struck(&bindings, i, Action::CommandPalette, true)
+        }) {
             self.open_palette(ctx);
             return;
         }
@@ -2549,7 +2554,6 @@ impl Workspace {
     }
 
     pub(super) fn execute_action(&mut self, ctx: &egui::Context, action: Action) {
-        let bindings = self.snap.bindings.clone();
         let input = ctx.input(|i| i.clone());
         match action {
             Action::CommandPalette => {
@@ -2564,6 +2568,12 @@ impl Workspace {
                 self.open_preferences(ctx);
                 return;
             }
+            _ => {}
+        }
+        if self.project().is_none() {
+            return;
+        }
+        match action {
             Action::FullScreen => {
                 self.send_frame(vidcut_core::request::viewer_frame_after(
                     self.snap.viewer_frame,
@@ -2584,20 +2594,6 @@ impl Workspace {
             }
             _ => {}
         }
-        if self.project().is_none() {
-            return;
-        }
-        if matches!(action, Action::PlayForward | Action::PlayBackward) {
-            let dir = if action == Action::PlayForward {
-                1.0
-            } else {
-                -1.0
-            };
-            let current = self.snap.player(PlayerId::of(self.snap.viewer)).speed;
-            let speed = super::timeline::tools::faster(current, dir, self.snap.shuttle_step);
-            self.send("player.play", json!({ "speed": speed }));
-            return;
-        }
         match action.panel() {
             Panel::Color => {
                 if self.effects_page.page == Page::Color {
@@ -2613,7 +2609,7 @@ impl Workspace {
                 }
             }
             Panel::Transcription => {
-                if self.transcription.over {
+                if self.transcription.open {
                     self.transcription.trigger_select_sentence();
                 }
             }
@@ -2628,7 +2624,6 @@ impl Workspace {
                 }
             }
         }
-        let _ = bindings;
     }
 
     fn dispatch_fired(&mut self, ctx: &egui::Context, fired: &Fired, input: &egui::InputState) {
@@ -2727,10 +2722,14 @@ impl Workspace {
             player.speed
         };
         let shuttle_step = self.snap.shuttle_step;
-        for jkl in
-            self.shuttle
-                .input_with(&bindings, input, shuttle_ramp, shuttle_speed, shuttle_step)
-        {
+        for jkl in self.shuttle.input_with(
+            fired,
+            &bindings,
+            input,
+            shuttle_ramp,
+            shuttle_speed,
+            shuttle_step,
+        ) {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);
                 continue;
