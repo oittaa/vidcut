@@ -883,3 +883,70 @@ fn layout_list_and_invalid_preset_name_work() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn gui_changes_preserve_fifo_enqueue_order() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    struct OrderRenderer(Arc<std::sync::Mutex<Vec<String>>>);
+    impl Renderer for OrderRenderer {
+        fn present(&self, done: Presented) {
+            done(None);
+        }
+        fn capture_viewer(&self, done: Capture) {
+            done(Err(vidcut_core::Error::internal("headless")));
+        }
+        fn capture_window(&self, done: Capture) {
+            done(Err(vidcut_core::Error::internal("headless")));
+        }
+        fn window(&self, _: WindowChange) {}
+        fn gui(&self, changes: Vec<GuiChange>, done: GuiDone) {
+            let mut g = self.0.lock().unwrap();
+            for c in changes {
+                match c {
+                    GuiChange::Page(p) => g.push(format!("{p:?}")),
+                    GuiChange::LayoutLock(Some(b)) => g.push(format!("lock:{b}")),
+                    GuiChange::LayoutLock(None) => g.push("lock:toggle".into()),
+                    _ => {}
+                }
+            }
+            done(Err("done".into()));
+        }
+        fn quit(&self) {}
+    }
+    let r = OrderRenderer(log.clone());
+    let _ = crate::live::viewer::enqueue_gui(
+        &r,
+        vec![GuiChange::Page(vidcut_core::request::Page::Edit)],
+    );
+    let _ = crate::live::viewer::enqueue_gui(&r, vec![GuiChange::LayoutLock(Some(true))]);
+    assert_eq!(*log.lock().unwrap(), vec!["Edit", "lock:true"]);
+}
+
+#[test]
+fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    let mut e1 = Envelope::new(Request::GuiLayoutLock { locked: Some(true) });
+    e1.dry_run = true;
+    let r1 = handle
+        .call(e1, Origin::Ipc, None, &mut |_| true)
+        .unwrap()
+        .result;
+    assert_eq!(r1["locked"], json!(true));
+    let mut e2 = Envelope::new(Request::GuiLayoutReset {});
+    e2.dry_run = true;
+    let r2 = handle
+        .call(e2, Origin::Ipc, None, &mut |_| true)
+        .unwrap()
+        .result;
+    assert_eq!(r2["reset"], json!(true));
+    let missing = Request::GuiLayoutDelete {
+        name: "missing_layout_999".into(),
+    };
+    let err = handle
+        .call(Envelope::new(missing), Origin::Ipc, None, &mut |_| true)
+        .unwrap_err();
+    assert_eq!(err.code, vidcut_core::ErrorCode::NotFound);
+    handle.shutdown();
+    thread.join().unwrap();
+}

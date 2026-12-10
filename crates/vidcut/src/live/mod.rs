@@ -516,6 +516,20 @@ impl Live {
                     self.refresh_timeline();
                 }
             }
+            Msg::LayoutUpdated { locked, active } => {
+                if let Some(b) = locked
+                    && self.layout_locked != b
+                {
+                    self.layout_locked = b;
+                    changed = true;
+                }
+                if let Some(a) = active
+                    && self.active_layout != a
+                {
+                    self.active_layout = a;
+                    changed = true;
+                }
+            }
             Msg::PreferencesChanged => {
                 disk_cache::set_policy(crate::preferences::cache_policy());
                 let prefs = crate::preferences::load().unwrap_or_default();

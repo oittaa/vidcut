@@ -184,7 +184,7 @@ pub enum GuiChange {
         position: Option<f64>,
         invert: Option<bool>,
     },
-    LayoutLock(bool),
+    LayoutLock(Option<bool>),
     LayoutLoad {
         name: String,
         preset: Box<vidcut_core::layouts::LayoutPreset>,
@@ -588,6 +588,10 @@ pub(crate) enum Msg {
     },
     FileChanged,
     PreferencesChanged,
+    LayoutUpdated {
+        locked: Option<bool>,
+        active: Option<String>,
+    },
     OmarchyChanged,
     HistoryPreview(Option<PreviewAt>),
     Previewed {

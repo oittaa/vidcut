@@ -313,7 +313,10 @@ impl Workspace {
             self.send("gui.layout.lock", serde_json::json!({ "locked": locked }));
             ui.close();
         }
-        ui.menu_button("Layout Presets", |ui| self.layout_menu_contents(ui));
+        let r = ui.menu_button("Layout Presets", |ui| self.layout_menu_contents(ui));
+        if r.response.clicked() {
+            self.saved_layouts = vidcut_core::layouts::list();
+        }
         if ui.button("Reset Layout").clicked() {
             self.send("gui.layout.reset", serde_json::json!({}));
             ui.close();

@@ -94,6 +94,12 @@ fn panel_px(ratio: f32, extent: f32, default_px: f32) -> f32 {
     }
 }
 
+pub(super) fn preset_with_known_panels(preset: &LayoutPreset) -> LayoutPreset {
+    let mut clean = preset.clone().sanitized();
+    clean.panels = known_panels(&clean.panels);
+    clean
+}
+
 fn known_panels(
     panels: &std::collections::BTreeMap<String, f32>,
 ) -> std::collections::BTreeMap<String, f32> {
@@ -278,7 +284,7 @@ impl Workspace {
                 self.active_preset = None;
             } else if let Ok(preset) = layouts::load(&now.1) {
                 self.apply_layout(&preset, true);
-                self.active_preset = Some(preset);
+                self.active_preset = Some(preset_with_known_panels(&preset));
             } else {
                 self.active_preset = None;
             }

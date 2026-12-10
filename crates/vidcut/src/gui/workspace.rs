@@ -777,20 +777,21 @@ impl Workspace {
                     invert,
                 } => self.set_offline_ref(compare, position, invert),
                 live::GuiChange::LayoutLock(locked) => {
-                    self.layout_locked = locked;
-                    self.layout_prefs_rev.0 = locked;
+                    let next = locked.unwrap_or(!self.layout_locked);
+                    self.layout_locked = next;
+                    self.layout_prefs_rev.0 = next;
                 }
                 live::GuiChange::LayoutLoad { name, preset } => {
                     self.active_layout = name.clone();
                     self.layout_prefs_rev.1 = name;
                     self.apply_layout(&preset, true);
-                    self.active_preset = Some(preset.sanitized());
-                    self.layout_pool_sync = false;
+                    self.active_preset = Some(super::layouts::preset_with_known_panels(&preset));
+                    self.layout_pool_sync = self.project().is_none();
                 }
                 live::GuiChange::LayoutSaved { name, preset } => {
                     self.active_layout = name.clone();
                     self.layout_prefs_rev.1 = name;
-                    self.active_preset = Some(preset.sanitized());
+                    self.active_preset = Some(super::layouts::preset_with_known_panels(&preset));
                     self.saved_layouts = vidcut_core::layouts::list();
                 }
                 live::GuiChange::LayoutDeleted(name) => {

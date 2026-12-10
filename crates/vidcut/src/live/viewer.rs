@@ -1488,11 +1488,11 @@ impl Live {
         changes: Vec<GuiChange>,
         reply: impl FnOnce(GuiState) -> Result<Value> + Send + 'static,
     ) -> Step {
-        let renderer = Arc::clone(&self.renderer);
+        let rx = enqueue_gui(&*self.renderer, changes);
         Step::Task(
             Work::Interactive,
             Box::new(move |_| {
-                let state = gui_roundtrip(&*renderer, changes)?;
+                let state = await_gui(rx)?;
                 reply(state).map(answer)
             }),
         )
@@ -1822,7 +1822,10 @@ impl Live {
     }
 }
 
-pub(super) fn gui_roundtrip(renderer: &dyn Renderer, changes: Vec<GuiChange>) -> Result<GuiState> {
+pub(super) fn enqueue_gui(
+    renderer: &dyn Renderer,
+    changes: Vec<GuiChange>,
+) -> std::sync::mpsc::Receiver<std::result::Result<GuiState, String>> {
     let (tx, rx) = channel();
     renderer.gui(
         changes,
@@ -1830,10 +1833,20 @@ pub(super) fn gui_roundtrip(renderer: &dyn Renderer, changes: Vec<GuiChange>) ->
             let _ = tx.send(r);
         }),
     );
+    rx
+}
+
+pub(super) fn await_gui(
+    rx: std::sync::mpsc::Receiver<std::result::Result<GuiState, String>>,
+) -> Result<GuiState> {
     match rx.recv_timeout(WAIT_LIMIT) {
         Ok(Ok(state)) => Ok(state),
         Ok(Err(why)) => Err(Error::usage(why)),
         Err(RecvTimeoutError::Timeout) => Err(Error::internal("timed out waiting for the GUI")),
         Err(RecvTimeoutError::Disconnected) => Err(Error::no_instance("this vidcut has no GUI")),
     }
+}
+
+pub(super) fn gui_roundtrip(renderer: &dyn Renderer, changes: Vec<GuiChange>) -> Result<GuiState> {
+    await_gui(enqueue_gui(renderer, changes))
 }

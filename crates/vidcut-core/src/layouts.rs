@@ -84,6 +84,9 @@ impl LayoutPreset {
             .filter(|h| h.is_finite())
             .map(|h| h.clamp(60.0, 600.0));
         self.stacked_weights.retain(|w| w.is_finite() && *w >= 0.05);
+        for w in &mut self.stacked_weights {
+            *w = w.clamp(0.05, 10.0);
+        }
         if !self.edit_dual {
             self.edit_full_timeline = false;
         }
@@ -159,7 +162,7 @@ pub fn find_existing_in(folder: &Path, name: &str) -> Option<PathBuf> {
         if stem == name {
             return Some(p);
         }
-        if fallback.is_none() && stem.eq_ignore_ascii_case(&name) {
+        if fallback.is_none() && stem.to_lowercase() == name.to_lowercase() {
             fallback = Some(p);
         }
     }

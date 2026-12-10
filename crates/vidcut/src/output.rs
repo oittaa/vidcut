@@ -2062,6 +2062,15 @@ fn live(method: &str, r: &Response) -> Option<()> {
             );
             let hidden = v["hidden_overlay"].as_str();
             println!("hidden overlay {}", hidden.unwrap_or("-"));
+            println!(
+                "layout locked {}, active {}, modified {}",
+                yes("layout_locked"),
+                v["active_layout"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("-"),
+                yes("layout_modified"),
+            );
         }
         "pool.set" => println!(
             "pool: bin {:?}, sorted by {}{}, {} view{}",
