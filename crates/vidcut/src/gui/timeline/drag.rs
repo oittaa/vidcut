@@ -249,6 +249,9 @@ impl Workspace {
                 Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
                 Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide {
                     clips: if self.snap.selection.clips.contains(&clip) {
+                        if !self.snap.selection.ranges.is_empty() {
+                            self.send("selection.set", json!({ "ranges": [] }));
+                        }
                         self.snap.selection.clips.clone()
                     } else {
                         vec![clip.clone()]
@@ -257,6 +260,9 @@ impl Workspace {
                 },
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
+                        if !self.snap.selection.ranges.is_empty() {
+                            self.send("selection.set", json!({ "ranges": [] }));
+                        }
                         self.snap.selection.clips.clone()
                     } else {
                         self.send(
@@ -301,11 +307,7 @@ impl Workspace {
         self.timeline.snap_flipped = false;
         self.timeline.ripple_flipped = false;
         self.timeline.scrub_sent = None;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(gesture, press),
-            upper,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(Drag::new(gesture, press), upper));
     }
 
     pub(super) fn key_gesture(&self, p: &Project, clip: String, frame: i64) -> Gesture {
@@ -488,9 +490,10 @@ impl Workspace {
     }
 
     pub(super) fn run_non_timeline_drag(&mut self, ui: &egui::Ui, clear_on_release: bool) -> bool {
-        let Some(d) = self.timeline.drag.take() else {
+        let Some(mut d) = self.timeline.drag.take() else {
             return true;
         };
+        let fresh = std::mem::take(&mut d.just_started);
         let bindings = self.snap.bindings.clone();
         let (pos, released, n, flip_ripple, escape) = ui.input(|i| {
             let fired = Fired::of(&bindings, i);
@@ -510,10 +513,11 @@ impl Workspace {
             }
             return true;
         }
-        if n {
+        if !fresh && n {
             self.timeline.snap_flipped = !self.timeline.snap_flipped;
         }
-        if flip_ripple
+        if !fresh
+            && flip_ripple
             && matches!(
                 d.drag.gesture,
                 Gesture::Trim { .. } | Gesture::RateStretch { .. }

@@ -3152,7 +3152,7 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
     }
     active.sort_by_key(|(ti, _, _)| *ti);
     let sync_by = active[0].2;
-    if active.iter().all(|(_, _, by)| *by == sync_by) {
+    if moves.iter().all(|(_, by)| *by == sync_by) {
         let edges: Vec<(String, Edge)> = active
             .into_iter()
             .map(|(_, id, _)| (id, Edge::Tail))
@@ -3168,7 +3168,11 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
         let lead = parts.leads.first().unwrap_or(id).clone();
         let (ti, ci) = locate(p, &lead)?;
         let c = p.tracks[ti].clips.remove(ci);
-        taken.push((p.tracks[ti].id.clone(), c, *by));
+        let lead_by = moves
+            .iter()
+            .find(|(mid, _)| *mid == lead)
+            .map_or(*by, |(_, b)| *b);
+        taken.push((p.tracks[ti].id.clone(), c, lead_by));
         for t in linked::take(p, &parts.rest)? {
             let own_by = moves
                 .iter()
@@ -3199,13 +3203,15 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
         };
         if by < 0 {
             clear_range(p, ti, at + by, at);
-        } else {
+        } else if by > 0 {
             split_at(p, ti, at);
         }
-        if home.is_some() {
-            layers::spanning(p, ti, at, at, by)?;
+        if by != 0 {
+            if home.is_some() {
+                layers::spanning(p, ti, at, at, by)?;
+            }
+            shift_from(p, ti, at, by);
         }
-        shift_from(p, ti, at, by);
     }
     subtitles::remap(p, |x| match x {
         x if x >= first => Some(x + sync_by),

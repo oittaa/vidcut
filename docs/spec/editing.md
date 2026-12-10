@@ -365,7 +365,7 @@
   - A short tap with no drag or cut keeps the chosen tool.
   - Holding R while dragging a clip edge invokes Rate Stretch to scale speed cleanly; releasing R quickly returns, while tapping R still opens Change Clip Speed.
   - Pressing T during a Trim or Rate Stretch drag flips Ripple on or off live.
-  - Dragging with Ctrl (or Shift+Ctrl to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
+  - Dragging with Ctrl+Alt (or Shift+Ctrl+Alt to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
     - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.

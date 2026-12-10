@@ -221,6 +221,18 @@ pub struct ActiveDrag {
     pub drag: Drag,
     pub upper: bool,
     pub preview: Preview,
+    pub just_started: bool,
+}
+
+impl ActiveDrag {
+    pub fn new(drag: Drag, upper: bool) -> Self {
+        Self {
+            drag,
+            upper,
+            preview: Preview::default(),
+            just_started: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

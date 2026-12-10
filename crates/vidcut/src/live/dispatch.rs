@@ -2326,9 +2326,11 @@ impl Live {
                         self.selection.ranges.clear();
                     }
                 }
-                Request::EditPaste { cues: None, .. } if !r.dry_run => {
-                    if let Ok(clips) =
-                        serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                Request::EditPaste { cues, .. } if !r.dry_run => {
+                    self.selection.ranges.clear();
+                    if cues.is_none()
+                        && let Ok(clips) =
+                            serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
                     {
                         self.selection.clips = clips;
                     }

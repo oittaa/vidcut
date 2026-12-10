@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::keyframes::{Pick, picked_as};
 use super::{
@@ -934,24 +934,83 @@ pub fn rate_stretch(
                 let want = n.duration;
                 (n.start, n.duration) = (c.start, c.duration);
                 let lo = repaced(&mut q, &c, n, want, "while rate-stretching")?;
-                if (is_lead || !same_durs) && lo != c.duration {
+                if !same_durs || (is_lead && lo != c.duration) {
                     trims.push((cid, lo - c.duration));
                 }
             }
             ripple_tail_group_across(&mut q, &trims)?;
         }
-    } else if fit == Refit::Ripple && !same_durs {
-        linked::apart(&mut q, true, &targets, |q| {
-            for (cid, _) in latest_first(q, &targets) {
-                let c = clip_of(q, &cid)?;
-                let cd = stretch_delta_for(&c, grip, lead.duration, d);
-                let mut n = moved(q, &c, grip, cd, false)?;
-                let want = n.duration;
-                (n.start, n.duration) = (c.start, c.duration);
-                retimed(q, &c, n, want, fit, "while rate-stretching")?;
+    } else if fit == Refit::Ripple {
+        let mut deltas = HashMap::new();
+        for cid in &targets {
+            let c = clip_of(&q, cid)?;
+            let cd = stretch_delta_for(&c, grip, lead.duration, d);
+            let mut n = moved(&q, &c, grip, cd, false)?;
+            let want = n.duration;
+            (n.start, n.duration) = (c.start, c.duration);
+            let lo = repaced(&mut q, &c, n, want, "while rate-stretching")?;
+            deltas.insert(cid.clone(), lo - c.duration);
+        }
+        let parts = linked::parts(&q, std::slice::from_ref(&lead.id));
+        let main_lead = parts.leads.first().unwrap_or(&lead.id).clone();
+        let (ti, ci) = super::locate(&q, &main_lead)?;
+        let was = q.tracks[ti].clips[ci].start;
+        let main = ti == super::main_index(&q);
+        let taken = linked::take(&mut q, &parts.rest)?;
+        let after_by_track: Vec<HashSet<String>> = taken
+            .iter()
+            .map(|part| {
+                if !main {
+                    return HashSet::new();
+                }
+                q.track(&part.track)
+                    .map(|t| {
+                        t.clips
+                            .iter()
+                            .filter(|x| x.start >= part.clip.end())
+                            .map(|x| x.id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        let lead_delta = deltas.get(&main_lead).copied().unwrap_or(0);
+        if lead_delta != 0 {
+            super::trim_one(&mut q, &main_lead, Edge::Tail, lead_delta, Some(true))?;
+        }
+        let moved_start = q.clip(&main_lead).map_or(0, |c| c.start - was);
+        for (part, after_ids) in taken.into_iter().zip(after_by_track) {
+            let mut c = part.clip;
+            let (from, old_end) = (c.start, c.end());
+            let delta = deltas.get(&c.id).copied().unwrap_or(lead_delta);
+            c.duration += delta;
+            c.start = from + moved_start;
+            super::check_source(&q, &c)?;
+            if c.start < 0 {
+                return Err(Error::invalid(format!("{} would start before 0", c.id)));
             }
-            Ok(())
-        })?;
+            let own = q.track_index(&part.track).expect("tracks stay");
+            if main {
+                let first_after = q.tracks[own]
+                    .clips
+                    .iter()
+                    .filter(|x| after_ids.contains(&x.id))
+                    .map(|x| x.start)
+                    .min();
+                if let Some(at) = first_after
+                    && c.end() > at
+                    && !q.tracks[own].locked
+                {
+                    let extra = c.end() - at;
+                    super::layers::spanning(&mut q, own, at, at, extra)?;
+                    super::shift_from(&mut q, own, at, extra);
+                }
+            } else if delta != 0 && super::ripples(&q, own, from, Some(true)) {
+                super::layers::spanning(&mut q, own, old_end, old_end, c.end() - old_end)?;
+                super::shift_from(&mut q, own, old_end, c.end() - old_end);
+            }
+            linked::put(&mut q, &part.track, c);
+        }
     } else {
         for (cid, is_lead) in latest_first(&q, &targets) {
             if !target_set.contains(cid.as_str()) {
@@ -959,29 +1018,16 @@ pub fn rate_stretch(
             }
             let c = clip_of(&q, &cid)?;
             let cd = stretch_delta_for(&c, grip, lead.duration, d);
-            let mut n = moved(&q, &c, grip, cd, false)?;
-            match fit {
-                Refit::Ripple => {
-                    let want = n.duration;
-                    (n.start, n.duration) = (c.start, c.duration);
-                    if is_lead {
-                        retimed(&mut q, &c, n, want, fit, "while rate-stretching")?;
-                    } else {
-                        repaced(&mut q, &c, n, want, "while rate-stretching")?;
-                    }
-                }
-                _ => {
-                    if n.start < 0 {
-                        return Err(Error::invalid(format!("{} would start before 0", c.id)));
-                    }
-                    let got = placed(&mut q, &c, n, "while rate-stretching")?;
-                    if got < 0 && is_lead {
-                        return Err(Error::invalid(format!(
-                            "{} has no media to play while rate-stretching",
-                            c.id
-                        )));
-                    }
-                }
+            let n = moved(&q, &c, grip, cd, false)?;
+            if n.start < 0 {
+                return Err(Error::invalid(format!("{} would start before 0", c.id)));
+            }
+            let got = placed(&mut q, &c, n, "while rate-stretching")?;
+            if got < 0 && is_lead {
+                return Err(Error::invalid(format!(
+                    "{} has no media to play while rate-stretching",
+                    c.id
+                )));
             }
         }
     }
@@ -1571,5 +1617,89 @@ mod tests {
         let vs = p.clip(&v).unwrap().constant_speed().unwrap();
         let aus = p.clip(&a).unwrap().constant_speed().unwrap();
         assert!((vs - aus).abs() < 0.02);
+    }
+
+    #[test]
+    fn rate_stretch_ripple_j_cut_preserves_linked_audio() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 100);
+        let a = audio_id(&f, 0);
+        f.append("m1", 100, 200);
+        let a2 = audio_id(&f, 1);
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "head", "by": "60f", "ripple": false, "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "tail", "to": "50f", "ripple": true}),
+        );
+        let p = f.editor.project();
+        let vc = p.clip(&v).unwrap();
+        let ac = p.clip(&a).unwrap();
+        let a2c = p.clip(&a2).unwrap();
+        assert_eq!((vc.start, vc.duration), (0, 50));
+        assert_eq!((ac.start, ac.duration), (60, 20));
+        assert_eq!((a2c.start, a2c.duration), (80, 100));
+    }
+
+    #[test]
+    fn rate_stretch_ripple_l_cut_extend_shifts_downstream_audio() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 100);
+        let a = audio_id(&f, 0);
+        let f2 = f.append("m1", 100, 180);
+        let a2 = audio_id(&f, 1);
+        req(
+            &mut f,
+            "edit.move",
+            json!({"clips": [a2], "to": "120f", "mode": "overwrite", "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "tail", "by": "20f", "ripple": false, "alone": true}),
+        );
+        assert_eq!(f.editor.project().clip(&f2).unwrap().start, 100);
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "tail", "to": "150f", "ripple": true}),
+        );
+        let p = f.editor.project();
+        let vc = p.clip(&v).unwrap();
+        let ac = p.clip(&a).unwrap();
+        let f2c = p.clip(&f2).unwrap();
+        let a2c = p.clip(&a2).unwrap();
+        assert_eq!((vc.start, vc.duration), (0, 150));
+        assert_eq!((f2c.start, f2c.duration), (150, 80));
+        assert_eq!((ac.start, ac.duration), (0, 180));
+        assert_eq!((a2c.start, a2c.duration), (180, 80));
+    }
+
+    #[test]
+    fn rate_stretch_ripple_across_zero_delta_partner_keeps_duration() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 100);
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "tail", "by": "-60f", "ripple": false, "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "tail", "to": "101f", "across": true}),
+        );
+        let p = f.editor.project();
+        let vc = p.clip(&v).unwrap();
+        let ac = p.clip(&a).unwrap();
+        assert_eq!((vc.start, vc.duration), (0, 101));
+        assert_eq!((ac.start, ac.duration), (0, 40));
+        assert!(ac.speed.is_none());
+        assert_eq!(ac.constant_speed(), Some(1.0));
     }
 }
