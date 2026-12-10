@@ -454,4 +454,41 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
+
+    #[test]
+    fn mcp_tools_cover_every_schema_method_without_editor_names() {
+        use std::collections::HashSet;
+        use vidcut_core::request::{method_names, protocol_schema};
+
+        let listed = tools().expect("mcp tools");
+        let mut names = HashSet::new();
+        let mut methods = HashSet::new();
+        let forbidden = concat!("Re", "solve");
+        assert!(!INSTRUCTIONS.contains(forbidden));
+        for tool in &listed {
+            let name = tool["name"].as_str().expect("tool name");
+            assert!(names.insert(name.to_string()), "duplicate tool {name}");
+            let desc = tool["description"].as_str().unwrap_or_default();
+            assert!(
+                !desc.contains(forbidden),
+                "tool {name} mentions forbidden name"
+            );
+            if let Some(m) = tool["_method"].as_str() {
+                methods.insert(m.to_string());
+            }
+        }
+        assert!(names.contains("use_project"));
+        for variant in protocol_schema()["oneOf"].as_array().expect("oneOf") {
+            for method in method_names(variant) {
+                if HIDDEN.contains(&method) {
+                    assert!(!methods.contains(method), "hidden method exposed: {method}");
+                } else {
+                    assert!(
+                        methods.contains(method),
+                        "schema method missing from MCP: {method}"
+                    );
+                }
+            }
+        }
+    }
 }

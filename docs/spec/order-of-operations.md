@@ -4,8 +4,6 @@
 
 The manual gives the order in which each picture is processed, on each page, as a chart (Ch. 144, p. 3407). vidcut keeps this order for the stages that it has.
 
-- [design](../design/README.md#picture-order) gives the order of the code.
-
 Resolve converts each clip into full-range, uncompressed 32-bit float data when it reads it (p. 222). All stages then work on that data.
 
 - With no color management:
@@ -13,7 +11,7 @@ Resolve converts each clip into full-range, uncompressed 32-bit float data when 
   - A clip in RGB half and a clip in RGB float give the same values.
   - A value keeps its precision. It has no steps of 16-bit numbers.
   - Resolve does not convert the linear values of the file. They are the code values of the timeline.
-- vidcut: a float picture reaches the mix with its values ([design](../design/playback.md#gpu-pictures)).
+- vidcut: a float picture reaches the mix with its values.
 
 **Source processing**, for each clip:
 
@@ -196,7 +194,7 @@ In vidcut:
 - It also applies to a gap. In a render without alpha, a gap becomes `T(0)`.
 - In a render with alpha, a picture with alpha gives `T(clamp(C / A)) * A`. The alpha does not change. Where `A` is 0, the result is 0.
   - A gap stays RGB 0 and alpha 0.
-- vidcut does the same (`fs_lut`, [design](../design/README.md#lut-files)).
+- vidcut does the same (`fs_lut`).
 
 A script gets no error for a broken file, and the window shows no message:
 

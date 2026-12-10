@@ -70,14 +70,47 @@ pub(super) fn upstream(
     };
     let nodes = (order.iter().filter_map(|k| g.node(*k)))
         .map(|d| {
-            let mut d = d.clone();
-            d.place = [0.0, 0.0];
-            d.label = String::new();
-            (d.animated, d.locked, d.auto_key, d.shared) = (false, false, false, None);
-            for v in d.inputs.iter_mut().chain([&mut d.key_from]) {
+            let crate::model::GradeNode {
+                tool,
+                mut inputs,
+                on,
+                place: _,
+                label: _,
+                keys,
+                animated: _,
+                key,
+                mut key_from,
+                key_input,
+                qualifier,
+                locked: _,
+                auto_key: _,
+                windows,
+                magic_mask,
+                effect,
+                shared: _,
+            } = d.clone();
+            for v in inputs.iter_mut().chain([&mut key_from]) {
                 *v = v.map(renamed);
             }
-            d
+            crate::model::GradeNode {
+                tool,
+                inputs,
+                on,
+                place: [0.0, 0.0],
+                label: String::new(),
+                keys,
+                animated: false,
+                key,
+                key_from,
+                key_input,
+                qualifier,
+                locked: false,
+                auto_key: false,
+                windows,
+                magic_mask,
+                effect,
+                shared: None,
+            }
         })
         .collect();
     (from.map(renamed), nodes)

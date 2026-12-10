@@ -23,12 +23,15 @@ pub fn spawn<T: Send + 'static>(
     work: Work,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<JoinHandle<T>> {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(move || {
-            begin(work);
-            f()
-        })
+    let name = name.into();
+    debug_assert!(
+        name.starts_with("vidcut-"),
+        "thread name must start with vidcut-: {name}"
+    );
+    std::thread::Builder::new().name(name).spawn(move || {
+        begin(work);
+        f()
+    })
 }
 
 pub fn scoped<'scope, T: Send + 'scope>(
@@ -37,8 +40,13 @@ pub fn scoped<'scope, T: Send + 'scope>(
     work: Work,
     f: impl FnOnce() -> T + Send + 'scope,
 ) -> std::io::Result<ScopedJoinHandle<'scope, T>> {
+    let name = name.into();
+    debug_assert!(
+        name.starts_with("vidcut-"),
+        "thread name must start with vidcut-: {name}"
+    );
     std::thread::Builder::new()
-        .name(name.into())
+        .name(name)
         .spawn_scoped(scope, move || {
             begin(work);
             f()

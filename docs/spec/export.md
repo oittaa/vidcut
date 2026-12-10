@@ -39,8 +39,8 @@
     - A click on it changes the places of the width and the height.
   - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline.
   - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
-  - In a running GUI, an export is a job ([design/export.md](../design/export.md#the-guis-exports)). No progress dialog opens.
-  - Jobs shows the progress of each job, and can cancel it ([design/live.md](../design/live.md#jobs)).
+  - In a running GUI, an export is a job. No progress dialog opens.
+  - Jobs shows the progress of each job, and can cancel it.
   - The suggested file name is the name of the project.
   - AAC takes 96 to 320 kb/s, and 320 by default.
   - The sample rate of AAC is the project's by default. The other choices are 44100 Hz and 48000 Hz.

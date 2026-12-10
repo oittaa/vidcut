@@ -412,3 +412,63 @@ fn comp_set_image_file_participates_in_paths_mut() {
     .unwrap();
     assert!(clear.paths_mut().is_empty());
 }
+
+#[test]
+fn protocol_schema_has_unique_methods_without_other_editor_or_page_refs() {
+    let root = protocol_schema();
+    let mut seen = std::collections::HashSet::new();
+    for variant in root["oneOf"].as_array().expect("oneOf") {
+        for name in method_names(variant) {
+            assert!(!name.is_empty());
+            assert!(seen.insert(name.to_string()), "duplicate method {name}");
+        }
+    }
+    let text = serde_json::to_string(root).expect("schema json");
+    let forbidden = concat!("Re", "solve");
+    assert!(
+        !text.contains(forbidden),
+        "protocol schema mentions forbidden editor name"
+    );
+    for pat in ["(p. ", "(pp. ", " p. ", " pp. "] {
+        assert!(
+            !text.contains(pat),
+            "protocol schema contains manual page reference {pat:?}"
+        );
+    }
+}
+
+#[test]
+fn request_routing_flags_are_mutually_consistent() {
+    let samples = [
+        ("schema", serde_json::json!({})),
+        ("doctor", serde_json::json!({})),
+        ("looks.list", serde_json::json!({})),
+        (
+            "looks.delete",
+            serde_json::json!({"kind": "subtitles", "name": "x"}),
+        ),
+        ("presets.list", serde_json::json!({})),
+        ("project.get", serde_json::json!({})),
+        ("timeline.get", serde_json::json!({})),
+        ("player.state", serde_json::json!({})),
+        ("selection.get", serde_json::json!({})),
+        ("gui.quit", serde_json::json!({})),
+        ("edit.split", serde_json::json!({"at": "1s"})),
+        ("history.undo", serde_json::json!({})),
+    ];
+    for (method, params) in samples {
+        let req = Request::from_parts(method, Some(params)).unwrap();
+        assert!(
+            !(req.is_live() && req.is_projectless()),
+            "{method} cannot be both live and projectless"
+        );
+        assert!(
+            !(req.is_projectless() && req.is_mutation()),
+            "{method} cannot be both projectless and a project mutation"
+        );
+        assert!(
+            !(req.is_live() && req.is_mutation()),
+            "{method} cannot be both live and a project mutation"
+        );
+    }
+}

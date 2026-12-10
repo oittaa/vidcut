@@ -1,111 +1,14 @@
 # AGENTS.md
 
-## Ground rules
+## Judgment calls
 
-1. **Resolve is the model.** By default, vidcut does what DaVinci Resolve does. [docs/spec/](docs/spec/README.md) records the behavior, with the manual's page numbers.
-   - Do a different thing only when Resolve has a bug, or when a more modern way is clearly better. Example: Smooth Cut has better defaults and gives a cleaner result.
-   - A feature that Resolve does not have is an extra, not a deviation.
-   - If Resolve has on obvious bug, fixing it or working around it is not a deviation. Record the bug in gotchas.md.
-   - Undo and redo cover every edit, also where Resolve has no undo. This is not a deviation. Record the Resolve gap in gotchas.md.
-   - OTIO files go between vidcut and Resolve with as little loss as possible.
-   - The picture path is a pipeline ([spec §13](docs/spec/order-of-operations.md#13-order-of-operations-pp-287296-3407), Chapter 144 of the manual). Each stage takes the output of the stage before it.
-   - All image data is processed as full range, uncompressed, 32-bit floating point data.
-   - A stage does not branch on the kind of its input.
-   - A difference from a measurement shows a fault in a stage. Fix that stage. Do not add a case for the input that failed.
-   - Only the owner adds a deviation. Ask first. Tell the owner what Resolve does and what a match costs.
-   - Record each difference in [docs/deviations.md](docs/deviations.md): Resolve's behavior and page, our behavior, and the reason.
-2. **The code does not name DaVinci Resolve, and it has no comments.**
-   - Nothing in `crates/` names Resolve or the pages of its manual.
-   - Nothing that vidcut shows or prints names Resolve: GUI text, `--help`, the schema, MCP text, errors.
-   - The only exception is file-format data that other editors need, for example the OTIO metadata keys that they read.
-   - `crates/` has no comments, with three exceptions:
-     - The schema's doc comments. They are shipped text: `vidcut schema`, `--help` and MCP show them.
-     - One-line `// SAFETY:` comments.
-     - The `# Safety` section that clippy requires on a public unsafe fn, one line under its heading.
-   - The reasons for how the code is built go in the design docs in `docs/design/`.
-3. **Everything is scriptable.** The CLI, IPC and MCP can do every GUI action.
-4. **No media in git.**
-   - Test media, generated fixtures and the manual are in `$VIDCUT_TEST_DATA` (default `~/Downloads/vidcut-tmp`).
-   - Test outputs go to temp dirs.
-   - `scripts/check.sh` refuses any binary file except `crates/vidcut-av/src/auto_color.safetensors`. Thus `.gitignore` lists no file types.
-   - `tests/media-manifest.toml` lists the real-world clips (URL, license, sha256). `scripts/fetch-test-media.sh` gets them.
-5. **No ffmpeg or ffprobe subprocesses.** Use `vidcut-av`, which links the FFmpeg libraries.
-6. **License:** MIT.
-7. **FFmpeg:** from 8.0 (the latest Ubuntu LTS) to the newest release. Do not write code for FFmpeg before 8.0.
-8. **Each unit test checks one behavior.** It has a fixed input and the output it must give, written out. Example: `assert_eq!(sha("test text"), "abcd")`.
-   - It does not implement the code a second time to compute the expected output.
-   - It is under 100 lines.
-   - Check by hand what needs more than that. No tests that open a window, play real media or depend on timing.
-9. **The GPU first, where the user lets it work.** With `gpu.acceleration` and `gpu.decoding` on, decoding and encoding run on the GPU in every path where the GPU gives correct results.
-   - Do not move work to the CPU because the CPU is faster. A GPU that is fast enough is sufficient, and it saves CPU time and battery.
-   - The only exception is a GPU that gives wrong results, for example wrong frames after a seek. Name it in `GpuDecoder::why_not` and in gotchas.md.
-10. **The user's settings go to the encoder as they are.**
-    - Do not rescale, clamp or replace quality, speed, codec or any other preference without telling the user.
-    - If an encoder cannot take a value, ask before you add a conversion.
-    - Show the conversion where the user sets the value and in the export's report.
-11. **The docs state facts about the current code. Git is the history.**
-    - Write the `.md` files in ASD-STE100 Simplified Technical English (STE). Use short sentences, one fact in each sentence, active voice and the present tense. Use lists for complex text, and use the same word for the same thing.
-    - A doc tells what the code does now and why. A todo file tells what is still to do and why.
-    - Do not write progress notes, earlier attempts, "before, X did Y" or why a mistake occurred. Put them in commit messages and PR descriptions.
-    - A PR that changes a doc also removes the stale text in the parts that it changes.
-    - `scripts/check-docs.sh` refuses a sentence of more than 25 words and a line of more than 300 characters.
-12. **GUI text is short.** The title of a window tells what the window does. Thus no window opens with a paragraph about itself.
-    - Labels and buttons have a few words, in Title Case.
-    - Use a tooltip only where the label is not sufficient, for example the full text of a label that is cut off.
-    - Put a line under the controls only for things that change the result: a download, a warning, files to transcribe first.
-    - No string in `crates/vidcut/src/gui/` has more than 12 words. The details go in the docs.
-    - Windows use `gui/dialog.rs`: labeled rows, a switch for two or three choices, and rarely used settings under Advanced. Cancel and one main button are at the bottom right.
-13. **No backwards compatibility.**
-    - Read and write only the current form of files, settings, histories and requests.
-    - Do not add migrations, fallbacks or serde defaults for older forms.
-    - A field is optional only when the current code leaves it out. The docs say when that occurs.
-14. **A cache uses `vidcut_core::lru::Lru`.** A cache keeps values that vidcut can make again.
-    - Do not write a new cache with a `HashMap`, a `HashSet`, a `Vec` or a `static`.
-    - Data of the same kind shares one `Lru` and one limit.
-    - Each cache has a named limit, for example `DISPLAYS_KEPT`.
-    - A limit in bytes uses `lru::ByBytes`. Use `lru::Uncapped` only when the owner removes entries by another rule.
-    - A global cache follows a memory limit in the preferences or a fixed budget in bytes.
-    - A small cache inside one function is permitted only for heavy work.
-    - Other collections (project data, undo, queues) have a limit, or an owner that removes their entries.
-
-## Quality gates
-
-| When | Command |
-|---|---|
-| Before **each commit** (`.githooks/pre-commit` enforces it) | `make check` (`scripts/check.sh`). For `.md` files only, `scripts/check-docs.sh`. |
-| After a **bigger change** | `make check-full` (`scripts/check.sh full`) |
-
-`make check` runs these checks:
-
-- No binary files in git (rule 4).
-- No comments in `crates/` (rule 2).
-- GUI text of 12 words at most (rule 12).
-- The docs: names, links, style and no conflict marks (`scripts/check-docs.sh`, rule 11).
-- `cargo fmt --check`.
-- `cargo clippy --workspace --all-targets -D warnings`.
-- The unit tests (`--lib --bins`).
-
-`make check-full` also runs the examples, the benches and the doc tests.
-
-**Turn on the hook once in each clone:** `make hooks` (`git config core.hooksPath .githooks`).
-
-**On Windows**, which has no make, run the scripts from Git Bash, with `FFMPEG_DIR` set (README.md, Requirements).
-
-**CI** (`.github/workflows/check.yml`) runs only the fast gate, on Linux, Windows and macOS. It runs on pull requests and on pushes to master. `.github/workflows/ffmpeg.yml` builds against the newest FFmpeg release and FFmpeg master, each week and on demand.
-
-## Docs
-
-Each fact is in one doc. The other docs link to it.
-
-The design docs name the things that a reader searches for: types, modules, request methods and thread names. They do not give tunable numbers. `scripts/check-docs.sh` checks that each name in backticks in them is in `crates/`.
-
-- [README.md](README.md): what vidcut does, the requirements, the build.
-- [docs/cli.md](docs/cli.md): the CLI guide (times, JSON output, exit codes, scripts, running GUIs). `vidcut --help` gives each command and flag.
-- [docs/spec/](docs/spec/README.md): the behavior spec. [docs/deviations.md](docs/deviations.md): where vidcut is different.
-- [docs/design/](docs/design/README.md): how vidcut is built, with charts. Start there.
-- [docs/tools.md](docs/tools.md): debug and test tools. [docs/gotchas.md](docs/gotchas.md): FFmpeg, driver and library behavior that vidcut works around.
-- [docs/roadmap.md](docs/roadmap.md): what comes next. [docs/todo/](docs/todo/): open work, one file for each item.
-
-## Cloud agents
-
-`pkg-config` finds FFmpeg 8.0 from Ubuntu 26.04. FFmpeg 8.1.3 and the newest release are already built at `/opt/ffmpeg/8.1` and `/opt/ffmpeg/9.0.2`. [docs/tools.md](docs/tools.md) tells how `scripts/with-ffmpeg.sh` selects one.
+1. **Resolve is the behavioral model.** Match DaVinci Resolve by default. Ask the owner before adding a deviation.
+2. **Keep one float pipeline.** Fix a faulty stage instead of special-casing a failing input.
+3. **Every GUI action uses a `Request`.** Keep CLI, IPC, MCP, and GUI on one vocabulary with full undo and redo.
+4. **Preserve OTIO interchange.** Round-trip timelines with minimal loss.
+5. **Unit tests check one behavior.** Write fixed expected outputs without re-implementing production logic. Avoid windows, real media, and timing.
+6. **GPU first when correct.** Keep GPU decoding and encoding on where results match. Record hardware exceptions in `GpuDecoder::why_not`.
+7. **Pass encoder settings as given.** Ask before converting a user preference, and report any conversion in the UI and export report.
+8. **Short GUI controls.** Use Title Case labels and `gui/dialog.rs` layouts without intro paragraphs. Add tooltips only when labels clip.
+9. **No backwards compatibility.** Read and write only the current format without migrations or legacy fallbacks.
+10. **Bounded caches.** Store recomputable values in `vidcut_core::lru::Lru` (`ByBytes` or `Uncapped`) with a named limit.

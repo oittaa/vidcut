@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Checks the docs against the repository:
+# Checks Markdown files against the repository:
 #   - no file has the conflict marks a merge leaves
-#   - every backticked name in docs/design/ exists in crates/
 #   - every relative link in a Markdown file points at a file that exists,
 #     and its #anchor at a heading of that file
-#   - every Markdown file is in plain style (AGENTS.md, rule 11)
+#   - every Markdown file uses short sentences (25 words max) and lines (300 chars max)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -16,9 +15,6 @@ comm -23 <(git ls-files -co --exclude-standard | sort -u) <(git ls-files -d | so
 awk -F/ '{ p = ""; for (i = 1; i < NF; i++) { p = p (i > 1 ? "/" : "") $i; print p } print }' \
   "$tmp/files" | sort -u > "$tmp/paths"
 grep '\.md$' "$tmp/files" > "$tmp/docs" || true
-
-grep -E '^crates/.*\.(rs|wgsl|toml)$' "$tmp/files" | while IFS= read -r f; do cat "$f"; done \
-  | grep -oE '[A-Za-z_][A-Za-z0-9_]*|[A-Za-z0-9_][A-Za-z0-9_.-]*' | sort -u > "$tmp/tokens"
 
 # GitHub's heading anchors: lowercase, punctuation dropped, spaces to hyphens,
 # repeats numbered.
@@ -79,8 +75,8 @@ xargs awk -v paths="$tmp/paths" -v anchors="$tmp/anchors" '
   END { exit bad }
 ' < "$tmp/docs" || status=1
 
-# Plain style (AGENTS.md, rule 11): a sentence has 25 words at most and a
-# line 300 characters, outside code blocks and without link targets.
+# Plain style: a sentence has 25 words at most and a line 300 characters,
+# outside code blocks and without link targets.
 while IFS= read -r f; do
   awk '
     FNR == 1 { fence = 0 }
@@ -108,55 +104,5 @@ while IFS= read -r f; do
     END { exit bad }
   ' "$f" || status=1
 done < "$tmp/docs"
-
-if compgen -G 'docs/design/*.md' > /dev/null; then
-  awk -v tokens="$tmp/tokens" -v paths="$tmp/paths" '
-    # A name made at run time (vidcut-worker-N) is found by its stem; a
-    # dotted key (gpu.decoding) by its parts.
-    function known(s,   n, segs, i, g, h, k, m, parts, j) {
-      n = split(s, segs, "::")
-      for (i = 1; i <= n; i++) {
-        g = segs[i]
-        if (g == "" || g in tok) continue
-        h = g; sub(/[0-9.N]+$/, "", h)
-        if (h != "" && h in tok) continue
-        k = g; sub(/-[0-9.N]+$/, "", k)
-        if (k != "" && k in tok) continue
-        if (index(g, ".")) {
-          m = split(g, parts, ".")
-          for (j = 1; j <= m; j++) if (!(parts[j] in tok)) return 0
-          continue
-        }
-        return 0
-      }
-      return 1
-    }
-    BEGIN {
-      while ((getline l < tokens) > 0) tok[l] = 1
-      while ((getline l < paths) > 0) path[l] = 1
-    }
-    FNR == 1 { fence = 0 }
-    /^ *(```|~~~)/ { fence = !fence; next }
-    fence { next }
-    {
-      line = $0
-      while (match(line, /`[^`]+`/)) {
-        span = substr(line, RSTART + 1, RLENGTH - 2)
-        line = substr(line, RSTART + RLENGTH)
-        if (span ~ / / || span ~ /^[-~$%]/) continue
-        s = span
-        gsub(/<[^>]*>/, "", s); gsub(/\{[^}]*\}/, "", s)
-        sub(/\(\)$/, "", s); sub(/\.\*$/, "", s); sub(/^\./, "", s)
-        if (s ~ /\//) {
-          sub(/\/$/, "", s)
-          if (!(s in path)) { printf "%s:%d: no such path: %s\n", FILENAME, FNR, span; bad = 1 }
-        } else if (!known(s)) {
-          printf "%s:%d: not found in crates/: %s\n", FILENAME, FNR, span; bad = 1
-        }
-      }
-    }
-    END { exit bad }
-  ' docs/design/*.md || status=1
-fi
 
 exit "$status"

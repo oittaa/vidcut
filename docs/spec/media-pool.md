@@ -535,7 +535,7 @@
     - The original plays.
     - These rules make it again as the project names it: its size, and its codec where this computer makes that codec.
   - The longest side of a proxy is 960 px, unless set.
-  - `auto` selects a codec that the GPU plays ([export](../design/export.md#proxies)).
+  - `auto` selects a codec that the GPU plays.
   - A project names a proxy by its file. Each computer keeps the file in its own proxy folder.
   - The proxy folder is `proxies` in the folder of playback files (deviation X5).
   - That folder is the project's folder, unless `playback_files.folder` sets another. A relative folder is in the project's folder. An absolute folder is shared by every project.

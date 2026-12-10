@@ -59,7 +59,6 @@ vidcut timeline get --json
 - Ids: media `m1`, clips `c1`, markers `k1`, subtitle cues `q1`.
 - Tracks: `V1`, `V2`, … from the bottom, `A1`, `A2`, … and subtitle tracks `S1`, `S2`, ….
   - When you remove a track, vidcut renumbers the tracks.
-- How they resolve: [design/model.md](design/model.md#time).
 
 ## Output
 
@@ -102,7 +101,7 @@ With `--json`, an error is `{"error": {"code": "NOT_FOUND", "message": "…"}}`.
   - Write one `{"method": …, "params": {…}}` on each line, or one JSON array. vidcut skips blank lines and `//` lines.
   - You cannot batch `apply`, or the `history` commands that change the history.
   - `--if-rev` and `--dry-run` go on the command line.
-- Processes that edit one project take its lock in turn ([design/requests.md](design/requests.md)).
+- Processes that edit one project take its lock in turn.
 - The paid speech models (`--model xai`, `--model google`) upload only with `--send`. Without it, the error gives the length, the size and the estimated cost.
 - `vidcut services set-key --service xai` reads the key from standard input. Thus the key stays out of the history of the shell.
 
@@ -110,7 +109,6 @@ With `--json`, an error is `{"error": {"code": "NOT_FOUND", "message": "…"}}`.
 
 When a GUI has the project open (`vidcut -p FILE` starts one), the commands for that project run inside that GUI. The person at the GUI sees each edit.
 
-- Routing: [design/requests.md](design/requests.md#routing). The side of the GUI: [design/live.md](design/live.md).
 - Without `-p`, a command goes to the only GUI with a project open. When there are several, select one.
 - `vidcut instances` lists the running GUIs: pid, project, socket.
 - The requests that need no project run in the CLI process: `schema`, `doctor`, `reset`, `probe`, `project create`, presets, looks, LUTs, encoders, decoders, preferences and keys.

@@ -229,7 +229,7 @@
   - The same stroke under Faster and under Better gives the same key.
   - After a change of page, the tool is Add Click.
 - vidcut:
-  - The Magic Mask is a part of a corrector of the grade of a clip ([design](../design/analysis.md#subject-masks)).
+  - The Magic Mask is a part of a corrector of the grade of a clip.
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
   - `grade.mask.clear` deletes one click, the clicks and the strokes of one frame (`at`), or all of them.
     - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay after Clear All Strokes.

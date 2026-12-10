@@ -477,18 +477,22 @@ pub fn all(env: &dyn Env, kind: LookKind) -> Listing {
     }
 }
 
-pub fn find(env: &dyn Env, kind: LookKind, name: &str) -> Result<Styled> {
-    let listing = all(env, kind);
-    if let Some(l) = listing.looks.iter().find(|l| same(&l.name, name.trim())) {
-        return Ok(l.styled.clone());
+pub(crate) fn find_in(listing: &Listing, kind: LookKind, name: &str) -> Result<Look> {
+    let want = name.trim();
+    if let Some(l) = listing.looks.iter().find(|l| same(&l.name, want)) {
+        return Ok(l.clone());
     }
-    if let Some(r) = listing.refused.iter().find(|r| same(&r.name, name.trim())) {
+    if let Some(r) = listing.refused.iter().find(|r| same(&r.name, want)) {
         return Err(Error::invalid(format!("{}: {}", r.path.display(), r.why)));
     }
     Err(Error::not_found(format!(
         "no {} look {name:?}; `vidcut looks list` lists them",
         kind.folder().trim_end_matches('s')
     )))
+}
+
+pub fn find(env: &dyn Env, kind: LookKind, name: &str) -> Result<Styled> {
+    Ok(find_in(&all(env, kind), kind, name)?.styled)
 }
 
 pub fn subtitle_look(env: &dyn Env, name: &str) -> Result<SubtitleLook> {
