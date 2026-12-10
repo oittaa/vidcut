@@ -307,6 +307,17 @@ impl Workspace {
             });
             ui.add_enabled_ui(!page.full_timeline, |ui| self.display_menu(ui));
         });
+        ui.separator();
+        let mut locked = self.layout_locked;
+        if ui.checkbox(&mut locked, "Lock Layout").changed() {
+            self.send("gui.layout.lock", serde_json::json!({ "locked": locked }));
+            ui.close();
+        }
+        ui.menu_button("Layout Presets", |ui| self.layout_menu_contents(ui));
+        if ui.button("Reset Layout").clicked() {
+            self.send("gui.layout.reset", serde_json::json!({}));
+            ui.close();
+        }
     }
 
     fn display_menu(&mut self, ui: &mut egui::Ui) {

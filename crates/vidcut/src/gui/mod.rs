@@ -48,6 +48,7 @@ mod isolation;
 mod key_sets;
 mod keyboard;
 mod keyframe_editor;
+mod layouts;
 mod leveler;
 mod library;
 mod look_tiles;

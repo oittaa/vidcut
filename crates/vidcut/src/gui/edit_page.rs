@@ -479,14 +479,23 @@ impl Workspace {
         let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
         let room = ui.available_rect_before_wrap().height();
         let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room - VIEWERS_LEAST);
-        egui::Panel::bottom("edit-timeline")
-            .resizable(true)
-            .default_size(wanted.min(bottom).max(least))
+        let tl = self
+            .panel_prep(
+                ui,
+                egui::Panel::bottom("edit-timeline"),
+                "edit-timeline",
+                true,
+                wanted.min(bottom).max(least),
+            )
             .min_size(least)
-            .frame(frame)
+            .frame(frame);
+        let rect = tl
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "edit-timeline", true, rect);
     }
 
     fn edit_inspector(&mut self, ui: &mut egui::Ui) {
@@ -512,8 +521,8 @@ impl Workspace {
         match side {
             None => self.edit_center(ui, add),
             Some(side) if part == Part::Mixer => {
-                let panel = Self::side_panel(side, id, width);
-                self.show_side(ui, panel, add)
+                let panel = self.side_panel(ui, side, id, width);
+                self.show_side(ui, id, panel, add)
             }
             Some(side) => self.edit_side(ui, side, id, width, add),
         }
@@ -531,29 +540,36 @@ impl Workspace {
         pool
     }
 
-    fn side_panel(side: Side, id: &'static str, width: f32) -> egui::Panel {
+    fn side_panel(
+        &mut self,
+        ui: &egui::Ui,
+        side: Side,
+        id: &'static str,
+        width: f32,
+    ) -> egui::Panel {
         let panel = match side {
             Side::Left => egui::Panel::left(id),
             Side::Right => egui::Panel::right(id),
         };
-        panel
-            .resizable(true)
-            .default_size(width)
+        self.panel_prep(ui, panel, id, false, width)
             .frame(theme::card(theme::colors().panel))
     }
 
     fn show_side(
         &mut self,
         ui: &mut egui::Ui,
+        id: &'static str,
         panel: egui::Panel,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
-        panel
+        let rect = panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| add(self, ui))
             })
             .response
-            .rect
+            .rect;
+        self.panel_note(ui, id, false, rect);
+        rect
     }
 
     fn edit_side(
@@ -564,8 +580,10 @@ impl Workspace {
         width: f32,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
-        let panel = Self::side_panel(side, id, width).min_size(SIDE_LEAST.min(width));
-        self.show_side(ui, panel, add)
+        let panel = self
+            .side_panel(ui, side, id, width)
+            .min_size(SIDE_LEAST.min(width));
+        self.show_side(ui, id, panel, add)
     }
 
     fn edit_mixer(&mut self, ui: &mut egui::Ui, side: Side) {
@@ -590,13 +608,19 @@ impl Workspace {
         add: impl FnOnce(&mut Self, &mut egui::Ui) -> R,
     ) -> R {
         let height = ui.available_height() * LOWER_SHARE;
-        egui::Panel::bottom("edit-lower")
-            .resizable(true)
-            .default_size(height)
+        let panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::bottom("edit-lower"),
+                "edit-lower",
+                true,
+                height,
+            )
             .min_size(VIEWERS_LEAST)
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| add(self, ui))
-            .inner
+            .frame(egui::Frame::NONE);
+        let resp = panel.show(ui, |ui| add(self, ui));
+        self.panel_note(ui, "edit-lower", true, resp.response.rect);
+        resp.inner
     }
 
     fn edit_viewers_panel(&mut self, ui: &mut egui::Ui) -> Rect {

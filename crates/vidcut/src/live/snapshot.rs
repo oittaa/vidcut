@@ -358,6 +358,8 @@ pub struct Snapshot {
         Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
     pub preview_error: Option<String>,
     pub theme: Arc<crate::themes::Theme>,
+    pub layout_locked: bool,
+    pub active_layout: String,
     pub history_preview: Option<Arc<HistoryPreview>>,
     pub flash: Option<Arc<Flash>>,
 }

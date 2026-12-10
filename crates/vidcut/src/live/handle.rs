@@ -352,6 +352,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         edit_only_rev: 0,
         source_controls: vidcut_core::request::SourceControls::default(),
         source_controls_rev: 0,
+        layout_locked: prefs.appearance.layout_locked,
+        active_layout: prefs.appearance.active_layout.clone(),
         stats: false,
         timecode_display: TimecodeDisplay::Auto,
         timer1_origin: Timer1Origin::default(),

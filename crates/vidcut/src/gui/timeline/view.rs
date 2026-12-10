@@ -315,7 +315,8 @@ impl Workspace {
     }
 
     pub(super) fn track_dividers(&mut self, ui: &egui::Ui, header: Rect, rows: &Rows, p: &Project) {
-        if !self.edit_rows() {
+        if !self.edit_rows() || self.layout_locked {
+            self.timeline.resizing = None;
             return;
         }
         let Some(all) = self.project_shared() else {

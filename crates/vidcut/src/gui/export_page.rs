@@ -35,14 +35,23 @@ impl Workspace {
             self.try_edit(&id);
         }
         let panel = theme::colors().panel;
-        egui::Panel::left("render-settings")
-            .resizable(true)
-            .default_size(420.0)
+        let rs_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::left("render-settings"),
+                "render-settings",
+                false,
+                420.0,
+            )
             .min_size(320.0)
-            .frame(theme::card(panel))
+            .frame(theme::card(panel));
+        let rs_rect = rs_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.render_settings_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "render-settings", false, rs_rect);
         let frame = theme::card(panel);
         let spacing = ctx.global_style().spacing.clone();
         let chrome =
@@ -51,14 +60,23 @@ impl Workspace {
         let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
         let room = ui.available_rect_before_wrap().height();
         let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room);
-        egui::Panel::bottom("export-timeline")
-            .resizable(true)
-            .default_size(wanted.min(bottom).max(least))
+        let tl_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::bottom("export-timeline"),
+                "export-timeline",
+                true,
+                wanted.min(bottom).max(least),
+            )
             .min_size(least)
-            .frame(frame)
+            .frame(frame);
+        let tl_rect = tl_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "export-timeline", true, tl_rect);
         if !self.export.hide_clips {
             egui::Panel::bottom("export-clips")
                 .resizable(false)
@@ -68,14 +86,23 @@ impl Workspace {
                     theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(ui))
                 });
         }
-        egui::Panel::right("render-queue")
-            .resizable(true)
-            .default_size(320.0)
+        let rq_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::right("render-queue"),
+                "render-queue",
+                false,
+                320.0,
+            )
             .min_size(240.0)
-            .frame(theme::card(panel))
+            .frame(theme::card(panel));
+        let rq_rect = rq_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.render_queue_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "render-queue", false, rq_rect);
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {

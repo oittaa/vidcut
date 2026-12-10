@@ -20,6 +20,8 @@ enum Item {
     Meters,
     Inspector,
     Help,
+    Layout,
+    LayoutLock,
     FullScreen,
 }
 
@@ -31,7 +33,7 @@ const LEFT: [Item; 5] = [
     Item::QuickExport,
 ];
 
-const RIGHT: [Item; 8] = [
+const RIGHT: [Item; 10] = [
     Item::NoPreview,
     Item::Jobs,
     Item::Transcription,
@@ -39,6 +41,8 @@ const RIGHT: [Item; 8] = [
     Item::Meters,
     Item::Inspector,
     Item::Help,
+    Item::Layout,
+    Item::LayoutLock,
     Item::FullScreen,
 ];
 
@@ -58,9 +62,11 @@ const SECOND_VIEWERS: [Item; 5] = [
     Item::Library,
 ];
 
-const LEAVING: [Item; 13] = [
+const LEAVING: [Item; 15] = [
     Item::FullScreen,
     Item::Help,
+    Item::Layout,
+    Item::LayoutLock,
     Item::Inspector,
     Item::Meters,
     Item::Mixer,
@@ -114,7 +120,7 @@ impl Workspace {
         }
         match item {
             Item::NoPreview => self.snap.preview_error.is_some(),
-            Item::Jobs | Item::Help => true,
+            Item::Jobs | Item::Help | Item::Layout | Item::LayoutLock => true,
             Item::Media | Item::Inspector => {
                 self.project().is_some()
                     && matches!(self.effects_page.page, Page::Audio | Page::Edit)
@@ -163,6 +169,29 @@ impl Workspace {
             }
             Item::Inspector => ui.toggle_value(&mut self.audio_page.inspector, "Inspector"),
             Item::Help => ui.toggle_value(&mut self.help.open, "Help"),
+            Item::Layout => {
+                let label = self.layout_button_label();
+                ui.menu_button(label, |ui| self.layout_menu_contents(ui))
+                    .response
+            }
+            Item::LayoutLock => {
+                let locked = self.layout_locked;
+                let icon = if locked {
+                    egui_phosphor::regular::LOCK
+                } else {
+                    egui_phosphor::regular::LOCK_OPEN
+                };
+                let tip = if locked {
+                    "Unlock Layout"
+                } else {
+                    "Lock Layout"
+                };
+                let r = ui.selectable_label(locked, icon).on_hover_text(tip);
+                if r.clicked() {
+                    self.send("gui.layout.lock", serde_json::json!({ "locked": !locked }));
+                }
+                r
+            }
             Item::FullScreen => {
                 let now = self.snap.viewer_frame;
                 let r = ui.selectable_label(now == ViewerFrame::FullScreen, "Full Screen");

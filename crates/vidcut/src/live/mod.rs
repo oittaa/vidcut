@@ -183,6 +183,8 @@ struct Live {
     edit_only_rev: u64,
     source_controls: vidcut_core::request::SourceControls,
     source_controls_rev: u64,
+    layout_locked: bool,
+    active_layout: String,
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
@@ -634,6 +636,14 @@ impl Live {
                     self.index_layout = prefs.index_layout.clone();
                     changed = true;
                 }
+                if self.layout_locked != prefs.appearance.layout_locked {
+                    self.layout_locked = prefs.appearance.layout_locked;
+                    changed = true;
+                }
+                if self.active_layout != prefs.appearance.active_layout {
+                    self.active_layout = prefs.appearance.active_layout.clone();
+                    changed = true;
+                }
                 if *self.index_layouts != prefs.index_layouts {
                     self.index_layouts = Arc::new(prefs.index_layouts.clone());
                     changed = true;
@@ -1045,6 +1055,8 @@ impl Live {
             index_layouts: self.index_layouts.clone(),
             preview_error: self.preview_error.clone(),
             theme: self.theme.clone(),
+            layout_locked: self.layout_locked,
+            active_layout: self.active_layout.clone(),
             history_preview: self.history_preview.clone(),
             flash: self.flash.clone(),
         }

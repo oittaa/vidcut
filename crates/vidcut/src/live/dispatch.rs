@@ -39,6 +39,18 @@ pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
     track.filter(|t| !t.is_empty())
 }
 
+fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
+    let patch = vidcut_core::preferences::PreferencesPatch {
+        appearance: Some(vidcut_core::preferences::AppearancePatch {
+            theme: None,
+            layout_locked: locked,
+            active_layout: active,
+        }),
+        ..Default::default()
+    };
+    crate::preferences::set(&patch, false).map(|_| ())
+}
+
 impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
         let request = envelope.request.clone();
@@ -1191,6 +1203,126 @@ impl Live {
                     display: primary_display,
                 };
                 self.gui_change(vec![GuiChange::Workspace(screens)], |s| json!(s))
+            }
+            Request::GuiLayoutLock { locked } => {
+                if let Err(e) = set_layout_prefs(Some(locked), None) {
+                    return Step::Now(Err(e));
+                }
+                self.layout_locked = locked;
+                self.gui_change(vec![GuiChange::LayoutLock(locked)], |s| {
+                    json!({
+                        "locked": s.layout_locked,
+                        "active": s.active_layout,
+                        "modified": s.layout_modified,
+                    })
+                })
+            }
+            Request::GuiLayoutList {} => {
+                let layouts = vidcut_core::layouts::list();
+                let (locked, active, modified) = match self.renderer.gui_state() {
+                    Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
+                    None => (self.layout_locked, self.active_layout.clone(), false),
+                };
+                Step::Now(Ok(answer(json!({
+                    "locked": locked,
+                    "active": active,
+                    "modified": modified,
+                    "layouts": layouts,
+                }))))
+            }
+            Request::GuiLayoutSave { name, overwrite } => {
+                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                    Ok(n) => n,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                let preset = self
+                    .renderer
+                    .gui_state()
+                    .map(|s| s.layout_snapshot)
+                    .unwrap_or_default();
+                if let Err(e) = vidcut_core::layouts::save(&name, &preset, overwrite) {
+                    return Step::Now(Err(e));
+                }
+                if let Err(e) = set_layout_prefs(None, Some(name.clone())) {
+                    return Step::Now(Err(e));
+                }
+                self.active_layout = name.clone();
+                self.gui_change(
+                    vec![GuiChange::LayoutSaved {
+                        name: name.clone(),
+                        preset: Box::new(preset),
+                    }],
+                    move |s| {
+                        json!({
+                            "name": name,
+                            "active": s.active_layout,
+                            "layouts": vidcut_core::layouts::list(),
+                        })
+                    },
+                )
+            }
+            Request::GuiLayoutLoad { name } => {
+                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                    Ok(n) => n,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                let preset = match vidcut_core::layouts::load(&name) {
+                    Ok(p) => p,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                if let Err(e) = set_layout_prefs(None, Some(name.clone())) {
+                    return Step::Now(Err(e));
+                }
+                self.active_layout = name.clone();
+                self.gui_change(
+                    vec![GuiChange::LayoutLoad {
+                        name: name.clone(),
+                        preset: Box::new(preset),
+                    }],
+                    move |s| {
+                        json!({
+                            "name": name,
+                            "locked": s.layout_locked,
+                            "active": s.active_layout,
+                            "page": s.page,
+                        })
+                    },
+                )
+            }
+            Request::GuiLayoutDelete { name } => {
+                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                    Ok(n) => n,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                if let Err(e) = vidcut_core::layouts::delete(&name) {
+                    return Step::Now(Err(e));
+                }
+                if self.active_layout == name {
+                    if let Err(e) = set_layout_prefs(None, Some(String::new())) {
+                        return Step::Now(Err(e));
+                    }
+                    self.active_layout.clear();
+                }
+                self.gui_change(vec![GuiChange::LayoutDeleted(name.clone())], move |s| {
+                    json!({
+                        "deleted": name,
+                        "active": s.active_layout,
+                        "layouts": vidcut_core::layouts::list(),
+                    })
+                })
+            }
+            Request::GuiLayoutReset {} => {
+                if let Err(e) = set_layout_prefs(None, Some(String::new())) {
+                    return Step::Now(Err(e));
+                }
+                self.active_layout.clear();
+                self.gui_change(vec![GuiChange::LayoutReset], |s| {
+                    json!({
+                        "reset": true,
+                        "locked": s.layout_locked,
+                        "active": s.active_layout,
+                    })
+                })
             }
             Request::GuiTrimEditor {
                 at,

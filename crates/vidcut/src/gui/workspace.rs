@@ -207,6 +207,14 @@ pub struct Workspace {
     pub(super) gallery: super::gallery::Gallery,
     pub(super) color_groups: super::color_groups::ColorGroups,
     pub(super) versions: super::versions::Versions,
+    pub(super) layout_locked: bool,
+    pub(super) active_layout: String,
+    pub(super) active_preset: Option<vidcut_core::layouts::LayoutPreset>,
+    pub(super) panel_ratios: std::collections::BTreeMap<String, f32>,
+    pub(super) pending_panel_sizes: std::collections::HashMap<String, f32>,
+    pub(super) pending_panel_reset: std::collections::HashSet<String>,
+    pub(super) layout_save: Option<super::layouts::LayoutSaveDialog>,
+    pub(super) layout_prefs_rev: (bool, String),
 }
 
 const ALONE: [&str; 10] = [
@@ -278,7 +286,14 @@ impl Workspace {
     pub fn new(live: live::Handle) -> Self {
         let options = super::timeline::Options::load();
         let offline_compare = options.offline_compare;
-        Self {
+        let prefs = crate::preferences::load().unwrap_or_default();
+        let tiles = Some(super::tiles::Tiles::new(&prefs.thumbnails));
+        let layout_locked = prefs.appearance.layout_locked;
+        let active_layout = prefs.appearance.active_layout.clone();
+        let active_preset = (!active_layout.is_empty())
+            .then(|| vidcut_core::layouts::load(&active_layout).ok())
+            .flatten();
+        let mut ws = Self {
             snap: live.snapshot(),
             live,
             picture: Picture::default(),
@@ -378,9 +393,7 @@ impl Workspace {
             relink: Default::default(),
             dialogs: Arc::new(super::export::RfdDialogs),
             folders: super::folders::Folders::load(),
-            tiles: Some(super::tiles::Tiles::new(
-                &crate::preferences::load().unwrap_or_default().thumbnails,
-            )),
+            tiles,
             shuttle: Default::default(),
             speech: Default::default(),
             isolation: Default::default(),
@@ -403,7 +416,19 @@ impl Workspace {
             gallery: Default::default(),
             color_groups: Default::default(),
             versions: Default::default(),
+            layout_locked,
+            active_layout: active_layout.clone(),
+            active_preset: active_preset.clone(),
+            panel_ratios: std::collections::BTreeMap::new(),
+            pending_panel_sizes: std::collections::HashMap::new(),
+            pending_panel_reset: std::collections::HashSet::new(),
+            layout_save: None,
+            layout_prefs_rev: (layout_locked, active_layout),
+        };
+        if let Some(preset) = active_preset.as_ref() {
+            ws.apply_layout(preset, false);
         }
+        ws
     }
 
     pub(super) fn project_folder(&self) -> Option<PathBuf> {
@@ -747,6 +772,32 @@ impl Workspace {
                     position,
                     invert,
                 } => self.set_offline_ref(compare, position, invert),
+                live::GuiChange::LayoutLock(locked) => {
+                    self.layout_locked = locked;
+                    self.layout_prefs_rev.0 = locked;
+                }
+                live::GuiChange::LayoutLoad { name, preset } => {
+                    self.active_layout = name.clone();
+                    self.layout_prefs_rev.1 = name;
+                    self.apply_layout(&preset, true);
+                    self.active_preset = Some(*preset);
+                }
+                live::GuiChange::LayoutSaved { name, preset } => {
+                    self.active_layout = name.clone();
+                    self.layout_prefs_rev.1 = name;
+                    self.active_preset = Some(*preset);
+                }
+                live::GuiChange::LayoutDeleted(name) => {
+                    if self.active_layout == name {
+                        self.active_layout.clear();
+                        self.layout_prefs_rev.1.clear();
+                        self.active_preset = None;
+                    }
+                }
+                live::GuiChange::LayoutReset => {
+                    self.reset_layout();
+                    self.layout_prefs_rev.1.clear();
+                }
             }
         }
         Ok(())
@@ -1095,6 +1146,11 @@ impl Workspace {
             keyframes: self.keyframes_state(),
             stacked_timelines: self.stacked_state(),
             offline_ref: self.offline_ref_state(),
+            layout_locked: self.layout_locked,
+            active_layout: self.active_layout.clone(),
+            layout_modified: self.layout_modified(),
+            saved_layouts: vidcut_core::layouts::list(),
+            layout_snapshot: self.capture_layout(),
         }
     }
 
@@ -2330,6 +2386,7 @@ impl Workspace {
             || self.preferences.capturing()
             || self.select_tool_open()
             || self.effects_search_open()
+            || self.layout_save.is_some()
             || self
                 .mixer
                 .bus_format
@@ -3532,6 +3589,7 @@ impl Workspace {
                 });
             }
         }
+        self.sync_layout_prefs();
         self.follow_pass();
         self.sync_selection_follow();
         let title = match &self.snap.project {
@@ -3588,6 +3646,7 @@ impl Workspace {
         self.sync_clips_window(&ctx);
         self.effects_search_window(&ctx);
         self.attributes_window(&ctx);
+        self.layout_save_window(&ctx);
         let panel = theme::colors().panel;
         egui::Panel::top("top").frame(theme::bar()).show(ui, |ui| {
             theme::decorated(ui, Deco::Bar, |ui| self.top_bar(ui))
@@ -3695,16 +3754,18 @@ impl Workspace {
         if color {
             let cap = (bottom - least).max(chrome);
             let inner = cap - frame.total_margin().sum().y;
-            palette = egui::Panel::bottom("primaries")
-                .resizable(true)
+            let p = self
+                .panel_prep(ui, egui::Panel::bottom("primaries"), "primaries", true, cap)
                 .max_size(cap)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = p
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.primaries_panel(ui, inner))
                 })
                 .response
-                .rect
-                .height();
+                .rect;
+            palette = rect.height();
+            self.panel_note(ui, "primaries", true, rect);
             self.expanded_curves_window(&ctx);
         }
         let size = match color {
@@ -3715,15 +3776,19 @@ impl Workspace {
             true => (bottom - palette).max(least),
             false => f32::INFINITY,
         };
-        egui::Panel::bottom(if color { "color-timeline" } else { "timeline" })
-            .resizable(true)
-            .default_size(size)
+        let tl_id = if color { "color-timeline" } else { "timeline" };
+        let tl_panel = self
+            .panel_prep(ui, egui::Panel::bottom(tl_id), tl_id, true, size)
             .min_size(least)
             .max_size(most)
-            .frame(frame)
+            .frame(frame);
+        let tl_rect = tl_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, tl_id, true, tl_rect);
         if color && !self.export.hide_clips {
             egui::Panel::bottom("color-clips")
                 .resizable(false)
@@ -3734,30 +3799,42 @@ impl Workspace {
                 });
         }
         if self.show_mixer {
-            egui::Panel::right("mixer")
-                .resizable(true)
-                .default_size(320.0)
-                .frame(theme::card(panel))
+            let mixer_panel = self
+                .panel_prep(ui, egui::Panel::right("mixer"), "mixer", false, 320.0)
+                .frame(theme::card(panel));
+            let rect = mixer_panel
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "mixer", false, rect);
         }
         if color && !self.effects_page.grade_wide {
-            egui::Panel::right("color-nodes")
-                .resizable(true)
-                .default_size(380.0)
+            let nodes_panel = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::right("color-nodes"),
+                    "color-nodes",
+                    false,
+                    380.0,
+                )
                 .min_size(220.0)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = nodes_panel
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.grade_nodes_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "color-nodes", false, rect);
         }
         let left = (self.left != LeftTab::Hidden).then(|| {
-            egui::Panel::left("pool")
-                .resizable(true)
-                .default_size(430.0)
+            let pool_panel = self
+                .panel_prep(ui, egui::Panel::left("pool"), "pool", false, 430.0)
                 .min_size(260.0)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = pool_panel
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| {
                         self.left_tick(ui);
@@ -3765,17 +3842,28 @@ impl Workspace {
                     })
                 })
                 .response
-                .rect
+                .rect;
+            self.panel_note(ui, "pool", false, rect);
+            rect
         });
         if color {
-            egui::Panel::left("color-gallery")
-                .resizable(true)
-                .default_size(260.0)
+            let gallery_panel = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::left("color-gallery"),
+                    "color-gallery",
+                    false,
+                    260.0,
+                )
                 .min_size(140.0)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = gallery_panel
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.gallery_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "color-gallery", false, rect);
         }
         if left.is_none() {
             egui::Panel::top("left-tabs")

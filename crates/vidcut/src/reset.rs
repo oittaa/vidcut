@@ -32,7 +32,15 @@ pub fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
     let mut keep: Vec<PathBuf> = Vec::new();
     if !saved {
         keep.extend(
-            ["presets", "themes", "looks", "LUT", "voices.json"].map(|d| dirs.config.join(d)),
+            [
+                "presets",
+                "themes",
+                "looks",
+                "LUT",
+                "layouts",
+                "voices.json",
+            ]
+            .map(|d| dirs.config.join(d)),
         );
     }
     if keep_downloads {

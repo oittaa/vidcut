@@ -864,3 +864,22 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn layout_list_and_invalid_preset_name_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    let listed = call(&handle, "gui.layout.list", json!({}));
+    assert!(listed["layouts"].is_array());
+    assert!(listed["locked"].is_boolean());
+    let bad: Request = serde_json::from_value(
+        json!({ "method": "gui.layout.save", "params": { "name": "../bad" } }),
+    )
+    .unwrap();
+    let err = handle
+        .call(Envelope::new(bad), Origin::Ipc, None, &mut |_| true)
+        .unwrap_err();
+    assert_eq!(err.code, vidcut_core::ErrorCode::Usage);
+    handle.shutdown();
+    thread.join().unwrap();
+}

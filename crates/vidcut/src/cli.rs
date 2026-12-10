@@ -363,6 +363,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.page_time", &["at"]),
     ("gui.target", &["track"]),
     ("gui.stacked_timelines", &["action"]),
+    ("gui.layout.save", &["name"]),
+    ("gui.layout.load", &["name"]),
+    ("gui.layout.delete", &["name"]),
     ("gui.trim_editor", &["at"]),
 ];
 
@@ -464,6 +467,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Take selectors: clips that hold takes and show one of them",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
+    (
+        "gui.layout",
+        "Lock panels and save, load, delete, or reset workspace layout presets",
+    ),
     (
         "grade.window.track",
         "Tracks of windows: where the picture under a window moves",

@@ -184,6 +184,17 @@ pub enum GuiChange {
         position: Option<f64>,
         invert: Option<bool>,
     },
+    LayoutLock(bool),
+    LayoutLoad {
+        name: String,
+        preset: Box<vidcut_core::layouts::LayoutPreset>,
+    },
+    LayoutSaved {
+        name: String,
+        preset: Box<vidcut_core::layouts::LayoutPreset>,
+    },
+    LayoutDeleted(String),
+    LayoutReset,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -414,6 +425,12 @@ pub struct GuiState {
     pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
     pub offline_ref: OfflineRefState,
+    pub layout_locked: bool,
+    pub active_layout: String,
+    pub layout_modified: bool,
+    pub saved_layouts: Vec<String>,
+    #[serde(skip)]
+    pub layout_snapshot: vidcut_core::layouts::LayoutPreset,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
