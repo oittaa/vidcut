@@ -278,6 +278,9 @@ impl Request {
                 | Self::JobsList {}
                 | Self::JobsGet { .. }
                 | Self::JobsCancel { .. }
+                | Self::JobsPause { .. }
+                | Self::JobsResume { .. }
+                | Self::JobsRewind { .. }
                 | Self::JobsWait { .. }
                 | Self::CacheStatus {}
                 | Self::CacheDelete { .. }

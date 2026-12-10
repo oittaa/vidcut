@@ -229,6 +229,27 @@ pub fn cache_line(painter: &Painter, rect: Rect, scale: &Scale, line: &[Part]) {
     }
 }
 
+pub fn export_bar(painter: &Painter, rect: Rect, scale: &Scale, a: i64, done: i64, paused: bool) {
+    if done <= 0 {
+        return;
+    }
+    let band = egui::Rangef::new(rect.bottom() - CACHE_LINE, rect.bottom());
+    let x0 = scale.xf(a).max(rect.left());
+    let x1 = scale.xf(a + done).min(rect.right());
+    if x1 <= x0 {
+        return;
+    }
+    let color = match paused {
+        true => Color32::from_rgb(230, 175, 55),
+        false => theme::colors().accent,
+    };
+    painter.rect_filled(
+        Rect::from_x_y_ranges(x0..=x1, band),
+        CornerRadius::ZERO,
+        color,
+    );
+}
+
 fn hatch_mesh(r: Rect, phase: f32) -> egui::Mesh {
     let h = r.height();
     let start = phase + ((r.left() - h - phase) / HATCH).floor() * HATCH;

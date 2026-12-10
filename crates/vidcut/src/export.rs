@@ -3005,9 +3005,28 @@ pub fn run(
     completed: &mut Vec<String>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
 ) -> Result<Vec<Report>> {
+    run_controlled(
+        prepared, available, decoder, cancel, None, None, completed, progress,
+    )
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn run_controlled(
+    prepared: &Prepared,
+    available: &Availability,
+    decoder: Option<&vidcut_av::hw::GpuDecoder>,
+    cancel: &AtomicBool,
+    control: Option<&vidcut_av::export::RenderControl>,
+    mut reload: Option<
+        &mut dyn FnMut() -> std::result::Result<(RenderPlan, engine::subtitles::Subtitles), String>,
+    >,
+    completed: &mut Vec<String>,
+    progress: &mut dyn FnMut(usize, &Path, Progress),
+) -> Result<Vec<Report>> {
     check(prepared, available)?;
     let mut reports = Vec::new();
     let mut done = 0usize;
+    let use_control = control.filter(|_| prepared.outputs.len() == 1);
     for (i, o) in prepared.outputs.iter().enumerate() {
         let paths = std::iter::once(&o.path).chain(o.more.iter().map(|m| &m.path));
         for dir in paths.filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty())) {
@@ -3025,19 +3044,37 @@ pub fn run(
                 hdr10plus_shots: m.hdr10plus_shots.clone(),
             })
             .collect();
-        let made = match engine::run_decoding_on_with_shots(
-            &o.plan,
-            &o.settings,
-            &o.path,
-            o.numbering.clone(),
-            o.hdr10plus_shots.as_deref(),
-            &more,
-            available,
-            decoder,
-            &o.subtitles,
-            cancel,
-            &mut |pr| progress(i, &o.written(), pr),
-        ) {
+        let outcome = if let Some(ctrl) = use_control {
+            engine::run_controlled(
+                &o.plan,
+                &o.settings,
+                &o.path,
+                o.numbering.clone(),
+                o.hdr10plus_shots.as_deref(),
+                &more,
+                available,
+                decoder,
+                &o.subtitles,
+                ctrl,
+                reload.take(),
+                &mut |pr| progress(i, &o.written(), pr),
+            )
+        } else {
+            engine::run_decoding_on_with_shots(
+                &o.plan,
+                &o.settings,
+                &o.path,
+                o.numbering.clone(),
+                o.hdr10plus_shots.as_deref(),
+                &more,
+                available,
+                decoder,
+                &o.subtitles,
+                cancel,
+                &mut |pr| progress(i, &o.written(), pr),
+            )
+        };
+        let made = match outcome {
             Ok(made) => made,
             Err(e) => {
                 *completed = completed_clips(prepared, done);

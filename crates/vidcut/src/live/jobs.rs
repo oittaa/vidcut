@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,9 +19,38 @@ use vidcut_core::export::metadata::MetadataChoice;
 pub enum JobState {
     Queued,
     Running,
+    Paused,
     Done,
     Failed,
     Cancelled,
+}
+
+#[derive(Clone)]
+pub(crate) struct ExportControl {
+    pub(crate) render: Arc<vidcut_av::export::RenderControl>,
+    pub(crate) latest_project: Arc<Mutex<Option<vidcut_core::Project>>>,
+}
+
+pub(crate) struct JobControl {
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) export: Option<ExportControl>,
+}
+
+impl JobControl {
+    pub(crate) fn simple(cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            cancel,
+            export: None,
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        if let Some(e) = &self.export {
+            e.render.cancel();
+        } else {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -57,8 +88,16 @@ pub struct JobInfo {
     pub details: JobDetails,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<(i64, i64)>,
+    #[serde(default)]
+    pub rewindable: bool,
     #[serde(skip)]
     pub(crate) clock: Instant,
+    #[serde(skip)]
+    paused_since: Option<Instant>,
+    #[serde(skip)]
+    paused_total: Duration,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -190,7 +229,11 @@ impl JobInfo {
             error: None,
             details: JobDetails::default(),
             render: None,
+            range: None,
+            rewindable: false,
             clock: Instant::now(),
+            paused_since: None,
+            paused_total: Duration::ZERO,
         }
     }
 
@@ -209,25 +252,61 @@ impl JobInfo {
     }
 
     pub fn unfinished(&self) -> bool {
-        matches!(self.state, JobState::Queued | JobState::Running)
+        matches!(
+            self.state,
+            JobState::Queued | JobState::Running | JobState::Paused
+        )
     }
 
     pub(crate) fn begin(&mut self) {
         self.state = JobState::Running;
         self.started = now();
         self.clock = Instant::now();
+        self.paused_since = None;
+        self.paused_total = Duration::ZERO;
     }
 
-    pub(crate) fn planned(&mut self, outputs: Vec<JobOutput>) {
+    pub(crate) fn active_elapsed(&self) -> f64 {
+        let paused = self.paused_total + self.paused_since.map_or(Duration::ZERO, |s| s.elapsed());
+        self.clock.elapsed().saturating_sub(paused).as_secs_f64()
+    }
+
+    pub(crate) fn pause(&mut self) {
+        if self.state == JobState::Running {
+            self.state = JobState::Paused;
+            self.paused_since = Some(Instant::now());
+            self.elapsed = self.active_elapsed();
+            self.eta = None;
+        }
+    }
+
+    pub(crate) fn resume(&mut self) {
+        if self.state == JobState::Paused {
+            if let Some(since) = self.paused_since.take() {
+                self.paused_total += since.elapsed();
+            }
+            self.state = JobState::Running;
+            self.elapsed = self.active_elapsed();
+        }
+    }
+
+    pub(crate) fn planned(
+        &mut self,
+        outputs: Vec<JobOutput>,
+        range: Option<(i64, i64)>,
+        rewindable: bool,
+    ) {
         self.total = outputs.iter().map(|o| o.frames).sum();
         self.outputs = outputs;
+        self.range = range;
+        self.rewindable = rewindable;
     }
 
     pub(crate) fn progressed(&mut self, output: usize, p: Progress) {
         self.measuring = p.measuring;
         self.stage = p.stage;
         if p.measuring {
-            self.elapsed = self.clock.elapsed().as_secs_f64();
+            self.elapsed = self.active_elapsed();
             self.progress = p.frames as f64 / p.total.max(1) as f64;
             self.eta = None;
             return;
@@ -240,14 +319,14 @@ impl JobInfo {
         (self.pass, self.passes) = (p.pass, p.passes);
         self.details.counted(output, &p);
         self.frames = (before + p.done()).min(self.total);
-        self.elapsed = self.clock.elapsed().as_secs_f64();
+        self.elapsed = self.active_elapsed();
         self.progress = if self.total > 0 {
             self.frames as f64 / self.total as f64
         } else {
             0.0
         };
         self.eta = match self.fraction() {
-            Some(_) if self.frames > 0 => {
+            Some(_) if self.frames > 0 && self.state == JobState::Running => {
                 Some(self.elapsed * (self.total - self.frames) as f64 / self.frames as f64)
             }
             _ => None,
@@ -268,8 +347,9 @@ impl JobInfo {
 
     pub(crate) fn ended(&mut self, result: &vidcut_core::Result<vidcut_core::Response>) {
         if self.state != JobState::Queued {
-            self.elapsed = self.clock.elapsed().as_secs_f64();
+            self.elapsed = self.active_elapsed();
         }
+        self.paused_since = None;
         self.finished = Some(now());
         self.eta = None;
         match result {
@@ -460,5 +540,18 @@ mod tests {
         t.ask("j3", true);
         t.ended("j2");
         assert_eq!(t.ended("j1").as_deref(), Some("j3"));
+    }
+
+    #[test]
+    fn paused_job_stays_unfinished_and_excludes_pause_from_elapsed() {
+        let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        assert!(j.unfinished());
+        j.pause();
+        assert_eq!(j.state, JobState::Paused);
+        assert!(j.unfinished());
+        std::thread::sleep(Duration::from_millis(25));
+        j.resume();
+        assert_eq!(j.state, JobState::Running);
+        assert!(j.active_elapsed() < 0.02);
     }
 }

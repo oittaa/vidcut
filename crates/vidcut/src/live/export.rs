@@ -531,14 +531,31 @@ impl Live {
             .map(|r| r.tx.clone());
         let info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
         let title = info.title.clone();
-        self.add_job(info, cancel.clone());
+        let export_ctrl = jobs::ExportControl {
+            render: vidcut_av::export::RenderControl::new(cancel.clone()),
+            latest_project: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let control = jobs::JobControl {
+            cancel: cancel.clone(),
+            export: Some(export_ctrl.clone()),
+        };
+        self.add_job(info, control);
         let gate = self.take_turn(&id, true, &title, progress_tx.as_ref());
         if job.reply.is_some() {
             self.job_replies.insert(id.clone(), (job, background));
         } else {
             self.finish(job, Ok(answer(json!({ "job": id }))));
         }
-        self.spawn_export(id, project, project_path, params, cancel, progress_tx, gate);
+        self.spawn_export(
+            id,
+            project,
+            project_path,
+            params,
+            cancel,
+            export_ctrl,
+            progress_tx,
+            gate,
+        );
     }
 
     pub(super) fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
@@ -655,7 +672,15 @@ impl Live {
             let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
             info.render = Some(picked.job.clone());
             let title = info.title.clone();
-            self.add_job(info, cancel.clone());
+            let export_ctrl = jobs::ExportControl {
+                render: vidcut_av::export::RenderControl::new(cancel.clone()),
+                latest_project: Arc::new(std::sync::Mutex::new(None)),
+            };
+            let control = jobs::JobControl {
+                cancel: cancel.clone(),
+                export: Some(export_ctrl.clone()),
+            };
+            self.add_job(info, control);
             let gate = self.take_turn(&id, true, &title, None);
             started.push(json!({ "job": picked.job, "id": id }));
             self.spawn_export(
@@ -664,6 +689,7 @@ impl Live {
                 project_path.clone(),
                 picked.params,
                 cancel,
+                export_ctrl,
                 None,
                 gate,
             );
@@ -684,6 +710,7 @@ impl Live {
         project_path: PathBuf,
         params: ExportParams,
         cancel: Arc<AtomicBool>,
+        export_ctrl: jobs::ExportControl,
         progress_tx: Option<Sender<ReplyEvent>>,
         gate: Receiver<()>,
     ) {
@@ -710,6 +737,7 @@ impl Live {
                     })));
                 }
             };
+            let meta = std::cell::Cell::new((None::<(i64, i64)>, false));
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
@@ -717,13 +745,21 @@ impl Live {
                 &params,
                 &mut crate::session::Hooks {
                     cancel: &cancel,
+                    control: Some(export_ctrl.render.clone()),
+                    latest_project: Some(export_ctrl.latest_project.clone()),
                     progress: &mut report,
+                    planned: Some(&mut |range, rewindable| {
+                        meta.set((range, rewindable));
+                    }),
                 },
                 &mut rendered_clips,
                 &mut |outputs| {
+                    let (range, rewindable) = meta.get();
                     let _ = tx.send(Msg::JobPlanned {
                         id: id.clone(),
                         outputs,
+                        range,
+                        rewindable,
                     });
                     let _ = gate.recv();
                     if cancel.load(Ordering::Relaxed) {
@@ -740,8 +776,8 @@ impl Live {
         });
     }
 
-    pub(super) fn add_job(&mut self, info: JobInfo, cancel: Arc<AtomicBool>) {
-        self.job_cancels.insert(info.id.clone(), cancel);
+    pub(super) fn add_job(&mut self, info: JobInfo, control: jobs::JobControl) {
+        self.job_controls.insert(info.id.clone(), control);
         let jobs = Arc::make_mut(&mut self.jobs);
         jobs.push(info);
         let finished = jobs.iter().filter(|j| !j.unfinished()).count();
@@ -797,7 +833,7 @@ impl Live {
             job.params.clone(),
             title.clone(),
         );
-        self.add_job(info, cancel.clone());
+        self.add_job(info, jobs::JobControl::simple(cancel.clone()));
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
         let project = self.open_path();
@@ -898,12 +934,18 @@ impl Live {
         }
     }
 
-    pub(super) fn job_planned(&mut self, id: String, outputs: Vec<JobOutput>) {
+    pub(super) fn job_planned(
+        &mut self,
+        id: String,
+        outputs: Vec<JobOutput>,
+        range: Option<(i64, i64)>,
+        rewindable: bool,
+    ) {
         if let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)
         {
-            j.planned(outputs);
+            j.planned(outputs, range, rewindable);
         }
         if self.job_replies.get(&id).is_some_and(|(_, bg)| *bg)
             && let Some((job, _)) = self.job_replies.remove(&id)
@@ -925,13 +967,95 @@ impl Live {
         }
     }
 
+    pub(super) fn pause_job(&mut self, id: &str) -> Result<Value> {
+        let Some(ctrl) = self.job_controls.get(id) else {
+            return Err(Error::not_found(format!("no running job {id}")));
+        };
+        let Some(exp) = &ctrl.export else {
+            return Err(Error::invalid(format!("job {id} cannot be paused")));
+        };
+        let Some(j) = Arc::make_mut(&mut self.jobs)
+            .iter_mut()
+            .find(|j| j.id == id)
+        else {
+            return Err(Error::not_found(format!("no job {id}")));
+        };
+        if j.state != JobState::Running {
+            return Err(Error::invalid(format!("job {id} is not running")));
+        }
+        exp.render.pause();
+        j.pause();
+        let out = j.to_json();
+        self.dirty = true;
+        Ok(out)
+    }
+
+    pub(super) fn resume_job(&mut self, id: &str) -> Result<Value> {
+        let Some(ctrl) = self.job_controls.get(id) else {
+            return Err(Error::not_found(format!("no running job {id}")));
+        };
+        let Some(exp) = &ctrl.export else {
+            return Err(Error::invalid(format!("job {id} cannot be resumed")));
+        };
+        let Some(j) = Arc::make_mut(&mut self.jobs)
+            .iter_mut()
+            .find(|j| j.id == id)
+        else {
+            return Err(Error::not_found(format!("no job {id}")));
+        };
+        if j.state != JobState::Paused {
+            return Err(Error::invalid(format!("job {id} is not paused")));
+        }
+        exp.render.resume();
+        j.resume();
+        let out = j.to_json();
+        self.dirty = true;
+        Ok(out)
+    }
+
+    pub(super) fn rewind_job(&mut self, id: &str, to: &TimeSpec) -> Result<Value> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let Some(ctrl) = self.job_controls.get(id) else {
+            return Err(Error::not_found(format!("no running job {id}")));
+        };
+        let Some(exp) = ctrl.export.clone() else {
+            return Err(Error::invalid(format!("job {id} cannot be rewound")));
+        };
+        let resolved = open
+            .project()
+            .time_context(Some(self.player.position(TIMELINE)))
+            .resolve(to)?;
+        let snapshot = open.project().clone();
+        let Some(j) = Arc::make_mut(&mut self.jobs)
+            .iter_mut()
+            .find(|j| j.id == id)
+        else {
+            return Err(Error::not_found(format!("no job {id}")));
+        };
+        if !j.rewindable || !matches!(j.state, JobState::Running | JobState::Paused) {
+            return Err(Error::invalid(format!(
+                "job {id} does not support mid-export rewind"
+            )));
+        }
+        let span_a = j.range.map_or(0, |(a, _)| a);
+        let target_j = (resolved - span_a).clamp(0, j.total.saturating_sub(1));
+        *exp.latest_project
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(snapshot);
+        exp.render.request_rewind(target_j);
+        j.resume();
+        let out = j.to_json();
+        self.dirty = true;
+        Ok(out)
+    }
+
     pub(super) fn job_ended(
         &mut self,
         id: &str,
         result: &Result<Response>,
         rendered_clips: Vec<String>,
     ) {
-        self.job_cancels.remove(id);
+        self.job_controls.remove(id);
         self.gates.remove(id);
         if let Some(next) = self.turns.ended(id) {
             self.start_turn(&next);
@@ -959,7 +1083,7 @@ impl Live {
         let rendered = j.render.clone();
         let queued = (j.render.clone()).map(|job| Request::RenderEnded {
             job,
-            status: crate::queue::status(result, j.clock.elapsed().as_secs_f64()),
+            status: crate::queue::status(result, j.elapsed),
             rendered_clips,
         });
         let told =

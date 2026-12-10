@@ -6,7 +6,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 use vidcut_core::Envelope;
@@ -1501,13 +1500,25 @@ impl Live {
             )))),
             Request::JobsGet { job } => Step::Now(self.job_json(&job).map(answer)),
             Request::JobsCancel { job } => {
-                if let Some(c) = self.job_cancels.get(&job) {
-                    c.store(true, Ordering::Relaxed);
+                if let Some(c) = self.job_controls.get(&job) {
+                    c.cancel();
                 }
                 if self.gates.remove(&job).is_some() {
                     self.turns.ended(&job);
                 }
                 Step::Now(self.job_json(&job).map(answer))
+            }
+            Request::JobsPause { job } => {
+                let res = self.pause_job(&job);
+                Step::Now(res.map(answer))
+            }
+            Request::JobsResume { job } => {
+                let res = self.resume_job(&job);
+                Step::Now(res.map(answer))
+            }
+            Request::JobsRewind { job, to } => {
+                let res = self.rewind_job(&job, &to);
+                Step::Now(res.map(answer))
             }
             Request::JobsWait { job, .. } => match self.job_json(&job) {
                 Ok(_) => Step::Wait(Until::Job { id: job }),
@@ -1996,7 +2007,10 @@ impl Live {
                     &envelope,
                     &mut crate::session::Hooks {
                         cancel: &cancel_flag,
+                        control: None,
+                        latest_project: None,
                         progress: &mut report,
+                        planned: None,
                     },
                 )
             }),

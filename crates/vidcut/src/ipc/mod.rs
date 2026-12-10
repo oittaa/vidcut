@@ -36,6 +36,8 @@ pub fn run(
             envelope,
             &mut crate::session::Hooks {
                 cancel,
+                control: None,
+                latest_project: None,
                 progress: &mut |i, n, path, p| {
                     progress(&json!({
                         "output": i, "outputs": n, "path": path,
@@ -44,6 +46,7 @@ pub fn run(
                         "stage": p.stage, "elapsed": p.elapsed.as_secs_f64(),
                     }))
                 },
+                planned: None,
             },
         ),
         Route::Instance(instance) => {

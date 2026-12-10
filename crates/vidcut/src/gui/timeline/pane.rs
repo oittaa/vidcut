@@ -667,6 +667,24 @@ impl Workspace {
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
+            if let Some(job) = self.snap.jobs.iter().rev().find(|j| {
+                j.kind == "export"
+                    && matches!(
+                        j.state,
+                        crate::live::JobState::Running | crate::live::JobState::Paused
+                    )
+                    && j.range.is_some_and(|(a, b)| b > a)
+            }) && let Some((a, b)) = job.range
+            {
+                paint::export_bar(
+                    &ruler_painter,
+                    lower_ruler,
+                    &lower_scale,
+                    a,
+                    job.frames.clamp(0, b - a),
+                    job.state == crate::live::JobState::Paused,
+                );
+            }
             for row in &layout.lower.rows {
                 if let Some(s) = drawn.subtitle_track(&row.track) {
                     cues::paint_track(

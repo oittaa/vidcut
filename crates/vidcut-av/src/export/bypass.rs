@@ -110,7 +110,7 @@ impl Bits {
         })
     }
 
-    fn starts(&self, p: &ffmpeg::Packet) -> bool {
+    pub(crate) fn starts(&self, p: &ffmpeg::Packet) -> bool {
         let data = p.data().unwrap_or_default();
         match self {
             Self::Plain { intra: true } => true,
@@ -145,7 +145,7 @@ impl Bits {
         }
     }
 
-    fn later_packet(&self, data: &[u8]) -> Option<Vec<u8>> {
+    pub(crate) fn later_packet(&self, data: &[u8]) -> Option<Vec<u8>> {
         match self {
             Self::Nal {
                 length: Some(_), ..
