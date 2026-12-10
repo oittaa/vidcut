@@ -597,14 +597,13 @@ impl Screen {
         {
             self.wide = Some(Wide::new(gpu, size, colors));
         }
-        let format = if floats { MIXING } else { TARGET };
         if blending
             && self
                 .below
                 .as_ref()
-                .is_none_or(|b| b.size != size || b.format != format)
+                .is_none_or(|b| b.size != size || b.format != MIXING)
         {
-            self.below = Some(Below::new(gpu, size, format));
+            self.below = Some(Below::new(gpu, size, MIXING));
         }
         if need_mattes == 0 {
             self.mattes.clear();

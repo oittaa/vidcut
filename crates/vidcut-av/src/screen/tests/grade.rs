@@ -1580,3 +1580,108 @@ fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
         "use_tl={use_tl} should differ from identity={identity}"
     );
 }
+
+#[test]
+#[ignore]
+fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
+    use crate::ffmpeg::format::Pixel;
+    use vidcut_core::model::{Effect, EffectKind, EffectType, GaussianBlur, Grade, TimelineSpace};
+
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let (w, h) = (32, 32);
+    let want = [2.5f32, -0.25f32, 0.500_01f32, 1.0f32];
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(w, h, |_, _| want),
+        0,
+        None,
+        None,
+    ));
+    let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+    g.nodes[0].effect = Some(Effect {
+        kind: EffectKind::GaussianBlur(GaussianBlur {
+            strength: Some(0.4),
+            ..GaussianBlur::default()
+        }),
+        ..EffectType::GaussianBlur.made()
+    });
+    let placed = [vec![placed_with_grade(Some(g))]];
+    let mut screen = super::super::Screen::for_export();
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        w,
+        h,
+    );
+    let out = screen
+        .encoded(
+            &on.gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded");
+    let got = read_rgba(&out, w as usize / 2, h as usize / 2);
+    for (ch, (g, e)) in got.into_iter().zip(want).enumerate() {
+        assert!((g - e).abs() < 1e-6, "ch={ch} got={g} want={e}");
+    }
+}
+
+#[test]
+#[ignore]
+fn float_pipeline_preserves_f32_precision_through_composite_blend() {
+    use crate::ffmpeg::format::Pixel;
+    use crate::player::Over;
+    use vidcut_core::model::{CompositeMode, TimelineSpace};
+
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let (w, h) = (32, 32);
+    let bg = crate::player::Picture::new(
+        rgba32_frame(w, h, |_, _| [1.25f32, -0.125f32, 0.250_01f32, 1.0f32]),
+        0,
+        None,
+        None,
+    );
+    let fg = Arc::new(crate::player::Picture::new(
+        rgba32_frame(w, h, |_, _| [1.25f32, -0.125f32, 0.25f32, 1.0f32]),
+        0,
+        None,
+        None,
+    ));
+    let base = Arc::new(bg.with_over(vec![Over {
+        picture: fg,
+        weight: vidcut_core::render::WHOLE,
+    }]));
+    let mut top = placed_with_grade(None);
+    top.picture.composite_mode = Some(CompositeMode::Add);
+    let placed = [vec![placed_with_grade(None)], vec![top]];
+    let mut screen = super::super::Screen::for_export();
+    screen.draw(
+        &on.gpu,
+        Some(&base),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        w,
+        h,
+    );
+    let out = screen
+        .encoded(
+            &on.gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded");
+    let got = read_rgba(&out, w as usize / 2, h as usize / 2);
+    let want = [2.5f32, -0.25f32, 0.500_01f32, 1.0f32];
+    for (ch, (g, e)) in got.into_iter().zip(want).enumerate() {
+        assert!((g - e).abs() < 1e-6, "ch={ch} got={g} want={e}");
+    }
+}

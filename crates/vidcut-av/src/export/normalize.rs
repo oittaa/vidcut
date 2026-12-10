@@ -466,4 +466,51 @@ mod tests {
         assert_eq!(out.format(), Pixel::YUV444P12LE);
         assert!(crate::color::is_wide_gamut(&out));
     }
+
+    #[test]
+    fn relayout_preserves_sub_16_bit_float_precision_and_out_of_range() {
+        let (hi, neg, fine, alpha) = (2.5f32, -0.25f32, 0.500_01f32, 0.750_005f32);
+        let mut relayout = Relayout::new();
+
+        let gbr = filled(Pixel::GBRPF32LE, &[fine, neg, hi].map(f32::to_le_bytes));
+        let out = relayout.run(&gbr, Reading::Stream).unwrap();
+        assert_eq!(
+            [floats(&out, 0), floats(&out, 1), floats(&out, 2)],
+            [vec![fine; 4], vec![neg; 4], vec![hi; 4]]
+        );
+
+        let gbra = filled(
+            Pixel::GBRAPF32LE,
+            &[fine, neg, hi, alpha].map(f32::to_le_bytes),
+        );
+        let out = relayout.run(&gbra, Reading::Stream).unwrap();
+        assert_eq!(
+            [
+                floats(&out, 0),
+                floats(&out, 1),
+                floats(&out, 2),
+                floats(&out, 3)
+            ],
+            [vec![fine; 4], vec![neg; 4], vec![hi; 4], vec![alpha; 4]]
+        );
+
+        let mut rgba_px = [0u8; 16];
+        for (i, v) in [hi, neg, fine, alpha].into_iter().enumerate() {
+            rgba_px[i * 4..(i + 1) * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let rgba = filled(Pixel::RGBAF32LE, &[rgba_px]);
+        let out = relayout.run(&rgba, Reading::Stream).unwrap();
+        assert_eq!(out.format(), Pixel::RGBAF32LE);
+        assert_eq!(samples::<16>(&out, 0), vec![rgba_px; 4]);
+
+        let mut ya_px = [0u8; 8];
+        ya_px[0..4].copy_from_slice(&fine.to_le_bytes());
+        ya_px[4..8].copy_from_slice(&alpha.to_le_bytes());
+        let ya = filled(Pixel::YAF32LE, &[ya_px]);
+        let out = relayout.run(&ya, Reading::Stream).unwrap();
+        assert_eq!(
+            (out.format(), floats(&out, 0), floats(&out, 3)),
+            (Pixel::GBRAPF32LE, vec![fine; 4], vec![alpha; 4])
+        );
+    }
 }

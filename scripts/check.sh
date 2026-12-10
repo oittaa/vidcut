@@ -261,6 +261,29 @@ if [[ -n "$alias_err" ]]; then
   exit 1
 fi
 
+step "float intermediate formats in screen/"
+# Intermediate GPU passes in screen/ must stay in 32-bit float (MIXING/MATTE).
+# Non-f32 TextureFormats belong only in the explicit I/O boundary modules
+# (held, import, out, slot, vulkan), the viewer TARGET constant, and 8-bit title upload.
+non_float_fmt=$(
+  grep -E '^crates/vidcut-av/src/screen/.*\.rs$' "$tmp_check/all_files" \
+    | grep -v -E '^crates/vidcut-av/src/screen/(tests/|held\.rs$|import\.rs$|out\.rs$|slot\.rs$|vulkan\.rs$)' \
+    | LC_ALL=C xargs awk '
+      {
+        line = $0
+        if (FILENAME == "crates/vidcut-av/src/screen/mod.rs" && line ~ /^const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;$/) next
+        if (FILENAME == "crates/vidcut-av/src/screen/mix.rs" && line ~ /^[ \t]*\(wgpu::TextureFormat::Rgba8Unorm, 4\)$/) next
+        if (line ~ /(^|[^A-Za-z0-9_])(R8|Rg8|Rgba8|Bgra8|R16|Rg16|Rgba16|Rgb10a2|Rg11b10)[A-Za-z0-9_]*/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, line
+        }
+      }'
+)
+if [[ -n "$non_float_fmt" ]]; then
+  echo "non-32-bit-float TextureFormat in screen/ intermediate pipeline (use MIXING or MATTE):" >&2
+  printf '%s\n' "$non_float_fmt" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "unit tests <= 100 lines"
 long_tests=$(
   LC_ALL=C xargs awk '

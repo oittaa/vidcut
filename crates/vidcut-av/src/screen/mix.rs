@@ -113,6 +113,7 @@ pub(super) struct Below {
 
 impl Below {
     pub(super) fn new(gpu: &Gpu, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
+        debug_assert!(matches!(format, MIXING | super::MATTE));
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vidcut below"),
             size: wgpu::Extent3d {
