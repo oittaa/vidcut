@@ -256,6 +256,7 @@ impl Workspace {
                                 KeyTiming::Stretch,
                                 "Stretch to Fit",
                             );
+                            ui.selectable_value(&mut d.timing, KeyTiming::None, "None");
                         })
                     });
                 });

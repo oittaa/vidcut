@@ -1144,6 +1144,7 @@ pub(super) fn try_edit(
                 clips,
                 from,
                 copied,
+                flags,
                 attributes,
                 keyframes,
                 ripple,
@@ -1163,7 +1164,15 @@ pub(super) fn try_edit(
                         return Err(Error::usage("give `from` or `copied`, not both"));
                     }
                 };
-                ops::attributes::paste(p, &source, &ids, attributes, *keyframes, *ripple)?;
+                ops::attributes::paste_with_flags(
+                    p,
+                    &source,
+                    &ids,
+                    attributes,
+                    *keyframes,
+                    *ripple,
+                    flags.as_deref(),
+                )?;
                 Value::Null
             }
             Request::ClipRemoveAttributes {

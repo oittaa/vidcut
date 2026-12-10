@@ -255,6 +255,7 @@ fn action_cli(action: Action) -> Option<(&'static str, Value)> {
         Action::Split => ("edit.split", json!({ "at": "playhead" })),
         Action::Undo => ("history.undo", json!({})),
         Action::Redo => ("history.redo", json!({})),
+        Action::PinInspector => ("gui.inspector.pin", json!({})),
         Action::Preferences => ("gui.show", json!({ "panel": "preferences" })),
         Action::Help => ("gui.show", json!({ "panel": "help" })),
         Action::CommandPalette => ("gui.show", json!({ "panel": "command_palette" })),
@@ -332,6 +333,12 @@ impl Workspace {
         if self.project().is_none() {
             return false;
         }
+        if matches!(action, Action::PasteFromRegister) {
+            return self.effects_page.page != Page::Export && !self.snap.selection.clips.is_empty();
+        }
+        if matches!(action, Action::PinInspector) {
+            return self.inspector.pinned.is_some() || !self.snap.selection.clips.is_empty();
+        }
         match action.panel() {
             Panel::Color => self.effects_page.page == Page::Color,
             Panel::Effects => self.effects_page.page == Page::Effects,
@@ -398,6 +405,14 @@ impl Workspace {
                 "gui.layout.lock",
                 json!({ "locked": !self.layout_locked }),
                 true,
+            ),
+            (
+                "set:pin_inspector",
+                "Pin Inspector",
+                self.inspector.pinned.is_some(),
+                "gui.inspector.pin",
+                json!({ "pinned": self.inspector.pinned.is_none() }),
+                self.inspector.pinned.is_some() || !self.snap.selection.clips.is_empty(),
             ),
             (
                 "set:snap",

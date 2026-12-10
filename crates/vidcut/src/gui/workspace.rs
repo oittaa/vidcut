@@ -219,6 +219,7 @@ pub struct Workspace {
     pub(super) saved_layouts: Vec<String>,
     pub(super) layout_pool_sync: bool,
     pub(super) palette: super::palette::PaletteState,
+    pub(super) registers_dialog: Option<super::registers::RegistersDialog>,
 }
 
 const ALONE: [&str; 11] = [
@@ -437,6 +438,7 @@ impl Workspace {
             saved_layouts: vidcut_core::layouts::list(),
             layout_pool_sync: active_preset.is_some(),
             palette: Default::default(),
+            registers_dialog: None,
         };
         if let Some(preset) = active_preset.as_ref() {
             ws.apply_layout(preset, false);
@@ -811,6 +813,9 @@ impl Workspace {
                 live::GuiChange::LayoutReset => {
                     self.reset_layout();
                 }
+                live::GuiChange::InspectorPin(clip) => {
+                    self.inspector.pinned = clip;
+                }
             }
         }
         Ok(())
@@ -1165,6 +1170,7 @@ impl Workspace {
             active_layout: self.active_layout.clone(),
             layout_modified: self.layout_modified(),
             saved_layouts: self.saved_layouts.clone(),
+            pinned_clip: self.inspector.pinned.clone(),
             layout_snapshot: self.capture_layout(),
         }
     }
@@ -1937,6 +1943,28 @@ impl Workspace {
                 );
                 if ui.add_enabled(pasted && !export, paste).clicked() {
                     self.open_paste_attributes(clips.clone());
+                }
+                let save_reg = egui::Button::new("Save to Register…").shortcut_text(
+                    (self.snap.bindings)
+                        .first(Action::SaveToRegister)
+                        .unwrap_or_default(),
+                );
+                if ui
+                    .add_enabled(!clips.is_empty() && self.snap.project.is_some(), save_reg)
+                    .clicked()
+                {
+                    self.open_registers(super::registers::RegisterMode::Save);
+                }
+                let paste_reg = egui::Button::new("Paste from Register…").shortcut_text(
+                    (self.snap.bindings)
+                        .first(Action::PasteFromRegister)
+                        .unwrap_or_default(),
+                );
+                if ui
+                    .add_enabled(!clips.is_empty() && !export, paste_reg)
+                    .clicked()
+                {
+                    self.open_registers(super::registers::RegisterMode::Paste);
                 }
                 let remove = egui::Button::new("Remove Attributes…");
                 if ui
@@ -2712,6 +2740,18 @@ impl Workspace {
             && !self.snap.selection.clips.is_empty()
         {
             self.open_paste_attributes(self.snap.selection.clips.clone());
+        }
+        if fired.pressed(Action::SaveToRegister) && self.snap.project.is_some() {
+            self.open_registers(super::registers::RegisterMode::Save);
+        }
+        if fired.pressed(Action::PasteFromRegister)
+            && self.effects_page.page != Page::Export
+            && !self.snap.selection.clips.is_empty()
+        {
+            self.open_registers(super::registers::RegisterMode::Paste);
+        }
+        if fired.pressed(Action::PinInspector) {
+            self.send("gui.inspector.pin", json!({}));
         }
 
         let dynamic = self.timeline.dynamic.is_some();
@@ -3840,6 +3880,7 @@ impl Workspace {
         self.sync_clips_window(&ctx);
         self.effects_search_window(&ctx);
         self.attributes_window(&ctx);
+        self.registers_window(&ctx);
         self.layout_save_window(&ctx);
         self.palette_window(&ctx);
         let panel = theme::colors().panel;

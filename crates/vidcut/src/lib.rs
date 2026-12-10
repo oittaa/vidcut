@@ -14,6 +14,7 @@ pub mod output;
 pub mod paths;
 pub mod preferences;
 pub mod queue;
+pub mod registers;
 pub mod render_caches;
 pub mod reset;
 pub mod services;

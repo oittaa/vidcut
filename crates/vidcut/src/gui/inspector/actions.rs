@@ -44,8 +44,29 @@ pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
 }
 
 impl Workspace {
+    pub(in crate::gui) fn inspector_clip_ids(&self) -> Vec<String> {
+        if let Some(id) = &self.inspector.pinned
+            && self.project().is_some_and(|p| p.clip(id).is_some())
+        {
+            return vec![id.clone()];
+        }
+        self.snap.selection.clips.clone()
+    }
+
+    pub(in crate::gui) fn inspector_selection(&self) -> (Vec<String>, Vec<String>) {
+        if let Some(id) = &self.inspector.pinned
+            && self.project().is_some_and(|p| p.clip(id).is_some())
+        {
+            return (vec![id.clone()], Vec::new());
+        }
+        (
+            self.snap.selection.clips.clone(),
+            self.snap.selection.cues.clone(),
+        )
+    }
+
     pub(super) fn chosen(&self) -> Vec<Chosen> {
-        self.chosen_of(&self.snap.selection.clips)
+        self.chosen_of(&self.inspector_clip_ids())
     }
 
     pub(super) fn chosen_of(&self, ids: &[String]) -> Vec<Chosen> {
@@ -95,7 +116,8 @@ impl Workspace {
         };
         let gained = self.inspector.gained.as_ref();
         let at = self.snap.timeline.position as f64;
-        vidcut_core::ops::linked::sounds(p, &self.snap.selection.clips)
+        let clips = self.inspector_clip_ids();
+        vidcut_core::ops::linked::sounds(p, &clips)
             .iter()
             .filter_map(|id| {
                 let c = p.clip(id)?;
@@ -122,7 +144,7 @@ impl Workspace {
     }
 
     pub(super) fn paced(&self) -> Vec<Paced> {
-        self.paced_of(&self.snap.selection.clips)
+        self.paced_of(&self.inspector_clip_ids())
     }
 
     pub(super) fn paced_of(&self, ids: &[String]) -> Vec<Paced> {

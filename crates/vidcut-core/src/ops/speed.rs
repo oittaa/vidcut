@@ -1203,7 +1203,7 @@ pub(super) fn paste(
             template.push((sec.at - src_skip, sec.speed, sec.ease));
         }
     }
-    if template.len() == 1 {
+    if template.len() == 1 || timing == KeyTiming::None {
         return change_speed(p, &takers, template[0].1, (fit, None), KeyTiming::Maintain);
     }
     let src_pace = from.pace();
@@ -1218,7 +1218,7 @@ pub(super) fn paste(
         let frozen = raw_span == 0.0;
         let dst_span = if frozen { c.duration as f64 } else { raw_span };
         let scale = match timing {
-            KeyTiming::Maintain => 1.0,
+            KeyTiming::Maintain | KeyTiming::None => 1.0,
             KeyTiming::Stretch if ripple && !frozen && src_span > 0.0 => {
                 let target_len = (from.duration as f64 * (dst_span / src_span))
                     .round()

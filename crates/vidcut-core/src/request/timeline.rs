@@ -289,6 +289,8 @@ pub enum KeyTiming {
     /// Stretch to Fit: in a paste, the same part of the length of the clip.
     /// In a speed change, the same source frames.
     Stretch,
+    /// Bake values at the clip's opening frame and paste without keyframes.
+    None,
 }
 
 /// Where `unique` puts the track and the place of a clip.

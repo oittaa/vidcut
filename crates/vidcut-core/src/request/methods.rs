@@ -3283,6 +3283,8 @@ pub enum Request {
         from: Option<ClipRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copied: Option<Vec<crate::model::TrackClip>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flags: Option<Vec<String>>,
         attributes: Vec<ClipAttribute>,
         /// Where the keyframes go in each clip. Default: `maintain`.
         #[serde(default)]
@@ -3305,6 +3307,54 @@ pub enum Request {
         /// keeps its length.
         #[serde(default)]
         ripple: bool,
+    },
+    /// List saved attribute registers (`project` stored in the project file and
+    /// `global` stored in `registers.json`). Both scopes return when `scope` is
+    /// omitted and a project is open.
+    #[serde(rename = "registers.list")]
+    RegistersList {
+        #[serde(default)]
+        scope: Option<crate::registers::RegisterScope>,
+    },
+    /// Save attributes from a clip into persistent register `slot` (`1` to `5`).
+    /// In the running GUI, `clip` defaults to the first selected clip.
+    #[serde(rename = "registers.save")]
+    RegistersSave {
+        slot: u8,
+        #[serde(default)]
+        scope: crate::registers::RegisterScope,
+        #[serde(default)]
+        clip: Option<ClipRef>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        attributes: Option<Vec<ClipAttribute>>,
+        #[serde(default)]
+        keyframes: Option<KeyTiming>,
+        #[serde(default)]
+        ripple: Option<bool>,
+    },
+    /// Paste attributes from persistent register `slot` (`1` to `5`) onto
+    /// `clips`, optionally overriding `attributes`, `keyframes`, or `ripple`.
+    #[serde(rename = "registers.paste")]
+    RegistersPaste {
+        slot: u8,
+        #[serde(default)]
+        scope: crate::registers::RegisterScope,
+        clips: OneOrMany<ClipRef>,
+        #[serde(default)]
+        attributes: Option<Vec<ClipAttribute>>,
+        #[serde(default)]
+        keyframes: Option<KeyTiming>,
+        #[serde(default)]
+        ripple: Option<bool>,
+    },
+    /// Clear persistent register `slot` (`1` to `5`).
+    #[serde(rename = "registers.clear")]
+    RegistersClear {
+        slot: u8,
+        #[serde(default)]
+        scope: crate::registers::RegisterScope,
     },
     /// Link clips: they become one link group and act as one clip in an
     /// edit. A clip leaves the group that it was in. A group with one clip
@@ -8207,6 +8257,15 @@ pub enum Request {
     /// Reset workspace panels and splitters to their default arrangement.
     #[serde(rename = "gui.layout.reset")]
     GuiLayoutReset {},
+    /// Pin or unpin the Inspector to a clip; toggles the active selection
+    /// when `pinned` is omitted.
+    #[serde(rename = "gui.inspector.pin")]
+    GuiInspectorPin {
+        #[serde(default)]
+        clip: Option<ClipRef>,
+        #[serde(default)]
+        pinned: Option<bool>,
+    },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit

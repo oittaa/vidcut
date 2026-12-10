@@ -105,6 +105,10 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
     ("clip.remove_attributes", &["clips"]),
+    ("registers.list", &[]),
+    ("registers.save", &["slot"]),
+    ("registers.paste", &["slot", "clips"]),
+    ("registers.clear", &["slot"]),
     ("keyframes.list", &["clips"]),
     ("keyframes.add", &["clips"]),
     ("keyframes.add_audio", &["clips"]),
@@ -373,6 +377,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.layout.save", &["name"]),
     ("gui.layout.load", &["name"]),
     ("gui.layout.delete", &["name"]),
+    ("gui.inspector.pin", &["clip"]),
     ("gui.trim_editor", &["at"]),
 ];
 
@@ -475,6 +480,10 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     ("grade.window", "Windows of the correctors of a grade"),
     (
+        "gui.inspector",
+        "Lock or unlock the active clip target of the Inspector",
+    ),
+    (
         "gui.layout",
         "Lock panels and save, load, delete, or reset workspace layout presets",
     ),
@@ -549,6 +558,10 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     ("presets", "Export presets: built-in and your own"),
     ("project", "Project files and settings"),
+    (
+        "registers",
+        "Saved clip attribute presets in project or global slots 1 to 5",
+    ),
     (
         "proxy",
         "Playback proxies: smaller copies the preview plays",

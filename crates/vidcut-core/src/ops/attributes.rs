@@ -1,3 +1,4 @@
+use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, scaled};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
@@ -138,7 +139,7 @@ fn timed(from: &Clip, to: &Clip, timing: KeyTiming) -> (impl Fn(i64) -> i64 + us
     let a = from.content_at(from.start);
     let b = to.content_at(to.start);
     let ratio = match timing {
-        KeyTiming::Maintain => 1.0,
+        KeyTiming::Maintain | KeyTiming::None => 1.0,
         KeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
     };
     (
@@ -147,14 +148,40 @@ fn timed(from: &Clip, to: &Clip, timing: KeyTiming) -> (impl Fn(i64) -> i64 + us
     )
 }
 
+fn baked_picture(p: &Project, from: &Clip) -> Picture {
+    let mut pic: Picture = from
+        .picture
+        .as_deref()
+        .cloned()
+        .unwrap_or_default()
+        .sampled(from.content_at(from.start) as f64);
+    if let Some(g) = &mut pic.grade {
+        g.clear_keys();
+    }
+    if let Some(mut comp) = pic.composition {
+        let cf = opening(p, from) as f64;
+        for n in &mut comp.nodes {
+            *n = n.sampled(cf);
+        }
+        pic.composition = Some(comp);
+    }
+    pic
+}
+
 fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], timing: KeyTiming) {
     let Some(first) = from.first() else {
         return;
     };
     let from = (first, heard(from));
     let (conv, ratio) = timed(from.0, to, timing);
-    let mut moved = from.0.picture.clone().unwrap_or_default();
-    moved.scale_times(&conv, &|_| ratio);
+    let moved = match timing {
+        KeyTiming::None => baked_picture(p, from.0),
+        _ => {
+            let mut m: Picture = from.0.picture.as_deref().cloned().unwrap_or_default();
+            m.scale_times(&conv, &|_| ratio);
+            m
+        }
+    };
     let shows = takes(p, ti, to).is_ok();
     let made = shows && !to.generates();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
@@ -196,8 +223,14 @@ fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], t
                 };
                 match attribute {
                     A::Volume => {
-                        sound.gain_db = had.gain_db;
-                        sound.gain_keys = scaled(&had.gain_keys, conv, ratio);
+                        if timing == KeyTiming::None {
+                            sound.gain_db =
+                                source.gain_at(source.start as f64).unwrap_or(had.gain_db);
+                            sound.gain_keys.clear();
+                        } else {
+                            sound.gain_db = had.gain_db;
+                            sound.gain_keys = scaled(&had.gain_keys, conv, ratio);
+                        }
                     }
                     A::AudioEffects => {
                         sound.compressor.clone_from(&had.compressor);
@@ -309,6 +342,18 @@ pub fn paste(
     timing: KeyTiming,
     ripple: bool,
 ) -> Result<()> {
+    paste_with_flags(p, from, ids, attributes, timing, ripple, None)
+}
+
+pub fn paste_with_flags(
+    p: &mut Project,
+    from: &[Clip],
+    ids: &[String],
+    attributes: &[ClipAttribute],
+    timing: KeyTiming,
+    ripple: bool,
+    flags_override: Option<&[String]>,
+) -> Result<()> {
     if (attributes.iter()).any(|a| matches!(a, A::VoiceIsolation | A::DialogueLeveler)) {
         return Err(Error::usage(
             "voice_isolation and dialogue_leveler go only to clip.remove_attributes",
@@ -320,8 +365,10 @@ pub fn paste(
     let src_flags = attributes
         .contains(&A::Flags)
         .then(|| {
-            from.iter()
-                .find_map(|c| p.media(&c.media).map(|m| m.flags.clone()))
+            flags_override.map(ToOwned::to_owned).or_else(|| {
+                from.iter()
+                    .find_map(|c| p.media(&c.media).map(|m| m.flags.clone()))
+            })
         })
         .flatten();
     if attributes.contains(&A::Speed) && first.takes_speed() {
@@ -619,5 +666,63 @@ mod tests {
         assert_eq!(gv.speed_at(gv.start + 34), 2.0);
         assert_eq!(ga.speed_at(ga.start + 33), 1.0);
         assert_eq!(ga.speed_at(ga.start + 34), 2.0);
+    }
+
+    #[test]
+    fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        let a = f.append("m1", 0, 100);
+        let a1 = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+        let b = f.append("m2", 0, 100);
+        f.ok(json!({
+            "method": "clip.set",
+            "params": { "clips": [a], "gain_db": -6.0 }
+        }));
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [a], "param": "opacity", "at": "0f", "value": 0.4 }
+        }));
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [a], "param": "opacity", "at": "50f", "value": 0.9 }
+        }));
+        f.ok(json!({
+            "method": "keyframes.add_audio",
+            "params": { "clips": [a1], "at": "0f" }
+        }));
+        f.ok(json!({
+            "method": "keyframes.add_audio",
+            "params": { "clips": [a1], "at": "50f" }
+        }));
+        f.ok(json!({
+            "method": "clip.set",
+            "params": { "clips": [a], "at": "50f", "gain_db": 3.0 }
+        }));
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [a], "param": "speed", "at": "50f" }
+        }));
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [a], "at": "0f", "speed": 1.5, "ripple": false }
+        }));
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [b],
+                "from": a,
+                "attributes": ["opacity", "volume", "speed"],
+                "keyframes": "none"
+            }
+        }));
+        let p = f.editor.project();
+        let gb = p.clip(&b).unwrap();
+        let pic = gb.picture.as_ref().unwrap();
+        assert_eq!(pic.opacity, Some(0.4));
+        assert!(pic.opacity_keys.is_empty());
+        let aud = p.track("A1").unwrap().clips[1].audio.as_ref().unwrap();
+        assert_eq!(aud.gain_db, -6.0);
+        assert!(aud.gain_keys.is_empty());
+        assert_eq!(gb.constant_speed(), Some(1.5));
     }
 }

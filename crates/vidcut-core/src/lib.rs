@@ -51,6 +51,7 @@ pub mod plugins;
 pub mod preferences;
 pub mod preview;
 pub mod reframe;
+pub mod registers;
 pub mod render;
 pub mod render_cache;
 pub mod request;

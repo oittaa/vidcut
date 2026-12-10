@@ -199,6 +199,9 @@ actions! {
     Paste "paste",
     PasteInsert "paste_insert",
     PasteAttributes "paste_attributes",
+    SaveToRegister "save_to_register",
+    PasteFromRegister "paste_from_register",
+    PinInspector "pin_inspector",
     PictureOff "picture_off",
     CutToAngle1 "cut_to_angle_1",
     CutToAngle2 "cut_to_angle_2",
@@ -1713,6 +1716,31 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some(
             "Opens Paste Attributes for the selected clips: the chosen parts of the first copied clip go to them.",
         ),
+    ),
+    own(
+        Clips,
+        Action::SaveToRegister,
+        &["Ctrl+Alt+Shift+C"],
+        "Save to register",
+        Some(
+            "Opens Attribute Registers to save the selected clip's attributes into a persistent slot.",
+        ),
+    ),
+    own(
+        Clips,
+        Action::PasteFromRegister,
+        &["Ctrl+Alt+Shift+V"],
+        "Paste from register",
+        Some(
+            "Opens Attribute Registers to paste attributes from a saved slot onto selected clips.",
+        ),
+    ),
+    own(
+        Clips,
+        Action::PinInspector,
+        &[],
+        "Pin inspector",
+        Some("Locks the Inspector to the active clip so selection changes do not retarget it."),
     ),
     own(
         Clips,

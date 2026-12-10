@@ -240,6 +240,7 @@ struct Live {
     open_timeline: Option<(PathBuf, String)>,
     timeline_base: Option<TimelineBase>,
     source_cache: Option<SourceCache>,
+    registers: Arc<snapshot::RegistersSnapshot>,
     render: render_cache::Background,
     drops: drops::Drops,
 }
@@ -1125,6 +1126,18 @@ impl Live {
             layout_prefs_rev: self.layout_prefs_rev,
             history_preview: self.history_preview.clone(),
             flash: self.flash.clone(),
+            registers: self.registers.clone(),
+        }
+    }
+
+    pub(super) fn refresh_registers(&mut self) {
+        let store = self.project.as_ref().map(|o| &o.store);
+        let (project, global) =
+            crate::registers::load_summaries(store, &crate::paths::config_dir());
+        let next = snapshot::RegistersSnapshot { project, global };
+        if *self.registers != next {
+            self.registers = Arc::new(next);
+            self.dirty = true;
         }
     }
 

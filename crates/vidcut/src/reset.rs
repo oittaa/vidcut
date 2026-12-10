@@ -39,6 +39,7 @@ pub fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
                 "LUT",
                 "layouts",
                 "voices.json",
+                "registers.json",
             ]
             .map(|d| dirs.config.join(d)),
         );

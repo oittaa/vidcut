@@ -1425,6 +1425,189 @@ impl Live {
                     })))
                 })
             }
+            Request::GuiInspectorPin { clip, pinned } => {
+                let p = self.project.as_ref().map(|o| o.project());
+                let cur = self.renderer.gui_state().and_then(|s| s.pinned_clip);
+                let playhead = Some(self.player.position(TIMELINE));
+                let target: Option<String> = match pinned {
+                    Some(false) => None,
+                    Some(true) => {
+                        let Some(p) = p else {
+                            return Step::Now(Err(no_project()));
+                        };
+                        match clip {
+                            Some(cref) => {
+                                let id = match vidcut_core::editor::resolve_clip(p, &cref, playhead)
+                                {
+                                    Ok(id) => id,
+                                    Err(e) => return Step::Now(Err(e)),
+                                };
+                                Some(id)
+                            }
+                            None => match self.selection.clips.first().cloned() {
+                                Some(id) => Some(id),
+                                None => {
+                                    return Step::Now(Err(Error::usage("no clip selected to pin")));
+                                }
+                            },
+                        }
+                    }
+                    None => match clip {
+                        Some(cref) => {
+                            let Some(p) = p else {
+                                return Step::Now(Err(no_project()));
+                            };
+                            let id = match vidcut_core::editor::resolve_clip(p, &cref, playhead) {
+                                Ok(id) => id,
+                                Err(e) => return Step::Now(Err(e)),
+                            };
+                            if cur.as_deref() == Some(id.as_str()) {
+                                None
+                            } else {
+                                Some(id)
+                            }
+                        }
+                        None => {
+                            if cur.is_some() {
+                                None
+                            } else {
+                                let Some(id) = self.selection.clips.first().cloned() else {
+                                    return Step::Now(Err(Error::usage("no clip selected to pin")));
+                                };
+                                Some(id)
+                            }
+                        }
+                    },
+                };
+                if envelope.dry_run {
+                    let mut r = answer(json!({
+                        "pinned": target.is_some(),
+                        "clip": target,
+                    }));
+                    r.dry_run = true;
+                    return Step::Now(Ok(r));
+                }
+                self.gui_change(vec![GuiChange::InspectorPin(target)], |s| {
+                    json!({
+                        "pinned": s.pinned_clip.is_some(),
+                        "clip": s.pinned_clip,
+                    })
+                })
+            }
+            Request::RegistersList { scope } => {
+                let store = self.project.as_ref().map(|o| &o.store);
+                Step::Now(
+                    crate::registers::list(store, scope, &crate::paths::config_dir()).map(answer),
+                )
+            }
+            Request::RegistersSave {
+                slot,
+                scope,
+                clip,
+                name,
+                attributes,
+                keyframes,
+                ripple,
+            } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let playhead = Some(self.player.position(TIMELINE));
+                let clip_id = match clip {
+                    Some(cref) => {
+                        match vidcut_core::editor::resolve_clip(open.project(), &cref, playhead) {
+                            Ok(id) => id,
+                            Err(e) => return Step::Now(Err(e)),
+                        }
+                    }
+                    None => match self.selection.clips.first().cloned() {
+                        Some(id) => id,
+                        None => {
+                            return Step::Now(Err(Error::usage("no clip selected to save")));
+                        }
+                    },
+                };
+                let (reply, updated) = match crate::registers::save(
+                    Some(&open.store),
+                    open.project(),
+                    &crate::paths::config_dir(),
+                    slot,
+                    scope,
+                    &clip_id,
+                    name,
+                    attributes,
+                    keyframes.unwrap_or_default(),
+                    ripple.unwrap_or(false),
+                    envelope.dry_run,
+                ) {
+                    Ok(res) => res,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                if let Some(list) = updated {
+                    let regs = Arc::make_mut(&mut self.registers);
+                    match scope {
+                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
+                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
+                    }
+                    self.dirty = true;
+                }
+                let mut r = answer(reply);
+                r.dry_run = envelope.dry_run;
+                Step::Now(Ok(r))
+            }
+            Request::RegistersPaste {
+                slot,
+                scope,
+                clips,
+                attributes,
+                keyframes,
+                ripple,
+            } => {
+                let store = self.project.as_ref().map(|o| &o.store);
+                let (next, meta) = match crate::registers::paste_envelope(
+                    store,
+                    &crate::paths::config_dir(),
+                    (envelope.if_rev, envelope.dry_run, envelope.client),
+                    slot,
+                    scope,
+                    clips,
+                    attributes.as_deref(),
+                    keyframes,
+                    ripple,
+                ) {
+                    Ok(res) => res,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                let res = self.edit(next, job.origin).map(|mut r| {
+                    r.result = meta;
+                    r
+                });
+                Step::Now(res)
+            }
+            Request::RegistersClear { slot, scope } => {
+                let store = self.project.as_ref().map(|o| &o.store);
+                let (reply, updated) = match crate::registers::clear(
+                    store,
+                    &crate::paths::config_dir(),
+                    slot,
+                    scope,
+                    envelope.dry_run,
+                ) {
+                    Ok(res) => res,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                if let Some(list) = updated {
+                    let regs = Arc::make_mut(&mut self.registers);
+                    match scope {
+                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
+                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
+                    }
+                    self.dirty = true;
+                }
+                let mut r = answer(reply);
+                r.dry_run = envelope.dry_run;
+                Step::Now(Ok(r))
+            }
             Request::GuiTrimEditor {
                 at,
                 track,

@@ -268,6 +268,7 @@ pub struct Inspector {
     pub(super) timeline: vidcut_core::model::TimelineSpace,
     pub(in crate::gui) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,
+    pub(in crate::gui) pinned: Option<String>,
 }
 
 impl Inspector {

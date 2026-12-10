@@ -1861,6 +1861,58 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 .unwrap_or("default");
             println!("ok {method} {name}");
         }
+        "gui.inspector.pin" => {
+            if v["pinned"] == true {
+                println!(
+                    "inspector pinned to {}",
+                    v["clip"].as_str().unwrap_or("selection")
+                );
+            } else {
+                println!("inspector unpinned");
+            }
+        }
+        "registers.list" => {
+            for (scope, key) in [("project", "project"), ("global", "global")] {
+                let Some(slots) = v[key].as_array() else {
+                    continue;
+                };
+                for entry in slots {
+                    let slot = entry["slot"].as_u64().unwrap_or_default();
+                    if entry["filled"] == true {
+                        let attrs = entry["attributes"].as_array().map_or(0, Vec::len);
+                        println!(
+                            "  {scope:<7} #{slot}  {:<24} ({attrs} attr, {})",
+                            entry["name"].as_str().unwrap_or_default(),
+                            entry["keyframes"].as_str().unwrap_or("maintain")
+                        );
+                    } else {
+                        println!("  {scope:<7} #{slot}  <empty>");
+                    }
+                }
+            }
+        }
+        "registers.save" => {
+            println!(
+                "saved {} register #{}: {}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default(),
+                v["name"].as_str().unwrap_or_default()
+            );
+        }
+        "registers.paste" => {
+            println!(
+                "pasted {} register #{}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default()
+            );
+        }
+        "registers.clear" => {
+            println!(
+                "cleared {} register #{}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default()
+            );
+        }
         "gui.state"
         | "gui.show"
         | "gui.close"

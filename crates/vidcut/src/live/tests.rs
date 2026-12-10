@@ -1002,3 +1002,73 @@ fn selection_and_cut_ranges_clear_stale_ranges() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    call(&handle, "edit.split", json!({ "at": "30f" }));
+    let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
+    let c1 = p0.tracks[0].clips[0].id.clone();
+    let c2 = p0.tracks[0].clips[1].id.clone();
+    call(
+        &handle,
+        "clip.set",
+        json!({ "clips": [c1], "opacity": 0.35 }),
+    );
+    call(
+        &handle,
+        "keyframes.add",
+        json!({ "clips": [c1], "param": "opacity", "at": "0f", "value": 0.35 }),
+    );
+    call(
+        &handle,
+        "keyframes.add",
+        json!({ "clips": [c1], "param": "opacity", "at": "20f", "value": 0.8 }),
+    );
+    call(
+        &handle,
+        "registers.save",
+        json!({ "slot": 1, "scope": "project", "clip": c1, "attributes": ["opacity"] }),
+    );
+    let listed = call(&handle, "registers.list", json!({ "scope": "project" }));
+    assert_eq!(listed["project"][0]["filled"], json!(true));
+    assert!(handle.snapshot().registers.project[0].filled);
+    call(
+        &handle,
+        "registers.paste",
+        json!({ "slot": 1, "scope": "project", "clips": [c2], "keyframes": "none" }),
+    );
+    let p1 = handle.snapshot().project.as_ref().unwrap().project.clone();
+    let pasted = p1.clip(&c2).unwrap().picture.as_ref().unwrap();
+    assert_eq!(pasted.opacity, Some(0.35));
+    assert!(pasted.opacity_keys.is_empty());
+    call(&handle, "history.undo", json!({}));
+    let p2 = handle.snapshot().project.as_ref().unwrap().project.clone();
+    assert_eq!(
+        p2.clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .and_then(|q| q.opacity),
+        None
+    );
+    call(
+        &handle,
+        "registers.clear",
+        json!({ "slot": 1, "scope": "project" }),
+    );
+    assert!(!handle.snapshot().registers.project[0].filled);
+    let mut pin_env = Envelope::new(Request::GuiInspectorPin {
+        clip: Some(c1.clone()),
+        pinned: Some(true),
+    });
+    pin_env.dry_run = true;
+    let pin_res = handle
+        .call(pin_env, Origin::Ipc, None, &mut |_| true)
+        .unwrap()
+        .result;
+    assert_eq!(pin_res, json!({ "pinned": true, "clip": c1 }));
+    handle.shutdown();
+    thread.join().unwrap();
+}

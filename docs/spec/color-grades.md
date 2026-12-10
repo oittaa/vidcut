@@ -100,6 +100,9 @@
   - A generator takes no effects, grade or composition.
   - A copied speed with keyframes pastes onto target clips with Maintain Timing or Stretch to Fit, and with Ripple Timeline on or off.
   - Clip Color gives the color that the copied clip shows.
+  - Keyframes also has None, which bakes the source clip's frame values statically with no keyframes.
+  - Edit menu has Save to Register (`Ctrl+Alt+Shift+C`) and Paste from Register (`Ctrl+Alt+Shift+V`) for slots 1 to 5.
+  - Project registers persist in the `.vidcut` file, and Global registers persist in `registers.json`.
 
 ### 8.31 Gallery and Apply Grade (pp. 3050, 3332–3348, 3361–3366, 3400, 3405)
 

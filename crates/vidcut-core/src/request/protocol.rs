@@ -272,6 +272,7 @@ impl Request {
                 | Self::GuiLayoutLoad { .. }
                 | Self::GuiLayoutDelete { .. }
                 | Self::GuiLayoutReset {}
+                | Self::GuiInspectorPin { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }
@@ -341,6 +342,13 @@ impl Request {
                 | Self::VoicesList {}
                 | Self::VoicesRename { .. }
                 | Self::VoicesRemove { .. }
+                | Self::RegistersList {
+                    scope: None | Some(crate::registers::RegisterScope::Global),
+                }
+                | Self::RegistersClear {
+                    scope: crate::registers::RegisterScope::Global,
+                    ..
+                }
         )
     }
 
@@ -476,6 +484,9 @@ impl Request {
                     | Self::VoicesSave { .. }
                     | Self::VoicesRename { .. }
                     | Self::VoicesRemove { .. }
+                    | Self::RegistersList { .. }
+                    | Self::RegistersSave { .. }
+                    | Self::RegistersClear { .. }
             )
     }
 

@@ -955,8 +955,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn inspector_saw_selection(&mut self) {
-        let s = &self.snap.selection;
-        self.inspector.seen = Some((s.clips.clone(), s.cues.clone()));
+        self.inspector.seen = Some(self.inspector_selection());
     }
 
     pub(in crate::gui) fn inspect_audio_track(
@@ -984,6 +983,11 @@ impl Workspace {
     }
 
     pub(super) fn follow_selection(&mut self) {
+        if let Some(id) = &self.inspector.pinned
+            && !self.project().is_some_and(|p| p.clip(id).is_some())
+        {
+            self.inspector.pinned = None;
+        }
         let picked = self.mixer.picked_track.take();
         let next = next_audio_track(
             picked,
@@ -999,12 +1003,14 @@ impl Workspace {
             self.inspector.audio_track = Some(id);
             self.close_track_form();
         }
-        let s = &self.snap.selection;
-        let now = (s.clips.clone(), s.cues.clone());
+        let now = self.inspector_selection();
         if self.inspector.seen.as_ref() == Some(&now) {
             return;
         }
-        if self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
+        if self.inspector.pinned.is_none()
+            && self.inspector.seen.is_some()
+            && (!now.0.is_empty() || !now.1.is_empty())
+        {
             self.inspector.audio_track = None;
         }
         let title = self.project_shared().and_then(|p| {
@@ -1155,6 +1161,27 @@ impl Workspace {
                     });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let pinned = self.inspector.pinned.is_some();
+                    if ui
+                        .add(egui::Button::selectable(
+                            pinned,
+                            egui_phosphor::regular::PUSH_PIN,
+                        ))
+                        .on_hover_text(if pinned {
+                            "Unpin Inspector"
+                        } else {
+                            "Pin Inspector"
+                        })
+                        .clicked()
+                    {
+                        self.send(
+                            "gui.inspector.pin",
+                            json!({
+                                "clip": (!pinned).then_some(first.id.as_str()),
+                                "pinned": !pinned,
+                            }),
+                        );
+                    }
                     if chosen.len() > 1 {
                         ui.label(dim(format!("{} clips selected", chosen.len())));
                     }

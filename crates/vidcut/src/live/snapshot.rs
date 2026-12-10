@@ -264,6 +264,12 @@ impl SourceGenerator {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RegistersSnapshot {
+    pub project: Vec<vidcut_core::registers::RegisterSummary>,
+    pub global: Vec<vidcut_core::registers::RegisterSummary>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub seq: u64,
@@ -365,6 +371,7 @@ pub struct Snapshot {
     pub layout_prefs_rev: u64,
     pub history_preview: Option<Arc<HistoryPreview>>,
     pub flash: Option<Arc<Flash>>,
+    pub registers: Arc<RegistersSnapshot>,
 }
 
 impl Snapshot {
