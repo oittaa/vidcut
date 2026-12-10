@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use super::keyframes::{Pick, picked_as};
 use super::{
     Edge, Refit, change_speed, check_source, clear_range, fitting, group_with_links,
     grouped_by_end, linked, plain_speed_edit, repaced, retimed, ripple_tail_group_across,
-    split_clip,
+    split_clip, stretch_clip_keys,
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
@@ -827,37 +829,27 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     Ok(())
 }
 
-struct KeptKeys {
-    picture: Option<crate::shared::Shared<crate::model::Picture>>,
-    versions: Option<crate::model::GradeVersions>,
-    audio: Option<(Vec<crate::model::Keyframe>, Vec<crate::model::Keyframe>)>,
-}
-
-fn keep_keys(c: &Clip, timing: KeyTiming) -> Option<KeptKeys> {
-    (timing == KeyTiming::Maintain).then(|| KeptKeys {
-        picture: c.picture.clone(),
-        versions: c.versions.clone(),
-        audio: c
-            .audio
-            .as_ref()
-            .map(|a| (a.gain_keys.clone(), a.pan_keys.clone())),
-    })
-}
-
-fn restore_keys(p: &mut Project, cid: &str, kept: Option<KeptKeys>) {
-    let Some(kept) = kept else {
-        return;
-    };
-    let Ok((ti, ci)) = super::locate(p, cid) else {
-        return;
-    };
-    let clip = &mut p.tracks[ti].clips[ci];
-    clip.picture = kept.picture;
-    clip.versions = kept.versions;
-    if let (Some(a), Some((gain, pan))) = (clip.audio.as_mut(), kept.audio) {
-        a.gain_keys = gain;
-        a.pan_keys = pan;
+fn stretch_delta_for(c: &Clip, grip: Grip, lead_dur: i64, lead_d: i64) -> i64 {
+    if c.duration == lead_dur {
+        return lead_d;
     }
+    let ratio = match grip {
+        Grip::Tail => (lead_dur + lead_d) as f64 / lead_dur.max(1) as f64,
+        Grip::Head => (lead_dur - lead_d) as f64 / lead_dur.max(1) as f64,
+        Grip::Key(_) => 1.0,
+    };
+    let want = (c.duration as f64 * ratio).round().max(1.0) as i64;
+    match grip {
+        Grip::Tail => want - c.duration,
+        Grip::Head => c.duration - want,
+        Grip::Key(_) => 0,
+    }
+}
+
+fn head_overflows(p: &Project, targets: &[String], lead_dur: i64, d: i64) -> bool {
+    targets.iter().any(|cid| {
+        clip_of(p, cid).is_ok_and(|c| c.start + stretch_delta_for(&c, Grip::Head, lead_dur, d) < 0)
+    })
 }
 
 pub fn rate_stretch(
@@ -869,8 +861,10 @@ pub fn rate_stretch(
     timing: KeyTiming,
 ) -> Result<()> {
     let lead = clip_of(p, id)?;
+    let rippling = matches!(fit, Refit::Ripple | Refit::RippleAcross);
     let (grip, raw_d) = match edge {
         Edge::Tail => (Grip::Tail, (to - lead.start).max(1) - lead.duration),
+        Edge::Head if rippling => (Grip::Head, to.min(lead.end() - 1) - lead.start),
         Edge::Head => (Grip::Head, to.clamp(0, lead.end() - 1) - lead.start),
     };
     let linked_ids = linked::with_ties(p, std::slice::from_ref(&lead.id));
@@ -878,19 +872,34 @@ pub fn rate_stretch(
         .into_iter()
         .filter(|cid| clip_of(p, cid).is_ok())
         .collect();
-    let (mut lo, mut hi) = (i64::MIN / 4, i64::MAX / 4);
+    let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+    let (mut lo, mut hi) = if rippling && grip == Grip::Head {
+        (i64::MIN / 4, lead.duration - 1)
+    } else {
+        room(&lead, grip)
+    };
     for cid in &targets {
         let (ti, _) = super::locate(p, cid)?;
         if p.tracks[ti].locked {
             return Err(Error::invalid(format!("{} is locked", p.tracks[ti].id)));
         }
         let c = clip_of(p, cid)?;
-        let (a, b) = if fit != Refit::Overwrite && grip == Grip::Head {
-            (i64::MIN / 4, c.duration - 1)
+        if grip == Grip::Head {
+            let max_d = (c.duration as f64 - 1.0) * lead.duration as f64 / c.duration.max(1) as f64;
+            hi = hi.min(max_d.floor() as i64);
+            if !rippling {
+                if c.duration == lead.duration {
+                    lo = lo.max(-c.start);
+                } else {
+                    let max_dur =
+                        (c.end() as f64) * lead.duration as f64 / c.duration.max(1) as f64;
+                    lo = lo.max(lead.duration - max_dur.floor() as i64);
+                }
+            }
         } else {
-            room(&c, grip)
-        };
-        (lo, hi) = (lo.max(a), hi.min(b));
+            let min_d = (1.0 - c.duration as f64) * lead.duration as f64 / c.duration.max(1) as f64;
+            lo = lo.max(min_d.ceil() as i64);
+        }
     }
     if lo > hi {
         return Err(Error::invalid(format!(
@@ -898,64 +907,95 @@ pub fn rate_stretch(
             lead.id
         )));
     }
-    let d = raw_d.clamp(lo, hi);
+    let mut d = raw_d.clamp(lo, hi);
+    if !rippling && grip == Grip::Head {
+        while d < hi && head_overflows(p, &targets, lead.duration, d) {
+            d += 1;
+        }
+    }
     if d == 0 {
         return Ok(());
     }
+    let olds: Vec<Clip> = targets.iter().filter_map(|cid| q_clip(p, cid)).collect();
+    let same_durs = olds.iter().all(|c| c.duration == lead.duration);
     let mut q = p.clone();
     if fit == Refit::RippleAcross {
         for group in grouped_by_end(&q, &targets)? {
             let mut trims = Vec::new();
             for (cid, is_lead) in group_with_links(&q, &group) {
+                if !target_set.contains(cid.as_str()) {
+                    continue;
+                }
                 let Some(c) = q.clip(&cid).cloned() else {
                     continue;
                 };
-                let mut n = moved(&q, &c, grip, d, false)?;
+                let cd = stretch_delta_for(&c, grip, lead.duration, d);
+                let mut n = moved(&q, &c, grip, cd, false)?;
                 let want = n.duration;
                 (n.start, n.duration) = (c.start, c.duration);
-                let kept = keep_keys(&c, timing);
                 let lo = repaced(&mut q, &c, n, want, "while rate-stretching")?;
-                restore_keys(&mut q, &cid, kept);
-                if is_lead && lo != c.duration {
+                if (is_lead || !same_durs) && lo != c.duration {
                     trims.push((cid, lo - c.duration));
                 }
             }
             ripple_tail_group_across(&mut q, &trims)?;
         }
-        *p = q;
-        return Ok(());
-    }
-    for (cid, is_lead) in latest_first(&q, &targets) {
-        let c = clip_of(&q, &cid)?;
-        let mut n = moved(&q, &c, grip, d, false)?;
-        let kept = keep_keys(&c, timing);
-        match fit {
-            Refit::Ripple => {
+    } else if fit == Refit::Ripple && !same_durs {
+        linked::apart(&mut q, true, &targets, |q| {
+            for (cid, _) in latest_first(q, &targets) {
+                let c = clip_of(q, &cid)?;
+                let cd = stretch_delta_for(&c, grip, lead.duration, d);
+                let mut n = moved(q, &c, grip, cd, false)?;
                 let want = n.duration;
                 (n.start, n.duration) = (c.start, c.duration);
-                if is_lead {
-                    retimed(&mut q, &c, n, want, fit, "while rate-stretching")?;
-                } else {
-                    repaced(&mut q, &c, n, want, "while rate-stretching")?;
-                }
+                retimed(q, &c, n, want, fit, "while rate-stretching")?;
             }
-            _ => {
-                if n.start < 0 {
-                    return Err(Error::invalid(format!("{} would start before 0", c.id)));
+            Ok(())
+        })?;
+    } else {
+        for (cid, is_lead) in latest_first(&q, &targets) {
+            if !target_set.contains(cid.as_str()) {
+                continue;
+            }
+            let c = clip_of(&q, &cid)?;
+            let cd = stretch_delta_for(&c, grip, lead.duration, d);
+            let mut n = moved(&q, &c, grip, cd, false)?;
+            match fit {
+                Refit::Ripple => {
+                    let want = n.duration;
+                    (n.start, n.duration) = (c.start, c.duration);
+                    if is_lead {
+                        retimed(&mut q, &c, n, want, fit, "while rate-stretching")?;
+                    } else {
+                        repaced(&mut q, &c, n, want, "while rate-stretching")?;
+                    }
                 }
-                let got = placed(&mut q, &c, n, "while rate-stretching")?;
-                if got < 0 && is_lead {
-                    return Err(Error::invalid(format!(
-                        "{} has no media to play while rate-stretching",
-                        c.id
-                    )));
+                _ => {
+                    if n.start < 0 {
+                        return Err(Error::invalid(format!("{} would start before 0", c.id)));
+                    }
+                    let got = placed(&mut q, &c, n, "while rate-stretching")?;
+                    if got < 0 && is_lead {
+                        return Err(Error::invalid(format!(
+                            "{} has no media to play while rate-stretching",
+                            c.id
+                        )));
+                    }
                 }
             }
         }
-        restore_keys(&mut q, &cid, kept);
+    }
+    if timing == KeyTiming::Stretch {
+        for old in &olds {
+            stretch_clip_keys(&mut q, old, &old.id)?;
+        }
     }
     *p = q;
     Ok(())
+}
+
+fn q_clip(p: &Project, id: &str) -> Option<Clip> {
+    clip_of(p, id).ok()
 }
 
 fn placed(p: &mut Project, c: &Clip, mut n: Clip, how: &str) -> Result<i64> {
@@ -1429,5 +1469,107 @@ mod tests {
             "method": "edit.rate_stretch",
             "params": {"clip": sid, "edge": "tail", "to": "200f"}
         }));
+    }
+
+    #[test]
+    fn rate_stretch_maintain_and_stretch_keyframes_on_retimed_clip() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 50, 150);
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "edit.change_speed",
+            json!({"clips": [v], "speed": 2.0, "ripple": true}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "zoom", "at": "25f", "value": 1.5}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [a], "param": "volume", "at": "25f", "value": -6.0}),
+        );
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "tail", "to": "100f", "ripple": false, "keyframes": "maintain"}),
+        );
+        let p = f.editor.project();
+        let scale = &p.clip(&v).unwrap().picture.as_ref().unwrap().zoom_keys;
+        let vol = &p.clip(&a).unwrap().audio.as_ref().unwrap().gain_keys;
+        assert!((p.clip(&v).unwrap().key_time(scale[0].frame) - 25.0).abs() < 1e-6);
+        assert!((p.clip(&a).unwrap().key_time(vol[0].frame) - 25.0).abs() < 1e-6);
+        f.ok(json!({"method": "history.undo"}));
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "tail", "to": "100f", "ripple": false, "keyframes": "stretch"}),
+        );
+        let p = f.editor.project();
+        let vc = p.clip(&v).unwrap();
+        let ac = p.clip(&a).unwrap();
+        assert!((vc.key_time(vc.picture.as_ref().unwrap().zoom_keys[0].frame) - 50.0).abs() < 1e-6);
+        assert!((ac.key_time(ac.audio.as_ref().unwrap().gain_keys[0].frame) - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rate_stretch_across_ripples_even_when_ripple_setting_is_off() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.ok(json!({"method": "project.set", "params": {"ripple_on": false}}));
+        let c1 = f.append("m1", 0, 100);
+        let c2 = f.append("m1", 100, 150);
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": c1, "edge": "tail", "to": "150f", "across": true}),
+        );
+        assert_eq!(f.editor.project().clip(&c2).unwrap().start, 150);
+    }
+
+    #[test]
+    fn rate_stretch_head_ripple_at_zero_alone_and_linked_lj_cut() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 100);
+        let a = audio_id(&f, 0);
+        f.append("m1", 100, 150);
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "head", "to": "-50f", "ripple": true, "alone": true}),
+        );
+        let p = f.editor.project();
+        assert_eq!(
+            (p.clip(&v).unwrap().start, p.clip(&v).unwrap().duration),
+            (0, 150)
+        );
+        assert_eq!(p.clip(&a).unwrap().duration, 100);
+        f.ok(json!({"method": "history.undo"}));
+        req(
+            &mut f,
+            "edit.move",
+            json!({"clips": [v], "to": "20f", "mode": "overwrite", "alone": false}),
+        );
+        req(
+            &mut f,
+            "edit.move",
+            json!({"clips": [a], "to": "5f", "mode": "overwrite", "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "tail", "by": "-20f", "ripple": false, "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v, "edge": "head", "to": "0f", "ripple": false}),
+        );
+        let p = f.editor.project();
+        assert!(p.clip(&a).unwrap().start >= 0);
+        let vs = p.clip(&v).unwrap().constant_speed().unwrap();
+        let aus = p.clip(&a).unwrap().constant_speed().unwrap();
+        assert!((vs - aus).abs() < 0.02);
     }
 }

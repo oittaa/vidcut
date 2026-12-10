@@ -221,11 +221,12 @@ pub struct Workspace {
     pub(super) palette: super::palette::PaletteState,
 }
 
-const ALONE: [&str; 10] = [
+const ALONE: [&str; 11] = [
     "edit.compound",
     "edit.move",
     "edit.nudge",
     "edit.trim",
+    "edit.rate_stretch",
     "edit.roll",
     "edit.roll_to_playhead",
     "edit.slip",
@@ -2963,12 +2964,20 @@ impl Workspace {
                 (Action::BladeTool, EditTool::Blade),
             ] {
                 if fired.struck(action) {
-                    self.timeline.tool_hold = Some(super::timeline::ToolHold {
-                        action,
-                        was: self.timeline.tool,
-                        pressed: std::time::Instant::now(),
-                        acted: false,
-                    });
+                    if super::shortcuts::held_with_extras(&bindings, input, action) {
+                        let was = self
+                            .timeline
+                            .tool_hold
+                            .map_or(self.timeline.tool, |h| h.was);
+                        self.timeline.tool_hold = Some(super::timeline::ToolHold {
+                            action,
+                            was,
+                            pressed: std::time::Instant::now(),
+                            acted: false,
+                        });
+                    } else {
+                        self.timeline.tool_hold = None;
+                    }
                     self.timeline.tool = tool;
                 }
             }
@@ -2978,7 +2987,7 @@ impl Workspace {
             if input.key_pressed(Key::Escape) {
                 self.timeline.tool = hold.was;
                 self.timeline.tool_hold = None;
-            } else if super::shortcuts::held(&bindings, input, hold.action) {
+            } else if super::shortcuts::held_with_extras(&bindings, input, hold.action) {
                 self.timeline.tool_hold = Some(hold);
             } else {
                 if hold.should_revert(std::time::Instant::now()) {
@@ -2988,7 +2997,11 @@ impl Workspace {
             }
         }
         if fired.struck(Action::ChangeSpeed) && !self.active_tab_empty() {
-            self.timeline.rate_stretch_hold = Some((std::time::Instant::now(), false));
+            if super::shortcuts::held_with_extras(&bindings, input, Action::ChangeSpeed) {
+                self.timeline.rate_stretch_hold = Some((std::time::Instant::now(), false));
+            } else if !self.snap.selection.clips.is_empty() {
+                self.trigger_change_speed();
+            }
         }
         if let Some((pressed, mut acted)) = self.timeline.rate_stretch_hold {
             acted = acted
@@ -2998,7 +3011,7 @@ impl Workspace {
                 );
             if input.key_pressed(Key::Escape) {
                 self.timeline.rate_stretch_hold = None;
-            } else if super::shortcuts::held(&bindings, input, Action::ChangeSpeed) {
+            } else if super::shortcuts::held_with_extras(&bindings, input, Action::ChangeSpeed) {
                 self.timeline.rate_stretch_hold = Some((pressed, acted));
             } else {
                 self.timeline.rate_stretch_hold = None;
@@ -3163,7 +3176,10 @@ impl Workspace {
                 ),
                 _ => (Vec::new(), Vec::new()),
             };
-            self.send("selection.set", json!({ "clips": clips, "cues": cues }));
+            self.send(
+                "selection.set",
+                json!({ "clips": clips, "cues": cues, "ranges": [] }),
+            );
         }
         if fired.pressed(Action::SelectAtPlayhead) {
             let at = self.snap.timeline.position;
@@ -4190,15 +4206,45 @@ impl Workspace {
                 };
                 chip(ui, label, held);
             }
-            let base_ripple = match self.trim_ripple() {
-                super::timeline::edits::Ripple::Off => false,
-                super::timeline::edits::Ripple::Across => true,
-                super::timeline::edits::Ripple::Setting => {
-                    self.project().is_some_and(|p| p.settings.ripple_on)
+            let (ripple_on, ripple_accent) = match (
+                self.timeline
+                    .drag
+                    .as_ref()
+                    .and_then(|d| match &d.drag.gesture {
+                        super::timeline::gesture::Gesture::Trim { clip, ripple, .. }
+                        | super::timeline::gesture::Gesture::RateStretch { clip, ripple, .. } => {
+                            Some((clip.as_str(), *ripple))
+                        }
+                        _ => None,
+                    }),
+                self.project(),
+            ) {
+                (Some((clip, how)), Some(p)) => {
+                    let eff = super::timeline::gesture::effective_ripple(
+                        p,
+                        how,
+                        self.timeline.ripple_flipped,
+                    );
+                    let on = eff.rippling(p, clip);
+                    let base = p.settings.ripple_on;
+                    (on, self.timeline.ripple_flipped || on != base)
+                }
+                _ => {
+                    let base = match self.trim_ripple() {
+                        super::timeline::edits::Ripple::Off => false,
+                        super::timeline::edits::Ripple::Across => true,
+                        super::timeline::edits::Ripple::Setting => {
+                            self.project().is_some_and(|p| p.settings.ripple_on)
+                        }
+                    };
+                    (
+                        base != self.timeline.ripple_flipped,
+                        self.timeline.ripple_flipped,
+                    )
                 }
             };
-            if base_ripple != self.timeline.ripple_flipped {
-                chip(ui, "Ripple".to_string(), self.timeline.ripple_flipped);
+            if ripple_on {
+                chip(ui, "Ripple".to_string(), ripple_accent);
             }
             if self.snapping() {
                 chip(ui, "Snap".to_string(), self.timeline.snap_flipped);

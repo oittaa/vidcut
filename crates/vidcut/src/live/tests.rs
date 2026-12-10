@@ -971,3 +971,34 @@ fn layout_updated_updates_snapshot_without_bumping_layout_prefs_rev() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn selection_and_cut_ranges_clear_stale_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, t1, t2) = start_nested_live(&dir);
+    call(&handle, "selection.set", json!({ "ranges": ["10f..40f"] }));
+    assert_eq!(
+        call(&handle, "selection.get", json!({}))["ranges"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    call(&handle, "selection.set", json!({ "clips": [] }));
+    assert!(handle.snapshot().selection.ranges.is_empty());
+    call(&handle, "selection.set", json!({ "ranges": ["10f..40f"] }));
+    call(&handle, "timeline.open", json!({ "timeline": t2 }));
+    assert!(handle.snapshot().selection.ranges.is_empty());
+    call(&handle, "timeline.open", json!({ "timeline": t1 }));
+    call(&handle, "selection.set", json!({ "ranges": ["10f..40f"] }));
+    let cut = call(
+        &handle,
+        "edit.cut",
+        json!({ "ranges": ["10f..40f"], "across": true }),
+    );
+    assert_eq!(cut["clips"].as_array().unwrap().len(), 1);
+    assert!(handle.snapshot().selection.ranges.is_empty());
+    assert_eq!(handle.snapshot().clipboard, 1);
+    handle.shutdown();
+    thread.join().unwrap();
+}

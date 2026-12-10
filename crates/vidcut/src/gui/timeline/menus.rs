@@ -173,7 +173,7 @@ impl Workspace {
         let params = if mods.command {
             json!({ "clips": sel })
         } else {
-            json!({ "clips": sel, "cues": [] })
+            json!({ "clips": sel, "cues": [], "ranges": [] })
         };
         self.send("selection.set", params);
     }
@@ -233,10 +233,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Copy Ranges").clicked() {
-            self.send(
-                "edit.copy_ranges",
-                json!({ "ranges": specs, "auto_select": edit }),
-            );
+            self.clip_selection(ui.ctx(), crate::gui::clipboard::Clipping::Copy);
             ui.close();
         }
         if ui.button("Clear Ranges").clicked() {

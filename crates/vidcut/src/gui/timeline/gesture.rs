@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media,
-    PictureTransition, Project, SoundFade, Track, TrackKind,
+    PictureTransition, Project, SoundFade, Speed, Track, TrackKind,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
@@ -623,8 +623,8 @@ impl Drag {
                 from,
                 ripple,
             } => {
-                let (clip, edge, from, ripple) = (clip.clone(), *edge, *from, *ripple);
-                self.rate_stretch_preview(ctx, pos, &clip, edge, from, ripple)
+                let (clip, target) = (clip.clone(), (*edge, *from, *ripple));
+                self.rate_stretch_preview(ctx, pos, now, &clip, target)
             }
             Gesture::RangeSelect { anchor, additive } => {
                 range_select_preview(ctx, pos, *anchor, *additive, &self.selected_ranges)
@@ -852,13 +852,12 @@ impl Drag {
     }
 
     fn rate_stretch_preview(
-        &self,
+        &mut self,
         ctx: &Ctx,
         pos: Pos2,
+        now: Instant,
         id: &str,
-        edge: Edge,
-        from: i64,
-        how: Ripple,
+        (edge, from, how): (Edge, i64, Ripple),
     ) -> Preview {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
@@ -869,14 +868,52 @@ impl Drag {
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
         let ripple = how.rippling(ctx.project, id);
         let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
+        let mut raw_target = match edge {
+            Edge::Tail => raw.max(c.start + 1),
+            Edge::Head if ripple => raw.min(c.end() - 1),
+            Edge::Head => raw.clamp(0, c.end() - 1),
+        };
+        let mut blocked = false;
+        if !ripple && ctx.safe_edit {
+            let i = t.clips.iter().position(|x| x.id == c.id).unwrap_or(0);
+            let limit = match edge {
+                Edge::Tail => t
+                    .clips
+                    .get(i + 1)
+                    .map(|n| n.start)
+                    .filter(|&room| raw_target > room),
+                Edge::Head => i
+                    .checked_sub(1)
+                    .map(|p| t.clips[p].end())
+                    .filter(|&room| raw_target < room),
+            };
+            match limit {
+                Some(room) => {
+                    let since = *self.blocked_since.get_or_insert(now);
+                    if now.duration_since(since) < SAFE_EDIT_HOLD {
+                        raw_target = room;
+                        blocked = true;
+                    }
+                }
+                None => self.blocked_since = None,
+            }
+        }
+        let (min_dur, max_dur) = rate_stretch_bounds(c);
+        let max_dur = if edge == Edge::Head && !ripple {
+            max_dur.min(c.end()).max(1)
+        } else {
+            max_dur
+        };
+        let min_dur = min_dur.min(max_dur);
         let (start, duration, target) = match edge {
             Edge::Tail => {
-                let target = raw.max(c.start + 1);
-                (c.start, target - c.start, target)
+                let dur = (raw_target - c.start).clamp(min_dur, max_dur);
+                (c.start, dur, c.start + dur)
             }
             Edge::Head => {
-                let target = raw.clamp(0, c.end() - 1);
-                (target, c.end() - target, target)
+                let dur = (c.end() - raw_target).clamp(min_dur, max_dur);
+                let target = c.end() - dur;
+                (target, dur, target)
             }
         };
         let ghost = match (edge, ripple) {
@@ -902,6 +939,7 @@ impl Drag {
                 .flatten(),
             ghost: Some(ghost),
             snapped,
+            blocked,
             delta: Some((target - from, Some(duration))),
             row: Some(t.id.clone()),
             note: Some(format!("{pct:.0}%")),
@@ -914,6 +952,33 @@ impl Drag {
     }
 }
 
+fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
+    let mut min_s = f64::INFINITY;
+    let mut max_s = 0.0_f64;
+    if let Some(speed) = &c.speed {
+        for sec in speed.sections.iter() {
+            let s = sec.speed.abs();
+            if s > 0.0 {
+                min_s = min_s.min(s);
+                max_s = max_s.max(s);
+            }
+        }
+    } else {
+        min_s = 1.0;
+        max_s = 1.0;
+    }
+    if max_s <= 0.0 || !min_s.is_finite() {
+        return (1, i64::MAX / 4);
+    }
+    let min_dur = ((c.duration as f64 * max_s) / *Speed::RANGE.end())
+        .ceil()
+        .max(1.0) as i64;
+    let max_dur = ((c.duration as f64 * min_s) / *Speed::RANGE.start())
+        .floor()
+        .clamp(min_dur as f64, (i64::MAX / 4) as f64) as i64;
+    (min_dur, max_dur)
+}
+
 pub(super) fn can_rate_stretch(p: &Project, c: &vidcut_core::model::Clip) -> bool {
     c.takes_speed()
         && !p
@@ -921,7 +986,7 @@ pub(super) fn can_rate_stretch(p: &Project, c: &vidcut_core::model::Clip) -> boo
             .is_some_and(vidcut_core::model::Media::is_still)
 }
 
-fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
+pub(crate) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
     if !flipped {
         return how;
     }
@@ -3406,5 +3471,37 @@ mod tests {
                 "params": { "ranges": ["10f..100f"] }
             }))
         );
+    }
+
+    #[test]
+    fn rate_stretch_preview_clamps_speed_range_and_allows_head_ripple_at_zero() {
+        let mut w = World::new();
+        w.p.settings.ripple_on = true;
+        let ctx = w.ctx();
+        let t0 = Instant::now();
+        let mut ripple_head = Drag::new(
+            Gesture::RateStretch {
+                clip: "c1".into(),
+                edge: Edge::Head,
+                from: 0,
+                ripple: Ripple::Setting,
+            },
+            pos2(200.0, 150.0),
+        );
+        let p = ripple_head.update(pos2(100.0, 150.0), t0, &ctx);
+        assert_eq!(p.ghost, Some((0, 150)));
+        assert_eq!(p.request.unwrap()["params"]["to"], json!(-50));
+
+        let mut extreme = Drag::new(
+            Gesture::RateStretch {
+                clip: "c1".into(),
+                edge: Edge::Tail,
+                from: 100,
+                ripple: Ripple::Off,
+            },
+            pos2(200.0, 150.0),
+        );
+        let clamped = extreme.update(pos2(5000000.0, 150.0), t0, &ctx);
+        assert!(clamped.request.unwrap()["params"]["to"].as_i64().unwrap() <= 1_000_000);
     }
 }

@@ -2315,6 +2315,16 @@ impl Live {
                         self.key_clipboard.clear();
                         self.automation_clipboard = None;
                     }
+                    if matches!(
+                        request,
+                        Request::EditCut {
+                            ranges: Some(_),
+                            ..
+                        }
+                    ) && !r.dry_run
+                    {
+                        self.selection.ranges.clear();
+                    }
                 }
                 Request::EditPaste { cues: None, .. } if !r.dry_run => {
                     if let Ok(clips) =

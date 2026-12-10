@@ -959,11 +959,23 @@ pub(super) fn try_edit(
                 ripple,
                 across,
                 keyframes,
+                alone,
             } => {
                 let id = resolve_clip(p, clip, playhead)?;
-                let to = resolve(p, to, playhead)?;
-                let fit = ops::Refit::of(p, *ripple, *across);
-                ops::speed::rate_stretch(p, &id, *edge, to, fit, *keyframes)?;
+                let c = p.clip(&id).expect("resolved").clone();
+                let edge_at = match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end(),
+                };
+                let to = ctx(p, playhead).resolve_from(to, edge_at)?;
+                let fit = if *across {
+                    ops::Refit::RippleAcross
+                } else {
+                    ops::Refit::of(p, *ripple, false)
+                };
+                ops::linked::apart(p, *alone, std::slice::from_ref(&id), |p| {
+                    ops::speed::rate_stretch(p, &id, *edge, to, fit, *keyframes)
+                })?;
                 Value::Null
             }
             Request::SpeedSet {
@@ -1368,12 +1380,13 @@ pub(super) fn try_edit(
             Request::EditCut {
                 clips,
                 range,
+                ranges,
                 cues,
                 lift,
                 across,
                 auto_select,
-            } => match (clips, range, cues) {
-                (Some(clips), None, None) => {
+            } => match (clips, range, ranges, cues) {
+                (Some(clips), None, None, None) => {
                     let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                     let copied = ops::copy_clips(p, &ids)?;
                     let compounds = ops::compound::copied_compounds(p, &copied);
@@ -1389,7 +1402,7 @@ pub(super) fn try_edit(
                     }
                     out
                 }
-                (None, Some(range), None) => {
+                (None, Some(range), None, None) => {
                     let (a, b) = ctx(p, playhead).range(range)?;
                     let copied = ops::copy_range_on(p, a, b, *auto_select)?;
                     let compounds = ops::compound::copied_compounds(p, &copied);
@@ -1406,13 +1419,35 @@ pub(super) fn try_edit(
                     }
                     out
                 }
-                (None, None, Some(cues)) => {
+                (None, None, Some(ranges), None) => {
+                    let c = ctx(p, playhead);
+                    let mut resolved = Vec::with_capacity(ranges.len());
+                    for r in ranges {
+                        let (a, b) = c.range(r)?;
+                        resolved.push(crate::request::FrameRange { start: a, end: b });
+                    }
+                    let copied = ops::copy_ranges_on(p, &resolved, *auto_select)?;
+                    let compounds = ops::compound::copied_compounds(p, &copied);
+                    let held = *across && !*lift && ops::position_held(p);
+                    let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
+                    let (moved, cuts) =
+                        ops::delete_ranges_tracks(p, &resolved, ripple, *across, *auto_select)?;
+                    let mut out = copied_json(p, copied, compounds);
+                    if ripple
+                        && moved
+                        && let Some(to) = past_cuts(playhead, &cuts).get("playhead")
+                    {
+                        out["playhead"] = to.clone();
+                    }
+                    out
+                }
+                (None, None, None, Some(cues)) => {
                     let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
                     let copied = ops::subtitles::copy_cues(p, &ids)?;
                     ops::subtitles::remove_cues(p, &ids)?;
                     json!({ "cues": copied, "fps": p.fps() })
                 }
-                _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
+                _ => return Err(Error::usage("give `clips`, `range`, `ranges` or `cues`")),
             },
             Request::EditPaste {
                 clips,

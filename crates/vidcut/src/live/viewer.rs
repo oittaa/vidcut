@@ -1461,6 +1461,7 @@ impl Live {
                 Ok::<_, Error>(vidcut_core::request::FrameRange::coalesce(out))
             })
             .transpose()?;
+        let clear_ranges = ranges.is_none() && (clips.is_some() || cues.is_some());
         if let Some(mut c) = clips {
             c.dedup();
             self.selection.clips = c;
@@ -1485,6 +1486,8 @@ impl Live {
         }
         if let Some(ranges) = ranges {
             self.selection.ranges = ranges;
+        } else if clear_ranges {
+            self.selection.ranges.clear();
         }
         self.selection.keep_order();
         Ok(())

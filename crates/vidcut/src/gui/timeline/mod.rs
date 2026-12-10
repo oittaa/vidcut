@@ -441,7 +441,7 @@ impl TimelineView {
         *self = Self {
             options: std::mem::take(&mut self.options),
             snap_flipped: self.snap_flipped,
-            ripple_flipped: self.ripple_flipped,
+            ripple_flipped: false,
             fade_in_frames: self.fade_in_frames,
             normalize_last: self.normalize_last.take(),
             batch_last: self.batch_last.take(),

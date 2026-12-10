@@ -3170,7 +3170,11 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
         let c = p.tracks[ti].clips.remove(ci);
         taken.push((p.tracks[ti].id.clone(), c, *by));
         for t in linked::take(p, &parts.rest)? {
-            taken.push((t.track, t.clip, *by));
+            let own_by = moves
+                .iter()
+                .find(|(mid, _)| *mid == t.clip.id)
+                .map_or(*by, |(_, b)| *b);
+            taken.push((t.track, t.clip, own_by));
         }
     }
     let Some(first) = taken
@@ -3499,6 +3503,45 @@ fn stretched(p: &mut Project, old: &Clip, speed: f64, steady: Option<f64>) -> Re
     let ratio = |k: i64| old.speed_at(new.key_time(k).round() as i64) / speed;
     pic.scale_value_times(&conv, &ratio);
     p.tracks[ti].clips[ci].picture = Some(pic);
+    Ok(())
+}
+
+pub(super) fn stretch_clip_keys(p: &mut Project, old: &Clip, id: &str) -> Result<()> {
+    let (ti, ci) = locate(p, id)?;
+    let cur = &p.tracks[ti].clips[ci];
+    if cur.duration == old.duration && cur.start == old.start {
+        return Ok(());
+    }
+    let mut new = cur.clone();
+    let r = new.duration as f64 / old.duration.max(1) as f64;
+    let conv = |k: i64| {
+        let t_old = cur.key_time(k);
+        let t_new = cur.start as f64 + (t_old - old.start as f64) * r;
+        cur.key_at(t_new).round() as i64
+    };
+    let keys = new.audio.as_ref().map(|a| {
+        (
+            crate::keyframes::scaled(&a.gain_keys, conv, r),
+            crate::keyframes::scaled(&a.pan_keys, conv, r),
+        )
+    });
+    if let (Some(a), Some((gain, pan))) = (new.audio.as_mut(), keys) {
+        a.gain_keys = gain;
+        a.pan_keys = pan;
+    }
+    if new.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
+        let shared = new.shares_grade();
+        let mut pic = new.picture.take().expect("keyed");
+        pic.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| r));
+        new.picture = Some(pic);
+    }
+    if let Some(mut v) = new.versions.take() {
+        for g in v.grades_mut() {
+            g.map_key_frames(conv);
+        }
+        new.versions = Some(v);
+    }
+    p.tracks[ti].clips[ci] = new;
     Ok(())
 }
 
@@ -5433,5 +5476,23 @@ mod tests {
             "method": "edit.copy_ranges",
             "params": {"ranges": ["220f..250f"]}
         }));
+    }
+
+    #[test]
+    fn edit_cut_ranges_copies_deletes_and_undoes_in_one_step() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        let res = f.ok(json!({
+            "method": "edit.cut",
+            "params": {"ranges": ["20f..50f", "120f..150f"], "across": true}
+        }));
+        assert_eq!(res.result["clips"].as_array().unwrap().len(), 2);
+        let clips: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(clips, vec![(0, 20, 0), (20, 70, 50), (90, 50, 150)]);
+        f.ok(json!({"method": "history.undo"}));
+        let restored: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(restored, vec![(0, 200, 0)]);
     }
 }

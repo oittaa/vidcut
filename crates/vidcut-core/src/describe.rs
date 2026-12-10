@@ -366,6 +366,7 @@ pub fn describe_at(
         "edit.copy" => format!("Copy {}", d.clips("clips")),
         "edit.copy_ranges" => "Copy selected ranges".into(),
         "edit.cut" if d.params["range"].is_string() => format!("Cut {}", d.range("range")),
+        "edit.cut" if !params["ranges"].is_null() => "Cut selected ranges".into(),
         "edit.cut" if !params["cues"].is_null() => format!("Cut {}", d.cues("cues")),
         "edit.cut" => format!("Cut {}", d.clips("clips")),
         "edit.paste" => format!("Paste at {}", d.time("at")),

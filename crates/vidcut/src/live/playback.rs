@@ -264,6 +264,7 @@ impl Live {
             self.selection.clips.clear();
             self.selection.thumbnails.clear();
             self.selection.cues.clear();
+            self.selection.ranges.clear();
         }
         let Some((_, id)) = now else { return };
         if same_project {

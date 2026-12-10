@@ -45,25 +45,30 @@ impl Workspace {
                 .map(|r| format!("{}f..{}f", r.start, r.end))
                 .collect();
             let auto_select = self.effects_page.page == Page::Edit;
-            self.send(
-                "edit.copy_ranges",
-                json!({ "ranges": specs, "auto_select": auto_select }),
-            );
-            if how != Clipping::Copy
-                && self.project().is_some_and(|p| {
+            if let Some(p) = self.project()
+                && let Ok(data) =
                     vidcut_core::ops::copy_ranges_on(p, &self.snap.selection.ranges, auto_select)
-                        .is_ok()
-                })
             {
-                self.send(
-                    "edit.delete_ranges",
-                    json!({
-                        "ranges": specs,
-                        "lift": how == Clipping::Cut,
-                        "across": how == Clipping::RippleCut,
-                        "auto_select": auto_select,
-                    }),
-                );
+                ctx.copy_text(json!(data).to_string());
+            }
+            match how {
+                Clipping::Copy => {
+                    self.send(
+                        "edit.copy_ranges",
+                        json!({ "ranges": specs, "auto_select": auto_select }),
+                    );
+                }
+                Clipping::Cut | Clipping::RippleCut => {
+                    self.send(
+                        "edit.cut",
+                        json!({
+                            "ranges": specs,
+                            "lift": how == Clipping::Cut && self.effects_page.page != Page::Cut,
+                            "across": how == Clipping::RippleCut,
+                            "auto_select": auto_select,
+                        }),
+                    );
+                }
             }
             return;
         }
@@ -140,6 +145,7 @@ impl Workspace {
             && !empty_tab
             && (!self.snap.selection.clips.is_empty()
                 || !self.snap.selection.cues.is_empty()
+                || !self.snap.selection.ranges.is_empty()
                 || self.in_out_range().is_some());
         let copy_chosen =
             chosen || (source_focus && !self.timeline.stacked.source_selection.is_empty());

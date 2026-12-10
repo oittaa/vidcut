@@ -171,7 +171,12 @@ impl Workspace {
                 self.start_gesture(g, press, upper);
                 return;
             }
-            if mods.command && !upper && matches!(hit, Hit::Empty | Hit::Clip(_) | Hit::Slip(_)) {
+            if self.effects_page.page == Page::Edit
+                && mods.command
+                && mods.alt
+                && !upper
+                && matches!(hit, Hit::Empty | Hit::Clip(_) | Hit::Slip(_))
+            {
                 self.start_gesture(
                     Gesture::RangeSelect {
                         anchor: scale.boundary(press.x).max(0),
@@ -254,7 +259,10 @@ impl Workspace {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         self.snap.selection.clips.clone()
                     } else {
-                        self.send("selection.set", json!({ "clips": [id], "cues": [] }));
+                        self.send(
+                            "selection.set",
+                            json!({ "clips": [id], "cues": [], "ranges": [] }),
+                        );
                         vec![id]
                     };
                     clips.sort_by_key(|c| p.any_clip(c).map_or(0, |c| c.start));
@@ -489,8 +497,8 @@ impl Workspace {
             (
                 i.pointer.latest_pos(),
                 i.pointer.any_released(),
-                fired.pressed(Action::Snapping),
-                fired.pressed(Action::TrimTool),
+                fired.struck(Action::Snapping),
+                fired.struck(Action::TrimTool),
                 i.key_pressed(Key::Escape),
             )
         });
@@ -516,6 +524,7 @@ impl Workspace {
         let Some(pos) = pos else {
             if clear_on_release && released {
                 self.timeline.snap_flipped = false;
+                self.timeline.ripple_flipped = false;
             } else {
                 self.timeline.drag = Some(d);
             }
@@ -528,6 +537,7 @@ impl Workspace {
                     self.send("bins.rename", json!({ "path": path, "to": to }));
                 }
                 self.timeline.snap_flipped = false;
+                self.timeline.ripple_flipped = false;
             } else {
                 self.timeline.drag = Some(d);
                 repaint_in(ui.ctx(), HELD_FRAME);
@@ -1140,8 +1150,10 @@ impl Workspace {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, &what) {
-                        if !self.snap.selection.clips.is_empty() {
-                            self.send("selection.set", json!({ "clips": [] }));
+                        if !self.snap.selection.clips.is_empty()
+                            || !self.snap.selection.ranges.is_empty()
+                        {
+                            self.send("selection.set", json!({ "clips": [], "ranges": [] }));
                         }
                         let held = self.timeline.selected_edits();
                         let kept =
@@ -1156,7 +1168,10 @@ impl Workspace {
                 Hit::Empty => {
                     if !mods.command {
                         self.timeline.set_edit(None);
-                        self.send("selection.set", json!({ "clips": [], "cues": [] }));
+                        self.send(
+                            "selection.set",
+                            json!({ "clips": [], "cues": [], "ranges": [] }),
+                        );
                         if !upper {
                             self.timeline.gap = self.gap_under(p, rows, &scale, pos);
                         }

@@ -2134,6 +2134,8 @@ pub enum Request {
         across: bool,
         #[serde(default)]
         keyframes: KeyTiming,
+        #[serde(default)]
+        alone: bool,
     },
     /// Set the speed of the section under `at` (the playhead) in each clip:
     /// 2.0 twice as fast, 0.5 half. The section keeps its source frames, and
@@ -2278,19 +2280,20 @@ pub enum Request {
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
-    /// `range` instead of `clips`: copy the parts in that range, then take
-    /// them out of every unlocked track and leave a gap (Cut in the
-    /// Transcription window). With `auto_select`, copy only unlocked tracks
-    /// whose Auto Select is on, and delete them; with `across`, ripple the
-    /// tracks whose Auto Select or Sync Lock is on. With `cues` instead (`q3`,
-    /// or `S1@15s`): copy those cues with their subtitle tracks, as `cues`,
-    /// then delete them and leave a gap.
+    /// `range` or `ranges` instead of `clips`: copy the parts in those ranges,
+    /// then take them out and leave a gap or ripple. With `auto_select`, copy
+    /// only unlocked tracks whose Auto Select is on, and delete them; with
+    /// `across`, ripple the tracks whose Auto Select or Sync Lock is on. With
+    /// `cues` instead (`q3`, or `S1@15s`): copy those cues with their subtitle
+    /// tracks, as `cues`, then delete them and leave a gap.
     #[serde(rename = "edit.cut")]
     EditCut {
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
         #[serde(default)]
         range: Option<RangeSpec>,
+        #[serde(default)]
+        ranges: Option<Vec<RangeSpec>>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
         /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
