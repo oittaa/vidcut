@@ -6,7 +6,7 @@
   - Resolve moves timelines as EDL, AAF, XML or OTIO files. File > Import Timeline and File > Export do this, off the Cut page.
   - vidcut reads and writes only OpenTimelineIO (OTIO). EDL, AAF and FCPXML are not done yet ([gaps](../todo/gaps.md)).
     - The EDL of Resolve keeps one video track, and no audio tracks or markers. Its FCPXML (1.10) keeps no markers.
-  - File > Export Timeline is `export start cut.otio`. With Media, the export is a bundle ([model](../design/model.md#opentimelineio)).
+  - File > Export Timeline is `export start cut.otio`. With Media, the export is a bundle.
   - An OTIO file also opens as a new project.
   - OTIO has no drop-frame flag. An imported timeline takes the drop-frame setting of the project.
     - A project that had no timeline before the import also turns drop-frame on when the timecode of the media is drop-frame.
@@ -27,7 +27,6 @@
       - An AAF file can go into the open timeline, with Import AAF to Current Timeline (pp. 513, 521).
       - An EDL can go to a new track of a timeline, with EDL to New Track (p. 526). An OTIO file cannot.
     - A file whose clips cannot be read also refuses, and the error names them.
-  - Mapping: [model](../design/model.md#opentimelineio).
   - **A multicam clip in a file of Resolve:**
     - It is a `Stack` with the `Sequence Type` "Multicam Clip".
     - The `Stack` has one video track and one audio track for each angle.

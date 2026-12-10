@@ -57,7 +57,7 @@ COPY entrypoint.sh /usr/local/bin/vidcut-entrypoint
 ENTRYPOINT ["vidcut-entrypoint"]
 
 FROM os AS lts
-# AGENTS.md "Build and run" (rustup and libclang are in `os`).
+# System FFmpeg dev libraries (rustup and libclang are in `os`).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libavcodec-dev libavformat-dev libavfilter-dev libavutil-dev libswscale-dev \

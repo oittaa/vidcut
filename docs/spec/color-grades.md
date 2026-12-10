@@ -208,7 +208,7 @@
     - It also holds the first, the grabbed and the last frame of the clip, and the source timecode of the clip.
     - In the mode Group Pre Clip or Group Post Clip, the still holds only that grade of the group ([§8.33](#833-color-groups-pp-33763382-3400)).
     - The picture is the frame of the timeline with all grades and the output LUT, at the size of the timeline.
-    - The picture has no display LUT. It is a 32-bit float OpenEXR file ([design](../design/export.md#the-gallery)).
+    - The picture has no display LUT. It is a 32-bit float OpenEXR file.
     - The `id` of a still is `s1`, `s2` and so on. Requests name a still by it. A new still has no label.
     - An open compound clip stops a grab.
   - A click selects one still. A Ctrl-click adds a still to the selection or takes it out. `selection.set` with `stills` does the same.

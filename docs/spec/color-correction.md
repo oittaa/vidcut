@@ -33,7 +33,6 @@
   - Contrast continues on straight lines below 0 and above 1.
   - Without color management, the grade is the same in Rec.709, Rec.2020, DaVinci Wide Gamut, Rec.2100 ST2084 and Rec.2100 HLG timelines.
   - The grade of a clip comes after its effects and before its speed change, composite mode and opacity ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
-  - [design](../design/export.md#the-grade) gives the math and the order of the parts.
 - **Printer points** (pp. 3157–3159):
   - In Bars mode, each Offset bar has a Plus button at the top and a Minus button at the bottom.
   - One point moves its channel by the Step Size times the Density Increment of that channel. With the defaults, this is 1 on the Offset number.

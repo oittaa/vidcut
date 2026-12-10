@@ -1,6 +1,6 @@
 # Gotchas
 
-This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut works around. Each item gives the quirk, what it breaks, and the code that handles it. [design/](design/README.md) tells how vidcut is built.
+This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut works around. Each item gives the quirk, what it breaks, and the code that handles it.
 
 ## wgpu and egui
 
@@ -17,7 +17,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The VideoToolbox hand-off draws 10-bit planes into `R16Unorm` and `Rg16Unorm` IOSurfaces. Without these pipelines, those planes go through memory (`through_memory`).
 - **wgpu 30's `Surface::configure` fails when another thread submits while it waits for the device to go idle**.
   - Then the default handler panics.
-  - eframe configures on each resize. Thus the viewer thread submits through `Gate::pass` ([playback](design/playback.md#the-viewer-thread), [todo](todo/wgpu-configure-gate.md)).
+  - eframe configures on each resize. Thus the viewer thread submits through `Gate::pass` ([todo](todo/wgpu-configure-gate.md)).
 - **wgpu 30 compares two devices by their id only.**
   - Each wgpu instance counts its ids from the start. Thus the viewer's device and the offscreen device can have the same id.
   - Then `==` says that they are one device. wgpu looks for the buffer of one device in the other, and panics.
@@ -50,7 +50,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 
 - **FFmpeg on Windows opens files without delete sharing** (8.0, 9.0: `_wsopen` with `SH_DENYNO` in file_open.c).
   - While FFmpeg reads a file, nothing can rename, move or delete the file or its folder.
-  - Thus a media file or a proxy that vidcut plays cannot go away and come back, as it can on other systems ([missing media](design/live.md#missing-media)).
+  - Thus a media file or a proxy that vidcut plays cannot go away and come back, as it can on other systems.
   - `decode::open_file` opens the file with std's `File`, which shares delete. It gives the file to FFmpeg as a `StreamIo`.
 - **MP4 seeks by decode times, and FFmpeg 8.0 makes a GPU's H.264 decoder anew at every flush.**
   - With B-frames, a keyframe decodes before its own time. Thus a seek to just before the keyframe lands on that keyframe, after the target.
@@ -71,7 +71,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's decoders lend a frame what an earlier frame left in their context** (8.0, `fill_frame_props` in decode.c).
   - This includes colors and pixel aspect: PNG's cHRM, gAMA, sRGB and pHYs, and MJPEG's JFIF aspect.
   - It also includes the time guess (`guess_correct_pts`).
-  - The decoder of a pool thread serves many streams in no order ([threads](design/threads.md#the-cpu-pools)).
+  - The decoder of a pool thread serves many streams in no order.
   - Thus `decode/standalone.rs` gives the decoder the colors and the aspect of the stream before each packet (`Kind::restore`).
   - It also guesses the times itself, in stream order.
 - **MJPEG and raw video frames may lean on earlier packets**, though FFmpeg marks both intra-only (8.0).
@@ -90,20 +90,20 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - Also, the peak of a closed decoder stays beside the peak of the next decoder.
   - `hw::Keeper` copies the kept pictures of NVDEC, Direct3D 11 and VA-API (with `vaCopy`) into memory of their own.
   - CPU decoders decode into vidcut's buffers (`buffers.rs`, its `get_buffer2`).
-  - The kept pictures of Mesa VA-API and Vulkan stay pool surfaces. `Store::evict` lets the pictures of a pool go together ([playback](design/playback.md#the-engine)).
+  - The kept pictures of Mesa VA-API and Vulkan stay pool surfaces. `Store::evict` lets the pictures of a pool go together.
 - **FFmpeg's `exr` decoder fails on most float PIZ files** (9.0.1, 9.0.2; master has the same code).
   - It makes the Huffman table of PIZ with FFmpeg's VLC tables (vlc.c). There, the index of a subtable is a 16-bit integer.
   - PIZ splits each float sample into two 16-bit halves. In a real picture the low halves are noise. Thus one block uses almost all 65536 codes.
   - The table then needs more than 32767 entries. The build stops with "strange codes", and each block fails.
   - FFmpeg returns the frame all the same, with the failed blocks not filled, and no error.
   - Smooth gradients and half floats decode correctly. Thus the fault depends on the picture, not on its size. Renders of Resolve Studio 21.2 fail too.
-  - Thus vidcut decodes each OpenEXR with the `exr` crate ([design/gpu.md](design/gpu.md#the-gpu-and-the-decoder)).
+  - Thus vidcut decodes each OpenEXR with the `exr` crate.
 - **FFmpeg's scaler cuts floats to 0 to 1, in steps of 16-bit numbers** (9.0.2).
   - Each conversion from a float format does this, also into another float format.
   - `grayf32le` at 2.5 gives 1.0 in `gbrpf32le`.
   - `gbrpf32le` at 2.5, 0.5 and −0.25 gives 0.99979, 0.50016 and 0 in `gbrapf32le`.
   - The `exr` decoder gives `gbrpf16le` for half floats. `ffmpeg -pix_fmt gbrpf32le` cuts them too. Thus a test of a half file compares the `gbrpf16le` samples.
-  - Thus `Relayout` gives no float picture to the scaler ([playback](design/playback.md#gpu-pictures)).
+  - Thus `Relayout` gives no float picture to the scaler.
 - **FFmpeg 8 has no demuxer or decoder for an animated WebP** (8.0.1). FFmpeg has them from 9.0.
   - FFmpeg 8 reads the file with `webp_pipe`, as one image that it cannot decode. An animated WebP of one frame gives the same result.
   - Without a check, the file comes in as a still of 2×2 pixels, and its picture never renders.
@@ -113,7 +113,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - An example is a Matroska file without a frame duration in its track (`DefaultDuration`).
   - A 60 fps HEVC stream with timestamps in milliseconds gets 62.5 fps (125/2).
   - A 60 fps AV1 stream of 4K frames gets no average rate, and 1000 fps as its other rate. 1000 is one over the time base.
-  - Thus `probe` measures the rate of such a file from its timestamps ([model](design/model.md)).
+  - Thus `probe` measures the rate of such a file from its timestamps.
 - **`AVHWDeviceContext.user_opaque` is FFmpeg's** on the devices that `av_hwdevice_ctx_create` makes.
   - VA-API keeps its DRM file there, and frees the file through that pointer.
   - vidcut uses the field only on the CUDA devices that it allocates itself (`CudaDevice::with_own_stream`).
@@ -190,7 +190,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - FFmpeg 9.0.2 drops the low bits of a 32-bit float to make a half float. 0.50044 becomes 0.5, not 0.50049.
   - OpenEXR and Resolve Studio 21.2 round to the nearest half float.
   - The encoder also has only `none`, `rle`, `zip1` and `zip16`, and it writes no `timeCode`.
-  - Thus vidcut does not use it. FFmpeg's `rawvideo` encoder gives the planes, and the `exr` crate writes the file ([design/export.md](design/export.md#encoding-one-output)).
+  - Thus vidcut does not use it. FFmpeg's `rawvideo` encoder gives the planes, and the `exr` crate writes the file.
 - **Set packet durations when muxing from an encoder with delay** (x264 with B-frames).
   - If you do not, the edit list of MP4 drops the last frame (`VideoOut::drain`).
 - **Clear a decoded frame's picture type before encoding it** (`set_kind(picture::Type::None)`).
@@ -259,7 +259,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - Another handler shuts CUDA down. After that, a thread that still frees pictures gets `CUDA_ERROR_DEINITIALIZED`, and dies in the driver.
   - A decoder that is closed before the exit, or that stays open through it, is fine.
   - Thus vidcut first joins the threads that players and readers leave (`ending::join`, at the end of the CLI's `main` and in `threads::join_closing`).
-  - The GUI then ends with `threads::exit_now`, which calls `_exit` on Unix ([threads](design/threads.md#how-the-process-ends)).
+  - The GUI then ends with `threads::exit_now`, which calls `_exit` on Unix.
   - The threads of the driver carry the name of the thread that started them, for example `vidcut-play-video`.
 - **`cuMemAlloc` rounds each allocation up to 2 MiB** (driver 580).
   - A 960×540 P010 frame of FFmpeg's CUDA pool (1.66 MB) takes 2 MiB.

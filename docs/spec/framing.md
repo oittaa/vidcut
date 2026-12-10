@@ -64,7 +64,6 @@
     - vidcut has no Fusion clip. Text+ titles are open work ([todo](../todo/titles.md)).
   - The viewer Tools have no Stabilization tool. The Color page has no Tracker palette.
   - An OpenTimelineIO file of vidcut keeps the stabilization in the vidcut metadata of the picture. Other editors read nothing of it.
-  - [design](../design/analysis.md#stabilization) gives the method.
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
@@ -163,7 +162,6 @@
     - The Tools row of the viewer has Smart Reframe too. `gui.show` with `smart_reframe` shows the box.
     - The first box is at the middle of the frame. It has 0.3 of the width of the frame and 0.75 of its height. It stays where the user left it, also on other clips.
   - An OpenTimelineIO export writes the keyframes as the Pan and Tilt keyframes of the Transform, as for other Position keyframes.
-  - [design](../design/analysis.md#smart-reframe) gives the method.
 
 ### 8.35 Input Sizing (pp. 295, 3455, 3460, 3498–3500)
 

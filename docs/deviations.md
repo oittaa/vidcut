@@ -19,7 +19,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **vidcut:**
   - A project is one `.vidcut` SQLite database file. It holds both the project and its undo history. There is no library of projects.
   - The project file stores the paths of media in or under the project's folder relative to that folder.
-  - Relink Media finds missing files by name. It relinks only the same file ([design/model.md](design/model.md#fingerprints-and-relinking)).
+  - Relink Media finds missing files by name. It relinks only the same file.
 - **Why:**
   - Scripts and agents edit projects through the CLI while the GUI can have them open. One file keeps all of them in agreement.
   - SQLite gives atomic incremental saves and keeps the undo history with the project when the file moves. Standard SQLite tools can read or edit the file.

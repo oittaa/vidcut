@@ -84,7 +84,7 @@ vidcut -p talk.vidcut export start talk.mp4 --preset youtube-1080p
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first. [docs/design/](docs/design/README.md) tells how vidcut is built.
+Read [AGENTS.md](AGENTS.md) first.
 
 ## License
 

@@ -520,7 +520,7 @@
       - a frame of a Smooth Cut
     - `render_cache.background` turns it off. Then the cache keeps what it has, and renders nothing new.
   - The codec of the cache files is a preference of this computer (X19). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
-    - It is Automatic, unless set. With proxies on, Automatic takes the codec of proxies. With proxies off, it takes ProRes 422 HQ, HEVC or AV1 ([playback](../design/playback.md#the-render-cache)).
+    - It is Automatic, unless set. With proxies on, Automatic takes the codec of proxies. With proxies off, it takes ProRes 422 HQ, HEVC or AV1.
     - The other choices:
       - Uncompressed 16-bit Float
       - ProRes 422 Proxy, LT, 422 and HQ, and ProRes 4444 and 4444 XQ

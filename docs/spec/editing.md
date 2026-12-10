@@ -639,7 +639,7 @@
     - `marks.set` makes an undo step.
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. It stays after a restart, between CLI runs, and when the file moves.
-  - It keeps up to 131,072 steps ([design/requests.md](../design/requests.md#undo-history)).
+  - It keeps up to 131,072 steps.
 - **vidcut's step labels:**
   - A step tells what it did and by how much. It gives the place as a timecode and a track.
   - It names the clip by its name, else by the name of its media. An example: "Trim the end of Interview.mp4 by -12 frames at 00:01:02:10 on V1".
