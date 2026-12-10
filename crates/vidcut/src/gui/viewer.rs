@@ -86,7 +86,7 @@ fn cell_piece(
             Align2::CENTER_CENTER,
             egui_phosphor::regular::WAVEFORM,
             FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
-            theme::WAVEFORM,
+            theme::colors().waveform,
         );
         return None;
     }
@@ -1590,20 +1590,28 @@ impl Workspace {
         let fps = m.rate(p.settings.fps).as_f64();
         let origin = m.origin();
         let per_px = frames as f64 / f64::from(rect.width().max(1.0));
+        let band_colors =
+            theme::waveform_bands(self.timeline.options.waveform_style, theme::colors().track);
+        let fallback = theme::colors().waveform;
+        let dim = theme::colors().text_dim;
         let mut x = rect.left().floor();
         while x < rect.right() {
             let f0 = f64::from(x - rect.left()) * per_px;
             let f1 = f0 + per_px;
-            if let Some((lo, hi)) = w.range(origin + f0 / fps, origin + f1 / fps) {
-                let top = rect.bottom() - lo.abs().max(hi.abs()).min(1.0) * rect.height();
+            if let Some(col) = w.column(origin + f0 / fps, origin + f1 / fps) {
+                let top = rect.bottom() - col.lo.abs().max(col.hi.abs()).min(1.0) * rect.height();
                 let inside = marks.is_none_or(|(a, b)| f1 > a as f64 && f0 < b as f64);
-                let color = match inside {
-                    true => theme::WAVEFORM,
-                    false => theme::colors().text_dim,
+                let (colors, single) = match inside {
+                    true => (band_colors, fallback),
+                    false => (None, dim),
                 };
-                painter.line_segment(
-                    [Pos2::new(x + 0.5, rect.bottom()), Pos2::new(x + 0.5, top)],
-                    Stroke::new(1.0, color),
+                super::timeline::paint::paint_wave_column(
+                    painter,
+                    x + 0.5,
+                    (top, rect.bottom(), rect.bottom()),
+                    col.bands,
+                    colors,
+                    single,
                 );
             }
             x += 1.0;

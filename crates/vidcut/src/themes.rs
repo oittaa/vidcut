@@ -74,6 +74,14 @@ pub struct Colors {
     #[serde(with = "hex")]
     pub audio: Color32,
     #[serde(with = "hex")]
+    pub waveform: Color32,
+    #[serde(with = "hex")]
+    pub waveform_low: Color32,
+    #[serde(with = "hex")]
+    pub waveform_mid: Color32,
+    #[serde(with = "hex")]
+    pub waveform_high: Color32,
+    #[serde(with = "hex")]
     pub generator: Color32,
     #[serde(with = "hex")]
     pub adjustment: Color32,

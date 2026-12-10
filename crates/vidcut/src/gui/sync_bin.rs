@@ -433,10 +433,10 @@ impl Workspace {
                 let origin = m.info.audio.first().map_or(0.0, |a| a.first_pts);
                 let secs = film.fps.frames_to_secs(1);
                 let whole = Rect::from_min_max(pos2(film.x, strip.top()), span.max);
-                wave_columns(&clipped, whole, |x| {
+                wave_columns(&clipped, whole, self.timeline.options.waveform_style, |x| {
                     let frames = f64::from((x - film.x) / film.per_frame);
                     let t = origin + (film.head as f64 + frames) * secs;
-                    w.range(t, t + secs / f64::from(film.per_frame))
+                    w.column(t, t + secs / f64::from(film.per_frame))
                 });
             }
             return;

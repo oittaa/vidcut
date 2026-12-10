@@ -565,6 +565,7 @@
     - Waveform Borders draws a dark edge around each waveform (p. 847).
     - Scaled Waveforms scales the waveform with the size of the track (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
     - vidcut: at first, Non-Rectified and Full Waveforms are on, and Waveform Borders is off.
+    - vidcut: Waveform Style selects Spectral (3-Band), Tonal (3-Band), or Classic. Spectral is the default (`waveform_style`).
   - The video track height slider sets the height of all video tracks. The audio track height slider sets all audio tracks (p. 847).
   - A drag of the top edge of a track header sets the height of that track (pp. 824, 848).
   - The track heights do not depend on the view options. A track below the least height for filmstrips or thumbnails collapses into Simple view (p. 848).

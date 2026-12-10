@@ -1793,10 +1793,15 @@ impl Workspace {
         let origin = m.origin();
         let per_px = secs / f64::from(rect.width().max(1.0));
         painter.rect_filled(rect, CornerRadius::same(3), theme::colors().audio);
-        super::timeline::paint::wave_columns(painter, rect, |x| {
-            let t = origin + f64::from(x - rect.left()) * per_px;
-            w.range(t, t + per_px)
-        });
+        super::timeline::paint::wave_columns(
+            painter,
+            rect,
+            self.timeline.options.waveform_style,
+            |x| {
+                let t = origin + f64::from(x - rect.left()) * per_px;
+                w.column(t, t + per_px)
+            },
+        );
     }
 
     fn outline(&self, painter: &egui::Painter, rect: Rect, m: &Media) {

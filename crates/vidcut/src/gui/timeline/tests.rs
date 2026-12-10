@@ -290,4 +290,46 @@ mod suite {
         assert_eq!(back.scrollbar_mode, ScrollbarMode::Filmstrip);
         assert_eq!(back.offline_compare, OfflineCompare::Difference);
     }
+
+    #[test]
+    fn timeline_options_default_and_round_trip_waveform_style() {
+        use super::super::Options;
+        use vidcut_core::request::WaveformStyle;
+
+        assert_eq!(Options::default().waveform_style, WaveformStyle::Spectral);
+        for style in WaveformStyle::ALL {
+            let opts = Options {
+                waveform_style: style,
+                ..Options::default()
+            };
+            let raw = serde_json::to_string(&opts).unwrap();
+            let back: Options = serde_json::from_str(&raw).unwrap();
+            assert_eq!(back.waveform_style, style);
+        }
+    }
+
+    #[test]
+    fn band_fractions_split_single_and_mixed_bands() {
+        use super::super::paint::band_fractions;
+
+        assert_eq!(band_fractions([0.0, 0.0, 0.0]), None);
+        assert_eq!(band_fractions([1.0, 0.0, 0.0]), Some((1.0, 1.0)));
+        assert_eq!(band_fractions([0.0, 1.0, 0.0]), Some((0.0, 1.0)));
+        assert_eq!(band_fractions([0.0, 0.0, 1.0]), Some((0.0, 0.0)));
+        let (f_low, f_mid) = band_fractions([1.0, 1.0, 1.0]).unwrap();
+        assert!((f_low - 1.0 / 4.05).abs() < 1e-6);
+        assert!((f_mid - 2.25 / 4.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn column_bounds_handle_tiny_rects_without_panicking() {
+        use super::super::paint::column_bounds;
+        use eframe::egui::{Rect, pos2};
+
+        let tiny = Rect::from_min_max(pos2(0.0, 10.0), pos2(20.0, 11.0));
+        let (top, bottom, anchor) = column_bounds(tiny, true, (-1.0, 1.0));
+        assert!(top <= anchor && anchor <= bottom);
+        let (rtop, rbot, ranch) = column_bounds(tiny, false, (-1.0, 1.0));
+        assert_eq!((rtop, rbot, ranch), (11.0, 11.0, 11.0));
+    }
 }

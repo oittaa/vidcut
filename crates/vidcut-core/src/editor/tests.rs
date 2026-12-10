@@ -643,6 +643,18 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
         other => panic!("unexpected {other:?}"),
     }
 
+    let wf = Envelope::from_json(json!({
+        "method": "gui.timeline",
+        "params": { "waveform_style": "tonal" }
+    }))
+    .unwrap();
+    match wf.request {
+        Request::GuiTimeline(o) => {
+            assert_eq!(o.waveform_style, Some(crate::request::WaveformStyle::Tonal));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
     let off = Envelope::from_json(json!({
         "method": "gui.offline_ref",
         "params": { "compare": "mix", "position": 0.35, "invert": true }

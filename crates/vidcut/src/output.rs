@@ -1938,7 +1938,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 t["fixed_at"]
             );
             println!(
-                "waveforms: non-rectified {}, full {}, borders {}, zoom {}",
+                "waveforms: style {}, non-rectified {}, full {}, borders {}, zoom {}",
+                t["waveform_style"].as_str().unwrap_or("-"),
                 on("non_rectified"),
                 on("full_waveforms"),
                 on("waveform_borders"),

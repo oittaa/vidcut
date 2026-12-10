@@ -12,7 +12,6 @@ use crate::themes::{Buttons, Colors, Fonts, Style, Theme};
 
 pub const KEY_ON: Color32 = Color32::from_rgb(240, 140, 0);
 pub const SPEED_KEY_ON: Color32 = Color32::from_rgb(230, 50, 50);
-pub const WAVEFORM: Color32 = Color32::from_rgb(170, 230, 190);
 pub const LANE_LINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 60);
 pub const WINDOW_ON: Color32 = Color32::from_rgb(220, 50, 50);
 pub const SOLO_SAFE: Color32 = Color32::from_rgb(70, 130, 230);
@@ -33,6 +32,39 @@ fn current() -> Rc<Theme> {
 
 pub fn colors() -> Colors {
     CURRENT.with(|t| t.borrow().colors)
+}
+
+pub fn waveform_bands(
+    style: vidcut_core::request::WaveformStyle,
+    bg: Color32,
+) -> Option<[Color32; 3]> {
+    let c = colors();
+    match style {
+        vidcut_core::request::WaveformStyle::Classic => None,
+        vidcut_core::request::WaveformStyle::Spectral => {
+            Some([c.waveform_low, c.waveform_mid, c.waveform_high])
+        }
+        vidcut_core::request::WaveformStyle::Tonal => Some(tonal_bands(bg)),
+    }
+}
+
+fn tonal_bands(bg: Color32) -> [Color32; 3] {
+    let luma =
+        (0.2126 * f32::from(bg.r()) + 0.7152 * f32::from(bg.g()) + 0.0722 * f32::from(bg.b()))
+            / 255.0;
+    if luma >= 0.65 {
+        [
+            Color32::from_rgb(32, 36, 42),
+            Color32::from_rgb(96, 102, 112),
+            Color32::from_rgb(154, 160, 170),
+        ]
+    } else {
+        [
+            Color32::from_rgb(36, 38, 42),
+            Color32::from_rgb(186, 190, 196),
+            Color32::from_rgb(248, 250, 252),
+        ]
+    }
 }
 
 pub fn clip_corners() -> CornerRadius {
@@ -780,5 +812,24 @@ mod tests {
                 pos2(0.0, 50.0),
             ]
         );
+    }
+
+    #[test]
+    fn waveform_bands_follow_style_and_surface_luminance() {
+        use vidcut_core::request::WaveformStyle;
+
+        let dark = Color32::from_rgb(20, 20, 22);
+        let light = Color32::from_rgb(230, 230, 230);
+        assert_eq!(waveform_bands(WaveformStyle::Classic, dark), None);
+        let c = colors();
+        assert_eq!(
+            waveform_bands(WaveformStyle::Spectral, dark),
+            Some([c.waveform_low, c.waveform_mid, c.waveform_high])
+        );
+        let on_dark = waveform_bands(WaveformStyle::Tonal, dark).unwrap();
+        let on_light = waveform_bands(WaveformStyle::Tonal, light).unwrap();
+        assert!(on_dark[2].r() > on_dark[0].r());
+        assert!(on_light[2].r() > on_light[0].r());
+        assert_ne!(on_dark, on_light);
     }
 }

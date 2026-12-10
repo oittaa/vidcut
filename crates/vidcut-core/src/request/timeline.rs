@@ -499,6 +499,10 @@ patch_struct! {
         full_waveforms: bool,
         /// Display Waveform Borders: a dark edge around each waveform.
         waveform_borders: bool,
+        /// How audio waveforms display frequency bands: `spectral` (3-band
+        /// colored), `tonal` (3-band monochrome shades), or `classic`
+        /// (single-color amplitude).
+        waveform_style: WaveformStyle,
         /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
         /// edge of the clip.
         waveform_zoom: f32,

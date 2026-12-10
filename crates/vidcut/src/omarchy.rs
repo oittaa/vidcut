@@ -90,6 +90,18 @@ pub(crate) fn palette(text: &str, light_marker: bool) -> std::result::Result<Pal
             clip_disabled: muted,
             offline: red,
             audio: wash(green),
+            waveform: if light {
+                crate::look::mix(green, Color32::BLACK, 0.45)
+            } else {
+                crate::look::mix(green, bright_foreground, 0.45)
+            },
+            waveform_low: bright_red,
+            waveform_mid: yellow,
+            waveform_high: if light {
+                cyan
+            } else {
+                crate::look::mix(cyan, bright_foreground, 0.25)
+            },
             generator: wash(magenta),
             adjustment: wash(cyan),
             compound: wash(yellow),
