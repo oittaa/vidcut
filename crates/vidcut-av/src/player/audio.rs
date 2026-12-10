@@ -153,6 +153,9 @@ impl Producer {
                     self.start(from, speed, epoch);
                 } else if shuttle_changed && self.run.as_ref().is_some_and(|r| r.speed.abs() != 1.0)
                 {
+                    if let Some(run) = self.run.as_mut() {
+                        run.speed = speed;
+                    }
                     let at = self
                         .read_sample(epoch)
                         .unwrap_or_else(|| self.run.as_ref().map_or(from, |r| r.cursor));
@@ -161,9 +164,11 @@ impl Producer {
                     && run.speed != speed
                 {
                     run.speed = speed;
-                    if let Some(stretch) = run.stretch.as_mut() {
+                    if (speed.abs() - 1.0).abs() < 1e-6 {
+                        run.stretch = None;
+                    } else if let Some(stretch) = run.stretch.as_mut() {
                         stretch.set_speed(speed.abs());
-                    } else if speed.abs() != 1.0 {
+                    } else {
                         run.stretch = Some(Stretch::for_shuttle_from(
                             run.fed as f64,
                             speed.abs(),

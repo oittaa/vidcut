@@ -2399,11 +2399,16 @@ impl Workspace {
                 }
             });
         }
+        if !ctx.input(|i| i.focused) {
+            self.shuttle.cancel_ramp();
+        }
         if self.capture_key(ctx) {
+            self.shuttle.cancel_ramp();
             return;
         }
         self.take_timecode_paste(ctx);
         if ctx.egui_wants_keyboard_input() {
+            self.shuttle.cancel_ramp();
             return;
         }
         let bindings = self.snap.bindings.clone();
@@ -2412,6 +2417,7 @@ impl Workspace {
         }
         self.sync_clips_keys(ctx);
         if self.asking() {
+            self.shuttle.cancel_ramp();
             ctx.input_mut(|i| {
                 i.events.retain(|e| match e {
                     egui::Event::Key {
@@ -2532,11 +2538,19 @@ impl Workspace {
         if fired.struck(Action::Stop) && !trimming {
             self.send("player.pause", json!({}));
         }
-        let shuttle_ramp = self.snap.shuttle_ramp;
+        let shuttle_ramp = !trimming && self.snap.shuttle_ramp;
+        let shuttle_speed = if trimming {
+            self.timeline
+                .dynamic
+                .as_ref()
+                .map_or(0.0, super::timeline::tools::Dynamic::speed)
+        } else {
+            player.speed
+        };
         let shuttle_step = self.snap.shuttle_step;
         for jkl in
             self.shuttle
-                .input_with(&bindings, &input, shuttle_ramp, player.speed, shuttle_step)
+                .input_with(&bindings, &input, shuttle_ramp, shuttle_speed, shuttle_step)
         {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);

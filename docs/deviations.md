@@ -388,3 +388,14 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The owner accepted a close match. The exact rules are not found.
   - A feedback delay network with graphic equalizers is a known method for a late reverberation.
   - The search for the exact rules stays open ([todo](todo/effects-library.md)).
+
+## X26. Holding J or L ramps shuttle speed continuously
+
+- **Resolve:**
+  - Holding J or L alone plays at constant −1× or 1× speed (p. 730).
+- **vidcut:**
+  - `shuttle_ramp` defaults to `true`.
+  - Holding J or L longer than 0.5 s ramps playback speed continuously up to 64×, returning smoothly on release.
+  - Sound / Playback preferences lets the user disable Shuttle Ramp to match Resolve.
+- **Why:**
+  - Modern editors let editors scrub rapidly across long interviews and b-roll with one held key without repeated taps.

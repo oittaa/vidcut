@@ -9,7 +9,7 @@ pub const RAMP_DELAY: f64 = 0.5;
 pub const RAMP_TICK: f64 = 0.05;
 pub const RAMP_RATE: f64 = 1.4;
 pub const RAMP_MIN: f64 = 0.5;
-pub const RAMP_MAX: f64 = 32.0;
+pub const RAMP_MAX: f64 = 64.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Jkl {
@@ -111,7 +111,7 @@ impl Shuttle {
                 r.last_tick = now;
                 let elapsed = now - r.since - RAMP_DELAY;
                 let base = if r.prior * r.dir > 0.0 {
-                    (r.prior.abs() * step).clamp(1.0, RAMP_MAX)
+                    (r.prior.abs() * step).clamp(RAMP_MIN, RAMP_MAX)
                 } else {
                     1.0
                 };
@@ -150,6 +150,10 @@ impl Shuttle {
             current_speed,
             step,
         )
+    }
+
+    pub fn cancel_ramp(&mut self) {
+        self.ramp = None;
     }
 
     pub fn due(&self, now: f64) -> Option<f64> {
@@ -351,6 +355,19 @@ mod tests {
         assert_eq!(
             s.keys_with(&[], false, false, false, 0.7, true, 4.5, 2.0),
             [Jkl::Ramp(2.0)]
+        );
+    }
+
+    #[test]
+    fn ramping_keeps_prior_up_to_max_and_cancel_ramp_clears_hold() {
+        let mut s = Shuttle::default();
+        s.keys_with(&[1.0], false, false, true, 0.0, true, 32.0, 2.0);
+        let ramped = s.keys_with(&[], false, false, true, 0.6, true, 64.0, 2.0);
+        assert_eq!(ramped, [Jkl::Ramp(64.0)]);
+        s.cancel_ramp();
+        assert_eq!(
+            s.keys_with(&[], false, false, false, 0.7, true, 64.0, 2.0),
+            Vec::new()
         );
     }
 }

@@ -584,6 +584,36 @@ impl Shared {
         }
     }
 
+    fn smooth_speed(&self, speed: f64) -> bool {
+        let mut ctl = self.control();
+        let now = Instant::now();
+        let sample = match ctl.mode {
+            Mode::Playing { epoch, .. } => self.clock_sample(epoch, now),
+            Mode::Paused { .. } => None,
+        };
+        let Mode::Playing {
+            from,
+            speed: old_speed,
+            epoch,
+        } = ctl.mode
+        else {
+            return false;
+        };
+        if old_speed.signum() != speed.signum() {
+            return false;
+        }
+        let current = sample.unwrap_or(from as f64).round() as i64;
+        ctl.motion = 0.0;
+        ctl.followed = false;
+        ctl.mode = Mode::Playing {
+            from: current,
+            speed,
+            epoch,
+        };
+        self.notify(ctl);
+        true
+    }
+
     fn change(&self, video: bool, f: impl FnOnce(&mut Control, i64, Option<f64>)) {
         let mut ctl = self.control();
         let now = Instant::now();
@@ -1019,6 +1049,9 @@ impl Player {
             return self.pause();
         }
         self.retry_lost_gpu();
+        if smooth && self.shared.smooth_speed(speed) {
+            return;
+        }
         self.shared.change(true, |ctl, pos, sample| {
             if smooth
                 && let Mode::Playing {
@@ -1708,5 +1741,25 @@ mod tests {
         let _share = store::Share::join(u64::MAX, 1);
         store::global().put(planned.id(0), Arc::new(picture));
         assert!(Kept::of(&plan, &plan).at(0, None, (4, 4)).is_some());
+    }
+
+    #[test]
+    fn smooth_speed_same_epoch_does_not_interrupt_busy_video_decode() {
+        use super::{Busy, Mode, lock};
+        use std::sync::atomic::Ordering;
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        player.play(1.0);
+        *lock(&player.shared.busy) = Some((Busy::Ahead, Instant::now()));
+        player.shared.interrupt.store(false, Ordering::Relaxed);
+        player.play_at(2.5, true);
+        assert!(!player.shared.interrupt.load(Ordering::Relaxed));
+        match player.shared.control().mode {
+            Mode::Playing { speed, .. } => assert_eq!(speed, 2.5),
+            other => panic!("unexpected mode {other:?}"),
+        }
     }
 }

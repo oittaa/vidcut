@@ -3505,11 +3505,10 @@ impl Workspace {
         if fired.struck(Action::Stop) {
             asks.push(json!({ "speed": 0.0 }));
         }
-        let shuttle_ramp = self.snap.shuttle_ramp;
         let shuttle_step = self.snap.shuttle_step;
         for jkl in self
             .shuttle
-            .input_with(&bindings, input, shuttle_ramp, speed, shuttle_step)
+            .input_with(&bindings, input, false, speed, shuttle_step)
         {
             asks.push(match jkl {
                 Jkl::Play(dir) => {

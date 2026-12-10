@@ -26,7 +26,8 @@ struct Vocoder {
     inv: Arc<dyn Fft<f32>>,
     prev_phase: Vec<Vec<f64>>,
     sum_phase: Vec<Vec<f64>>,
-    prev_in: Option<f64>,
+    prev_start: Option<i64>,
+    buf: Vec<Complex32>,
     acc: Vec<f32>,
     has_tail: bool,
 }
@@ -51,7 +52,8 @@ impl Vocoder {
             inv,
             prev_phase: vec![vec![0.0; bins]; channels],
             sum_phase: vec![vec![0.0; bins]; channels],
-            prev_in: None,
+            prev_start: None,
+            buf: vec![Complex32::new(0.0, 0.0); fft_size],
             acc: vec![0.0; fft_size * channels],
             has_tail: false,
         }
@@ -159,6 +161,11 @@ impl Stretch {
         } else {
             self.map.push((out, at, speed));
         }
+        if let Some(idx) = self.map.iter().rposition(|m| m.0 <= out)
+            && idx > 0
+        {
+            self.map.drain(..idx);
+        }
     }
 
     fn end(&self) -> i64 {
@@ -233,11 +240,12 @@ impl Stretch {
         let ch = self.channels;
         let n = self.window;
         let v = self.vocoder.as_mut()?;
-        let in_hop = v.prev_in.map(|p| (in_center - p).max(0.0));
-        v.prev_in = Some(in_center);
+        let in_hop = v.prev_start.map(|p| (in_start - p).max(0) as f64);
+        v.prev_start = Some(in_start);
         let scale = (2.0 / 3.0) / n as f32;
         let bins = n / 2 + 1;
-        let mut buf = vec![Complex32::new(0.0, 0.0); n];
+        let mut buf = std::mem::take(&mut v.buf);
+        buf.resize(n, Complex32::new(0.0, 0.0));
         for c in 0..ch {
             for j in 0..n {
                 let idx = (in_start + j as i64 - self.base).max(0) as usize;
@@ -258,9 +266,13 @@ impl Stretch {
                     }
                     Some(dh) => {
                         let omega = TAU * b as f64 / n as f64;
-                        let expected = omega * dh;
-                        let delta = wrap_pi(phase - v.prev_phase[c][b] - expected);
-                        let true_freq = omega + delta / dh.max(1e-6);
+                        let true_freq = if dh == 0.0 {
+                            omega
+                        } else {
+                            let expected = omega * dh;
+                            let delta = wrap_pi(phase - v.prev_phase[c][b] - expected);
+                            omega + delta / dh
+                        };
                         let next_phase = wrap_pi(v.sum_phase[c][b] + true_freq * hop as f64);
                         v.prev_phase[c][b] = phase;
                         v.sum_phase[c][b] = next_phase;
@@ -280,6 +292,7 @@ impl Stretch {
                 v.acc[j * ch + c] += buf[j].re * v.hann[j] * scale;
             }
         }
+        v.buf = buf;
         let hop_samples = self.hop * ch;
         let samples = v.acc[..hop_samples].to_vec();
         v.acc.copy_within(hop_samples.., 0);
@@ -499,5 +512,18 @@ mod tests {
         s.set_speed(3.0);
         blocks.extend(s.push(&pcm[24_000..]));
         assert!(blocks.len() > 2);
+    }
+
+    #[test]
+    fn set_speed_prunes_old_map_entries_and_spectral_handles_slow_speed() {
+        let mut s = Stretch::for_shuttle_from(0.0, 0.5, ShuttleAudio::Spectral, 48_000, 1);
+        let pcm = sine(48_000, 440.0, 48_000);
+        for chunk in pcm.chunks(512) {
+            let _ = s.push(chunk);
+            s.set_speed(0.55);
+        }
+        assert!(s.map.len() <= 2);
+        let tail = s.finish();
+        assert!(!tail.is_empty());
     }
 }
