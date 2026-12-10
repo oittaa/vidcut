@@ -1480,24 +1480,20 @@ impl Live {
         changes: Vec<GuiChange>,
         reply: impl FnOnce(GuiState) -> Value + Send + 'static,
     ) -> Step {
-        let (tx, rx) = channel();
-        self.renderer.gui(
-            changes,
-            Box::new(move |r| {
-                let _ = tx.send(r);
-            }),
-        );
+        self.try_gui_change(changes, move |state| Ok(reply(state)))
+    }
+
+    pub(super) fn try_gui_change(
+        &self,
+        changes: Vec<GuiChange>,
+        reply: impl FnOnce(GuiState) -> Result<Value> + Send + 'static,
+    ) -> Step {
+        let renderer = Arc::clone(&self.renderer);
         Step::Task(
             Work::Interactive,
-            Box::new(move |_| match rx.recv_timeout(WAIT_LIMIT) {
-                Ok(Ok(state)) => Ok(answer(reply(state))),
-                Ok(Err(why)) => Err(Error::usage(why)),
-                Err(RecvTimeoutError::Timeout) => {
-                    Err(Error::internal("timed out waiting for the GUI"))
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    Err(Error::no_instance("this vidcut has no GUI"))
-                }
+            Box::new(move |_| {
+                let state = gui_roundtrip(&*renderer, changes)?;
+                reply(state).map(answer)
             }),
         )
     }
@@ -1823,5 +1819,21 @@ impl Live {
             "cue_clipboard": self.cue_clipboard.len(),
             "preview": self.preview_error.as_deref().map_or(json!(true), |e| json!(e)),
         })
+    }
+}
+
+pub(super) fn gui_roundtrip(renderer: &dyn Renderer, changes: Vec<GuiChange>) -> Result<GuiState> {
+    let (tx, rx) = channel();
+    renderer.gui(
+        changes,
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    match rx.recv_timeout(WAIT_LIMIT) {
+        Ok(Ok(state)) => Ok(state),
+        Ok(Err(why)) => Err(Error::usage(why)),
+        Err(RecvTimeoutError::Timeout) => Err(Error::internal("timed out waiting for the GUI")),
+        Err(RecvTimeoutError::Disconnected) => Err(Error::no_instance("this vidcut has no GUI")),
     }
 }

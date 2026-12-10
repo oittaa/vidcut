@@ -215,6 +215,8 @@ pub struct Workspace {
     pub(super) pending_panel_reset: std::collections::HashSet<String>,
     pub(super) layout_save: Option<super::layouts::LayoutSaveDialog>,
     pub(super) layout_prefs_rev: (bool, String),
+    pub(super) saved_layouts: Vec<String>,
+    pub(super) layout_pool_sync: bool,
 }
 
 const ALONE: [&str; 10] = [
@@ -424,6 +426,8 @@ impl Workspace {
             pending_panel_reset: std::collections::HashSet::new(),
             layout_save: None,
             layout_prefs_rev: (layout_locked, active_layout),
+            saved_layouts: vidcut_core::layouts::list(),
+            layout_pool_sync: active_preset.is_some(),
         };
         if let Some(preset) = active_preset.as_ref() {
             ws.apply_layout(preset, false);
@@ -780,15 +784,18 @@ impl Workspace {
                     self.active_layout = name.clone();
                     self.layout_prefs_rev.1 = name;
                     self.apply_layout(&preset, true);
-                    self.active_preset = Some(*preset);
+                    self.active_preset = Some(preset.sanitized());
+                    self.layout_pool_sync = false;
                 }
                 live::GuiChange::LayoutSaved { name, preset } => {
                     self.active_layout = name.clone();
                     self.layout_prefs_rev.1 = name;
-                    self.active_preset = Some(*preset);
+                    self.active_preset = Some(preset.sanitized());
+                    self.saved_layouts = vidcut_core::layouts::list();
                 }
                 live::GuiChange::LayoutDeleted(name) => {
-                    if self.active_layout == name {
+                    self.saved_layouts = vidcut_core::layouts::list();
+                    if self.active_layout.eq_ignore_ascii_case(&name) {
                         self.active_layout.clear();
                         self.layout_prefs_rev.1.clear();
                         self.active_preset = None;
@@ -1149,7 +1156,7 @@ impl Workspace {
             layout_locked: self.layout_locked,
             active_layout: self.active_layout.clone(),
             layout_modified: self.layout_modified(),
-            saved_layouts: vidcut_core::layouts::list(),
+            saved_layouts: self.saved_layouts.clone(),
             layout_snapshot: self.capture_layout(),
         }
     }
@@ -3700,9 +3707,17 @@ impl Workspace {
             self.key_editor.window.close();
         }
         if self.snap.project.is_none() {
-            self.set_page(Page::Cut);
+            if self.active_preset.is_none() {
+                self.set_page(Page::Cut);
+            }
             egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
             return;
+        }
+        if self.layout_pool_sync {
+            self.layout_pool_sync = false;
+            if let Some(preset) = self.active_preset.clone() {
+                self.sync_layout_pool(&preset);
+            }
         }
         if self.effects_page.page == Page::Effects {
             self.effects_page_ui(ui);

@@ -171,8 +171,11 @@ impl Workspace {
             Item::Help => ui.toggle_value(&mut self.help.open, "Help"),
             Item::Layout => {
                 let label = self.layout_button_label();
-                ui.menu_button(label, |ui| self.layout_menu_contents(ui))
-                    .response
+                let r = ui.menu_button(label, |ui| self.layout_menu_contents(ui));
+                if r.response.clicked() {
+                    self.saved_layouts = vidcut_core::layouts::list();
+                }
+                r.response
             }
             Item::LayoutLock => {
                 let locked = self.layout_locked;

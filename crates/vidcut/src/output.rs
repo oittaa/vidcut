@@ -1822,6 +1822,44 @@ fn live(method: &str, r: &Response) -> Option<()> {
         "gui.quit" | "gui.window" | "gui.trim_editor" | "gui.dynamic_trim" => {
             println!("ok {method}")
         }
+        "gui.layout.lock" => {
+            println!(
+                "layout {}",
+                if v["locked"] == true {
+                    "locked"
+                } else {
+                    "unlocked"
+                }
+            );
+        }
+        "gui.layout.list" => {
+            let layouts: Vec<&str> = v["layouts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let active = v["active"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("-");
+            println!(
+                "active {active}, locked {}: {}",
+                if v["locked"] == true { "yes" } else { "no" },
+                if layouts.is_empty() {
+                    "-".to_string()
+                } else {
+                    layouts.join(", ")
+                }
+            );
+        }
+        "gui.layout.save" | "gui.layout.load" | "gui.layout.delete" | "gui.layout.reset" => {
+            let name = v["name"]
+                .as_str()
+                .or_else(|| v["deleted"].as_str())
+                .unwrap_or("default");
+            println!("ok {method} {name}");
+        }
         "gui.state"
         | "gui.show"
         | "gui.close"

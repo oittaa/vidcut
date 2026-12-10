@@ -8138,9 +8138,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         primary_display: Option<String>,
     },
-    /// Lock or unlock the workspace layout dividers.
+    /// Lock or unlock the workspace layout dividers; toggles when omitted.
     #[serde(rename = "gui.layout.lock")]
-    GuiLayoutLock { locked: bool },
+    GuiLayoutLock {
+        #[serde(default)]
+        locked: Option<bool>,
+    },
     /// List saved workspace layout presets and the current lock/active state.
     #[serde(rename = "gui.layout.list")]
     GuiLayoutList {},
