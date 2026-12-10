@@ -1381,8 +1381,8 @@ fn color_strip(
     for mk in &p.markers {
         draw_pip(mk.at, &mk.color);
     }
-    for mk in &c.markers {
-        draw_pip(c.start + (mk.at - c.source_in), &mk.color);
+    for (mk, tl_at, _, _) in vidcut_core::ops::index::clip_marker_instances(p, c) {
+        draw_pip(tl_at, &mk.color);
     }
 }
 

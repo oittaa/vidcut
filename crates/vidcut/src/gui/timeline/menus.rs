@@ -649,7 +649,9 @@ impl Workspace {
                 None => format!("{delta:+}"),
             };
             (text, pos)
-        } else if let Some(note) = &pv.note {
+        } else if pv.request.is_some()
+            && let Some(note) = &pv.note
+        {
             (note.clone(), pos)
         } else {
             return;

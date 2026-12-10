@@ -262,12 +262,17 @@ impl Tiles {
         }
     }
 
+    pub fn prune_thumbs_ready(&mut self, thumbs: &HashSet<String>) {
+        self.thumbs_ready.retain(|id| thumbs.contains(id));
+    }
+
     pub fn begin_frame(
         &mut self,
         ctx: &egui::Context,
         p: Option<&Project>,
         thumbs: &HashSet<String>,
     ) {
+        self.prune_thumbs_ready(thumbs);
         let newly_ready: Vec<String> = thumbs
             .iter()
             .filter(|id| !self.thumbs_ready.contains(*id))
@@ -361,41 +366,51 @@ impl Tiles {
             })
             .unwrap_or_default();
         let ready = self.disk && self.thumbs_ready.contains(&m.id);
-        if samples.is_empty() {
-            if ready {
+        if ready {
+            let has_standins = self.kept.get(&m.id).is_some_and(|k| {
+                k.range((STAND_INS, i64::MIN)..=(STAND_INS, i64::MAX))
+                    .next()
+                    .is_some()
+            });
+            if !has_standins {
                 self.thumbs(p, m, true);
-            } else {
-                let total = p.media_frames(m).max(1);
-                let aspect = media_aspect(m).unwrap_or(16.0 / 9.0);
-                let h = 36u32;
-                let w = ((h as f32 * aspect).round() as u32).clamp(16, 128);
-                let mut prev = -1i64;
-                for i in 0..6i64 {
-                    let frame = if total <= 1 { 0 } else { (i * (total - 1)) / 5 };
-                    if frame == prev {
-                        continue;
-                    }
-                    prev = frame;
-                    let key = TileKey {
-                        media: m.id.clone(),
-                        frame,
-                        height: h,
-                    };
-                    self.want(&key, || self.job(p, m, &key, w));
-                }
+                return (!samples.is_empty()).then(|| Arc::new(strip_from_samples(samples)));
             }
+            if samples.is_empty() {
+                return None;
+            }
+            let strip = Arc::new(strip_from_samples(samples));
+            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+            return Some(strip);
+        }
+        let total = p.media_frames(m).max(1);
+        let aspect = media_aspect(m).unwrap_or(16.0 / 9.0);
+        let h = 36u32;
+        let w = ((h as f32 * aspect).round() as u32).clamp(16, 128);
+        let mut all_present = true;
+        let mut prev = -1i64;
+        for i in 0..6i64 {
+            let frame = if total <= 1 { 0 } else { (i * (total - 1)) / 5 };
+            if frame == prev {
+                continue;
+            }
+            prev = frame;
+            let key = TileKey {
+                media: m.id.clone(),
+                frame,
+                height: h,
+            };
+            if self.want(&key, || self.job(p, m, &key, w)).is_none() {
+                all_present = false;
+            }
+        }
+        if samples.is_empty() {
             return None;
         }
-        let has_standins = self.kept.get(&m.id).is_some_and(|k| {
-            k.range((STAND_INS, i64::MIN)..=(STAND_INS, i64::MAX))
-                .next()
-                .is_some()
-        });
-        if !has_standins && ready {
-            self.thumbs(p, m, true);
-        }
         let strip = Arc::new(strip_from_samples(samples));
-        self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+        if all_present {
+            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+        }
         Some(strip)
     }
 
@@ -615,6 +630,7 @@ impl Tiles {
 
     fn forget(&mut self, media: &str) {
         *self.epochs.entry(media.to_string()).or_default() += 1;
+        self.thumbs_ready.remove(media);
         self.strips.borrow_mut().remove(media);
         let mut key = TileKey {
             media: media.to_string(),
@@ -988,5 +1004,72 @@ mod tests {
         assert_eq!(strip.sample_color(50), Some([50, 50, 100]));
         assert_eq!(strip.sample_color(100), Some([0, 100, 200]));
         assert_eq!(strip.sample_color(200), Some([0, 100, 200]));
+    }
+
+    #[test]
+    fn color_strip_keeps_requesting_missing_fallback_frames_without_caching() {
+        let mut tiles = Tiles::new(&Thumbnails { disk_cache: false });
+        let p = Project::new(vidcut_core::model::Settings::default());
+        let m: Media = serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "name": "clip.mp4",
+            "path": "clip.mp4",
+            "size": 100,
+            "mtime_ns": 0,
+            "info": {
+                "format": "mp4",
+                "duration": 10.0,
+                "start_time": 0.0,
+                "video": {
+                    "codec": "h264",
+                    "width": 1920,
+                    "height": 1080,
+                    "sar": [1, 1],
+                    "pix_fmt": "yuv420p",
+                    "fps": "30",
+                    "vfr": false,
+                    "first_pts": 0.0,
+                    "duration": 10.0,
+                    "rotation": 0,
+                },
+                "audio": [],
+            }
+        }))
+        .unwrap();
+        let ctx = egui::Context::default();
+        let tex = ctx.load_texture(
+            "t",
+            egui::ColorImage::example(),
+            egui::TextureOptions::LINEAR,
+        );
+        tiles.kept.entry("m1".into()).or_default().insert(
+            (36, 0),
+            Kept {
+                texture: tex,
+                bytes: 4,
+                avg: [10, 20, 30],
+            },
+        );
+        let strip = tiles.color_strip(&p, &m).unwrap();
+        assert_eq!(strip.sample_color(50), Some([10, 20, 30]));
+        assert!(tiles.strips.borrow().peek("m1").is_none());
+        let requested: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
+        assert_eq!(requested, vec![59, 119, 179, 239, 299]);
+        tiles.end_frame();
+        assert!(tiles.color_strip(&p, &m).is_some());
+        let requested2: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
+        assert_eq!(requested2, vec![59, 119, 179, 239, 299]);
+    }
+
+    #[test]
+    fn forget_and_prune_clear_thumbs_ready() {
+        let mut tiles = Tiles::new(&Thumbnails::default());
+        tiles.thumbs_ready.insert("m1".into());
+        tiles.thumbs_ready.insert("m2".into());
+        tiles.forget("m1");
+        assert!(!tiles.thumbs_ready.contains("m1"));
+        assert!(tiles.thumbs_ready.contains("m2"));
+        tiles.prune_thumbs_ready(&HashSet::new());
+        assert!(tiles.thumbs_ready.is_empty());
     }
 }

@@ -4016,6 +4016,9 @@ impl Workspace {
 
     fn left_tick(&mut self, ui: &mut egui::Ui) {
         self.left_tabs(ui);
+        if self.left != LeftTab::Pool && self.pool_hovered_media.take().is_some() {
+            ui.ctx().request_repaint();
+        }
         if self.left != LeftTab::Titles {
             self.end_title_hover();
         }
@@ -4061,6 +4064,7 @@ impl Workspace {
 
     pub(super) fn pool_gone(&mut self) {
         self.hover = None;
+        self.pool_hovered_media = None;
         self.bins.targets.clear();
         self.bins.area = None;
         self.pool_focus = false;
