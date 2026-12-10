@@ -226,10 +226,23 @@ pub struct Media {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FontFile {
     pub family: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub families: Vec<String>,
     pub weight: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub italic: bool,
     pub style: String,
+}
+
+impl FontFile {
+    pub fn matches_family(&self, name: &str) -> bool {
+        let name = name.trim();
+        self.family.trim().eq_ignore_ascii_case(name)
+            || self
+                .families
+                .iter()
+                .any(|f| f.trim().eq_ignore_ascii_case(name))
+    }
 }
 
 /// What a matte belongs to.

@@ -2526,7 +2526,7 @@ impl Workspace {
                         .filter(|id| {
                             self.project()
                                 .and_then(|p| p.media(id))
-                                .is_some_and(|x| x.matte.is_none())
+                                .is_some_and(|x| x.matte.is_none() && !x.is_font())
                         })
                         .cloned()
                         .collect(),

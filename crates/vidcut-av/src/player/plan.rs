@@ -82,6 +82,7 @@ pub(crate) type Stamps = BTreeMap<PathBuf, String>;
 
 pub(crate) struct Plan {
     pub(crate) plan: RenderPlan,
+    font_gen: u64,
     luts: Stamps,
     starts: Vec<i64>,
     sources: Vec<Vec<Arc<str>>>,
@@ -112,7 +113,7 @@ impl Plan {
     }
 
     pub(crate) fn is(&self, plan: &RenderPlan, luts: &Stamps) -> bool {
-        self.luts == *luts && self.plan == *plan
+        self.font_gen == crate::burn::font_generation() && self.luts == *luts && self.plan == *plan
     }
 
     pub(crate) fn new(plan: RenderPlan) -> Self {
@@ -121,6 +122,7 @@ impl Plan {
     }
 
     pub(crate) fn stamped(plan: RenderPlan, luts: Stamps) -> Self {
+        let font_gen = crate::burn::font_generation();
         let mut starts = Vec::with_capacity(plan.video.len());
         let mut t = 0;
         let sources = plan
@@ -132,13 +134,14 @@ impl Plan {
                 piece
                     .layers()
                     .into_iter()
-                    .map(|(l, _)| source_key(l, &plan))
+                    .map(|(l, _)| source_key(l, &plan, font_gen))
                     .collect()
             })
             .collect();
         let samples = plan.samples();
         Self {
             plan,
+            font_gen,
             luts,
             starts,
             sources,
@@ -326,7 +329,7 @@ fn cut(piece: &VideoPiece, k: i64) -> VideoPiece {
     piece.part(k, piece.frames() - k)
 }
 
-fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
+fn source_key(piece: &VideoPiece, plan: &RenderPlan, font_gen: u64) -> Arc<str> {
     match piece {
         VideoPiece::Source {
             path,
@@ -405,7 +408,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             format!("adjustment|{}x{}", plan.width, plan.height).into()
         }
         VideoPiece::Generated { picture, .. } => format!(
-            "generated|{}x{}|{:?}|{picture:?}",
+            "generated|{}x{}|{:?}|{font_gen}|{picture:?}",
             plan.width, plan.height, plan.colors
         )
         .into(),
@@ -422,7 +425,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 .map(vidcut_core::cube::stamp)
                 .collect();
             format!(
-                "flat|{}x{}|{:?}|{:?}|{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}|{luts:?}",
+                "flat|{}x{}|{:?}|{:?}|{font_gen}|{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}|{luts:?}",
                 plan.width, plan.height, plan.colors, plan.resize_filter
             )
             .into()
@@ -580,8 +583,8 @@ mod tests {
     #[test]
     fn a_made_frame_misses_after_a_zoom() {
         let off = Upscale::default();
-        let before = source_key(&piece(off, Retime::FrameBlend, 2.0, 0), &plan());
-        let after = source_key(&piece(off, Retime::FrameBlend, 1.5, 0), &plan());
+        let before = source_key(&piece(off, Retime::FrameBlend, 2.0, 0), &plan(), 0);
+        let after = source_key(&piece(off, Retime::FrameBlend, 1.5, 0), &plan(), 0);
         assert_ne!(before, after);
     }
 
@@ -592,8 +595,8 @@ mod tests {
             upscaler: Upscaler::AiFast,
             ..Upscale::default()
         };
-        let before = source_key(&piece(ai, Retime::Nearest, 2.0, 0), &plan());
-        let after = source_key(&piece(ai, Retime::Nearest, 2.0, 48), &plan());
+        let before = source_key(&piece(ai, Retime::Nearest, 2.0, 0), &plan(), 0);
+        let after = source_key(&piece(ai, Retime::Nearest, 2.0, 48), &plan(), 0);
         assert_eq!(before, after);
     }
 
@@ -617,7 +620,14 @@ mod tests {
         sharper.resize_filter = ResizeFilter::Sharper;
         let mut boxed = plan();
         boxed.resize_filter = ResizeFilter::Box;
-        assert_ne!(source_key(&retimed, &sharper), source_key(&retimed, &boxed));
-        assert_ne!(source_key(&flat, &sharper), source_key(&flat, &boxed));
+        assert_ne!(
+            source_key(&retimed, &sharper, 0),
+            source_key(&retimed, &boxed, 0)
+        );
+        assert_ne!(source_key(&flat, &sharper, 0), source_key(&flat, &boxed, 0));
+        assert_ne!(
+            source_key(&flat, &sharper, 0),
+            source_key(&flat, &sharper, 1)
+        );
     }
 }

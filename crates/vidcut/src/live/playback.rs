@@ -127,7 +127,8 @@ impl Live {
             }
         }
         let p = open.project();
-        if crate::env::sync_project_fonts(Some(p)) {
+        let font_synced = crate::env::sync_project_fonts(Some(p));
+        if font_synced {
             self.timeline_base = None;
         }
         self.missing_watch.watch(
@@ -217,14 +218,16 @@ impl Live {
         self.check_media();
         self.schedule_timeline();
         self.switch_playhead();
-        if source_needs_refresh(
-            prev_project.as_deref(),
-            &project,
-            proxy_dir_changed,
-            compound_open || source_timeline_open,
-            self.source_generator.is_some(),
-            prev_colors != Some(colors),
-        ) {
+        if font_synced
+            || source_needs_refresh(
+                prev_project.as_deref(),
+                &project,
+                proxy_dir_changed,
+                compound_open || source_timeline_open,
+                self.source_generator.is_some(),
+                prev_colors != Some(colors),
+            )
+        {
             self.refresh_source();
         }
         self.dirty = true;

@@ -661,16 +661,36 @@ pub(super) fn font_row(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut 
     let shown = (t.font.clone())
         .or_else(vidcut_av::burn::usual_family)
         .unwrap_or_default();
+    let project_fonts = vidcut_av::burn::project_families();
+    let missing = t
+        .font
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|f| !f.is_empty() && !vidcut_av::burn::has_family(f));
     label(ui, "Font", t.font.is_some());
-    egui::ComboBox::from_id_salt(("inspector-text-font", slot))
-        .selected_text(&shown)
-        .show_ui(ui, |ui| {
-            for name in vidcut_av::burn::families() {
-                if ui.selectable_label(name == shown, &name).clicked() && name != shown {
-                    acts.push(node_set(slot, "font", json!(name)));
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(("inspector-text-font", slot))
+            .selected_text(&shown)
+            .show_ui(ui, |ui| {
+                if !project_fonts.is_empty() {
+                    ui.label("Project Fonts");
+                    for name in &project_fonts {
+                        if ui.selectable_label(*name == shown, name).clicked() && *name != shown {
+                            acts.push(node_set(slot, "font", json!(name)));
+                        }
+                    }
+                    ui.separator();
                 }
-            }
-        });
+                for name in vidcut_av::burn::families() {
+                    if ui.selectable_label(name == shown, &name).clicked() && name != shown {
+                        acts.push(node_set(slot, "font", json!(name)));
+                    }
+                }
+            });
+        if missing {
+            ui.colored_label(ui.visuals().warn_fg_color, "Font Missing");
+        }
+    });
     if reset(ui, t.font.is_some()) {
         acts.push(node_set(slot, "font", json!("")));
     }

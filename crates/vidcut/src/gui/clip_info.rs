@@ -466,7 +466,7 @@ impl Workspace {
                 .asked
                 .as_ref()
                 .is_some_and(|(a, _)| *a == m.id);
-            if !fresh && !asking && m.subtitles.is_none() {
+            if !fresh && !asking && m.subtitles.is_none() && !m.is_font() {
                 let ask = Ask::send(&self.live, ctx, "media.details", json!({ "media": m.id }));
                 self.clip_info.asked = Some((m.id.clone(), ask));
             }

@@ -1513,6 +1513,7 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
     let mut f = Fixture::new(&[(5.0, false)]);
     let font = crate::model::FontFile {
         family: "Brand Sans".into(),
+        families: vec!["Brand Display".into()],
         weight: 700,
         italic: false,
         style: "Bold".into(),
@@ -1531,13 +1532,40 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
         .unwrap()
         .id
         .clone();
+    let secondary = crate::model::FontFile {
+        family: "Multi Family".into(),
+        families: vec!["Multi Alt".into()],
+        weight: 400,
+        italic: false,
+        style: "Regular".into(),
+    };
+    f.env = std::mem::take(&mut f.env).with_font("/fonts/Multi.ttc", secondary);
+    f.ok(req("media.add", json!({"paths": ["/fonts/Multi.ttc"]})));
+    let multi_id = f
+        .editor
+        .project()
+        .media
+        .iter()
+        .find(|m| m.name == "Multi.ttc")
+        .unwrap()
+        .id
+        .clone();
     f.ok(req(
         "titles.add",
         json!({"text": "Hi", "at": "0f", "duration": "25f", "style": {"font": "Brand Sans"}}),
     ));
-    assert_eq!(used_media(f.editor.project(), None), [font_id.as_str()]);
+    let v = f.append("m1", 0, 25);
+    let added = f.ok(req("comp.add", json!({"clip": v, "tool": "text_plus"})));
+    let tp_node = added.result["node"].as_str().unwrap().to_string();
+    f.ok(req(
+        "comp.set",
+        json!({"clip": v, "node": tp_node, "font": "Multi Alt"}),
+    ));
+    let used = used_media(f.editor.project(), None);
+    assert!(used.contains(&font_id));
+    assert!(used.contains(&multi_id));
     let doc = export(f.editor.project(), "t", None, Locations::Absolute).unwrap();
-    let mut f2 = Fixture::new(&[]);
+    let mut f2 = Fixture::new(&[(5.0, false)]);
     f2.ok(req(
         "timeline.import",
         json!({"otio": doc, "mode": "replace"}),
@@ -1548,5 +1576,12 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
             .media
             .iter()
             .any(|m| m.is_font() && m.name == "BrandSans-Bold.ttf")
+    );
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "Multi.ttc")
     );
 }

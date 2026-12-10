@@ -1561,6 +1561,9 @@ pub(super) fn wanted_media(
         if let Some(title) = &c.title {
             otio::collect_title_fonts(title, &mut font_families);
         }
+        if let Some(pic) = &c.picture {
+            otio::collect_picture_fonts(pic, &mut font_families);
+        }
         if !c.is_block()
             && let Some(m) = c.media_id.as_deref().and_then(|id| by_id.get(id))
         {
@@ -1576,6 +1579,9 @@ pub(super) fn wanted_media(
             if let Some(title) = &c.title {
                 otio::collect_title_fonts(title, &mut font_families);
             }
+            if let Some(pic) = &c.picture {
+                otio::collect_picture_fonts(pic, &mut font_families);
+            }
         }
     }
     for st in &meta.subtitles {
@@ -1587,7 +1593,7 @@ pub(super) fn wanted_media(
             agree.get(m.id.as_str()).copied().unwrap_or(all)
                 || m.font
                     .as_ref()
-                    .is_some_and(|f| font_families.contains(&f.family.trim().to_lowercase()))
+                    .is_some_and(|f| font_families.iter().any(|name| f.matches_family(name)))
         })
         .map(|m| m.id.clone())
         .collect()

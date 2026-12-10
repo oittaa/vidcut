@@ -497,6 +497,8 @@ fn fonts() -> &'static Mutex<Fonts> {
     })
 }
 
+const PROJECT_FONTS_MAX_BYTES: usize = 128 << 20;
+
 pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
     use skrifa::{MetadataProvider, string::StringId};
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -519,8 +521,20 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
         .or_else(|| named(StringId::SUBFAMILY_NAME))
         .unwrap_or_else(|| "Regular".into());
     let attrs = font.attributes();
+    let mut temp_db = fontdb::Database::new();
+    temp_db.load_font_data(bytes);
+    add_family_names_for(&mut temp_db, None);
+    add_instance_faces_for(&mut temp_db, None);
+    let mut families: Vec<String> = temp_db
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_string()))
+        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&family))
+        .collect();
+    families.sort_by_cached_key(|n| n.to_lowercase());
+    families.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     Ok(vidcut_core::model::FontFile {
         family,
+        families,
         weight: attrs.weight.value().round().clamp(100.0, 1000.0) as u16,
         italic: attrs.style != skrifa::attribute::Style::Normal,
         style,
@@ -528,13 +542,17 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
 }
 
 pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
-    let mut keys = fonts_in.to_vec();
-    keys.sort_unstable();
-    keys.dedup();
+    let mut present: Vec<FontKey> = fonts_in
+        .iter()
+        .filter(|(path, _, _)| std::fs::metadata(path).is_ok())
+        .cloned()
+        .collect();
+    present.sort_unstable();
+    present.dedup();
     {
         let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
         let f = &mut *held;
-        if f.project_keys == keys {
+        if f.project_keys == present {
             return false;
         }
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
@@ -544,10 +562,16 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
             f.variations.remove(&id);
         }
         let mut added = HashSet::new();
-        for (path, _, _) in &keys {
+        let mut loaded_keys = Vec::new();
+        let mut total_bytes = 0usize;
+        for key @ (path, _, _) in &present {
             let Ok(bytes) = std::fs::read(path) else {
                 continue;
             };
+            if total_bytes.saturating_add(bytes.len()) > PROJECT_FONTS_MAX_BYTES {
+                continue;
+            }
+            total_bytes += bytes.len();
             let before: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
             db.load_font_data(bytes);
             for face in db.faces() {
@@ -555,6 +579,7 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
                     added.insert(face.id);
                 }
             }
+            loaded_keys.push(key.clone());
         }
         for (old, new) in add_family_names_for(&mut db, Some(&added)) {
             added.remove(&old);
@@ -579,17 +604,17 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
         f.cache.image_cache.clear();
         f.cache.outline_command_cache.clear();
         f.project_faces = added.into_iter().collect();
-        f.project_keys = keys;
+        f.project_keys = loaded_keys;
         f.project_names = names;
     }
+    FONT_GEN.fetch_add(1, Ordering::Relaxed);
     line_store()
         .inner
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .kept
         .clear();
-    crate::player::store::global().clear_titles();
-    FONT_GEN.fetch_add(1, Ordering::Relaxed);
+    crate::player::store::global().clear();
     true
 }
 
@@ -1123,6 +1148,7 @@ struct Line {
     size: (u32, u32),
     timeline: u32,
     style: SubtitleStyle,
+    font_gen: u64,
 }
 
 const LINES_BYTES: usize = 64 << 20;
@@ -1194,8 +1220,10 @@ fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
     if let Some(at) = inner.building.iter().position(|l| *l == line) {
         inner.building.swap_remove(at);
     }
-    inner.kept.insert(line, laid.clone(), bytes);
-    inner.kept.fit(LINES_BYTES);
+    if font_generation() == line.font_gen {
+        inner.kept.insert(line, laid.clone(), bytes);
+        inner.kept.fit(LINES_BYTES);
+    }
     store.ready.notify_all();
     Some(laid)
 }
@@ -3062,6 +3090,7 @@ fn block(
         size: (width, height),
         timeline,
         style: style.clone(),
+        font_gen: font_generation(),
     };
     let Some(laid) = laid_line(line, &look) else {
         return (None, None);
@@ -3961,33 +3990,109 @@ mod tests {
         assert_eq!(lower.letters.last().map(|l| l.at), Some(11));
     }
 
-    #[test]
-    fn set_project_fonts_bumps_generation_and_clears_when_empty() {
-        let src = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
-            f.system.db().faces().find_map(|face| match &face.source {
-                cosmic_text::fontdb::Source::File(p)
-                | cosmic_text::fontdb::Source::SharedFile(p, _) => Some(p.clone()),
-                _ => None,
-            })
-        };
-        let Some(src) = src else {
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let copy = dir.path().join("sample.ttf");
-        if std::fs::copy(&src, &copy).is_err() {
-            return;
+    fn minimal_ttf(family: &str, style: &str, weight: u16) -> Vec<u8> {
+        let mut os2 = vec![0u8; 78];
+        os2[2..4].copy_from_slice(&500i16.to_be_bytes());
+        os2[4..6].copy_from_slice(&weight.to_be_bytes());
+        os2[6..8].copy_from_slice(&5u16.to_be_bytes());
+        let fs = if weight >= 700 { 0x20u16 } else { 0x40u16 };
+        os2[62..64].copy_from_slice(&fs.to_be_bytes());
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&[0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12]);
+        for w in [4u16, 32, 0, 4, 4, 1, 0, 65, 0xFFFF, 0, 65, 0xFFFF] {
+            cmap.extend_from_slice(&w.to_be_bytes());
         }
-        let Ok(probed) = super::probe_font(&copy) else {
-            return;
-        };
-        assert!(!probed.family.is_empty());
+        for w in [(-65i16) as u16, 1, 0, 0] {
+            cmap.extend_from_slice(&w.to_be_bytes());
+        }
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[40..44].copy_from_slice(&[0x01, 0xF4, 0x03, 0x20]);
+        head[44..46].copy_from_slice(&(if weight >= 700 { 1u16 } else { 0u16 }).to_be_bytes());
+        head[46..50].copy_from_slice(&[0, 8, 0, 2]);
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[10..12].copy_from_slice(&500u16.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let mut maxp = vec![0u8; 32];
+        maxp[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&1u16.to_be_bytes());
+        let strs = [family, style, family, "TestBrandSans-Bold"];
+        let mut str_bytes = Vec::new();
+        let mut name = Vec::new();
+        name.extend_from_slice(&[0, 0, 0, 4]);
+        name.extend_from_slice(&(6u16 + 4 * 12).to_be_bytes());
+        for (id, s) in [(1u16, strs[0]), (2, strs[1]), (4, strs[2]), (6, strs[3])] {
+            let enc: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let off = str_bytes.len() as u16;
+            let len = enc.len() as u16;
+            str_bytes.extend_from_slice(&enc);
+            for v in [3u16, 1, 0x0409, id, len, off] {
+                name.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        name.extend_from_slice(&str_bytes);
+        let mut post = vec![0u8; 32];
+        post[0..4].copy_from_slice(&0x00030000u32.to_be_bytes());
+        let tables: [(&[u8; 4], Vec<u8>); 10] = [
+            (b"OS/2", os2),
+            (b"cmap", cmap),
+            (b"glyf", vec![0; 4]),
+            (b"head", head),
+            (b"hhea", hhea),
+            (b"hmtx", vec![0x01, 0xF4, 0, 0]),
+            (b"loca", vec![0; 4]),
+            (b"maxp", maxp),
+            (b"name", name),
+            (b"post", post),
+        ];
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0, 1, 0, 0, 0, 10, 0, 128, 0, 3, 0, 32]);
+        let mut off = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(off as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            off += (data.len() + 3) & !3;
+        }
+        for (_, data) in tables {
+            out.extend_from_slice(&data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn probe_and_set_project_fonts_handle_offline_recovery_deterministically() {
+        let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
+        let dir = tempfile::tempdir().unwrap();
+        let font_path = dir.path().join("TestBrand-Bold.ttf");
+        assert!(!super::set_project_fonts(&[(
+            font_path.clone(),
+            ttf.len() as u64,
+            1
+        )]));
+        std::fs::write(&font_path, &ttf).unwrap();
+        let probed = super::probe_font(&font_path).unwrap();
+        assert_eq!(probed.family, "Test Brand Sans");
+        assert_eq!(probed.weight, 700);
+        assert_eq!(probed.style, "Bold");
+        assert!(!probed.italic);
         let g0 = super::font_generation();
-        assert!(super::set_project_fonts(&[(copy, 1, 0)]));
+        assert!(super::set_project_fonts(&[(
+            font_path,
+            ttf.len() as u64,
+            1
+        )]));
         assert!(super::font_generation() > g0);
-        assert!(!super::project_families().is_empty());
-        assert!(super::has_family(&probed.family));
+        assert!(super::has_family("Test Brand Sans"));
         assert!(super::set_project_fonts(&[]));
         assert!(super::project_families().is_empty());
     }

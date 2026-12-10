@@ -384,6 +384,19 @@ pub(crate) fn collect_subtitle_track_fonts(
     }
 }
 
+pub(crate) fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>) {
+    if let Some(comp) = &pic.composition {
+        for n in &comp.nodes {
+            if let crate::model::Tool::TextPlus(t) = &n.tool {
+                if let Some(font) = t.font.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    out.insert(font.to_lowercase());
+                }
+                collect_text_fonts(&t.text, out);
+            }
+        }
+    }
+}
+
 fn collect_clip_fonts<'a>(
     p: &'a Project,
     c: &'a Clip,
@@ -392,6 +405,9 @@ fn collect_clip_fonts<'a>(
 ) {
     if let Some(t) = &c.title {
         collect_title_fonts(t, out);
+    }
+    if let Some(pic) = &c.picture {
+        collect_picture_fonts(pic, out);
     }
     if let Some(k) = p.clip_compound(c)
         && visiting.insert(k.id.as_str())
@@ -420,7 +436,7 @@ pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
     for m in &p.media {
         if !m.removed
             && let Some(font) = &m.font
-            && font_families.contains(&font.family.trim().to_lowercase())
+            && font_families.iter().any(|name| font.matches_family(name))
             && seen.insert(m.id.as_str())
         {
             used.push(m.id.clone());

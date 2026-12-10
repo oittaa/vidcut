@@ -1071,6 +1071,7 @@ pub fn export_media(
     let mut fresh = p.clone();
     vidcut_core::editor::masks_refreshed(&mut fresh);
     let p = &fresh;
+    crate::env::sync_project_fonts(Some(p));
     let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
     let subtitles = Arc::new(std::sync::Mutex::new(export::subtitles_beside(
         p, &prepared, params,
@@ -1185,6 +1186,7 @@ pub fn export_media(
         }
         let mut refreshed = latest_snapshot.clone();
         vidcut_core::editor::masks_refreshed(&mut refreshed);
+        crate::env::sync_project_fonts(Some(&refreshed));
         let env = AvEnv::for_project(&project_path_reload);
         let mut next =
             export::prepare(&refreshed, &params_reload, None, &env.proxy_dir())

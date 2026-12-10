@@ -249,8 +249,21 @@ impl Setup<'_> {
             .unwrap_or_else(|| path.to_string_lossy().into_owned())
     }
 
+    fn fonts_stamp(&self) -> String {
+        let mut fonts: Vec<String> = self
+            .project
+            .media
+            .iter()
+            .filter(|m| !m.removed && m.is_font())
+            .map(|m| format!("{}|{}|{}", m.path.display(), m.size, m.mtime_ns))
+            .collect();
+        fonts.sort_unstable();
+        fonts.join(";")
+    }
+
     fn stem(&self, plan: &RenderPlan) -> String {
-        format!(
+        let fonts = self.fonts_stamp();
+        let base = format!(
             "{}x{}|{}|{:?}|{:?}|{}|{}",
             self.look.width,
             self.look.height,
@@ -259,7 +272,12 @@ impl Setup<'_> {
             plan.resize_filter,
             self.look.codec,
             env!("CARGO_PKG_VERSION")
-        )
+        );
+        if fonts.is_empty() {
+            base
+        } else {
+            format!("{base}|fonts:{fonts}")
+        }
     }
 
     fn piece_name(&self, piece: &VideoPiece, plan: &RenderPlan) -> Key {
@@ -1521,5 +1539,70 @@ mod tests {
             setup.clip_stem(&sharper, (320, 180)),
             setup.clip_stem(&faster, (320, 180))
         );
+    }
+
+    #[test]
+    fn setup_stem_invalidates_when_project_fonts_change() {
+        use crate::model::ResizeFilter;
+
+        let mut f = crate::test_support::Fixture::new(&[]);
+        let prefs = RenderCachePrefs::default();
+        let look = Look::of(
+            f.editor.project(),
+            (1920, ProxyCodec::Auto),
+            CacheCodec::Auto,
+        );
+        let slow = |_: &str| false;
+        let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+        let plan = RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 320,
+            height: 180,
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 1,
+            video: Vec::new(),
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 1),
+            lead: 0,
+            name: "stem".into(),
+            colors: crate::model::TimelineSpace::Sdr,
+            output_colors: None,
+            resize_filter: ResizeFilter::Sharper,
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        };
+        let setup_none = Setup {
+            mode: RenderCache::Smart,
+            prefs: &prefs,
+            project: f.editor.project(),
+            slow: &slow,
+            upscaled: &up,
+            look: &look,
+        };
+        let s0 = setup_none.stem(&plan);
+        let font = crate::model::FontFile {
+            family: "FontA".into(),
+            families: Vec::new(),
+            weight: 400,
+            italic: false,
+            style: "Regular".into(),
+        };
+        f.env = std::mem::take(&mut f.env).with_font("/fonts/a.ttf", font);
+        f.ok(serde_json::json!({"method": "media.add", "params": {"paths": ["/fonts/a.ttf"]}}));
+        let setup_one = Setup {
+            mode: RenderCache::Smart,
+            prefs: &prefs,
+            project: f.editor.project(),
+            slow: &slow,
+            upscaled: &up,
+            look: &look,
+        };
+        assert_ne!(setup_one.stem(&plan), s0);
     }
 }

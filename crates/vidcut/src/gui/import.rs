@@ -4,23 +4,24 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::folder::{IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
+use vidcut_core::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
 use vidcut_core::model::{ImageSequence, Matte};
 use vidcut_core::time::Rational;
 
 use super::workspace::{Workspace, dim, escape_cancels};
 
-fn filters() -> [(&'static str, Vec<&'static str>); 4] {
+fn filters() -> [(&'static str, Vec<&'static str>); 5] {
     [
         ("all media", media_types()),
         ("video and audio", MEDIA_TYPES.to_vec()),
         ("images", IMAGE_TYPES.to_vec()),
         ("subtitles", SUBTITLE_TYPES.to_vec()),
+        ("fonts", FONT_TYPES.to_vec()),
     ]
 }
 
 pub(super) fn media_types() -> Vec<&'static str> {
-    [MEDIA_TYPES, IMAGE_TYPES, SUBTITLE_TYPES].concat()
+    [MEDIA_TYPES, IMAGE_TYPES, SUBTITLE_TYPES, FONT_TYPES].concat()
 }
 
 #[derive(Default)]
