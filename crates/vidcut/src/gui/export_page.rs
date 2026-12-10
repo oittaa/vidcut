@@ -889,53 +889,91 @@ impl Workspace {
             .jobs
             .iter()
             .rev()
-            .find(|j| j.render.is_some() && j.unfinished())
+            .find(|j| {
+                j.render.is_some()
+                    && matches!(
+                        j.state,
+                        crate::live::JobState::Running | crate::live::JobState::Paused
+                    )
+            })
+            .or_else(|| {
+                self.snap
+                    .jobs
+                    .iter()
+                    .rev()
+                    .find(|j| j.render.is_some() && j.unfinished())
+            })
             .cloned();
         let queue_low_disk = if active_job.is_none()
             && let Some(p) = self.project().cloned()
         {
-            let mut by_dir: Vec<(PathBuf, u64, bool)> = Vec::new();
+            let mut by_dir: Vec<(PathBuf, u64, u64)> = Vec::new();
+            let mut add_dir = |dir: PathBuf, bytes: u64, fast: bool| {
+                let fast_bytes = if fast { bytes } else { 0 };
+                if let Some(entry) = by_dir.iter_mut().find(|(d, _, _)| d == &dir) {
+                    entry.1 = entry.1.saturating_add(bytes);
+                    entry.2 = entry.2.max(fast_bytes);
+                } else {
+                    by_dir.push((dir, bytes, fast_bytes));
+                }
+            };
             for qj in &queue {
                 if matches!(qj.status, Some(RenderStatus::Completed { .. })) {
                     continue;
                 }
-                let Some(settings) = qj.export.settings.as_ref() else {
+                let src = vidcut_core::ops::render::source(&p, qj).ok();
+                let tp = src.as_ref().unwrap_or(&p);
+                let name = qj
+                    .export
+                    .preset
+                    .as_deref()
+                    .unwrap_or(crate::export::usual_preset(&qj.export));
+                let preset = self
+                    .export
+                    .presets
+                    .iter()
+                    .find(|pr| pr.name == name)
+                    .map(|pr| pr.on((tp.width(), tp.height())).settings);
+                let Some(settings) = qj.export.settings.clone().or(preset) else {
                     continue;
                 };
                 let frames = match &qj.export.range {
-                    Some(r) => p
+                    Some(r) => tp
                         .time_context(None)
                         .range(r)
                         .map_or(0, |(a, b)| (b - a).max(0)),
-                    None => p
-                        .timelines
-                        .iter()
-                        .find(|t| t.id == qj.timeline)
-                        .map_or(0, |t| t.sheet().end()),
+                    None => tp.sheet().end(),
                 };
-                let bytes = estimate_settings_bytes(&p, settings, frames);
-                let fast = matches!(settings.container.muxer(), "mp4" | "mov" | "ipod");
-                let dir = qj
+                let base_dir = qj
                     .export
                     .output
                     .parent()
                     .filter(|d| !d.as_os_str().is_empty())
                     .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-                if let Some(entry) = by_dir.iter_mut().find(|(d, _, _)| d == &dir) {
-                    entry.1 = entry.1.saturating_add(bytes);
-                    entry.2 |= fast;
-                } else {
-                    by_dir.push((dir, bytes, fast));
+                let bytes = estimate_settings_bytes(tp, &settings, frames);
+                let fast = matches!(settings.container.muxer(), "mp4" | "mov" | "ipod");
+                add_dir(base_dir.clone(), bytes, fast);
+                for more in &qj.export.more_outputs {
+                    let asked = more.settings(&settings);
+                    let m_bytes = estimate_settings_bytes(tp, &asked, frames);
+                    let m_fast = matches!(asked.container.muxer(), "mp4" | "mov" | "ipod");
+                    let m_dir = match more.folder() {
+                        Some(f) => base_dir.join(f),
+                        None => base_dir.clone(),
+                    };
+                    add_dir(m_dir, m_bytes, m_fast);
                 }
             }
-            by_dir.into_iter().find_map(|(dir, bytes, fast)| {
-                self.export.free_bytes_at(&dir).and_then(
-                    |free| match super::export::preflight_disk(bytes, free, fast) {
-                        super::export::DiskCheck::Low { needed, free } => Some((needed, free)),
-                        super::export::DiskCheck::Ok => None,
-                    },
-                )
-            })
+            by_dir
+                .into_iter()
+                .find_map(|(dir, raw_sum, max_faststart)| {
+                    self.export.free_bytes_at(&dir).and_then(|free| {
+                        match super::export::preflight_queue_disk(raw_sum, max_faststart, free) {
+                            super::export::DiskCheck::Low { needed, free } => Some((needed, free)),
+                            super::export::DiskCheck::Ok => None,
+                        }
+                    })
+                })
         } else {
             None
         };

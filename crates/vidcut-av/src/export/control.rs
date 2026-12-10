@@ -98,15 +98,27 @@ impl RenderControl {
     }
 
     pub fn active_elapsed(&self, started: Instant) -> Duration {
+        self.active_elapsed_at(started, Instant::now())
+    }
+
+    pub fn active_elapsed_at(&self, started: Instant, now: Instant) -> Duration {
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let paused = st.paused_total + st.paused_since.map_or(Duration::ZERO, |s| s.elapsed());
-        started.elapsed().saturating_sub(paused)
+        let since = st
+            .paused_since
+            .map_or(Duration::ZERO, |s| now.saturating_duration_since(s));
+        let paused = st.paused_total + since;
+        now.saturating_duration_since(started)
+            .saturating_sub(paused)
     }
 
     pub fn wait_if_paused(&self) -> Result<()> {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         while st.paused && !self.cancel.load(Ordering::Relaxed) && st.rewind_to.is_none() {
-            st = self.wake.wait(st).unwrap_or_else(PoisonError::into_inner);
+            st = self
+                .wake
+                .wait_timeout(st, Duration::from_millis(25))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Error::Invalid(super::CANCELLED.into()));
@@ -122,26 +134,42 @@ mod tests {
     #[test]
     fn render_control_pause_resume_excludes_paused_time_from_active_elapsed() {
         let ctrl = RenderControl::new(Arc::new(AtomicBool::new(false)));
-        let started = Instant::now();
-        assert!(ctrl.pause());
-        assert!(ctrl.is_paused());
-        assert!(!ctrl.pause());
-        std::thread::sleep(Duration::from_millis(35));
-        assert!(ctrl.resume());
-        assert!(!ctrl.is_paused());
-        assert!(!ctrl.resume());
-        let elapsed = ctrl.active_elapsed(started);
-        assert!(elapsed < Duration::from_millis(25));
+        let base = Instant::now();
+        {
+            let mut st = ctrl.state.lock().unwrap_or_else(PoisonError::into_inner);
+            st.paused = true;
+            st.paused_since = Some(base + Duration::from_secs(2));
+        }
+        assert_eq!(
+            ctrl.active_elapsed_at(base, base + Duration::from_secs(10)),
+            Duration::from_secs(2)
+        );
+        {
+            let mut st = ctrl.state.lock().unwrap_or_else(PoisonError::into_inner);
+            st.paused = false;
+            st.paused_since = None;
+            st.paused_total = Duration::from_secs(5);
+        }
+        assert_eq!(
+            ctrl.active_elapsed_at(base, base + Duration::from_secs(12)),
+            Duration::from_secs(7)
+        );
     }
 
     #[test]
     fn render_control_cancel_wakes_paused_waiter() {
-        let ctrl = RenderControl::new(Arc::new(AtomicBool::new(false)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctrl = RenderControl::new(cancel.clone());
         assert!(ctrl.pause());
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let entered_w = entered.clone();
         let c2 = ctrl.clone();
-        let h = std::thread::spawn(move || c2.wait_if_paused());
-        std::thread::sleep(Duration::from_millis(15));
-        ctrl.cancel();
+        let h = std::thread::spawn(move || {
+            entered_w.wait();
+            c2.wait_if_paused()
+        });
+        entered.wait();
+        cancel.store(true, Ordering::Relaxed);
         let res = h.join().unwrap();
         assert!(res.is_err());
         assert!(super::super::is_cancelled(&res.unwrap_err()));

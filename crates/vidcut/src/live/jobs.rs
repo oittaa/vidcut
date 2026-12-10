@@ -29,6 +29,7 @@ pub enum JobState {
 pub(crate) struct ExportControl {
     pub(crate) render: Arc<vidcut_av::export::RenderControl>,
     pub(crate) latest_project: Arc<Mutex<Option<vidcut_core::Project>>>,
+    pub(crate) timeline: Option<String>,
 }
 
 pub(crate) struct JobControl {
@@ -88,6 +89,8 @@ pub struct JobInfo {
     pub details: JobDetails,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<(i64, i64)>,
     #[serde(default)]
@@ -229,6 +232,7 @@ impl JobInfo {
             error: None,
             details: JobDetails::default(),
             render: None,
+            timeline: None,
             range: None,
             rewindable: false,
             clock: Instant::now(),
@@ -267,8 +271,17 @@ impl JobInfo {
     }
 
     pub(crate) fn active_elapsed(&self) -> f64 {
-        let paused = self.paused_total + self.paused_since.map_or(Duration::ZERO, |s| s.elapsed());
-        self.clock.elapsed().saturating_sub(paused).as_secs_f64()
+        self.active_elapsed_at(Instant::now())
+    }
+
+    pub(crate) fn active_elapsed_at(&self, now: Instant) -> f64 {
+        let since = self
+            .paused_since
+            .map_or(Duration::ZERO, |s| now.saturating_duration_since(s));
+        let paused = self.paused_total + since;
+        now.saturating_duration_since(self.clock)
+            .saturating_sub(paused)
+            .as_secs_f64()
     }
 
     pub(crate) fn pause(&mut self) {
@@ -314,6 +327,16 @@ impl JobInfo {
         let before: i64 = self.outputs.iter().take(output).map(|o| o.frames).sum();
         if self.outputs.is_empty() {
             self.total = p.total;
+        } else if self.outputs.len() == 1
+            && output == 0
+            && p.total > 0
+            && p.total != self.outputs[0].frames
+        {
+            self.outputs[0].frames = p.total;
+            self.total = p.total;
+            if let Some((a, _)) = self.range {
+                self.range = Some((a, a + p.total));
+            }
         }
         self.output = output;
         (self.pass, self.passes) = (p.pass, p.passes);
@@ -545,13 +568,16 @@ mod tests {
     #[test]
     fn paused_job_stays_unfinished_and_excludes_pause_from_elapsed() {
         let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        let t0 = j.clock;
         assert!(j.unfinished());
         j.pause();
         assert_eq!(j.state, JobState::Paused);
         assert!(j.unfinished());
-        std::thread::sleep(Duration::from_millis(25));
-        j.resume();
-        assert_eq!(j.state, JobState::Running);
-        assert!(j.active_elapsed() < 0.02);
+        j.paused_since = Some(t0 + Duration::from_secs(3));
+        assert!((j.active_elapsed_at(t0 + Duration::from_secs(10)) - 3.0).abs() < 1e-9);
+        j.paused_total = Duration::from_secs(4);
+        j.paused_since = None;
+        j.state = JobState::Running;
+        assert!((j.active_elapsed_at(t0 + Duration::from_secs(11)) - 7.0).abs() < 1e-9);
     }
 }

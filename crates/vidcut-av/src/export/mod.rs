@@ -1321,6 +1321,36 @@ enum FirstRun {
     Rewind(i64),
 }
 
+fn checkpoint_plan(
+    items: &[(i64, bool)],
+    stream_tb: ffmpeg::Rational,
+    enc_tb: ffmpeg::Rational,
+    target_j: i64,
+) -> Option<(usize, i64, i64)> {
+    if items.len() < 2 {
+        return None;
+    }
+    let mut suffix_min = vec![i64::MAX; items.len()];
+    let mut min_pts = i64::MAX;
+    for i in (0..items.len()).rev() {
+        min_pts = min_pts.min(items[i].0);
+        suffix_min[i] = min_pts;
+    }
+    let base_pts = suffix_min[0];
+    let mut prefix_max = items[0].0;
+    let mut best: Option<(usize, i64, i64)> = None;
+    for (i, &(k_pts, starts)) in items.iter().enumerate().skip(1) {
+        if starts && prefix_max < k_pts && suffix_min[i] >= k_pts {
+            let k = (k_pts - base_pts).rescale(stream_tb, enc_tb);
+            if k > 0 && k <= target_j {
+                best = Some((i, k, base_pts));
+            }
+        }
+        prefix_max = prefix_max.max(k_pts);
+    }
+    best
+}
+
 fn checkpoint_from(
     ckpt_temp: vidcut_core::temp::Temp,
     target_j: i64,
@@ -1354,29 +1384,9 @@ fn checkpoint_from(
             raw.push((pkt, pts, starts));
         }
     }
-    if raw.len() < 2 {
-        return Ok(None);
-    }
-    let mut suffix_min = vec![i64::MAX; raw.len()];
-    let mut min_pts = i64::MAX;
-    for i in (0..raw.len()).rev() {
-        min_pts = min_pts.min(raw[i].1);
-        suffix_min[i] = min_pts;
-    }
     let enc_tb = ffmpeg_rate(fps).invert();
-    let mut prefix_max = raw[0].1;
-    let mut best: Option<(usize, i64)> = None;
-    for (i, item) in raw.iter().enumerate().skip(1) {
-        let k_pts = item.1;
-        if item.2 && prefix_max < k_pts && suffix_min[i] >= k_pts {
-            let k = k_pts.rescale(stream_tb, enc_tb);
-            if k > 0 && k <= target_j {
-                best = Some((i, k));
-            }
-        }
-        prefix_max = prefix_max.max(item.1);
-    }
-    let Some((split_idx, k)) = best else {
+    let keys: Vec<(i64, bool)> = raw.iter().map(|(_, pts, starts)| (*pts, *starts)).collect();
+    let Some((split_idx, k, base_pts)) = checkpoint_plan(&keys, stream_tb, enc_tb, target_j) else {
         return Ok(None);
     };
     let mut packets = Vec::with_capacity(split_idx);
@@ -1386,11 +1396,19 @@ fn checkpoint_from(
             true => bits.first_packet(data),
             false => bits.later_packet(data),
         };
-        let p = match changed {
+        let mut p = match changed {
             Some(d) => bypass::with_data(&pkt, &d)?,
             None => pkt,
         };
-        let at = pts.rescale(stream_tb, enc_tb).clamp(0, k - 1);
+        if base_pts != 0 {
+            if let Some(pp) = p.pts() {
+                p.set_pts(Some(pp - base_pts));
+            }
+            if let Some(pd) = p.dts() {
+                p.set_dts(Some(pd - base_pts));
+            }
+        }
+        let at = (pts - base_pts).rescale(stream_tb, enc_tb).clamp(0, k - 1);
         packets.push((at, p));
     }
     Ok(Some(Checkpoint {
@@ -2654,6 +2672,16 @@ fn encode(
         if let Some(ckpt) = checkpoint {
             let mut until = 0i64;
             for &(at, ref pkt) in &ckpt.packets {
+                if let Some(ctrl) = control {
+                    ctrl.wait_if_paused()?;
+                    if let Some(t) = ctrl.take_rewind() {
+                        rewind_to = Some(t);
+                        break;
+                    }
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Error::Invalid(CANCELLED.into()));
+                }
                 let mut pkt = pkt.clone();
                 if let Some(tb) = out_stream_tb {
                     pkt.rescale_ts(ckpt.stream_tb, tb);
@@ -2664,22 +2692,49 @@ fn encode(
                 pipeline.send_packet(at, pkt)?;
                 handing += clock.elapsed();
                 while until <= at && until < ckpt.k {
+                    if let Some(ctrl) = control {
+                        ctrl.wait_if_paused()?;
+                        if let Some(t) = ctrl.take_rewind() {
+                            rewind_to = Some(t);
+                            break;
+                        }
+                    }
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(Error::Invalid(CANCELLED.into()));
+                    }
                     sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
                     tell(until, video.as_ref(), progress);
                     until += 1;
                 }
+                if rewind_to.is_some() {
+                    break;
+                }
             }
-            while until < ckpt.k {
+            while rewind_to.is_none() && until < ckpt.k {
+                if let Some(ctrl) = control {
+                    ctrl.wait_if_paused()?;
+                    if let Some(t) = ctrl.take_rewind() {
+                        rewind_to = Some(t);
+                        break;
+                    }
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Error::Invalid(CANCELLED.into()));
+                }
                 sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
                 tell(until, video.as_ref(), progress);
                 until += 1;
             }
-            if let Some(v) = video.as_mut() {
-                v.frames.skip(ckpt.k)?;
+            if rewind_to.is_some() {
+                j = until;
+            } else {
+                if let Some(v) = video.as_mut() {
+                    v.frames.skip(ckpt.k)?;
+                }
+                j = ckpt.k;
             }
-            j = ckpt.k;
         }
-        while j < plan.frames {
+        while rewind_to.is_none() && j < plan.frames {
             if let Some(ctrl) = control {
                 ctrl.wait_if_paused()?;
                 if let Some(t) = ctrl.take_rewind() {
@@ -3815,5 +3870,25 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 4);
+    }
+
+    #[test]
+    fn checkpoint_plan_subtracts_shifted_bframe_base_pts() {
+        let tb = ffmpeg::Rational(1, 24);
+        let items = [
+            (2, true),
+            (5, false),
+            (3, false),
+            (4, false),
+            (6, true),
+            (7, false),
+        ];
+        let (split_idx, k, base) = super::checkpoint_plan(&items, tb, tb, 4).unwrap();
+        assert_eq!((split_idx, k, base), (4, 4, 2));
+        let shifted_at: Vec<i64> = items[..split_idx]
+            .iter()
+            .map(|&(pts, _)| (pts - base).rescale(tb, tb))
+            .collect();
+        assert_eq!(shifted_at, vec![0, 3, 1, 2]);
     }
 }

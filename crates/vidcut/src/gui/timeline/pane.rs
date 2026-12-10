@@ -667,14 +667,17 @@ impl Workspace {
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
-            if let Some(job) = self.snap.jobs.iter().rev().find(|j| {
-                j.kind == "export"
-                    && matches!(
-                        j.state,
-                        crate::live::JobState::Running | crate::live::JobState::Paused
-                    )
-                    && j.range.is_some_and(|(a, b)| b > a)
-            }) && let Some((a, b)) = job.range
+            if drawn.compound_path.is_empty()
+                && let Some(job) = self.snap.jobs.iter().rev().find(|j| {
+                    j.kind == "export"
+                        && j.timeline.as_deref() == drawn.open_id()
+                        && matches!(
+                            j.state,
+                            crate::live::JobState::Running | crate::live::JobState::Paused
+                        )
+                        && j.range.is_some_and(|(a, b)| b > a)
+                })
+                && let Some((a, b)) = job.range
             {
                 paint::export_bar(
                     &ruler_painter,

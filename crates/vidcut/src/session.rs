@@ -1070,8 +1070,15 @@ pub fn export_media(
     vidcut_core::editor::masks_refreshed(&mut fresh);
     let p = &fresh;
     let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
-    let subtitles = export::subtitles_beside(p, &prepared, params)?;
-    export::refuse_existing(&subtitles, params.overwrite)?;
+    let subtitles = Arc::new(std::sync::Mutex::new(export::subtitles_beside(
+        p, &prepared, params,
+    )?));
+    {
+        let subs = subtitles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        export::refuse_existing(&subs, params.overwrite)?;
+    }
     if prepared.settings.audio.is_some()
         && prepared
             .outputs
@@ -1164,6 +1171,7 @@ pub fn export_media(
     let params_reload = params.clone();
     let latest_lock = hooks.latest_project.clone();
     let mut latest_snapshot = fresh.clone();
+    let subs_reload = subtitles.clone();
     let mut reload_cb = move || -> std::result::Result<(vidcut_core::render::RenderPlan, vidcut_av::export::subtitles::Subtitles), String> {
         if let Some(next) = latest_lock
             .as_ref()
@@ -1177,6 +1185,12 @@ pub fn export_media(
         let mut next =
             export::prepare(&refreshed, &params_reload, None, &env.proxy_dir())
                 .map_err(|e| e.message)?;
+        if next.settings.video.is_some() {
+            masks_remade(&refreshed, &env, params_reload.download).map_err(|e| e.message)?;
+        }
+        let next_subs =
+            export::subtitles_beside(&refreshed, &next, &params_reload).map_err(|e| e.message)?;
+        export::refuse_existing(&next_subs, params_reload.overwrite).map_err(|e| e.message)?;
         if next.settings.audio.is_some() {
             for o in &mut next.outputs {
                 vidcut_core::duck::hear_with(&mut o.plan, &refreshed, &env, params_reload.download)
@@ -1187,6 +1201,9 @@ pub fn export_media(
         let Some(o) = next.outputs.into_iter().next() else {
             return Err("no output to rewind".into());
         };
+        *subs_reload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next_subs;
         Ok((o.plan, o.subtitles))
     };
     let reload_ref: Option<
@@ -1223,6 +1240,9 @@ pub fn export_media(
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),
         )?
     };
+    let subtitles = subtitles
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     export::write_subtitles(&subtitles)?;
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));

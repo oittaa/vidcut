@@ -529,11 +529,16 @@ impl Live {
             .as_ref()
             .filter(|_| !background)
             .map(|r| r.tx.clone());
-        let info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
+        let mut info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
+        let timeline = vidcut_core::ops::render::top(&project)
+            .open_id()
+            .map(str::to_string);
+        info.timeline = timeline.clone();
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
             render: vidcut_av::export::RenderControl::new(cancel.clone()),
             latest_project: Arc::new(std::sync::Mutex::new(None)),
+            timeline,
         };
         let control = jobs::JobControl {
             cancel: cancel.clone(),
@@ -670,11 +675,14 @@ impl Live {
             let cancel = Arc::new(AtomicBool::new(false));
             let params = serde_json::to_value(&picked.params).unwrap_or_default();
             let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
+            let timeline = picked.project.open_id().map(str::to_string);
             info.render = Some(picked.job.clone());
+            info.timeline = timeline.clone();
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
                 render: vidcut_av::export::RenderControl::new(cancel.clone()),
                 latest_project: Arc::new(std::sync::Mutex::new(None)),
+                timeline,
             };
             let control = jobs::JobControl {
                 cancel: cancel.clone(),
@@ -1021,11 +1029,16 @@ impl Live {
         let Some(exp) = ctrl.export.clone() else {
             return Err(Error::invalid(format!("job {id} cannot be rewound")));
         };
-        let resolved = open
-            .project()
-            .time_context(Some(self.player.position(TIMELINE)))
-            .resolve(to)?;
-        let snapshot = open.project().clone();
+        let mut snapshot = vidcut_core::ops::render::top(open.project());
+        if let Some(tid) = exp.timeline.as_deref()
+            && snapshot.open_id() != Some(tid)
+        {
+            vidcut_core::ops::timelines::open(&mut snapshot, tid)?;
+        }
+        let on_same = open.project().compound_path.is_empty()
+            && open.project().open_id() == snapshot.open_id();
+        let playhead = on_same.then(|| self.player.position(TIMELINE));
+        let resolved = snapshot.time_context(playhead).resolve(to)?;
         let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)

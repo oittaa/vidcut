@@ -194,6 +194,8 @@ impl PresetInfo {
     }
 }
 
+const DISK_CACHE_CAP: usize = 16;
+
 #[derive(Default)]
 pub struct ExportUi {
     pub(super) presets: Vec<PresetInfo>,
@@ -238,7 +240,7 @@ pub struct ExportUi {
     confirm_quit: bool,
     pub quit_confirmed: bool,
     pub(super) jobs_window: super::window::Tool,
-    disk_cache: Option<(PathBuf, std::time::Instant, Option<u64>)>,
+    disk_cache: vidcut_core::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
 
 const JOBS: super::window::Separate = super::window::Separate {
@@ -250,15 +252,14 @@ const JOBS: super::window::Separate = super::window::Separate {
 impl ExportUi {
     pub(super) fn free_bytes_at(&mut self, dir: &Path) -> Option<u64> {
         let now = std::time::Instant::now();
-        if let Some((cached_dir, at, free)) = &self.disk_cache
-            && cached_dir == dir
+        if let Some((at, free)) = self.disk_cache.get(dir)
             && now.duration_since(*at) < std::time::Duration::from_secs(2)
         {
             return *free;
         }
         let target = dir.ancestors().find(|p| p.exists()).unwrap_or(dir);
         let free = crate::system::disk(target).map(|d| d.free);
-        self.disk_cache = Some((dir.to_path_buf(), now, free));
+        self.disk_cache.insert(dir.to_path_buf(), (now, free));
         free
     }
 
@@ -2595,7 +2596,11 @@ fn job_meter(j: &JobInfo) -> (Option<f32>, String) {
     match j.fraction() {
         None => (
             None,
-            format!("{} elapsed", clock(j.clock.elapsed().as_secs_f64())),
+            if j.state == JobState::Paused {
+                format!("Paused · {} elapsed", clock(j.active_elapsed()))
+            } else {
+                format!("{} elapsed", clock(j.active_elapsed()))
+            },
         ),
         Some(share) => {
             let text = match j.eta {
@@ -2605,6 +2610,13 @@ fn job_meter(j: &JobInfo) -> (Option<f32>, String) {
                     clock(j.elapsed),
                     clock(eta)
                 ),
+                None if j.state == JobState::Paused => {
+                    format!(
+                        "{:.0}% · {} elapsed · paused",
+                        share * 100.0,
+                        clock(j.elapsed)
+                    )
+                }
                 None => "starting…".into(),
             };
             (Some(share as f32), text)
@@ -2692,11 +2704,16 @@ pub(super) enum DiskCheck {
 }
 
 pub(super) fn preflight_disk(estimated: u64, free: u64, faststart_mp4_mov: bool) -> DiskCheck {
-    if estimated == 0 {
+    let max_faststart = if faststart_mp4_mov { estimated } else { 0 };
+    preflight_queue_disk(estimated, max_faststart, free)
+}
+
+pub(super) fn preflight_queue_disk(raw_sum: u64, max_faststart: u64, free: u64) -> DiskCheck {
+    if raw_sum == 0 {
         return DiskCheck::Ok;
     }
-    let factor = if faststart_mp4_mov { 2.0 } else { 1.15 };
-    let needed = ((estimated as f64) * factor).ceil() as u64;
+    let with_headroom = ((raw_sum as f64) * 1.15).ceil() as u64;
+    let needed = raw_sum.saturating_add(max_faststart).max(with_headroom);
     match needed > free {
         true => DiskCheck::Low { needed, free },
         false => DiskCheck::Ok,
@@ -5073,6 +5090,21 @@ mod tests {
         );
         assert_eq!(
             super::preflight_disk(1_000_000, 1_150_000, false),
+            super::DiskCheck::Ok
+        );
+    }
+
+    #[test]
+    fn preflight_queue_disk_adds_single_max_faststart_headroom() {
+        assert_eq!(
+            super::preflight_queue_disk(300_000_000, 100_000_000, 399_999_999),
+            super::DiskCheck::Low {
+                needed: 400_000_000,
+                free: 399_999_999,
+            }
+        );
+        assert_eq!(
+            super::preflight_queue_disk(300_000_000, 100_000_000, 400_000_000),
             super::DiskCheck::Ok
         );
     }

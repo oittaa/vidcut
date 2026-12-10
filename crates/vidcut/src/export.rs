@@ -3026,8 +3026,17 @@ pub fn run_controlled(
     check(prepared, available)?;
     let mut reports = Vec::new();
     let mut done = 0usize;
-    let use_control = control.filter(|_| prepared.outputs.len() == 1);
+    let can_reload = prepared.outputs.len() == 1;
     for (i, o) in prepared.outputs.iter().enumerate() {
+        if let Some(ctrl) = control {
+            ctrl.wait_if_paused().map_err(|e| {
+                if engine::is_cancelled(&e) {
+                    Error::new(ErrorCode::Cancelled, "export cancelled")
+                } else {
+                    av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
+                }
+            })?;
+        }
         let paths = std::iter::once(&o.path).chain(o.more.iter().map(|m| &m.path));
         for dir in paths.filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty())) {
             std::fs::create_dir_all(dir)
@@ -3044,7 +3053,7 @@ pub fn run_controlled(
                 hdr10plus_shots: m.hdr10plus_shots.clone(),
             })
             .collect();
-        let outcome = if let Some(ctrl) = use_control {
+        let outcome = if let Some(ctrl) = control {
             engine::run_controlled(
                 &o.plan,
                 &o.settings,
@@ -3056,7 +3065,7 @@ pub fn run_controlled(
                 decoder,
                 &o.subtitles,
                 ctrl,
-                reload.take(),
+                if can_reload { reload.take() } else { None },
                 &mut |pr| progress(i, &o.written(), pr),
             )
         } else {
