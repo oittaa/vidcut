@@ -678,10 +678,15 @@ impl Workspace {
             available: true,
             kind: EntryKind::Cycle {
                 current: format!("{:?}", tl.clip_view),
-                options: [ClipView::Filmstrip, ClipView::Thumbnail, ClipView::None]
-                    .into_iter()
-                    .map(|v| (format!("{v:?}"), json!({ "clip_view": v })))
-                    .collect(),
+                options: [
+                    ClipView::Filmstrip,
+                    ClipView::Thumbnail,
+                    ClipView::ColorStrip,
+                    ClipView::None,
+                ]
+                .into_iter()
+                .map(|v| (format!("{v:?}"), json!({ "clip_view": v })))
+                .collect(),
                 method: "gui.timeline",
             },
         });

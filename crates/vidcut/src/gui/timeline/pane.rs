@@ -423,7 +423,7 @@ impl Workspace {
                 Heights {
                     of: if edit_rows { &edit_height } else { &cut_rows },
                     subtitle: self.subtitle_row(),
-                    fit: !edit_rows,
+                    fit: false,
                 },
                 LEAST_ROW,
                 NEW_TRACK_STRIP,
@@ -491,6 +491,10 @@ impl Workspace {
             _ => None,
         };
         let elastic_view = self.elastic_clip(drawn).map(str::to_string);
+        let hovered_media = match &self.hover {
+            Some(super::super::workspace::PoolHover::Media(id, _)) => Some(id.clone()),
+            _ => None,
+        };
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -504,6 +508,7 @@ impl Workspace {
             pointer,
             fading: fading.as_deref(),
             elastic_view: elastic_view.as_deref(),
+            hovered_media: hovered_media.as_deref(),
         };
         let overview = Assets {
             audio_trim: &[],
@@ -677,7 +682,9 @@ impl Workspace {
                     continue;
                 };
                 let look = Look {
-                    clip_view: match row.rect.rect.height() >= PICTURES_LEAST {
+                    clip_view: match look.clip_view == ClipView::ColorStrip
+                        || row.rect.rect.height() >= PICTURES_LEAST
+                    {
                         true => look.clip_view,
                         false => ClipView::None,
                     },

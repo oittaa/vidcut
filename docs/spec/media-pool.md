@@ -37,7 +37,9 @@
 - **Views** (pp. 638, 661–665):
   - **Thumbnail:** a hover scrubs the clip, and I/O mark its source In/Out. A click on the lower-right corner of a thumbnail shows its metadata. In vidcut, it opens the Clip Info window.
   - **Filmstrip:** each clip is a row of its pictures, as wide as the pool, under its name. Hover and I/O work as on a thumbnail.
-  - **List:** a column for each field. A click on a header sorts by that field.
+  - **List:** a column for each field, including a Clips usage column. A click on a sort header sorts by that field.
+    - Multi-stream audio items expand in List view to show per-stream details and let you drag a single `audio_stream` onto the timeline.
+    - Hovering a media item in any view highlights its clips on the timeline, and dragging onto the timeline shows format mismatch notes.
   - **Metadata** (pp. 661–663): a card for each clip, in as many columns as fit the pool.
     - A thumbnail is at the left of the card. A hover on it scrubs the clip, and I/O mark its source In/Out.
     - Beside the thumbnail, from the top:

@@ -707,6 +707,9 @@ pub struct SourceParams {
     /// Leave the video out (Audio Only).
     #[serde(default)]
     pub audio_only: bool,
+    /// Place only this zero-based audio stream index from a multi-stream media item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_stream: Option<u32>,
     /// The target track. Default: V1, or A1 for audio-only clips
     /// (`edit.append` picks its own audio track for them). The next new
     /// track (`V3` when there are two) is made. The sound of a picture on `Vn`

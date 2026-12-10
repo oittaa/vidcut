@@ -30,6 +30,8 @@ const FAILED_KEPT: usize = 4096;
 
 const BLOCKS_KEPT: usize = 8;
 
+const STRIPS_KEPT: usize = 512;
+
 const STAND_INS: u32 = 0;
 
 const STAND_INS_JOB: i64 = -1;
@@ -102,9 +104,73 @@ impl Seen {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColorStrip {
+    pub samples: Vec<(i64, [u8; 3])>,
+}
+
+impl ColorStrip {
+    pub fn sample_color(&self, frame: i64) -> Option<[u8; 3]> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        match self.samples.binary_search_by_key(&frame, |(f, _)| *f) {
+            Ok(i) => Some(self.samples[i].1),
+            Err(0) => Some(self.samples[0].1),
+            Err(i) if i >= self.samples.len() => Some(self.samples[self.samples.len() - 1].1),
+            Err(i) => {
+                let (f0, c0) = self.samples[i - 1];
+                let (f1, c1) = self.samples[i];
+                let span = (f1 - f0).max(1) as f32;
+                let t = ((frame - f0) as f32 / span).clamp(0.0, 1.0);
+                let lerp = |a: u8, b: u8| {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                Some([lerp(c0[0], c1[0]), lerp(c0[1], c1[1]), lerp(c0[2], c1[2])])
+            }
+        }
+    }
+}
+
+pub fn average_rgb(image: &Image) -> [u8; 3] {
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    let mut all_sum = [0u64; 3];
+    let mut all_count = 0u64;
+    for px in image.rgba.as_chunks::<4>().0 {
+        all_sum[0] += u64::from(px[0]);
+        all_sum[1] += u64::from(px[1]);
+        all_sum[2] += u64::from(px[2]);
+        all_count += 1;
+        if px[3] >= 16 {
+            sum[0] += u64::from(px[0]);
+            sum[1] += u64::from(px[1]);
+            sum[2] += u64::from(px[2]);
+            count += 1;
+        }
+    }
+    let (s, n) = if count > 0 {
+        (sum, count)
+    } else if all_count > 0 {
+        (all_sum, all_count)
+    } else {
+        return [0, 0, 0];
+    };
+    [(s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8]
+}
+
+pub fn strip_from_samples(mut samples: Vec<(i64, [u8; 3])>) -> ColorStrip {
+    samples.sort_by_key(|(f, _)| *f);
+    samples.dedup_by_key(|(f, _)| *f);
+    ColorStrip { samples }
+}
+
 struct Kept {
     texture: egui::TextureHandle,
     bytes: usize,
+    avg: [u8; 3],
 }
 
 #[derive(Default)]
@@ -125,6 +191,7 @@ struct Queue {
 
 pub struct Tiles {
     kept: HashMap<String, BTreeMap<(u32, i64), Kept>>,
+    strips: RefCell<Lru<String, Arc<ColorStrip>, STRIPS_KEPT>>,
     used: Uncapped<TileKey, u64>,
     versions: HashMap<String, Seen>,
     epochs: HashMap<String, u64>,
@@ -147,6 +214,7 @@ impl Tiles {
         let (sender, results) = channel();
         let mut tiles = Self {
             kept: HashMap::new(),
+            strips: RefCell::new(Lru::new()),
             used: Uncapped::new(),
             versions: HashMap::new(),
             epochs: HashMap::new(),
@@ -232,7 +300,13 @@ impl Tiles {
                 egui::TextureOptions::LINEAR,
             );
             let bytes = image.rgba.len();
-            let kept = Kept { texture, bytes };
+            let avg = average_rgb(&image);
+            let kept = Kept {
+                texture,
+                bytes,
+                avg,
+            };
+            self.strips.borrow_mut().remove(&key.media);
             if let Some(old) = self
                 .kept
                 .entry(key.media.clone())
@@ -245,6 +319,37 @@ impl Tiles {
             self.used.insert(key, self.clock);
         }
         self.evict();
+    }
+
+    pub fn color_strip(&self, p: &Project, m: &Media) -> Option<Arc<ColorStrip>> {
+        if let Some(strip) = self.strips.borrow_mut().get(&m.id).cloned() {
+            return Some(strip);
+        }
+        let samples: Vec<(i64, [u8; 3])> = self
+            .kept
+            .get(&m.id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|((_, frame), k)| (*frame, k.avg))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if samples.is_empty() {
+            self.thumbs(p, m, true);
+            return None;
+        }
+        let has_standins = self.kept.get(&m.id).is_some_and(|k| {
+            k.range((STAND_INS, i64::MIN)..=(STAND_INS, i64::MAX))
+                .next()
+                .is_some()
+        });
+        if !has_standins {
+            self.thumbs(p, m, true);
+        }
+        let strip = Arc::new(strip_from_samples(samples));
+        self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+        Some(strip)
     }
 
     pub fn want(
@@ -463,6 +568,7 @@ impl Tiles {
 
     fn forget(&mut self, media: &str) {
         *self.epochs.entry(media.to_string()).or_default() += 1;
+        self.strips.borrow_mut().remove(media);
         let mut key = TileKey {
             media: media.to_string(),
             frame: 0,
@@ -817,5 +923,23 @@ mod tests {
         assert_eq!(tile_height(36.0), 48);
         assert_eq!(tile_height(48.0), 48);
         assert_eq!(tile_height(49.0), 64);
+    }
+
+    #[test]
+    fn color_strip_samples_and_interpolates_by_source_frame() {
+        let img = |r: u8, g: u8, b: u8| Image {
+            width: 2,
+            height: 1,
+            rgba: vec![r, g, b, 255, r, g, b, 255],
+        };
+        let strip = strip_from_samples(vec![
+            (100, average_rgb(&img(0, 100, 200))),
+            (0, average_rgb(&img(100, 0, 0))),
+        ]);
+        assert_eq!(strip.sample_color(-10), Some([100, 0, 0]));
+        assert_eq!(strip.sample_color(0), Some([100, 0, 0]));
+        assert_eq!(strip.sample_color(50), Some([50, 50, 100]));
+        assert_eq!(strip.sample_color(100), Some([0, 100, 200]));
+        assert_eq!(strip.sample_color(200), Some([0, 100, 200]));
     }
 }

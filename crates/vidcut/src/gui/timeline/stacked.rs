@@ -1849,6 +1849,7 @@ impl Workspace {
             pointer: None,
             fading: None,
             elastic_view: None,
+            hovered_media: None,
         };
         let look = self.look();
         let selected: HashSet<&str> = selected_ids.iter().map(String::as_str).collect();

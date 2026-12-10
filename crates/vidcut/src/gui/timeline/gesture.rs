@@ -119,6 +119,7 @@ pub enum Gesture {
         range: (i64, i64),
         video_only: bool,
         audio_only: bool,
+        audio_stream: Option<u32>,
         rest: Vec<(String, (i64, i64))>,
         grab: usize,
     },
@@ -244,6 +245,7 @@ pub struct Preview {
     pub ripple: Ripple,
     pub fades: Option<Fades>,
     pub elastic: Option<Elastic>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -530,6 +532,7 @@ impl Drag {
                 range,
                 video_only,
                 audio_only,
+                audio_stream,
                 rest,
                 ..
             } => {
@@ -541,6 +544,7 @@ impl Drag {
                     (pos, self.keys),
                     &all,
                     (*video_only, *audio_only),
+                    *audio_stream,
                     &under,
                     &hovered,
                 )
@@ -1281,15 +1285,59 @@ fn kinds(ctx: &Ctx, keys: Modifiers, only: (bool, bool)) -> (bool, bool) {
     }
 }
 
+pub(crate) fn media_mismatch_note(
+    p: &Project,
+    media: &Media,
+    audio_stream: Option<u32>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    let audio_only = audio_stream.is_some();
+    if !audio_only && let Some(v) = &media.info.video {
+        if (v.fps.as_f64() - p.settings.fps.as_f64()).abs() > 0.05 {
+            parts.push(format!(
+                "{} vs {} fps",
+                v.fps.decimal(),
+                p.settings.fps.decimal()
+            ));
+        }
+        let (w, h) = v.display_size();
+        if w != p.settings.width || h != p.settings.height {
+            parts.push(format!(
+                "{w}x{h} vs {}x{}",
+                p.settings.width, p.settings.height
+            ));
+        }
+    }
+    let stream = audio_stream
+        .and_then(|i| media.info.audio.get(i as usize))
+        .or_else(|| media.info.audio.first());
+    if let Some(a) = stream
+        && a.sample_rate > 0
+        && a.sample_rate != p.settings.sample_rate
+    {
+        parts.push(format!(
+            "{} vs {} kHz",
+            a.sample_rate / 1000,
+            p.settings.sample_rate / 1000
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 fn media_preview(
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
     all: &[(&str, (i64, i64))],
     only: (bool, bool),
+    audio_stream: Option<u32>,
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
 ) -> Preview {
-    let (video_only, audio_only) = kinds(ctx, keys, only);
+    let (mut video_only, mut audio_only) = kinds(ctx, keys, only);
+    if audio_stream.is_some() {
+        video_only = false;
+        audio_only = true;
+    }
     let items: Vec<(Value, i64)> = (all.iter())
         .map(|&(media, range)| {
             let split = split_whole(ctx.project, media, range);
@@ -1313,13 +1361,21 @@ fn media_preview(
             if audio_only {
                 source["audio_only"] = json!(true);
             }
+            if let Some(stream) = audio_stream {
+                source["audio_stream"] = json!(stream);
+            }
             (source, len)
         })
         .collect();
     let has_video = !audio_only
         && (all.iter())
             .any(|(media, _)| (ctx.project.media(media)).is_some_and(|m| m.info.video.is_some()));
-    source_preview(ctx, (pos, keys), items, has_video, under, hovered)
+    let mut pv = source_preview(ctx, (pos, keys), items, has_video, under, hovered);
+    pv.note = all
+        .first()
+        .and_then(|(id, _)| ctx.project.media(id))
+        .and_then(|m| media_mismatch_note(ctx.project, m, audio_stream));
+    pv
 }
 
 fn compound_preview(
@@ -2763,6 +2819,7 @@ mod tests {
             range: (0, 40),
             video_only: false,
             audio_only: false,
+            audio_stream: None,
             rest: Vec::new(),
             grab: 0,
         };
@@ -2821,6 +2878,7 @@ mod tests {
             range: (0, 100),
             video_only: false,
             audio_only: false,
+            audio_stream: None,
             rest: Vec::new(),
             grab: 0,
         };
@@ -3073,5 +3131,31 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn media_mismatch_note_flags_rate_size_and_sample_rate() {
+        let p = Project::new(vidcut_core::model::Settings::default());
+        let mut m = media("m9", 100);
+        if let Some(v) = &mut m.info.video {
+            v.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
+            v.width = 3840;
+            v.height = 2160;
+        }
+        m.info.audio[0].sample_rate = 44_100;
+        let both = media_mismatch_note(&p, &m, None).unwrap();
+        assert!(both.contains(&format!("24 vs {} fps", p.settings.fps.decimal())));
+        assert!(both.contains("3840x2160 vs 1920x1080"));
+        assert!(both.contains("44 vs 48 kHz"));
+        let audio_only = media_mismatch_note(&p, &m, Some(0)).unwrap();
+        assert!(!audio_only.contains("fps"));
+        assert!(audio_only.contains("44 vs 48 kHz"));
+        let mut clean = media("m10", 100);
+        if let Some(v) = &mut clean.info.video {
+            v.fps = vidcut_core::time::Rational::new(30, 1).unwrap();
+            v.width = 1920;
+            v.height = 1080;
+        }
+        assert_eq!(media_mismatch_note(&p, &clean, None), None);
     }
 }
