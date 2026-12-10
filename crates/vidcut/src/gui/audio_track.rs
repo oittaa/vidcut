@@ -140,8 +140,9 @@ impl Workspace {
         };
         let near =
             |x: f32| start + f64::from(x - main.left()) / f64::from(main.width().max(1.0)) * span;
-        paint_overview(&painter, overview, &s, (start, start + span));
-        paint_lanes(&painter, main, &s, (start, span));
+        let style = self.timeline.options.waveform_style;
+        paint_overview(&painter, overview, &s, (start, start + span), style);
+        paint_lanes(&painter, main, &s, (start, span), style);
         if idle {
             return;
         }
@@ -179,16 +180,22 @@ fn marked(painter: &Painter, rect: Rect, (a, b): (f32, f32)) {
     }
 }
 
-fn paint_overview(painter: &Painter, rect: Rect, s: &Sound, (from, to): (f64, f64)) {
+fn paint_overview(
+    painter: &Painter,
+    rect: Rect,
+    s: &Sound,
+    (from, to): (f64, f64),
+    style: vidcut_core::request::WaveformStyle,
+) {
     painter.rect_filled(rect, CornerRadius::same(2), theme::colors().audio);
     let per_px = s.frames as f64 / f64::from(rect.width().max(1.0));
     let x = |f: f64| rect.left() + (f / per_px) as f32;
     if s.marks != (0, s.frames) {
         marked(painter, rect, (x(s.marks.0 as f64), x(s.marks.1 as f64)));
     }
-    wave_columns(painter, rect, |px| {
+    wave_columns(painter, rect, style, |px| {
         let f = f64::from(px - rect.left()) * per_px;
-        s.wave.range(s.secs(f), s.secs(f + per_px))
+        s.wave.column(s.secs(f), s.secs(f + per_px))
     });
     let window = Rect::from_x_y_ranges(x(from)..=x(to).max(x(from) + 2.0), rect.y_range());
     painter.rect_stroke(
@@ -201,7 +208,13 @@ fn paint_overview(painter: &Painter, rect: Rect, s: &Sound, (from, to): (f64, f6
     painter.vline(at, rect.y_range(), Stroke::new(1.0, theme::colors().accent));
 }
 
-fn paint_lanes(painter: &Painter, rect: Rect, s: &Sound, (start, span): (f64, f64)) {
+fn paint_lanes(
+    painter: &Painter,
+    rect: Rect,
+    s: &Sound,
+    (start, span): (f64, f64),
+    style: vidcut_core::request::WaveformStyle,
+) {
     let lanes = s.lanes();
     let n = lanes.len().max(1) as f32;
     let h = ((rect.height() - LANE_GAP * (n - 1.0)) / n).max(4.0);
@@ -214,12 +227,12 @@ fn paint_lanes(painter: &Painter, rect: Rect, s: &Sound, (start, span): (f64, f6
         if s.marks != (0, s.frames) {
             marked(painter, lane, (x(s.marks.0 as f64), x(s.marks.1 as f64)));
         }
-        wave_columns(painter, lane, |px| {
+        wave_columns(painter, lane, style, |px| {
             let f = start + f64::from(px - rect.left()) * per_px;
             if f < 0.0 || f >= s.frames as f64 {
                 return None;
             }
-            w.channel_range(ch, s.secs(f), s.secs(f + per_px))
+            w.channel_column(ch, s.secs(f), s.secs(f + per_px))
         });
         painter.text(
             lane.left_top() + egui::vec2(4.0, 2.0),

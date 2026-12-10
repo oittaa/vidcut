@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_core::model::{Project, Track, TrackKind};
-use vidcut_core::request::{ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground};
+use vidcut_core::request::{
+    ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
+};
 use vidcut_core::shortcuts::Action;
 
 use super::paint::Wave;
@@ -115,8 +117,13 @@ impl Workspace {
                 full: o.full_waveforms,
                 borders: o.waveform_borders,
                 zoom: o.waveform_zoom,
+                style: o.waveform_style,
+                bg: None,
             },
-            false => Wave::default(),
+            false => Wave {
+                style: o.waveform_style,
+                ..Wave::default()
+            },
         }
     }
 
@@ -158,6 +165,7 @@ impl Workspace {
         o.non_rectified = set.non_rectified.unwrap_or(o.non_rectified);
         o.full_waveforms = set.full_waveforms.unwrap_or(o.full_waveforms);
         o.waveform_borders = set.waveform_borders.unwrap_or(o.waveform_borders);
+        o.waveform_style = set.waveform_style.unwrap_or(o.waveform_style);
         o.waveform_zoom = set.waveform_zoom.unwrap_or(o.waveform_zoom);
         o.scrollbar_mode = set.scrollbar_mode.unwrap_or(o.scrollbar_mode);
         if let Some(cmp) = set.offline_compare {
@@ -246,6 +254,16 @@ impl Workspace {
         ui.checkbox(&mut o.non_rectified, "Non-Rectified Waveforms");
         ui.checkbox(&mut o.full_waveforms, "Full Waveforms");
         ui.checkbox(&mut o.waveform_borders, "Waveform Borders");
+        ui.menu_button("Waveform Style", |ui| {
+            for style in WaveformStyle::ALL {
+                if ui
+                    .radio_value(&mut o.waveform_style, style, style.label())
+                    .clicked()
+                {
+                    ui.close();
+                }
+            }
+        });
         if *o != before {
             o.save();
         }

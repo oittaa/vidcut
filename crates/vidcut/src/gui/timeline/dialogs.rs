@@ -1187,6 +1187,7 @@ impl Workspace {
             non_rectified: o.non_rectified,
             full_waveforms: o.full_waveforms,
             waveform_borders: o.waveform_borders,
+            waveform_style: o.waveform_style,
             waveform_zoom: o.waveform_zoom,
             boring: o.boring,
             boring_secs: o.boring_secs,

@@ -107,6 +107,34 @@ impl ScrollbarMode {
     }
 }
 
+/// How audio waveforms render frequency content across timeline clips and
+/// viewers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaveformStyle {
+    /// Layered three-band waveform (bass, mid, treble) using the theme's
+    /// spectral band colors.
+    #[default]
+    Spectral,
+    /// Layered three-band waveform (bass, mid, treble) using neutral tonal
+    /// luminance shades.
+    Tonal,
+    /// Single-color amplitude waveform.
+    Classic,
+}
+
+impl WaveformStyle {
+    pub const ALL: [Self; 3] = [Self::Spectral, Self::Tonal, Self::Classic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Spectral => "Spectral (3-Band)",
+            Self::Tonal => "Tonal (3-Band)",
+            Self::Classic => "Classic",
+        }
+    }
+}
+
 /// How the Timeline Viewer compares the timeline with its linked offline
 /// reference clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

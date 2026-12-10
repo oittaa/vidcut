@@ -36,6 +36,11 @@ clip_disabled = "#1E2830"
 # A clip whose file is missing.
 offline = "#BE3228"
 audio = "#0E5C58"
+# Classic waveform and 3-band spectral colors (bass, mid, treble).
+waveform = "#98E8E0"
+waveform_low = "#FF6E4A"
+waveform_mid = "#FFB830"
+waveform_high = "#8AF0FF"
 generator = "#785AC8"
 adjustment = "#5AA9C8"
 compound = "#C88228"

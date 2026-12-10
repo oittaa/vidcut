@@ -49,6 +49,8 @@ pub struct Wave {
     pub full: bool,
     pub borders: bool,
     pub zoom: f32,
+    pub style: vidcut_core::request::WaveformStyle,
+    pub bg: Option<Color32>,
 }
 
 impl Default for Wave {
@@ -58,6 +60,8 @@ impl Default for Wave {
             full: true,
             borders: false,
             zoom: 1.0,
+            style: vidcut_core::request::WaveformStyle::Spectral,
+            bg: None,
         }
     }
 }
@@ -642,7 +646,10 @@ fn sound(
     };
     if (look.waveforms || sound_only) && !muted && !offline && waves.height() >= 8.0 {
         let held = held_channels(c, media);
-        let wave = look.wave;
+        let wave = Wave {
+            bg: Some(color),
+            ..look.wave
+        };
         match look.lanes {
             true => lanes(&ap, waves, scale, (p, t, c), assets, (fps, wave), &held),
             false => waveform(&ap, waves, scale, (p, c), assets, (fps, wave), &held),
@@ -1427,46 +1434,108 @@ fn waveform(
             return None;
         }
         held.iter()
-            .filter_map(|&ch| w.channel_range(ch as usize, origin + t0 / f, origin + t1 / f))
-            .reduce(|(a, b), (lo, hi)| (a.min(lo), b.max(hi)))
+            .filter_map(|&ch| w.channel_column(ch as usize, origin + t0 / f, origin + t1 / f))
+            .reduce(vidcut_av::waveform::Column::merge)
     });
 }
 
-pub fn wave_columns(painter: &Painter, rect: Rect, range_at: impl Fn(f32) -> Option<(f32, f32)>) {
-    wave_columns_as(painter, rect, Wave::default(), range_at);
+pub fn wave_columns(
+    painter: &Painter,
+    rect: Rect,
+    style: vidcut_core::request::WaveformStyle,
+    column_at: impl Fn(f32) -> Option<vidcut_av::waveform::Column>,
+) {
+    wave_columns_as(
+        painter,
+        rect,
+        Wave {
+            style,
+            ..Wave::default()
+        },
+        column_at,
+    );
+}
+
+pub(crate) fn band_fractions(bands: [f32; 3]) -> Option<(f32, f32)> {
+    let low = bands[0].max(0.0);
+    let mid = bands[1].max(0.0) * 1.25;
+    let high = bands[2].max(0.0) * 1.8;
+    let total = low + mid + high;
+    if total <= 0.0 {
+        return None;
+    }
+    let f_low = low / total;
+    let f_mid = (low + mid) / total;
+    Some((f_low, f_mid))
+}
+
+pub fn paint_wave_column(
+    painter: &Painter,
+    x: f32,
+    (top, bottom, anchor): (f32, f32, f32),
+    bands: [f32; 3],
+    colors: Option<[Color32; 3]>,
+    fallback: Color32,
+) {
+    let Some(([low_c, mid_c, high_c], (f_low, f_mid))) = colors.zip(band_fractions(bands)) else {
+        painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(1.0, fallback));
+        return;
+    };
+    let span = |frac: f32| {
+        [
+            pos2(x, anchor + (top - anchor) * frac),
+            pos2(x, anchor + (bottom - anchor) * frac),
+        ]
+    };
+    painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(1.0, high_c));
+    if f_mid > 0.0 {
+        painter.line_segment(span(f_mid), Stroke::new(1.0, mid_c));
+    }
+    if f_low > 0.0 {
+        painter.line_segment(span(f_low), Stroke::new(1.0, low_c));
+    }
 }
 
 fn wave_columns_as(
     painter: &Painter,
     rect: Rect,
     wave: Wave,
-    range_at: impl Fn(f32) -> Option<(f32, f32)>,
+    column_at: impl Fn(f32) -> Option<vidcut_av::waveform::Column>,
 ) {
     let visible = painter.clip_rect().intersect(rect);
     if visible.width() <= 0.0 {
         return;
     }
     let edge = Color32::from_black_alpha(170);
+    let bg = wave.bg.unwrap_or_else(|| theme::colors().audio);
+    let band_colors = theme::waveform_bands(wave.style, bg);
+    let fallback = theme::colors().waveform;
     let mut x = visible.left().floor();
     while x < visible.right() {
-        if let Some((lo, hi)) = range_at(x) {
+        if let Some(col) = column_at(x) {
             let (lo, hi) = (
-                (lo * wave.zoom).clamp(-1.0, 1.0),
-                (hi * wave.zoom).clamp(-1.0, 1.0),
+                (col.lo * wave.zoom).clamp(-1.0, 1.0),
+                (col.hi * wave.zoom).clamp(-1.0, 1.0),
             );
-            let (top, bottom) = match wave.centered {
+            let (top, bottom, anchor) = match wave.centered {
                 true => {
                     let (mid, half) = (rect.center().y, rect.height() / 2.0 - 1.0);
-                    (mid - hi * half, mid - lo * half + 0.5)
+                    let (top, bottom) = (mid - hi * half, mid - lo * half + 0.5);
+                    (top, bottom, mid.clamp(top, bottom))
                 }
                 false => {
                     let peak = hi.abs().max(lo.abs());
-                    (rect.bottom() - peak * (rect.height() - 1.0), rect.bottom())
+                    let top = rect.bottom() - peak * (rect.height() - 1.0);
+                    (top, rect.bottom(), rect.bottom())
                 }
             };
-            painter.line_segment(
-                [pos2(x + 0.5, top), pos2(x + 0.5, bottom)],
-                Stroke::new(1.0, theme::WAVEFORM),
+            paint_wave_column(
+                painter,
+                x + 0.5,
+                (top, bottom, anchor),
+                col.bands,
+                band_colors,
+                fallback,
             );
             if wave.borders {
                 let dot = |y: f32| Rect::from_min_size(pos2(x, y - 0.5), vec2(1.0, 1.0));

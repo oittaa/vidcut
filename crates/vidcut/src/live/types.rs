@@ -314,6 +314,7 @@ pub struct TimelineState {
     pub non_rectified: bool,
     pub full_waveforms: bool,
     pub waveform_borders: bool,
+    pub waveform_style: vidcut_core::request::WaveformStyle,
     pub waveform_zoom: f32,
     pub boring: bool,
     pub boring_secs: f64,
