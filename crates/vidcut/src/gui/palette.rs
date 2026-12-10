@@ -3,16 +3,14 @@ use std::path::Path;
 
 use eframe::egui::{self, Key, Modifiers, RichText, text::LayoutJob};
 use serde_json::{Value, json};
-use vidcut_core::layouts;
+use vidcut_core::Request;
 use vidcut_core::preferences::ShuttleAudio;
 use vidcut_core::request::{
     ClipView, OfflineCompare, Page, ScrollbarMode, TimecodeDisplay, ViewerBackground, WaveformStyle,
 };
 use vidcut_core::shortcuts::{Action, Keys, Panel, SHORTCUTS};
-use vidcut_core::{Request, time::format_timecode};
 
 use super::export::Ask;
-use super::shortcuts::Fired;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels, vidcut_command};
 
@@ -84,6 +82,7 @@ pub(super) struct PaletteState {
     pub capturing: Option<Action>,
     pub capture_error: Option<String>,
     pub scroll_to_selected: bool,
+    pub themes_cache: Vec<(String, String)>,
 }
 
 impl PaletteState {
@@ -292,10 +291,10 @@ fn tc_display_label(tc: TimecodeDisplay) -> &'static str {
     }
 }
 
-fn pref_bool(state: Option<&Value>, group: &str, key: &str) -> bool {
+fn pref_bool(state: Option<&Value>, group: &str, key: &str, default: bool) -> bool {
     state
         .and_then(|v| v["preferences"][group][key].as_bool())
-        .unwrap_or(false)
+        .unwrap_or(default)
 }
 
 impl Workspace {
@@ -307,6 +306,12 @@ impl Workspace {
         self.palette.picker = None;
         self.palette.capturing = None;
         self.palette.capture_error = None;
+        self.saved_layouts = vidcut_core::layouts::list();
+        self.palette.themes_cache = crate::themes::list()
+            .into_iter()
+            .filter(|t| t.error.is_none())
+            .map(|t| (t.name, t.title))
+            .collect();
         self.palette.prefs_ask = Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
     }
 
@@ -335,7 +340,7 @@ impl Workspace {
                     || self.left == super::title_browser::LeftTab::Keyframes
                     || (self.effects_page.page == Page::Edit && self.edit_page.keyframes)
             }
-            Panel::Transcription => self.transcription.open,
+            Panel::Transcription => self.transcription.over,
             Panel::App => true,
         }
     }
@@ -529,25 +534,25 @@ impl Workspace {
             (
                 "set:gpu_accel",
                 "GPU Acceleration",
-                pref_bool(prefs, "gpu", "acceleration"),
+                pref_bool(prefs, "gpu", "acceleration", true),
                 "preferences.set",
-                json!({ "gpu": { "acceleration": !pref_bool(prefs, "gpu", "acceleration") } }),
+                json!({ "gpu": { "acceleration": !pref_bool(prefs, "gpu", "acceleration", true) } }),
                 true,
             ),
             (
                 "set:gpu_dec",
                 "GPU Hardware Decoding",
-                pref_bool(prefs, "gpu", "decoding"),
+                pref_bool(prefs, "gpu", "decoding", true),
                 "preferences.set",
-                json!({ "gpu": { "decoding": !pref_bool(prefs, "gpu", "decoding") } }),
+                json!({ "gpu": { "decoding": !pref_bool(prefs, "gpu", "decoding", true) } }),
                 true,
             ),
             (
                 "set:thumb_cache",
                 "Thumbnail Disk Cache",
-                pref_bool(prefs, "thumbnails", "disk_cache"),
+                pref_bool(prefs, "thumbnails", "disk_cache", true),
                 "preferences.set",
-                json!({ "thumbnails": { "disk_cache": !pref_bool(prefs, "thumbnails", "disk_cache") } }),
+                json!({ "thumbnails": { "disk_cache": !pref_bool(prefs, "thumbnails", "disk_cache", true) } }),
                 true,
             ),
             (
@@ -804,8 +809,9 @@ impl Workspace {
             })
             .collect(),
             SubPicker::Layouts => {
-                let mut entries: Vec<PaletteEntry> = layouts::list()
-                    .into_iter()
+                let mut entries: Vec<PaletteEntry> = self
+                    .saved_layouts
+                    .iter()
                     .map(|name| PaletteEntry {
                         key: format!("layout:{name}"),
                         label: name.clone(),
@@ -815,7 +821,7 @@ impl Workspace {
                         kind: EntryKind::Command {
                             method: "gui.layout.load",
                             params: json!({ "name": name }),
-                            active: self.active_layout == name,
+                            active: self.active_layout.eq_ignore_ascii_case(name),
                         },
                     })
                     .collect();
@@ -840,19 +846,19 @@ impl Workspace {
                     .as_ref()
                     .and_then(|v| v["preferences"]["appearance"]["theme"].as_str())
                     .unwrap_or("classic");
-                crate::themes::list()
-                    .into_iter()
-                    .filter(|t| t.error.is_none())
-                    .map(|t| PaletteEntry {
-                        key: format!("theme:{}", t.name),
-                        label: t.title,
+                self.palette
+                    .themes_cache
+                    .iter()
+                    .map(|(name, title)| PaletteEntry {
+                        key: format!("theme:{name}"),
+                        label: title.clone(),
                         category: "Theme",
                         filter: PaletteFilter::Navigate,
                         available: true,
                         kind: EntryKind::Command {
                             method: "preferences.set",
-                            params: json!({ "appearance": { "theme": t.name } }),
-                            active: current == t.name,
+                            params: json!({ "appearance": { "theme": name } }),
+                            active: current == name,
                         },
                     })
                     .collect()
@@ -882,12 +888,10 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return Vec::new();
                 };
-                let fps = p.settings.fps;
-                let drop = p.settings.counts_drop_frame();
                 p.markers
                     .iter()
                     .map(|m| {
-                        let tc = format_timecode(m.at, fps, 0, drop);
+                        let tc = p.timecode(m.at);
                         let name = if m.name.is_empty() {
                             tc
                         } else {
@@ -901,7 +905,7 @@ impl Workspace {
                             available: true,
                             kind: EntryKind::Command {
                                 method: "player.seek",
-                                params: json!({ "at": format!("{}f", m.at) }),
+                                params: json!({ "at": format!("{}f", m.at), "viewer": "timeline" }),
                                 active: false,
                             },
                         }
@@ -925,10 +929,6 @@ impl Workspace {
             }
         }
         if !self.palette.open {
-            return;
-        }
-        if ctx.input(|i| Fired::of(&self.snap.bindings, i).struck(Action::CommandPalette)) {
-            self.close_palette();
             return;
         }
         let entries = match self.palette.picker {
@@ -1040,7 +1040,7 @@ impl Workspace {
                         .hint_text("Type a command, > action, @ setting, or / navigate")
                         .desired_width(f32::INFINITY),
                 );
-                if self.palette.focus {
+                if self.palette.capturing.is_none() && (self.palette.focus || !input.has_focus()) {
                     input.request_focus();
                     self.palette.focus = false;
                 }
@@ -1066,7 +1066,7 @@ impl Workspace {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if results.is_empty() {
-                            ui.label(dim("No matching commands"));
+                            ui.label(dim("No Matching Commands"));
                         }
                         for (idx, item) in results.iter().enumerate() {
                             let selected = idx == self.palette.selected;
@@ -1108,10 +1108,7 @@ impl Workspace {
                                                     ..
                                                 } => {
                                                     if let Some((m, p)) = cli
-                                                        && ui
-                                                            .small_button("CLI")
-                                                            .on_hover_text("Copy CLI command")
-                                                            .clicked()
+                                                        && ui.small_button("CLI").clicked()
                                                     {
                                                         copy_cli =
                                                             Some(((*m).to_string(), p.clone()));
@@ -1121,11 +1118,7 @@ impl Workspace {
                                                     } else {
                                                         shortcut.clone()
                                                     };
-                                                    if ui
-                                                        .small_button(bind_lbl)
-                                                        .on_hover_text("Rebind shortcut")
-                                                        .clicked()
-                                                    {
+                                                    if ui.small_button(bind_lbl).clicked() {
                                                         rebind_action = Some(*action);
                                                     }
                                                 }
@@ -1134,11 +1127,7 @@ impl Workspace {
                                                     method,
                                                     params,
                                                 } => {
-                                                    if ui
-                                                        .small_button("CLI")
-                                                        .on_hover_text("Copy CLI command")
-                                                        .clicked()
-                                                    {
+                                                    if ui.small_button("CLI").clicked() {
                                                         copy_cli = Some((
                                                             (*method).to_string(),
                                                             params.clone(),
@@ -1154,16 +1143,17 @@ impl Workspace {
                                                     options,
                                                     method,
                                                 } => {
-                                                    if let Some((_, p)) = options.first()
-                                                        && ui
-                                                            .small_button("CLI")
-                                                            .on_hover_text("Copy CLI command")
-                                                            .clicked()
-                                                    {
-                                                        copy_cli = Some((
-                                                            (*method).to_string(),
-                                                            p.clone(),
-                                                        ));
+                                                    if !options.is_empty() {
+                                                        let next = options
+                                                            .iter()
+                                                            .position(|(lbl, _)| lbl == current)
+                                                            .map_or(0, |i| (i + 1) % options.len());
+                                                        if ui.small_button("CLI").clicked() {
+                                                            copy_cli = Some((
+                                                                (*method).to_string(),
+                                                                options[next].1.clone(),
+                                                            ));
+                                                        }
                                                     }
                                                     if ui.button(current).clicked() {
                                                         run_index = Some(idx);
@@ -1177,11 +1167,7 @@ impl Workspace {
                                                     params,
                                                     active,
                                                 } => {
-                                                    if ui
-                                                        .small_button("CLI")
-                                                        .on_hover_text("Copy CLI command")
-                                                        .clicked()
-                                                    {
+                                                    if ui.small_button("CLI").clicked() {
                                                         copy_cli = Some((
                                                             (*method).to_string(),
                                                             params.clone(),
@@ -1235,6 +1221,9 @@ impl Workspace {
     }
 
     fn run_palette_entry(&mut self, ctx: &egui::Context, entry: &PaletteEntry) {
+        if !entry.available {
+            return;
+        }
         self.palette.record_recent(entry.key.clone());
         match &entry.kind {
             EntryKind::Action { action, .. } => {
@@ -1242,9 +1231,12 @@ impl Workspace {
                 self.execute_action(ctx, *action);
             }
             EntryKind::Toggle { method, params, .. } => {
-                self.send(method, params.clone());
-                self.palette.prefs_ask =
-                    Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+                if *method == "preferences.set" {
+                    self.palette.prefs_ask =
+                        Some(Ask::send(&self.live, ctx, method, params.clone()));
+                } else {
+                    self.send(method, params.clone());
+                }
             }
             EntryKind::Cycle {
                 current,
@@ -1257,12 +1249,24 @@ impl Workspace {
                         .position(|(lbl, _)| lbl == current)
                         .map_or(0, |i| (i + 1) % options.len());
                     let (_, next_params) = &options[pos];
-                    self.send(method, next_params.clone());
-                    self.palette.prefs_ask =
-                        Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+                    if *method == "preferences.set" {
+                        self.palette.prefs_ask =
+                            Some(Ask::send(&self.live, ctx, method, next_params.clone()));
+                    } else {
+                        self.send(method, next_params.clone());
+                    }
                 }
             }
             EntryKind::Picker { picker } => {
+                if *picker == SubPicker::Layouts {
+                    self.saved_layouts = vidcut_core::layouts::list();
+                } else if *picker == SubPicker::Themes {
+                    self.palette.themes_cache = crate::themes::list()
+                        .into_iter()
+                        .filter(|t| t.error.is_none())
+                        .map(|t| (t.name, t.title))
+                        .collect();
+                }
                 self.palette.picker = Some(*picker);
                 self.palette.query.clear();
                 self.palette.selected = 0;
@@ -1329,5 +1333,42 @@ mod tests {
         p.record_recent("k10".into());
         assert_eq!(p.recent.front().map(String::as_str), Some("k10"));
         assert_eq!(p.recent.len(), MRU_CAP);
+    }
+
+    #[test]
+    fn highlighted_label_tracks_utf8_char_indices() {
+        let font = egui::FontId::default();
+        let label = "Ümlaut Split";
+        let (_, pos) = fuzzy_score("spl", label).unwrap();
+        let job = highlighted_label(
+            label,
+            &pos,
+            egui::Color32::WHITE,
+            egui::Color32::YELLOW,
+            font,
+        );
+        assert_eq!(job.text, label);
+        assert!(job.sections.len() >= 2);
+    }
+
+    #[test]
+    fn action_cli_payloads_parse_as_valid_requests() {
+        for s in SHORTCUTS {
+            if let Keys::Own(action, _) = s.keys
+                && let Some((method, params)) = action_cli(action)
+            {
+                assert!(
+                    Request::from_parts(method, Some(params)).is_ok(),
+                    "invalid CLI mapping for {}",
+                    action.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pref_bool_uses_default_when_unset() {
+        assert!(pref_bool(None, "gpu", "acceleration", true));
+        assert!(!pref_bool(None, "gpu", "acceleration", false));
     }
 }

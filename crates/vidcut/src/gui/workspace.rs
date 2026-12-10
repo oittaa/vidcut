@@ -2485,16 +2485,11 @@ impl Workspace {
             self.cancel_shuttle_ramp();
             return;
         }
-        let palette_toggle = {
-            let bindings = &self.snap.bindings;
-            ctx.input(|i| Fired::of(bindings, i).struck(Action::CommandPalette))
-        };
-        if palette_toggle {
-            if self.palette.open {
-                self.close_palette();
-            } else {
-                self.open_palette(ctx);
-            }
+        let bindings = self.snap.bindings.clone();
+        if self.palette.open
+            && ctx.input_mut(|i| super::shortcuts::take(&bindings, i, Action::CommandPalette))
+        {
+            self.close_palette();
             return;
         }
         self.take_timecode_paste(ctx);
@@ -2502,29 +2497,34 @@ impl Workspace {
             self.cancel_shuttle_ramp();
             return;
         }
-        let bindings = self.snap.bindings.clone();
         if self.transcription.over {
             self.transcription.take_keys(ctx, &bindings);
         }
         self.sync_clips_keys(ctx);
         if self.asking() {
             self.cancel_shuttle_ramp();
-            ctx.input_mut(|i| {
-                i.events.retain(|e| match e {
-                    egui::Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => !modifiers.any(),
-                    egui::Event::Key { .. }
-                    | egui::Event::Text(_)
-                    | egui::Event::Copy
-                    | egui::Event::Cut
-                    | egui::Event::Paste(_) => false,
-                    _ => true,
+            if !self.palette.open {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| match e {
+                        egui::Event::Key {
+                            key: Key::Escape,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } => !modifiers.any(),
+                        egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_) => false,
+                        _ => true,
+                    });
                 });
-            });
+            }
+            return;
+        }
+        if ctx.input_mut(|i| super::shortcuts::take(&bindings, i, Action::CommandPalette)) {
+            self.open_palette(ctx);
             return;
         }
         if self.help.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -2551,17 +2551,71 @@ impl Workspace {
     pub(super) fn execute_action(&mut self, ctx: &egui::Context, action: Action) {
         let bindings = self.snap.bindings.clone();
         let input = ctx.input(|i| i.clone());
+        match action {
+            Action::CommandPalette => {
+                self.close_palette();
+                return;
+            }
+            Action::Help => {
+                self.help.open = !self.help.open;
+                return;
+            }
+            Action::Preferences => {
+                self.open_preferences(ctx);
+                return;
+            }
+            Action::FullScreen => {
+                self.send_frame(vidcut_core::request::viewer_frame_after(
+                    self.snap.viewer_frame,
+                    vidcut_core::request::ViewerFrameKey::FullScreen,
+                ));
+                return;
+            }
+            Action::EnhancedViewer => {
+                self.send_frame(vidcut_core::request::viewer_frame_after(
+                    self.snap.viewer_frame,
+                    vidcut_core::request::ViewerFrameKey::Enhanced,
+                ));
+                return;
+            }
+            Action::LeaveFullScreen => {
+                self.send_frame(vidcut_core::request::ViewerFrame::Page);
+                return;
+            }
+            _ => {}
+        }
+        if self.project().is_none() {
+            return;
+        }
+        if matches!(action, Action::PlayForward | Action::PlayBackward) {
+            let dir = if action == Action::PlayForward {
+                1.0
+            } else {
+                -1.0
+            };
+            let current = self.snap.player(PlayerId::of(self.snap.viewer)).speed;
+            let speed = super::timeline::tools::faster(current, dir, self.snap.shuttle_step);
+            self.send("player.play", json!({ "speed": speed }));
+            return;
+        }
         match action.panel() {
-            Panel::Color => self.grade_keys_struck(&[action]),
+            Panel::Color => {
+                if self.effects_page.page == Page::Color {
+                    self.grade_keys_struck(&[action]);
+                }
+            }
             Panel::Keyframes => self.keyframe_actions(&[action]),
             Panel::Effects => {
-                let empty = Fired::empty();
-                let one = Fired::single(action);
-                self.effects_fired(ctx, &empty, &one, &input);
+                if self.effects_page.page == Page::Effects {
+                    let empty = Fired::empty();
+                    let one = Fired::single(action);
+                    self.effects_fired(ctx, &empty, &one, &input);
+                }
             }
             Panel::Transcription => {
-                let single = Fired::single(action);
-                self.dispatch_fired(ctx, &single, &input);
+                if self.transcription.over {
+                    self.transcription.trigger_select_sentence();
+                }
             }
             Panel::App => {
                 let single = Fired::single(action);
@@ -2579,13 +2633,6 @@ impl Workspace {
 
     fn dispatch_fired(&mut self, ctx: &egui::Context, fired: &Fired, input: &egui::InputState) {
         let bindings = self.snap.bindings.clone();
-        if fired.struck(Action::CommandPalette) {
-            if self.palette.open {
-                self.close_palette();
-            } else {
-                self.open_palette(ctx);
-            }
-        }
         if fired.pressed(Action::Help) {
             self.help.open = !self.help.open;
         }
