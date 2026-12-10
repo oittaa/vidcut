@@ -140,23 +140,30 @@ pub fn find_existing_in(folder: &Path, name: &str) -> Option<PathBuf> {
     let Ok(name) = checked_name("layout", name) else {
         return None;
     };
-    let exact = folder.join(format!("{name}.toml"));
-    if exact.is_file() {
-        return Some(exact);
-    }
     let entries = std::fs::read_dir(folder).ok()?;
+    let mut fallback = None;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.is_file()
-            && p.extension().and_then(|s| s.to_str()) == Some("toml")
-            && p.file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|stem| stem.eq_ignore_ascii_case(&name))
-        {
+        let Some(file_name) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if file_name.starts_with('.') || p.extension().and_then(|s| s.to_str()) != Some("toml") {
+            continue;
+        }
+        if !p.is_file() {
+            continue;
+        }
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if stem == name {
             return Some(p);
         }
+        if fallback.is_none() && stem.eq_ignore_ascii_case(&name) {
+            fallback = Some(p);
+        }
     }
-    None
+    fallback
 }
 
 pub fn list() -> Vec<String> {
@@ -193,10 +200,7 @@ pub fn load(name: &str) -> Result<LayoutPreset> {
 
 pub fn load_in(folder: &Path, name: &str) -> Result<LayoutPreset> {
     let path = path_in(folder, name)?;
-    let target = match path.exists() {
-        true => path,
-        false => find_existing_in(folder, name).unwrap_or(path),
-    };
+    let target = find_existing_in(folder, name).unwrap_or(path);
     let text = std::fs::read_to_string(&target).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             Error::not_found(format!("no saved layout {name:?}"))
@@ -224,13 +228,20 @@ pub fn save_in(folder: &Path, name: &str, preset: &LayoutPreset, overwrite: bool
     let clean = preset.clone().sanitized();
     let body = toml::to_string_pretty(&clean)
         .map_err(|e| Error::internal(format!("serializing layout: {e}")))?;
+    use std::io::Write;
+    let (part, mut file) =
+        temp::file(&path).map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    file.write_all(body.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    drop(file);
     if overwrite
         && let Some(old) = existing
         && old != path
     {
         let _ = std::fs::remove_file(old);
     }
-    temp::write(&path, body.as_bytes())
+    part.keep(&path)
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }
 
