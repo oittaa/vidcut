@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use cosmic_text::{
@@ -99,11 +101,22 @@ const GLYPH_BYTES: usize = 64 << 20;
 
 type AxisCoords = Vec<([u8; 4], f32)>;
 type Variations = HashMap<fontdb::ID, AxisCoords>;
+type FontKey = (PathBuf, u64, i64);
+
+static FONT_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn font_generation() -> u64 {
+    FONT_GEN.load(Ordering::Relaxed)
+}
 
 struct Fonts {
+    locale: String,
     system: FontSystem,
     cache: SwashCache,
     variations: Variations,
+    project_keys: Vec<FontKey>,
+    project_faces: Vec<fontdb::ID>,
+    project_names: Vec<String>,
 }
 
 impl Fonts {
@@ -352,9 +365,13 @@ fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16, AxisCoords)> {
         .collect()
 }
 
-fn add_instance_faces(db: &mut fontdb::Database) -> Variations {
+fn add_instance_faces_for(
+    db: &mut fontdb::Database,
+    only: Option<&HashSet<fontdb::ID>>,
+) -> (Variations, Vec<fontdb::ID>) {
     let added: Vec<(fontdb::FaceInfo, AxisCoords)> = db
         .faces()
+        .filter(|face| only.is_none_or(|ids| ids.contains(&face.id)))
         .flat_map(|face| {
             let names = db
                 .with_face_data(face.id, instance_names)
@@ -375,18 +392,24 @@ fn add_instance_faces(db: &mut fontdb::Database) -> Variations {
         })
         .collect();
     let mut variations = Variations::new();
+    let mut created = Vec::new();
     for (face, extras) in added {
         let id = db.push_face_info(face);
+        created.push(id);
         if !extras.is_empty() {
             variations.insert(id, extras);
         }
     }
-    variations
+    (variations, created)
 }
 
-fn add_family_names(db: &mut fontdb::Database) {
-    let named: Vec<fontdb::FaceInfo> = db
+fn add_family_names_for(
+    db: &mut fontdb::Database,
+    only: Option<&HashSet<fontdb::ID>>,
+) -> Vec<(fontdb::ID, fontdb::ID)> {
+    let named: Vec<(fontdb::ID, fontdb::FaceInfo)> = db
         .faces()
+        .filter(|face| only.is_none_or(|ids| ids.contains(&face.id)))
         .filter_map(|face| {
             let mut named = face.clone();
             for name in db.with_face_data(face.id, family_names)? {
@@ -394,13 +417,16 @@ fn add_family_names(db: &mut fontdb::Database) {
                     named.families.push((name, fontdb::Language::Unknown));
                 }
             }
-            (named.families.len() > face.families.len()).then_some(named)
+            (named.families.len() > face.families.len()).then_some((face.id, named))
         })
         .collect();
-    for face in named {
-        db.remove_face(face.id);
-        db.push_face_info(face);
+    let mut swaps = Vec::with_capacity(named.len());
+    for (old, face) in named {
+        db.remove_face(old);
+        let new = db.push_face_info(face);
+        swaps.push((old, new));
     }
+    swaps
 }
 
 struct Linked {
@@ -451,19 +477,139 @@ fn fonts() -> &'static Mutex<Fonts> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
-        add_family_names(&mut db);
-        let variations = add_instance_faces(&mut db);
+        let _ = add_family_names_for(&mut db, None);
+        let (variations, _) = add_instance_faces_for(&mut db, None);
         let fallback = Linked::new(&locale);
-        let mut system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
+        let mut system =
+            FontSystem::new_with_locale_and_db_and_fallback(locale.clone(), db, fallback);
         if let Some(name) = installed_usual(&system) {
             system.db_mut().set_sans_serif_family(name);
         }
         Mutex::new(Fonts {
+            locale,
             system,
             cache: SwashCache::new(),
             variations,
+            project_keys: Vec::new(),
+            project_faces: Vec::new(),
+            project_names: Vec::new(),
         })
     })
+}
+
+pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
+    use skrifa::{MetadataProvider, string::StringId};
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let font = skrifa::FontRef::from_index(&bytes, 0)
+        .map_err(|e| format!("{}: not a valid font ({e})", path.display()))?;
+    let named = |id: StringId| {
+        font.localized_strings(id)
+            .english_or_first()
+            .map(|s| s.to_string())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let family = named(StringId::TYPOGRAPHIC_FAMILY_NAME)
+        .or_else(|| named(StringId::FAMILY_NAME))
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map_or_else(|| "Font".into(), |s| s.to_string_lossy().into_owned())
+        });
+    let style = named(StringId::TYPOGRAPHIC_SUBFAMILY_NAME)
+        .or_else(|| named(StringId::SUBFAMILY_NAME))
+        .unwrap_or_else(|| "Regular".into());
+    let attrs = font.attributes();
+    Ok(vidcut_core::model::FontFile {
+        family,
+        weight: attrs.weight.value().round().clamp(100.0, 1000.0) as u16,
+        italic: attrs.style != skrifa::attribute::Style::Normal,
+        style,
+    })
+}
+
+pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
+    let mut keys = fonts_in.to_vec();
+    keys.sort_unstable();
+    keys.dedup();
+    {
+        let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+        let f = &mut *held;
+        if f.project_keys == keys {
+            return false;
+        }
+        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        let (locale, mut db) = std::mem::replace(&mut f.system, empty).into_locale_and_db();
+        for id in f.project_faces.drain(..) {
+            db.remove_face(id);
+            f.variations.remove(&id);
+        }
+        let mut added = HashSet::new();
+        for (path, _, _) in &keys {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let before: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
+            db.load_font_data(bytes);
+            for face in db.faces() {
+                if !before.contains(&face.id) {
+                    added.insert(face.id);
+                }
+            }
+        }
+        for (old, new) in add_family_names_for(&mut db, Some(&added)) {
+            added.remove(&old);
+            added.insert(new);
+        }
+        let (extra_vars, created) = add_instance_faces_for(&mut db, Some(&added));
+        f.variations.extend(extra_vars);
+        added.extend(created);
+        let mut names: Vec<String> = added
+            .iter()
+            .filter_map(|id| db.face(*id))
+            .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let mut system =
+            FontSystem::new_with_locale_and_db_and_fallback(locale, db, Linked::new(&f.locale));
+        if let Some(name) = installed_usual(&system) {
+            system.db_mut().set_sans_serif_family(name);
+        }
+        f.system = system;
+        f.cache.image_cache.clear();
+        f.cache.outline_command_cache.clear();
+        f.project_faces = added.into_iter().collect();
+        f.project_keys = keys;
+        f.project_names = names;
+    }
+    line_store()
+        .inner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .kept
+        .clear();
+    crate::player::store::global().clear_titles();
+    FONT_GEN.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+pub fn project_families() -> Vec<String> {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    f.project_names.clone()
+}
+
+pub fn has_family(name: &str) -> bool {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    installed(&f, name).is_some()
+}
+
+pub fn known_families() -> HashSet<String> {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    f.system
+        .db()
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(n, _)| n.to_ascii_lowercase()))
+        .collect()
 }
 
 pub fn line_coverage(text: &str, size: f32, [middle, baseline]: [f32; 2]) -> Option<Coverage> {
@@ -3813,5 +3959,36 @@ mod tests {
         assert_eq!(upper.letters.last().map(|l| l.at), Some(4));
         assert_eq!(lower.letters.first().map(|l| l.at), Some(6));
         assert_eq!(lower.letters.last().map(|l| l.at), Some(11));
+    }
+
+    #[test]
+    fn set_project_fonts_bumps_generation_and_clears_when_empty() {
+        let src = {
+            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            f.system.db().faces().find_map(|face| match &face.source {
+                cosmic_text::fontdb::Source::File(p)
+                | cosmic_text::fontdb::Source::SharedFile(p, _) => Some(p.clone()),
+                _ => None,
+            })
+        };
+        let Some(src) = src else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("sample.ttf");
+        if std::fs::copy(&src, &copy).is_err() {
+            return;
+        }
+        let Ok(probed) = super::probe_font(&copy) else {
+            return;
+        };
+        assert!(!probed.family.is_empty());
+        let g0 = super::font_generation();
+        assert!(super::set_project_fonts(&[(copy, 1, 0)]));
+        assert!(super::font_generation() > g0);
+        assert!(!super::project_families().is_empty());
+        assert!(super::has_family(&probed.family));
+        assert!(super::set_project_fonts(&[]));
+        assert!(super::project_families().is_empty());
     }
 }

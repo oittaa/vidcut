@@ -25,6 +25,9 @@
     - A double-click on a lower third edits only the line under the pointer, inside an outline of that line.
     - A Scroll has no edit in place. Its text changes only in the Inspector.
   - The Video Inspector sets its fonts, colors, drop shadows and backgrounds (p. 764).
+  - Project fonts imported into the Media Pool appear under a Project Fonts group at the top of the font menu.
+  - Hovering a font in the menu previews that family in the viewer before committing.
+  - Missing or unavailable family names show a Font Missing notice beside the font menu.
   - A click on the text in the viewer gives onscreen controls for its Position, Zoom and Rotation.
   - **Zoom X and Zoom Y:**
     - One click on the title shows a box with 4 corner handles, 4 side handles, a center handle and a handle above the box.

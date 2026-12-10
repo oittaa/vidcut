@@ -406,6 +406,10 @@ impl Store {
         drop(gone);
     }
 
+    pub(crate) fn clear_titles(&self) {
+        self.lock().titles.clear();
+    }
+
     pub(crate) fn forget_held(&self) {
         let mut inner = self.lock();
         let held: Vec<Id> = inner

@@ -647,6 +647,7 @@ pub fn run_with(
             let store = open(project)?;
             let editor = store.load_project()?;
             envelope.check_rev(editor.project().rev)?;
+            crate::env::sync_project_fonts(Some(editor.project()));
             answer(crate::live::render_cache(
                 (editor.project(), store.path()),
                 hooks.cancel.clone(),
@@ -885,6 +886,7 @@ pub fn render(
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
     let _guard = vidcut_av::cancel::Guard::set(hooks.cancel.clone());
+    crate::env::sync_project_fonts(Some(project));
     if watches_cancel(&envelope.request) && hooks.cancel.load(Ordering::Relaxed) {
         return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
     }

@@ -420,6 +420,7 @@ pub fn timeline(
             "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,
         }));
     };
+    crate::env::sync_project_fonts(Some(p));
     let family = vidcut_av::burn::usual_family();
     let drawn = |t: &vidcut_core::model::Title| otio::titles::Drawn {
         family: family.clone(),
@@ -3148,6 +3149,7 @@ pub fn frame(
     width: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<Value> {
+    crate::env::sync_project_fonts(Some(p));
     let fps = p.fps();
     let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
         (Some(_), Some(_)) => {

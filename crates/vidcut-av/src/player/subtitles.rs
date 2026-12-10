@@ -20,6 +20,7 @@ pub struct SubtitleView {
 pub(crate) struct Key {
     size: (u32, u32),
     timeline: u32,
+    font_gen: u64,
     cues: Vec<(Words, Place, SubtitleStyle)>,
 }
 
@@ -418,6 +419,7 @@ fn burn_worker(shared: Arc<AheadShared>, job: bool) {
 }
 
 fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) -> Drawn {
+    let font_gen = crate::burn::font_generation();
     let mut plain = Vec::new();
     let mut alone = Vec::new();
     for c in timed.iter().filter(|c| c.start <= t && t < c.end) {
@@ -440,6 +442,7 @@ fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) 
                 Key {
                     size,
                     timeline,
+                    font_gen,
                     cues: vec![cue],
                 },
                 vec![Placed {
@@ -468,6 +471,7 @@ fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) 
         let key = Key {
             size,
             timeline,
+            font_gen,
             cues: plain,
         };
         alone.insert(0, (key, Vec::new()));

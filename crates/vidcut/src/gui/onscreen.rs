@@ -42,6 +42,7 @@ pub struct Grab {
     typed_outline: Option<[Pos2; 4]>,
     landing: Option<(String, Title, std::time::Instant, Title)>,
     sent: Option<(String, Title)>,
+    font_gen: u64,
     boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
     letters: Lru<(Title, (u32, u32)), Vec<vidcut_av::burn::Letters>, KEPT>,
 }
@@ -260,7 +261,17 @@ fn axis(t: &Title, side: Side) -> Vec2 {
 }
 
 impl Grab {
+    fn sync_fonts(&mut self) {
+        let font_gen = vidcut_av::burn::font_generation();
+        if self.font_gen != font_gen {
+            self.boxes.clear();
+            self.letters.clear();
+            self.font_gen = font_gen;
+        }
+    }
+
     fn upright_box(&mut self, t: &Title, size: (u32, u32)) -> Option<[f32; 6]> {
+        self.sync_fonts();
         let key = (t.clone(), size);
         if let Some(b) = self.boxes.get(&key) {
             return Some(*b);
@@ -608,6 +619,7 @@ impl Workspace {
     }
 
     fn title_letters_for(&mut self, title: &Title) -> (Vec<vidcut_av::burn::Letters>, (u32, u32)) {
+        self.timeline.title_grab.sync_fonts();
         let size = self
             .project_shared()
             .map_or((1, 1), |p| (p.width(), p.height()));

@@ -64,7 +64,7 @@ pub(super) fn start_label(tc: &StartTimecode) -> String {
 }
 
 fn length(m: &Media) -> Option<String> {
-    if m.subtitles.is_some() {
+    if m.subtitles.is_some() || m.is_font() {
         return None;
     }
     match &m.info.video {
@@ -136,6 +136,14 @@ pub(super) fn camera_label(name: &str) -> String {
 }
 
 pub(super) fn glance(m: &Media) -> Vec<String> {
+    if let Some(f) = &m.font {
+        return vec![
+            f.family.clone(),
+            f.style.clone(),
+            format!("weight {}", f.weight),
+            if f.italic { "italic" } else { "upright" }.into(),
+        ];
+    }
     if let Some(s) = &m.subtitles {
         return vec![
             format!("{} subtitles", super::subtitles::format_name(s.format)),
@@ -256,7 +264,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
     if let Some(c) = &m.color {
         file.push(("Clip Color".into(), c.clone()));
     }
-    if m.subtitles.is_none() {
+    if m.subtitles.is_none() && !m.is_font() {
         let values = [
             &m.created, &m.camera, &m.reel, &m.scene, &m.shot, &m.take, &m.comment,
         ];
@@ -287,6 +295,17 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         format.push((k.clone(), v.clone()));
     }
     out.push(("Format".into(), format));
+    if let Some(f) = &m.font {
+        out.push((
+            "Font".into(),
+            vec![
+                ("Family".into(), f.family.clone()),
+                ("Style".into(), f.style.clone()),
+                ("Weight".into(), f.weight.to_string()),
+                ("Italic".into(), if f.italic { "yes" } else { "no" }.into()),
+            ],
+        ));
+    }
     if let Some(v) = &m.info.video {
         let (w, h) = v.display_size();
         let mut rows = vec![("Size".to_string(), format!("{}×{}", v.width, v.height))];
@@ -480,7 +499,7 @@ impl Workspace {
                 }
             });
             match read {
-                None if m.subtitles.is_none() => {
+                None if m.subtitles.is_none() && !m.is_font() => {
                     ui.label(dim("Reading the file…"));
                 }
                 Some(Err(e)) => {

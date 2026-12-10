@@ -23,6 +23,7 @@ pub struct ProbedMedia {
     pub sequence: Option<ImageSequence>,
     pub fingerprint: Option<String>,
     pub subtitles: Option<crate::model::SubtitleFile>,
+    pub font: Option<crate::model::FontFile>,
     pub tags: crate::model::MediaTags,
 }
 

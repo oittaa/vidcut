@@ -487,6 +487,17 @@ fn no_pictures(painter: &egui::Painter, rect: Rect, m: &Media) {
     );
 }
 
+fn corner_badge(painter: &egui::Painter, rect: Rect, glyph: &str) {
+    let c = theme::colors();
+    let icon = painter.layout_no_wrap(glyph.to_string(), egui::FontId::proportional(14.0), c.text);
+    let r = Rect::from_min_size(
+        Pos2::new(rect.left() + 3.0, rect.bottom() - icon.size().y - 5.0),
+        icon.size() + vec2(6.0, 2.0),
+    );
+    painter.rect_filled(r, CornerRadius::same(2), c.panel_dark);
+    painter.galley(r.min + vec2(3.0, 1.0), icon, c.text);
+}
+
 fn subtitle_card(painter: &egui::Painter, rect: Rect, m: &Media) {
     let Some(s) = &m.subtitles else { return };
     let c = theme::colors();
@@ -497,17 +508,47 @@ fn subtitle_card(painter: &egui::Painter, rect: Rect, m: &Media) {
         rect.width() - 16.0,
     );
     painter.galley(rect.center() - text.size() / 2.0, text, c.text);
-    let icon = painter.layout_no_wrap(
-        egui_phosphor::regular::SUBTITLES.to_string(),
-        egui::FontId::proportional(14.0),
+    corner_badge(painter, rect, egui_phosphor::regular::SUBTITLES);
+}
+
+fn font_card(painter: &egui::Painter, rect: Rect, m: &Media) {
+    let Some(f) = &m.font else { return };
+    let c = theme::colors();
+    let sample = painter.layout_no_wrap("Aa".into(), egui::FontId::proportional(20.0), c.text);
+    let detail = painter.layout_no_wrap(
+        elide(&format!("{} · {}", f.family, f.style), 32),
+        egui::FontId::proportional(11.0),
+        c.text_dim,
+    );
+    let gap = 2.0;
+    let total_h = sample.size().y + gap + detail.size().y;
+    let top = rect.center().y - total_h / 2.0;
+    painter.galley(
+        Pos2::new(rect.center().x - sample.size().x / 2.0, top),
+        sample,
         c.text,
     );
-    let r = Rect::from_min_size(
-        Pos2::new(rect.left() + 3.0, rect.bottom() - icon.size().y - 5.0),
-        icon.size() + vec2(6.0, 2.0),
+    painter.galley(
+        Pos2::new(
+            rect.center().x - detail.size().x / 2.0,
+            top + total_h - detail.size().y,
+        ),
+        detail,
+        c.text_dim,
     );
-    painter.rect_filled(r, CornerRadius::same(2), c.panel_dark);
-    painter.galley(r.min + vec2(3.0, 1.0), icon, c.text);
+    corner_badge(painter, rect, egui_phosphor::regular::TEXT_AA);
+}
+
+fn font_template(m: &Media) -> Option<crate::gui::title_browser::Template> {
+    let f = m.font.as_ref()?;
+    let mut title = vidcut_core::model::Title::new("Title");
+    title.style.font = Some(f.family.clone());
+    Some(crate::gui::title_browser::Template {
+        label: f.family.clone(),
+        title,
+        look: None,
+        tip: format!("Add Title in {}", f.family),
+    })
 }
 
 fn subtitle_frames(p: &Project, m: &Media) -> i64 {
@@ -1500,6 +1541,7 @@ impl Workspace {
         }
         match super::tiles::media_aspect(m) {
             _ if m.subtitles.is_some() => subtitle_card(painter, picture, m),
+            _ if m.is_font() => font_card(painter, picture, m),
             Some(aspect) => {
                 let r = fit(picture, aspect);
                 let poster = poster_frame(frames);
@@ -1541,6 +1583,9 @@ impl Workspace {
     }
 
     fn cues_text(&self, m: &Media) -> Option<String> {
+        if let Some(f) = &m.font {
+            return Some(format!("{} · {}", f.family, f.style));
+        }
         let (s, p) = (m.subtitles.as_ref()?, self.project()?);
         let length = self.src_tc(subtitle_frames(p, m));
         Some(format!("{} cues · {length}", s.cues))
@@ -1766,6 +1811,7 @@ impl Workspace {
         match super::tiles::media_aspect(m) {
             _ if !ui.is_rect_visible(rect) => {}
             _ if m.subtitles.is_some() => subtitle_card(&painter, film, m),
+            _ if m.is_font() => font_card(&painter, film, m),
             Some(aspect) => {
                 let w = film.height() * aspect;
                 let slots = strip_slots(film.width(), w);
@@ -2226,6 +2272,7 @@ impl Workspace {
             }
             1 => {
                 let length = match (self.project(), &m.subtitles) {
+                    _ if m.is_font() => "-".to_string(),
                     (Some(p), Some(_)) => self.src_tc(subtitle_frames(p, m)),
                     (Some(p), None) => p.clip_timecode(m, p.clip_frames(m)),
                     (None, _) => self.src_tc(0),
@@ -2252,8 +2299,8 @@ impl Workspace {
                     ui.label("-");
                 }
             },
-            5 => match &m.subtitles {
-                Some(s) => {
+            5 => match (&m.subtitles, &m.font) {
+                (Some(s), _) => {
                     let mut text = format!(
                         "{}, {} cues",
                         crate::gui::subtitles::format_name(s.format),
@@ -2264,7 +2311,15 @@ impl Workspace {
                     }
                     ui.label(text);
                 }
-                None => {
+                (None, Some(f)) => {
+                    ui.label(format!(
+                        "{}, {} ({})",
+                        f.family,
+                        f.style,
+                        m.info.format.to_uppercase()
+                    ));
+                }
+                (None, None) => {
                     ui.label(video.map_or_else(|| "-".to_string(), |v| v.codec_display()));
                 }
             },
@@ -2280,6 +2335,7 @@ impl Workspace {
                     }
                     (Some(a), _) => format!("{} {} ch", a.codec, a.channels),
                     (None, Some(_)) => "-".into(),
+                    (None, None) if m.is_font() => "-".into(),
                     (None, None) => "none".into(),
                 });
             }
@@ -2316,6 +2372,14 @@ impl Workspace {
             self.pool_hovered_media = Some(m.id.clone());
         }
         if resp.drag_started()
+            && let Some(template) = font_template(m)
+            && let Some(p) = self.project().cloned()
+            && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
+        {
+            self.start_title_drag(&p, template, press);
+            return;
+        }
+        if resp.drag_started()
             && m.subtitles.is_some()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
@@ -2333,7 +2397,7 @@ impl Workspace {
                 match self.effects_page.page == Page::Edit && picked.contains(&m.id) {
                     true => shown_media(p, &self.snap.pool, &self.search)
                         .into_iter()
-                        .filter(|x| x.subtitles.is_none() && picked.contains(&x.id))
+                        .filter(|x| x.subtitles.is_none() && !x.is_font() && picked.contains(&x.id))
                         .map(|x| (x.id.clone(), marked(p, x)))
                         .collect(),
                     false => vec![(m.id.clone(), marked(p, m))],
@@ -2347,7 +2411,7 @@ impl Workspace {
             return;
         }
         if resp.double_clicked() {
-            if m.subtitles.is_none() {
+            if m.subtitles.is_none() && !m.is_font() {
                 self.send("viewer.load", json!({ "media": m.id }));
             }
             return;
@@ -2380,7 +2444,7 @@ impl Workspace {
                 selection = vec![m.id.clone()];
             }
             self.send("selection.set", json!({ "media": selection }));
-            if !mods.command && !mods.shift && m.subtitles.is_none() {
+            if !mods.command && !mods.shift && m.subtitles.is_none() && !m.is_font() {
                 match self.snap.viewer {
                     ViewerMode::SourceClip => self.send("viewer.load", json!({ "media": m.id })),
                     ViewerMode::SourceTape => {
@@ -2396,6 +2460,19 @@ impl Workspace {
             }
         }
         resp.context_menu(|ui| {
+            if let Some(template) = font_template(m) {
+                if ui.button("Add Title with Font").clicked() {
+                    self.add_title_template(ui.ctx(), &template);
+                    ui.close();
+                }
+                if ui.button("Relink…").clicked() {
+                    self.relink_one(ui.ctx(), &m.id);
+                    ui.close();
+                }
+                ui.separator();
+                self.pool_item_menu(ui, m);
+                return;
+            }
             if m.subtitles.is_some() {
                 if ui
                     .button("Insert Selected Subtitles to Timeline Using Timecode")

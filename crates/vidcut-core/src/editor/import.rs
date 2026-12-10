@@ -1556,8 +1556,14 @@ pub(super) fn wanted_media(
 ) -> HashSet<String> {
     let by_id: HashMap<&str, &Media> = meta.media.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut agree: HashMap<&str, bool> = HashMap::new();
-    for c in t.clips.iter().filter(|c| !c.is_block()) {
-        if let Some(m) = c.media_id.as_deref().and_then(|id| by_id.get(id)) {
+    let mut font_families: HashSet<String> = HashSet::new();
+    for c in &t.clips {
+        if let Some(title) = &c.title {
+            otio::collect_title_fonts(title, &mut font_families);
+        }
+        if !c.is_block()
+            && let Some(m) = c.media_id.as_deref().and_then(|id| by_id.get(id))
+        {
             let same = same_file(&c.media, m);
             agree
                 .entry(&m.id)
@@ -1565,9 +1571,24 @@ pub(super) fn wanted_media(
                 .or_insert(same);
         }
     }
+    for k in &meta.compounds {
+        for c in k.tracks.iter().flat_map(|tr| tr.every_clip()) {
+            if let Some(title) = &c.title {
+                otio::collect_title_fonts(title, &mut font_families);
+            }
+        }
+    }
+    for st in &meta.subtitles {
+        otio::collect_subtitle_track_fonts(st, None, &mut font_families);
+    }
     meta.media
         .iter()
-        .filter(|m| agree.get(m.id.as_str()).copied().unwrap_or(all))
+        .filter(|m| {
+            agree.get(m.id.as_str()).copied().unwrap_or(all)
+                || m.font
+                    .as_ref()
+                    .is_some_and(|f| font_families.contains(&f.family.trim().to_lowercase()))
+        })
         .map(|m| m.id.clone())
         .collect()
 }

@@ -42,6 +42,16 @@ struct Memos {
     transcripts: Mutex<Lru<(Origin, u32), Vec<Kept>, MEMOS_KEPT>>,
 }
 
+pub fn sync_project_fonts(project: Option<&vidcut_core::Project>) -> bool {
+    let keys: Vec<(PathBuf, u64, i64)> = project
+        .into_iter()
+        .flat_map(|p| &p.media)
+        .filter(|m| !m.removed && m.is_font())
+        .map(|m| (m.path.clone(), m.size, m.mtime_ns))
+        .collect();
+    vidcut_av::burn::set_project_fonts(&keys)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AvEnv {
     project_dir: Option<PathBuf>,
@@ -463,6 +473,32 @@ impl Env for AvEnv {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos() as i64);
+        if vidcut_core::folder::is_font(&canonical) {
+            let font = vidcut_av::burn::probe_font(&canonical).map_err(Error::media)?;
+            let format = canonical
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| "font".into());
+            return Ok(ProbedMedia {
+                fingerprint: vidcut_core::fingerprint::file(&canonical).ok(),
+                path: canonical,
+                size: meta.len(),
+                mtime_ns,
+                info: MediaInfo {
+                    format,
+                    duration: 0.0,
+                    start_time: 0.0,
+                    video: None,
+                    audio: Vec::new(),
+                    timecode: None,
+                },
+                sequence: None,
+                subtitles: None,
+                font: Some(font),
+                tags: Default::default(),
+            });
+        }
         if vidcut_core::subtitles::is_file(&canonical) {
             let bytes = std::fs::read(&canonical)
                 .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
@@ -475,6 +511,7 @@ impl Env for AvEnv {
                 info,
                 sequence: None,
                 subtitles: Some(file),
+                font: None,
                 tags: Default::default(),
             });
         }
@@ -489,6 +526,7 @@ impl Env for AvEnv {
             info: convert(&info)?,
             sequence: None,
             subtitles: None,
+            font: None,
             tags: info.tags,
         })
     }

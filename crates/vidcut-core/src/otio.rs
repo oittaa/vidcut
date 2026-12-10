@@ -323,13 +323,107 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
     picture::with_retime(out, c.retime)
 }
 
+pub(crate) fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
+    for span in crate::rich::spans(text) {
+        if let Some(face) = span
+            .look
+            .face
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.insert(face.to_lowercase());
+        }
+    }
+}
+
+pub(crate) fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<String>) {
+    if let Some(font) = t
+        .style
+        .font
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert(font.to_lowercase());
+    }
+    collect_text_fonts(&t.text, out);
+}
+
+pub(crate) fn collect_subtitle_track_fonts(
+    st: &crate::model::SubtitleTrack,
+    span: Option<(i64, i64)>,
+    out: &mut HashSet<String>,
+) {
+    if let Some((a, b)) = span
+        && !st.cues.iter().any(|q| q.start.max(a) < q.end().min(b))
+    {
+        return;
+    }
+    let add = |s: &Option<String>, out: &mut HashSet<String>| {
+        if let Some(f) = s.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            out.insert(f.to_lowercase());
+        }
+    };
+    add(&st.style.font, out);
+    for q in &st.cues {
+        if let Some((a, b)) = span
+            && q.start.max(a) >= q.end().min(b)
+        {
+            continue;
+        }
+        if let Some(s) = &q.style {
+            add(&s.font, out);
+        }
+        for w in &q.words {
+            if let Some(s) = &w.style {
+                add(&s.font, out);
+            }
+        }
+        collect_text_fonts(&q.text, out);
+    }
+}
+
+fn collect_clip_fonts<'a>(
+    p: &'a Project,
+    c: &'a Clip,
+    out: &mut HashSet<String>,
+    visiting: &mut HashSet<&'a str>,
+) {
+    if let Some(t) = &c.title {
+        collect_title_fonts(t, out);
+    }
+    if let Some(k) = p.clip_compound(c)
+        && visiting.insert(k.id.as_str())
+    {
+        for child in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
+            collect_clip_fonts(p, child, out, visiting);
+        }
+        visiting.remove(k.id.as_str());
+    }
+}
+
 pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut used: Vec<String> = Vec::new();
     let (mut seen, mut visiting) = (HashSet::new(), HashSet::new());
+    let mut font_families = HashSet::new();
     for c in p.tracks.iter().flat_map(Track::every_clip) {
         if exported(c, a, b) {
             played(p, c, &mut used, &mut seen, &mut visiting);
+            collect_clip_fonts(p, c, &mut font_families, &mut HashSet::new());
+        }
+    }
+    for st in p.subtitles.iter() {
+        collect_subtitle_track_fonts(st, span, &mut font_families);
+    }
+    for m in &p.media {
+        if !m.removed
+            && let Some(font) = &m.font
+            && font_families.contains(&font.family.trim().to_lowercase())
+            && seen.insert(m.id.as_str())
+        {
+            used.push(m.id.clone());
         }
     }
     if let Some(r) = p.offline_ref()

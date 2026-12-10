@@ -10,7 +10,7 @@ use vidcut_core::model::{
 };
 
 use super::export::Ask;
-use super::subtitles::{field, font_list, kept_number, percent, swatch};
+use super::subtitles::{FontChoices, field, font_list_hover, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
 
 const FRESH: Duration = Duration::from_secs(2);
@@ -384,7 +384,7 @@ impl Parts {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct TextFields {
-    font: String,
+    pub(super) font: String,
     size: String,
     color: String,
     outline: String,
@@ -712,13 +712,14 @@ impl TextFields {
         &mut self,
         ui: &mut egui::Ui,
         salt: &str,
-        families: &[String],
+        fonts: &FontChoices,
         usual: &Usual,
         spaced: Option<(&mut String, &mut String)>,
         titled: Option<(&mut ShapeFields, KeyRow<'_>)>,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, Option<String>) {
         let mut enter = false;
         let mut changed = false;
+        let mut hovered_font = None;
         let (shaped, mut keyed) = titled.unzip();
         let grouped = keyed.is_some();
         let mut keys = |ui: &mut egui::Ui, vs: &[EffectValue]| {
@@ -746,7 +747,15 @@ impl TextFields {
         let shadow_down = usual_offset(self.frame.map(|f| f[1]), TitleShadow::OFFSET[1]);
         let shadow_blur = plain(Some(TitleShadow::BLUR));
         changed |= row(ui, true, "Font", &mut self.font, usual_font());
-        changed |= font_list(ui, &format!("{salt}-font"), &mut self.font, families);
+        ui.horizontal(|ui| {
+            let (c, h) = font_list_hover(ui, &format!("{salt}-font"), &mut self.font, fonts);
+            changed |= c;
+            hovered_font = h;
+            let trimmed = self.font.trim();
+            if !trimmed.is_empty() && !fonts.has(trimmed) {
+                ui.colored_label(ui.visuals().warn_fg_color, "Font Missing");
+            }
+        });
         ui.end_row();
         changed |= row(ui, true, "Size", &mut self.size, usual.size);
         keys(ui, &[EffectValue::TextSize]);
@@ -852,7 +861,7 @@ impl TextFields {
         changed |= row(ui, on, "Shadow blur", &mut self.shadow_blur, &shadow_blur);
         keys(ui, &[EffectValue::ShadowBlur]);
         ui.end_row();
-        (changed, enter)
+        (changed, enter, hovered_font)
     }
 
     fn shadow(

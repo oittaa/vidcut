@@ -39,7 +39,7 @@ pub struct CueDialog {
     base: SubtitleStyle,
     track: SubtitleStyle,
     frame: [f64; 2],
-    families: Vec<String>,
+    fonts: FontChoices,
     error: String,
     loaded: bool,
     focus: bool,
@@ -105,9 +105,7 @@ impl CueDialog {
         self.word = None;
         self.kept = c.style.clone();
         self.apply_style(c.style.as_ref());
-        if self.families.is_empty() {
-            self.families = vidcut_av::burn::families();
-        }
+        self.fonts.refresh();
         self.loaded = true;
     }
 
@@ -628,7 +626,8 @@ pub struct TrackDialog {
     dirty: bool,
     from: Option<(Option<String>, Option<String>, SubtitleStyle)>,
     error: String,
-    families: Vec<String>,
+    fonts: FontChoices,
+    hover_font: Option<String>,
     preview: Option<SubtitleStyle>,
     picker: Picker,
 }
@@ -830,31 +829,74 @@ pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bo
     changed
 }
 
-pub(super) fn font_list(
+#[derive(Debug, Default)]
+pub(super) struct FontChoices {
+    font_gen: u64,
+    pub(super) all: Vec<String>,
+    pub(super) project: Vec<String>,
+    known: std::collections::HashSet<String>,
+}
+
+impl FontChoices {
+    pub(super) fn refresh(&mut self) {
+        let font_gen = vidcut_av::burn::font_generation();
+        if self.all.is_empty() || self.font_gen != font_gen {
+            self.all = vidcut_av::burn::families();
+            self.project = vidcut_av::burn::project_families();
+            self.known = vidcut_av::burn::known_families();
+            self.font_gen = font_gen;
+        }
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.known.contains(&name.to_ascii_lowercase())
+    }
+}
+
+pub(super) fn font_list_hover(
     ui: &mut egui::Ui,
     salt: &str,
     font: &mut String,
-    families: &[String],
-) -> bool {
+    choices: &FontChoices,
+) -> (bool, Option<String>) {
     let mut changed = false;
-    if families.is_empty() {
-        return changed;
+    let mut hovered = None;
+    if choices.all.is_empty() && choices.project.is_empty() {
+        return (changed, hovered);
     }
+    let mut pick_from = |ui: &mut egui::Ui, names: &[String]| {
+        for name in names {
+            let r = ui.selectable_label(font.trim().eq_ignore_ascii_case(name), name);
+            if r.hovered() {
+                hovered = Some(name.clone());
+            }
+            if r.clicked() {
+                *font = name.clone();
+                changed = true;
+            }
+        }
+    };
     egui::ComboBox::from_id_salt(salt)
         .selected_text("")
         .width(0.0)
         .show_ui(ui, |ui| {
-            for name in families {
-                if ui
-                    .selectable_label(font.trim().eq_ignore_ascii_case(name), name)
-                    .clicked()
-                {
-                    *font = name.clone();
-                    changed = true;
-                }
+            if !choices.project.is_empty() {
+                ui.label("Project Fonts");
+                pick_from(ui, &choices.project);
+                ui.separator();
             }
+            pick_from(ui, &choices.all);
         });
-    changed
+    (changed, hovered)
+}
+
+pub(super) fn font_list(
+    ui: &mut egui::Ui,
+    salt: &str,
+    font: &mut String,
+    choices: &FontChoices,
+) -> bool {
+    font_list_hover(ui, salt, font, choices).0
 }
 
 impl Workspace {
@@ -1024,7 +1066,7 @@ impl Workspace {
             base: SubtitleStyle::default(),
             track: SubtitleStyle::default(),
             frame: frame_of(&Settings::default()),
-            families: Vec::new(),
+            fonts: FontChoices::default(),
             error: String::new(),
             loaded: false,
             focus,
@@ -1082,7 +1124,12 @@ impl Workspace {
             dirty: false,
             from: None,
             error: String::new(),
-            families: vidcut_av::burn::families(),
+            fonts: {
+                let mut f = FontChoices::default();
+                f.refresh();
+                f
+            },
+            hover_font: None,
             preview: None,
             picker,
         };
@@ -1447,10 +1494,11 @@ impl Workspace {
                 );
             });
         });
+        d.fonts.refresh();
         egui::Grid::new("cue-style-fields").show(ui, |ui| {
             let _ = d
                 .fields
-                .rows(ui, "cue-style", &d.families, &Usual::cue(), None, None);
+                .rows(ui, "cue-style", &d.fonts, &Usual::cue(), None, None);
             ui.label("Margin");
             ui.add(
                 egui::TextEdit::singleline(&mut d.margin)
@@ -1775,13 +1823,14 @@ impl Workspace {
         }
         let size_hint = format!("{}% of the picture", percent(Some(SubtitleStyle::SIZE)));
         let outline_hint = format!("{} pixel", super::looks::plain(Some(SubtitleStyle::STROKE)));
+        d.fonts.refresh();
+        let mut hovered_font = None;
         egui::Grid::new("subtitle-style-fields").show(ui, |ui| {
             let usual = Usual::subtitles(&size_hint, &outline_hint);
-            let (c, e) = d
-                .fields
-                .rows(ui, "subtitle", &d.families, &usual, None, None);
+            let (c, e, h) = d.fields.rows(ui, "subtitle", &d.fonts, &usual, None, None);
             changed |= c;
             enter |= e;
+            hovered_font = h;
             let mut row = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| {
                 ui.label(label);
                 let r = ui.add(
@@ -1877,7 +1926,17 @@ impl Workspace {
             ui.end_row();
         });
         if changed {
+            d.hover_font = None;
             d.preview = style_of(&d).ok();
+        } else if hovered_font != d.hover_font {
+            if let Some(name) = &hovered_font {
+                let kept = std::mem::replace(&mut d.fields.font, name.clone());
+                d.preview = style_of(&d).ok();
+                d.fields.font = kept;
+            } else {
+                d.preview = d.dirty.then(|| style_of(&d).ok()).flatten();
+            }
+            d.hover_font = hovered_font;
         }
         ui.label(dim("An empty number box keeps its value."));
         if !d.error.is_empty() {

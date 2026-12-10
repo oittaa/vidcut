@@ -12,7 +12,7 @@ use vidcut_core::request::{KeyParam, Page};
 use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
-use super::subtitles::{filled, font_list, kept_number, percent, swatch};
+use super::subtitles::{FontChoices, filled, font_list, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 
@@ -136,7 +136,8 @@ pub struct TitleDialog {
     line: LineFields,
     upper: LineFields,
     error: String,
-    families: Vec<String>,
+    fonts: FontChoices,
+    hover_font: Option<String>,
     shown: Option<Title>,
     loaded: bool,
     focus: bool,
@@ -183,7 +184,12 @@ impl TitleDialog {
             line: LineFields::default(),
             upper: LineFields::default(),
             error: String::new(),
-            families: vidcut_av::burn::families(),
+            fonts: {
+                let mut f = FontChoices::default();
+                f.refresh();
+                f
+            },
+            hover_font: None,
             selection: (0, 0),
             word_color: "#ffd700".to_string(),
             word_size: String::new(),
@@ -782,6 +788,7 @@ impl Workspace {
         let Some(mut d) = self.timeline.title_dialog.take() else {
             return false;
         };
+        d.fonts.refresh();
         let Some(p) = self.project_shared() else {
             return false;
         };
@@ -925,7 +932,7 @@ impl Workspace {
                 changed |= wrap(&mut d, format!("<font size=\"{s}\">"), "</font>");
             }
             let mut face = d.word_font.clone();
-            font_list(ui, "title-word-font", &mut face, &d.families);
+            font_list(ui, "title-word-font", &mut face, &d.fonts);
             d.word_font = face;
             if ui.button("Font").clicked() && !d.word_font.trim().is_empty() {
                 let f = vidcut_core::rich::escape(d.word_font.trim()).replace('"', "");
@@ -954,6 +961,7 @@ impl Workspace {
         let upper_hint = y.shown(Some(usual[1] + Title::UPPER_DROP));
         let mut clicks = Vec::new();
         let mut style_clicks = Vec::new();
+        let mut hovered_font = None;
         egui::Grid::new("title-style-fields").show(ui, |ui| {
             let mut style_keys = |ui: &mut egui::Ui, vs: &[EffectValue]| {
                 let Some((_, clip, t)) = found else {
@@ -976,17 +984,16 @@ impl Workspace {
                     }
                 });
             };
-            changed |= d
-                .fields
-                .rows(
-                    ui,
-                    "title",
-                    &d.families,
-                    &Usual::title(&size_hint),
-                    (!scroll).then_some((&mut d.tracking, &mut d.line_spacing)),
-                    Some((&mut d.shape, &mut style_keys)),
-                )
-                .0;
+            let (c, _, h) = d.fields.rows(
+                ui,
+                "title",
+                &d.fonts,
+                &Usual::title(&size_hint),
+                (!scroll).then_some((&mut d.tracking, &mut d.line_spacing)),
+                Some((&mut d.shape, &mut style_keys)),
+            );
+            changed |= c;
+            hovered_font = h;
             let row = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| {
                 ui.label(label);
                 ui.add(
@@ -1104,7 +1111,19 @@ impl Workspace {
         }
         ui.separator();
         if changed && let Some(s) = &stored {
+            d.hover_font = None;
             d.shown = title_of(&d, s).ok().filter(|t| t != s);
+        } else if hovered_font != d.hover_font
+            && let Some(s) = &stored
+        {
+            if let Some(name) = &hovered_font {
+                let kept = std::mem::replace(&mut d.fields.font, name.clone());
+                d.shown = title_of(&d, s).ok().filter(|t| t != s);
+                d.fields.font = kept;
+            } else {
+                d.shown = title_of(&d, s).ok().filter(|t| t != s);
+            }
+            d.hover_font = hovered_font;
         }
         if let Some((_, clip, t)) = found {
             for ((vs, line), click) in clicks {

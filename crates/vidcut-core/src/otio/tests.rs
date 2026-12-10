@@ -1507,3 +1507,46 @@ fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
         ]
     );
 }
+
+#[test]
+fn used_media_and_otio_bundle_include_referenced_project_fonts() {
+    let mut f = Fixture::new(&[(5.0, false)]);
+    let font = crate::model::FontFile {
+        family: "Brand Sans".into(),
+        weight: 700,
+        italic: false,
+        style: "Bold".into(),
+    };
+    f.env = std::mem::take(&mut f.env).with_font("/fonts/BrandSans-Bold.ttf", font);
+    f.ok(req(
+        "media.add",
+        json!({"paths": ["/fonts/BrandSans-Bold.ttf"]}),
+    ));
+    let font_id = f
+        .editor
+        .project()
+        .media
+        .iter()
+        .find(|m| m.is_font())
+        .unwrap()
+        .id
+        .clone();
+    f.ok(req(
+        "titles.add",
+        json!({"text": "Hi", "at": "0f", "duration": "25f", "style": {"font": "Brand Sans"}}),
+    ));
+    assert_eq!(used_media(f.editor.project(), None), [font_id.as_str()]);
+    let doc = export(f.editor.project(), "t", None, Locations::Absolute).unwrap();
+    let mut f2 = Fixture::new(&[]);
+    f2.ok(req(
+        "timeline.import",
+        json!({"otio": doc, "mode": "replace"}),
+    ));
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "BrandSans-Bold.ttf")
+    );
+}

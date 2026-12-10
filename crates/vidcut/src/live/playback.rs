@@ -105,6 +105,7 @@ impl Live {
             self.missing_watch.watch(Vec::new(), Vec::new());
             self.playheads.clear();
             self.open_timeline = None;
+            crate::env::sync_project_fonts(None);
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -126,6 +127,9 @@ impl Live {
             }
         }
         let p = open.project();
+        if crate::env::sync_project_fonts(Some(p)) {
+            self.timeline_base = None;
+        }
         self.missing_watch.watch(
             p.pool_media()
                 .map(|m| (m.id.clone(), m.path.clone()))
