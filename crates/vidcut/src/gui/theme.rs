@@ -54,15 +54,15 @@ fn tonal_bands(bg: Color32) -> [Color32; 3] {
             / 255.0;
     if luma >= 0.65 {
         [
-            Color32::from_rgba_unmultiplied(32, 36, 42, 240),
-            Color32::from_rgba_unmultiplied(96, 102, 112, 235),
-            Color32::from_rgba_unmultiplied(154, 160, 170, 235),
+            Color32::from_rgb(32, 36, 42),
+            Color32::from_rgb(96, 102, 112),
+            Color32::from_rgb(154, 160, 170),
         ]
     } else {
         [
-            Color32::from_rgba_unmultiplied(36, 38, 42, 225),
-            Color32::from_rgba_unmultiplied(186, 190, 196, 235),
-            Color32::from_rgba_unmultiplied(248, 250, 252, 250),
+            Color32::from_rgb(36, 38, 42),
+            Color32::from_rgb(186, 190, 196),
+            Color32::from_rgb(248, 250, 252),
         ]
     }
 }

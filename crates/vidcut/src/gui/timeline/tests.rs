@@ -320,4 +320,16 @@ mod suite {
         assert!((f_low - 1.0 / 4.05).abs() < 1e-6);
         assert!((f_mid - 2.25 / 4.05).abs() < 1e-6);
     }
+
+    #[test]
+    fn column_bounds_handle_tiny_rects_without_panicking() {
+        use super::super::paint::column_bounds;
+        use eframe::egui::{Rect, pos2};
+
+        let tiny = Rect::from_min_max(pos2(0.0, 10.0), pos2(20.0, 11.0));
+        let (top, bottom, anchor) = column_bounds(tiny, true, (-1.0, 1.0));
+        assert!(top <= anchor && anchor <= bottom);
+        let (rtop, rbot, ranch) = column_bounds(tiny, false, (-1.0, 1.0));
+        assert_eq!((rtop, rbot, ranch), (11.0, 11.0, 11.0));
+    }
 }

@@ -1487,12 +1487,29 @@ pub fn paint_wave_column(
             pos2(x, anchor + (bottom - anchor) * frac),
         ]
     };
-    painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(1.0, high_c));
-    if f_mid > 0.0 {
+    if f_mid < 1.0 {
+        painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(1.0, high_c));
+    }
+    if f_mid > f_low {
         painter.line_segment(span(f_mid), Stroke::new(1.0, mid_c));
     }
     if f_low > 0.0 {
         painter.line_segment(span(f_low), Stroke::new(1.0, low_c));
+    }
+}
+
+pub(crate) fn column_bounds(rect: Rect, centered: bool, (lo, hi): (f32, f32)) -> (f32, f32, f32) {
+    match centered {
+        true => {
+            let (mid, half) = (rect.center().y, (rect.height() / 2.0 - 1.0).max(0.0));
+            let (top, bottom) = (mid - hi * half, mid - lo * half + 0.5);
+            (top, bottom, mid.clamp(top.min(bottom), top.max(bottom)))
+        }
+        false => {
+            let peak = hi.abs().max(lo.abs());
+            let top = rect.bottom() - peak * (rect.height() - 1.0).max(0.0);
+            (top, rect.bottom(), rect.bottom())
+        }
     }
 }
 
@@ -1517,18 +1534,7 @@ fn wave_columns_as(
                 (col.lo * wave.zoom).clamp(-1.0, 1.0),
                 (col.hi * wave.zoom).clamp(-1.0, 1.0),
             );
-            let (top, bottom, anchor) = match wave.centered {
-                true => {
-                    let (mid, half) = (rect.center().y, rect.height() / 2.0 - 1.0);
-                    let (top, bottom) = (mid - hi * half, mid - lo * half + 0.5);
-                    (top, bottom, mid.clamp(top, bottom))
-                }
-                false => {
-                    let peak = hi.abs().max(lo.abs());
-                    let top = rect.bottom() - peak * (rect.height() - 1.0);
-                    (top, rect.bottom(), rect.bottom())
-                }
-            };
+            let (top, bottom, anchor) = column_bounds(rect, wave.centered, (lo, hi));
             paint_wave_column(
                 painter,
                 x + 0.5,

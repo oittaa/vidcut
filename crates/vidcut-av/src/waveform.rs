@@ -380,7 +380,8 @@ impl Crossover {
     }
 
     fn split(&mut self, x: f32) -> [f32; 3] {
-        let (l1, h1) = self.lo[0].step(f64::from(x), self.g_lo);
+        let x = if x.is_finite() { f64::from(x) } else { 0.0 };
+        let (l1, h1) = self.lo[0].step(x, self.g_lo);
         let (low, _) = self.lo[1].step(l1, self.g_lo);
         let (_, above) = self.lo[2].step(h1, self.g_lo);
         let (m1, hi1) = self.hi[0].step(above, self.g_hi);
@@ -591,6 +592,23 @@ mod tests {
             high[2] > 0.85 && high[1] < 0.12 && high[0] < 0.01,
             "{high:?}"
         );
+    }
+
+    #[test]
+    fn crossover_ignores_non_finite_samples_without_latching_nan() {
+        let mut filter = Crossover::new(48_000);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let out = filter.split(bad);
+            assert!(out.iter().all(|v| v.is_finite()), "{out:?}");
+        }
+        let mut bass = 0.0f32;
+        for n in 0..4_800u32 {
+            let x = (2.0 * PI * 80.0 * f64::from(n) / 48_000.0).sin() as f32;
+            let b = filter.split(x);
+            assert!(b.iter().all(|v| v.is_finite()), "{b:?}");
+            bass = bass.max(b[0]);
+        }
+        assert!(bass > 0.85, "bass={bass}");
     }
 
     #[test]
