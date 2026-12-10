@@ -614,3 +614,7 @@
   - `gui.layout.lock` toggles the lock and stores `appearance.layout_locked` in preferences.
   - `gui.layout.save`, `gui.layout.load`, `gui.layout.list`, `gui.layout.delete`, and `gui.layout.reset` manage named layout presets.
   - Presets save to TOML files in the config layouts directory, and `appearance.active_layout` stores the active preset name.
+
+- **Command palette:**
+  - `Ctrl+Shift+P` (`gui.show` with `command_palette`) opens a modal palette for actions, live settings, pages, layouts, themes, timelines, and markers.
+  - Pressing `Tab` on an action starts inline key rebinding, and `CLI` copies the corresponding CLI command.

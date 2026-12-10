@@ -546,6 +546,13 @@ impl Workspace {
                 false
             });
         });
+        self.keyframe_actions(&mine);
+    }
+
+    pub(in crate::gui) fn keyframe_actions(&mut self, mine: &[Action]) {
+        if self.snap.project.is_none() || !self.keys_in_view() {
+            return;
+        }
         let struck = |a: Action| mine.contains(&a);
         if struck(Action::CopyKeyframes) {
             self.copy_editor_keys(false);

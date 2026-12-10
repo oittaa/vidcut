@@ -138,6 +138,14 @@ pub(super) fn conflicted(b: &Bindings, panel: Panel, input: &egui::InputState) -
 pub(crate) struct Fired(Vec<(Action, bool)>);
 
 impl Fired {
+    pub(crate) fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn single(action: Action) -> Self {
+        Self(vec![(action, false)])
+    }
+
     pub(crate) fn of(b: &Bindings, input: &egui::InputState) -> Self {
         Self::of_panel(b, input, Panel::App)
     }

@@ -63,6 +63,7 @@ mod noise;
 mod normalize;
 mod offline_ref;
 mod onscreen;
+mod palette;
 mod path_settings;
 mod placing;
 mod plugin_window;

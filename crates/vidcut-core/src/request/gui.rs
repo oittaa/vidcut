@@ -425,6 +425,8 @@ pub enum GuiPanel {
     /// timeline's linked offline reference clip synced to the playhead, with
     /// offset and comparison controls. `gui.close` shows the source again.
     Offline,
+    /// The universal command palette: fuzzy search for actions, settings, pages, and layouts.
+    CommandPalette,
 }
 
 /// The rows that the Edit Index shows.

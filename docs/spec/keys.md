@@ -203,6 +203,7 @@
 | Ctrl+Z or ` / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+I | Import media |
 | Shift+Ctrl+N | New bin |
+| Ctrl+Shift+P | Command palette (`command_palette`) |
 | Alt+F / Shift+F / Esc† | Enhanced viewer / full screen / exit |
 
 ## Decisions

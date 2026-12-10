@@ -392,6 +392,7 @@ actions! {
     NewBin "new_bin",
     NewTimeline "new_timeline",
     Preferences "preferences",
+    CommandPalette "command_palette",
     Help "help",
 }
 
@@ -3213,6 +3214,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     own(App, Action::NewBin, &["Ctrl+Shift+N"], "New bin", None),
     own(App, Action::NewTimeline, &["Ctrl+N"], "New timeline", None),
     own(App, Action::Preferences, &["Ctrl+,"], "Preferences", None),
+    own(
+        App,
+        Action::CommandPalette,
+        &["Ctrl+Shift+P"],
+        "Command palette",
+        None,
+    ),
     own(App, Action::Help, &["F1"], "Help", None),
 ];
 
