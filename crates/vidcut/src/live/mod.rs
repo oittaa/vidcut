@@ -171,6 +171,9 @@ struct Live {
     hearing: usize,
     audio_scrubbing: bool,
     playback_post_roll: bool,
+    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    shuttle_ramp: bool,
+    shuttle_step: f64,
     loudness_absolute: bool,
     looping: bool,
     fast_review: bool,
@@ -520,6 +523,19 @@ impl Live {
                 let audio_device = (!prefs.player.audio_device.is_empty())
                     .then(|| prefs.player.audio_device.clone());
                 changed |= self.player.follow_audio(audio_device);
+                changed |= self.player.follow_shuttle_audio(prefs.player.shuttle_audio);
+                if self.shuttle_audio != prefs.player.shuttle_audio {
+                    self.shuttle_audio = prefs.player.shuttle_audio;
+                    changed = true;
+                }
+                if self.shuttle_ramp != prefs.player.shuttle_ramp {
+                    self.shuttle_ramp = prefs.player.shuttle_ramp;
+                    changed = true;
+                }
+                if self.shuttle_step != prefs.player.shuttle_step {
+                    self.shuttle_step = prefs.player.shuttle_step;
+                    changed = true;
+                }
                 if *self.fillers != prefs.transcripts.fillers {
                     self.fillers = Arc::new(prefs.transcripts.fillers.clone());
                     changed = true;
@@ -988,6 +1004,9 @@ impl Live {
             jobs: self.jobs.clone(),
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
+            shuttle_audio: self.shuttle_audio,
+            shuttle_ramp: self.shuttle_ramp,
+            shuttle_step: self.shuttle_step,
             loudness: self.player.loudness().clone(),
             loudness_absolute: self.loudness_absolute,
             looping: self.looping,

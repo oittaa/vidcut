@@ -1,9 +1,61 @@
+use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
+
+use rustfft::num_complex::Complex32;
+use rustfft::{Fft, FftPlanner};
 use vidcut_core::model::ElasticWave;
+use vidcut_core::preferences::ShuttleAudio;
 
 pub(crate) struct Block {
     pub samples: Vec<f32>,
     pub at: f64,
     pub rate: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Wsola,
+    Spectral,
+    Varispeed,
+}
+
+struct Vocoder {
+    fft_size: usize,
+    hann: Vec<f32>,
+    fwd: Arc<dyn Fft<f32>>,
+    inv: Arc<dyn Fft<f32>>,
+    prev_phase: Vec<Vec<f64>>,
+    sum_phase: Vec<Vec<f64>>,
+    prev_in: Option<f64>,
+    acc: Vec<f32>,
+    has_tail: bool,
+}
+
+impl Vocoder {
+    fn new(rate: u32, channels: usize) -> Self {
+        let fft_size = if rate >= 32_000 { 2048 } else { 1024 };
+        let mut planner = FftPlanner::<f32>::new();
+        let fwd = planner.plan_fft_forward(fft_size);
+        let inv = planner.plan_fft_inverse(fft_size);
+        let hann = (0..fft_size)
+            .map(|j| {
+                let x = TAU * j as f64 / fft_size as f64;
+                (0.5 - 0.5 * x.cos()) as f32
+            })
+            .collect();
+        let bins = fft_size / 2 + 1;
+        Self {
+            fft_size,
+            hann,
+            fwd,
+            inv,
+            prev_phase: vec![vec![0.0; bins]; channels],
+            sum_phase: vec![vec![0.0; bins]; channels],
+            prev_in: None,
+            acc: vec![0.0; fft_size * channels],
+            has_tail: false,
+        }
+    }
 }
 
 pub(crate) struct Stretch {
@@ -19,17 +71,24 @@ pub(crate) struct Stretch {
     k: i64,
     prev: Option<i64>,
     tail: Vec<f32>,
-    varies: bool,
+    mode: Mode,
+    vocoder: Option<Vocoder>,
 }
 
 impl Stretch {
-    pub(crate) fn new(speed: f64, rate: u32, channels: usize) -> Self {
-        Self::mapped(
-            vec![(0.0, 0.0, speed)],
-            ElasticWave::Off,
-            rate,
-            channels as u16,
-        )
+    pub(crate) fn for_shuttle_from(
+        start_at: f64,
+        speed: f64,
+        shuttle: ShuttleAudio,
+        rate: u32,
+        channels: usize,
+    ) -> Self {
+        let map = vec![(0.0, start_at, speed)];
+        match shuttle {
+            ShuttleAudio::Speech => Self::build(map, 96, Mode::Wsola, rate, channels),
+            ShuttleAudio::Spectral => Self::build(map, 96, Mode::Spectral, rate, channels),
+            ShuttleAudio::Varispeed => Self::build(map, 96, Mode::Varispeed, rate, channels),
+        }
     }
 
     pub(crate) fn mapped(
@@ -42,28 +101,63 @@ impl Stretch {
             ElasticWave::GeneralPurpose => 48,
             ElasticWave::Off | ElasticWave::Voice | ElasticWave::Varispeed => 96,
         };
-        let hop = (rate as usize / per_second).max(8);
-        let window = 2 * hop;
+        let mode = match wave {
+            ElasticWave::Varispeed => Mode::Varispeed,
+            ElasticWave::Off | ElasticWave::Voice | ElasticWave::GeneralPurpose => Mode::Wsola,
+        };
+        Self::build(map, per_second, mode, rate, usize::from(channels))
+    }
+
+    fn build(
+        map: Vec<(f64, f64, f64)>,
+        per_second: usize,
+        mode: Mode,
+        rate: u32,
+        channels: usize,
+    ) -> Self {
+        let channels = channels.max(1);
+        let vocoder = (mode == Mode::Spectral).then(|| Vocoder::new(rate, channels));
+        let (hop, window) = match &vocoder {
+            Some(v) => (v.fft_size / 4, v.fft_size),
+            None => {
+                let hop = (rate as usize / per_second).max(8);
+                (hop, 2 * hop)
+            }
+        };
         let hann = (0..window)
             .map(|j| {
-                let x = std::f64::consts::TAU * j as f64 / window as f64;
+                let x = TAU * j as f64 / window as f64;
                 (0.5 - 0.5 * x.cos()) as f32
             })
             .collect();
+        let base = map.first().map_or(0, |m| m.1.round() as i64);
         Self {
             map,
-            channels: usize::from(channels).max(1),
+            channels,
             window,
             hop,
             search: hop / 2,
             hann,
             input: Vec::new(),
             mono: Vec::new(),
-            base: 0,
+            base,
             k: 0,
             prev: None,
             tail: Vec::new(),
-            varies: wave == ElasticWave::Varispeed,
+            mode,
+            vocoder,
+        }
+    }
+
+    pub(crate) fn set_speed(&mut self, speed: f64) {
+        let out = (self.k * self.hop as i64) as f64;
+        let at = self.source(out);
+        if let Some(last) = self.map.last_mut()
+            && (last.0 - out).abs() < 1e-6
+        {
+            *last = (out, at, speed);
+        } else {
+            self.map.push((out, at, speed));
         }
     }
 
@@ -109,7 +203,104 @@ impl Stretch {
                 rate: 1.0,
             });
         }
+        if let Some(v) = &mut self.vocoder
+            && v.has_tail
+        {
+            let tail_len = (self.window - self.hop) * self.channels;
+            out.push(Block {
+                samples: v.acc[..tail_len].to_vec(),
+                at: end as f64,
+                rate: 1.0,
+            });
+            v.acc.fill(0.0);
+            v.has_tail = false;
+        }
         out
+    }
+
+    fn spectral(&mut self, finishing: bool) -> Option<Block> {
+        let hop = self.hop as i64;
+        let first = self.k * hop;
+        let in_center = self.source(first as f64).max(0.0);
+        let in_start = in_center.floor() as i64;
+        let need = in_start + self.window as i64;
+        if self.end() < need {
+            if !finishing {
+                return None;
+            }
+            self.pad(need);
+        }
+        let ch = self.channels;
+        let n = self.window;
+        let v = self.vocoder.as_mut()?;
+        let in_hop = v.prev_in.map(|p| (in_center - p).max(0.0));
+        v.prev_in = Some(in_center);
+        let scale = (2.0 / 3.0) / n as f32;
+        let bins = n / 2 + 1;
+        let mut buf = vec![Complex32::new(0.0, 0.0); n];
+        for c in 0..ch {
+            for j in 0..n {
+                let idx = (in_start + j as i64 - self.base).max(0) as usize;
+                let s = self.input.get(idx * ch + c).copied().unwrap_or(0.0);
+                buf[j] = Complex32::new(s * v.hann[j], 0.0);
+            }
+            v.fwd.process(&mut buf);
+            for b in 0..bins {
+                let re = f64::from(buf[b].re);
+                let im = f64::from(buf[b].im);
+                let mag = re.hypot(im);
+                let phase = im.atan2(re);
+                let syn = match in_hop {
+                    None => {
+                        v.prev_phase[c][b] = phase;
+                        v.sum_phase[c][b] = phase;
+                        phase
+                    }
+                    Some(dh) => {
+                        let omega = TAU * b as f64 / n as f64;
+                        let expected = omega * dh;
+                        let delta = wrap_pi(phase - v.prev_phase[c][b] - expected);
+                        let true_freq = omega + delta / dh.max(1e-6);
+                        let next_phase = wrap_pi(v.sum_phase[c][b] + true_freq * hop as f64);
+                        v.prev_phase[c][b] = phase;
+                        v.sum_phase[c][b] = next_phase;
+                        next_phase
+                    }
+                };
+                if b == 0 || b == n / 2 {
+                    buf[b] = Complex32::new((mag * syn.cos()) as f32, 0.0);
+                } else {
+                    let val = Complex32::new((mag * syn.cos()) as f32, (mag * syn.sin()) as f32);
+                    buf[b] = val;
+                    buf[n - b] = val.conj();
+                }
+            }
+            v.inv.process(&mut buf);
+            for j in 0..n {
+                v.acc[j * ch + c] += buf[j].re * v.hann[j] * scale;
+            }
+        }
+        let hop_samples = self.hop * ch;
+        let samples = v.acc[..hop_samples].to_vec();
+        v.acc.copy_within(hop_samples.., 0);
+        let tail_start = v.acc.len() - hop_samples;
+        v.acc[tail_start..].fill(0.0);
+        v.has_tail = true;
+        self.k += 1;
+        let end_at = self.source((self.k * hop) as f64).max(0.0);
+        let rate = (end_at - in_center) / hop.max(1) as f64;
+        let keep = (end_at.floor() as i64).clamp(self.base, self.end());
+        let drop = (keep - self.base) as usize;
+        if drop > 0 {
+            self.input.drain(..drop * ch);
+            self.mono.drain(..drop);
+            self.base = keep;
+        }
+        Some(Block {
+            samples,
+            at: in_center,
+            rate,
+        })
     }
 
     fn resampled(&mut self, finishing: bool) -> Option<Block> {
@@ -153,7 +344,9 @@ impl Stretch {
             }
         }
         self.k += 1;
+        let at = self.source(first as f64).max(0.0);
         let next = self.source((self.k * self.hop as i64) as f64).max(0.0);
+        let rate = (next - at) / self.hop.max(1) as f64;
         let keep = (next.floor() as i64 - 1).clamp(self.base, self.end());
         let drop = (keep - self.base) as usize;
         if drop > 0 {
@@ -161,16 +354,14 @@ impl Stretch {
             self.mono.drain(..drop);
             self.base = keep;
         }
-        Some(Block {
-            samples,
-            at: first as f64,
-            rate: 1.0,
-        })
+        Some(Block { samples, at, rate })
     }
 
     fn next(&mut self, finishing: bool) -> Option<Block> {
-        if self.varies {
-            return self.resampled(finishing);
+        match self.mode {
+            Mode::Varispeed => return self.resampled(finishing),
+            Mode::Spectral => return self.spectral(finishing),
+            Mode::Wsola => {}
         }
         let (hop, window, search) = (self.hop as i64, self.window as i64, self.search as i64);
         let n = self.ideal(self.k);
@@ -254,5 +445,59 @@ impl Stretch {
         };
         let coarse = pick(&mut (lo..=hi).step_by(2), 2);
         pick(&mut ((coarse - 1).max(lo)..=(coarse + 1).min(hi)), 1)
+    }
+}
+
+fn wrap_pi(x: f64) -> f64 {
+    (x + PI).rem_euclid(TAU) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine(frames: usize, freq: f64, rate: u32) -> Vec<f32> {
+        (0..frames)
+            .map(|i| (TAU * freq * i as f64 / f64::from(rate)).sin() as f32)
+            .collect()
+    }
+
+    #[test]
+    fn resampled_reports_input_position_and_speed_rate() {
+        let mut s = Stretch::for_shuttle_from(100_000.0, 2.0, ShuttleAudio::Varispeed, 48_000, 1);
+        let pcm = sine(4_800, 440.0, 48_000);
+        let blocks = s.push(&pcm);
+        assert!(!blocks.is_empty());
+        assert!((blocks[0].at - 100_000.0).abs() < 1e-6);
+        assert!((blocks[0].rate - 2.0).abs() < 1e-6);
+        assert!((blocks[1].at - (100_000.0 + (s.hop * 2) as f64)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn spectral_vocoder_preserves_length_and_tracks_speed_changes() {
+        let mut s = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Spectral, 48_000, 1);
+        let pcm = sine(48_000, 440.0, 48_000);
+        let mut blocks = s.push(&pcm[..24_000]);
+        s.set_speed(4.0);
+        blocks.extend(s.push(&pcm[24_000..]));
+        blocks.extend(s.finish());
+        assert!(blocks.iter().any(|b| (b.rate - 2.0).abs() < 1e-6));
+        assert!(blocks.iter().any(|b| (b.rate - 4.0).abs() < 1e-6));
+        let energy: f32 = blocks
+            .iter()
+            .flat_map(|b| b.samples.iter())
+            .map(|x| x * x)
+            .sum();
+        assert!(energy > 100.0);
+    }
+
+    #[test]
+    fn wsola_set_speed_transitions_without_restarting_map() {
+        let mut s = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Speech, 48_000, 2);
+        let pcm = vec![0.25f32; 48_000 * 2];
+        let mut blocks = s.push(&pcm[..24_000]);
+        s.set_speed(3.0);
+        blocks.extend(s.push(&pcm[24_000..]));
+        assert!(blocks.len() > 2);
     }
 }

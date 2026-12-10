@@ -101,6 +101,7 @@ pub struct Config {
     pub on_picture: Option<Arc<dyn Fn() + Send + Sync>>,
     pub hardware: bool,
     pub gpu_pictures: crate::hw::GpuPictures,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
 }
 
 impl Default for Config {
@@ -111,6 +112,7 @@ impl Default for Config {
             on_picture: None,
             hardware: false,
             gpu_pictures: Vec::new(),
+            shuttle_audio: vidcut_core::preferences::ShuttleAudio::default(),
         }
     }
 }
@@ -204,6 +206,7 @@ pub(crate) struct Control {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -301,6 +304,7 @@ pub(crate) struct AudioSnap {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -678,6 +682,7 @@ impl Shared {
             bus_faders: ctl.bus_faders.clone(),
             trims_gen: ctl.trims_gen,
             muted: ctl.muted,
+            shuttle_audio: ctl.shuttle_audio,
             scrub: ctl.scrub,
             looping: ctl.looping,
             bounds: ctl.bounds,
@@ -812,6 +817,7 @@ impl Player {
                 bus_faders: Vec::new(),
                 trims_gen: 0,
                 muted: false,
+                shuttle_audio: config.shuttle_audio,
                 scrubbing: config.audio_scrubbing,
                 scrub: None,
                 looping: None,
@@ -1005,11 +1011,33 @@ impl Player {
     }
 
     pub fn play(&self, speed: f64) {
+        self.play_at(speed, false);
+    }
+
+    pub fn play_at(&self, speed: f64, smooth: bool) {
         if speed == 0.0 || !speed.is_finite() {
             return self.pause();
         }
         self.retry_lost_gpu();
         self.shared.change(true, |ctl, pos, sample| {
+            if smooth
+                && let Mode::Playing {
+                    from,
+                    speed: old_speed,
+                    epoch,
+                } = ctl.mode
+                && old_speed.signum() == speed.signum()
+            {
+                let current = sample.unwrap_or(from as f64).round() as i64;
+                ctl.motion = 0.0;
+                ctl.followed = false;
+                ctl.mode = Mode::Playing {
+                    from: current,
+                    speed,
+                    epoch,
+                };
+                return;
+            }
             let from = match (ctl.mode, sample) {
                 (Mode::Playing { .. }, Some(s)) => s.round() as i64,
                 _ => {
@@ -1035,6 +1063,14 @@ impl Player {
                 epoch: ctl.epoch,
             };
         });
+    }
+
+    pub fn set_shuttle_audio(&self, mode: vidcut_core::preferences::ShuttleAudio) {
+        if self.shared.control().shuttle_audio == mode {
+            return;
+        }
+        self.shared
+            .change(false, |ctl, _, _| ctl.shuttle_audio = mode);
     }
 
     pub fn pause(&self) {

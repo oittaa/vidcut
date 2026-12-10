@@ -7382,6 +7382,8 @@ pub enum Request {
         speed: Option<f64>,
         #[serde(default)]
         viewer: Option<ViewerMode>,
+        #[serde(default)]
+        smooth: bool,
     },
     #[serde(rename = "player.pause")]
     PlayerPause {

@@ -2458,7 +2458,7 @@ impl Workspace {
             return;
         }
         if self.effects_page.page == Page::Effects {
-            self.effects_keys(&fired, &input);
+            self.effects_keys(ctx, &fired, &input);
             self.undo_keys(&fired);
             return;
         }
@@ -2532,15 +2532,24 @@ impl Workspace {
         if fired.struck(Action::Stop) && !trimming {
             self.send("player.pause", json!({}));
         }
-        for jkl in self.shuttle.input(&bindings, &input) {
+        let shuttle_ramp = self.snap.shuttle_ramp;
+        let shuttle_step = self.snap.shuttle_step;
+        for jkl in
+            self.shuttle
+                .input_with(&bindings, &input, shuttle_ramp, player.speed, shuttle_step)
+        {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);
                 continue;
             }
             match jkl {
                 Jkl::Play(dir) => {
-                    let speed = crate::gui::timeline::tools::faster(player.speed, dir);
+                    let speed =
+                        crate::gui::timeline::tools::faster(player.speed, dir, shuttle_step);
                     self.send("player.play", json!({ "speed": speed }));
+                }
+                Jkl::Ramp(speed) => {
+                    self.send("player.play", json!({ "speed": speed, "smooth": true }));
                 }
                 Jkl::Step(dir) => self.send("player.step", json!({ "frames": dir as i64 })),
                 Jkl::Slow(speed) => self.send("player.play", json!({ "speed": speed })),

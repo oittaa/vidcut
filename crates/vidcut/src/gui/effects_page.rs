@@ -3455,7 +3455,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn effects_keys(&mut self, fired: &Fired, input: &egui::InputState) {
+    pub(super) fn effects_keys(
+        &mut self,
+        ctx: &egui::Context,
+        fired: &Fired,
+        input: &egui::InputState,
+    ) {
         let bindings = self.snap.bindings.clone();
         let mine = Fired::of_panel(&bindings, input, Panel::Effects);
         if mine.pressed(Action::PreviousNodeKeyframe) {
@@ -3500,15 +3505,23 @@ impl Workspace {
         if fired.struck(Action::Stop) {
             asks.push(json!({ "speed": 0.0 }));
         }
-        for jkl in self.shuttle.input(&bindings, input) {
+        let shuttle_ramp = self.snap.shuttle_ramp;
+        let shuttle_step = self.snap.shuttle_step;
+        for jkl in self
+            .shuttle
+            .input_with(&bindings, input, shuttle_ramp, speed, shuttle_step)
+        {
             asks.push(match jkl {
                 Jkl::Play(dir) => {
-                    json!({ "speed": crate::gui::timeline::tools::faster(speed, dir) })
+                    json!({ "speed": crate::gui::timeline::tools::faster(speed, dir, shuttle_step) })
                 }
+                Jkl::Ramp(s) | Jkl::Slow(s) => json!({ "speed": s }),
                 Jkl::Step(dir) => to(at + dir as i64),
-                Jkl::Slow(s) => json!({ "speed": s }),
                 Jkl::Stop => json!({ "speed": 0.0 }),
             });
+        }
+        if let Some(wait) = self.shuttle.due(input.time) {
+            crate::gui::timeline::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
         }
         let moves = [
             (fired.pressed(Action::FrameBack), at - 1),

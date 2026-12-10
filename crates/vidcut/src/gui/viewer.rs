@@ -2319,7 +2319,8 @@ impl Workspace {
                         r
                     }
                     T::Speed => ui.label(
-                        RichText::new(format!("{:+}×", player.speed)).color(theme::colors().accent),
+                        RichText::new(format_shuttle_speed(player.speed))
+                            .color(theme::colors().accent),
                     ),
                     T::SafeArea => ws.safe_area_control(ui),
                     T::Timecode => {
@@ -2994,6 +2995,15 @@ fn stats_panel(
     painter.ctx().data_mut(|d| d.insert_temp(key, held));
 }
 
+pub(super) fn format_shuttle_speed(speed: f64) -> String {
+    let rounded = (speed * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 1e-6 {
+        format!("{:+}×", rounded.round() as i64)
+    } else {
+        format!("{:+.1}×", rounded)
+    }
+}
+
 pub(super) fn timecode_input(
     text: &str,
     shown: &str,
@@ -3128,5 +3138,13 @@ mod tests {
             timecode_input("10000", "", 2, 2).as_deref(),
             Some("00:01:00:02")
         );
+    }
+
+    #[test]
+    fn shuttle_speed_formats_whole_and_fractional_rates() {
+        assert_eq!(super::format_shuttle_speed(2.0), "+2×");
+        assert_eq!(super::format_shuttle_speed(-4.0), "-4×");
+        assert_eq!(super::format_shuttle_speed(1.5), "+1.5×");
+        assert_eq!(super::format_shuttle_speed(-0.5), "-0.5×");
     }
 }

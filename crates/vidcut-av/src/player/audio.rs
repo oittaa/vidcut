@@ -68,6 +68,7 @@ struct Producer {
     run: Option<Run>,
     trims_gen: Option<u64>,
     muted: bool,
+    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -88,6 +89,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         run: None,
         trims_gen: None,
         muted: false,
+        shuttle_audio: first.shuttle_audio,
         looping: None,
         bounds: None,
         waiting: Waiting::default(),
@@ -133,6 +135,10 @@ impl Producer {
                 self.restart(at);
             }
         }
+        let shuttle_changed = self.shuttle_audio != snap.shuttle_audio;
+        if shuttle_changed {
+            self.shuttle_audio = snap.shuttle_audio;
+        }
         match snap.mode {
             Mode::Paused { .. } => {
                 if self.run.take().is_some() {
@@ -145,6 +151,27 @@ impl Producer {
                 if self.run.as_ref().map(|r| r.epoch) != Some(epoch) {
                     self.waiting.clear();
                     self.start(from, speed, epoch);
+                } else if shuttle_changed && self.run.as_ref().is_some_and(|r| r.speed.abs() != 1.0)
+                {
+                    let at = self
+                        .read_sample(epoch)
+                        .unwrap_or_else(|| self.run.as_ref().map_or(from, |r| r.cursor));
+                    self.restart(at);
+                } else if let Some(run) = self.run.as_mut()
+                    && run.speed != speed
+                {
+                    run.speed = speed;
+                    if let Some(stretch) = run.stretch.as_mut() {
+                        stretch.set_speed(speed.abs());
+                    } else if speed.abs() != 1.0 {
+                        run.stretch = Some(Stretch::for_shuttle_from(
+                            run.fed as f64,
+                            speed.abs(),
+                            self.shuttle_audio,
+                            self.plan.rate(),
+                            usize::from(self.plan.plan.channels),
+                        ));
+                    }
                 }
             }
         }
@@ -283,8 +310,10 @@ impl Producer {
         run.pending.clear();
         run.metered.clear();
         run.stretch = (run.speed.abs() != 1.0).then(|| {
-            Stretch::new(
+            Stretch::for_shuttle_from(
+                0.0,
                 run.speed.abs(),
+                self.shuttle_audio,
                 self.plan.rate(),
                 usize::from(self.plan.plan.channels),
             )

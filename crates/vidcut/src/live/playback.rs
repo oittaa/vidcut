@@ -377,8 +377,12 @@ impl Live {
     }
 
     pub(super) fn play(&mut self, speed: f64) {
+        self.play_with(speed, false);
+    }
+
+    pub(super) fn play_with(&mut self, speed: f64, smooth: bool) {
         if !(self.viewer == ViewerMode::Timeline && self.play_skipping(speed)) {
-            self.player.play(speed);
+            self.player.play_with(speed, smooth);
         }
     }
 

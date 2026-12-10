@@ -1302,11 +1302,44 @@ impl Default for Appearance {
     }
 }
 
+/// How sound plays when shuttling or previewing away from `1x` speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShuttleAudio {
+    /// Time-domain speech stretching that keeps pitch and clarity for dialogue.
+    #[default]
+    Speech,
+    /// Frequency-domain phase-vocoder stretching suited to music and mixes.
+    Spectral,
+    /// Resampled tape-style playback whose pitch rises and falls with speed.
+    Varispeed,
+}
+
+impl ShuttleAudio {
+    pub const ALL: [Self; 3] = [Self::Speech, Self::Spectral, Self::Varispeed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Speech => "Speech",
+            Self::Spectral => "Spectral",
+            Self::Varispeed => "Varispeed",
+        }
+    }
+}
+
+fn default_shuttle_ramp() -> bool {
+    true
+}
+
+fn default_shuttle_step() -> f64 {
+    2.0
+}
+
 /// The viewer's player: memory for the decoded pictures it keeps around
 /// the playhead (more memory, fewer waits: stepping and playing back
 /// through files with keyframes far apart decode less again), and where
 /// its sound plays.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Player {
     /// Memory for pictures, titles and subtitles in MB. `0` (the default):
@@ -1324,6 +1357,28 @@ pub struct Player {
     /// default device, which it plays on also while the chosen one isn't
     /// there.
     pub audio_device: String,
+    /// How audio is stretched when shuttling away from `1x` speed.
+    pub shuttle_audio: ShuttleAudio,
+    /// Holding `J` or `L` alone ramps shuttle speed continuously after 0.5 s
+    /// and returns to the prior speed on release.
+    #[serde(default = "default_shuttle_ramp")]
+    pub shuttle_ramp: bool,
+    /// Factor applied on each tap of `J` or `L` (`1.25` to `8.0`, default `2.0`).
+    #[serde(default = "default_shuttle_step")]
+    pub shuttle_step: f64,
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self {
+            memory_mb: 0,
+            video_memory_mb: 0,
+            audio_device: String::new(),
+            shuttle_audio: ShuttleAudio::default(),
+            shuttle_ramp: default_shuttle_ramp(),
+            shuttle_step: default_shuttle_step(),
+        }
+    }
 }
 
 /// The graphics card's share of the work.
@@ -1727,6 +1782,13 @@ pub struct PlayerPatch {
     /// A device's id, or empty for the system's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuttle_audio: Option<ShuttleAudio>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuttle_ramp: Option<bool>,
+    /// `1.25` to `8.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuttle_step: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1869,6 +1931,9 @@ impl Preferences {
             if let Some(d) = &x.audio_device {
                 p.player.audio_device = d.clone();
             }
+            p.player.shuttle_audio = x.shuttle_audio.unwrap_or(p.player.shuttle_audio);
+            p.player.shuttle_ramp = x.shuttle_ramp.unwrap_or(p.player.shuttle_ramp);
+            p.player.shuttle_step = x.shuttle_step.unwrap_or(p.player.shuttle_step);
         }
         if let Some(v) = patch.thumbnails.as_ref().and_then(|t| t.disk_cache) {
             p.thumbnails.disk_cache = v;
@@ -2119,6 +2184,11 @@ impl Preferences {
             return Err(Error::usage("proxies.size must be even, from 16 to 7680"));
         }
         let f = &self.playback_files;
+        if !self.player.shuttle_step.is_finite()
+            || !(1.25..=8.0).contains(&self.player.shuttle_step)
+        {
+            return Err(Error::usage("player.shuttle_step must be from 1.25 to 8"));
+        }
         for (key, folder) in [
             ("playback_files.folder", &f.folder),
             ("playback_files.render_cache", &f.render_cache),
@@ -2660,6 +2730,40 @@ mod tests {
                 ..Preferences::default()
             };
             assert_eq!(p.check().unwrap_err().code, crate::ErrorCode::Usage);
+        }
+    }
+
+    #[test]
+    fn player_shuttle_preferences_validate_and_patch() {
+        let p = Preferences::default();
+        assert_eq!(p.player.shuttle_audio, ShuttleAudio::Speech);
+        assert!(p.player.shuttle_ramp);
+        assert_eq!(p.player.shuttle_step, 2.0);
+        let patched = p
+            .patched(&PreferencesPatch {
+                player: Some(PlayerPatch {
+                    shuttle_audio: Some(ShuttleAudio::Spectral),
+                    shuttle_ramp: Some(false),
+                    shuttle_step: Some(1.5),
+                    ..PlayerPatch::default()
+                }),
+                ..PreferencesPatch::default()
+            })
+            .unwrap();
+        assert_eq!(patched.player.shuttle_audio, ShuttleAudio::Spectral);
+        assert!(!patched.player.shuttle_ramp);
+        assert_eq!(patched.player.shuttle_step, 1.5);
+        for bad in [1.0, 8.5, f64::NAN] {
+            let err = p
+                .patched(&PreferencesPatch {
+                    player: Some(PlayerPatch {
+                        shuttle_step: Some(bad),
+                        ..PlayerPatch::default()
+                    }),
+                    ..PreferencesPatch::default()
+                })
+                .unwrap_err();
+            assert_eq!(err.code, crate::ErrorCode::Usage);
         }
     }
 }

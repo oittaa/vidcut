@@ -5,10 +5,16 @@ use super::shortcuts::{held, owner};
 
 pub const HOLD: f64 = 0.25;
 pub const SLOW: f64 = 0.5;
+pub const RAMP_DELAY: f64 = 0.5;
+pub const RAMP_TICK: f64 = 0.05;
+pub const RAMP_RATE: f64 = 1.4;
+pub const RAMP_MIN: f64 = 0.5;
+pub const RAMP_MAX: f64 = 32.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Jkl {
     Play(f64),
+    Ramp(f64),
     Step(f64),
     Slow(f64),
     Stop,
@@ -17,6 +23,7 @@ pub enum Jkl {
 #[derive(Debug, Default)]
 pub struct Shuttle {
     held: Option<Held>,
+    ramp: Option<RampHold>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -26,11 +33,32 @@ struct Held {
     slow: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RampHold {
+    dir: f64,
+    since: f64,
+    last_tick: f64,
+    prior: f64,
+    ramping: bool,
+}
+
 impl Shuttle {
-    pub fn keys(&mut self, pressed: &[f64], k: bool, j: bool, l: bool, now: f64) -> Vec<Jkl> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn keys_with(
+        &mut self,
+        pressed: &[f64],
+        k: bool,
+        j: bool,
+        l: bool,
+        now: f64,
+        ramp_enabled: bool,
+        current_speed: f64,
+        step: f64,
+    ) -> Vec<Jkl> {
         let mut out = Vec::new();
         for &dir in pressed {
             out.extend(self.let_go());
+            self.ramp = None;
             match k {
                 true => {
                     self.held = Some(Held {
@@ -39,8 +67,22 @@ impl Shuttle {
                         slow: false,
                     })
                 }
-                false => out.push(Jkl::Play(dir)),
+                false => {
+                    out.push(Jkl::Play(dir));
+                    if ramp_enabled {
+                        self.ramp = Some(RampHold {
+                            dir,
+                            since: now,
+                            last_tick: now,
+                            prior: current_speed,
+                            ramping: false,
+                        });
+                    }
+                }
             }
+        }
+        if k {
+            self.ramp = None;
         }
         if let Some(h) = &mut self.held {
             let down = if h.dir > 0.0 { l } else { j };
@@ -51,10 +93,44 @@ impl Shuttle {
                 out.push(Jkl::Slow(h.dir * SLOW));
             }
         }
+        if !ramp_enabled {
+            self.ramp = None;
+        } else if let Some(r) = &mut self.ramp {
+            let down = if r.dir > 0.0 { l } else { j };
+            if !down {
+                if r.ramping {
+                    out.push(match r.prior == 0.0 {
+                        true => Jkl::Stop,
+                        false => Jkl::Ramp(r.prior),
+                    });
+                }
+                self.ramp = None;
+            } else if now - r.since >= RAMP_DELAY && (!r.ramping || now - r.last_tick >= RAMP_TICK)
+            {
+                r.ramping = true;
+                r.last_tick = now;
+                let elapsed = now - r.since - RAMP_DELAY;
+                let base = if r.prior * r.dir > 0.0 {
+                    (r.prior.abs() * step).clamp(1.0, RAMP_MAX)
+                } else {
+                    1.0
+                };
+                let speed =
+                    r.dir * (base * 2.0_f64.powf(elapsed * RAMP_RATE)).clamp(RAMP_MIN, RAMP_MAX);
+                out.push(Jkl::Ramp(speed));
+            }
+        }
         out
     }
 
-    pub fn input(&mut self, b: &Bindings, input: &egui::InputState) -> Vec<Jkl> {
+    pub fn input_with(
+        &mut self,
+        b: &Bindings,
+        input: &egui::InputState,
+        ramp_enabled: bool,
+        current_speed: f64,
+        step: f64,
+    ) -> Vec<Jkl> {
         let pressed: Vec<f64> = input
             .events
             .iter()
@@ -64,19 +140,31 @@ impl Shuttle {
                 _ => None,
             })
             .collect();
-        self.keys(
+        self.keys_with(
             &pressed,
             held(b, input, Action::Stop),
             held(b, input, Action::PlayBackward),
             held(b, input, Action::PlayForward),
             input.time,
+            ramp_enabled,
+            current_speed,
+            step,
         )
     }
 
     pub fn due(&self, now: f64) -> Option<f64> {
-        self.held
+        let slow_due = self
+            .held
             .filter(|h| !h.slow)
-            .map(|h| (h.since + HOLD - now).max(0.0))
+            .map(|h| (h.since + HOLD - now).max(0.0));
+        let ramp_due = self.ramp.map(|r| match r.ramping {
+            false => (r.since + RAMP_DELAY - now).max(0.0),
+            true => (r.last_tick + RAMP_TICK - now).max(0.0),
+        });
+        match (slow_due, ramp_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn let_go(&mut self) -> Option<Jkl> {
@@ -84,6 +172,17 @@ impl Shuttle {
             true => Jkl::Stop,
             false => Jkl::Step(h.dir),
         })
+    }
+}
+
+#[cfg(test)]
+impl Shuttle {
+    fn keys(&mut self, pressed: &[f64], k: bool, j: bool, l: bool, now: f64) -> Vec<Jkl> {
+        self.keys_with(pressed, k, j, l, now, false, 0.0, 2.0)
+    }
+
+    fn input(&mut self, b: &Bindings, input: &egui::InputState) -> Vec<Jkl> {
+        self.input_with(b, input, false, 0.0, 2.0)
     }
 }
 
@@ -225,5 +324,33 @@ mod tests {
         s.keys(&[1.0], true, false, true, 0.0);
         s.keys(&[], true, false, true, 0.3);
         assert_eq!(s.keys(&[-1.0], true, true, true, 0.9), [Jkl::Stop]);
+    }
+
+    #[test]
+    fn holding_l_alone_ramps_after_half_second_and_stops_on_release() {
+        let mut s = Shuttle::default();
+        assert_eq!(
+            s.keys_with(&[1.0], false, false, true, 0.0, true, 0.0, 2.0),
+            [Jkl::Play(1.0)]
+        );
+        assert_eq!(s.due(0.2), Some(0.3));
+        let ramped = s.keys_with(&[], false, false, true, 1.0, true, 1.0, 2.0);
+        assert!(matches!(ramped.as_slice(), [Jkl::Ramp(v)] if *v > 1.5));
+        assert_eq!(
+            s.keys_with(&[], false, false, false, 1.1, true, 2.0, 2.0),
+            [Jkl::Stop]
+        );
+    }
+
+    #[test]
+    fn releasing_ramped_l_restores_prior_speed() {
+        let mut s = Shuttle::default();
+        s.keys_with(&[1.0], false, false, true, 0.0, true, 2.0, 2.0);
+        let ramped = s.keys_with(&[], false, false, true, 0.6, true, 4.0, 2.0);
+        assert!(matches!(ramped.as_slice(), [Jkl::Ramp(v)] if *v > 4.0));
+        assert_eq!(
+            s.keys_with(&[], false, false, false, 0.7, true, 4.5, 2.0),
+            [Jkl::Ramp(2.0)]
+        );
     }
 }
