@@ -214,7 +214,7 @@ pub struct Workspace {
     pub(super) pending_panel_sizes: std::collections::HashMap<String, f32>,
     pub(super) pending_panel_reset: std::collections::HashSet<String>,
     pub(super) layout_save: Option<super::layouts::LayoutSaveDialog>,
-    pub(super) layout_prefs_rev: (bool, String),
+    pub(super) layout_prefs_rev: u64,
     pub(super) saved_layouts: Vec<String>,
     pub(super) layout_pool_sync: bool,
 }
@@ -295,8 +295,10 @@ impl Workspace {
         let active_preset = (!active_layout.is_empty())
             .then(|| vidcut_core::layouts::load(&active_layout).ok())
             .flatten();
+        let snap = live.snapshot();
+        let layout_prefs_rev = snap.layout_prefs_rev;
         let mut ws = Self {
-            snap: live.snapshot(),
+            snap,
             live,
             picture: Picture::default(),
             other_picture: None,
@@ -420,12 +422,14 @@ impl Workspace {
             versions: Default::default(),
             layout_locked,
             active_layout: active_layout.clone(),
-            active_preset: active_preset.clone(),
+            active_preset: active_preset
+                .as_ref()
+                .map(super::layouts::preset_with_known_panels),
             panel_ratios: std::collections::BTreeMap::new(),
             pending_panel_sizes: std::collections::HashMap::new(),
             pending_panel_reset: std::collections::HashSet::new(),
             layout_save: None,
-            layout_prefs_rev: (layout_locked, active_layout),
+            layout_prefs_rev,
             saved_layouts: vidcut_core::layouts::list(),
             layout_pool_sync: active_preset.is_some(),
         };
@@ -779,32 +783,27 @@ impl Workspace {
                 live::GuiChange::LayoutLock(locked) => {
                     let next = locked.unwrap_or(!self.layout_locked);
                     self.layout_locked = next;
-                    self.layout_prefs_rev.0 = next;
                 }
                 live::GuiChange::LayoutLoad { name, preset } => {
-                    self.active_layout = name.clone();
-                    self.layout_prefs_rev.1 = name;
+                    self.active_layout = name;
                     self.apply_layout(&preset, true);
                     self.active_preset = Some(super::layouts::preset_with_known_panels(&preset));
                     self.layout_pool_sync = self.project().is_none();
                 }
                 live::GuiChange::LayoutSaved { name, preset } => {
-                    self.active_layout = name.clone();
-                    self.layout_prefs_rev.1 = name;
+                    self.active_layout = name;
                     self.active_preset = Some(super::layouts::preset_with_known_panels(&preset));
                     self.saved_layouts = vidcut_core::layouts::list();
                 }
                 live::GuiChange::LayoutDeleted(name) => {
                     self.saved_layouts = vidcut_core::layouts::list();
-                    if self.active_layout.eq_ignore_ascii_case(&name) {
+                    if self.active_layout.to_lowercase() == name.to_lowercase() {
                         self.active_layout.clear();
-                        self.layout_prefs_rev.1.clear();
                         self.active_preset = None;
                     }
                 }
                 live::GuiChange::LayoutReset => {
                     self.reset_layout();
-                    self.layout_prefs_rev.1.clear();
                 }
             }
         }

@@ -1219,18 +1219,23 @@ impl Live {
                     r.dry_run = true;
                     return Step::Now(Ok(r));
                 }
+                let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
-                self.try_gui_change(vec![GuiChange::LayoutLock(locked)], move |s| {
+                self.run_layout_task(move || {
+                    let s = crate::live::viewer::gui_roundtrip(
+                        &*renderer,
+                        vec![GuiChange::LayoutLock(locked)],
+                    )?;
                     set_layout_prefs(Some(s.layout_locked), None)?;
                     let _ = tx.send(Msg::LayoutUpdated {
                         locked: Some(s.layout_locked),
                         active: None,
                     });
-                    Ok(json!({
+                    Ok(answer(json!({
                         "locked": s.layout_locked,
                         "active": s.active_layout,
                         "modified": s.layout_modified,
-                    }))
+                    })))
                 })
             }
             Request::GuiLayoutList {} => {
@@ -1251,12 +1256,12 @@ impl Live {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
-                if !overwrite && vidcut_core::layouts::find_existing(&name).is_some() {
-                    return Step::Now(Err(Error::conflict(format!(
-                        "layout {name:?} already exists"
-                    ))));
-                }
                 if envelope.dry_run {
+                    if !overwrite && vidcut_core::layouts::find_existing(&name).is_some() {
+                        return Step::Now(Err(Error::conflict(format!(
+                            "layout {name:?} already exists"
+                        ))));
+                    }
                     let mut r = answer(json!({
                         "name": name,
                         "active": name,
@@ -1265,41 +1270,36 @@ impl Live {
                     r.dry_run = true;
                     return Step::Now(Ok(r));
                 }
-                let snap_rx = crate::live::viewer::enqueue_gui(&*self.renderer, Vec::new());
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
-                Step::Task(
-                    Work::Interactive,
-                    Box::new(move |_| {
-                        let snap = crate::live::viewer::await_gui(snap_rx)?;
-                        vidcut_core::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
-                        let s = crate::live::viewer::gui_roundtrip(
-                            &*renderer,
-                            vec![GuiChange::LayoutSaved {
-                                name: name.clone(),
-                                preset: Box::new(snap.layout_snapshot),
-                            }],
-                        )?;
-                        set_layout_prefs(None, Some(name.clone()))?;
-                        let _ = tx.send(Msg::LayoutUpdated {
-                            locked: None,
-                            active: Some(s.active_layout.clone()),
-                        });
-                        Ok(answer(json!({
-                            "name": name,
-                            "active": s.active_layout,
-                            "layouts": vidcut_core::layouts::list(),
-                        })))
-                    }),
-                )
+                self.run_layout_task(move || {
+                    if !overwrite && vidcut_core::layouts::find_existing(&name).is_some() {
+                        return Err(Error::conflict(format!("layout {name:?} already exists")));
+                    }
+                    let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
+                    vidcut_core::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                    let s = crate::live::viewer::gui_roundtrip(
+                        &*renderer,
+                        vec![GuiChange::LayoutSaved {
+                            name: name.clone(),
+                            preset: Box::new(snap.layout_snapshot),
+                        }],
+                    )?;
+                    set_layout_prefs(None, Some(name.clone()))?;
+                    let _ = tx.send(Msg::LayoutUpdated {
+                        locked: None,
+                        active: Some(s.active_layout.clone()),
+                    });
+                    Ok(answer(json!({
+                        "name": name,
+                        "active": s.active_layout,
+                        "layouts": vidcut_core::layouts::list(),
+                    })))
+                })
             }
             Request::GuiLayoutLoad { name } => {
                 let name = match vidcut_core::looks::checked_name("layout", &name) {
                     Ok(n) => n,
-                    Err(e) => return Step::Now(Err(e)),
-                };
-                let preset = match vidcut_core::layouts::load(&name) {
-                    Ok(p) => p,
                     Err(e) => return Step::Now(Err(e)),
                 };
                 let cur_locked = self
@@ -1307,6 +1307,10 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
+                    let preset = match vidcut_core::layouts::load(&name) {
+                        Ok(p) => p,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
                     let mut r = answer(json!({
                         "name": name,
                         "locked": cur_locked,
@@ -1316,41 +1320,46 @@ impl Live {
                     r.dry_run = true;
                     return Step::Now(Ok(r));
                 }
+                let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
-                self.try_gui_change(
-                    vec![GuiChange::LayoutLoad {
-                        name: name.clone(),
-                        preset: Box::new(preset),
-                    }],
-                    move |s| {
-                        set_layout_prefs(None, Some(name.clone()))?;
-                        let _ = tx.send(Msg::LayoutUpdated {
-                            locked: None,
-                            active: Some(s.active_layout.clone()),
-                        });
-                        Ok(json!({
-                            "name": name,
-                            "locked": s.layout_locked,
-                            "active": s.active_layout,
-                            "page": s.page,
-                        }))
-                    },
-                )
+                self.run_layout_task(move || {
+                    let preset = vidcut_core::layouts::load(&name)?;
+                    let s = crate::live::viewer::gui_roundtrip(
+                        &*renderer,
+                        vec![GuiChange::LayoutLoad {
+                            name: name.clone(),
+                            preset: Box::new(preset),
+                        }],
+                    )?;
+                    set_layout_prefs(None, Some(name.clone()))?;
+                    let _ = tx.send(Msg::LayoutUpdated {
+                        locked: None,
+                        active: Some(s.active_layout.clone()),
+                    });
+                    Ok(answer(json!({
+                        "name": name,
+                        "locked": s.layout_locked,
+                        "active": s.active_layout,
+                        "page": s.page,
+                    })))
+                })
             }
             Request::GuiLayoutDelete { name } => {
                 let name = match vidcut_core::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
-                if vidcut_core::layouts::find_existing(&name).is_none() {
-                    return Step::Now(Err(Error::not_found(format!("no saved layout {name:?}"))));
-                }
                 if envelope.dry_run {
+                    if vidcut_core::layouts::find_existing(&name).is_none() {
+                        return Step::Now(Err(Error::not_found(format!(
+                            "no saved layout {name:?}"
+                        ))));
+                    }
                     let cur_active = self
                         .renderer
                         .gui_state()
                         .map_or_else(|| self.active_layout.clone(), |s| s.active_layout);
-                    let was_active = cur_active.eq_ignore_ascii_case(&name);
+                    let was_active = cur_active.to_lowercase() == name.to_lowercase();
                     let mut r = answer(json!({
                         "deleted": name,
                         "active": if was_active { "" } else { cur_active.as_str() },
@@ -1359,33 +1368,32 @@ impl Live {
                     r.dry_run = true;
                     return Step::Now(Ok(r));
                 }
-                let snap_rx = crate::live::viewer::enqueue_gui(&*self.renderer, Vec::new());
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
-                Step::Task(
-                    Work::Interactive,
-                    Box::new(move |_| {
-                        let snap = crate::live::viewer::await_gui(snap_rx)?;
-                        let was_active = snap.active_layout.eq_ignore_ascii_case(&name);
-                        vidcut_core::layouts::delete(&name)?;
-                        if was_active {
-                            set_layout_prefs(None, Some(String::new()))?;
-                        }
-                        let s = crate::live::viewer::gui_roundtrip(
-                            &*renderer,
-                            vec![GuiChange::LayoutDeleted(name.clone())],
-                        )?;
-                        let _ = tx.send(Msg::LayoutUpdated {
-                            locked: None,
-                            active: Some(s.active_layout.clone()),
-                        });
-                        Ok(answer(json!({
-                            "deleted": name,
-                            "active": s.active_layout,
-                            "layouts": vidcut_core::layouts::list(),
-                        })))
-                    }),
-                )
+                self.run_layout_task(move || {
+                    if vidcut_core::layouts::find_existing(&name).is_none() {
+                        return Err(Error::not_found(format!("no saved layout {name:?}")));
+                    }
+                    let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
+                    let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
+                    vidcut_core::layouts::delete(&name)?;
+                    if was_active {
+                        set_layout_prefs(None, Some(String::new()))?;
+                    }
+                    let s = crate::live::viewer::gui_roundtrip(
+                        &*renderer,
+                        vec![GuiChange::LayoutDeleted(name.clone())],
+                    )?;
+                    let _ = tx.send(Msg::LayoutUpdated {
+                        locked: None,
+                        active: Some(s.active_layout.clone()),
+                    });
+                    Ok(answer(json!({
+                        "deleted": name,
+                        "active": s.active_layout,
+                        "layouts": vidcut_core::layouts::list(),
+                    })))
+                })
             }
             Request::GuiLayoutReset {} => {
                 let cur_locked = self
@@ -1401,18 +1409,23 @@ impl Live {
                     r.dry_run = true;
                     return Step::Now(Ok(r));
                 }
+                let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
-                self.try_gui_change(vec![GuiChange::LayoutReset], move |s| {
+                self.run_layout_task(move || {
+                    let s = crate::live::viewer::gui_roundtrip(
+                        &*renderer,
+                        vec![GuiChange::LayoutReset],
+                    )?;
                     set_layout_prefs(None, Some(String::new()))?;
                     let _ = tx.send(Msg::LayoutUpdated {
                         locked: None,
                         active: Some(s.active_layout.clone()),
                     });
-                    Ok(json!({
+                    Ok(answer(json!({
                         "reset": true,
                         "locked": s.layout_locked,
                         "active": s.active_layout,
-                    }))
+                    })))
                 })
             }
             Request::GuiTrimEditor {

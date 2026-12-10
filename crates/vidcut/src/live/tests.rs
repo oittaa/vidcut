@@ -950,3 +950,24 @@ fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn layout_updated_updates_snapshot_without_bumping_layout_prefs_rev() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    let rev0 = handle.snapshot().layout_prefs_rev;
+    handle
+        .tx
+        .send(Msg::LayoutUpdated {
+            locked: Some(true),
+            active: Some("PresetB".into()),
+        })
+        .unwrap();
+    let _ = call(&handle, "gui.layout.list", json!({}));
+    let snap = handle.snapshot();
+    assert!(snap.layout_locked);
+    assert_eq!(snap.active_layout, "PresetB");
+    assert_eq!(snap.layout_prefs_rev, rev0);
+    handle.shutdown();
+    thread.join().unwrap();
+}

@@ -360,6 +360,7 @@ pub struct Snapshot {
     pub theme: Arc<crate::themes::Theme>,
     pub layout_locked: bool,
     pub active_layout: String,
+    pub layout_prefs_rev: u64,
     pub history_preview: Option<Arc<HistoryPreview>>,
     pub flash: Option<Arc<Flash>>,
 }

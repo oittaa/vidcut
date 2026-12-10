@@ -271,25 +271,24 @@ impl Workspace {
     }
 
     pub(super) fn sync_layout_prefs(&mut self) {
-        let now = (self.snap.layout_locked, self.snap.active_layout.clone());
-        if now == self.layout_prefs_rev {
-            return;
+        match sync_layout_prefs_step(
+            &mut self.layout_prefs_rev,
+            &mut self.layout_locked,
+            &mut self.active_layout,
+            self.snap.layout_prefs_rev,
+            self.snap.layout_locked,
+            &self.snap.active_layout,
+        ) {
+            LayoutSync::Unchanged => {}
+            LayoutSync::ClearPreset => self.active_preset = None,
+            LayoutSync::LoadPreset(name) => match layouts::load(&name) {
+                Ok(preset) => {
+                    self.apply_layout(&preset, true);
+                    self.active_preset = Some(preset_with_known_panels(&preset));
+                }
+                Err(_) => self.active_preset = None,
+            },
         }
-        if now.0 != self.layout_prefs_rev.0 {
-            self.layout_locked = now.0;
-        }
-        if now.1 != self.layout_prefs_rev.1 {
-            self.active_layout = now.1.clone();
-            if now.1.is_empty() {
-                self.active_preset = None;
-            } else if let Ok(preset) = layouts::load(&now.1) {
-                self.apply_layout(&preset, true);
-                self.active_preset = Some(preset_with_known_panels(&preset));
-            } else {
-                self.active_preset = None;
-            }
-        }
-        self.layout_prefs_rev = now;
     }
 
     pub(super) fn layout_button_label(&self) -> String {
@@ -316,7 +315,7 @@ impl Workspace {
             ui.label(dim("No Saved Layouts"));
         } else {
             for name in &saved {
-                let on = self.active_layout.eq_ignore_ascii_case(name);
+                let on = self.active_layout.to_lowercase() == name.to_lowercase();
                 if ui.selectable_label(on, name).clicked() {
                     self.send("gui.layout.load", json!({ "name": name }));
                     ui.close();
@@ -391,9 +390,63 @@ impl Workspace {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LayoutSync {
+    Unchanged,
+    ClearPreset,
+    LoadPreset(String),
+}
+
+pub(super) fn sync_layout_prefs_step(
+    rev: &mut u64,
+    locked: &mut bool,
+    active: &mut String,
+    snap_rev: u64,
+    snap_locked: bool,
+    snap_active: &str,
+) -> LayoutSync {
+    if *rev == snap_rev {
+        return LayoutSync::Unchanged;
+    }
+    *rev = snap_rev;
+    *locked = snap_locked;
+    if *active == snap_active {
+        return LayoutSync::Unchanged;
+    }
+    *active = snap_active.to_string();
+    if snap_active.is_empty() {
+        LayoutSync::ClearPreset
+    } else {
+        LayoutSync::LoadPreset(snap_active.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_layout_prefs_ignores_stale_snapshot_and_applies_external_bump() {
+        let (mut rev, mut locked, mut active) = (3u64, false, String::new());
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 3, true, "PresetA"),
+            LayoutSync::Unchanged
+        );
+        assert!(!locked);
+        assert!(active.is_empty());
+
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 4, true, "PresetA"),
+            LayoutSync::LoadPreset("PresetA".into())
+        );
+        assert_eq!((rev, locked, active.as_str()), (4, true, "PresetA"));
+
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 5, true, ""),
+            LayoutSync::ClearPreset
+        );
+        assert_eq!((rev, active.as_str()), (5, ""));
+    }
 
     #[test]
     fn panel_px_clamps_finite_ratios_and_falls_back_on_nan() {
