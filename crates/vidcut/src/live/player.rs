@@ -537,6 +537,9 @@ impl Player {
     }
 
     fn bounced(&self) -> Option<(i64, i64)> {
+        if self.auditioning {
+            return None;
+        }
         match self.bounds {
             Some((range, Wrap::PingPong)) if self.active == PlayerId::Timeline => Some(range),
             _ => None,

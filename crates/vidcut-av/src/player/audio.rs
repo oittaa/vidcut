@@ -39,7 +39,6 @@ struct Run {
     base: (f64, i64),
     wraps: VecDeque<(f64, i64)>,
     stretch: Option<Stretch>,
-    mark_next: bool,
     pending: VecDeque<Piece>,
     exhausted: bool,
     ended: bool,
@@ -244,7 +243,6 @@ impl Producer {
             base: (0.0, from),
             wraps: VecDeque::new(),
             stretch: None,
-            mark_next: false,
             pending: VecDeque::new(),
             exhausted: false,
             ended: false,
@@ -528,32 +526,28 @@ impl Producer {
             }
         }
         let exhausted = parts.is_empty();
-        match run.stretch.as_mut() {
-            None => {
-                if !parts.is_empty() {
-                    let force_mark = std::mem::take(&mut run.mark_next);
-                    run.pending.extend(parts.into_iter().enumerate().map(
-                        |(i, (at, samples, lanes, strips))| Piece {
-                            samples,
-                            mark: ((wrapped || force_mark) && i == 0).then_some((at, 1.0)),
-                            lanes,
-                            strips,
-                        },
-                    ));
-                }
-            }
-            Some(stretch) => {
-                let mut blocks = Vec::new();
+        if run.stretch.is_some() {
+            let mut blocks = Vec::new();
+            if let Some(stretch) = run.stretch.as_mut() {
                 for (at, s, lanes, strips) in parts {
                     let frames = (s.len() / channels) as f64;
                     run.metered.push_back((at, at + frames, lanes, strips));
                     blocks.extend(stretch.push(&s));
                 }
-                if exhausted {
-                    blocks.extend(stretch.finish());
-                }
-                push_blocks(run, blocks, channels);
             }
+            if exhausted && let Some(mut stretch) = run.stretch.take() {
+                blocks.extend(stretch.finish());
+            }
+            push_blocks(run, blocks, channels);
+        } else if !parts.is_empty() {
+            run.pending.extend(parts.into_iter().enumerate().map(
+                |(i, (at, samples, lanes, strips))| Piece {
+                    samples,
+                    mark: (wrapped && i == 0).then_some((at, 1.0)),
+                    lanes,
+                    strips,
+                },
+            ));
         }
         if exhausted {
             run.exhausted = true;
@@ -605,14 +599,10 @@ fn set_same_epoch_speed(
     channels: usize,
 ) {
     run.speed = speed;
-    if (speed.abs() - 1.0).abs() < 1e-6 {
-        if let Some(mut stretch) = run.stretch.take() {
-            let tail = stretch.finish();
-            push_blocks(run, tail, channels);
-            run.metered.clear();
-        }
-        run.mark_next = true;
-    } else if let Some(stretch) = run.stretch.as_mut() {
+    if run.exhausted || (speed.abs() - 1.0).abs() < 1e-6 {
+        return;
+    }
+    if let Some(stretch) = run.stretch.as_mut() {
         stretch.set_speed(speed.abs());
     } else {
         run.stretch = Some(Stretch::for_shuttle_from(
@@ -622,7 +612,6 @@ fn set_same_epoch_speed(
             rate,
             channels,
         ));
-        run.mark_next = false;
     }
 }
 
@@ -682,36 +671,5 @@ mod tests {
         ]
         .into();
         assert_eq!(peaks_over(&metered, 5.0, 12.0).0, vec![0.5, 0.2]);
-    }
-
-    #[test]
-    fn smooth_return_to_1x_flushes_stretch_tail_and_sets_mark_next() {
-        use super::{Run, Stretch, set_same_epoch_speed};
-        use std::collections::VecDeque;
-        use vidcut_core::preferences::ShuttleAudio;
-        let mut stretch = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Speech, 48_000, 1);
-        let _ = stretch.push(&vec![0.1f32; 4_800]);
-        let mut run = Run {
-            epoch: 1,
-            speed: 2.0,
-            origin: 0,
-            cursor: 4_800,
-            fed: 4_800,
-            base: (0.0, 0),
-            wraps: VecDeque::new(),
-            stretch: Some(stretch),
-            mark_next: false,
-            pending: VecDeque::new(),
-            exhausted: false,
-            ended: false,
-            taken: std::time::Instant::now(),
-            queued: false,
-            metered: [(0.0, 4_800.0, vec![0.1], Vec::new())].into(),
-        };
-        set_same_epoch_speed(&mut run, 1.0, ShuttleAudio::Speech, 48_000, 1);
-        assert!(run.stretch.is_none());
-        assert!(run.mark_next);
-        assert!(run.metered.is_empty());
-        assert!(!run.pending.is_empty());
     }
 }

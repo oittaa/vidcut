@@ -599,6 +599,12 @@ impl Shared {
         if old_speed.signum() != speed.signum() {
             return false;
         }
+        if (speed - old_speed).abs() < 1e-6 {
+            return true;
+        }
+        if (speed.abs() - 1.0).abs() < 1e-6 {
+            return false;
+        }
         ctl.motion = 0.0;
         ctl.followed = false;
         ctl.mode = Mode::Playing { from, speed, epoch };
@@ -1718,7 +1724,7 @@ mod tests {
     }
 
     #[test]
-    fn smooth_speed_keeps_epoch_and_origin_without_interrupting_and_stops_at_bound() {
+    fn smooth_speed_keeps_epoch_and_origin_without_interrupting() {
         use super::{Control, Mode};
         let config = Config {
             audio_scrubbing: false,
@@ -1744,17 +1750,28 @@ mod tests {
         };
         assert!(shared.smooth_speed(2.5));
         assert!(!shared.interrupt.load(std::sync::atomic::Ordering::Relaxed));
-        {
-            let ctl = shared.control();
-            assert_eq!(ctl.version, v0);
-            assert!(ctl.changes > c0);
-            match ctl.mode {
-                Mode::Playing { from, speed, epoch } => {
-                    assert_eq!((from, speed, epoch), (0, 2.5, 7));
-                }
-                other => panic!("unexpected mode {other:?}"),
-            }
-        }
+        let ctl = shared.control();
+        assert_eq!(ctl.version, v0);
+        assert!(ctl.changes > c0);
+        assert!(matches!(
+            ctl.mode,
+            Mode::Playing {
+                from: 0,
+                speed,
+                epoch: 7
+            } if (speed - 2.5).abs() < 1e-9
+        ));
+    }
+
+    #[test]
+    fn smooth_speed_pauses_at_bound() {
+        use super::{Control, Mode};
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        let shared = &player.shared;
         {
             let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
             ctl.bounds = Some((0, 1));
@@ -1775,5 +1792,33 @@ mod tests {
         });
         assert!(!shared.smooth_speed(3.0));
         assert!(matches!(shared.control().mode, Mode::Paused { .. }));
+    }
+
+    #[test]
+    fn smooth_speed_returns_false_when_returning_to_unit_speed() {
+        use super::{Control, Mode};
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        let shared = &player.shared;
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 2.5,
+                epoch: 7,
+            };
+        }
+        assert!(!shared.smooth_speed(1.0));
+        assert!(matches!(
+            shared.control().mode,
+            Mode::Playing {
+                speed,
+                epoch: 7,
+                ..
+            } if (speed - 2.5).abs() < 1e-9
+        ));
     }
 }

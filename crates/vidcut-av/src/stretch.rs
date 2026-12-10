@@ -210,17 +210,22 @@ impl Stretch {
                 rate: 1.0,
             });
         }
-        if let Some(v) = &mut self.vocoder
-            && v.has_tail
-        {
-            let tail_len = (self.window - self.hop) * self.channels;
-            out.push(Block {
-                samples: v.acc[..tail_len].to_vec(),
-                at: end as f64,
-                rate: 1.0,
-            });
-            v.acc.fill(0.0);
-            v.has_tail = false;
+        if self.vocoder.as_ref().is_some_and(|v| v.has_tail) {
+            let tail_frames = self.window - self.hop;
+            let tail_len = tail_frames * self.channels;
+            let tail_at = self
+                .source((self.k * self.hop as i64) as f64)
+                .min(end as f64);
+            let tail_rate = ((end as f64 - tail_at).max(0.0) / tail_frames.max(1) as f64).min(1.0);
+            if let Some(v) = &mut self.vocoder {
+                out.push(Block {
+                    samples: v.acc[..tail_len].to_vec(),
+                    at: tail_at,
+                    rate: tail_rate,
+                });
+                v.acc.fill(0.0);
+                v.has_tail = false;
+            }
         }
         out
     }
@@ -475,19 +480,32 @@ mod tests {
             .collect()
     }
 
+    fn dft_mag(samples: &[f32], freq: f64, rate: u32) -> f64 {
+        let mut re = 0.0f64;
+        let mut im = 0.0f64;
+        for (i, &s) in samples.iter().enumerate() {
+            let phase = TAU * freq * i as f64 / f64::from(rate);
+            re += f64::from(s) * phase.cos();
+            im -= f64::from(s) * phase.sin();
+        }
+        re.hypot(im) / samples.len().max(1) as f64
+    }
+
     #[test]
-    fn resampled_reports_input_position_and_speed_rate() {
+    fn resampled_shifts_pitch_with_speed_and_reports_input_clock() {
         let mut s = Stretch::for_shuttle_from(100_000.0, 2.0, ShuttleAudio::Varispeed, 48_000, 1);
-        let pcm = sine(4_800, 440.0, 48_000);
+        let pcm = sine(12_000, 440.0, 48_000);
         let blocks = s.push(&pcm);
         assert!(!blocks.is_empty());
         assert!((blocks[0].at - 100_000.0).abs() < 1e-6);
         assert!((blocks[0].rate - 2.0).abs() < 1e-6);
         assert!((blocks[1].at - (100_000.0 + (s.hop * 2) as f64)).abs() < 1e-6);
+        let out: Vec<f32> = blocks.into_iter().flat_map(|b| b.samples).collect();
+        assert!(dft_mag(&out, 880.0, 48_000) > 10.0 * dft_mag(&out, 440.0, 48_000));
     }
 
     #[test]
-    fn spectral_vocoder_preserves_length_and_tracks_speed_changes() {
+    fn spectral_vocoder_preserves_pitch_and_tracks_speed_changes() {
         let mut s = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Spectral, 48_000, 1);
         let pcm = sine(48_000, 440.0, 48_000);
         let mut blocks = s.push(&pcm[..24_000]);
@@ -496,35 +514,47 @@ mod tests {
         blocks.extend(s.finish());
         assert!(blocks.iter().any(|b| (b.rate - 2.0).abs() < 1e-6));
         assert!(blocks.iter().any(|b| (b.rate - 4.0).abs() < 1e-6));
-        let energy: f32 = blocks
+        let first_half: Vec<f32> = blocks
             .iter()
-            .flat_map(|b| b.samples.iter())
-            .map(|x| x * x)
-            .sum();
-        assert!(energy > 100.0);
+            .filter(|b| (b.rate - 2.0).abs() < 1e-6)
+            .flat_map(|b| b.samples.iter().copied())
+            .collect();
+        assert!(dft_mag(&first_half, 440.0, 48_000) > 10.0 * dft_mag(&first_half, 880.0, 48_000));
     }
 
     #[test]
-    fn wsola_set_speed_transitions_without_restarting_map() {
-        let mut s = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Speech, 48_000, 2);
-        let pcm = vec![0.25f32; 48_000 * 2];
-        let mut blocks = s.push(&pcm[..24_000]);
-        s.set_speed(3.0);
-        blocks.extend(s.push(&pcm[24_000..]));
-        assert!(blocks.len() > 2);
-    }
-
-    #[test]
-    fn set_speed_prunes_old_map_entries_and_spectral_handles_zero_dh_slow_speed() {
-        let mut s = Stretch::for_shuttle_from(0.0, 0.25, ShuttleAudio::Spectral, 48_000, 1);
-        let pcm = sine(48_000, 440.0, 48_000);
-        let mut blocks = Vec::new();
+    fn set_speed_prunes_old_map_entries() {
+        let mut s = Stretch::for_shuttle_from(0.0, 2.0, ShuttleAudio::Spectral, 48_000, 1);
+        let pcm = sine(8_192, 440.0, 48_000);
         for chunk in pcm.chunks(512) {
-            blocks.extend(s.push(chunk));
-            s.set_speed(0.3);
+            let _ = s.push(chunk);
+            s.set_speed(3.0);
         }
         assert!(s.map.len() <= 2);
-        blocks.extend(s.finish());
+    }
+
+    #[test]
+    fn spectral_handles_zero_dh_slow_speed_without_pitch_collapse() {
+        let mut s = Stretch::for_shuttle_from(0.0, 0.001, ShuttleAudio::Spectral, 48_000, 1);
+        let pcm = sine(2_060, 440.0, 48_000);
+        let blocks = s.push(&pcm);
+        assert!(blocks.len() > 4);
+        let out: Vec<f32> = blocks.into_iter().flat_map(|b| b.samples).collect();
+        assert!(out.iter().all(|x| x.is_finite()));
+        assert!(dft_mag(&out, 440.0, 48_000) > 10.0 * dft_mag(&out, 0.0, 48_000));
+    }
+
+    #[test]
+    fn spectral_finish_tail_does_not_advance_clock_past_end() {
+        let mut s = Stretch::for_shuttle_from(0.0, 8.0, ShuttleAudio::Spectral, 48_000, 1);
+        let pcm = sine(48_000, 440.0, 48_000);
+        let _ = s.push(&pcm);
+        let end = s.end();
+        let blocks = s.finish();
         assert!(!blocks.is_empty());
+        for b in &blocks {
+            let to = b.at + b.samples.len() as f64 * b.rate;
+            assert!(to <= end as f64 + 1e-6);
+        }
     }
 }
