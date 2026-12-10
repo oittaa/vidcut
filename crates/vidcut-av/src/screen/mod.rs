@@ -79,6 +79,9 @@ const MIXING: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 const MATTE: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 
+const _: () = assert!(matches!(MIXING, wgpu::TextureFormat::Rgba32Float));
+const _: () = assert!(matches!(MATTE, wgpu::TextureFormat::Rg32Float));
+
 #[derive(Default)]
 pub struct Screen {
     target: Option<Target>,

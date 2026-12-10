@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Quality gates for vidcut. See AGENTS.md ("Quality gates").
+# Quality gates for vidcut.
 #
-#   scripts/check.sh          fast: fmt + clippy + unit tests (run before every commit)
-#   scripts/check.sh full     fast + integration/e2e tests one at a time + doc tests (after bigger changes, per milestone)
+#   scripts/check.sh          fast: lints + docs + fmt + clippy + unit tests (before every commit)
+#   scripts/check.sh full     fast + examples + benches + dev-tools + doc tests (after bigger changes)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,9 +18,6 @@ cargo_quiet=(--quiet)
 if [[ -n "${CI:-}" ]]; then
   cargo_quiet=()
 fi
-# Bash 3.2 (macOS's) takes an empty array for an unset variable under set -u,
-# so it is expanded as ${cargo_quiet[@]+"${cargo_quiet[@]}"}: only when it
-# has an element.
 
 # Windows (Git Bash): FFmpeg is the folder FFMPEG_DIR names, and the tests
 # load its DLLs from its bin folder.
@@ -34,10 +31,14 @@ case "$(uname -s)" in
     ;;
 esac
 
+tmp_check=$(mktemp -d)
+trap 'rm -rf "$tmp_check"' EXIT
+comm -23 <(git ls-files -co --exclude-standard | sort -u) <(git ls-files -d | sort -u) > "$tmp_check/all_files"
+grep -E '^crates/.*\.rs$' "$tmp_check/all_files" > "$tmp_check/rs_files" || true
+grep -E '^crates/.*\.(rs|wgsl)$' "$tmp_check/all_files" > "$tmp_check/code_files" || true
+
 step "no binary files"
-# Media and test data live in $VIDCUT_TEST_DATA, never in git (AGENTS.md).
-# Git's own test decides what is binary: `--numstat` shows "-" for it. The
-# index is what a commit would hold (in CI, the checkout).
+# Media and test data live in $VIDCUT_TEST_DATA, never in git.
 empty_tree=$(git hash-object -t tree /dev/null)
 binary=$(git diff --cached --numstat "$empty_tree" | awk -F'\t' '$1 == "-" && $3 != "crates/vidcut-av/src/auto_color.safetensors" { print $3 }')
 if [[ -n "$binary" ]]; then
@@ -47,37 +48,258 @@ if [[ -n "$binary" ]]; then
 fi
 
 step "no comments in crates/"
-# Only the schema's doc comments, one-line `// SAFETY:` comments, and on a
-# public unsafe fn the `# Safety` section clippy wants, one line under its
-# heading (AGENTS.md, rule 2). This finds line-leading and trailing comments;
-# `//!X` with no space is mpv's GLSL in a string.
+# Only schema doc comments in vidcut-core protocol/model modules, one-line
+# `// SAFETY:` comments, and on a public unsafe fn a `/// # Safety` heading
+# with one doc line beneath it.
 comments=$(
-  {
-    git grep --cached -n -E '^[[:space:]]*(//([^!]|!([[:space:]]|$)|$)|/\*)' -- 'crates/*.rs' 'crates/*.wgsl' || true
-    git grep --cached -n -E '[;,{}()][[:space:]]*//([[:space:]]|$)' -- 'crates/*.rs' 'crates/*.wgsl' || true
-  } | awk '
+  LC_ALL=C xargs awk '
     {
-      split($0, a, ":"); f = a[1]; n = a[2]; t = substr($0, length(f) + length(n) + 3)
+      t = $0
+      is_lead = (t ~ /^[ \t]*(\/\/([^!]|!([ \t]|$)|$)|\/\*)/)
+      is_trail = (t ~ /[;,{}()][ \t]*\/\/([ \t]|$)/)
+      if (!is_lead && !is_trail) next
+      f = FILENAME; n = FNR
       if (t ~ /^[ \t]*\/\/ SAFETY: [^ \t]/) next
       if (f ~ /^crates\/vidcut-core\/src\/(analysis|automation|camera_raw|error|export|looks|model(\/[a-z_]+)?|ops|ops\/transition|preferences|render(\/[a-z_]+)?|request(\/[a-z_]+)?)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
       if (t ~ /^[ \t]*\/\/\/ # Safety$/) { sf = f; sn = n; next }
       if (f == sf && n == sn + 1 && t ~ /^[ \t]*\/\/\/ /) next
-      print
-    }'
+      printf "%s:%d:%s\n", f, n, t
+    }' < "$tmp_check/code_files"
 )
 if [[ -n "$comments" ]]; then
-  echo "comments in crates/ (AGENTS.md, rule 2):" >&2
+  echo "comments in crates/ (only schema doc comments, // SAFETY:, and /// # Safety + 1 line are allowed):" >&2
   printf '%s\n' "$comments" | sed 's/^/  /' >&2
   exit 1
 fi
 
+step "no Resolve or manual page refs in crates/"
+# Only file-format interop keys (otio, key_file) and published color-space /
+# tone-mapping names (DaVinci Wide Gamut, DaVinci Intermediate, TransformToneMapping::DaVinci)
+# are permitted in crates/.
+resolve_refs=$(
+  LC_ALL=C xargs awk '
+    {
+      f = FILENAME; n = FNR; line = $0
+      if (f ~ /^crates\/vidcut-core\/src\/(otio(\/.*)?|key_file)\.rs$/) next
+      low = tolower(line)
+      if (line ~ /(^|[^A-Za-z0-9_])Resolve([^A-Za-z0-9_]|$)/) {
+        printf "%s:%d: forbidden editor name: %s\n", f, n, line
+        next
+      }
+      if (low ~ /davinci/) {
+        s = low
+        gsub(/davinci[_ ]?wide[_ ]?gamut/, "", s)
+        gsub(/davinci[_ ]?intermediate/, "", s)
+        if (f ~ /^crates\/(vidcut-core\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-av\/src\/screen\/blur\/effects|vidcut\/src\/gui\/inspector\/effects)\.rs$/) {
+          gsub(/davinci/, "", s)
+        }
+        if (s ~ /davinci/) {
+          printf "%s:%d: forbidden editor name: %s\n", f, n, line
+          next
+        }
+      }
+      if (line ~ /(\(|[ \t])pp?\.[ \t]+[0-9][0-9]+/) {
+        printf "%s:%d: manual page reference in code: %s\n", f, n, line
+      }
+    }' < "$tmp_check/code_files"
+)
+if [[ -n "$resolve_refs" ]]; then
+  echo "other editor names or manual page refs in crates/:" >&2
+  printf '%s\n' "$resolve_refs" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no ffmpeg or ffprobe subprocesses"
+subprocs=$(
+  LC_ALL=C xargs awk '
+    /Command::new[ \t]*\([ \t]*"(ffmpeg|ffprobe)(\.exe)?"/ || /\.arg[ \t]*\([ \t]*"(ffmpeg|ffprobe)(\.exe)?"\)/ {
+      printf "%s:%d:%s\n", FILENAME, FNR, $0
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$subprocs" ]]; then
+  echo "ffmpeg/ffprobe subprocesses are forbidden (link FFmpeg via vidcut-av):" >&2
+  printf '%s\n' "$subprocs" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "MIT license and workspace lints"
+manifest_err=$(
+  LC_ALL=C awk '
+    BEGIN {
+      root_mit = 0; root_unsafe = 0
+      while ((getline l < "Cargo.toml") > 0) {
+        if (l ~ /^license[ \t]*=[ \t]*"MIT"/) root_mit = 1
+        if (l ~ /^unsafe_op_in_unsafe_fn[ \t]*=[ \t]*"deny"/) root_unsafe = 1
+      }
+      close("Cargo.toml")
+      if (!root_mit) print "Cargo.toml: missing workspace license = \"MIT\""
+      if (!root_unsafe) print "Cargo.toml: missing unsafe_op_in_unsafe_fn = \"deny\""
+    }
+    FNR == 1 {
+      if (prev != "") check(prev, mit, in_lints, ws_lints)
+      prev = FILENAME; mit = 0; in_lints = 0; ws_lints = 0
+    }
+    /^license\.workspace[ \t]*=[ \t]*true/ || /^license[ \t]*=[ \t]*"MIT"/ { mit = 1 }
+    /^\[lints\]/ { in_lints = 1; next }
+    /^\[/ { in_lints = 0 }
+    in_lints && /^workspace[ \t]*=[ \t]*true/ { ws_lints = 1 }
+    END { if (prev != "") check(prev, mit, in_lints, ws_lints) }
+    function check(f, m, il, wl) {
+      if (!m) printf "%s: must declare license = \"MIT\" or license.workspace = true\n", f
+      if (!wl) printf "%s: must inherit [lints] workspace = true\n", f
+    }' crates/*/Cargo.toml
+)
+if [[ -n "$manifest_err" ]]; then
+  echo "workspace manifest policy violation:" >&2
+  printf '%s\n' "$manifest_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no pre-8.0 FFmpeg code"
+old_ffmpeg=$(
+  LC_ALL=C xargs awk '
+    /ffmpeg_[4567][^0-9]/ || /LIBAVCODEC_VERSION_MAJOR[ \t]*<[ \t]*6[012][^0-9]/ {
+      printf "%s:%d:%s\n", FILENAME, FNR, $0
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$old_ffmpeg" ]]; then
+  echo "FFmpeg < 8.0 compatibility code is forbidden:" >&2
+  printf '%s\n' "$old_ffmpeg" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "crate dependency boundaries"
+dep_err=$(
+  LC_ALL=C awk '
+    FILENAME == "crates/vidcut-core/Cargo.toml" {
+      if ($0 ~ /^(ffmpeg-next|wgpu|eframe|egui|cpal|vidcut-av|vidcut)[ \t.=]/) {
+        printf "%s:%d: vidcut-core must stay pure (no FFmpeg/GPU/GUI/audio deps): %s\n", FILENAME, FNR, $0
+      }
+    }
+    FILENAME == "crates/vidcut-av/Cargo.toml" {
+      if ($0 ~ /^(eframe|egui|clap|vidcut)[ \t.=]/) {
+        printf "%s:%d: vidcut-av must not depend on GUI/CLI/app crates: %s\n", FILENAME, FNR, $0
+      }
+    }' crates/vidcut-core/Cargo.toml crates/vidcut-av/Cargo.toml
+)
+if [[ -n "$dep_err" ]]; then
+  echo "crate dependency boundary violation:" >&2
+  printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "thread spawn and vidcut- naming"
+thread_err=$(
+  LC_ALL=C xargs awk '
+    FNR == 1 { tests = 0; in_builder = 0 }
+    /^#\[cfg\(test\)\]/ { tests = 1 }
+    tests { next }
+    FILENAME ~ /\/examples\// { next }
+    FILENAME ~ /^crates\/vidcut\/src\// && FILENAME != "crates/vidcut/src/threads.rs" {
+      if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
+        printf "%s:%d: crates/vidcut must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
+      }
+    }
+    /thread::Builder::new\(\)/ { in_builder = 4 }
+    in_builder > 0 {
+      if (match($0, /\.name\("([^"]*)"/)) {
+        nm = substr($0, RSTART + 7, RLENGTH - 8)
+        if (nm !~ /^vidcut-/) {
+          printf "%s:%d: thread name \"%s\" must start with \"vidcut-\"\n", FILENAME, FNR, nm
+        }
+        in_builder = 0
+      } else {
+        in_builder--
+      }
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$thread_err" ]]; then
+  echo "thread naming or spawn policy violation:" >&2
+  printf '%s\n' "$thread_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no unbounded static map caches"
+static_cache_err=$(
+  LC_ALL=C xargs awk '
+    FNR == 1 { tests = 0; buf = ""; start = 0 }
+    /^#\[cfg\(test\)\]/ { tests = 1 }
+    tests { next }
+    /^[ \t]*(pub(\([^)]*\))?[ \t]+)?static[ \t]+[A-Z0-9_]+[ \t]*:/ {
+      buf = $0; start = FNR
+      if ($0 ~ /=/) check_buf()
+      next
+    }
+    buf != "" {
+      buf = buf " " $0
+      if ($0 ~ /=/ || FNR - start > 4) check_buf()
+    }
+    function check_buf() {
+      if (buf ~ /(Mutex|RwLock)/ && buf ~ /(HashMap|BTreeMap)</) {
+        printf "%s:%d: static mutable map forbidden (use vidcut_core::lru::Lru or ByBytes): %s\n", FILENAME, start, buf
+      }
+      buf = ""
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$static_cache_err" ]]; then
+  echo "unbounded static map cache violation:" >&2
+  printf '%s\n' "$static_cache_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no backwards-compat serde aliases"
+alias_err=$(
+  LC_ALL=C xargs awk '
+    FILENAME == "crates/vidcut-core/src/request/gui.rs" { next }
+    /#\[serde\(([^]]*[^A-Za-z0-9_])?alias[ \t]*=/ {
+      printf "%s:%d: serde(alias) backwards-compat shim forbidden: %s\n", FILENAME, FNR, $0
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$alias_err" ]]; then
+  echo "backwards-compatibility serde alias violation:" >&2
+  printf '%s\n' "$alias_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "unit tests <= 100 lines"
+long_tests=$(
+  LC_ALL=C xargs awk '
+    FNR == 1 { wait_fn = 0; in_fn = 0; depth = 0; started = 0 }
+    /^[ \t]*#\[test\]/ { wait_fn = 1; next }
+    wait_fn && /^[ \t]*#\[/ { next }
+    wait_fn && /^[ \t]*(async[ \t]+)?fn[ \t]+[A-Za-z0-9_]+/ {
+      wait_fn = 0; in_fn = 1; fn_start = FNR; depth = 0; started = 0
+      s = $0; sub(/^[ \t]*(async[ \t]+)?fn[ \t]+/, "", s); sub(/[^A-Za-z0-9_].*/, "", s); fn_name = s
+    }
+    in_fn {
+      line = $0
+      gsub(/\047([^\\\047]|\\.)*\047/, "", line)
+      gsub(/"([^"\\]|\\.)*"/, "", line)
+      o = gsub(/\{/, "{", line)
+      c = gsub(/\}/, "}", line)
+      if (o > 0) started = 1
+      depth += o - c
+      if (started && depth <= 0) {
+        len = FNR - fn_start + 1
+        if (len > 100) {
+          printf "%s:%d: test %s is %d lines (100 at most)\n", FILENAME, fn_start, fn_name, len
+        }
+        in_fn = 0
+      }
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$long_tests" ]]; then
+  echo "unit test exceeds 100 lines:" >&2
+  printf '%s\n' "$long_tests" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "short GUI text"
-# A string in the GUI has 12 words at most (AGENTS.md, rule 12). Strings are
-# read across lines, as bytes (in a UTF-8 locale gawk 5.0 misreads
-# gui/pool.rs); a char literal '"' is dropped first, and a file's tests are
-# skipped.
+# A string in the GUI has 12 words at most. Strings are read across lines as
+# bytes (in a UTF-8 locale gawk 5.0 misreads gui/pool.rs); a char literal '"'
+# is dropped first, and a file'\''s tests are skipped.
 long=$(
-  git ls-files -- 'crates/vidcut/src/gui/*.rs' \
+  grep -E '^crates/vidcut/src/gui/.*\.rs$' "$tmp_check/all_files" \
     | while IFS= read -r f; do
       LC_ALL=C awk '
         /^#\[cfg\(test\)\]/ { tests = 1 }
@@ -104,7 +326,7 @@ long=$(
     done
 )
 if [[ -n "$long" ]]; then
-  echo "GUI text over 12 words (AGENTS.md, rule 12):" >&2
+  echo "GUI text over 12 words:" >&2
   printf '%s\n' "$long" | sed 's/^/  /' >&2
   exit 1
 fi

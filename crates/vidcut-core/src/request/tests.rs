@@ -412,3 +412,27 @@ fn comp_set_image_file_participates_in_paths_mut() {
     .unwrap();
     assert!(clear.paths_mut().is_empty());
 }
+
+#[test]
+fn protocol_schema_has_unique_methods_without_other_editor_or_page_refs() {
+    let root = protocol_schema();
+    let mut seen = std::collections::HashSet::new();
+    for variant in root["oneOf"].as_array().expect("oneOf") {
+        for name in method_names(variant) {
+            assert!(!name.is_empty());
+            assert!(seen.insert(name.to_string()), "duplicate method {name}");
+        }
+    }
+    let text = serde_json::to_string(root).expect("schema json");
+    let forbidden = concat!("Re", "solve");
+    assert!(
+        !text.contains(forbidden),
+        "protocol schema mentions forbidden editor name"
+    );
+    for pat in ["(p. ", "(pp. ", " p. ", " pp. "] {
+        assert!(
+            !text.contains(pat),
+            "protocol schema contains manual page reference {pat:?}"
+        );
+    }
+}

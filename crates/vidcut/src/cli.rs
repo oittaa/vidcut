@@ -1928,4 +1928,26 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn cli_exposes_every_schema_method_without_editor_names() {
+        let root = command();
+        let forbidden = concat!("Re", "solve");
+        for m in methods() {
+            let mut cur = &root;
+            for seg in m.name.split('.') {
+                let cli_seg = cli_name(seg);
+                cur = cur
+                    .find_subcommand(&cli_seg)
+                    .unwrap_or_else(|| panic!("CLI missing subcommand for {}", m.name));
+            }
+            if let Some(about) = cur.get_about() {
+                assert!(
+                    !about.to_string().contains(forbidden),
+                    "CLI help for {} mentions forbidden name",
+                    m.name
+                );
+            }
+        }
+    }
 }
