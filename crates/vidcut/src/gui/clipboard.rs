@@ -36,6 +36,37 @@ impl Workspace {
             Clipping::Copy => "edit.copy",
             Clipping::Cut | Clipping::RippleCut => "edit.cut",
         };
+        if !self.snap.selection.ranges.is_empty() {
+            let specs: Vec<String> = self
+                .snap
+                .selection
+                .ranges
+                .iter()
+                .map(|r| format!("{}f..{}f", r.start, r.end))
+                .collect();
+            let auto_select = self.effects_page.page == Page::Edit;
+            self.send(
+                "edit.copy_ranges",
+                json!({ "ranges": specs, "auto_select": auto_select }),
+            );
+            if how != Clipping::Copy
+                && self.project().is_some_and(|p| {
+                    vidcut_core::ops::copy_ranges_on(p, &self.snap.selection.ranges, auto_select)
+                        .is_ok()
+                })
+            {
+                self.send(
+                    "edit.delete_ranges",
+                    json!({
+                        "ranges": specs,
+                        "lift": how == Clipping::Cut,
+                        "across": how == Clipping::RippleCut,
+                        "auto_select": auto_select,
+                    }),
+                );
+            }
+            return;
+        }
         if let Some((a, b)) = self.in_out_range() {
             if let Some(p) = self.project()
                 && let Ok(data) = vidcut_core::ops::copy_range_on(p, a, b, true)

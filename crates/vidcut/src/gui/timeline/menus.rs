@@ -203,7 +203,53 @@ impl Workspace {
         })
     }
 
+    pub(super) fn range_specs(&self) -> Vec<String> {
+        self.snap
+            .selection
+            .ranges
+            .iter()
+            .map(|r| format!("{}f..{}f", r.start, r.end))
+            .collect()
+    }
+
+    pub(super) fn range_menu(&mut self, ui: &mut egui::Ui) {
+        let specs = self.range_specs();
+        if specs.is_empty() {
+            return;
+        }
+        let edit = self.effects_page.page == Page::Edit;
+        if ui.button("Delete Ranges").clicked() {
+            self.send(
+                "edit.delete_ranges",
+                json!({ "ranges": specs, "lift": true, "auto_select": edit }),
+            );
+            ui.close();
+        }
+        if ui.button("Ripple Delete Ranges").clicked() {
+            self.send(
+                "edit.delete_ranges",
+                json!({ "ranges": specs, "lift": false, "across": true, "auto_select": edit }),
+            );
+            ui.close();
+        }
+        if ui.button("Copy Ranges").clicked() {
+            self.send(
+                "edit.copy_ranges",
+                json!({ "ranges": specs, "auto_select": edit }),
+            );
+            ui.close();
+        }
+        if ui.button("Clear Ranges").clicked() {
+            self.send("selection.set", json!({ "ranges": [] }));
+            ui.close();
+        }
+    }
+
     pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_core::model::Clip) {
+        if !self.snap.selection.ranges.is_empty() {
+            self.range_menu(ui);
+            ui.separator();
+        }
         let clips = if self.snap.selection.clips.contains(&c.id) {
             self.snap.selection.clips.clone()
         } else {

@@ -16,6 +16,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         Request::SubtitlesImport { .. }
         | Request::EditDelete { .. }
         | Request::EditDeleteRange { .. }
+        | Request::EditDeleteRanges { .. }
         | Request::EditCut { .. }
         | Request::EditCloseGap { .. }
         | Request::EditDeleteGaps {}

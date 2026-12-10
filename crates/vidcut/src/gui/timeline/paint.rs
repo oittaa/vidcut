@@ -1735,6 +1735,39 @@ pub fn marquee(painter: &Painter, rect: Rect) {
     );
 }
 
+pub fn selection_ranges(
+    painter: &Painter,
+    rows: &Rows,
+    scale: &Scale,
+    ranges: &[vidcut_core::request::FrameRange],
+    live: Option<(i64, i64)>,
+) {
+    let accent = theme::colors().accent;
+    let fill = accent.gamma_multiply(0.18);
+    let edge = accent.gamma_multiply(0.75);
+    let rect = rows.area;
+    for &(a, b) in ranges
+        .iter()
+        .map(|r| (r.start, r.end))
+        .chain(live)
+        .filter(|(a, b)| a < b)
+        .collect::<Vec<_>>()
+        .iter()
+    {
+        let r = Rect::from_x_y_ranges(scale.xf(a)..=scale.xf(b), rect.top()..=rect.bottom());
+        if !r.intersects(rect) {
+            continue;
+        }
+        painter.rect_filled(r, CornerRadius::ZERO, fill);
+        painter.rect_stroke(
+            r,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, edge),
+            StrokeKind::Inside,
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrimPointer {
     End,

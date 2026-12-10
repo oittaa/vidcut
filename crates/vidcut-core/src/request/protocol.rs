@@ -466,6 +466,7 @@ impl Request {
                     | Self::ServicesSetKey { .. }
                     | Self::ServicesRemoveKey { .. }
                     | Self::EditCopy { .. }
+                    | Self::EditCopyRanges { .. }
                     | Self::CacheList {}
                     | Self::CacheClear { .. }
                     | Self::VoicesList {}

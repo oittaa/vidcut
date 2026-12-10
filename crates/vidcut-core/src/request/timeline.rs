@@ -1119,3 +1119,56 @@ pub enum CacheDelete {
     /// The files with frames where the given clips show.
     Clips,
 }
+
+/// A half-open frame range `[start, end)` on the active timeline.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+pub struct FrameRange {
+    /// Inclusive start frame (`start < end`).
+    pub start: i64,
+    /// Exclusive end frame.
+    pub end: i64,
+}
+
+impl FrameRange {
+    pub fn coalesce(mut ranges: Vec<Self>) -> Vec<Self> {
+        ranges.retain(|r| r.start < r.end);
+        ranges.sort_unstable();
+        let mut out: Vec<Self> = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            if let Some(last) = out.last_mut()
+                && r.start <= last.end
+            {
+                last.end = last.end.max(r.end);
+                continue;
+            }
+            out.push(r);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FrameRange;
+
+    #[test]
+    fn frame_range_coalesce_merges_overlapping_adjacent_and_drops_empty() {
+        let input = vec![
+            FrameRange { start: 30, end: 40 },
+            FrameRange { start: 10, end: 10 },
+            FrameRange { start: 20, end: 15 },
+            FrameRange { start: 5, end: 15 },
+            FrameRange { start: 12, end: 20 },
+            FrameRange { start: 20, end: 25 },
+        ];
+        assert_eq!(
+            FrameRange::coalesce(input),
+            vec![
+                FrameRange { start: 5, end: 25 },
+                FrameRange { start: 30, end: 40 },
+            ]
+        );
+    }
+}

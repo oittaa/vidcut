@@ -2237,7 +2237,10 @@ impl Workspace {
         use Status as S;
         let decoding = decoding(&self.snap.active().hwdec);
         let open = self.project().is_some();
-        let left: Vec<Status> = open.then_some(S::Pages).into_iter().collect();
+        let left: Vec<Status> = match open {
+            true => vec![S::Pages, S::Modes],
+            false => Vec::new(),
+        };
         let right: Vec<Status> = [
             open.then_some(S::Format),
             open.then_some(S::Edited),
@@ -2252,7 +2255,14 @@ impl Workspace {
             left: &left,
             fill: Some((S::Notices, egui::Align::Min)),
             right: &right,
-            leaving: &[S::Pid, S::Decoding, S::Format, S::Edited, S::Version],
+            leaving: &[
+                S::Pid,
+                S::Decoding,
+                S::Format,
+                S::Edited,
+                S::Modes,
+                S::Version,
+            ],
             group: |s| s as u8,
         };
         let dim = |text: String| RichText::new(text).color(theme::colors().text_dim);
@@ -2276,6 +2286,7 @@ impl Workspace {
                     })
                     .response
                 }
+                S::Modes => ws.status_modes(ui),
                 S::Notices => ui.scope(|ui| ws.notices(ui)).response,
                 S::Format => {
                     let p = ws.project().expect("open");
@@ -2498,8 +2509,12 @@ impl Workspace {
             return;
         }
         self.take_timecode_paste(ctx);
+        if !ctx.input(|i| i.focused) {
+            self.release_tool_holds();
+        }
         if ctx.egui_wants_keyboard_input() {
             self.cancel_shuttle_ramp();
+            self.release_tool_holds();
             return;
         }
         if self.transcription.over {
@@ -2508,6 +2523,7 @@ impl Workspace {
         self.sync_clips_keys(ctx);
         if self.asking() {
             self.cancel_shuttle_ramp();
+            self.release_tool_holds();
             if !self.palette.open {
                 ctx.input_mut(|i| {
                     i.events.retain(|e| match e {
@@ -2940,28 +2956,57 @@ impl Workspace {
         if fired.pressed(Action::Dissolve) && !self.active_tab_empty() {
             self.send("edit.dissolve", self.dissolve_target());
         }
-        if self.effects_page.page == Page::Edit {
+        if self.effects_page.page == Page::Edit && self.timeline.drag.is_none() {
             for (action, tool) in [
                 (Action::SelectionTool, EditTool::Selection),
                 (Action::TrimTool, EditTool::Trim),
                 (Action::BladeTool, EditTool::Blade),
             ] {
                 if fired.struck(action) {
-                    let held = action != Action::BladeTool;
-                    self.timeline.tool_hold = held.then_some((action, self.timeline.tool, false));
+                    self.timeline.tool_hold = Some(super::timeline::ToolHold {
+                        action,
+                        was: self.timeline.tool,
+                        pressed: std::time::Instant::now(),
+                        acted: false,
+                    });
                     self.timeline.tool = tool;
                 }
             }
         }
-        if let Some((action, was, held)) = self.timeline.tool_hold {
-            let held = held || self.timeline.drag.is_some();
-            match super::shortcuts::held(&bindings, input, action) {
-                true => self.timeline.tool_hold = Some((action, was, held)),
-                false => {
-                    if held {
-                        self.timeline.tool = was;
-                    }
-                    self.timeline.tool_hold = None;
+        if let Some(mut hold) = self.timeline.tool_hold {
+            hold.acted = hold.acted || self.timeline.drag.is_some();
+            if input.key_pressed(Key::Escape) {
+                self.timeline.tool = hold.was;
+                self.timeline.tool_hold = None;
+            } else if super::shortcuts::held(&bindings, input, hold.action) {
+                self.timeline.tool_hold = Some(hold);
+            } else {
+                if hold.should_revert(std::time::Instant::now()) {
+                    self.timeline.tool = hold.was;
+                }
+                self.timeline.tool_hold = None;
+            }
+        }
+        if fired.struck(Action::ChangeSpeed) && !self.active_tab_empty() {
+            self.timeline.rate_stretch_hold = Some((std::time::Instant::now(), false));
+        }
+        if let Some((pressed, mut acted)) = self.timeline.rate_stretch_hold {
+            acted = acted
+                || matches!(
+                    self.timeline.drag.as_ref().map(|d| &d.drag.gesture),
+                    Some(super::timeline::gesture::Gesture::RateStretch { .. })
+                );
+            if input.key_pressed(Key::Escape) {
+                self.timeline.rate_stretch_hold = None;
+            } else if super::shortcuts::held(&bindings, input, Action::ChangeSpeed) {
+                self.timeline.rate_stretch_hold = Some((pressed, acted));
+            } else {
+                self.timeline.rate_stretch_hold = None;
+                if !acted
+                    && pressed.elapsed() < super::timeline::ToolHold::THRESHOLD
+                    && !self.snap.selection.clips.is_empty()
+                {
+                    self.trigger_change_speed();
                 }
             }
         }
@@ -3586,6 +3631,25 @@ impl Workspace {
             return;
         }
         let edit = self.effects_page.page == Page::Edit;
+        if !self.snap.selection.ranges.is_empty() {
+            let specs: Vec<String> = self
+                .snap
+                .selection
+                .ranges
+                .iter()
+                .map(|r| format!("{}f..{}f", r.start, r.end))
+                .collect();
+            self.send(
+                "edit.delete_ranges",
+                json!({
+                    "ranges": specs,
+                    "lift": lift || (gap && edit),
+                    "across": edit,
+                    "auto_select": edit,
+                }),
+            );
+            return;
+        }
         let leaves = lift || (gap && edit);
         if self.delete_edit(lift, edit) || self.delete_gap(lift) {
             return;
@@ -4071,11 +4135,94 @@ impl Workspace {
             ctx.request_repaint();
         }
     }
+
+    fn release_tool_holds(&mut self) {
+        if let Some(hold) = self.timeline.tool_hold.take()
+            && hold.should_revert(std::time::Instant::now())
+        {
+            self.timeline.tool = hold.was;
+        }
+        self.timeline.rate_stretch_hold = None;
+    }
+
+    fn trigger_change_speed(&mut self) {
+        match self.effects_page.page {
+            Page::Cut => {
+                self.timeline.picture_grab.row = true;
+                self.show_speed_tool();
+            }
+            _ => self.open_speed_dialog(),
+        }
+    }
+
+    fn status_modes(&self, ui: &mut egui::Ui) -> egui::Response {
+        let colors = theme::colors();
+        let chip = |ui: &mut egui::Ui, label: String, active: bool| {
+            let text = RichText::new(label).small().color(if active {
+                colors.text
+            } else {
+                colors.text_dim
+            });
+            egui::Frame::NONE
+                .fill(if active {
+                    colors.accent.gamma_multiply(0.35)
+                } else {
+                    colors.panel
+                })
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::symmetric(5, 1))
+                .show(ui, |ui| ui.label(text));
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if self.timeline.rate_stretch_hold.is_some() {
+                chip(ui, "Rate Stretch".to_string(), true);
+            } else if self.effects_page.page == Page::Edit {
+                let held = self.timeline.tool_hold.is_some();
+                let name = match self.timeline.tool {
+                    EditTool::Selection => "Select",
+                    EditTool::Trim => "Trim",
+                    EditTool::Blade => "Blade",
+                };
+                let label = match held {
+                    true => format!("{name} (Hold)"),
+                    false => name.to_string(),
+                };
+                chip(ui, label, held);
+            }
+            let base_ripple = match self.trim_ripple() {
+                super::timeline::edits::Ripple::Off => false,
+                super::timeline::edits::Ripple::Across => true,
+                super::timeline::edits::Ripple::Setting => {
+                    self.project().is_some_and(|p| p.settings.ripple_on)
+                }
+            };
+            if base_ripple != self.timeline.ripple_flipped {
+                chip(ui, "Ripple".to_string(), self.timeline.ripple_flipped);
+            }
+            if self.snapping() {
+                chip(ui, "Snap".to_string(), self.timeline.snap_flipped);
+            }
+            if self.linked_selection() {
+                chip(ui, "Linked".to_string(), false);
+            }
+            let n = self.snap.selection.ranges.len();
+            if n > 0 {
+                let label = match n {
+                    1 => "1 Range".to_string(),
+                    n => format!("{n} Ranges"),
+                };
+                chip(ui, label, true);
+            }
+        })
+        .response
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Pages,
+    Modes,
     Notices,
     Format,
     Edited,

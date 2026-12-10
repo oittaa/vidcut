@@ -688,7 +688,7 @@ impl Workspace {
         }
         self.silence_skips(&mut d);
         let mut open = true;
-        let (mut remove, mut cancel) = (false, false);
+        let (mut remove, mut select_ranges, mut cancel) = (false, false, false);
         let fps = self.fps().as_f64().max(1.0);
         let what = match d.clips.as_slice() {
             [one] => one.clone(),
@@ -872,6 +872,9 @@ impl Workspace {
             });
             dialog::footer(ui, |ui| {
                 remove = dialog::main_button(ui, "Remove", ready && n > 0);
+                select_ranges = ui
+                    .add_enabled(ready && n > 0, egui::Button::new("Select Ranges"))
+                    .clicked();
                 cancel = ui.button("Cancel").clicked();
                 if ready && n == 0 {
                     dialog::why(ui, "every part is kept");
@@ -881,11 +884,17 @@ impl Workspace {
         if settled && d.params() != params {
             d.keep(before);
         }
-        if remove || cancel || !open {
+        if remove || select_ranges || cancel || !open {
             self.live.skip(None);
         }
         if remove {
             self.send("edit.ripple_delete_silence", d.remove_params());
+        } else if select_ranges {
+            let specs: Vec<String> = d
+                .cut()
+                .map(|s| format!("{}f..{}f", s.start, s.end))
+                .collect();
+            self.send("selection.set", json!({ "ranges": specs }));
         } else if open && !cancel {
             self.timeline.silence = Some(d);
         }

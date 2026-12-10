@@ -223,6 +223,22 @@ pub struct ActiveDrag {
     pub preview: Preview,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolHold {
+    pub action: Action,
+    pub was: EditTool,
+    pub pressed: Instant,
+    pub acted: bool,
+}
+
+impl ToolHold {
+    pub const THRESHOLD: std::time::Duration = std::time::Duration::from_millis(180);
+
+    pub fn should_revert(self, now: Instant) -> bool {
+        self.acted || now.duration_since(self.pressed) >= Self::THRESHOLD
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowKey {
     pub timeline: Option<String>,
@@ -236,6 +252,7 @@ pub struct TimelineView {
     pub options: Options,
     pub epoch: Instant,
     pub snap_flipped: bool,
+    pub ripple_flipped: bool,
     pub scroll: f64,
     pub last_playhead: Option<i64>,
     pub rows_lift: f32,
@@ -251,6 +268,7 @@ pub struct TimelineView {
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
     pub ruler_menu: Option<bool>,
+    pub range_menu: Option<bool>,
     pub fade_dialog: Option<fades::FadeDialog>,
     pub fade_in_frames: bool,
     pub transition_frames: Option<(TrackRef, i64, i64)>,
@@ -291,7 +309,8 @@ pub struct TimelineView {
     pub boring_dialog: Option<(f64, i64)>,
     pub dynamic: Option<tools::Dynamic>,
     pub tool: EditTool,
-    pub tool_hold: Option<(Action, EditTool, bool)>,
+    pub tool_hold: Option<ToolHold>,
+    pub rate_stretch_hold: Option<(Instant, bool)>,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -327,6 +346,7 @@ impl Default for TimelineView {
             options: Options::default(),
             epoch: Instant::now(),
             snap_flipped: false,
+            ripple_flipped: false,
             scroll: 0.0,
             last_playhead: None,
             rows_lift: 0.0,
@@ -342,6 +362,7 @@ impl Default for TimelineView {
             transition: None,
             transition_menu: None,
             ruler_menu: None,
+            range_menu: None,
             fade_dialog: None,
             fade_in_frames: false,
             transition_frames: None,
@@ -384,6 +405,7 @@ impl Default for TimelineView {
             dynamic: None,
             tool: EditTool::Selection,
             tool_hold: None,
+            rate_stretch_hold: None,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -419,6 +441,7 @@ impl TimelineView {
         *self = Self {
             options: std::mem::take(&mut self.options),
             snap_flipped: self.snap_flipped,
+            ripple_flipped: self.ripple_flipped,
             fade_in_frames: self.fade_in_frames,
             normalize_last: self.normalize_last.take(),
             batch_last: self.batch_last.take(),

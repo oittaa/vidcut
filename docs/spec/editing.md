@@ -361,8 +361,11 @@
     - It also selects the edits of the linked clips, also on a track outside the box.
     - vidcut: the head of a clip at frame 0 is selected too. Ctrl adds to the selected edits. With Linked Selection off, the linked edits are not selected.
   - Edits and clips are not selected together. A click on a clip clears the selected edits, and a click on an edit clears the selected clips. Ctrl and Shift do not change this.
-  - A hold of A or T during a drag switches the tool for that drag. Release goes back to the old tool (p. 1063).
-  - A hold with no drag is a tap.
+  - A hold of A, T, or B (at least 180 ms, or while acting) returns to the previous tool on release (p. 1063).
+  - A short tap with no drag or cut keeps the chosen tool.
+  - Holding R while dragging a clip edge invokes Rate Stretch to scale speed cleanly; releasing R quickly returns, while tapping R still opens Change Clip Speed.
+  - Pressing T during a Trim or Rate Stretch drag flips Ripple on or off live.
+  - Dragging with Ctrl (or Shift+Ctrl to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
     - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.

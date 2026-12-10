@@ -528,6 +528,27 @@ pub(super) fn try_edit(
                     false => Value::Null,
                 }
             }
+            Request::EditDeleteRanges {
+                ranges,
+                lift,
+                across,
+                auto_select,
+            } => {
+                let c = ctx(p, playhead);
+                let mut resolved = Vec::with_capacity(ranges.len());
+                for r in ranges {
+                    let (a, b) = c.range(r)?;
+                    resolved.push(crate::request::FrameRange { start: a, end: b });
+                }
+                let held = *across && !*lift && ops::position_held(p);
+                let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
+                let (moved, cuts) =
+                    ops::delete_ranges_tracks(p, &resolved, ripple, *across, *auto_select)?;
+                match ripple && moved {
+                    true => past_cuts(playhead, &cuts),
+                    false => Value::Null,
+                }
+            }
             Request::EditCloseGap { at } => {
                 let at = resolve(p, at, playhead)?;
                 let gap = ops::close_gap(p, at)?;
@@ -929,6 +950,20 @@ pub(super) fn try_edit(
                 if *download && !dry_run {
                     ready_retimes(env, p, &ids)?;
                 }
+                Value::Null
+            }
+            Request::EditRateStretch {
+                clip,
+                edge,
+                to,
+                ripple,
+                across,
+                keyframes,
+            } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let to = resolve(p, to, playhead)?;
+                let fit = ops::Refit::of(p, *ripple, *across);
+                ops::speed::rate_stretch(p, &id, *edge, to, fit, *keyframes)?;
                 Value::Null
             }
             Request::SpeedSet {

@@ -1830,6 +1830,25 @@ pub fn delete_range_tracks(
     })
 }
 
+pub fn delete_ranges_tracks(
+    p: &mut Project,
+    ranges: &[crate::request::FrameRange],
+    ripple: bool,
+    across: bool,
+    auto_select: bool,
+) -> Result<(bool, Vec<(i64, i64)>)> {
+    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    if merged.is_empty() {
+        return Err(Error::usage("give at least one non-empty range"));
+    }
+    let mut moved = false;
+    for r in merged.iter().rev() {
+        moved |= delete_range_tracks(p, r.start, r.end, ripple, across, auto_select, None)?;
+    }
+    let pairs = merged.into_iter().map(|r| (r.start, r.end)).collect();
+    Ok((moved, pairs))
+}
+
 fn take_out(
     p: &mut Project,
     a: i64,
@@ -4976,6 +4995,48 @@ pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<V
     Ok(out)
 }
 
+pub fn copy_ranges_on(
+    p: &Project,
+    ranges: &[crate::request::FrameRange],
+    auto_select: bool,
+) -> Result<Vec<TrackClip>> {
+    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    if merged.is_empty() {
+        return Err(Error::usage("give at least one non-empty range"));
+    }
+    let mut q = p.clone();
+    let mut out = Vec::new();
+    for ti in 0..q.tracks.len() {
+        if q.tracks[ti].locked || (auto_select && !q.tracks[ti].auto_select) {
+            continue;
+        }
+        for r in &merged {
+            split_at(&mut q, ti, r.start);
+            split_at(&mut q, ti, r.end);
+        }
+        let t = &q.tracks[ti];
+        out.extend(
+            t.clips
+                .iter()
+                .filter(|c| {
+                    merged
+                        .iter()
+                        .any(|r| r.start <= c.start && c.end() <= r.end)
+                })
+                .map(|c| TrackClip {
+                    track: t.id.clone(),
+                    clip: c.clone(),
+                    automation: automation::of_clip(t, c),
+                }),
+        );
+    }
+    if out.is_empty() {
+        return Err(Error::invalid("no clips in those ranges"));
+    }
+    out.sort_by_key(|c| c.clip.start);
+    Ok(out)
+}
+
 pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
     let Some(first) = clips.iter().map(|c| c.clip.start).min() else {
         return Vec::new();
@@ -5322,4 +5383,55 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn delete_ranges_tracks_coalesces_and_ripples_right_to_left() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        f.ok(json!({
+            "method": "edit.delete_ranges",
+            "params": {"ranges": ["120f..150f", "20f..40f", "30f..50f"], "across": true}
+        }));
+        let clips: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(clips, vec![(0, 20, 0), (20, 70, 50), (90, 50, 150)]);
+        f.ok(json!({"method": "history.undo"}));
+        let restored: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(restored, vec![(0, 200, 0)]);
+    }
+
+    #[test]
+    fn copy_ranges_on_slices_clips_across_disjoint_ranges() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        let res = f.ok(json!({
+            "method": "edit.copy_ranges",
+            "params": {"ranges": ["20f..50f", "120f..150f"]}
+        }));
+        let got: Vec<(i64, i64, i64)> = res.result["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["start"].as_i64().unwrap(),
+                    c["duration"].as_i64().unwrap(),
+                    c["source_in"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(got, vec![(20, 30, 20), (120, 30, 120)]);
+        f.err(json!({
+            "method": "edit.copy_ranges",
+            "params": {"ranges": ["220f..250f"]}
+        }));
+    }
 }

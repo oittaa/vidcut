@@ -62,6 +62,16 @@ pub enum Gesture {
         from: i64,
         ripple: Ripple,
     },
+    RateStretch {
+        clip: String,
+        edge: Edge,
+        from: i64,
+        ripple: Ripple,
+    },
+    RangeSelect {
+        anchor: i64,
+        additive: bool,
+    },
     Roll {
         outgoing: String,
         from: i64,
@@ -246,6 +256,7 @@ pub struct Preview {
     pub fades: Option<Fades>,
     pub elastic: Option<Elastic>,
     pub note: Option<String>,
+    pub range: Option<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -423,6 +434,8 @@ pub struct Drag {
     pub fine: bool,
     pub keys: Modifiers,
     pub from_source_clip: bool,
+    pub ripple_flipped: bool,
+    pub selected_ranges: Vec<vidcut_core::request::FrameRange>,
     hover: Option<(String, Instant)>,
     blocked_since: Option<Instant>,
 }
@@ -435,6 +448,8 @@ impl Drag {
             fine: false,
             keys: Modifiers::NONE,
             from_source_clip: false,
+            ripple_flipped: false,
+            selected_ranges: Vec::new(),
             hover: None,
             blocked_since: None,
         }
@@ -602,6 +617,18 @@ impl Drag {
                 let (clip, edge, from, ripple) = (clip.clone(), *edge, *from, *ripple);
                 self.trim_preview(ctx, pos, now, &clip, edge, from, ripple)
             }
+            Gesture::RateStretch {
+                clip,
+                edge,
+                from,
+                ripple,
+            } => {
+                let (clip, edge, from, ripple) = (clip.clone(), *edge, *from, *ripple);
+                self.rate_stretch_preview(ctx, pos, &clip, edge, from, ripple)
+            }
+            Gesture::RangeSelect { anchor, additive } => {
+                range_select_preview(ctx, pos, *anchor, *additive, &self.selected_ranges)
+            }
             Gesture::Roll { outgoing, from } => {
                 roll_preview(ctx, *from + moved(ctx, self.press, pos), outgoing, *from)
             }
@@ -754,6 +781,7 @@ impl Drag {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
+        let how = effective_ripple(ctx.project, how, self.ripple_flipped);
         let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
@@ -823,8 +851,126 @@ impl Drag {
         }
     }
 
+    fn rate_stretch_preview(
+        &self,
+        ctx: &Ctx,
+        pos: Pos2,
+        id: &str,
+        edge: Edge,
+        from: i64,
+        how: Ripple,
+    ) -> Preview {
+        let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
+            return Preview::default();
+        };
+        if !can_rate_stretch(ctx.project, c) {
+            return Preview::default();
+        }
+        let how = effective_ripple(ctx.project, how, self.ripple_flipped);
+        let ripple = how.rippling(ctx.project, id);
+        let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
+        let (start, duration, target) = match edge {
+            Edge::Tail => {
+                let target = raw.max(c.start + 1);
+                (c.start, target - c.start, target)
+            }
+            Edge::Head => {
+                let target = raw.clamp(0, c.end() - 1);
+                (target, c.end() - target, target)
+            }
+        };
+        let ghost = match (edge, ripple) {
+            (Edge::Head, true) => (c.start, c.start + duration),
+            _ => (start, start + duration),
+        };
+        let cur_pct = c.constant_speed().unwrap_or(1.0).abs() * 100.0;
+        let pct = cur_pct * (c.duration.max(1) as f64 / duration.max(1) as f64);
+        let mut params = json!({
+            "clip": id,
+            "edge": if edge == Edge::Head { "head" } else { "tail" },
+            "to": target,
+        });
+        match how {
+            Ripple::Setting if ctx.project.settings.ripple_on && !ripple => {
+                params["ripple"] = json!(false);
+            }
+            _ => how.param(&mut params),
+        }
+        Preview {
+            request: (duration != c.duration)
+                .then(|| request("edit.rate_stretch", params))
+                .flatten(),
+            ghost: Some(ghost),
+            snapped,
+            delta: Some((target - from, Some(duration))),
+            row: Some(t.id.clone()),
+            note: Some(format!("{pct:.0}%")),
+            ..Preview::default()
+        }
+    }
+
     pub fn finish(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Option<Value> {
         self.update(pos, now, ctx).request
+    }
+}
+
+pub(super) fn can_rate_stretch(p: &Project, c: &vidcut_core::model::Clip) -> bool {
+    c.takes_speed()
+        && !p
+            .media(&c.media)
+            .is_some_and(vidcut_core::model::Media::is_still)
+}
+
+fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
+    if !flipped {
+        return how;
+    }
+    match how {
+        Ripple::Off => Ripple::Across,
+        Ripple::Across => Ripple::Off,
+        Ripple::Setting => {
+            if p.settings.ripple_on {
+                Ripple::Off
+            } else {
+                Ripple::Across
+            }
+        }
+    }
+}
+
+fn range_select_preview(
+    ctx: &Ctx,
+    pos: Pos2,
+    anchor: i64,
+    additive: bool,
+    existing: &[vidcut_core::request::FrameRange],
+) -> Preview {
+    let (to, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+    let (start, end) = if anchor <= to {
+        (anchor, to)
+    } else {
+        (to, anchor)
+    };
+    let mut ranges = if additive {
+        existing.to_vec()
+    } else {
+        Vec::new()
+    };
+    if start < end {
+        ranges.push(vidcut_core::request::FrameRange { start, end });
+    }
+    let merged = vidcut_core::request::FrameRange::coalesce(ranges);
+    let specs: Vec<String> = merged
+        .iter()
+        .map(|r| format!("{}f..{}f", r.start, r.end))
+        .collect();
+    Preview {
+        request: (start < end)
+            .then(|| request("selection.set", json!({ "ranges": specs })))
+            .flatten(),
+        range: (start < end).then_some((start, end)),
+        snapped,
+        ..Preview::default()
     }
 }
 
@@ -3175,5 +3321,90 @@ mod tests {
         let custom = media_mismatch_note(&p, &m, None, false, false).unwrap();
         assert!(custom.contains("23.976 vs 24 fps"));
         assert!(custom.contains("3840x2160 vs 1280x720"));
+    }
+
+    #[test]
+    fn tool_hold_reverts_after_threshold_or_action() {
+        use super::super::ToolHold;
+        use crate::gui::timeline::EditTool;
+        let now = Instant::now();
+        let fresh = ToolHold {
+            action: vidcut_core::shortcuts::Action::TrimTool,
+            was: EditTool::Selection,
+            pressed: now,
+            acted: false,
+        };
+        assert!(!fresh.should_revert(now));
+        let acted = ToolHold {
+            acted: true,
+            ..fresh
+        };
+        assert!(acted.should_revert(now));
+        assert!(fresh.should_revert(now + ToolHold::THRESHOLD));
+    }
+
+    #[test]
+    fn effective_ripple_flips_off_across_and_setting() {
+        let mut p = Project::new(Settings::default());
+        assert_eq!(effective_ripple(&p, Ripple::Off, false), Ripple::Off);
+        assert_eq!(effective_ripple(&p, Ripple::Off, true), Ripple::Across);
+        assert_eq!(effective_ripple(&p, Ripple::Across, true), Ripple::Off);
+        p.settings.ripple_on = false;
+        assert_eq!(effective_ripple(&p, Ripple::Setting, true), Ripple::Across);
+        p.settings.ripple_on = true;
+        assert_eq!(effective_ripple(&p, Ripple::Setting, true), Ripple::Off);
+    }
+
+    #[test]
+    fn rate_stretch_preview_emits_request_and_speed_note() {
+        let w = World::new();
+        let ctx = w.ctx();
+        let t0 = Instant::now();
+        let mut drag = Drag::new(
+            Gesture::RateStretch {
+                clip: "c1".into(),
+                edge: Edge::Tail,
+                from: 100,
+                ripple: Ripple::Off,
+            },
+            pos2(200.0, 150.0),
+        );
+        let preview = drag.update(pos2(400.0, 150.0), t0, &ctx);
+        assert_eq!(preview.note.as_deref(), Some("50%"));
+        assert_eq!(
+            preview.request,
+            Some(json!({
+                "method": "edit.rate_stretch",
+                "params": {
+                    "clip": "c1",
+                    "edge": "tail",
+                    "to": 200,
+                    "ripple": false
+                }
+            }))
+        );
+    }
+
+    #[test]
+    fn range_select_preview_coalesces_additive_ranges() {
+        let w = World::new();
+        let ctx = w.ctx();
+        let t0 = Instant::now();
+        let mut drag = Drag::new(
+            Gesture::RangeSelect {
+                anchor: 20,
+                additive: true,
+            },
+            pos2(40.0, 150.0),
+        );
+        drag.selected_ranges = vec![vidcut_core::request::FrameRange { start: 10, end: 30 }];
+        let preview = drag.update(pos2(200.0, 150.0), t0, &ctx);
+        assert_eq!(
+            preview.request,
+            Some(json!({
+                "method": "selection.set",
+                "params": { "ranges": ["10f..100f"] }
+            }))
+        );
     }
 }

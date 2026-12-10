@@ -177,7 +177,9 @@
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |
 | R† | Change clip speed (D48) |
-| A / T / B (Edit page) | Selection / Trim / Blade tool (§8.6) |
+| A / T / B (Edit page) | Selection / Trim / Blade tool; hold to spring-back (§8.6) |
+| R† | Tap: Change speed (D48); hold-drag clip edge: Rate Stretch |
+| Ctrl+drag / Shift+Ctrl+drag | Select or add timeline frame ranges (Edit page) |
 | Shift+T | Crop handles on the selected clip, on or off (§8.15) |
 | Shift+` | The handles of the viewer's tool, off or on (§8.16) |
 | F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |

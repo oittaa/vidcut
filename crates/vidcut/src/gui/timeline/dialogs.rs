@@ -123,15 +123,6 @@ impl Workspace {
                 self.open_fade_dialog();
             }
         }
-        if fired.pressed(Action::ChangeSpeed) && !self.snap.selection.clips.is_empty() {
-            match self.effects_page.page {
-                Page::Cut => {
-                    self.timeline.picture_grab.row = true;
-                    self.show_speed_tool();
-                }
-                _ => self.open_speed_dialog(),
-            }
-        }
         if fired.pressed(Action::DynamicTrim) {
             self.toggle_dynamic();
         }
@@ -532,7 +523,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_speed_dialog(&mut self) {
+    pub(in crate::gui) fn open_speed_dialog(&mut self) {
         let Some(p) = self.project() else {
             return;
         };
