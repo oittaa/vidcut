@@ -75,6 +75,8 @@ pub enum ClipView {
     /// Its color, with its first frame at its start and its last frame at
     /// its end. A short clip shows only its first frame.
     Thumbnail,
+    /// Horizontal strip of representative per-frame colors sampled across the clip.
+    ColorStrip,
     /// Only its color.
     None,
 }

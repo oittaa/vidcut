@@ -512,6 +512,7 @@ pub(super) fn clip_view_items(ui: &mut egui::Ui, view: &mut ClipView) {
     for (v, name) in [
         (ClipView::Filmstrip, "Filmstrip"),
         (ClipView::Thumbnail, "Thumbnail"),
+        (ClipView::ColorStrip, "Color Strip"),
         (ClipView::None, "None"),
     ] {
         ui.radio_value(view, v, name);

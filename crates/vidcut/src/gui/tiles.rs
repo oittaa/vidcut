@@ -30,6 +30,8 @@ const FAILED_KEPT: usize = 4096;
 
 const BLOCKS_KEPT: usize = 8;
 
+const STRIPS_KEPT: usize = 512;
+
 const STAND_INS: u32 = 0;
 
 const STAND_INS_JOB: i64 = -1;
@@ -102,9 +104,73 @@ impl Seen {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColorStrip {
+    pub samples: Vec<(i64, [u8; 3])>,
+}
+
+impl ColorStrip {
+    pub fn sample_color(&self, frame: i64) -> Option<[u8; 3]> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        match self.samples.binary_search_by_key(&frame, |(f, _)| *f) {
+            Ok(i) => Some(self.samples[i].1),
+            Err(0) => Some(self.samples[0].1),
+            Err(i) if i >= self.samples.len() => Some(self.samples[self.samples.len() - 1].1),
+            Err(i) => {
+                let (f0, c0) = self.samples[i - 1];
+                let (f1, c1) = self.samples[i];
+                let span = (f1 - f0).max(1) as f32;
+                let t = ((frame - f0) as f32 / span).clamp(0.0, 1.0);
+                let lerp = |a: u8, b: u8| {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                Some([lerp(c0[0], c1[0]), lerp(c0[1], c1[1]), lerp(c0[2], c1[2])])
+            }
+        }
+    }
+}
+
+pub fn average_rgb(image: &Image) -> [u8; 3] {
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    let mut all_sum = [0u64; 3];
+    let mut all_count = 0u64;
+    for px in image.rgba.as_chunks::<4>().0 {
+        all_sum[0] += u64::from(px[0]);
+        all_sum[1] += u64::from(px[1]);
+        all_sum[2] += u64::from(px[2]);
+        all_count += 1;
+        if px[3] >= 16 {
+            sum[0] += u64::from(px[0]);
+            sum[1] += u64::from(px[1]);
+            sum[2] += u64::from(px[2]);
+            count += 1;
+        }
+    }
+    let (s, n) = if count > 0 {
+        (sum, count)
+    } else if all_count > 0 {
+        (all_sum, all_count)
+    } else {
+        return [0, 0, 0];
+    };
+    [(s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8]
+}
+
+pub fn strip_from_samples(mut samples: Vec<(i64, [u8; 3])>) -> ColorStrip {
+    samples.sort_by_key(|(f, _)| *f);
+    samples.dedup_by_key(|(f, _)| *f);
+    ColorStrip { samples }
+}
+
 struct Kept {
     texture: egui::TextureHandle,
     bytes: usize,
+    avg: [u8; 3],
 }
 
 #[derive(Default)]
@@ -125,9 +191,11 @@ struct Queue {
 
 pub struct Tiles {
     kept: HashMap<String, BTreeMap<(u32, i64), Kept>>,
+    strips: RefCell<Lru<String, Arc<ColorStrip>, STRIPS_KEPT>>,
     used: Uncapped<TileKey, u64>,
     versions: HashMap<String, Seen>,
     epochs: HashMap<String, u64>,
+    thumbs_ready: HashSet<String>,
     clock: u64,
     bytes: usize,
     budget: usize,
@@ -147,9 +215,11 @@ impl Tiles {
         let (sender, results) = channel();
         let mut tiles = Self {
             kept: HashMap::new(),
+            strips: RefCell::new(Lru::new()),
             used: Uncapped::new(),
             versions: HashMap::new(),
             epochs: HashMap::new(),
+            thumbs_ready: HashSet::new(),
             clock: 0,
             bytes: 0,
             budget: MEMORY,
@@ -192,7 +262,35 @@ impl Tiles {
         }
     }
 
-    pub fn begin_frame(&mut self, ctx: &egui::Context, p: Option<&Project>) {
+    pub fn prune_thumbs_ready(&mut self, thumbs: &HashSet<String>) {
+        self.thumbs_ready.retain(|id| thumbs.contains(id));
+    }
+
+    pub fn begin_frame(
+        &mut self,
+        ctx: &egui::Context,
+        p: Option<&Project>,
+        thumbs: &HashSet<String>,
+    ) {
+        self.prune_thumbs_ready(thumbs);
+        let newly_ready: Vec<String> = thumbs
+            .iter()
+            .filter(|id| !self.thumbs_ready.contains(*id))
+            .cloned()
+            .collect();
+        if !newly_ready.is_empty() {
+            let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            let mut strips = self.strips.borrow_mut();
+            for id in &newly_ready {
+                w.failed.remove(&TileKey {
+                    media: id.clone(),
+                    frame: STAND_INS_JOB,
+                    height: STAND_INS,
+                });
+                strips.remove(id);
+                self.thumbs_ready.insert(id.clone());
+            }
+        }
         if !self.started {
             self.started = true;
             for n in 0..WORKERS {
@@ -232,7 +330,13 @@ impl Tiles {
                 egui::TextureOptions::LINEAR,
             );
             let bytes = image.rgba.len();
-            let kept = Kept { texture, bytes };
+            let avg = average_rgb(&image);
+            let kept = Kept {
+                texture,
+                bytes,
+                avg,
+            };
+            self.strips.borrow_mut().remove(&key.media);
             if let Some(old) = self
                 .kept
                 .entry(key.media.clone())
@@ -245,6 +349,69 @@ impl Tiles {
             self.used.insert(key, self.clock);
         }
         self.evict();
+    }
+
+    pub fn color_strip(&self, p: &Project, m: &Media) -> Option<Arc<ColorStrip>> {
+        if let Some(strip) = self.strips.borrow_mut().get(&m.id).cloned() {
+            return Some(strip);
+        }
+        let samples: Vec<(i64, [u8; 3])> = self
+            .kept
+            .get(&m.id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|((_, frame), k)| (*frame, k.avg))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ready = self.disk && self.thumbs_ready.contains(&m.id);
+        if ready {
+            let has_standins = self.kept.get(&m.id).is_some_and(|k| {
+                k.range((STAND_INS, i64::MIN)..=(STAND_INS, i64::MAX))
+                    .next()
+                    .is_some()
+            });
+            if !has_standins {
+                self.thumbs(p, m, true);
+                return (!samples.is_empty()).then(|| Arc::new(strip_from_samples(samples)));
+            }
+            if samples.is_empty() {
+                return None;
+            }
+            let strip = Arc::new(strip_from_samples(samples));
+            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+            return Some(strip);
+        }
+        let total = p.media_frames(m).max(1);
+        let aspect = media_aspect(m).unwrap_or(16.0 / 9.0);
+        let h = 36u32;
+        let w = ((h as f32 * aspect).round() as u32).clamp(16, 128);
+        let mut all_present = true;
+        let mut prev = -1i64;
+        for i in 0..6i64 {
+            let frame = if total <= 1 { 0 } else { (i * (total - 1)) / 5 };
+            if frame == prev {
+                continue;
+            }
+            prev = frame;
+            let key = TileKey {
+                media: m.id.clone(),
+                frame,
+                height: h,
+            };
+            if self.want(&key, || self.job(p, m, &key, w)).is_none() {
+                all_present = false;
+            }
+        }
+        if samples.is_empty() {
+            return None;
+        }
+        let strip = Arc::new(strip_from_samples(samples));
+        if all_present {
+            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+        }
+        Some(strip)
     }
 
     pub fn want(
@@ -463,6 +630,8 @@ impl Tiles {
 
     fn forget(&mut self, media: &str) {
         *self.epochs.entry(media.to_string()).or_default() += 1;
+        self.thumbs_ready.remove(media);
+        self.strips.borrow_mut().remove(media);
         let mut key = TileKey {
             media: media.to_string(),
             frame: 0,
@@ -817,5 +986,90 @@ mod tests {
         assert_eq!(tile_height(36.0), 48);
         assert_eq!(tile_height(48.0), 48);
         assert_eq!(tile_height(49.0), 64);
+    }
+
+    #[test]
+    fn color_strip_samples_and_interpolates_by_source_frame() {
+        let img = |r: u8, g: u8, b: u8| Image {
+            width: 2,
+            height: 1,
+            rgba: vec![r, g, b, 255, r, g, b, 255],
+        };
+        let strip = strip_from_samples(vec![
+            (100, average_rgb(&img(0, 100, 200))),
+            (0, average_rgb(&img(100, 0, 0))),
+        ]);
+        assert_eq!(strip.sample_color(-10), Some([100, 0, 0]));
+        assert_eq!(strip.sample_color(0), Some([100, 0, 0]));
+        assert_eq!(strip.sample_color(50), Some([50, 50, 100]));
+        assert_eq!(strip.sample_color(100), Some([0, 100, 200]));
+        assert_eq!(strip.sample_color(200), Some([0, 100, 200]));
+    }
+
+    #[test]
+    fn color_strip_keeps_requesting_missing_fallback_frames_without_caching() {
+        let mut tiles = Tiles::new(&Thumbnails { disk_cache: false });
+        let p = Project::new(vidcut_core::model::Settings::default());
+        let m: Media = serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "name": "clip.mp4",
+            "path": "clip.mp4",
+            "size": 100,
+            "mtime_ns": 0,
+            "info": {
+                "format": "mp4",
+                "duration": 10.0,
+                "start_time": 0.0,
+                "video": {
+                    "codec": "h264",
+                    "width": 1920,
+                    "height": 1080,
+                    "sar": [1, 1],
+                    "pix_fmt": "yuv420p",
+                    "fps": "30",
+                    "vfr": false,
+                    "first_pts": 0.0,
+                    "duration": 10.0,
+                    "rotation": 0,
+                },
+                "audio": [],
+            }
+        }))
+        .unwrap();
+        let ctx = egui::Context::default();
+        let tex = ctx.load_texture(
+            "t",
+            egui::ColorImage::example(),
+            egui::TextureOptions::LINEAR,
+        );
+        tiles.kept.entry("m1".into()).or_default().insert(
+            (36, 0),
+            Kept {
+                texture: tex,
+                bytes: 4,
+                avg: [10, 20, 30],
+            },
+        );
+        let strip = tiles.color_strip(&p, &m).unwrap();
+        assert_eq!(strip.sample_color(50), Some([10, 20, 30]));
+        assert!(tiles.strips.borrow().peek("m1").is_none());
+        let requested: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
+        assert_eq!(requested, vec![59, 119, 179, 239, 299]);
+        tiles.end_frame();
+        assert!(tiles.color_strip(&p, &m).is_some());
+        let requested2: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
+        assert_eq!(requested2, vec![59, 119, 179, 239, 299]);
+    }
+
+    #[test]
+    fn forget_and_prune_clear_thumbs_ready() {
+        let mut tiles = Tiles::new(&Thumbnails::default());
+        tiles.thumbs_ready.insert("m1".into());
+        tiles.thumbs_ready.insert("m2".into());
+        tiles.forget("m1");
+        assert!(!tiles.thumbs_ready.contains("m1"));
+        assert!(tiles.thumbs_ready.contains("m2"));
+        tiles.prune_thumbs_ready(&HashSet::new());
+        assert!(tiles.thumbs_ready.is_empty());
     }
 }

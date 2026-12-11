@@ -397,6 +397,8 @@ impl Rows {
             let others: f32 = heights.iter().sum::<f32>() - heights[b];
             heights[b] = if fit && total > room {
                 (room - others).floor().max(min)
+            } else if !fit {
+                want[b].min(room.max(min))
             } else {
                 want[b]
             };
@@ -1417,6 +1419,22 @@ mod tests {
         assert!(out_t.bottom() < auto_t.top());
         assert_eq!(out_t.left(), auto_t.left());
         assert_eq!(out_t.right(), auto_t.right());
+    }
+
+    #[test]
+    fn rows_stack_keeps_readable_heights_and_overflows_when_fit_is_false() {
+        let rows = Rows::stack(
+            &[("V2", 80.0, 0.0), ("V1", 130.0, 0.25), ("A1", 60.0, 0.0)],
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 180.0)),
+            22.0,
+            6.0,
+            None,
+            false,
+        );
+        assert_eq!(rows.get("V2").unwrap().rect.rect.height().round(), 79.0);
+        assert_eq!(rows.get("V1").unwrap().rect.rect.height().round(), 129.0);
+        assert_eq!(rows.get("A1").unwrap().rect.rect.height().round(), 59.0);
+        assert!(rows.overflow(6.0) > 0.0);
     }
 }
 

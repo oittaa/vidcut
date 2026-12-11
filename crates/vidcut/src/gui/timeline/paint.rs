@@ -108,6 +108,7 @@ pub struct Assets<'a> {
     pub pointer: Option<Pos2>,
     pub fading: Option<&'a str>,
     pub elastic_view: Option<&'a str>,
+    pub hovered_media: Option<&'a str>,
 }
 
 pub type Placed = HashMap<String, Vec<(i64, usize)>>;
@@ -768,22 +769,23 @@ fn clip(
         );
     }
     let width = x1 - x0;
-    if look.clip_view != ClipView::None
-        && enabled
-        && !offline
-        && has_picture
-        && video.height() >= 24.0
-        && width > 24.0
-    {
+    let enough_size = match look.clip_view {
+        ClipView::ColorStrip => video.height() >= 6.0 && width >= 4.0,
+        _ => video.height() >= 24.0 && width > 24.0,
+    };
+    if look.clip_view != ClipView::None && enabled && !offline && has_picture && enough_size {
         let inner = video.shrink2(vec2(1.0, 1.0));
         match look.clip_view {
             ClipView::Thumbnail => thumbnails(&painter, inner, p, c, assets),
+            ClipView::ColorStrip => color_strip(&painter, inner, scale, p, c, assets),
             _ => filmstrip(&painter, inner, scale, p, c, assets),
         }
         if let Some(t) = tint {
             painter.rect_filled(parted(video), corners, t.gamma_multiply(0.35));
         }
-        if let Some(tex) = assets.titles.get(c.id.as_str()) {
+        if look.clip_view != ClipView::ColorStrip
+            && let Some(tex) = assets.titles.get(c.id.as_str())
+        {
             let inner = video.shrink2(vec2(1.0, 1.0));
             let aspect = p.width() as f32 / p.height().max(1) as f32;
             let w = (inner.height() * aspect).min(inner.width());
@@ -973,6 +975,13 @@ fn clip(
             Rect::from_x_y_ranges(x0..=x1, rect.y_range()),
             CornerRadius::same(2),
             Stroke::new(2.0, theme::colors().accent),
+            StrokeKind::Inside,
+        );
+    } else if !c.media.is_empty() && assets.hovered_media == Some(c.media.as_str()) {
+        painter.rect_stroke(
+            Rect::from_x_y_ranges(x0..=x1, rect.y_range()),
+            CornerRadius::same(2),
+            Stroke::new(2.0, theme::colors().accent.gamma_multiply(0.85)),
             StrokeKind::Inside,
         );
     }
@@ -1327,6 +1336,53 @@ fn thumbnails(painter: &Painter, rect: Rect, p: &Project, c: &Clip, assets: &Ass
                 Color32::from_white_alpha(225),
             );
         }
+    }
+}
+
+fn color_strip(
+    painter: &Painter,
+    rect: Rect,
+    scale: &Scale,
+    p: &Project,
+    c: &Clip,
+    assets: &Assets,
+) {
+    if let Some(tiles) = assets.tiles
+        && let Some(media) = assets.pool.get(c.media.as_str())
+        && let Some(strip) = tiles.color_strip(p, media)
+    {
+        let clip_rect = painter.clip_rect().intersect(rect);
+        let step = 3.0f32;
+        let mut x = rect.left().max(clip_rect.left());
+        let right = rect.right().min(clip_rect.right());
+        let pace = c.pace();
+        while x < right {
+            let x_end = (x + step).min(right);
+            let t_frame = (scale.frame(0.5 * (x + x_end)).round() as i64)
+                .clamp(c.start, (c.end() - 1).max(c.start));
+            let src_frame = c.source_in + pace.offset(t_frame - c.start);
+            if let Some([r, g, b]) = strip.sample_color(src_frame) {
+                let band = Rect::from_x_y_ranges(x..=x_end, rect.y_range());
+                painter.rect_filled(band, CornerRadius::ZERO, Color32::from_rgb(r, g, b));
+            }
+            x += step;
+        }
+    }
+    let marker_h = (rect.height() * 0.25).clamp(2.0, 4.0);
+    let draw_pip = |at_frame: i64, color_name: &str| {
+        if at_frame >= c.start && at_frame < c.end() {
+            let mx = scale.xf(at_frame);
+            if mx >= rect.left() && mx <= rect.right() {
+                let pip = Rect::from_min_size(pos2(mx - 1.0, rect.top()), vec2(2.0, marker_h));
+                painter.rect_filled(pip, CornerRadius::ZERO, marker_color(color_name));
+            }
+        }
+    };
+    for mk in &p.markers {
+        draw_pip(mk.at, &mk.color);
+    }
+    for (mk, tl_at, _, _) in vidcut_core::ops::index::clip_marker_instances(p, c) {
+        draw_pip(tl_at, &mk.color);
     }
 }
 

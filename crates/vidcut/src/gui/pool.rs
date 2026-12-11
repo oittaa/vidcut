@@ -23,7 +23,7 @@ const TILE_FULL: egui::Vec2 = egui::Vec2::new(TILE.x, TILE.y + 30.0);
 const TILE_GAP: f32 = 8.0;
 const LIST_LEAST: f32 = 60.0;
 const POSTER_PART: i64 = 48;
-const LIST_COLUMNS: [&str; 9] = [
+const LIST_COLUMNS: [&str; 10] = [
     "Name",
     "Duration",
     "Date",
@@ -33,6 +33,7 @@ const LIST_COLUMNS: [&str; 9] = [
     "Audio",
     "Proxy",
     "Color",
+    "Clips",
 ];
 const LIST_GAP: Vec2 = Vec2::new(12.0, 4.0);
 const STRIP_HEIGHT: f32 = 54.0;
@@ -48,6 +49,12 @@ const CARD_LINES: [f32; 3] = [28.0, 50.0, 72.0];
 const CLUSTER_HEADING: f32 = 26.0;
 const NO_VALUE: &str = "---";
 
+type UsageCache = (
+    Arc<Project>,
+    String,
+    Arc<std::collections::HashMap<String, usize>>,
+);
+
 #[derive(Default)]
 pub(super) struct BinsUi {
     pub(super) targets: Vec<(Rect, String)>,
@@ -60,6 +67,57 @@ pub(super) struct BinsUi {
     list: Option<ListLayout>,
     places: Vec<Rect>,
     boxing: Option<Boxing>,
+    usage: Option<UsageCache>,
+}
+
+pub(in crate::gui) fn format_khz(rate: u32) -> String {
+    if rate.is_multiple_of(1000) {
+        format!("{}", rate / 1000)
+    } else {
+        let s = format!("{:.1}", f64::from(rate) / 1000.0);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn can_expand(p: &Project, id: &str) -> bool {
+    p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
+}
+
+pub(super) fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
+    let mut counts = std::collections::HashMap::new();
+    let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
+    for track in &p.tracks {
+        for clip in track.every_clip() {
+            if clip.media.is_empty() {
+                continue;
+            }
+            if let Some(link) = clip.link
+                && !seen_links.insert((link, clip.media.clone()))
+            {
+                continue;
+            }
+            *counts.entry(clip.media.clone()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+impl BinsUi {
+    fn usage_map(
+        &mut self,
+        project: &Arc<Project>,
+    ) -> Arc<std::collections::HashMap<String, usize>> {
+        let tl_id = project.timeline().map_or("", |t| t.id.as_str());
+        if let Some((cached_p, cached_tl, counts)) = &self.usage
+            && Arc::ptr_eq(cached_p, project)
+            && cached_tl == tl_id
+        {
+            return Arc::clone(counts);
+        }
+        let counts = Arc::new(media_usage(project));
+        self.usage = Some((project.clone(), tl_id.to_string(), Arc::clone(&counts)));
+        counts
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +131,7 @@ enum ListRow<'a> {
     Header,
     Bin(&'a str),
     Media(&'a Media),
+    AudioStream(&'a Media, usize),
 }
 
 impl<'a> ListRow<'a> {
@@ -81,14 +140,16 @@ impl<'a> ListRow<'a> {
             Self::Header => 0,
             Self::Bin(_) => 1,
             Self::Media(_) => 2,
+            Self::AudioStream(..) => 3,
         }
     }
 
-    fn id(self) -> (&'static str, &'a str) {
+    fn id(self) -> (&'static str, &'a str, usize) {
         match self {
-            Self::Header => ("header", ""),
-            Self::Bin(b) => ("bin", b),
-            Self::Media(m) => ("media", &m.id),
+            Self::Header => ("header", "", 0),
+            Self::Bin(b) => ("bin", b, 0),
+            Self::Media(m) => ("media", &m.id, 0),
+            Self::AudioStream(m, s) => ("stream", &m.id, s),
         }
     }
 }
@@ -96,7 +157,7 @@ impl<'a> ListRow<'a> {
 #[derive(Clone, Copy, PartialEq)]
 struct ListSizes {
     columns: [f32; LIST_COLUMNS.len()],
-    rows: [f32; 3],
+    rows: [f32; 4],
 }
 
 impl ListSizes {
@@ -104,7 +165,7 @@ impl ListSizes {
         let size = ui.spacing().interact_size;
         Self {
             columns: [size.x; LIST_COLUMNS.len()],
-            rows: [size.y; 3],
+            rows: [size.y; 4],
         }
     }
 }
@@ -114,6 +175,7 @@ struct ListLayout {
     bin: String,
     search: String,
     sort: (PoolSort, bool),
+    open: Vec<String>,
     scale: f32,
     sizes: ListSizes,
 }
@@ -558,6 +620,7 @@ impl Workspace {
             ui.painter().rect_filled(line, 0.0, theme::colors().accent);
         }
         self.hover = None;
+        let prev_pool_hover = self.pool_hovered_media.take();
         self.bins.targets.clear();
         self.bins.area = Some(ui.max_rect());
         let press = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_pressed()));
@@ -681,7 +744,7 @@ impl Workspace {
             None => Default::default(),
         };
         if let Some(p) = project {
-            (self.bins.open).retain(|id| p.clip_mattes(id).next().is_some());
+            (self.bins.open).retain(|id| can_expand(p, id));
         }
         let open = &self.bins.open;
         let media: Vec<&Media> = match (project, snap.pool.view) {
@@ -782,6 +845,9 @@ impl Workspace {
             ui.ctx().request_repaint();
         }
         self.rename_bin_window(ui.ctx());
+        if self.pool_hovered_media != prev_pool_hover {
+            ui.ctx().request_repaint();
+        }
     }
 
     fn pooled_compounds(&mut self, ui: &mut egui::Ui, p: &Project, bin: &str) -> bool {
@@ -1319,12 +1385,24 @@ impl Workspace {
 
     fn folder_row(&mut self, ui: &mut egui::Ui, p: &Project, path: &str) {
         let count = p.pool_media().filter(|m| within(&m.bin, path)).count();
-        let r = ui
-            .selectable_label(
-                false,
-                format!("📁 {}   {count} clip(s)", elide(leaf(path), 60)),
+        let used = self
+            .project_shared()
+            .map(|proj| self.bins.usage_map(&proj))
+            .unwrap_or_default();
+        let used_clips: usize = p
+            .pool_media()
+            .filter(|m| within(&m.bin, path))
+            .map(|m| used.get(&m.id).copied().unwrap_or(0))
+            .sum();
+        let label = if used_clips > 0 {
+            format!(
+                "📁 {}   {count} item(s) · {used_clips} used",
+                elide(leaf(path), 54)
             )
-            .interact(Sense::drag());
+        } else {
+            format!("📁 {}   {count} clip(s)", elide(leaf(path), 60))
+        };
+        let r = ui.selectable_label(false, label).interact(Sense::drag());
         self.drop_highlight(ui, r.rect, path);
         self.bin_interaction(&r, path);
     }
@@ -1898,14 +1976,17 @@ impl Workspace {
         let Some(project) = self.project_shared() else {
             return;
         };
+        let usage = self.bins.usage_map(&project);
         let (bin, search) = (self.snap.pool.bin.clone(), self.search.clone());
         let sort = (self.snap.pool.sort, self.snap.pool.descending);
+        let open_now = self.bins.open.clone();
         let scale = ui.ctx().pixels_per_point();
         let measured_for = |l: &&ListLayout| {
             Arc::ptr_eq(&l.project, &project)
                 && l.bin == bin
                 && l.search == search
                 && l.sort == sort
+                && l.open == open_now
                 && l.scale == scale
         };
         let fresh = self
@@ -1919,41 +2000,42 @@ impl Workspace {
             .unwrap_or_else(|| ListSizes::least(ui));
         let origin = ui.cursor().min;
         let top = origin.y - ui.max_rect().top();
-        let [header, bin_height, media_height] = sizes.rows;
-        let bins_top = header + LIST_GAP.y;
-        let media_top = bins_top + folders.len() as f32 * (bin_height + LIST_GAP.y);
-        let (headers, bins, medias) = match fresh {
-            Some(_) => {
-                let view = viewport.y_range();
-                (
-                    shown(view, top, header + LIST_GAP.y, 1),
-                    shown(view, top + bins_top, bin_height + LIST_GAP.y, folders.len()),
-                    shown(
-                        view,
-                        top + media_top,
-                        media_height + LIST_GAP.y,
-                        media.len(),
-                    ),
-                )
+        let mut flat: Vec<ListRow<'_>> = Vec::with_capacity(1 + folders.len() + media.len());
+        flat.push(ListRow::Header);
+        flat.extend(folders.iter().map(|b| ListRow::Bin(b)));
+        for &m in media {
+            flat.push(ListRow::Media(m));
+            if m.info.audio.len() > 1 && open_now.contains(&m.id) {
+                for s in 0..m.info.audio.len() {
+                    flat.push(ListRow::AudioStream(m, s));
+                }
             }
-            None => (0..1, 0..folders.len(), 0..media.len()),
-        };
-        let rows = headers
-            .map(|_| (0, 0.0, ListRow::Header))
-            .chain(bins.map(|i| {
-                let y = bins_top + i as f32 * (bin_height + LIST_GAP.y);
-                (1 + i, y, ListRow::Bin(&folders[i]))
-            }))
-            .chain(medias.map(|i| {
-                let y = media_top + i as f32 * (media_height + LIST_GAP.y);
-                (1 + folders.len() + i, y, ListRow::Media(media[i]))
-            }));
+        }
         let width =
             sizes.columns.iter().sum::<f32>() + (LIST_COLUMNS.len() - 1) as f32 * LIST_GAP.x;
+        let mut y_acc = 0.0f32;
+        let mut positioned: Vec<(usize, f32, f32, ListRow<'_>)> = Vec::with_capacity(flat.len());
+        self.bins.places.clear();
+        for (idx, row) in flat.into_iter().enumerate() {
+            let h = sizes.rows[row.kind()];
+            if matches!(row, ListRow::Media(_)) {
+                self.bins.places.push(Rect::from_min_size(
+                    origin + vec2(0.0, y_acc),
+                    vec2(width, h),
+                ));
+            }
+            positioned.push((idx, y_acc, h, row));
+            y_acc += h + LIST_GAP.y;
+        }
+        let total_h = (y_acc - LIST_GAP.y).max(0.0);
+        let view = viewport.y_range();
         let mut measured = ListSizes::least(ui);
-        for (r, y, row) in rows {
+        for (r, y, height, row) in positioned {
+            let screen_top = top + y;
+            if fresh.is_some() && (screen_top + height < view.min || screen_top > view.max) {
+                continue;
+            }
             let kind = row.kind();
-            let height = sizes.rows[kind];
             let at = origin + vec2(0.0, y);
             if r % 2 == 1 {
                 let stripe = Rect::from_min_size(at, vec2(width, height));
@@ -1969,7 +2051,7 @@ impl Workspace {
                     .max_rect(cell)
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 let rect = ui
-                    .scope_builder(builder, |ui| self.list_cell(ui, p, row, c))
+                    .scope_builder(builder, |ui| self.list_cell(ui, p, row, c, &usage))
                     .response
                     .rect;
                 measured.columns[c] = measured.columns[c].max(rect.width());
@@ -1986,24 +2068,22 @@ impl Workspace {
                 bin,
                 search,
                 sort,
+                open: open_now,
                 scale,
                 sizes: measured,
             });
         }
-        self.bins.places = (0..media.len())
-            .map(|i| {
-                let y = media_top + i as f32 * (media_height + LIST_GAP.y);
-                Rect::from_min_size(origin + vec2(0.0, y), vec2(width, media_height))
-            })
-            .collect();
-        let height = match media.len() {
-            0 => media_top - LIST_GAP.y,
-            n => media_top + n as f32 * (media_height + LIST_GAP.y) - LIST_GAP.y,
-        };
-        ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, height)));
+        ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(width, total_h)));
     }
 
-    fn list_cell(&mut self, ui: &mut egui::Ui, p: &Project, row: ListRow, c: usize) {
+    fn list_cell(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        row: ListRow,
+        c: usize,
+        usage: &std::collections::HashMap<String, usize>,
+    ) {
         match row {
             ListRow::Header => {
                 let view = &self.snap.pool;
@@ -2041,23 +2121,79 @@ impl Workspace {
                 }
                 1 => {
                     let count = p.pool_media().filter(|m| within(&m.bin, b)).count();
-                    ui.label(dim(format!("{count} clip(s)")));
+                    ui.label(dim(format!("{count} item(s)")));
+                }
+                9 => {
+                    let used: usize = p
+                        .pool_media()
+                        .filter(|m| within(&m.bin, b))
+                        .map(|m| usage.get(&m.id).copied().unwrap_or(0))
+                        .sum();
+                    let label = match used {
+                        0 => "-".into(),
+                        n => n.to_string(),
+                    };
+                    ui.label(dim(label));
                 }
                 _ => {
                     ui.label("");
                 }
             },
-            ListRow::Media(m) => self.media_cell(ui, m, c),
+            ListRow::Media(m) => self.media_cell(ui, m, c, usage),
+            ListRow::AudioStream(m, s) => self.stream_cell(ui, p, m, s, c),
         }
     }
 
-    fn media_cell(&mut self, ui: &mut egui::Ui, m: &Media, c: usize) {
+    fn stream_cell(&mut self, ui: &mut egui::Ui, p: &Project, m: &Media, stream: usize, c: usize) {
+        let Some(a) = m.info.audio.get(stream) else {
+            return;
+        };
+        match c {
+            0 => {
+                let label = format!("    ↳ Stream {} (A{})", stream + 1, stream + 1);
+                let resp = ui
+                    .selectable_label(false, dim(label))
+                    .interact(Sense::drag());
+                if resp.drag_started()
+                    && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
+                {
+                    self.start_media_stream_drag(
+                        (&m.id, marked(p, m)),
+                        Vec::new(),
+                        0,
+                        Some(stream as u32),
+                        press,
+                    );
+                }
+            }
+            6 => {
+                let text = format!(
+                    "{} {} ch {} kHz",
+                    a.codec,
+                    a.channels,
+                    format_khz(a.sample_rate)
+                );
+                ui.label(dim(text));
+            }
+            _ => {
+                ui.label("");
+            }
+        }
+    }
+
+    fn media_cell(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Media,
+        c: usize,
+        usage: &std::collections::HashMap<String, usize>,
+    ) {
         let video = m.info.video.as_ref();
         match c {
             0 => {
                 let selected = self.snap.selection.media.contains(&m.id);
-                let mattes = m.matte.is_none()
-                    && (self.project()).is_some_and(|p| p.clip_mattes(&m.id).next().is_some());
+                let expandable =
+                    m.matte.is_none() && (self.project()).is_some_and(|p| can_expand(p, &m.id));
                 let icon = egui_phosphor::regular::SELECTION_BACKGROUND;
                 let mut name = RichText::new(match m.matte.as_ref().map(|x| x.of.is_some()) {
                     Some(true) => format!("      {icon} {}", elide(&m.name, 36)),
@@ -2071,7 +2207,7 @@ impl Workspace {
                     name = name.color(theme::colors().error);
                 }
                 ui.horizontal(|ui| {
-                    if mattes {
+                    if expandable {
                         let open = self.bins.open.contains(&m.id);
                         let caret = match open {
                             true => egui_phosphor::regular::CARET_DOWN,
@@ -2134,6 +2270,14 @@ impl Workspace {
             },
             6 => {
                 ui.label(match (m.info.audio.first(), &m.subtitles) {
+                    (Some(a), _) if m.info.audio.len() > 1 => {
+                        format!(
+                            "{} streams ({} {} ch)",
+                            m.info.audio.len(),
+                            a.codec,
+                            a.channels
+                        )
+                    }
                     (Some(a), _) => format!("{} {} ch", a.codec, a.channels),
                     (None, Some(_)) => "-".into(),
                     (None, None) => "none".into(),
@@ -2147,7 +2291,7 @@ impl Workspace {
                     ui.label("-");
                 }
             },
-            _ => match m.color.as_deref().and_then(theme::clip_color) {
+            8 => match m.color.as_deref().and_then(theme::clip_color) {
                 Some(color) => {
                     let (patch, _) = ui.allocate_exact_size(vec2(14.0, 12.0), Sense::hover());
                     ui.painter()
@@ -2157,10 +2301,20 @@ impl Workspace {
                     ui.label("");
                 }
             },
+            _ => {
+                let label = match usage.get(&m.id).copied().unwrap_or(0) {
+                    0 => "-".into(),
+                    n => n.to_string(),
+                };
+                ui.label(label);
+            }
         }
     }
 
     fn media_interaction(&mut self, resp: &egui::Response, m: &Media) {
+        if resp.hovered() {
+            self.pool_hovered_media = Some(m.id.clone());
+        }
         if resp.drag_started()
             && m.subtitles.is_some()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
@@ -2958,5 +3112,27 @@ mod tests {
         assert_eq!(bin_drop_to("A/B", "A"), None, "onto its parent");
         assert_eq!(bin_drop_to("Top", ""), None, "a top-level bin onto Master");
         assert_eq!(bin_drop_to("", "A"), None, "Master is not a bin to drag");
+    }
+
+    #[test]
+    fn media_usage_counts_active_timeline_clips() {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        p.tracks[0].clips.push(
+            serde_json::from_value(json!({
+                "id": "c1", "media": "m1", "start": 0, "duration": 24,
+                "source_in": 0, "video": true, "enabled": true
+            }))
+            .unwrap(),
+        );
+        p.tracks[0].clips.push(
+            serde_json::from_value(json!({
+                "id": "c2", "media": "m1", "start": 24, "duration": 24,
+                "source_in": 0, "video": true, "enabled": true
+            }))
+            .unwrap(),
+        );
+        let usage = media_usage(&p);
+        assert_eq!(usage.get("m1"), Some(&2));
+        assert_eq!(usage.get("m2"), None);
     }
 }

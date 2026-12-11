@@ -723,6 +723,47 @@ pub(super) fn source_rows(
         backtime: params.backtime,
         ..s
     };
+    if let Some(stream) = params.audio_stream {
+        if s.video_only {
+            return Err(Error::usage(
+                "audio_stream cannot be combined with video_only",
+            ));
+        }
+        let Some(m) = p.media(&s.media) else {
+            return Err(Error::not_found(format!("there is no media {}", s.media)));
+        };
+        if m.info.audio.get(stream as usize).is_none() {
+            return Err(Error::not_found(format!(
+                "{} has no audio stream {stream}",
+                s.media
+            )));
+        }
+        s.audio_only = true;
+        let tracks = m.info.sound_tracks();
+        let matching: Vec<usize> = tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, st)| (st.stream == stream).then_some(i))
+            .collect();
+        let Some(&lead) = matching.first() else {
+            return Err(Error::invalid(
+                "no track of the source goes on the timeline",
+            ));
+        };
+        let explicit = s.track.clone();
+        let base = explicit.as_deref().and_then(audio_number).unwrap_or(1);
+        s.lead_sound = lead;
+        for (i, _) in tracks.iter().enumerate() {
+            if let Some(pos) = matching.iter().position(|&k| k == i) {
+                if explicit.is_some() {
+                    s.sound_rows.insert(i, Some(format!("A{}", base + pos)));
+                }
+            } else {
+                s.sound_rows.insert(i, None);
+            }
+        }
+        return Ok(s);
+    }
     if params.source_tracks.is_empty() {
         return Ok(s);
     }
@@ -1108,7 +1149,7 @@ pub(super) fn marked_parts(
             p,
             media,
             params.video_only,
-            params.audio_only,
+            params.audio_only || params.audio_stream.is_some(),
         )),
     }
 }
@@ -1374,4 +1415,49 @@ pub(super) fn uses_powergrades(request: &Request) -> bool {
 
 pub fn rate(num: i64, den: i64) -> Rational {
     Rational::new(num, den).expect("valid rate")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_stream_routes_only_chosen_stream_as_audio_only() {
+        let mut p = Project::new(crate::model::Settings::default());
+        let m: crate::model::Media = serde_json::from_value(json!({
+            "id": "m1",
+            "name": "clip.mov",
+            "path": "clip.mov",
+            "size": 100,
+            "mtime_ns": 1,
+            "info": {
+                "format": "mov",
+                "duration": 1.0,
+                "start_time": 0.0,
+                "audio": [
+                    { "index": 0, "codec": "aac", "channels": 2, "sample_rate": 48000, "first_pts": 0.0, "duration": 1.0 },
+                    { "index": 1, "codec": "pcm_s24le", "channels": 1, "sample_rate": 48000, "first_pts": 0.0, "duration": 1.0 }
+                ]
+            }
+        }))
+        .unwrap();
+        p.media.push(m);
+        let params: SourceParams = serde_json::from_value(json!({
+            "media": "m1",
+            "audio_stream": 1,
+            "track": "A2"
+        }))
+        .unwrap();
+        let src = Source {
+            media: "m1".into(),
+            range: (0, 24),
+            track: Some("A2".into()),
+            ..Source::default()
+        };
+        let out = source_rows(&p, &params, false, src).unwrap();
+        assert!(out.audio_only);
+        assert_eq!(out.lead_sound, 1);
+        assert_eq!(out.sound_rows.get(&0), Some(&None));
+        assert_eq!(out.sound_rows.get(&1), Some(&Some("A2".into())));
+    }
 }

@@ -649,6 +649,10 @@ impl Workspace {
                 None => format!("{delta:+}"),
             };
             (text, pos)
+        } else if pv.request.is_some()
+            && let Some(note) = &pv.note
+        {
+            (note.clone(), pos)
         } else {
             return;
         };
@@ -695,6 +699,17 @@ impl Workspace {
         grab: usize,
         press: Pos2,
     ) {
+        self.start_media_stream_drag((media, range), rest, grab, None, press);
+    }
+
+    pub(crate) fn start_media_stream_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        audio_stream: Option<u32>,
+        press: Pos2,
+    ) {
         if range.1 <= range.0 {
             return;
         }
@@ -704,8 +719,9 @@ impl Workspace {
                 Gesture::Media {
                     media: media.to_string(),
                     range,
-                    video_only: self.video_only,
-                    audio_only: self.audio_only,
+                    video_only: audio_stream.is_none() && self.video_only,
+                    audio_only: audio_stream.is_some() || self.audio_only,
+                    audio_stream,
                     rest,
                     grab,
                 },
@@ -988,9 +1004,23 @@ impl Workspace {
             theme::colors().clip,
         );
         painter.galley(at, galley, Color32::WHITE);
-        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
+        let extra_y = if d.preview.request.is_none()
+            && let Some(note) = &d.preview.note
+        {
             painter.text(
                 at + vec2(0.0, 20.0),
+                Align2::LEFT_TOP,
+                note,
+                FontId::proportional(10.0),
+                theme::colors().accent,
+            );
+            14.0
+        } else {
+            0.0
+        };
+        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
+            painter.text(
+                at + vec2(0.0, 20.0 + extra_y),
                 Align2::LEFT_TOP,
                 match (&d.drag.gesture, range) {
                     (Gesture::Look { .. }, _) => "drop on a subtitle track header",

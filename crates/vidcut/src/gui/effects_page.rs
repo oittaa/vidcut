@@ -1221,6 +1221,8 @@ impl Workspace {
             return;
         }
         self.timeline.gap = None;
+        self.hover = None;
+        self.pool_hovered_media = None;
         self.leave_inspector();
         if page != Page::Effects {
             self.effects_page.leave();

@@ -542,6 +542,7 @@
     - Thumbnail shows the color of the clip, with the In frame at its start and the Out frame at its end (p. 847).
     - A clip with no room for both shows only the In frame (p. 847).
     - None shows only the color of the clip (p. 847).
+    - vidcut: Color Strip (`color_strip`) adds a fourth option that paints a continuous color strip across the clip from its sampled thumbnails, even on compact tracks.
   - Timeline Scrollbar sets the horizontal scroll bar mode under the Edit page timeline: Standard, Thumbnail or Filmstrip.
     - Standard shows a compact thumb, zoom handles and a playhead mark.
     - Thumbnail shows clip color blocks and the first frame of each video clip across the timeline.
