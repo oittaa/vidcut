@@ -290,6 +290,7 @@ impl Workspace {
         playhead: f64,
         assets: &Assets,
     ) {
+        profiling::function_scope!();
         if self.effects_page.page != Page::Edit || bar.height() < 4.0 || bar.width() < 16.0 {
             return;
         }

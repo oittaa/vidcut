@@ -39,6 +39,7 @@ use super::{BOX_CONTROL, HEADER};
 
 impl Workspace {
     pub(super) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project) {
+        profiling::function_scope!();
         use Toolbar as T;
         let page = self.effects_page.page;
         let filter = p
@@ -234,6 +235,7 @@ impl Workspace {
         rows: &Rows,
         p: &Project,
     ) {
+        profiling::function_scope!();
         if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
             let split = area.left() + area.width() * 3.0 / (3 + self.tool_count()) as f32;
@@ -1116,6 +1118,7 @@ impl Workspace {
         rows: &Rows,
         p: &Project,
     ) {
+        profiling::function_scope!();
         let source = self.source_rows(p);
         for row in &rows.rows {
             let r = row.rect.rect;

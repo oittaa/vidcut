@@ -1036,6 +1036,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn inspector_panel(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         let focus = ui.ctx().memory(|m| m.focused());
         self.inspector.timeline = self.timeline_colors();
         let i = &mut self.inspector;

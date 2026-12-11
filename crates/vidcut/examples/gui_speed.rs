@@ -13,10 +13,14 @@ use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
 use vidcut_core::request::Page;
 use vidcut_core::{Envelope, Store};
 
+#[path = "gui_speed/flame.rs"]
+mod flame;
+
 const OPENING: Duration = Duration::from_secs(3);
 const SETTLE: Duration = Duration::from_millis(700);
 const PATIENCE: Duration = Duration::from_secs(60);
 const LEAST_FRAMES: usize = 5;
+const SELECT: &str = "Ctrl+A, until it shows";
 const LOOKS: [f64; 2] = [0.15, 0.5];
 const CLIPS: usize = 30_000;
 const FILES: [(&str, &str); 4] = [
@@ -362,10 +366,8 @@ impl Driven {
             } => {
                 let_go(raw);
                 let waited = pressed.elapsed().as_secs_f64() * 1000.0;
-                say(&format!(
-                    "{:<39}{waited:>10.0} ms",
-                    "Ctrl+A, until it shows"
-                ));
+                flame::finish(SELECT);
+                say(&format!("{:<39}{waited:>10.0} ms", SELECT));
                 self.start()
             }
             Stage::Selecting { pressed, .. } => {
@@ -377,6 +379,10 @@ impl Driven {
             Stage::Running { began, last } => self.turn(ctx, raw, began, last),
             Stage::Done => Stage::Done,
         };
+        flame::keep(matches!(
+            self.stage,
+            Stage::Selecting { .. } | Stage::Running { last: Some(_), .. }
+        ));
     }
 
     fn start(&mut self) -> Stage {
@@ -564,6 +570,7 @@ impl Driven {
     fn finish(&mut self, ctx: &egui::Context) {
         if self.counts {
             self.tell();
+            flame::finish(STEPS[self.at].name);
         }
         self.cpu.clear();
         self.frames.clear();
@@ -580,6 +587,13 @@ impl Driven {
             }
             if self.counts {
                 say(&format!("pictures of the steps: {}", own().display()));
+                if cfg!(feature = "profile") {
+                    let page = own().join("flame.html");
+                    match flame::save(&page) {
+                        Ok(()) => say(&format!("flame graphs: {}", page.display())),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                }
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -720,6 +734,9 @@ fn all() -> Result<()> {
 }
 
 fn run(counts: bool) -> Result<()> {
+    if cfg!(feature = "profile") {
+        flame::start()?;
+    }
     let panels = ["edit-timeline", "timeline"].map(|p| (p.to_string(), TIMELINE));
     let layout = LayoutPreset {
         page: Page::Edit,

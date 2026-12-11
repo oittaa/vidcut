@@ -48,13 +48,24 @@ cargo run --release -p vidcut --example gui_speed
 - For each step, it prints the number of frames and the CPU time of a frame, usual and slowest.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
 - It counts only frames that a wheel event moved or zoomed, at least five for each step.
-- The CPU time is the whole frame of the window thread. It does not show which part of the frame is slow.
+- The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.
 - Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks.
 - It saves a picture of the window before each step.
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
+
+To see which part of a frame is slow, add `--features profile`:
+
+```
+cargo run --release -p vidcut --features profile --example gui_speed
+```
+
+- This does the same test and also writes `flame.html`, with a flame graph for each step and for Ctrl+A.
+- A graph shows the mean of the frames that the table counts. The names are the names in the code.
+- `profiling::function_scope!()` at the start of a function adds it to the graphs.
+- The recording takes some time itself. Use the numbers of the command without `profile` as the result.
 
 **Step-back speed:** `scripts/step-back-speed.py [STEPS] [MB…]` (release builds).
 

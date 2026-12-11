@@ -1021,6 +1021,7 @@ impl Workspace {
     }
 
     pub(super) fn paint_silence(&self, painter: &Painter, rows: &Rows, scale: &Scale, p: &Project) {
+        profiling::function_scope!();
         let Some(d) = &self.timeline.silence else {
             return;
         };
@@ -1060,6 +1061,7 @@ impl Workspace {
     }
 
     pub(super) fn paint_boring(&self, painter: &Painter, rows: &Rows, scale: &Scale, p: &Project) {
+        profiling::function_scope!();
         let o = &self.timeline.options;
         if !o.boring {
             return;
@@ -1461,6 +1463,7 @@ impl Workspace {
     }
 
     pub(crate) fn dynamic_tick(&mut self, ctx: &egui::Context) {
+        profiling::function_scope!();
         if !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running) {
             self.dynamic_hush();
         }

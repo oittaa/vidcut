@@ -849,6 +849,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn sync_snapshot(&mut self) {
+        profiling::function_scope!();
         self.snap = self.live.snapshot();
         if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
             let path = self.snap.project.as_ref().map(|p| p.path.clone());
@@ -993,6 +994,7 @@ impl Workspace {
     }
 
     pub fn gui_state(&self) -> live::GuiState {
+        profiling::function_scope!();
         use vidcut_core::request::GuiPanel;
         let quick = self.export.quick_open();
         let tool = self.timeline.picture_grab.tool;
@@ -1827,6 +1829,7 @@ impl Workspace {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         ui.horizontal(|ui| {
             ui.menu_button("File", |ui| {
                 if ui.button("New Project…").clicked() {
@@ -2338,6 +2341,7 @@ impl Workspace {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         use Status as S;
         let decoding = decoding(&self.snap.active().hwdec);
         let open = self.project().is_some();
@@ -2578,6 +2582,7 @@ impl Workspace {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        profiling::function_scope!();
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
         if vidcut_av::debug() {
@@ -3825,6 +3830,7 @@ impl Workspace {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         let ctx = ui.ctx().clone();
         if !std::mem::take(&mut self.second_drawn) {
             self.second_window.close();
@@ -4208,6 +4214,7 @@ impl Workspace {
     }
 
     fn left_content(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         self.bins.area = None;
         match self.left {
             LeftTab::Pool => self.pool_panel(ui),

@@ -320,6 +320,7 @@ pub fn ruler(
     preview: Option<i64>,
     compact: bool,
 ) {
+    profiling::function_scope!();
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
     let fps = p.fps();
     let f = fps.as_f64();
@@ -447,6 +448,7 @@ pub fn track(
     placed: &[(i64, usize)],
     bands: &Bands,
 ) {
+    profiling::function_scope!();
     let rect = tr.rect;
     let fill = if look.target {
         theme::colors().track_target
@@ -568,6 +570,7 @@ fn sound_band_of(
     look: Look,
     (a, b): (i64, i64),
 ) {
+    profiling::function_scope!();
     let fps = p.fps();
     let rect = tr.rect;
     for &(track, s, picture) in sounds.iter().filter(|x| x.1.end() >= a && x.1.start <= b) {

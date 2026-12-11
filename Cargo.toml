@@ -228,6 +228,11 @@ wgpu = { version = "30", default-features = false, features = [
 ] }
 # Waits for wgpu's adapter and device without a window (tests, the AI upscaler).
 pollster = "1"
+# Names the parts of a GUI frame, like egui and wgpu do. The names cost nothing
+# without vidcut's `profile` feature.
+profiling = { version = "1", default-features = false }
+# Records those names for the flame graphs of the gui_speed example.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 # Checks the viewer's WGSL in unit tests, without a GPU (wgpu's own parser).
 naga = { version = "30", features = ["wgsl-in"] }
 # Direct dep only to keep winit's default features (client-side decorations on

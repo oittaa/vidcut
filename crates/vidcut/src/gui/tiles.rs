@@ -272,6 +272,7 @@ impl Tiles {
         p: Option<&Project>,
         thumbs: &HashSet<String>,
     ) {
+        profiling::function_scope!();
         self.prune_thumbs_ready(thumbs);
         let newly_ready: Vec<String> = thumbs
             .iter()

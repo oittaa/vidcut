@@ -607,6 +607,7 @@ impl Workspace {
     }
 
     pub(super) fn mixer_panel(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         let Some(p) = self.project_shared() else {
             return;
         };
