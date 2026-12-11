@@ -2,7 +2,7 @@
 
 Each file is one item of open work: one area, and the big parts of it that vidcut does not have yet.
 
-The reason for each part: Resolve has it (AGENTS.md rule 1), unless the line names another reason.
+The default baseline is Resolve (AGENTS.md rule 1), unless the line names another reason.
 
 The pull request that finishes a part deletes its line. It deletes the file when no line is left.
 
