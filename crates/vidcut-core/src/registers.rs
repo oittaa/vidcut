@@ -159,9 +159,32 @@ pub fn capture(
                 .unwrap_or_else(|| clip_id.to_string())
         });
     let raw_clips: Vec<crate::model::Clip> = clips.iter().map(|tc| tc.clip.clone()).collect();
-    let chosen = attributes.unwrap_or_else(|| ops::attributes::picked_at_open(p, &raw_clips));
+    let chosen = match attributes {
+        Some(list) => list,
+        None => {
+            let mut list = ops::attributes::picked_at_open(p, &raw_clips);
+            if raw_clips
+                .first()
+                .is_some_and(|c| c.takes_speed() && c.constant_speed() != Some(1.0))
+                && !list.contains(&ClipAttribute::Speed)
+            {
+                list.push(ClipAttribute::Speed);
+            }
+            list
+        }
+    };
     if chosen.is_empty() {
         return Err(Error::usage("no attributes selected to save in register"));
+    }
+    if chosen.iter().any(|a| {
+        matches!(
+            a,
+            ClipAttribute::VoiceIsolation | ClipAttribute::DialogueLeveler
+        )
+    }) {
+        return Err(Error::usage(
+            "voice_isolation and dialogue_leveler go only to clip.remove_attributes",
+        ));
     }
     for tc in &mut clips {
         let raw_open = tc.clip.content_at(tc.clip.start);
@@ -304,5 +327,63 @@ mod tests {
         assert_eq!(reloaded[1].as_ref(), Some(&reg));
         let cleared = save_global(dir.path(), 2, None).unwrap();
         assert!(cleared[1].is_none());
+    }
+
+    #[test]
+    fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
+        let mut f = Fixture::new(&[(8.0, false), (5.0, false)]);
+        let a = f.append("m1", 0, 50);
+        let b = f.append("m2", 0, 50);
+        f.ok(json!({
+            "method": "keyframes.add",
+            "params": { "clips": [b], "param": "opacity", "at": "0f", "value": 0.5 }
+        }));
+        let normal = capture(
+            f.editor.project(),
+            &b,
+            None,
+            None,
+            PasteKeyTiming::Maintain,
+            false,
+            RegisterScope::Project,
+            Some(1),
+        )
+        .unwrap();
+        assert!(!normal.attributes.contains(&ClipAttribute::Speed));
+
+        f.ok(json!({
+            "method": "speed.set",
+            "params": { "clips": [a], "at": "0f", "speed": 2.0, "ripple": false }
+        }));
+        let retimed = capture(
+            f.editor.project(),
+            &a,
+            None,
+            None,
+            PasteKeyTiming::Maintain,
+            true,
+            RegisterScope::Project,
+            Some(2),
+        )
+        .unwrap();
+        assert!(retimed.attributes.contains(&ClipAttribute::Speed));
+
+        for bad in [
+            ClipAttribute::VoiceIsolation,
+            ClipAttribute::DialogueLeveler,
+        ] {
+            let err = capture(
+                f.editor.project(),
+                &b,
+                None,
+                Some(vec![bad]),
+                PasteKeyTiming::Maintain,
+                false,
+                RegisterScope::Global,
+                Some(3),
+            )
+            .unwrap_err();
+            assert_eq!(err.code, crate::error::ErrorCode::Usage);
+        }
     }
 }
