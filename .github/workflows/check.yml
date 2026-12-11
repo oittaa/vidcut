@@ -104,7 +104,7 @@ jobs:
           zip=$(grep -oE 'ffmpeg-n[0-9]+\.[0-9]+-latest-win64-gpl-shared-[0-9.]+\.zip' checksums.sha256 | sort -V | tail -1)
           curl -fsSL -o "$zip" "$base/$zip"
           grep "  ${zip}\$" checksums.sha256 | sha256sum -c -
-          unzip -q "$zip" -d "$RUNNER_TEMP"
+          "/c/Windows/System32/tar.exe" -xf "$zip" -C "$(cygpath -w "$RUNNER_TEMP")"
           rm "$zip" checksums.sha256
           name=${zip%.zip}
           dir=$(cygpath -w "$RUNNER_TEMP/$name")
