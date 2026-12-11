@@ -670,6 +670,7 @@ impl Workspace {
             if drawn.compound_path.is_empty()
                 && let Some(job) = self.snap.jobs.iter().rev().find(|j| {
                     j.kind == "export"
+                        && j.timeline.is_some()
                         && j.timeline.as_deref() == drawn.open_id()
                         && matches!(
                             j.state,

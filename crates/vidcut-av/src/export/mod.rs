@@ -980,6 +980,9 @@ fn run_inner(
             "more outputs need the video of the first output, without bypass_reencode".into(),
         ));
     }
+    if let Some(c) = control {
+        c.reset_paused();
+    }
     let job_started = Instant::now();
     let mut owned_plan: Option<RenderPlan> = None;
     let mut owned_subs: Option<Subtitles> = None;

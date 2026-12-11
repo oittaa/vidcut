@@ -1119,6 +1119,7 @@ pub fn export_media(
     let single_output = prepared.outputs.len() == 1;
     let range = single_output.then(|| prepared.outputs[0].range);
     let rewindable = single_output
+        && p.compound_path.is_empty()
         && prepared.outputs[0].more.is_empty()
         && !prepared.outputs[0].settings.container.image_sequence()
         && prepared.outputs[0]

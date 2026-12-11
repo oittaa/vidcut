@@ -530,9 +530,11 @@ impl Live {
             .filter(|_| !background)
             .map(|r| r.tx.clone());
         let mut info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
-        let timeline = vidcut_core::ops::render::top(&project)
-            .open_id()
-            .map(str::to_string);
+        let timeline = project
+            .compound_path
+            .is_empty()
+            .then(|| project.open_id().map(str::to_string))
+            .flatten();
         info.timeline = timeline.clone();
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {

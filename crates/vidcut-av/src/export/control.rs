@@ -97,6 +97,14 @@ impl RenderControl {
             .take()
     }
 
+    pub fn reset_paused(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.paused_total = Duration::ZERO;
+        if st.paused_since.is_some() {
+            st.paused_since = Some(Instant::now());
+        }
+    }
+
     pub fn active_elapsed(&self, started: Instant) -> Duration {
         self.active_elapsed_at(started, Instant::now())
     }

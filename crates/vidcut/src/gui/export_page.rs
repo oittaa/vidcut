@@ -1023,7 +1023,15 @@ impl Workspace {
                                     _ => {}
                                 }
                                 if ui
-                                    .add_enabled(j.rewindable, egui::Button::new("Rewind"))
+                                    .add_enabled(
+                                        j.rewindable
+                                            && matches!(
+                                                j.state,
+                                                crate::live::JobState::Running
+                                                    | crate::live::JobState::Paused
+                                            ),
+                                        egui::Button::new("Rewind"),
+                                    )
                                     .clicked()
                                 {
                                     rewind_id = Some(j.id.clone());
