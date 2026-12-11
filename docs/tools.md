@@ -34,6 +34,20 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - It then times EDITS edits. A command that only reads follows each edit.
 - It prints the size of the history after each edit.
 
+**Window speed:** `cargo run --release -p vidcut --example gui_speed -- PROJECT` (about 35 seconds, longer if vidcut freezes).
+
+- It opens vidcut on the full screen with a high timeline that has room for 17 tracks. It zooms and moves the timeline with mouse wheel events, then it closes the window.
+- It zooms and moves on the Edit page and on the Cut page. On the Edit page, it also moves zoomed out and with all clips selected.
+- Each step starts in the middle of the timeline.
+- It stops in a few seconds if the timeline is too small to show the tracks.
+- The goal is less than 1 ms of CPU time for each frame with 30,000 clips.
+- For each step, it prints the CPU time of a frame (usual and slowest), the frames a second on the screen and the slowest frame. The screen limits the frames a second, not the CPU time.
+- It also prints the time from Ctrl+A until the selection shows.
+- The time of a step is fixed. Slow code gives fewer frames, not a longer test.
+- It saves a picture of the window before each step. Look at the pictures to make sure that all the tracks show.
+- `gui_speed make PROJECT CLIPS SCALE FILE…` makes a project of CLIPS clips on 10 video and 7 audio tracks from the files. SCALE multiplies the length of each clip.
+- The pictures, the settings, the state and the cache go to the folder `vidcut-gui-speed` in the temporary folder.
+
 **Step-back speed:** `scripts/step-back-speed.py [STEPS] [MB…]` (release builds).
 
 - It opens a window on a 4K 10-bit HEVC clip with keyframes 2 s apart.

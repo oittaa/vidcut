@@ -125,6 +125,13 @@ use eframe::egui;
 use vidcut_core::{Error, ErrorCode, Result};
 
 pub fn run(project: Option<PathBuf>) -> Result<()> {
+    run_wrapped(project, |app, _| app)
+}
+
+pub fn run_wrapped(
+    project: Option<PathBuf>,
+    wrap: impl FnOnce(Box<dyn eframe::App>, crate::live::Handle) -> Box<dyn eframe::App> + 'static,
+) -> Result<()> {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu;
     let window = window::Window::load();
@@ -173,7 +180,10 @@ pub fn run(project: Option<PathBuf>) -> Result<()> {
         options,
         Box::new(move |cc| {
             app::App::new(cc, project, window)
-                .map(|a| Box::new(a) as Box<dyn eframe::App>)
+                .map(|a| {
+                    let live = a.live();
+                    wrap(Box::new(a), live)
+                })
                 .map_err(Into::into)
         }),
     );

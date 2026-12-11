@@ -230,6 +230,10 @@ impl App {
         })
     }
 
+    pub fn live(&self) -> live::Handle {
+        self.ws.live.clone()
+    }
+
     fn publish(&self) {
         *self.port.gui.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.ws.gui_state());
     }
