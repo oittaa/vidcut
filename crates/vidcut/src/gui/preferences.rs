@@ -560,6 +560,81 @@ impl Workspace {
     }
 
     pub(super) fn capture_key(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(action) = self.palette.capturing {
+            let mut canceled = false;
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    if let egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = e
+                        && !modifiers.any()
+                    {
+                        canceled = true;
+                        return false;
+                    }
+                    true
+                });
+            });
+            if canceled {
+                self.palette.capturing = None;
+                self.palette.capture_error = None;
+                return true;
+            }
+            let in_force = self.snap.bindings.clone();
+            let panel = action.panel();
+            let caught = ctx.input_mut(|i| {
+                let mut found = None;
+                i.events.retain(|e| {
+                    if found.is_none() {
+                        found = super::shortcuts::caught(&in_force, panel, e);
+                    }
+                    !matches!(
+                        e,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                            | egui::Event::Paste(_)
+                    )
+                });
+                found
+            });
+            let Some((combo, owner)) = caught else {
+                return true;
+            };
+            let had = in_force.keys(action).contains(&combo);
+            let shared = || {
+                in_force
+                    .owners(panel, combo)
+                    .into_iter()
+                    .find(|o| *o != action)
+            };
+            if let Some(other) = owner.or_else(shared).filter(|o| *o != action && !had) {
+                self.palette.capture_error =
+                    Some(format!("{} is used by {}", combo.shown(), other.title()));
+                return true;
+            }
+            let mut keys: Vec<String> = in_force.keys(action).iter().map(Combo::shown).collect();
+            let shown = combo.shown();
+            if keys.is_empty() {
+                keys.push(shown);
+            } else {
+                keys[0] = shown;
+            }
+            keys.dedup();
+            self.palette.capturing = None;
+            self.palette.capture_error = None;
+            self.palette.rebind_ask = Some(Ask::send(
+                &self.live,
+                ctx,
+                "keys.set",
+                json!({ "action": action, "keys": keys }),
+            ));
+            return true;
+        }
         if self.preferences.capture.is_none() {
             return false;
         }

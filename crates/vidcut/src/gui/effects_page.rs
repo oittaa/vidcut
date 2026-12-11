@@ -3490,6 +3490,17 @@ impl Workspace {
     ) {
         let bindings = self.snap.bindings.clone();
         let mine = Fired::of_panel(&bindings, input, Panel::Effects);
+        self.effects_fired(ctx, fired, &mine, input);
+    }
+
+    pub(super) fn effects_fired(
+        &mut self,
+        ctx: &egui::Context,
+        fired: &Fired,
+        mine: &Fired,
+        input: &egui::InputState,
+    ) {
+        let bindings = self.snap.bindings.clone();
         if mine.pressed(Action::PreviousNodeKeyframe) {
             self.node_key_step(-1);
         }
@@ -3512,7 +3523,7 @@ impl Workspace {
             }
         }
         if self.tracks_running().is_empty() {
-            self.node_keys(fired, &mine);
+            self.node_keys(fired, mine);
         }
         if input.key_pressed(egui::Key::Escape) && self.inspector.stopping.is_none() {
             self.stop_tracks();
@@ -3535,7 +3546,7 @@ impl Workspace {
         let shuttle_step = self.snap.shuttle_step;
         for jkl in self
             .shuttle
-            .input_with(&bindings, input, false, speed, shuttle_step)
+            .input_with(fired, &bindings, input, false, speed, shuttle_step)
         {
             asks.push(match jkl {
                 Jkl::Play(dir) => {

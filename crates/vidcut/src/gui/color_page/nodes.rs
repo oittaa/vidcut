@@ -358,7 +358,7 @@ impl Workspace {
         self.grade_keys_struck(&mine);
     }
 
-    pub(super) fn grade_keys_struck(&mut self, mine: &[Action]) {
+    pub(in crate::gui) fn grade_keys_struck(&mut self, mine: &[Action]) {
         let struck = |a: Action| mine.contains(&a);
         for (action, add) in ADDS {
             if struck(action) {

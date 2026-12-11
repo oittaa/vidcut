@@ -217,6 +217,7 @@ pub struct Workspace {
     pub(super) layout_prefs_rev: u64,
     pub(super) saved_layouts: Vec<String>,
     pub(super) layout_pool_sync: bool,
+    pub(super) palette: super::palette::PaletteState,
 }
 
 const ALONE: [&str; 10] = [
@@ -432,6 +433,7 @@ impl Workspace {
             layout_prefs_rev,
             saved_layouts: vidcut_core::layouts::list(),
             layout_pool_sync: active_preset.is_some(),
+            palette: Default::default(),
         };
         if let Some(preset) = active_preset.as_ref() {
             ws.apply_layout(preset, false);
@@ -484,6 +486,7 @@ impl Workspace {
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
             GuiPanel::Help => self.help.open = true,
+            GuiPanel::CommandPalette => self.open_palette(ctx),
             GuiPanel::History => self.history.show(),
             GuiPanel::Transcription => self.transcription.open = true,
             GuiPanel::Voices => self.voices.open_list(&self.live, ctx),
@@ -833,6 +836,7 @@ impl Workspace {
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
             GuiPanel::Help => self.help.open = false,
+            GuiPanel::CommandPalette => self.close_palette(),
             GuiPanel::History => self.history.close(),
             GuiPanel::Transcription => self.transcription.open = false,
             GuiPanel::Voices => self.voices.open = false,
@@ -941,6 +945,7 @@ impl Workspace {
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
             (GuiPanel::Help, self.help.open),
+            (GuiPanel::CommandPalette, self.palette.open),
             (GuiPanel::History, self.history.open),
             (GuiPanel::Transcription, self.transcription.open),
             (GuiPanel::Voices, self.voices.open),
@@ -2394,6 +2399,7 @@ impl Workspace {
             || self.select_tool_open()
             || self.effects_search_open()
             || self.layout_save.is_some()
+            || self.palette.open
             || self
                 .mixer
                 .bus_format
@@ -2479,34 +2485,51 @@ impl Workspace {
             self.cancel_shuttle_ramp();
             return;
         }
+        let bindings = self.snap.bindings.clone();
+        let allow_plain = !ctx.egui_wants_keyboard_input();
+        if self.palette.open
+            && ctx.input_mut(|i| {
+                super::shortcuts::take_struck(&bindings, i, Action::CommandPalette, allow_plain)
+            })
+        {
+            self.close_palette();
+            return;
+        }
         self.take_timecode_paste(ctx);
         if ctx.egui_wants_keyboard_input() {
             self.cancel_shuttle_ramp();
             return;
         }
-        let bindings = self.snap.bindings.clone();
         if self.transcription.over {
             self.transcription.take_keys(ctx, &bindings);
         }
         self.sync_clips_keys(ctx);
         if self.asking() {
             self.cancel_shuttle_ramp();
-            ctx.input_mut(|i| {
-                i.events.retain(|e| match e {
-                    egui::Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => !modifiers.any(),
-                    egui::Event::Key { .. }
-                    | egui::Event::Text(_)
-                    | egui::Event::Copy
-                    | egui::Event::Cut
-                    | egui::Event::Paste(_) => false,
-                    _ => true,
+            if !self.palette.open {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| match e {
+                        egui::Event::Key {
+                            key: Key::Escape,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } => !modifiers.any(),
+                        egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_) => false,
+                        _ => true,
+                    });
                 });
-            });
+            }
+            return;
+        }
+        if ctx.input_mut(|i| {
+            super::shortcuts::take_struck(&bindings, i, Action::CommandPalette, true)
+        }) {
+            self.open_palette(ctx);
             return;
         }
         if self.help.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -2527,6 +2550,84 @@ impl Workspace {
                 .collect();
             self.say(format!("{} is on {}", combo.shown(), on.join(" and ")));
         }
+        self.dispatch_fired(ctx, &fired, &input);
+    }
+
+    pub(super) fn execute_action(&mut self, ctx: &egui::Context, action: Action) {
+        let input = ctx.input(|i| i.clone());
+        match action {
+            Action::CommandPalette => {
+                self.close_palette();
+                return;
+            }
+            Action::Help => {
+                self.help.open = !self.help.open;
+                return;
+            }
+            Action::Preferences => {
+                self.open_preferences(ctx);
+                return;
+            }
+            _ => {}
+        }
+        if self.project().is_none() {
+            return;
+        }
+        match action {
+            Action::FullScreen => {
+                self.send_frame(vidcut_core::request::viewer_frame_after(
+                    self.snap.viewer_frame,
+                    vidcut_core::request::ViewerFrameKey::FullScreen,
+                ));
+                return;
+            }
+            Action::EnhancedViewer => {
+                self.send_frame(vidcut_core::request::viewer_frame_after(
+                    self.snap.viewer_frame,
+                    vidcut_core::request::ViewerFrameKey::Enhanced,
+                ));
+                return;
+            }
+            Action::LeaveFullScreen => {
+                self.send_frame(vidcut_core::request::ViewerFrame::Page);
+                return;
+            }
+            _ => {}
+        }
+        match action.panel() {
+            Panel::Color => {
+                if self.effects_page.page == Page::Color {
+                    self.grade_keys_struck(&[action]);
+                }
+            }
+            Panel::Keyframes => self.keyframe_actions(&[action]),
+            Panel::Effects => {
+                if self.effects_page.page == Page::Effects {
+                    let empty = Fired::empty();
+                    let one = Fired::single(action);
+                    self.effects_fired(ctx, &empty, &one, &input);
+                }
+            }
+            Panel::Transcription => {
+                if self.transcription.open {
+                    self.transcription.trigger_select_sentence();
+                }
+            }
+            Panel::App => {
+                let single = Fired::single(action);
+                if self.effects_page.page == Page::Effects {
+                    let empty = Fired::empty();
+                    self.effects_fired(ctx, &single, &empty, &input);
+                    self.undo_keys(&single);
+                } else {
+                    self.dispatch_fired(ctx, &single, &input);
+                }
+            }
+        }
+    }
+
+    fn dispatch_fired(&mut self, ctx: &egui::Context, fired: &Fired, input: &egui::InputState) {
+        let bindings = self.snap.bindings.clone();
         if fired.pressed(Action::Help) {
             self.help.open = !self.help.open;
         }
@@ -2537,8 +2638,8 @@ impl Workspace {
             return;
         }
         if self.effects_page.page == Page::Effects {
-            self.effects_keys(ctx, &fired, &input);
-            self.undo_keys(&fired);
+            self.effects_keys(ctx, fired, input);
+            self.undo_keys(fired);
             return;
         }
         if fired.struck(Action::EffectsSearch) {
@@ -2548,7 +2649,7 @@ impl Workspace {
         let id = PlayerId::of(viewer);
         let player = self.snap.player(id).clone();
         let fps = self.snap.viewer_fps().as_f64().round().max(1.0) as i64;
-        self.timeline_keys(&fired);
+        self.timeline_keys(fired);
         if fired.struck(Action::AddKeyframe) {
             self.key_cmd(super::keyframe_editor::KeyCmd::Add);
         }
@@ -2586,7 +2687,7 @@ impl Workspace {
                 self.send("viewer.swap", json!({}));
             }
         }
-        self.multicam_keys(&fired);
+        self.multicam_keys(fired);
         if fired.pressed(Action::PasteAttributes)
             && self.effects_page.page != Page::Export
             && !self.snap.selection.clips.is_empty()
@@ -2597,7 +2698,7 @@ impl Workspace {
         let dynamic = self.timeline.dynamic.is_some();
         let trimming = dynamic && self.dynamic_target().is_some();
         if dynamic {
-            self.dynamic_keys(&fired);
+            self.dynamic_keys(fired);
         }
         if fired.pressed(Action::PlayOrStop) && !dynamic {
             self.send("player.toggle", json!({}));
@@ -2621,10 +2722,14 @@ impl Workspace {
             player.speed
         };
         let shuttle_step = self.snap.shuttle_step;
-        for jkl in
-            self.shuttle
-                .input_with(&bindings, &input, shuttle_ramp, shuttle_speed, shuttle_step)
-        {
+        for jkl in self.shuttle.input_with(
+            fired,
+            &bindings,
+            input,
+            shuttle_ramp,
+            shuttle_speed,
+            shuttle_step,
+        ) {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);
                 continue;
@@ -2848,7 +2953,7 @@ impl Workspace {
         }
         if let Some((action, was, held)) = self.timeline.tool_hold {
             let held = held || self.timeline.drag.is_some();
-            match super::shortcuts::held(&bindings, &input, action) {
+            match super::shortcuts::held(&bindings, input, action) {
                 true => self.timeline.tool_hold = Some((action, was, held)),
                 false => {
                     if held {
@@ -2897,7 +3002,7 @@ impl Workspace {
                 self.delete_key(lift, gap);
             }
         }
-        self.undo_keys(&fired);
+        self.undo_keys(fired);
         if fired.pressed(Action::Import) {
             self.import_media();
         }
@@ -2924,7 +3029,7 @@ impl Workspace {
                 (false, _, _) => self.send("markers.add", add),
             }
         }
-        self.flag_keys(&fired);
+        self.flag_keys(fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = self.snap.selection.clips.first()?;
@@ -3654,6 +3759,7 @@ impl Workspace {
         self.effects_search_window(&ctx);
         self.attributes_window(&ctx);
         self.layout_save_window(&ctx);
+        self.palette_window(&ctx);
         let panel = theme::colors().panel;
         egui::Panel::top("top").frame(theme::bar()).show(ui, |ui| {
             theme::decorated(ui, Deco::Bar, |ui| self.top_bar(ui))

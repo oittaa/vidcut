@@ -20,6 +20,7 @@ enum Item {
     Meters,
     Inspector,
     Help,
+    Palette,
     Layout,
     LayoutLock,
     FullScreen,
@@ -33,13 +34,14 @@ const LEFT: [Item; 5] = [
     Item::QuickExport,
 ];
 
-const RIGHT: [Item; 10] = [
+const RIGHT: [Item; 11] = [
     Item::NoPreview,
     Item::Jobs,
     Item::Transcription,
     Item::Mixer,
     Item::Meters,
     Item::Inspector,
+    Item::Palette,
     Item::Help,
     Item::Layout,
     Item::LayoutLock,
@@ -62,9 +64,10 @@ const SECOND_VIEWERS: [Item; 5] = [
     Item::Library,
 ];
 
-const LEAVING: [Item; 15] = [
+const LEAVING: [Item; 16] = [
     Item::FullScreen,
     Item::Help,
+    Item::Palette,
     Item::Layout,
     Item::LayoutLock,
     Item::Inspector,
@@ -120,7 +123,7 @@ impl Workspace {
         }
         match item {
             Item::NoPreview => self.snap.preview_error.is_some(),
-            Item::Jobs | Item::Help | Item::Layout | Item::LayoutLock => true,
+            Item::Jobs | Item::Help | Item::Palette | Item::Layout | Item::LayoutLock => true,
             Item::Media | Item::Inspector => {
                 self.project().is_some()
                     && matches!(self.effects_page.page, Page::Audio | Page::Edit)
@@ -169,6 +172,18 @@ impl Workspace {
             }
             Item::Inspector => ui.toggle_value(&mut self.audio_page.inspector, "Inspector"),
             Item::Help => ui.toggle_value(&mut self.help.open, "Help"),
+            Item::Palette => {
+                let r = ui
+                    .selectable_label(self.palette.open, egui_phosphor::regular::MAGNIFYING_GLASS)
+                    .on_hover_text("Command Palette");
+                if r.clicked() {
+                    self.send(
+                        "gui.show",
+                        serde_json::json!({ "panel": "command_palette" }),
+                    );
+                }
+                r
+            }
             Item::Layout => {
                 let label = self.layout_button_label();
                 let r = ui.menu_button(label, |ui| self.layout_menu_contents(ui));

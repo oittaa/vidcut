@@ -337,6 +337,12 @@ impl TranscriptionUi {
         });
     }
 
+    pub(super) fn trigger_select_sentence(&mut self) {
+        if !self.keys.contains(&Pressed::Sentence) {
+            self.keys.push(Pressed::Sentence);
+        }
+    }
+
     fn selected(&self, items: &[Item]) -> Option<(usize, usize, i64, i64)> {
         let (a, b) = self.selection?;
         let (first, last) = (items.get(a)?, items.get(b)?);
