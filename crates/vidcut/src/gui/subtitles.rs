@@ -829,16 +829,16 @@ pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bo
     changed
 }
 
-#[derive(Debug, Default)]
-pub(super) struct FontChoices {
+#[derive(Clone, Debug, Default)]
+pub(in crate::gui) struct FontChoices {
     font_gen: u64,
-    pub(super) all: Vec<String>,
-    pub(super) project: Vec<String>,
+    pub(in crate::gui) all: Vec<String>,
+    pub(in crate::gui) project: Vec<String>,
     known: std::collections::HashSet<String>,
 }
 
 impl FontChoices {
-    pub(super) fn refresh(&mut self) {
+    pub(in crate::gui) fn refresh(&mut self) {
         let font_gen = vidcut_av::burn::font_generation();
         if self.all.is_empty() || self.font_gen != font_gen {
             self.all = vidcut_av::burn::families();
@@ -848,9 +848,25 @@ impl FontChoices {
         }
     }
 
-    pub(super) fn has(&self, name: &str) -> bool {
-        self.known.contains(&name.to_ascii_lowercase())
+    pub(in crate::gui) fn has(&self, name: &str) -> bool {
+        self.known.contains(&name.trim().to_lowercase())
     }
+}
+
+pub(in crate::gui) fn cached_font_choices(ctx: &egui::Context) -> std::sync::Arc<FontChoices> {
+    let key = egui::Id::unique("gui-font-choices");
+    let gen_now = vidcut_av::burn::font_generation();
+    if let Some(cached) = ctx.data(|d| d.get_temp::<std::sync::Arc<FontChoices>>(key))
+        && !cached.all.is_empty()
+        && cached.font_gen == gen_now
+    {
+        return cached;
+    }
+    let mut next = FontChoices::default();
+    next.refresh();
+    let next = std::sync::Arc::new(next);
+    ctx.data_mut(|d| d.insert_temp(key, next.clone()));
+    next
 }
 
 pub(super) fn font_list_hover(

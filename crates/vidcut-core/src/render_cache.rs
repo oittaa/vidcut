@@ -254,15 +254,23 @@ impl Setup<'_> {
             .project
             .media
             .iter()
-            .filter(|m| !m.removed && m.is_font())
+            .filter(|m| !m.removed && m.is_font() && m.path.is_file())
             .map(|m| format!("{}|{}|{}", m.path.display(), m.size, m.mtime_ns))
             .collect();
         fonts.sort_unstable();
         fonts.join(";")
     }
 
-    fn stem(&self, plan: &RenderPlan) -> String {
+    fn with_fonts(&self, base: String) -> String {
         let fonts = self.fonts_stamp();
+        if fonts.is_empty() {
+            base
+        } else {
+            format!("{base}|fonts:{fonts}")
+        }
+    }
+
+    fn stem(&self, plan: &RenderPlan) -> String {
         let base = format!(
             "{}x{}|{}|{:?}|{:?}|{}|{}",
             self.look.width,
@@ -273,11 +281,7 @@ impl Setup<'_> {
             self.look.codec,
             env!("CARGO_PKG_VERSION")
         );
-        if fonts.is_empty() {
-            base
-        } else {
-            format!("{base}|fonts:{fonts}")
-        }
+        self.with_fonts(base)
     }
 
     fn piece_name(&self, piece: &VideoPiece, plan: &RenderPlan) -> Key {
@@ -288,14 +292,15 @@ impl Setup<'_> {
     }
 
     fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
-        format!(
+        let base = format!(
             "clip|{w}x{h}|{}|{:?}|{:?}|{}|{}",
             plan.fps,
             plan.colors,
             plan.resize_filter,
             self.look.codec,
             env!("CARGO_PKG_VERSION")
-        )
+        );
+        self.with_fonts(base)
     }
 }
 
@@ -1586,6 +1591,10 @@ mod tests {
             look: &look,
         };
         let s0 = setup_none.stem(&plan);
+        let c0 = setup_none.clip_stem(&plan, (320, 180));
+        let dir = tempfile::tempdir().unwrap();
+        let font_path = dir.path().join("a.ttf");
+        let font_key = font_path.to_string_lossy().into_owned();
         let font = crate::model::FontFile {
             family: "FontA".into(),
             families: Vec::new(),
@@ -1593,9 +1602,9 @@ mod tests {
             italic: false,
             style: "Regular".into(),
         };
-        f.env = std::mem::take(&mut f.env).with_font("/fonts/a.ttf", font);
-        f.ok(serde_json::json!({"method": "media.add", "params": {"paths": ["/fonts/a.ttf"]}}));
-        let setup_one = Setup {
+        f.env = std::mem::take(&mut f.env).with_font(&font_key, font);
+        f.ok(serde_json::json!({"method": "media.add", "params": {"paths": [font_key]}}));
+        let setup_offline = Setup {
             mode: RenderCache::Smart,
             prefs: &prefs,
             project: f.editor.project(),
@@ -1603,6 +1612,18 @@ mod tests {
             upscaled: &up,
             look: &look,
         };
-        assert_ne!(setup_one.stem(&plan), s0);
+        assert_eq!(setup_offline.stem(&plan), s0);
+        assert_eq!(setup_offline.clip_stem(&plan, (320, 180)), c0);
+        std::fs::write(&font_path, b"font").unwrap();
+        let setup_online = Setup {
+            mode: RenderCache::Smart,
+            prefs: &prefs,
+            project: f.editor.project(),
+            slow: &slow,
+            upscaled: &up,
+            look: &look,
+        };
+        assert_ne!(setup_online.stem(&plan), s0);
+        assert_ne!(setup_online.clip_stem(&plan, (320, 180)), c0);
     }
 }

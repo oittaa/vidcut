@@ -388,8 +388,22 @@ pub(crate) fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashS
     if let Some(comp) = &pic.composition {
         for n in &comp.nodes {
             if let crate::model::Tool::TextPlus(t) = &n.tool {
-                if let Some(font) = t.font.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    out.insert(font.to_lowercase());
+                let mut add = |s: Option<&str>| {
+                    if let Some(font) = s.map(str::trim).filter(|f| !f.is_empty()) {
+                        out.insert(font.to_lowercase());
+                    }
+                };
+                add(t.font.as_deref());
+                for m in &t.modifiers {
+                    if let crate::model::TextModifier::CharacterLevelStyling(cls) = m {
+                        for s in cls
+                            .styles
+                            .iter()
+                            .chain(cls.style_keys.iter().flat_map(|k| k.styles.iter()))
+                        {
+                            add(s.font.as_deref());
+                        }
+                    }
                 }
                 collect_text_fonts(&t.text, out);
             }

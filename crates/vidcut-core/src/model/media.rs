@@ -236,12 +236,13 @@ pub struct FontFile {
 
 impl FontFile {
     pub fn matches_family(&self, name: &str) -> bool {
-        let name = name.trim();
-        self.family.trim().eq_ignore_ascii_case(name)
-            || self
-                .families
-                .iter()
-                .any(|f| f.trim().eq_ignore_ascii_case(name))
+        let needle = name.trim().to_lowercase();
+        !needle.is_empty()
+            && (self.family.trim().to_lowercase() == needle
+                || self
+                    .families
+                    .iter()
+                    .any(|f| f.trim().to_lowercase() == needle))
     }
 }
 

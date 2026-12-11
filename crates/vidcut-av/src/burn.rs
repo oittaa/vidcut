@@ -531,7 +531,7 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
         .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&family))
         .collect();
     families.sort_by_cached_key(|n| n.to_lowercase());
-    families.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
     Ok(vidcut_core::model::FontFile {
         family,
         families,
@@ -542,9 +542,13 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
 }
 
 pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
+    set_project_fonts_with_cap(fonts_in, PROJECT_FONTS_MAX_BYTES)
+}
+
+fn set_project_fonts_with_cap(fonts_in: &[FontKey], max_bytes: usize) -> bool {
     let mut present: Vec<FontKey> = fonts_in
         .iter()
-        .filter(|(path, _, _)| std::fs::metadata(path).is_ok())
+        .filter(|(path, _, _)| std::fs::metadata(path).is_ok_and(|m| m.is_file()))
         .cloned()
         .collect();
     present.sort_unstable();
@@ -562,13 +566,12 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
             f.variations.remove(&id);
         }
         let mut added = HashSet::new();
-        let mut loaded_keys = Vec::new();
         let mut total_bytes = 0usize;
-        for key @ (path, _, _) in &present {
+        for (path, _, _) in &present {
             let Ok(bytes) = std::fs::read(path) else {
                 continue;
             };
-            if total_bytes.saturating_add(bytes.len()) > PROJECT_FONTS_MAX_BYTES {
+            if total_bytes.saturating_add(bytes.len()) > max_bytes {
                 continue;
             }
             total_bytes += bytes.len();
@@ -579,7 +582,6 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
                     added.insert(face.id);
                 }
             }
-            loaded_keys.push(key.clone());
         }
         for (old, new) in add_family_names_for(&mut db, Some(&added)) {
             added.remove(&old);
@@ -594,7 +596,7 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
             .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
             .collect();
         names.sort_by_cached_key(|n| n.to_lowercase());
-        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
         let mut system =
             FontSystem::new_with_locale_and_db_and_fallback(locale, db, Linked::new(&f.locale));
         if let Some(name) = installed_usual(&system) {
@@ -604,7 +606,7 @@ pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
         f.cache.image_cache.clear();
         f.cache.outline_command_cache.clear();
         f.project_faces = added.into_iter().collect();
-        f.project_keys = loaded_keys;
+        f.project_keys = present;
         f.project_names = names;
     }
     FONT_GEN.fetch_add(1, Ordering::Relaxed);
@@ -633,7 +635,7 @@ pub fn known_families() -> HashSet<String> {
     f.system
         .db()
         .faces()
-        .flat_map(|face| face.families.iter().map(|(n, _)| n.to_ascii_lowercase()))
+        .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_lowercase()))
         .collect()
 }
 
@@ -4069,8 +4071,26 @@ mod tests {
         out
     }
 
+    struct ProjectFontsGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for ProjectFontsGuard {
+        fn drop(&mut self) {
+            super::set_project_fonts(&[]);
+        }
+    }
+
+    fn lock_project_fonts() -> ProjectFontsGuard {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        super::set_project_fonts(&[]);
+        ProjectFontsGuard { _lock }
+    }
+
     #[test]
     fn probe_and_set_project_fonts_handle_offline_recovery_deterministically() {
+        let _guard = lock_project_fonts();
         let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
         let dir = tempfile::tempdir().unwrap();
         let font_path = dir.path().join("TestBrand-Bold.ttf");
@@ -4095,5 +4115,27 @@ mod tests {
         assert!(super::has_family("Test Brand Sans"));
         assert!(super::set_project_fonts(&[]));
         assert!(super::project_families().is_empty());
+    }
+
+    #[test]
+    fn set_project_fonts_above_cap_does_not_reload_repeatedly() {
+        let _guard = lock_project_fonts();
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.ttf");
+        let b = dir.path().join("B.ttf");
+        let ttf_a = minimal_ttf("CapFontA", "Regular", 400);
+        let ttf_b = minimal_ttf("CapFontB", "Regular", 400);
+        std::fs::write(&a, &ttf_a).unwrap();
+        std::fs::write(&b, &ttf_b).unwrap();
+        let keys = vec![(a, ttf_a.len() as u64, 1), (b, ttf_b.len() as u64, 2)];
+        let g0 = super::font_generation();
+        assert!(super::set_project_fonts_with_cap(&keys, ttf_a.len()));
+        let g1 = super::font_generation();
+        assert!(g1 > g0);
+        assert!(super::has_family("CapFontA"));
+        assert!(!super::has_family("CapFontB"));
+        assert!(!super::set_project_fonts_with_cap(&keys, ttf_a.len()));
+        assert_eq!(super::font_generation(), g1);
+        assert!(super::set_project_fonts(&[]));
     }
 }
