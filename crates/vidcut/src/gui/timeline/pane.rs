@@ -816,6 +816,7 @@ impl Workspace {
                 .rect_filled(gutter, 0.0, theme::colors().panel_dark);
             let hbar = Rect::from_min_max(pos2(content.left(), strip.top()), strip.max);
             self.horizontal_scrollbar(ui, (hbar, content), &lower_scale, drawn, glided, &assets);
+            ui.advance_cursor_after_rect(strip);
         }
         self.tiles = tiles;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
