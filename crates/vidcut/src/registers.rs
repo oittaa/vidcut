@@ -6,7 +6,7 @@ use vidcut_core::registers::{
     Register, RegisterScope, RegisterSummary, SLOTS, check_slot, empty_slots, list_json,
     load_global, save_global, summaries,
 };
-use vidcut_core::request::{ClipAttribute, ClipRef, KeyTiming, OneOrMany};
+use vidcut_core::request::{ClipAttribute, ClipRef, OneOrMany, PasteKeyTiming};
 use vidcut_core::{Envelope, Error, Project, Request, Result, Store};
 
 static GLOBAL_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -83,7 +83,7 @@ pub fn save(
     clip_id: &str,
     name: Option<String>,
     attributes: Option<Vec<ClipAttribute>>,
-    keyframes: KeyTiming,
+    keyframes: PasteKeyTiming,
     ripple: bool,
     dry_run: bool,
 ) -> Result<(Value, Option<Vec<RegisterSummary>>)> {
@@ -95,6 +95,7 @@ pub fn save(
         attributes,
         keyframes,
         ripple,
+        scope,
         Some(crate::when::now_ms() as i64),
     )?;
     let updated = if dry_run {
@@ -168,7 +169,7 @@ pub fn paste_envelope(
     scope: RegisterScope,
     clips: OneOrMany<ClipRef>,
     attributes: Option<&[ClipAttribute]>,
-    keyframes: Option<KeyTiming>,
+    keyframes: Option<PasteKeyTiming>,
     ripple: Option<bool>,
 ) -> Result<(Envelope, Value)> {
     let idx = check_slot(slot)?;
@@ -189,7 +190,9 @@ pub fn paste_envelope(
             clips,
             from: None,
             copied: Some(reg.clips.clone()),
-            flags: (!reg.flags.is_empty()).then(|| reg.flags.clone()),
+            flags: attrs
+                .contains(&ClipAttribute::Flags)
+                .then(|| reg.flags.clone()),
             attributes: attrs.clone(),
             keyframes: kf,
             ripple: rip,

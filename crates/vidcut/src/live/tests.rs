@@ -1072,3 +1072,53 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
+    struct RestoreGlobal(PathBuf, Option<Vec<u8>>);
+    impl Drop for RestoreGlobal {
+        fn drop(&mut self) {
+            match &self.1 {
+                Some(bytes) => {
+                    let _ = std::fs::write(&self.0, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&self.0);
+                }
+            }
+        }
+    }
+    let reg_path = vidcut_core::registers::global_path(&crate::paths::config_dir());
+    let _guard = RestoreGlobal(reg_path.clone(), std::fs::read(&reg_path).ok());
+
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    let _ = call(&handle, "selection.get", json!({}));
+    let c1 = handle.snapshot().project.as_ref().unwrap().project.tracks[0].clips[0]
+        .id
+        .clone();
+    call(
+        &handle,
+        "clip.set",
+        json!({ "clips": [c1], "opacity": 0.5 }),
+    );
+    call(
+        &handle,
+        "registers.save",
+        json!({ "slot": 5, "scope": "global", "clip": c1, "attributes": ["opacity"] }),
+    );
+    assert!(handle.snapshot().registers.global[4].filled);
+
+    let listed = call(&handle, "registers.list", json!({}));
+    assert!(listed["project"].is_array());
+    assert_eq!(listed["global"][4]["filled"], json!(true));
+
+    call(
+        &handle,
+        "registers.clear",
+        json!({ "slot": 5, "scope": "global" }),
+    );
+    assert!(!handle.snapshot().registers.global[4].filled);
+    handle.shutdown();
+    thread.join().unwrap();
+}

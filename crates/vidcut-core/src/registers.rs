@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::model::{Project, TrackClip};
 use crate::ops;
-use crate::request::{ClipAttribute, KeyTiming};
+use crate::request::{ClipAttribute, PasteKeyTiming};
 
 pub const SLOTS: usize = 5;
 
@@ -26,7 +26,7 @@ pub struct Register {
     pub clips: Vec<TrackClip>,
     pub attributes: Vec<ClipAttribute>,
     #[serde(default)]
-    pub keyframes: KeyTiming,
+    pub keyframes: PasteKeyTiming,
     #[serde(default)]
     pub ripple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -42,7 +42,7 @@ pub struct RegisterSummary {
     pub filled: bool,
     pub name: String,
     pub attributes: Vec<ClipAttribute>,
-    pub keyframes: KeyTiming,
+    pub keyframes: PasteKeyTiming,
     pub ripple: bool,
     pub saved_at: Option<i64>,
 }
@@ -109,13 +109,15 @@ pub fn save_global(
     Ok(slots)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn capture(
     p: &Project,
     clip_id: &str,
     name: Option<String>,
     attributes: Option<Vec<ClipAttribute>>,
-    keyframes: KeyTiming,
+    keyframes: PasteKeyTiming,
     ripple: bool,
+    scope: RegisterScope,
     saved_at: Option<i64>,
 ) -> Result<Register> {
     let (ti, ci) = p
@@ -161,6 +163,27 @@ pub fn capture(
     if chosen.is_empty() {
         return Err(Error::usage("no attributes selected to save in register"));
     }
+    for tc in &mut clips {
+        let raw_open = tc.clip.content_at(tc.clip.start);
+        let file_open = crate::render::FileClock::of(p, &tc.clip).frame(raw_open);
+        if let Some(pic) = tc.clip.picture.as_mut() {
+            if let Some(g) = &mut pic.grade {
+                g.unshared();
+                if scope == RegisterScope::Global {
+                    g.visit_nodes_mut(&mut |d| {
+                        if let crate::model::GradeTool::Matte(m) = &mut d.tool {
+                            m.media.clear();
+                            d.label.clear();
+                        }
+                    });
+                }
+            }
+            if let Some(c) = &mut pic.composition {
+                c.start += raw_open - file_open;
+            }
+        }
+        tc.clip.media.clear();
+    }
     Ok(Register {
         name: label,
         clips,
@@ -193,7 +216,7 @@ pub fn summaries(scope: RegisterScope, slots: &[Option<Register>; SLOTS]) -> Vec
                 filled: false,
                 name: String::new(),
                 attributes: Vec::new(),
-                keyframes: KeyTiming::Maintain,
+                keyframes: PasteKeyTiming::Maintain,
                 ripple: false,
                 saved_at: None,
             },
@@ -261,15 +284,17 @@ mod tests {
                 ClipAttribute::ClipColor,
                 ClipAttribute::Flags,
             ]),
-            KeyTiming::None,
+            PasteKeyTiming::None,
             false,
+            RegisterScope::Global,
             Some(1234),
         )
         .unwrap();
         assert_eq!(reg.name, "Grade Look");
         assert_eq!(reg.clips[0].clip.color.as_deref(), Some("teal"));
+        assert!(reg.clips[0].clip.media.is_empty());
         assert_eq!(reg.flags, vec!["blue"]);
-        assert_eq!(reg.keyframes, KeyTiming::None);
+        assert_eq!(reg.keyframes, PasteKeyTiming::None);
 
         let dir = tempfile::tempdir().unwrap();
         let saved = save_global(dir.path(), 2, Some(&reg)).unwrap();

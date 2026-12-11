@@ -333,11 +333,15 @@ impl Workspace {
         if self.project().is_none() {
             return false;
         }
+        if matches!(action, Action::SaveToRegister) {
+            return self.effects_page.page != Page::Export
+                && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip().is_some());
+        }
         if matches!(action, Action::PasteFromRegister) {
             return self.effects_page.page != Page::Export && !self.snap.selection.clips.is_empty();
         }
         if matches!(action, Action::PinInspector) {
-            return self.inspector.pinned.is_some() || !self.snap.selection.clips.is_empty();
+            return self.valid_pinned_clip().is_some() || !self.snap.selection.clips.is_empty();
         }
         match action.panel() {
             Panel::Color => self.effects_page.page == Page::Color,
@@ -406,14 +410,17 @@ impl Workspace {
                 json!({ "locked": !self.layout_locked }),
                 true,
             ),
-            (
-                "set:pin_inspector",
-                "Pin Inspector",
-                self.inspector.pinned.is_some(),
-                "gui.inspector.pin",
-                json!({ "pinned": self.inspector.pinned.is_none() }),
-                self.inspector.pinned.is_some() || !self.snap.selection.clips.is_empty(),
-            ),
+            {
+                let pinned = self.valid_pinned_clip().is_some();
+                (
+                    "set:pin_inspector",
+                    "Pin Inspector",
+                    pinned,
+                    "gui.inspector.pin",
+                    json!({ "pinned": !pinned }),
+                    self.project().is_some() && (pinned || !self.snap.selection.clips.is_empty()),
+                )
+            },
             (
                 "set:snap",
                 "Timeline Snap",

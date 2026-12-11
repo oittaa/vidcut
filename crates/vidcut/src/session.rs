@@ -426,7 +426,9 @@ pub fn run_with(
                 ripple.unwrap_or(false),
                 envelope.dry_run,
             )?;
-            answer(reply)
+            let mut r = answer(reply);
+            r.dry_run = envelope.dry_run;
+            r
         }
         Request::RegistersPaste {
             slot,
@@ -465,7 +467,9 @@ pub fn run_with(
                 *scope,
                 envelope.dry_run,
             )?;
-            answer(reply)
+            let mut r = answer(reply);
+            r.dry_run = envelope.dry_run;
+            r
         }
         Request::EncodersList { refresh } => {
             let detected = export::detected(*refresh);

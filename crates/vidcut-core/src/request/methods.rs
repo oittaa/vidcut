@@ -3288,7 +3288,7 @@ pub enum Request {
         attributes: Vec<ClipAttribute>,
         /// Where the keyframes go in each clip. Default: `maintain`.
         #[serde(default)]
-        keyframes: KeyTiming,
+        keyframes: PasteKeyTiming,
         /// With `speed`: the length of each clip changes with its speed,
         /// and the clips after it move (Ripple Sequence). Without, each clip
         /// keeps its length.
@@ -3330,7 +3330,7 @@ pub enum Request {
         #[serde(default)]
         attributes: Option<Vec<ClipAttribute>>,
         #[serde(default)]
-        keyframes: Option<KeyTiming>,
+        keyframes: Option<PasteKeyTiming>,
         #[serde(default)]
         ripple: Option<bool>,
     },
@@ -3345,7 +3345,7 @@ pub enum Request {
         #[serde(default)]
         attributes: Option<Vec<ClipAttribute>>,
         #[serde(default)]
-        keyframes: Option<KeyTiming>,
+        keyframes: Option<PasteKeyTiming>,
         #[serde(default)]
         ripple: Option<bool>,
     },

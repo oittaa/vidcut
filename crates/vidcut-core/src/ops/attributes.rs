@@ -1,9 +1,8 @@
-use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, scaled};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
 use crate::render::FileClock;
-use crate::request::{ClipAttribute, KeyTiming};
+use crate::request::{ClipAttribute, KeyTiming, PasteKeyTiming};
 
 use super::picture::takes;
 use super::{linked, locate};
@@ -135,12 +134,12 @@ fn opening(p: &Project, c: &Clip) -> i64 {
     FileClock::of(p, c).frame(c.content_at(c.start))
 }
 
-fn timed(from: &Clip, to: &Clip, timing: KeyTiming) -> (impl Fn(i64) -> i64 + use<>, f64) {
+fn timed(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> (impl Fn(i64) -> i64 + use<>, f64) {
     let a = from.content_at(from.start);
     let b = to.content_at(to.start);
     let ratio = match timing {
-        KeyTiming::Maintain | KeyTiming::None => 1.0,
-        KeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
+        PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
+        PasteKeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
     };
     (
         move |f: i64| b + ((f - a) as f64 * ratio).round() as i64,
@@ -157,25 +156,36 @@ fn baked_picture(p: &Project, from: &Clip) -> Picture {
         .sampled(from.content_at(from.start) as f64);
     if let Some(g) = &mut pic.grade {
         g.clear_keys();
+        g.unshared();
     }
-    if let Some(mut comp) = pic.composition {
-        let cf = opening(p, from) as f64;
-        for n in &mut comp.nodes {
-            *n = n.sampled(cf);
+    if let Some(comp) = pic.composition {
+        let frame = opening(p, from);
+        let at = frame - comp.start;
+        let mut baked = comp.sampled(at as f64, frame as f64, p.frame_size().into());
+        for n in &mut baked.nodes {
+            n.connect = None;
+            n.connect_numbers.clear();
         }
-        pic.composition = Some(comp);
+        pic.composition = Some(baked);
     }
     pic
 }
 
-fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], timing: KeyTiming) {
+fn put(
+    p: &Project,
+    ti: usize,
+    from: &[Clip],
+    to: &mut Clip,
+    attributes: &[A],
+    timing: PasteKeyTiming,
+) {
     let Some(first) = from.first() else {
         return;
     };
     let from = (first, heard(from));
     let (conv, ratio) = timed(from.0, to, timing);
     let moved = match timing {
-        KeyTiming::None => baked_picture(p, from.0),
+        PasteKeyTiming::None => baked_picture(p, from.0),
         _ => {
             let mut m: Picture = from.0.picture.as_deref().cloned().unwrap_or_default();
             m.scale_times(&conv, &|_| ratio);
@@ -200,14 +210,25 @@ fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], t
             (A::FlipVertical, _) => picture.flip_vertical = moved.flip_vertical,
             (A::FlipHorizontal, _) => picture.flip_horizontal = moved.flip_horizontal,
             (A::VideoEffects, _) => picture.effects.clone_from(&moved.effects),
-            (A::Grade, _) => picture.grade.clone_from(&moved.grade),
+            (A::Grade, _) => {
+                picture.grade.clone_from(&moved.grade);
+                if let Some(g) = &mut picture.grade {
+                    g.counted(p.settings.node_stack_layers.len(), p.frame_size());
+                }
+            }
             (A::Composition, _) => {
                 picture.composition = moved.composition.clone().map(|mut c| {
                     c.start += comp_start;
                     c
                 })
             }
-            (A::ClipColor, _) => to.color = p.clip_color(from.0).map(str::to_owned),
+            (A::ClipColor, _) => {
+                to.color = if from.0.media.is_empty() {
+                    from.0.color.clone()
+                } else {
+                    p.clip_color(from.0).map(str::to_owned)
+                };
+            }
             (A::RetimeProcess, _) => {
                 if to.video && !to.media.is_empty() {
                     to.retime = from.0.retime;
@@ -223,7 +244,7 @@ fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], t
                 };
                 match attribute {
                     A::Volume => {
-                        if timing == KeyTiming::None {
+                        if timing == PasteKeyTiming::None {
                             sound.gain_db =
                                 source.gain_at(source.start as f64).unwrap_or(had.gain_db);
                             sound.gain_keys.clear();
@@ -334,12 +355,24 @@ fn set_flags(p: &mut Project, ids: &[String], flags: &[String]) {
     }
 }
 
+fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for flag in raw {
+        super::check_flag(flag)?;
+        if !out.iter().any(|existing| existing == flag) {
+            out.push(flag.clone());
+        }
+    }
+    out.sort_by_key(|f| super::MARKER_COLORS.iter().position(|c| c == f));
+    Ok(out)
+}
+
 pub fn paste(
     p: &mut Project,
     from: &[Clip],
     ids: &[String],
     attributes: &[ClipAttribute],
-    timing: KeyTiming,
+    timing: PasteKeyTiming,
     ripple: bool,
 ) -> Result<()> {
     paste_with_flags(p, from, ids, attributes, timing, ripple, None)
@@ -350,7 +383,7 @@ pub fn paste_with_flags(
     from: &[Clip],
     ids: &[String],
     attributes: &[ClipAttribute],
-    timing: KeyTiming,
+    timing: PasteKeyTiming,
     ripple: bool,
     flags_override: Option<&[String]>,
 ) -> Result<()> {
@@ -371,6 +404,7 @@ pub fn paste_with_flags(
             })
         })
         .flatten();
+    let norm_flags = src_flags.as_deref().map(normalize_flags).transpose()?;
     if attributes.contains(&A::Speed) && first.takes_speed() {
         super::speed::paste(p, first, ids, timing, ripple)?;
     }
@@ -381,7 +415,7 @@ pub fn paste_with_flags(
         put(p, ti, from, &mut c, attributes, timing);
         save(p, ti, ci, c)?;
     }
-    if let Some(flags) = src_flags {
+    if let Some(flags) = norm_flags {
         set_flags(p, &targets, &flags);
     }
     Ok(())
@@ -414,6 +448,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::effect_keys::Keyed;
     use crate::model::ElasticWave;
     use crate::test_support::Fixture;
 
@@ -724,5 +759,182 @@ mod tests {
         assert_eq!(aud.gain_db, -6.0);
         assert!(aud.gain_keys.is_empty());
         assert_eq!(gb.constant_speed(), Some(1.5));
+    }
+
+    #[test]
+    fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
+        let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
+        let _first = f.append("m1", 0, 100);
+        f.ok(json!({ "method": "edit.split", "params": { "at": "30f" } }));
+        let a = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        let b = f.append("m2", 0, 60);
+
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": { "clip": a, "tool": "blur" }
+        }));
+        let xf = added.result["node"].as_str().unwrap().to_string();
+        f.ok(json!({
+            "method": "comp.set",
+            "params": { "clip": a, "node": xf, "blend": 0.25 }
+        }));
+        f.ok(json!({
+            "method": "comp.key",
+            "params": { "clip": a, "node": xf, "frame": 0, "value": "blend" }
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": { "clip": a, "node": xf, "frame": 20, "blend": 0.75 }
+        }));
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [a], "node": 1, "gain": [1.4, 1.0, 1.0, 1.0] }
+        }));
+        f.ok(json!({
+            "method": "grade.share",
+            "params": { "clip": a, "node": 1 }
+        }));
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [a], "node": 1, "locked": false }
+        }));
+
+        f.ok(json!({
+            "method": "clip.paste_attributes",
+            "params": {
+                "clips": [b],
+                "from": a,
+                "attributes": ["composition", "grade"],
+                "keyframes": "none"
+            }
+        }));
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [a], "node": 1, "gain": [0.7, 1.0, 1.0, 1.0] }
+        }));
+
+        let p = f.editor.project();
+        assert!(crate::validate::violations(p).is_empty());
+        let gb = p.clip(&b).unwrap().picture.as_ref().unwrap();
+        let node = gb.composition.as_ref().unwrap().node(&xf).unwrap();
+        assert!(!node.has_keys());
+        assert_eq!(
+            node.read(crate::model::EffectValue::Blend).map(|(v, _)| v),
+            Some(0.25)
+        );
+        let grade = gb.grade.as_ref().unwrap();
+        assert!(grade.nodes[0].shared.is_none());
+        assert_eq!(grade.nodes[0].corrector_at(0.0).unwrap().gain[0], 1.4);
+    }
+
+    #[test]
+    fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() {
+        let mut f1 = Fixture::new(&[(5.0, false), (5.0, false)]);
+        let c1 = f1.append("m1", 0, 50);
+        f1.ok(json!({
+            "method": "project.set",
+            "params": { "node_stack_layers": ["L1", "L2"] }
+        }));
+        f1.ok(json!({ "method": "grade.share", "params": { "clip": c1, "node": 1 } }));
+        f1.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": c1, "add": "matte", "matte": "m1" }
+        }));
+        f1.ok(json!({
+            "method": "grade.add",
+            "params": { "clip": c1, "layer": 2, "add": "serial", "node": 1 }
+        }));
+        let reg = crate::registers::capture(
+            f1.editor.project(),
+            &c1,
+            None,
+            Some(vec![ClipAttribute::Grade]),
+            PasteKeyTiming::Maintain,
+            false,
+            crate::registers::RegisterScope::Global,
+            Some(1),
+        )
+        .unwrap();
+
+        let mut f2 = Fixture::new(&[(5.0, false)]);
+        let c2 = f2.append("m1", 0, 50);
+        let mut p2 = f2.editor.project().clone();
+        let src = crate::ops::attributes::source(&reg.clips);
+        paste_with_flags(
+            &mut p2,
+            &src,
+            std::slice::from_ref(&c2),
+            &reg.attributes,
+            PasteKeyTiming::Maintain,
+            false,
+            Some(&reg.flags),
+        )
+        .unwrap();
+
+        assert!(crate::validate::violations(&p2).is_empty());
+        let grade = p2
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .grade
+            .as_ref()
+            .unwrap();
+        assert!(grade.layers.is_empty());
+        assert!(!grade.kept_layers.is_empty());
+        assert!(grade.nodes[0].shared.is_none());
+        assert!(grade.nodes[1].tool.matte().unwrap().media.is_empty());
+    }
+
+    #[test]
+    fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() {
+        let mut f = Fixture::new(&[(5.0, false), (5.0, false)]);
+        let c1 = f.append("m1", 0, 40);
+        let c2 = f.append("m2", 0, 40);
+        let reg = crate::registers::capture(
+            f.editor.project(),
+            &c2,
+            None,
+            Some(vec![ClipAttribute::Flags]),
+            PasteKeyTiming::Maintain,
+            false,
+            crate::registers::RegisterScope::Global,
+            Some(1),
+        )
+        .unwrap();
+        assert!(reg.flags.is_empty());
+        assert!(reg.clips[0].clip.media.is_empty());
+
+        f.ok(json!({
+            "method": "media.flags.add",
+            "params": { "media": ["m1"], "color": "blue" }
+        }));
+        let mut p = f.editor.project().clone();
+        let src = crate::ops::attributes::source(&reg.clips);
+        let err = paste_with_flags(
+            &mut p,
+            &src,
+            std::slice::from_ref(&c1),
+            &reg.attributes,
+            PasteKeyTiming::Maintain,
+            false,
+            Some(&["Blue".into()]),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, crate::error::ErrorCode::InvalidEdit);
+        assert_eq!(p.media("m1").unwrap().flags, vec!["blue"]);
+
+        paste_with_flags(
+            &mut p,
+            &src,
+            &[c1],
+            &reg.attributes,
+            PasteKeyTiming::Maintain,
+            false,
+            Some(&reg.flags),
+        )
+        .unwrap();
+        assert!(p.media("m1").unwrap().flags.is_empty());
     }
 }

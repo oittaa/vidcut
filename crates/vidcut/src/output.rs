@@ -1862,13 +1862,12 @@ fn live(method: &str, r: &Response) -> Option<()> {
             println!("ok {method} {name}");
         }
         "gui.inspector.pin" => {
-            if v["pinned"] == true {
-                println!(
-                    "inspector pinned to {}",
-                    v["clip"].as_str().unwrap_or("selection")
-                );
-            } else {
-                println!("inspector unpinned");
+            let clip = v["clip"].as_str().unwrap_or("selection");
+            match (r.dry_run, v["pinned"] == true) {
+                (true, true) => println!("would pin inspector to {clip}"),
+                (true, false) => println!("would unpin inspector"),
+                (false, true) => println!("inspector pinned to {clip}"),
+                (false, false) => println!("inspector unpinned"),
             }
         }
         "registers.list" => {
@@ -1892,23 +1891,26 @@ fn live(method: &str, r: &Response) -> Option<()> {
             }
         }
         "registers.save" => {
+            let verb = if r.dry_run { "would save" } else { "saved" };
             println!(
-                "saved {} register #{}: {}",
+                "{verb} {} register #{}: {}",
                 v["scope"].as_str().unwrap_or("project"),
                 v["slot"].as_u64().unwrap_or_default(),
                 v["name"].as_str().unwrap_or_default()
             );
         }
         "registers.paste" => {
+            let verb = if r.dry_run { "would paste" } else { "pasted" };
             println!(
-                "pasted {} register #{}",
+                "{verb} {} register #{}",
                 v["scope"].as_str().unwrap_or("project"),
                 v["slot"].as_u64().unwrap_or_default()
             );
         }
         "registers.clear" => {
+            let verb = if r.dry_run { "would clear" } else { "cleared" };
             println!(
-                "cleared {} register #{}",
+                "{verb} {} register #{}",
                 v["scope"].as_str().unwrap_or("project"),
                 v["slot"].as_u64().unwrap_or_default()
             );

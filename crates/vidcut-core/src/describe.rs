@@ -478,7 +478,6 @@ pub fn describe_at(
         "clip.batch_fades" => format!("Batch Fades on {}", d.clips("clips")),
         "clip.paste_attributes" => format!("Paste Attributes to {}", d.clips("clips")),
         "clip.remove_attributes" => format!("Remove Attributes of {}", d.clips("clips")),
-        "registers.paste" => format!("Paste Register {} to {}", d.text("slot"), d.clips("clips")),
         "keyframes.add" => format!(
             "{} keyframe on {} at {}{}",
             set::title_case(&d.key_param()),

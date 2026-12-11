@@ -207,6 +207,36 @@ impl Live {
             Request::CacheClear { projects } => {
                 Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
             }
+            Request::RegistersList { scope } => {
+                let store = self.project.as_ref().map(|o| &o.store);
+                Step::Now(
+                    crate::registers::list(store, scope, &crate::paths::config_dir()).map(answer),
+                )
+            }
+            Request::RegistersClear { slot, scope } => {
+                let store = self.project.as_ref().map(|o| &o.store);
+                let (reply, updated) = match crate::registers::clear(
+                    store,
+                    &crate::paths::config_dir(),
+                    slot,
+                    scope,
+                    envelope.dry_run,
+                ) {
+                    Ok(res) => res,
+                    Err(e) => return Step::Now(Err(e)),
+                };
+                if let Some(list) = updated {
+                    let regs = Arc::make_mut(&mut self.registers);
+                    match scope {
+                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
+                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
+                    }
+                    self.dirty = true;
+                }
+                let mut r = answer(reply);
+                r.dry_run = envelope.dry_run;
+                Step::Now(Ok(r))
+            }
             r if r.is_projectless() => Step::Task(
                 Work::Interactive,
                 Box::new(move |_| crate::session::run(None, envelope)),
@@ -1444,7 +1474,14 @@ impl Live {
                                 };
                                 Some(id)
                             }
-                            None => match self.selection.clips.first().cloned() {
+                            None => match self
+                                .selection
+                                .clips
+                                .iter()
+                                .find(|id| p.clip(id).is_some_and(|c| c.video))
+                                .or(self.selection.clips.first())
+                                .cloned()
+                            {
                                 Some(id) => Some(id),
                                 None => {
                                     return Step::Now(Err(Error::usage("no clip selected to pin")));
@@ -1471,7 +1508,17 @@ impl Live {
                             if cur.is_some() {
                                 None
                             } else {
-                                let Some(id) = self.selection.clips.first().cloned() else {
+                                let Some(p) = p else {
+                                    return Step::Now(Err(no_project()));
+                                };
+                                let Some(id) = self
+                                    .selection
+                                    .clips
+                                    .iter()
+                                    .find(|id| p.clip(id).is_some_and(|c| c.video))
+                                    .or(self.selection.clips.first())
+                                    .cloned()
+                                else {
                                     return Step::Now(Err(Error::usage("no clip selected to pin")));
                                 };
                                 Some(id)
@@ -1494,12 +1541,6 @@ impl Live {
                     })
                 })
             }
-            Request::RegistersList { scope } => {
-                let store = self.project.as_ref().map(|o| &o.store);
-                Step::Now(
-                    crate::registers::list(store, scope, &crate::paths::config_dir()).map(answer),
-                )
-            }
             Request::RegistersSave {
                 slot,
                 scope,
@@ -1520,7 +1561,14 @@ impl Live {
                             Err(e) => return Step::Now(Err(e)),
                         }
                     }
-                    None => match self.selection.clips.first().cloned() {
+                    None => match self
+                        .selection
+                        .clips
+                        .iter()
+                        .find(|id| open.project().clip(id).is_some_and(|c| c.video))
+                        .or(self.selection.clips.first())
+                        .cloned()
+                    {
                         Some(id) => id,
                         None => {
                             return Step::Now(Err(Error::usage("no clip selected to save")));
@@ -1583,30 +1631,6 @@ impl Live {
                     r
                 });
                 Step::Now(res)
-            }
-            Request::RegistersClear { slot, scope } => {
-                let store = self.project.as_ref().map(|o| &o.store);
-                let (reply, updated) = match crate::registers::clear(
-                    store,
-                    &crate::paths::config_dir(),
-                    slot,
-                    scope,
-                    envelope.dry_run,
-                ) {
-                    Ok(res) => res,
-                    Err(e) => return Step::Now(Err(e)),
-                };
-                if let Some(list) = updated {
-                    let regs = Arc::make_mut(&mut self.registers);
-                    match scope {
-                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
-                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
-                    }
-                    self.dirty = true;
-                }
-                let mut r = answer(reply);
-                r.dry_run = envelope.dry_run;
-                Step::Now(Ok(r))
             }
             Request::GuiTrimEditor {
                 at,

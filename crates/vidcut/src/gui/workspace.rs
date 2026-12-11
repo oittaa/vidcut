@@ -814,11 +814,58 @@ impl Workspace {
                     self.reset_layout();
                 }
                 live::GuiChange::InspectorPin(clip) => {
-                    self.inspector.pinned = clip;
+                    self.inspector.pinned =
+                        clip.filter(|id| self.project().is_some_and(|p| p.clip(id).is_some()));
+                    if self.inspector.pinned.is_some() {
+                        self.inspector.audio_track = None;
+                        self.close_forms();
+                        self.inspector.seen = None;
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    pub(in crate::gui) fn valid_pinned_clip(&self) -> Option<String> {
+        let id = self.inspector.pinned.as_ref()?;
+        self.project()?.clip(id).map(|_| id.clone())
+    }
+
+    pub(in crate::gui) fn prune_pinned(&mut self) {
+        if self.inspector.pinned.is_some() && self.valid_pinned_clip().is_none() {
+            self.inspector.pinned = None;
+        }
+    }
+
+    pub(super) fn register_and_pin_keys(&mut self, fired: &Fired) {
+        if self.snap.project.is_none() {
+            return;
+        }
+        let not_export = self.effects_page.page != Page::Export;
+        if fired.pressed(Action::PasteAttributes)
+            && not_export
+            && !self.snap.selection.clips.is_empty()
+        {
+            self.open_paste_attributes(self.snap.selection.clips.clone());
+        }
+        if fired.pressed(Action::SaveToRegister)
+            && not_export
+            && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip().is_some())
+        {
+            self.open_registers(super::registers::RegisterMode::Save);
+        }
+        if fired.pressed(Action::PasteFromRegister)
+            && not_export
+            && !self.snap.selection.clips.is_empty()
+        {
+            self.open_registers(super::registers::RegisterMode::Paste);
+        }
+        if fired.pressed(Action::PinInspector)
+            && (self.valid_pinned_clip().is_some() || !self.snap.selection.clips.is_empty())
+        {
+            self.send("gui.inspector.pin", json!({}));
+        }
     }
 
     pub fn close_panel(&mut self, panel: vidcut_core::request::GuiPanel) {
@@ -1170,7 +1217,7 @@ impl Workspace {
             active_layout: self.active_layout.clone(),
             layout_modified: self.layout_modified(),
             saved_layouts: self.saved_layouts.clone(),
-            pinned_clip: self.inspector.pinned.clone(),
+            pinned_clip: self.valid_pinned_clip(),
             layout_snapshot: self.capture_layout(),
         }
     }
@@ -1950,7 +1997,12 @@ impl Workspace {
                         .unwrap_or_default(),
                 );
                 if ui
-                    .add_enabled(!clips.is_empty() && self.snap.project.is_some(), save_reg)
+                    .add_enabled(
+                        (!clips.is_empty() || self.valid_pinned_clip().is_some())
+                            && !export
+                            && self.snap.project.is_some(),
+                        save_reg,
+                    )
                     .clicked()
                 {
                     self.open_registers(super::registers::RegisterMode::Save);
@@ -2441,6 +2493,7 @@ impl Workspace {
             || self.select_tool_open()
             || self.effects_search_open()
             || self.layout_save.is_some()
+            || self.registers_dialog.is_some()
             || self.palette.open
             || self
                 .mixer
@@ -2735,24 +2788,7 @@ impl Workspace {
             }
         }
         self.multicam_keys(fired);
-        if fired.pressed(Action::PasteAttributes)
-            && self.effects_page.page != Page::Export
-            && !self.snap.selection.clips.is_empty()
-        {
-            self.open_paste_attributes(self.snap.selection.clips.clone());
-        }
-        if fired.pressed(Action::SaveToRegister) && self.snap.project.is_some() {
-            self.open_registers(super::registers::RegisterMode::Save);
-        }
-        if fired.pressed(Action::PasteFromRegister)
-            && self.effects_page.page != Page::Export
-            && !self.snap.selection.clips.is_empty()
-        {
-            self.open_registers(super::registers::RegisterMode::Paste);
-        }
-        if fired.pressed(Action::PinInspector) {
-            self.send("gui.inspector.pin", json!({}));
-        }
+        self.register_and_pin_keys(fired);
 
         let dynamic = self.timeline.dynamic.is_some();
         let trimming = dynamic && self.dynamic_target().is_some();
@@ -3787,10 +3823,12 @@ impl Workspace {
         }
         if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
             let path = self.snap.project.as_ref().map(|p| p.path.clone());
+            self.inspector.pinned = None;
             self.timeline.switch_project(path);
             self.effects_page.switch_project();
             self.export.switch_project();
         }
+        self.prune_pinned();
         let sel = &self.snap.selection;
         if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {

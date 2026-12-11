@@ -23,7 +23,7 @@ use crate::model::{
 use crate::shared::SharedVec;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,7 +38,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -676,7 +676,6 @@ impl Store {
     }
 
     pub fn replace(path: &Path, project: &Project) -> Result<Self> {
-        let kept_registers = read_existing_registers(path);
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -703,13 +702,6 @@ impl Store {
             let mut rel = project.clone();
             relativize_project(&mut rel, &dir);
             HistoryDb::init_meta_in(&tx, &rel)?;
-            for (slot, data) in &kept_registers {
-                tx.execute(
-                    "INSERT OR REPLACE INTO registers (slot, data) VALUES (?1, ?2)",
-                    params![slot, data],
-                )
-                .map_err(|e| sqlite_err(temp.path(), e))?;
-            }
             clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
             if !crate::dirs::on_network(temp.path()) {
@@ -1177,22 +1169,6 @@ impl Store {
         })?;
         self.registers()
     }
-}
-
-fn read_existing_registers(path: &Path) -> Vec<(i64, String)> {
-    let Ok(conn) = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return Vec::new();
-    };
-    let Ok(mut stmt) = conn.prepare("SELECT slot, data FROM registers ORDER BY slot ASC") else {
-        return Vec::new();
-    };
-    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else {
-        return Vec::new();
-    };
-    rows.flatten().collect()
 }
 
 fn clear_dirty(conn: &Connection, path: &Path) -> Result<()> {
@@ -3492,7 +3468,7 @@ mod tests {
     }
 
     #[test]
-    fn registers_persist_without_marking_external_dirty_and_survive_replace() {
+    fn registers_persist_without_marking_external_dirty_and_reset_on_replace() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.vidcut");
         let project = Project::new(Settings::default());
@@ -3501,9 +3477,9 @@ mod tests {
             name: "Color Pass".into(),
             clips: Vec::new(),
             attributes: vec![crate::request::ClipAttribute::Opacity],
-            keyframes: crate::request::KeyTiming::None,
+            keyframes: crate::request::PasteKeyTiming::None,
             ripple: false,
-            flags: vec!["Blue".into()],
+            flags: vec!["blue".into()],
             saved_at: Some(42),
         };
         let slots = store.set_register(3, Some(&reg)).unwrap();
@@ -3524,6 +3500,9 @@ mod tests {
         assert_eq!(dirty, 0);
         reopened.close();
         let replaced = Store::replace(&path, &project).unwrap();
-        assert_eq!(replaced.registers().unwrap()[2].as_ref(), Some(&reg));
+        assert_eq!(
+            replaced.registers().unwrap(),
+            crate::registers::empty_slots()
+        );
     }
 }

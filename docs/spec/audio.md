@@ -693,11 +693,11 @@
   - vidcut: the Inspector shows an audio track in Track mode, with Volume, Mute, Solo, Pan, Equalizer, Dynamics, Voice Isolation, Ducking and Dialogue Leveler.
     - Selecting a track in the Mixer, clicking Track in the Inspector header, or calling `gui.show` with `inspector` and `track` opens it.
     - Calling `gui.show` with `inspector` and no `track` (or an empty `track`) switches back to Clip mode without changing clip selection.
-    - Pinning the Inspector (`gui.inspector.pin` or its header pin button) locks the view to that clip.
-    - Selection changes do not retarget a pinned Inspector until unpinned or the pinned clip leaves the project.
     - Volume, Mute and Pan follow active track automation and recording passes, matching the Mixer.
     - The Dialogue Leveler section shows on tracks of one or two channels. Its controls show only while its switch is on, with Reset in the header.
     - Changes in the Inspector and in the Dialogue Leveler window update the same track state at once.
+  - vidcut: pinning the Inspector (`gui.inspector.pin` or its header pin button) locks the view to that clip.
+    - Selection changes do not retarget a pinned Inspector until unpinned or the pinned clip leaves the project.
   - vidcut: the strip of a track in the Mixer has the row FX with the slot "Dial Lev". The dot switches the leveler on or off.
   - vidcut: Controls opens the Dialogue Leveler window of the track. `gui.show` with `dialogue_leveler` and a `track` opens it too.
     - The window has the switch, Mode, the three processes and Output Gain with a Reset button. Reset and Close are at the bottom.
