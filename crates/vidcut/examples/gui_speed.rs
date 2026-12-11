@@ -14,8 +14,19 @@ use vidcut_core::request::Page;
 use vidcut_core::{Envelope, Store};
 
 const OPENING: Duration = Duration::from_secs(3);
-const SETTLE: Duration = Duration::from_secs(1);
+const SETTLE: Duration = Duration::from_millis(700);
 const PATIENCE: Duration = Duration::from_secs(60);
+const CLIPS: usize = 30_000;
+const FILES: [(&str, &str); 4] = [
+    ("bbb-1080p30", "bbb_sunflower_1080p_30fps_normal.mp4"),
+    ("tos-720p-mov", "tears_of_steel_720p.mov"),
+    (
+        "nasa-roman-presser-medium",
+        "roman-postlaunch-presser-medium.mp4",
+    ),
+    ("nasa-speech-1979", "255-hq-296.mp4"),
+];
+const FILL_PACE: f64 = 0.4;
 const LAYOUT: &str = "gui-speed";
 const SEEN: &str = "gui-speed-seen";
 const TIMELINE: f32 = 0.75;
@@ -113,9 +124,9 @@ impl Dice {
         (self.0 >> 33) % n.max(1)
     }
 
-    fn frames(&mut self, (low, high): (u64, u64), fps: f64, scale: f64) -> i64 {
+    fn frames(&mut self, (low, high): (u64, u64), fps: f64) -> i64 {
         let steps = low * 10 + self.below((high - low) * 10);
-        ((steps as f64 / 10.0 * fps * scale) as i64).max(2)
+        ((steps as f64 / 10.0 * fps) as i64).max(2)
     }
 }
 
@@ -142,8 +153,8 @@ fn call(live: &Handle, method: &str, params: Value) -> Result<Value> {
         .map_err(|e| anyhow!("{method}: {}", e.message))
 }
 
-fn make(project: &Path, clips: usize, scale: f64, files: &[String]) -> Result<()> {
-    let _ = std::fs::remove_file(project);
+fn make(project: &Path) -> Result<()> {
+    let files: Vec<PathBuf> = FILES.iter().map(media).collect();
     let (live, session) = live::start(live::Config {
         project: Some(project.to_path_buf()),
         create: true,
@@ -178,38 +189,32 @@ fn make(project: &Path, clips: usize, scale: f64, files: &[String]) -> Result<()
                 .map(|a| Track::new(a, TrackKind::Audio)),
         )
         .collect();
-    fill(&mut p, clips, scale, &sources)?;
+    fill(&mut p, &sources)?;
     for side in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
     }
     Store::replace(project, &p).map_err(|e| anyhow!(e.message))?;
     let made: usize = p.tracks.iter().map(|t| t.clips.len()).sum();
-    println!(
-        "{}: {made} clips on {} tracks, {} files, {:.1} min",
-        project.display(),
-        p.tracks.len(),
-        p.media.len(),
-        p.end() as f64 / fps / 60.0
-    );
+    anyhow::ensure!(made == CLIPS, "{made} clips were made, not {CLIPS}");
     Ok(())
 }
 
-fn fill(p: &mut Project, clips: usize, scale: f64, sources: &[(String, i64)]) -> Result<()> {
+fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
     let fps = p.settings.fps.as_f64();
     let sound = serde_json::to_value(ClipAudio::of(0))?;
     let mut dice = Dice(30_000);
     let mut ends = [0i64; LANES.len()];
     let mut held = [0usize; LANES.len()];
     let mut made = 0;
-    while made < clips {
+    while made < CLIPS {
         let k = (0..LANES.len()).min_by_key(|&k| ends[k]).unwrap_or(0);
         let l = &LANES[k];
         if dice.below(100) >= l.joined {
-            ends[k] += dice.frames(l.gap, fps, scale);
+            ends[k] += dice.frames(l.gap, fps);
             held[k] = dice.below(sources.len() as u64) as usize;
         }
         let (media, whole) = &sources[held[k]];
-        let length = dice.frames(l.seconds, fps, scale).min(whole / 2);
+        let length = dice.frames(l.seconds, fps).min(whole / 2);
         let from = dice.below((whole - length) as u64) as i64;
         let link = l.audio.map(|_| p.next_id.clip);
         for track in std::iter::once(l.video).chain(l.audio) {
@@ -252,12 +257,13 @@ enum Stage {
 struct Driven {
     app: Box<dyn eframe::App>,
     live: Handle,
+    counts: bool,
     stage: Stage,
     at: usize,
     clips: usize,
     middle: i64,
     ready: Arc<AtomicBool>,
-    small: Arc<AtomicBool>,
+    unfit: Arc<AtomicBool>,
     frames: Vec<f64>,
     cpu: Vec<f64>,
     counted: bool,
@@ -294,7 +300,8 @@ impl Driven {
                 match found {
                     Some(found) => {
                         (self.clips, self.middle) = found;
-                        self.send(vec![("gui.window", json!({ "fullscreen": true }))], None);
+                        let window = json!({ "position": [0, 0], "fullscreen": true });
+                        self.send(vec![("gui.window", window)], None);
                         Stage::Opening(Instant::now())
                     }
                     None => Stage::Loading,
@@ -303,7 +310,9 @@ impl Driven {
             Stage::Opening(at) if at.elapsed() < OPENING => Stage::Opening(at),
             Stage::Opening(_) => {
                 self.ready.store(false, Ordering::Relaxed);
-                self.headings();
+                if self.counts {
+                    self.headings();
+                }
                 Stage::Next
             }
             Stage::Next => {
@@ -313,8 +322,8 @@ impl Driven {
             Stage::Setting(at) if !self.ready.swap(false, Ordering::Relaxed) => {
                 self.patient(ctx, at, Stage::Setting(at))
             }
-            Stage::Setting(_) if self.small.load(Ordering::Relaxed) => {
-                say("the timeline is too small to show the tracks, so the test stops");
+            Stage::Setting(_) if self.unfit.load(Ordering::Relaxed) => {
+                say("the timeline is too small or not at its middle, so the test stops");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 Stage::Done
             }
@@ -356,7 +365,8 @@ impl Driven {
         let passed = (now - last).as_secs_f64();
         self.frames.push(passed * 1000.0);
         self.counted = true;
-        let part = (now - began).as_secs_f64() / step.seconds;
+        let pace = if self.counts { 1.0 } else { FILL_PACE };
+        let part = (now - began).as_secs_f64() * pace / step.seconds;
         if part >= 1.0 {
             self.over = true;
             return Stage::Next;
@@ -367,7 +377,7 @@ impl Driven {
             _ if part < 0.5 => -1.0,
             _ => 1.0,
         };
-        let turned = (way * WHEEL * passed.min(0.25)) as f32;
+        let turned = (way * WHEEL * pace * passed.min(0.25)) as f32;
         let (delta, modifiers) = match step.act {
             Act::Zoom => (vec2(0.0, turned), Modifiers::ALT),
             _ => (vec2(turned, 0.0), Modifiers::NONE),
@@ -413,7 +423,6 @@ impl Driven {
         calls.extend([
             ("selection.set", json!({ "clips": [], "clear": true })),
             ("gui.page", json!({ "page": step.page })),
-            ("player.seek", json!({ "at": self.middle })),
             (
                 "gui.timeline",
                 json!({ "zoom": step.zoom, "video_height": ROW, "audio_height": ROW }),
@@ -423,8 +432,8 @@ impl Driven {
     }
 
     fn send(&self, calls: Vec<(&'static str, Value)>, shot: Option<PathBuf>) {
-        let (live, ready, small) = (self.live.clone(), self.ready.clone(), self.small.clone());
-        let page = STEPS[self.at].page;
+        let (live, ready, unfit) = (self.live.clone(), self.ready.clone(), self.unfit.clone());
+        let (page, middle) = (STEPS[self.at].page, self.middle);
         std::thread::spawn(move || {
             for (method, params) in calls {
                 if let Err(e) = call(&live, method, params) {
@@ -441,7 +450,12 @@ impl Driven {
                 let high = call(&live, "gui.layout.save", kept)
                     .and_then(|_| layouts::load(SEEN).map_err(|e| anyhow!(e.message)))
                     .is_ok_and(|l| l.panels.get(panel).is_some_and(|&r| r > TIMELINE * 0.9));
-                small.store(!high, Ordering::Relaxed);
+                let there = (0..PATIENCE.as_secs()).any(|_| {
+                    let _ = call(&live, "player.seek", json!({ "at": middle }));
+                    std::thread::sleep(SETTLE);
+                    live.snapshot().active().position == middle
+                });
+                unfit.store(!(high && there), Ordering::Relaxed);
                 let params = json!({ "out": out, "target": "window" });
                 if let Err(e) = call(&live, "gui.screenshot", params) {
                     eprintln!("{e}");
@@ -451,7 +465,7 @@ impl Driven {
         });
     }
 
-    fn finish(&mut self, ctx: &egui::Context) {
+    fn tell(&mut self) {
         self.cpu.sort_by(f64::total_cmp);
         let whole: f64 = self.frames.iter().sum();
         let slowest = self.frames.iter().copied().fold(0.0, f64::max);
@@ -463,12 +477,25 @@ impl Driven {
             self.frames.len() as f64 * 1000.0 / whole,
             slowest,
         ));
+    }
+
+    fn finish(&mut self, ctx: &egui::Context) {
+        if self.counts {
+            self.tell();
+        }
         self.cpu.clear();
         self.frames.clear();
         self.at += 1;
-        if self.at == STEPS.len() {
+        let last = if self.counts {
+            STEPS.len()
+        } else {
+            STEPS.len() - 1
+        };
+        if self.at == last {
             self.stage = Stage::Done;
-            say(&format!("pictures of the steps: {}", own().display()));
+            if self.counts {
+                say(&format!("pictures of the steps: {}", own().display()));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -484,6 +511,10 @@ fn running() -> Stage {
 
 fn own() -> PathBuf {
     std::env::temp_dir().join("vidcut-gui-speed")
+}
+
+fn project() -> PathBuf {
+    own().join("project").join("30000-clips.vidcut")
 }
 
 fn picture(step: usize) -> PathBuf {
@@ -534,21 +565,58 @@ const FOLDERS: [(&str, &str); 3] = [
     ("XDG_CACHE_HOME", "cache"),
 ];
 
-fn in_own_folders() -> Result<()> {
+fn media((folder, file): &(&str, &str)) -> PathBuf {
+    let root = vidcut_av::testdata::root();
+    root.join("media").join(folder).join(file)
+}
+
+fn part(name: &str) -> Result<()> {
     let mut again = std::process::Command::new(std::env::current_exe()?);
-    again.args(std::env::args_os().skip(1));
+    again.arg(name);
     for (name, folder) in FOLDERS {
-        let folder = own().join(folder);
-        std::fs::create_dir_all(&folder)?;
-        again.env(name, folder);
+        again.env(name, own().join(folder));
     }
-    let ended = again.status()?;
-    anyhow::ensure!(ended.success(), "the test stopped early");
+    anyhow::ensure!(again.status()?.success(), "the test stopped early");
     Ok(())
 }
 
-fn run(project: &Path) -> Result<()> {
-    anyhow::ensure!(project.exists(), "there is no {}", project.display());
+fn all() -> Result<()> {
+    if FILES.iter().any(|f| !media(f).exists()) {
+        let names = FILES.map(|(folder, _)| folder).join(" ");
+        anyhow::bail!("get the videos first: scripts/fetch-test-media.sh {names}");
+    }
+    for folder in ["config", "state", "project"] {
+        let folder = own().join(folder);
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder)?;
+        }
+        std::fs::create_dir_all(&folder)?;
+    }
+    let filled = own().join("cache").join("gui-speed-filled");
+    let first = !filled.exists();
+    let moves: f64 = STEPS.iter().map(|s| s.seconds).sum();
+    let waits = (OPENING + SETTLE * 2 * STEPS.len() as u32).as_secs_f64();
+    if first {
+        say(&format!(
+            "First run: vidcut opens two times. The first time fills the cache, about {:.0} seconds.",
+            moves / FILL_PACE + waits
+        ));
+    }
+    say(&format!(
+        "The test takes about {:.0} seconds, longer if vidcut freezes. \
+         It opens vidcut on the full screen and moves the timeline by itself.",
+        moves + waits
+    ));
+    part("make")?;
+    if first {
+        std::fs::create_dir_all(own().join("cache"))?;
+        part("fill")?;
+        std::fs::write(&filled, "")?;
+    }
+    part("count")
+}
+
+fn run(counts: bool) -> Result<()> {
     let panels = ["edit-timeline", "timeline"].map(|p| (p.to_string(), TIMELINE));
     let layout = LayoutPreset {
         page: Page::Edit,
@@ -556,24 +624,17 @@ fn run(project: &Path) -> Result<()> {
         ..LayoutPreset::default()
     };
     layouts::save(LAYOUT, &layout, true).map_err(|e| anyhow!(e.message))?;
-    std::fs::create_dir_all(own())?;
-    let moves: f64 = STEPS.iter().map(|s| s.seconds).sum();
-    let waits = OPENING + SETTLE * STEPS.len() as u32;
-    say(&format!(
-        "This takes about {:.0} seconds, longer if vidcut freezes. \
-         It opens vidcut on the full screen and moves the timeline by itself.",
-        moves + waits.as_secs_f64()
-    ));
-    vidcut::gui::run_wrapped(Some(project.to_path_buf()), move |app, live| {
+    vidcut::gui::run_wrapped(Some(project()), move |app, live| {
         Box::new(Driven {
             app,
             live,
+            counts,
             stage: Stage::Loading,
             at: 0,
             clips: 0,
             middle: 0,
             ready: Arc::new(AtomicBool::new(false)),
-            small: Arc::new(AtomicBool::new(false)),
+            unfit: Arc::new(AtomicBool::new(false)),
             frames: Vec::new(),
             cpu: Vec::new(),
             counted: false,
@@ -585,22 +646,12 @@ fn run(project: &Path) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    if FOLDERS
-        .iter()
-        .any(|(name, _)| std::env::var_os(name).is_none())
-    {
-        return in_own_folders();
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        ["make", project, clips, scale, _, ..] => make(
-            Path::new(project),
-            clips.parse()?,
-            scale.parse()?,
-            &args[4..],
-        ),
-        [project] => run(Path::new(project)),
-        _ => anyhow::bail!("gui_speed PROJECT | make PROJECT CLIPS SCALE FILE…"),
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => all(),
+        ["make"] => make(&project()),
+        ["fill"] => run(false),
+        ["count"] => run(true),
+        _ => anyhow::bail!("gui_speed takes no arguments"),
     }
 }
