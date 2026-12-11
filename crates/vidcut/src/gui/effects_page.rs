@@ -1819,30 +1819,57 @@ impl Workspace {
         self.replace_window(ui.ctx());
         self.select_tool_window(ui.ctx());
         let panel = theme::colors().panel;
-        egui::Panel::left("effects-library")
-            .resizable(true)
-            .default_size(220.0)
+        let lib_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::left("effects-library"),
+                "effects-library",
+                false,
+                220.0,
+            )
             .min_size(160.0)
-            .frame(theme::card(panel))
+            .frame(theme::card(panel));
+        let lib_rect = lib_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.effects_library(ui))
-            });
-        egui::Panel::right("effects-inspector")
-            .resizable(true)
-            .default_size(380.0)
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "effects-library", false, lib_rect);
+        let insp_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::right("effects-inspector"),
+                "effects-inspector",
+                false,
+                380.0,
+            )
             .min_size(260.0)
-            .frame(theme::card(panel))
+            .frame(theme::card(panel));
+        let insp_rect = insp_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.node_inspector(ui))
-            });
-        egui::Panel::bottom("node-editor")
-            .resizable(true)
-            .default_size(300.0)
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "effects-inspector", false, insp_rect);
+        let node_panel = self
+            .panel_prep(
+                ui,
+                egui::Panel::bottom("node-editor"),
+                "node-editor",
+                true,
+                300.0,
+            )
             .min_size(140.0)
-            .frame(theme::card(panel))
+            .frame(theme::card(panel));
+        let node_rect = node_panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.node_editor(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "node-editor", true, node_rect);
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {

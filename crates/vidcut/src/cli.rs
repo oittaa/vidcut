@@ -363,6 +363,10 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.page_time", &["at"]),
     ("gui.target", &["track"]),
     ("gui.stacked_timelines", &["action"]),
+    ("gui.layout.lock", &["locked"]),
+    ("gui.layout.save", &["name"]),
+    ("gui.layout.load", &["name"]),
+    ("gui.layout.delete", &["name"]),
     ("gui.trim_editor", &["at"]),
 ];
 
@@ -464,6 +468,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Take selectors: clips that hold takes and show one of them",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
+    (
+        "gui.layout",
+        "Lock panels and save, load, delete, or reset workspace layout presets",
+    ),
     (
         "grade.window.track",
         "Tracks of windows: where the picture under a window moves",
@@ -1949,5 +1957,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cli_gui_layout_lock_supports_toggle_and_explicit_booleans() {
+        let toggle = Cli::try_parse_from(["vidcut", "gui", "layout", "lock"]).unwrap();
+        let Some(Action::Run(env)) = toggle.action().unwrap() else {
+            panic!("run");
+        };
+        assert_eq!(env.request, Request::GuiLayoutLock { locked: None });
+
+        let on = Cli::try_parse_from(["vidcut", "gui", "layout", "lock", "true"]).unwrap();
+        let Some(Action::Run(env)) = on.action().unwrap() else {
+            panic!("run");
+        };
+        assert_eq!(env.request, Request::GuiLayoutLock { locked: Some(true) });
+
+        let off = Cli::try_parse_from(["vidcut", "gui", "layout", "lock", "false"]).unwrap();
+        let Some(Action::Run(env)) = off.action().unwrap() else {
+            panic!("run");
+        };
+        assert_eq!(
+            env.request,
+            Request::GuiLayoutLock {
+                locked: Some(false)
+            }
+        );
     }
 }

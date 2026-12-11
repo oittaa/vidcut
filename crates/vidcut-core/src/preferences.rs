@@ -1292,12 +1292,18 @@ pub struct Appearance {
     /// themes folder. A path to a `.toml` file copies it into that folder
     /// and uses it.
     pub theme: String,
+    /// Lock panel dividers and prevent accidental workspace rearrangements.
+    pub layout_locked: bool,
+    /// Name of the active saved workspace layout preset, if any.
+    pub active_layout: String,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: "classic".into(),
+            layout_locked: false,
+            active_layout: String::new(),
         }
     }
 }
@@ -1756,6 +1762,10 @@ pub struct AppearancePatch {
     /// A theme's name, or a path to a theme file to import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_layout: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1915,8 +1925,14 @@ impl PreferencesPatch {
 impl Preferences {
     pub fn patched(&self, patch: &PreferencesPatch) -> Result<Self> {
         let mut p = self.clone();
-        if let Some(t) = patch.appearance.as_ref().and_then(|a| a.theme.as_ref()) {
-            p.appearance.theme = t.clone();
+        if let Some(a) = &patch.appearance {
+            if let Some(t) = &a.theme {
+                p.appearance.theme = t.clone();
+            }
+            p.appearance.layout_locked = a.layout_locked.unwrap_or(p.appearance.layout_locked);
+            if let Some(l) = &a.active_layout {
+                p.appearance.active_layout = l.clone();
+            }
         }
         if let Some(g) = &patch.gpu {
             p.gpu.acceleration = g.acceleration.unwrap_or(p.gpu.acceleration);

@@ -8138,6 +8138,31 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         primary_display: Option<String>,
     },
+    /// Lock or unlock the workspace layout dividers; toggles when omitted.
+    #[serde(rename = "gui.layout.lock")]
+    GuiLayoutLock {
+        #[serde(default)]
+        locked: Option<bool>,
+    },
+    /// List saved workspace layout presets and the current lock/active state.
+    #[serde(rename = "gui.layout.list")]
+    GuiLayoutList {},
+    /// Save the current workspace layout as a named preset.
+    #[serde(rename = "gui.layout.save")]
+    GuiLayoutSave {
+        name: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Load a named workspace layout preset.
+    #[serde(rename = "gui.layout.load")]
+    GuiLayoutLoad { name: String },
+    /// Delete a named workspace layout preset.
+    #[serde(rename = "gui.layout.delete")]
+    GuiLayoutDelete { name: String },
+    /// Reset workspace panels and splitters to their default arrangement.
+    #[serde(rename = "gui.layout.reset")]
+    GuiLayoutReset {},
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit

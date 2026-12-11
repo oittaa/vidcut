@@ -1,0 +1,472 @@
+use eframe::egui;
+use serde_json::json;
+use vidcut_core::layouts::{self, LayoutPreset};
+
+use super::edit_page::EditLeft;
+use super::title_browser::LeftTab;
+use super::workspace::{Workspace, dim};
+
+pub(super) const KNOWN_PANELS: [&str; 27] = [
+    "primaries",
+    "timeline",
+    "color-timeline",
+    "mixer",
+    "color-nodes",
+    "pool",
+    "color-gallery",
+    "color-keys",
+    "edit-timeline",
+    "edit-media",
+    "edit-library",
+    "edit-index",
+    "edit-mixer",
+    "edit-keyframes",
+    "edit-inspector",
+    "edit-lower",
+    "audio-meters",
+    "audio-media",
+    "audio-inspector",
+    "audio-mixer",
+    "audio-viewer",
+    "effects-library",
+    "effects-inspector",
+    "node-editor",
+    "render-settings",
+    "export-timeline",
+    "render-queue",
+];
+
+#[derive(Debug, Clone)]
+pub(super) struct LayoutSaveDialog {
+    pub name: String,
+    pub overwrite: bool,
+    pub focus: bool,
+}
+
+fn left_tab_key(tab: LeftTab) -> &'static str {
+    match tab {
+        LeftTab::Pool => "pool",
+        LeftTab::SyncBin => "sync_bin",
+        LeftTab::Transitions => "transitions",
+        LeftTab::Titles => "titles",
+        LeftTab::Effects => "effects",
+        LeftTab::Inspector => "inspector",
+        LeftTab::Keyframes => "keyframes",
+        LeftTab::Hidden => "hidden",
+    }
+}
+
+fn left_tab_from(key: &str) -> LeftTab {
+    match key {
+        "sync_bin" => LeftTab::SyncBin,
+        "transitions" => LeftTab::Transitions,
+        "titles" => LeftTab::Titles,
+        "effects" => LeftTab::Effects,
+        "inspector" => LeftTab::Inspector,
+        "keyframes" => LeftTab::Keyframes,
+        "hidden" => LeftTab::Hidden,
+        _ => LeftTab::Pool,
+    }
+}
+
+fn edit_left_key(left: EditLeft) -> &'static str {
+    match left {
+        EditLeft::Media => "media",
+        EditLeft::Effects => "effects",
+        EditLeft::Index => "index",
+    }
+}
+
+fn edit_left_from(key: &str) -> Option<EditLeft> {
+    match key {
+        "media" => Some(EditLeft::Media),
+        "effects" => Some(EditLeft::Effects),
+        "index" => Some(EditLeft::Index),
+        _ => None,
+    }
+}
+
+fn panel_px(ratio: f32, extent: f32, default_px: f32) -> f32 {
+    if ratio.is_finite() && extent > 1.0 {
+        (ratio.clamp(0.05, 0.95) * extent).max(40.0)
+    } else {
+        default_px
+    }
+}
+
+pub(super) fn preset_with_known_panels(preset: &LayoutPreset) -> LayoutPreset {
+    let mut clean = preset.clone().sanitized();
+    clean.panels = known_panels(&clean.panels);
+    clean
+}
+
+fn known_panels(
+    panels: &std::collections::BTreeMap<String, f32>,
+) -> std::collections::BTreeMap<String, f32> {
+    panels
+        .iter()
+        .filter(|(id, _)| KNOWN_PANELS.contains(&id.as_str()))
+        .map(|(k, &v)| (k.clone(), v))
+        .collect()
+}
+
+impl Workspace {
+    pub(super) fn panel_prep(
+        &mut self,
+        ui: &egui::Ui,
+        mut panel: egui::Panel,
+        id: &str,
+        vertical: bool,
+        default_px: f32,
+    ) -> egui::Panel {
+        let ctx = ui.ctx();
+        let panel_id = ui.scope_id().with_salt(egui::IdSalt::new(id));
+        if self.pending_panel_reset.remove(id) {
+            ctx.data_mut(|d| d.remove::<egui::PanelState>(panel_id));
+            panel = panel.default_size(default_px);
+        } else if let Some(ratio) = self.pending_panel_sizes.remove(id)
+            && ratio.is_finite()
+        {
+            ctx.data_mut(|d| d.remove::<egui::PanelState>(panel_id));
+            let extent = if vertical {
+                ctx.content_rect().height()
+            } else {
+                ctx.content_rect().width()
+            };
+            panel = panel.default_size(panel_px(ratio, extent, default_px));
+        } else {
+            panel = panel.default_size(default_px);
+        }
+        panel.resizable(!self.layout_locked)
+    }
+
+    pub(super) fn panel_note(&mut self, ui: &egui::Ui, id: &str, vertical: bool, rect: egui::Rect) {
+        let full = ui.ctx().content_rect();
+        let denom = if vertical {
+            full.height()
+        } else {
+            full.width()
+        };
+        if denom > 1.0 {
+            let size = if vertical {
+                rect.height()
+            } else {
+                rect.width()
+            };
+            self.panel_ratios
+                .insert(id.to_string(), (size / denom).clamp(0.05, 0.95));
+        }
+    }
+
+    pub fn capture_layout(&self) -> LayoutPreset {
+        LayoutPreset {
+            page: self.effects_page.page,
+            left: left_tab_key(self.left).into(),
+            show_mixer: self.show_mixer,
+            key_tray: self.key_tray,
+            metadata_strip: self.metadata_strip,
+            edit_left: self.edit_page.left.map(edit_left_key).map(str::to_string),
+            edit_inspector: self.edit_page.inspector,
+            edit_source: self.edit_page.source,
+            edit_keyframes: self.edit_page.keyframes,
+            edit_dual: self.edit_page.dual,
+            edit_full_timeline: self.edit_page.full_timeline,
+            edit_second: [
+                self.edit_page.second.media,
+                self.edit_page.second.effects,
+                self.edit_page.second.index,
+            ],
+            audio_mixer: self.audio_page.mixer,
+            audio_meters: self.audio_page.meters,
+            audio_media: self.audio_page.media,
+            audio_inspector: self.audio_page.inspector,
+            hide_clips: self.export.hide_clips,
+            grade_wide: self.effects_page.grade_wide,
+            grade_list: self.effects_page.grade_list,
+            effects_viewers: self.effects_page.shown,
+            pool_view: self.snap.pool.view,
+            pool_sort: self.snap.pool.sort,
+            pool_descending: self.snap.pool.descending,
+            panels: self.panel_ratios.clone(),
+            vca_height: self.mixer.vca_tracks.panel_height,
+            stacked_weights: self.timeline.stacked.weights.clone(),
+        }
+    }
+
+    pub fn apply_layout(&mut self, preset: &LayoutPreset, live: bool) {
+        let preset = preset.clone().sanitized();
+        self.set_page(preset.page);
+        self.left = left_tab_from(&preset.left);
+        self.show_mixer = preset.show_mixer;
+        self.key_tray = preset.key_tray;
+        self.metadata_strip = preset.metadata_strip;
+        self.edit_page.left = preset.edit_left.as_deref().and_then(edit_left_from);
+        self.edit_page.inspector = preset.edit_inspector;
+        self.edit_page.source = preset.edit_source;
+        self.edit_page.keyframes = preset.edit_keyframes;
+        self.edit_page.key_window = false;
+        self.edit_page.dual = preset.edit_dual;
+        self.edit_page.full_timeline = preset.edit_full_timeline;
+        self.edit_page.second.media = preset.edit_second[0];
+        self.edit_page.second.effects = preset.edit_second[1];
+        self.edit_page.second.index = preset.edit_second[2];
+        self.audio_page.mixer = preset.audio_mixer;
+        self.audio_page.meters = preset.audio_meters;
+        self.audio_page.media = preset.audio_media;
+        self.audio_page.inspector = preset.audio_inspector;
+        self.export.hide_clips = preset.hide_clips;
+        self.effects_page.grade_wide = preset.grade_wide;
+        self.effects_page.grade_list = preset.grade_list;
+        let _ = self.set_viewers([None, None], Some(preset.effects_viewers));
+        self.mixer.vca_tracks.panel_height = preset.vca_height;
+        self.timeline.stacked.weights = preset.stacked_weights.clone();
+        self.panel_ratios = known_panels(&preset.panels);
+        self.pending_panel_sizes.clear();
+        self.pending_panel_reset.clear();
+        for id in KNOWN_PANELS {
+            if let Some(&ratio) = self.panel_ratios.get(id) {
+                self.pending_panel_sizes.insert(id.to_string(), ratio);
+            } else {
+                self.pending_panel_reset.insert(id.to_string());
+            }
+        }
+        if live {
+            self.sync_layout_pool(&preset);
+        }
+    }
+
+    pub(super) fn sync_layout_pool(&mut self, preset: &LayoutPreset) {
+        if self.project().is_some()
+            && (self.snap.pool.view != preset.pool_view
+                || self.snap.pool.sort != preset.pool_sort
+                || self.snap.pool.descending != preset.pool_descending)
+        {
+            self.send(
+                "pool.set",
+                json!({
+                    "view": preset.pool_view,
+                    "sort": preset.pool_sort,
+                    "descending": preset.pool_descending,
+                }),
+            );
+        }
+    }
+
+    pub fn reset_layout(&mut self) {
+        self.apply_layout(&LayoutPreset::default(), true);
+        self.active_layout.clear();
+        self.active_preset = None;
+        self.edit_page.key_window = false;
+        self.layout_pool_sync = false;
+        for id in KNOWN_PANELS {
+            self.pending_panel_sizes.remove(id);
+            self.pending_panel_reset.insert(id.to_string());
+        }
+    }
+
+    pub fn layout_modified(&self) -> bool {
+        self.active_preset
+            .as_ref()
+            .is_some_and(|p| !self.capture_layout().approx_eq(p, 0.015))
+    }
+
+    pub(super) fn sync_layout_prefs(&mut self) {
+        match sync_layout_prefs_step(
+            &mut self.layout_prefs_rev,
+            &mut self.layout_locked,
+            &mut self.active_layout,
+            self.snap.layout_prefs_rev,
+            self.snap.layout_locked,
+            &self.snap.active_layout,
+        ) {
+            LayoutSync::Unchanged => {}
+            LayoutSync::ClearPreset => self.active_preset = None,
+            LayoutSync::LoadPreset(name) => match layouts::load(&name) {
+                Ok(preset) => {
+                    self.apply_layout(&preset, true);
+                    self.active_preset = Some(preset_with_known_panels(&preset));
+                }
+                Err(_) => self.active_preset = None,
+            },
+        }
+    }
+
+    pub(super) fn layout_button_label(&self) -> String {
+        if self.active_layout.is_empty() {
+            "Layout".into()
+        } else if self.layout_modified() {
+            format!("{}*", self.active_layout)
+        } else {
+            self.active_layout.clone()
+        }
+    }
+
+    pub(super) fn open_layout_save(&mut self) {
+        self.layout_save = Some(LayoutSaveDialog {
+            name: self.active_layout.clone(),
+            overwrite: !self.active_layout.is_empty(),
+            focus: true,
+        });
+    }
+
+    pub(super) fn layout_menu_contents(&mut self, ui: &mut egui::Ui) {
+        let saved = self.saved_layouts.clone();
+        if saved.is_empty() {
+            ui.label(dim("No Saved Layouts"));
+        } else {
+            for name in &saved {
+                let on = self.active_layout.to_lowercase() == name.to_lowercase();
+                if ui.selectable_label(on, name).clicked() {
+                    self.send("gui.layout.load", json!({ "name": name }));
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
+        if ui.button("Save Layout…").clicked() {
+            self.open_layout_save();
+            ui.close();
+        }
+        if !self.active_layout.is_empty()
+            && self.layout_modified()
+            && ui
+                .button(format!("Update {}", self.active_layout))
+                .clicked()
+        {
+            self.send(
+                "gui.layout.save",
+                json!({ "name": self.active_layout, "overwrite": true }),
+            );
+            ui.close();
+        }
+        if !saved.is_empty() {
+            ui.menu_button("Delete Layout", |ui| {
+                for name in &saved {
+                    if ui.button(name).clicked() {
+                        self.send("gui.layout.delete", json!({ "name": name }));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        ui.separator();
+        if ui.button("Reset Layout").clicked() {
+            self.send("gui.layout.reset", json!({}));
+            ui.close();
+        }
+    }
+
+    pub(super) fn layout_save_window(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.layout_save.take() else {
+            return;
+        };
+        let prompt = super::dialog::NamePrompt {
+            title: "Save Layout",
+            form_id: "save-layout-form",
+            ok: "Save",
+            empty_why: Some("enter a layout name"),
+        };
+        let answer = super::dialog::name_window(
+            ctx,
+            prompt,
+            &mut dialog.name,
+            &mut dialog.focus,
+            |ui, _| {
+                super::dialog::row(ui, "Existing", |ui| {
+                    ui.checkbox(&mut dialog.overwrite, "Overwrite Existing");
+                });
+            },
+        );
+        match answer {
+            Some(true) => {
+                self.send(
+                    "gui.layout.save",
+                    json!({ "name": dialog.name.trim(), "overwrite": dialog.overwrite }),
+                );
+            }
+            Some(false) => {}
+            None => self.layout_save = Some(dialog),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LayoutSync {
+    Unchanged,
+    ClearPreset,
+    LoadPreset(String),
+}
+
+pub(super) fn sync_layout_prefs_step(
+    rev: &mut u64,
+    locked: &mut bool,
+    active: &mut String,
+    snap_rev: u64,
+    snap_locked: bool,
+    snap_active: &str,
+) -> LayoutSync {
+    if *rev == snap_rev {
+        return LayoutSync::Unchanged;
+    }
+    *rev = snap_rev;
+    *locked = snap_locked;
+    if *active == snap_active {
+        return LayoutSync::Unchanged;
+    }
+    *active = snap_active.to_string();
+    if snap_active.is_empty() {
+        LayoutSync::ClearPreset
+    } else {
+        LayoutSync::LoadPreset(snap_active.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_layout_prefs_ignores_stale_snapshot_and_applies_external_bump() {
+        let (mut rev, mut locked, mut active) = (3u64, false, String::new());
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 3, true, "PresetA"),
+            LayoutSync::Unchanged
+        );
+        assert!(!locked);
+        assert!(active.is_empty());
+
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 4, true, "PresetA"),
+            LayoutSync::LoadPreset("PresetA".into())
+        );
+        assert_eq!((rev, locked, active.as_str()), (4, true, "PresetA"));
+
+        assert_eq!(
+            sync_layout_prefs_step(&mut rev, &mut locked, &mut active, 5, true, ""),
+            LayoutSync::ClearPreset
+        );
+        assert_eq!((rev, active.as_str()), (5, ""));
+    }
+
+    #[test]
+    fn panel_px_clamps_finite_ratios_and_falls_back_on_nan() {
+        assert_eq!(panel_px(5.0, 1000.0, 200.0), 950.0);
+        assert_eq!(panel_px(0.001, 1000.0, 200.0), 50.0);
+        assert_eq!(panel_px(f32::NAN, 1000.0, 200.0), 200.0);
+    }
+
+    #[test]
+    fn known_panels_and_approx_eq_ignore_unknown_and_extra_page_panels() {
+        let mut preset = LayoutPreset::default();
+        preset.panels.insert("edit-media".into(), 0.25);
+        let mut captured = preset.clone();
+        captured.panels.insert("color-nodes".into(), 0.4);
+        assert!(captured.approx_eq(&preset, 0.015));
+
+        let mut raw = preset.panels.clone();
+        raw.insert("not-a-panel".into(), 0.4);
+        let filtered = known_panels(&raw);
+        assert!(filtered.contains_key("edit-media"));
+        assert!(!filtered.contains_key("not-a-panel"));
+    }
+}

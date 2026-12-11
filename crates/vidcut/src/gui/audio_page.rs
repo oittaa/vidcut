@@ -49,39 +49,65 @@ impl Workspace {
         let panel = theme::colors().panel;
         let page = self.audio_page;
         if page.meters {
-            egui::Panel::top("audio-meters")
-                .resizable(true)
-                .default_size(METERS_HEIGHT)
+            let p = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::top("audio-meters"),
+                    "audio-meters",
+                    true,
+                    METERS_HEIGHT,
+                )
                 .min_size(METERS_LEAST)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = p
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.meter_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "audio-meters", true, rect);
         }
         let media = page.media.then(|| {
-            egui::Panel::left("audio-media")
-                .resizable(true)
-                .default_size(SIDE_WIDTH)
+            let p = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::left("audio-media"),
+                    "audio-media",
+                    false,
+                    SIDE_WIDTH,
+                )
                 .min_size(SIDE_LEAST)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = p
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.pool_panel(ui))
                 })
                 .response
-                .rect
+                .rect;
+            self.panel_note(ui, "audio-media", false, rect);
+            rect
         });
         if media.is_none() {
             self.pool_gone();
         }
         if page.inspector {
-            egui::Panel::right("audio-inspector")
-                .resizable(true)
-                .default_size(SIDE_WIDTH)
+            let p = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::right("audio-inspector"),
+                    "audio-inspector",
+                    false,
+                    SIDE_WIDTH,
+                )
                 .min_size(SIDE_LEAST)
-                .frame(theme::card(panel))
+                .frame(theme::card(panel));
+            let rect = p
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.inspector_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "audio-inspector", false, rect);
         } else {
             self.leave_inspector();
             self.watch_inspector();
@@ -93,13 +119,22 @@ impl Workspace {
         }
         self.sync_tick();
         if page.mixer {
-            egui::Panel::right("audio-mixer")
-                .resizable(true)
-                .default_size(MIXER_WIDTH)
-                .frame(theme::card(panel))
+            let p = self
+                .panel_prep(
+                    ui,
+                    egui::Panel::right("audio-mixer"),
+                    "audio-mixer",
+                    false,
+                    MIXER_WIDTH,
+                )
+                .frame(theme::card(panel));
+            let rect = p
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
-                });
+                })
+                .response
+                .rect;
+            self.panel_note(ui, "audio-mixer", false, rect);
         }
         let rows = egui::CentralPanel::default()
             .frame(theme::card(panel))
@@ -138,19 +173,21 @@ impl Workspace {
                         top_ui.set_clip_rect(top_rect.intersect(top_ui.clip_rect()));
                         self.timeline_panel(&mut top_ui);
 
-                        let sep = ui.interact(
-                            sep_rect,
-                            egui::Id::unique("audio-vca-split"),
-                            egui::Sense::drag(),
-                        );
-                        if sep.hovered() || sep.dragged() {
+                        let locked = self.layout_locked;
+                        let sense = if locked {
+                            egui::Sense::hover()
+                        } else {
+                            egui::Sense::drag()
+                        };
+                        let sep = ui.interact(sep_rect, egui::Id::unique("audio-vca-split"), sense);
+                        if !locked && (sep.hovered() || sep.dragged()) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                         }
-                        if sep.dragged() {
+                        if !locked && sep.dragged() {
                             let next = (h - sep.drag_delta().y).clamp(min_vca, max_vca);
                             self.mixer.vca_tracks.panel_height = Some(next);
                         }
-                        let stroke = if sep.hovered() || sep.dragged() {
+                        let stroke = if !locked && (sep.hovered() || sep.dragged()) {
                             theme::colors().accent
                         } else {
                             theme::colors().line
@@ -178,14 +215,23 @@ impl Workspace {
     }
 
     fn meter_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("audio-viewer")
-            .resizable(true)
-            .default_size(VIEWER_WIDTH)
+        let p = self
+            .panel_prep(
+                ui,
+                egui::Panel::right("audio-viewer"),
+                "audio-viewer",
+                false,
+                VIEWER_WIDTH,
+            )
             .min_size(VIEWER_LEAST)
-            .frame(theme::card(theme::colors().panel_dark))
+            .frame(theme::card(theme::colors().panel_dark));
+        let rect = p
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(ui))
-            });
+            })
+            .response
+            .rect;
+        self.panel_note(ui, "audio-viewer", false, rect);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.meter_row(ui));

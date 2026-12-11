@@ -183,6 +183,10 @@ struct Live {
     edit_only_rev: u64,
     source_controls: vidcut_core::request::SourceControls,
     source_controls_rev: u64,
+    layout_locked: bool,
+    active_layout: String,
+    layout_prefs_rev: u64,
+    layout_work: Option<Sender<Box<dyn FnOnce() + Send>>>,
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
@@ -300,6 +304,7 @@ impl Live {
 
     pub(super) fn shutdown(&mut self) {
         self.render.stop();
+        self.layout_work = None;
         for c in self.job_cancels.values() {
             c.store(true, Ordering::Relaxed);
         }
@@ -514,9 +519,24 @@ impl Live {
                     self.refresh_timeline();
                 }
             }
+            Msg::LayoutUpdated { locked, active } => {
+                if let Some(b) = locked
+                    && self.layout_locked != b
+                {
+                    self.layout_locked = b;
+                    changed = true;
+                }
+                if let Some(a) = active
+                    && self.active_layout != a
+                {
+                    self.active_layout = a;
+                    changed = true;
+                }
+            }
             Msg::PreferencesChanged => {
                 disk_cache::set_policy(crate::preferences::cache_policy());
-                let prefs = crate::preferences::load().unwrap_or_default();
+                let (prefs, own_layout) =
+                    crate::preferences::load_with_own_layout_check().unwrap_or_default();
                 changed = self
                     .player
                     .follow_decoding(crate::preferences::gpu_decoding());
@@ -633,6 +653,22 @@ impl Live {
                 if self.index_layout != prefs.index_layout {
                     self.index_layout = prefs.index_layout.clone();
                     changed = true;
+                }
+                if !own_layout {
+                    let mut layout_pref_changed = false;
+                    if self.layout_locked != prefs.appearance.layout_locked {
+                        self.layout_locked = prefs.appearance.layout_locked;
+                        layout_pref_changed = true;
+                        changed = true;
+                    }
+                    if self.active_layout != prefs.appearance.active_layout {
+                        self.active_layout = prefs.appearance.active_layout.clone();
+                        layout_pref_changed = true;
+                        changed = true;
+                    }
+                    if layout_pref_changed {
+                        self.layout_prefs_rev += 1;
+                    }
                 }
                 if *self.index_layouts != prefs.index_layouts {
                     self.index_layouts = Arc::new(prefs.index_layouts.clone());
@@ -1045,6 +1081,9 @@ impl Live {
             index_layouts: self.index_layouts.clone(),
             preview_error: self.preview_error.clone(),
             theme: self.theme.clone(),
+            layout_locked: self.layout_locked,
+            active_layout: self.active_layout.clone(),
+            layout_prefs_rev: self.layout_prefs_rev,
             history_preview: self.history_preview.clone(),
             flash: self.flash.clone(),
         }
@@ -1124,6 +1163,39 @@ impl Live {
                 eprintln!("vidcut: can't register this instance: {e}");
             }
         }
+    }
+
+    pub(super) fn run_layout_task(
+        &mut self,
+        task: impl FnOnce() -> Result<Response> + Send + 'static,
+    ) -> Step {
+        let worker = self.layout_work.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+            let _ = crate::threads::spawn("vidcut-layout", Work::Interactive, move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
+            tx
+        });
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        if worker
+            .send(Box::new(move || {
+                let _ = reply_tx.send(task());
+            }))
+            .is_err()
+        {
+            self.layout_work = None;
+            return Step::Now(Err(Error::internal("layout worker stopped")));
+        }
+        Step::Task(
+            Work::Interactive,
+            Box::new(move |_| {
+                reply_rx
+                    .recv()
+                    .unwrap_or_else(|_| Err(Error::internal("layout worker stopped")))
+            }),
+        )
     }
 
     pub(super) fn request(

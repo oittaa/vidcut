@@ -254,14 +254,21 @@ impl Workspace {
                 .id_salt("color-keys-side")
                 .max_rect(Rect::from_min_size(room.min, Vec2::new(room.width(), tall))),
         );
-        let keys = egui::Panel::right("color-keys")
-            .resizable(true)
-            .default_size(380.0)
+        let keys_panel = self
+            .panel_prep(
+                &side,
+                egui::Panel::right("color-keys"),
+                "color-keys",
+                false,
+                380.0,
+            )
             .min_size(220.0)
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE);
+        let keys = keys_panel
             .show(&mut side, |ui| self.grade_keys_panel(ui))
             .response
             .rect;
+        self.panel_note(&side, "color-keys", false, keys);
         let mut left = ui.new_child(egui::UiBuilder::new().id_salt("color-palette").max_rect(
             Rect::from_min_max(room.min, egui::pos2(keys.left(), room.bottom())),
         ));

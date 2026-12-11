@@ -1216,23 +1216,29 @@ impl Workspace {
 
     fn pane_splitters(&mut self, ui: &mut egui::Ui, rects: &[Rect], total_h: f32) {
         let c = theme::colors();
+        let locked = self.layout_locked;
+        if locked {
+            self.timeline.stacked.resizing_split = None;
+        }
         for i in 0..rects.len().saturating_sub(1) {
             let strip = Rect::from_min_max(
                 pos2(rects[i].left(), rects[i].bottom()),
                 pos2(rects[i].right(), rects[i + 1].top()),
             );
-            let resp = ui.interact(
-                strip,
-                ui.scope_id().with(("stacked-split", i)),
-                Sense::drag(),
-            );
-            let lit = resp.hovered() || resp.dragged();
+            let sense = if locked {
+                Sense::hover()
+            } else {
+                Sense::drag()
+            };
+            let resp = ui.interact(strip, ui.scope_id().with(("stacked-split", i)), sense);
+            let lit = !locked && (resp.hovered() || resp.dragged());
             ui.painter()
                 .rect_filled(strip, 0.0, if lit { c.accent } else { c.panel_dark });
             if lit {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
             }
-            if resp.drag_started()
+            if !locked
+                && resp.drag_started()
                 && let Some(press) = ui.input(|inp| inp.pointer.press_origin())
                 && i + 1 < self.timeline.stacked.weights.len()
             {
@@ -1243,7 +1249,8 @@ impl Workspace {
                     self.timeline.stacked.weights[i + 1],
                 ));
             }
-            if resp.dragged()
+            if !locked
+                && resp.dragged()
                 && let Some((idx, y0, w0, w1)) = self.timeline.stacked.resizing_split
                 && idx == i
                 && let Some(pos) = resp.interact_pointer_pos()

@@ -315,7 +315,8 @@ impl Workspace {
     }
 
     pub(super) fn track_dividers(&mut self, ui: &egui::Ui, header: Rect, rows: &Rows, p: &Project) {
-        if !self.edit_rows() {
+        if !self.edit_rows() || self.layout_locked {
+            self.timeline.resizing = None;
             return;
         }
         let Some(all) = self.project_shared() else {
@@ -368,7 +369,7 @@ impl Workspace {
     }
 
     pub(super) fn height_wheel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) -> bool {
-        if !self.edit_rows() {
+        if !self.edit_rows() || self.layout_locked {
             return false;
         }
         let (shift, dy, pos) = ui.input(|i| {

@@ -266,6 +266,12 @@ impl Request {
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiOfflineRef { .. }
                 | Self::GuiWorkspace { .. }
+                | Self::GuiLayoutLock { .. }
+                | Self::GuiLayoutList {}
+                | Self::GuiLayoutSave { .. }
+                | Self::GuiLayoutLoad { .. }
+                | Self::GuiLayoutDelete { .. }
+                | Self::GuiLayoutReset {}
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }

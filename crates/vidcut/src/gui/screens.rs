@@ -307,6 +307,25 @@ impl Workspace {
             });
             ui.add_enabled_ui(!page.full_timeline, |ui| self.display_menu(ui));
         });
+        ui.separator();
+        let mut locked = self.layout_locked;
+        if ui.checkbox(&mut locked, "Lock Layout").changed() {
+            self.send("gui.layout.lock", serde_json::json!({ "locked": locked }));
+            ui.close();
+        }
+        let menu_id = ui.make_persistent_id("layout-presets-open");
+        let was_open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
+        let r = ui.menu_button("Layout Presets", |ui| {
+            if !was_open {
+                self.saved_layouts = vidcut_core::layouts::list();
+            }
+            self.layout_menu_contents(ui);
+        });
+        ui.data_mut(|d| d.insert_temp(menu_id, r.inner.is_some()));
+        if ui.button("Reset Layout").clicked() {
+            self.send("gui.layout.reset", serde_json::json!({}));
+            ui.close();
+        }
     }
 
     fn display_menu(&mut self, ui: &mut egui::Ui) {

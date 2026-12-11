@@ -608,3 +608,9 @@
     - the name of the shown clip, and the name of the open bin
     - a notice, and the line of the Trim Editor
   - When even the items that stay do not fit, they are cut off at the edge of the panel.
+
+- **Layout lock and presets:**
+  - The top bar has a lock button that freezes panel dividers and track splitters across all pages.
+  - `gui.layout.lock` toggles the lock and stores `appearance.layout_locked` in preferences.
+  - `gui.layout.save`, `gui.layout.load`, `gui.layout.list`, `gui.layout.delete`, and `gui.layout.reset` manage named layout presets.
+  - Presets save to TOML files in the config layouts directory, and `appearance.active_layout` stores the active preset name.
