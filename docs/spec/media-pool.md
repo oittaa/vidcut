@@ -22,6 +22,11 @@
 - **Stills and image sequences** (pp. 114, 366, 1194):
   - An image file, or a GIF or WebP of one frame, comes in as a still (D38).
   - Numbered image files come in as one clip (D39).
+- **Project fonts** (vidcut):
+  - `.ttf`, `.otf`, `.ttc`, and `.otc` files import into the pool as project font items.
+  - Project fonts register into text shaping without system installation and stay isolated per project.
+  - Dragging a font item onto the timeline creates a Title in that family.
+  - Exporting with referenced media copies project fonts used by titles or subtitles and updates OTIO media links.
 - **Remove** (p. 654):
   - Delete or Backspace removes the selected items from the pool, after a confirmation.
   - Remove from Pool on the right-click menu asks no question.

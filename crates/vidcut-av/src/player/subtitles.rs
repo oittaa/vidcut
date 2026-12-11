@@ -20,6 +20,7 @@ pub struct SubtitleView {
 pub(crate) struct Key {
     size: (u32, u32),
     timeline: u32,
+    font_gen: u64,
     cues: Vec<(Words, Place, SubtitleStyle)>,
 }
 
@@ -27,6 +28,7 @@ type Drawn = Vec<(Key, Vec<Placed>)>;
 
 #[derive(Default)]
 struct Kept {
+    font_gen: u64,
     held: HeldTitles,
     last: Option<Drawn>,
 }
@@ -418,6 +420,7 @@ fn burn_worker(shared: Arc<AheadShared>, job: bool) {
 }
 
 fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) -> Drawn {
+    let font_gen = crate::burn::font_generation();
     let mut plain = Vec::new();
     let mut alone = Vec::new();
     for c in timed.iter().filter(|c| c.start <= t && t < c.end) {
@@ -440,6 +443,7 @@ fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) 
                 Key {
                     size,
                     timeline,
+                    font_gen,
                     cues: vec![cue],
                 },
                 vec![Placed {
@@ -468,6 +472,7 @@ fn drawn_at(timed: &[Timed], fps: f64, size: (u32, u32), timeline: u32, t: i64) 
         let key = Key {
             size,
             timeline,
+            font_gen,
             cues: plain,
         };
         alone.insert(0, (key, Vec::new()));
@@ -490,7 +495,8 @@ fn over(picture: Arc<TitlePicture>, placed: Vec<Placed>) -> TitleOver {
 impl Subtitles {
     pub(crate) fn set(&self, view: Option<SubtitleView>) -> bool {
         let mut held = lock(&self.view);
-        if held.as_deref() == view.as_ref() {
+        let font_gen = crate::burn::font_generation();
+        if held.as_deref() == view.as_ref() && lock(&self.kept).font_gen == font_gen {
             return false;
         }
         let timed = view.as_ref().map_or_else(Vec::new, |v| {
@@ -510,6 +516,10 @@ impl Subtitles {
                 .collect()
         });
         *lock(&self.ahead) = None;
+        *lock(&self.kept) = Kept {
+            font_gen,
+            ..Kept::default()
+        };
         *lock(&self.timed) = Arc::new(timed);
         *held = view.map(Arc::new);
         true
@@ -568,7 +578,16 @@ impl Subtitles {
         if drawn.is_empty() {
             return (Vec::new(), true);
         }
+        let font_gen = crate::burn::font_generation();
         let mut kept = lock(&self.kept);
+        if kept.font_gen != font_gen {
+            *kept = Kept {
+                font_gen,
+                ..Kept::default()
+            };
+            *lock(&self.ahead) = None;
+            return (Vec::new(), false);
+        }
         if let Some(out) = kept.overs(&drawn) {
             kept.last = Some(drawn);
             return (out, true);
@@ -600,7 +619,9 @@ impl Subtitles {
             }
             None => self.pictures_at(fps, size, timeline, t),
         };
-        lock(&self.kept).held = HeldTitles::new(held);
+        let mut kept = lock(&self.kept);
+        kept.held = HeldTitles::new(held);
+        kept.font_gen = crate::burn::font_generation();
         painted
     }
 

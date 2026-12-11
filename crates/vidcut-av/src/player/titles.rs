@@ -7,7 +7,7 @@ use super::frame::TitlePicture;
 use super::store::{self, TitleKey, TitlePictures};
 use crate::ffmpeg::{format, frame};
 
-pub(crate) type Key = (Title, (u32, u32), u32);
+pub(crate) type Key = (Title, (u32, u32), u32, u64);
 
 pub(crate) type Placing = (Key, TimelineSpace, Option<Run>, bool);
 
@@ -141,7 +141,8 @@ pub(crate) fn laid(
     colors: TimelineSpace,
 ) -> (Placing, Move) {
     let to = shown.title.sampled(shown.frame());
-    let key = (steady(&to, size), size, timeline);
+    let font_gen = crate::burn::font_generation();
+    let key = (steady(&to, size), size, timeline, font_gen);
     let pictures = pictures(&key);
     let [x0, y0, x1, y1] = bounds(&pictures, &places(&pictures, &key, None));
     let small = (x1 - x0) as u32 <= LARGEST && (y1 - y0) as u32 <= LARGEST;
@@ -149,7 +150,10 @@ pub(crate) fn laid(
         Some(m) => ((key, colors, None, false), m),
         None => {
             let run = to.moves().then_some(shown.run);
-            (((to, size, timeline), colors, run, true), Move::STILL)
+            (
+                ((to, size, timeline, font_gen), colors, run, true),
+                Move::STILL,
+            )
         }
     }
 }
@@ -196,7 +200,7 @@ pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Mo
     }
 }
 
-fn places(pictures: &TitlePictures, (t, (_, h), _): &Key, run: Option<Run>) -> Vec<[i32; 2]> {
+fn places(pictures: &TitlePictures, (t, (_, h), _, _): &Key, run: Option<Run>) -> Vec<[i32; 2]> {
     pictures
         .iter()
         .zip(t.blocks())
@@ -316,7 +320,7 @@ pub(crate) fn frame((key, colors, run, within): &Placing) -> (frame::Video, [i32
     (f, [x0, y0])
 }
 
-fn drawn((t, (width, height), timeline): &Key) -> TitlePictures {
+fn drawn((t, (width, height), timeline, _): &Key) -> TitlePictures {
     crate::burn::title_blocks(t, *width, *height, *timeline)
         .into_iter()
         .map(|sprite| {

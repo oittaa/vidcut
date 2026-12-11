@@ -193,6 +193,10 @@ pub struct Media {
     /// `media`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitles: Option<SubtitleFile>,
+    /// A bundled font file (TTF, OTF, TTC, OTC) stored in the pool so titles
+    /// and subtitles using its family stay portable across machines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontFile>,
     /// For a subclip (`media.subclip`), the part of the file it is. Its
     /// source frames count from the start of that part. Left out for a
     /// whole file.
@@ -216,6 +220,30 @@ pub struct Media {
     /// in every timeline. Left out while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_versions: Vec<GradeVersion>,
+}
+
+/// Metadata read from a bundled font file in the media pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FontFile {
+    pub family: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub families: Vec<String>,
+    pub weight: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    pub style: String,
+}
+
+impl FontFile {
+    pub fn matches_family(&self, name: &str) -> bool {
+        let needle = name.trim().to_lowercase();
+        !needle.is_empty()
+            && (self.family.trim().to_lowercase() == needle
+                || self
+                    .families
+                    .iter()
+                    .any(|f| f.trim().to_lowercase() == needle))
+    }
 }
 
 /// What a matte belongs to.
@@ -1100,6 +1128,10 @@ impl Media {
 
     pub fn is_still(&self) -> bool {
         self.info.video.as_ref().is_some_and(|v| v.still)
+    }
+
+    pub fn is_font(&self) -> bool {
+        self.font.is_some()
     }
 
     pub fn skipped(&self) -> f64 {

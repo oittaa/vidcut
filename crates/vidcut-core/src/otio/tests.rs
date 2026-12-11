@@ -1507,3 +1507,160 @@ fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
         ]
     );
 }
+
+#[test]
+fn used_media_and_otio_bundle_include_referenced_project_fonts() {
+    let mut f = Fixture::new(&[(5.0, false)]);
+    let font = crate::model::FontFile {
+        family: "Brand Sans".into(),
+        families: vec!["Brand Display".into()],
+        weight: 700,
+        italic: false,
+        style: "Bold".into(),
+    };
+    f.env = std::mem::take(&mut f.env).with_font("/fonts/BrandSans-Bold.ttf", font);
+    f.ok(req(
+        "media.add",
+        json!({"paths": ["/fonts/BrandSans-Bold.ttf"]}),
+    ));
+    let font_id = f
+        .editor
+        .project()
+        .media
+        .iter()
+        .find(|m| m.is_font())
+        .unwrap()
+        .id
+        .clone();
+    let secondary = crate::model::FontFile {
+        family: "Multi Family".into(),
+        families: vec!["Multi Alt".into()],
+        weight: 400,
+        italic: false,
+        style: "Regular".into(),
+    };
+    f.env = std::mem::take(&mut f.env).with_font("/fonts/Multi.ttc", secondary);
+    f.ok(req("media.add", json!({"paths": ["/fonts/Multi.ttc"]})));
+    let multi_id = f
+        .editor
+        .project()
+        .media
+        .iter()
+        .find(|m| m.name == "Multi.ttc")
+        .unwrap()
+        .id
+        .clone();
+    f.ok(req(
+        "titles.add",
+        json!({"text": "Hi", "at": "0f", "duration": "25f", "style": {"font": "Brand Sans"}}),
+    ));
+    let v = f.append("m1", 0, 25);
+    let added = f.ok(req("comp.add", json!({"clip": v, "tool": "text_plus"})));
+    let tp_node = added.result["node"].as_str().unwrap().to_string();
+    f.ok(req(
+        "comp.set",
+        json!({"clip": v, "node": tp_node, "font": "Multi Alt"}),
+    ));
+    let used = used_media(f.editor.project(), None);
+    assert!(used.contains(&font_id));
+    assert!(used.contains(&multi_id));
+    let doc = export(f.editor.project(), "t", None, Locations::Absolute).unwrap();
+    let mut f2 = Fixture::new(&[(5.0, false)]);
+    f2.ok(req(
+        "timeline.import",
+        json!({"otio": doc, "mode": "replace"}),
+    ));
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "BrandSans-Bold.ttf")
+    );
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "Multi.ttc")
+    );
+}
+
+#[test]
+fn used_media_and_otio_roundtrip_include_text_plus_cls_fonts() {
+    let mut f = Fixture::new(&[(5.0, false)]);
+    let cls_font = crate::model::FontFile {
+        family: "CLS Display".into(),
+        families: Vec::new(),
+        weight: 400,
+        italic: false,
+        style: "Regular".into(),
+    };
+    let key_font = crate::model::FontFile {
+        family: "Ümlaut Sans".into(),
+        families: Vec::new(),
+        weight: 700,
+        italic: false,
+        style: "Bold".into(),
+    };
+    f.env = std::mem::take(&mut f.env)
+        .with_font("/fonts/cls.ttf", cls_font)
+        .with_font("/fonts/umlaut.ttf", key_font);
+    f.ok(req(
+        "media.add",
+        json!({"paths": ["/fonts/cls.ttf", "/fonts/umlaut.ttf"]}),
+    ));
+    let id_of = |name: &str| {
+        f.editor
+            .project()
+            .media
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (cls_id, key_id) = (id_of("cls.ttf"), id_of("umlaut.ttf"));
+    let v = f.append("m1", 0, 25);
+    let added = f.ok(req("comp.add", json!({"clip": v, "tool": "text_plus"})));
+    let tp = added.result["node"].as_str().unwrap().to_string();
+    f.ok(req(
+        "comp.set",
+        json!({"clip": v, "node": tp, "text": "Hello", "modifiers": [{"kind": "character_level_styling"}]}),
+    ));
+    f.ok(req(
+        "comp.set",
+        json!({"clip": v, "node": tp, "modifier": 1, "char_range": [0, 2], "font": "CLS Display"}),
+    ));
+    f.ok(req(
+        "comp.key",
+        json!({"clip": v, "node": tp, "modifier": 1, "frame": 0}),
+    ));
+    f.ok(req(
+        "comp.set",
+        json!({"clip": v, "node": tp, "modifier": 1, "frame": 5, "char_range": [2, 5], "font": "ümlaut sans"}),
+    ));
+    let used = used_media(f.editor.project(), None);
+    assert!(used.contains(&cls_id));
+    assert!(used.contains(&key_id));
+    let doc = export(f.editor.project(), "t", None, Locations::Absolute).unwrap();
+    let mut f2 = Fixture::new(&[(5.0, false)]);
+    f2.ok(req(
+        "timeline.import",
+        json!({"otio": doc, "mode": "replace"}),
+    ));
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "cls.ttf")
+    );
+    assert!(
+        f2.editor
+            .project()
+            .media
+            .iter()
+            .any(|m| m.is_font() && m.name == "umlaut.ttf")
+    );
+}

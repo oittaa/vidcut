@@ -1396,6 +1396,9 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
     if let Some(s) = &m.subtitles {
         v["subtitles"] = json!(s);
     }
+    if let Some(f) = &m.font {
+        v["font"] = json!(f);
+    }
     if !env.present(m) {
         v["missing"] = json!(true);
     }

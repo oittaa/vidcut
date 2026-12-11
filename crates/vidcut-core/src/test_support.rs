@@ -72,6 +72,7 @@ pub fn still_info(width: u32, height: u32) -> MediaInfo {
 #[derive(Default)]
 pub struct FakeEnv {
     pub files: HashMap<PathBuf, MediaInfo>,
+    pub fonts: HashMap<PathBuf, crate::model::FontFile>,
     pub sequences: HashMap<PathBuf, (ImageSequence, u32, u32)>,
     pub levels: HashMap<PathBuf, AudioLevels>,
     pub pictures: HashMap<PathBuf, PictureStats>,
@@ -137,6 +138,11 @@ pub fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)]) -> Pic
 impl FakeEnv {
     pub fn with(mut self, path: &str, info: MediaInfo) -> Self {
         self.files.insert(PathBuf::from(path), info);
+        self
+    }
+
+    pub fn with_font(mut self, path: &str, font: crate::model::FontFile) -> Self {
+        self.fonts.insert(PathBuf::from(path), font);
         self
     }
 }
@@ -213,6 +219,26 @@ impl Env for FakeEnv {
     }
 
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {
+        if let Some(font) = self.fonts.get(path).cloned() {
+            return Ok(ProbedMedia {
+                path: path.to_path_buf(),
+                size: self.sizes.get(path).copied().unwrap_or(1024),
+                mtime_ns: 0,
+                info: MediaInfo {
+                    format: "ttf".into(),
+                    duration: 0.0,
+                    start_time: 0.0,
+                    video: None,
+                    audio: Vec::new(),
+                    timecode: None,
+                },
+                sequence: None,
+                fingerprint: self.fingerprints.get(path).cloned(),
+                subtitles: None,
+                font: Some(font),
+                tags: self.tags.get(path).cloned().unwrap_or_default(),
+            });
+        }
         let info = self
             .files
             .get(path)
@@ -226,6 +252,7 @@ impl Env for FakeEnv {
             sequence: None,
             fingerprint: self.fingerprints.get(path).cloned(),
             subtitles: None,
+            font: None,
             tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }
@@ -250,6 +277,7 @@ impl Env for FakeEnv {
             sequence: Some(s.clone()),
             fingerprint: self.fingerprints.get(first).cloned(),
             subtitles: None,
+            font: None,
             tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }

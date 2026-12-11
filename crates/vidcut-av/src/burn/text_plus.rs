@@ -229,6 +229,7 @@ pub struct Lettering {
     soft_raw: [u64; 4],
     sort_by: SortBy,
     size: (u32, u32),
+    font_gen: u64,
 }
 
 impl Lettering {
@@ -390,6 +391,7 @@ impl Lettering {
             soft_raw,
             sort_by: t.sorting(),
             size,
+            font_gen: super::font_generation(),
         }
     }
 

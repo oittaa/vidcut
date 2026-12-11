@@ -5,7 +5,7 @@ mod output;
 mod plan;
 mod ring;
 mod scrub;
-mod store;
+pub(crate) mod store;
 mod subtitles;
 pub(crate) mod titles;
 mod video;

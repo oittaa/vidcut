@@ -647,6 +647,7 @@ pub fn run_with(
             let store = open(project)?;
             let editor = store.load_project()?;
             envelope.check_rev(editor.project().rev)?;
+            crate::env::sync_project_fonts(Some(editor.project()));
             answer(crate::live::render_cache(
                 (editor.project(), store.path()),
                 hooks.cancel.clone(),
@@ -885,6 +886,7 @@ pub fn render(
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
     let _guard = vidcut_av::cancel::Guard::set(hooks.cancel.clone());
+    crate::env::sync_project_fonts(Some(project));
     if watches_cancel(&envelope.request) && hooks.cancel.load(Ordering::Relaxed) {
         return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
     }
@@ -1069,6 +1071,7 @@ pub fn export_media(
     let mut fresh = p.clone();
     vidcut_core::editor::masks_refreshed(&mut fresh);
     let p = &fresh;
+    crate::env::sync_project_fonts(Some(p));
     let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
     let subtitles = Arc::new(std::sync::Mutex::new(export::subtitles_beside(
         p, &prepared, params,
@@ -1183,6 +1186,7 @@ pub fn export_media(
         }
         let mut refreshed = latest_snapshot.clone();
         vidcut_core::editor::masks_refreshed(&mut refreshed);
+        crate::env::sync_project_fonts(Some(&refreshed));
         let env = AvEnv::for_project(&project_path_reload);
         let mut next =
             export::prepare(&refreshed, &params_reload, None, &env.proxy_dir())

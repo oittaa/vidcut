@@ -751,6 +751,11 @@ impl Live {
                 Err(e) => self.notice(format!("waveform of {media}: {e}"), true),
             },
             Msg::Missing { media, proxies } => {
+                let font_changed = self.project.as_ref().is_some_and(|o| {
+                    o.project().pool_media().any(|m| {
+                        m.is_font() && self.missing.contains(&m.id) != media.contains(&m.id)
+                    })
+                });
                 let lost: Vec<String> = proxies
                     .iter()
                     .filter(|(id, path)| self.lost_proxies.get(*id) != Some(*path))
@@ -759,11 +764,19 @@ impl Live {
                 let changed = *self.lost_proxies != proxies;
                 self.missing = Arc::new(media);
                 self.lost_proxies = Arc::new(proxies);
-                let playing = self
-                    .project
-                    .as_ref()
-                    .map(|o| o.project().settings.use_proxies);
-                if changed && playing == Some(true) {
+                if font_changed
+                    && let Some(open) = &self.project
+                    && crate::env::sync_project_fonts(Some(open.project()))
+                {
+                    self.timeline_base = None;
+                    self.schedule_timeline();
+                    self.refresh_source();
+                } else if changed
+                    && self
+                        .project
+                        .as_ref()
+                        .is_some_and(|o| o.project().settings.use_proxies)
+                {
                     self.schedule_timeline();
                     self.refresh_source();
                 }

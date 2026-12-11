@@ -143,6 +143,7 @@ impl Workspace {
             };
             if shown
                 && m.subtitles.is_none()
+                && !m.is_font()
                 && m.matte.is_none()
                 && self.snap.selection.media.iter().any(|x| x == &m.id)
             {

@@ -2657,6 +2657,7 @@ mod tests {
             words: Vec::new(),
             fingerprint: None,
             subtitles: None,
+            font: None,
             still_secs: None,
             removed: false,
             matte: None,

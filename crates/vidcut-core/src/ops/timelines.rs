@@ -297,7 +297,7 @@ fn source_for_new(
     let m = p
         .pooled(&item.media)
         .ok_or_else(|| Error::not_found(format!("no media {}", item.media)))?;
-    if m.subtitles.is_some() || m.matte.is_some() {
+    if m.subtitles.is_some() || m.font.is_some() || m.matte.is_some() {
         return Err(Error::invalid(format!(
             "{} cannot go on a video or audio track",
             m.name

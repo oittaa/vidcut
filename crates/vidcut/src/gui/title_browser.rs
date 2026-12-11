@@ -69,6 +69,9 @@ impl Template {
                 if let Some(a) = self.title.align {
                     params["align"] = json!(a);
                 }
+                if self.title.style != vidcut_core::model::TitleStyle::default() {
+                    params["style"] = json!(self.title.style);
+                }
             }
         }
         params
@@ -177,6 +180,7 @@ fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
 
 pub struct Browser {
     pub hover_scrub: bool,
+    font_gen: u64,
     cards: HashMap<String, Card>,
     hovered: Option<(String, i64)>,
     animated: Tiles,
@@ -186,6 +190,7 @@ impl Default for Browser {
     fn default() -> Self {
         Self {
             hover_scrub: true,
+            font_gen: 0,
             cards: HashMap::new(),
             hovered: None,
             animated: Tiles::default(),
@@ -209,6 +214,11 @@ impl Browser {
         size: (u32, u32),
         fraction: f64,
     ) -> TextureId {
+        let font_gen = vidcut_av::burn::font_generation();
+        if self.font_gen != font_gen {
+            self.cards.clear();
+            self.font_gen = font_gen;
+        }
         let key = card_key(template);
         let moves = template.title.moves();
         let stale = self.cards.get(&key).is_none_or(|c| c.size != size);
@@ -252,6 +262,7 @@ impl Browser {
 #[derive(Default)]
 pub struct Thumbs {
     project: Option<Arc<Project>>,
+    font_gen: u64,
     shown_key: String,
     kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
     shown: Arc<HashMap<String, TextureId>>,
@@ -274,6 +285,12 @@ impl Thumbs {
         p: &Project,
         base: &Arc<Project>,
     ) -> Arc<HashMap<String, TextureId>> {
+        let font_gen = vidcut_av::burn::font_generation();
+        if self.font_gen != font_gen {
+            self.kept.clear();
+            self.shown_key.clear();
+            self.font_gen = font_gen;
+        }
         if self.shown_key == key && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, base)) {
             return self.shown.clone();
         }
@@ -575,5 +592,19 @@ mod tests {
         assert!(second.contains_key("t1"));
         let third = thumbs.prepare(&ctx, &p2);
         assert!(Arc::ptr_eq(&second, &third));
+    }
+
+    #[test]
+    fn template_params_includes_custom_style() {
+        let mut title = templates(&[])[0].title.clone();
+        title.style.font = Some("Project Mono".into());
+        let template = Template {
+            label: "Project Mono".into(),
+            title,
+            look: None,
+            tip: "Font".into(),
+        };
+        let params = template.params();
+        assert_eq!(params["style"]["font"], json!("Project Mono"));
     }
 }

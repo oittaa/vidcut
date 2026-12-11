@@ -62,7 +62,8 @@ impl Tiles {
         size: (u32, u32),
     ) -> egui::TextureId {
         let key = format!(
-            "{name} {}x{} {}",
+            "fg={} {name} {}x{} {}",
+            vidcut_av::burn::font_generation(),
             size.0,
             size.1,
             serde_json::to_string(style).unwrap_or_default()

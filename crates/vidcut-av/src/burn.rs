@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
 use cosmic_text::{
@@ -99,11 +101,22 @@ const GLYPH_BYTES: usize = 64 << 20;
 
 type AxisCoords = Vec<([u8; 4], f32)>;
 type Variations = HashMap<fontdb::ID, AxisCoords>;
+type FontKey = (PathBuf, u64, i64);
+
+static FONT_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn font_generation() -> u64 {
+    FONT_GEN.load(Ordering::Relaxed)
+}
 
 struct Fonts {
+    locale: String,
     system: FontSystem,
     cache: SwashCache,
     variations: Variations,
+    project_keys: Vec<FontKey>,
+    project_faces: Vec<fontdb::ID>,
+    project_names: Vec<String>,
 }
 
 impl Fonts {
@@ -352,9 +365,13 @@ fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16, AxisCoords)> {
         .collect()
 }
 
-fn add_instance_faces(db: &mut fontdb::Database) -> Variations {
+fn add_instance_faces_for(
+    db: &mut fontdb::Database,
+    only: Option<&HashSet<fontdb::ID>>,
+) -> (Variations, Vec<fontdb::ID>) {
     let added: Vec<(fontdb::FaceInfo, AxisCoords)> = db
         .faces()
+        .filter(|face| only.is_none_or(|ids| ids.contains(&face.id)))
         .flat_map(|face| {
             let names = db
                 .with_face_data(face.id, instance_names)
@@ -375,18 +392,24 @@ fn add_instance_faces(db: &mut fontdb::Database) -> Variations {
         })
         .collect();
     let mut variations = Variations::new();
+    let mut created = Vec::new();
     for (face, extras) in added {
         let id = db.push_face_info(face);
+        created.push(id);
         if !extras.is_empty() {
             variations.insert(id, extras);
         }
     }
-    variations
+    (variations, created)
 }
 
-fn add_family_names(db: &mut fontdb::Database) {
-    let named: Vec<fontdb::FaceInfo> = db
+fn add_family_names_for(
+    db: &mut fontdb::Database,
+    only: Option<&HashSet<fontdb::ID>>,
+) -> Vec<(fontdb::ID, fontdb::ID)> {
+    let named: Vec<(fontdb::ID, fontdb::FaceInfo)> = db
         .faces()
+        .filter(|face| only.is_none_or(|ids| ids.contains(&face.id)))
         .filter_map(|face| {
             let mut named = face.clone();
             for name in db.with_face_data(face.id, family_names)? {
@@ -394,13 +417,16 @@ fn add_family_names(db: &mut fontdb::Database) {
                     named.families.push((name, fontdb::Language::Unknown));
                 }
             }
-            (named.families.len() > face.families.len()).then_some(named)
+            (named.families.len() > face.families.len()).then_some((face.id, named))
         })
         .collect();
-    for face in named {
-        db.remove_face(face.id);
-        db.push_face_info(face);
+    let mut swaps = Vec::with_capacity(named.len());
+    for (old, face) in named {
+        db.remove_face(old);
+        let new = db.push_face_info(face);
+        swaps.push((old, new));
     }
+    swaps
 }
 
 struct Linked {
@@ -451,19 +477,167 @@ fn fonts() -> &'static Mutex<Fonts> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
-        add_family_names(&mut db);
-        let variations = add_instance_faces(&mut db);
+        let _ = add_family_names_for(&mut db, None);
+        let (variations, _) = add_instance_faces_for(&mut db, None);
         let fallback = Linked::new(&locale);
-        let mut system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
+        let mut system =
+            FontSystem::new_with_locale_and_db_and_fallback(locale.clone(), db, fallback);
         if let Some(name) = installed_usual(&system) {
             system.db_mut().set_sans_serif_family(name);
         }
         Mutex::new(Fonts {
+            locale,
             system,
             cache: SwashCache::new(),
             variations,
+            project_keys: Vec::new(),
+            project_faces: Vec::new(),
+            project_names: Vec::new(),
         })
     })
+}
+
+const PROJECT_FONTS_MAX_BYTES: usize = 128 << 20;
+
+pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
+    use skrifa::{MetadataProvider, string::StringId};
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let font = skrifa::FontRef::from_index(&bytes, 0)
+        .map_err(|e| format!("{}: not a valid font ({e})", path.display()))?;
+    let named = |id: StringId| {
+        font.localized_strings(id)
+            .english_or_first()
+            .map(|s| s.to_string())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let family = named(StringId::TYPOGRAPHIC_FAMILY_NAME)
+        .or_else(|| named(StringId::FAMILY_NAME))
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map_or_else(|| "Font".into(), |s| s.to_string_lossy().into_owned())
+        });
+    let style = named(StringId::TYPOGRAPHIC_SUBFAMILY_NAME)
+        .or_else(|| named(StringId::SUBFAMILY_NAME))
+        .unwrap_or_else(|| "Regular".into());
+    let attrs = font.attributes();
+    let mut temp_db = fontdb::Database::new();
+    temp_db.load_font_data(bytes);
+    add_family_names_for(&mut temp_db, None);
+    add_instance_faces_for(&mut temp_db, None);
+    let family_lower = family.to_lowercase();
+    let mut families: Vec<String> = temp_db
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_string()))
+        .filter(|n| !n.is_empty() && n.to_lowercase() != family_lower)
+        .collect();
+    families.sort_by_cached_key(|n| n.to_lowercase());
+    families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+    Ok(vidcut_core::model::FontFile {
+        family,
+        families,
+        weight: attrs.weight.value().round().clamp(100.0, 1000.0) as u16,
+        italic: attrs.style != skrifa::attribute::Style::Normal,
+        style,
+    })
+}
+
+pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
+    set_project_fonts_with_cap(fonts_in, PROJECT_FONTS_MAX_BYTES)
+}
+
+fn set_project_fonts_with_cap(fonts_in: &[FontKey], max_bytes: usize) -> bool {
+    let mut present: Vec<FontKey> = fonts_in
+        .iter()
+        .filter(|(path, _, _)| std::fs::metadata(path).is_ok_and(|m| m.is_file()))
+        .cloned()
+        .collect();
+    present.sort_unstable();
+    present.dedup();
+    {
+        let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+        let f = &mut *held;
+        if f.project_keys == present {
+            return false;
+        }
+        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        let (locale, mut db) = std::mem::replace(&mut f.system, empty).into_locale_and_db();
+        for id in f.project_faces.drain(..) {
+            db.remove_face(id);
+            f.variations.remove(&id);
+        }
+        let mut added = HashSet::new();
+        let mut total_bytes = 0usize;
+        for (path, _, _) in &present {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            if total_bytes.saturating_add(bytes.len()) > max_bytes {
+                continue;
+            }
+            total_bytes += bytes.len();
+            let before: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
+            db.load_font_data(bytes);
+            for face in db.faces() {
+                if !before.contains(&face.id) {
+                    added.insert(face.id);
+                }
+            }
+        }
+        for (old, new) in add_family_names_for(&mut db, Some(&added)) {
+            added.remove(&old);
+            added.insert(new);
+        }
+        let (extra_vars, created) = add_instance_faces_for(&mut db, Some(&added));
+        f.variations.extend(extra_vars);
+        added.extend(created);
+        let mut names: Vec<String> = added
+            .iter()
+            .filter_map(|id| db.face(*id))
+            .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+        let mut system =
+            FontSystem::new_with_locale_and_db_and_fallback(locale, db, Linked::new(&f.locale));
+        if let Some(name) = installed_usual(&system) {
+            system.db_mut().set_sans_serif_family(name);
+        }
+        f.system = system;
+        f.cache.image_cache.clear();
+        f.cache.outline_command_cache.clear();
+        f.project_faces = added.into_iter().collect();
+        f.project_keys = present;
+        f.project_names = names;
+    }
+    FONT_GEN.fetch_add(1, Ordering::Relaxed);
+    line_store()
+        .inner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .kept
+        .clear();
+    crate::player::store::global().clear();
+    true
+}
+
+pub fn project_families() -> Vec<String> {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    f.project_names.clone()
+}
+
+pub fn has_family(name: &str) -> bool {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    installed(&f, name).is_some()
+}
+
+pub fn known_families() -> HashSet<String> {
+    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    f.system
+        .db()
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_lowercase()))
+        .collect()
 }
 
 pub fn line_coverage(text: &str, size: f32, [middle, baseline]: [f32; 2]) -> Option<Coverage> {
@@ -977,6 +1151,7 @@ struct Line {
     size: (u32, u32),
     timeline: u32,
     style: SubtitleStyle,
+    font_gen: u64,
 }
 
 const LINES_BYTES: usize = 64 << 20;
@@ -1048,8 +1223,10 @@ fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
     if let Some(at) = inner.building.iter().position(|l| *l == line) {
         inner.building.swap_remove(at);
     }
-    inner.kept.insert(line, laid.clone(), bytes);
-    inner.kept.fit(LINES_BYTES);
+    if font_generation() == line.font_gen {
+        inner.kept.insert(line, laid.clone(), bytes);
+        inner.kept.fit(LINES_BYTES);
+    }
     store.ready.notify_all();
     Some(laid)
 }
@@ -2916,6 +3093,7 @@ fn block(
         size: (width, height),
         timeline,
         style: style.clone(),
+        font_gen: font_generation(),
     };
     let Some(laid) = laid_line(line, &look) else {
         return (None, None);
@@ -3813,5 +3991,152 @@ mod tests {
         assert_eq!(upper.letters.last().map(|l| l.at), Some(4));
         assert_eq!(lower.letters.first().map(|l| l.at), Some(6));
         assert_eq!(lower.letters.last().map(|l| l.at), Some(11));
+    }
+
+    fn minimal_ttf(family: &str, style: &str, weight: u16) -> Vec<u8> {
+        let mut os2 = vec![0u8; 78];
+        os2[2..4].copy_from_slice(&500i16.to_be_bytes());
+        os2[4..6].copy_from_slice(&weight.to_be_bytes());
+        os2[6..8].copy_from_slice(&5u16.to_be_bytes());
+        let fs = if weight >= 700 { 0x20u16 } else { 0x40u16 };
+        os2[62..64].copy_from_slice(&fs.to_be_bytes());
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&[0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12]);
+        for w in [4u16, 32, 0, 4, 4, 1, 0, 65, 0xFFFF, 0, 65, 0xFFFF] {
+            cmap.extend_from_slice(&w.to_be_bytes());
+        }
+        for w in [(-65i16) as u16, 1, 0, 0] {
+            cmap.extend_from_slice(&w.to_be_bytes());
+        }
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[40..44].copy_from_slice(&[0x01, 0xF4, 0x03, 0x20]);
+        head[44..46].copy_from_slice(&(if weight >= 700 { 1u16 } else { 0u16 }).to_be_bytes());
+        head[46..50].copy_from_slice(&[0, 8, 0, 2]);
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[10..12].copy_from_slice(&500u16.to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let mut maxp = vec![0u8; 32];
+        maxp[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&1u16.to_be_bytes());
+        let strs = [family, style, family, "TestBrandSans-Bold"];
+        let mut str_bytes = Vec::new();
+        let mut name = Vec::new();
+        name.extend_from_slice(&[0, 0, 0, 4]);
+        name.extend_from_slice(&(6u16 + 4 * 12).to_be_bytes());
+        for (id, s) in [(1u16, strs[0]), (2, strs[1]), (4, strs[2]), (6, strs[3])] {
+            let enc: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let off = str_bytes.len() as u16;
+            let len = enc.len() as u16;
+            str_bytes.extend_from_slice(&enc);
+            for v in [3u16, 1, 0x0409, id, len, off] {
+                name.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+        name.extend_from_slice(&str_bytes);
+        let mut post = vec![0u8; 32];
+        post[0..4].copy_from_slice(&0x00030000u32.to_be_bytes());
+        let tables: [(&[u8; 4], Vec<u8>); 10] = [
+            (b"OS/2", os2),
+            (b"cmap", cmap),
+            (b"glyf", vec![0; 4]),
+            (b"head", head),
+            (b"hhea", hhea),
+            (b"hmtx", vec![0x01, 0xF4, 0, 0]),
+            (b"loca", vec![0; 4]),
+            (b"maxp", maxp),
+            (b"name", name),
+            (b"post", post),
+        ];
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0, 1, 0, 0, 0, 10, 0, 128, 0, 3, 0, 32]);
+        let mut off = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(off as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            off += (data.len() + 3) & !3;
+        }
+        for (_, data) in tables {
+            out.extend_from_slice(&data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    struct ProjectFontsGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for ProjectFontsGuard {
+        fn drop(&mut self) {
+            super::set_project_fonts(&[]);
+        }
+    }
+
+    fn lock_project_fonts() -> ProjectFontsGuard {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        super::set_project_fonts(&[]);
+        ProjectFontsGuard { _lock }
+    }
+
+    #[test]
+    fn probe_and_set_project_fonts_handle_offline_recovery_deterministically() {
+        let _guard = lock_project_fonts();
+        let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
+        let dir = tempfile::tempdir().unwrap();
+        let font_path = dir.path().join("TestBrand-Bold.ttf");
+        assert!(!super::set_project_fonts(&[(
+            font_path.clone(),
+            ttf.len() as u64,
+            1
+        )]));
+        std::fs::write(&font_path, &ttf).unwrap();
+        let probed = super::probe_font(&font_path).unwrap();
+        assert_eq!(probed.family, "Test Brand Sans");
+        assert_eq!(probed.weight, 700);
+        assert_eq!(probed.style, "Bold");
+        assert!(!probed.italic);
+        let g0 = super::font_generation();
+        assert!(super::set_project_fonts(&[(
+            font_path,
+            ttf.len() as u64,
+            1
+        )]));
+        assert!(super::font_generation() > g0);
+        assert!(super::has_family("Test Brand Sans"));
+        assert!(super::set_project_fonts(&[]));
+        assert!(super::project_families().is_empty());
+    }
+
+    #[test]
+    fn set_project_fonts_above_cap_does_not_reload_repeatedly() {
+        let _guard = lock_project_fonts();
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.ttf");
+        let b = dir.path().join("B.ttf");
+        let ttf_a = minimal_ttf("CapFontA", "Regular", 400);
+        let ttf_b = minimal_ttf("CapFontB", "Regular", 400);
+        std::fs::write(&a, &ttf_a).unwrap();
+        std::fs::write(&b, &ttf_b).unwrap();
+        let keys = vec![(a, ttf_a.len() as u64, 1), (b, ttf_b.len() as u64, 2)];
+        let g0 = super::font_generation();
+        assert!(super::set_project_fonts_with_cap(&keys, ttf_a.len()));
+        let g1 = super::font_generation();
+        assert!(g1 > g0);
+        assert!(super::has_family("CapFontA"));
+        assert!(!super::has_family("CapFontB"));
+        assert!(!super::set_project_fonts_with_cap(&keys, ttf_a.len()));
+        assert_eq!(super::font_generation(), g1);
+        assert!(super::set_project_fonts(&[]));
     }
 }

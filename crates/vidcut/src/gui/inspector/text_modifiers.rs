@@ -980,15 +980,11 @@ fn cls_rows(
                 .or_else(vidcut_av::burn::usual_family)
                 .unwrap_or_default();
             label(ui, "Font", font_ovr.is_some());
-            egui::ComboBox::from_id_salt(("cls-font", slot, name, idx))
-                .selected_text(&shown_font)
-                .show_ui(ui, |ui| {
-                    for fam in vidcut_av::burn::families() {
-                        if ui.selectable_label(fam == shown_font, &fam).clicked() {
-                            acts.push(cls_set(json!({ "font": fam })));
-                        }
-                    }
-                });
+            if let Some(fam) =
+                super::nodes::font_combo(ui, ("cls-font", slot, name, idx), &shown_font, font_ovr)
+            {
+                acts.push(cls_set(json!({ "font": fam })));
+            }
             if reset(ui, font_ovr.is_some()) {
                 acts.push(cls_set(json!({ "font": "" })));
             }

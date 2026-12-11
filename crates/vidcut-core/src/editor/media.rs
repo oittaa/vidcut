@@ -130,6 +130,7 @@ pub(super) fn add_media(
         comment: probed.tags.comment,
         fingerprint: probed.fingerprint,
         subtitles: probed.subtitles,
+        font: probed.font,
         subclip: None,
         markers: Vec::new(),
         removed: false,
@@ -151,6 +152,7 @@ pub(super) fn bring_back(p: &mut Project, id: &str, probed: &ProbedMedia) -> boo
     m.info = probed.info.clone();
     m.fingerprint = probed.fingerprint.clone();
     m.subtitles = probed.subtitles.clone();
+    m.font = probed.font.clone();
     if !validate::violations(&back).is_empty() {
         return false;
     }
@@ -218,7 +220,10 @@ pub(super) fn add_folder(
         if taken.contains(file) {
             continue;
         }
-        if !crate::folder::is_media(file) && !crate::subtitles::is_file(file) {
+        if !crate::folder::is_media(file)
+            && !crate::subtitles::is_file(file)
+            && !crate::folder::is_font(file)
+        {
             out.skip(file, crate::folder::NOT_MEDIA);
             continue;
         }
@@ -385,6 +390,9 @@ pub(super) fn differs(m: &Media, probed: &ProbedMedia) -> Option<String> {
     if m.subtitles.is_some() != probed.subtitles.is_some() {
         return Some("a subtitle file and a media file".into());
     }
+    if m.font.is_some() != probed.font.is_some() {
+        return Some("a font file and a media file".into());
+    }
     if probed.size != m.size {
         return Some(format!("{} bytes, not {}", probed.size, m.size));
     }
@@ -477,6 +485,7 @@ pub(super) fn replace_file(
     m.sequence = probed.sequence;
     m.fingerprint = probed.fingerprint;
     m.subtitles = probed.subtitles;
+    m.font = probed.font;
     if p.media(id).map(|m| p.media_frames(m)) != Some(frames) {
         forget_tape_marks(p, id);
     }

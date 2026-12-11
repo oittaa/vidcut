@@ -432,6 +432,12 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
             media.id
         )));
     }
+    if media.font.is_some() {
+        return Err(Error::invalid(format!(
+            "{} is a font file: use it in titles or subtitles",
+            media.id
+        )));
+    }
     if media.matte.is_some() {
         return Err(Error::invalid(format!(
             "{} is a matte: a matte makes no clip",
@@ -4581,6 +4587,9 @@ pub fn create_subclip(
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     if m.subtitles.is_some() {
         return Err(Error::invalid(format!("{media} is a subtitle file")));
+    }
+    if m.font.is_some() {
+        return Err(Error::invalid(format!("{media} is a font file")));
     }
     let frames = p.clip_limit(m);
     if a < 0 || b > frames || b <= a {

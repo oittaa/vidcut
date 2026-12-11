@@ -16,6 +16,8 @@ pub const IMAGE_TYPES: &[&str] = &[
 
 pub const SUBTITLE_TYPES: &[&str] = &["srt", "srtx", "vtt", "webvtt", "ttml", "dfxp", "xml"];
 
+pub const FONT_TYPES: &[&str] = &["ttf", "otf", "ttc", "otc"];
+
 pub const NOT_MEDIA: &str = "not a media file";
 
 pub fn extension(path: &Path) -> String {
@@ -31,6 +33,10 @@ pub fn is_media(path: &Path) -> bool {
 
 pub fn is_image(path: &Path) -> bool {
     IMAGE_TYPES.contains(&extension(path).as_str())
+}
+
+pub fn is_font(path: &Path) -> bool {
+    FONT_TYPES.contains(&extension(path).as_str())
 }
 
 pub fn sort_by_name(paths: &mut [PathBuf]) {

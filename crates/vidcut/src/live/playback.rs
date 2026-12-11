@@ -105,6 +105,7 @@ impl Live {
             self.missing_watch.watch(Vec::new(), Vec::new());
             self.playheads.clear();
             self.open_timeline = None;
+            crate::env::sync_project_fonts(None);
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -126,6 +127,10 @@ impl Live {
             }
         }
         let p = open.project();
+        let font_synced = crate::env::sync_project_fonts(Some(p));
+        if font_synced {
+            self.timeline_base = None;
+        }
         self.missing_watch.watch(
             p.pool_media()
                 .map(|m| (m.id.clone(), m.path.clone()))
@@ -213,14 +218,16 @@ impl Live {
         self.check_media();
         self.schedule_timeline();
         self.switch_playhead();
-        if source_needs_refresh(
-            prev_project.as_deref(),
-            &project,
-            proxy_dir_changed,
-            compound_open || source_timeline_open,
-            self.source_generator.is_some(),
-            prev_colors != Some(colors),
-        ) {
+        if font_synced
+            || source_needs_refresh(
+                prev_project.as_deref(),
+                &project,
+                proxy_dir_changed,
+                compound_open || source_timeline_open,
+                self.source_generator.is_some(),
+                prev_colors != Some(colors),
+            )
+        {
             self.refresh_source();
         }
         self.dirty = true;
