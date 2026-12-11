@@ -34,6 +34,28 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - It then times EDITS edits. A command that only reads follows each edit.
 - It prints the size of the history after each edit.
 
+**Window speed:** how fast the timeline draws with 30,000 clips, in the real window. The goal is less than 1 ms of CPU time for each frame.
+
+```
+scripts/fetch-test-media.sh bbb-1080p30 tos-720p-mov nasa-roman-presser-medium nasa-speech-1979
+cargo run --release -p vidcut --example gui_speed
+```
+
+- The first command gets the four videos (2.1 GB) and checks them against their checksums. It does nothing if they are there.
+- The second command has no options. It makes the same project of 30,000 clips on 17 tracks each time.
+- It opens vidcut on the full screen of the main monitor and zooms and moves the timeline with mouse wheel events. This takes about 40 seconds, longer if vidcut freezes.
+- The first time, vidcut opens two times. The first window fills the cache with the thumbnails, for about a minute. Only the second window gives numbers.
+- For each step, it prints the number of frames and the CPU time of a frame, usual and slowest.
+- It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
+- It counts only frames that a wheel event moved or zoomed, at least five for each step.
+- The CPU time is the whole frame of the window thread. It does not show which part of the frame is slow.
+- A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
+- It also prints the time from Ctrl+A until the selection shows.
+- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks.
+- It saves a picture of the window before each step.
+- All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
+- The numbers depend on the computer and the screen size. Compare only runs from the same computer.
+
 **Step-back speed:** `scripts/step-back-speed.py [STEPS] [MB…]` (release builds).
 
 - It opens a window on a 4K 10-bit HEVC clip with keyframes 2 s apart.
