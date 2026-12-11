@@ -667,9 +667,11 @@ impl Workspace {
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
+            let open_path = self.snap.project.as_ref().map(|p| p.path.as_path());
             if drawn.compound_path.is_empty()
                 && let Some(job) = self.snap.jobs.iter().rev().find(|j| {
                     j.kind == "export"
+                        && j.for_project(open_path)
                         && j.timeline.is_some()
                         && j.timeline.as_deref() == drawn.open_id()
                         && matches!(

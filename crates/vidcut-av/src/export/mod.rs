@@ -1040,6 +1040,12 @@ fn run_inner(
             )?);
         }
         let active_settings = &chosen_settings;
+        if checkpoint
+            .as_ref()
+            .is_some_and(|c| c.video != active_settings.video)
+        {
+            checkpoint = None;
+        }
         if let Some(ctrl) = control {
             ctrl.wait_if_paused()?;
         }
@@ -1114,12 +1120,12 @@ fn run_inner(
                 can_splice,
             } => {
                 checkpoint = None;
-                let prev_shape = (active_plan.width, active_plan.height, active_plan.fps);
+                let prev_shape = splice_shape(active_plan);
                 let mut next_frames = active_plan.frames;
                 let mut shape_ok = true;
                 if let Some(ref mut reload_fn) = reload {
                     let (new_plan, new_subs) = reload_fn().map_err(Error::Invalid)?;
-                    shape_ok = (new_plan.width, new_plan.height, new_plan.fps) == prev_shape;
+                    shape_ok = splice_shape(&new_plan) == prev_shape;
                     next_frames = new_plan.frames;
                     owned_plan = Some(new_plan);
                     owned_subs = Some(new_subs);
@@ -1129,7 +1135,12 @@ fn run_inner(
                     let (ckpt_temp, ckpt_file) = vidcut_core::temp::file(output)?;
                     drop(ckpt_file);
                     part.keep(ckpt_temp.path())?;
-                    if let Some(ckpt) = checkpoint_from(ckpt_temp, cap_j, prev_shape.2)? {
+                    if let Some(ckpt) = checkpoint_from(
+                        ckpt_temp,
+                        cap_j,
+                        prev_shape.2,
+                        active_settings.video.clone(),
+                    )? {
                         checkpoint = Some(ckpt);
                     }
                 }
@@ -1308,6 +1319,29 @@ struct Checkpoint {
     k: i64,
     stream_tb: ffmpeg::Rational,
     packets: Vec<(i64, ffmpeg::Packet)>,
+    video: Option<VideoSettings>,
+}
+
+type SpliceShape = (
+    u32,
+    u32,
+    Rational,
+    i64,
+    vidcut_core::model::TimelineSpace,
+    Option<vidcut_core::model::TimelineSpace>,
+    bool,
+);
+
+fn splice_shape(plan: &RenderPlan) -> SpliceShape {
+    (
+        plan.width,
+        plan.height,
+        plan.fps,
+        plan.range.0,
+        plan.colors,
+        plan.output_colors,
+        plan.fields,
+    )
 }
 
 enum EncodeOutcome {
@@ -1358,6 +1392,7 @@ fn checkpoint_from(
     ckpt_temp: vidcut_core::temp::Temp,
     target_j: i64,
     fps: Rational,
+    video: Option<VideoSettings>,
 ) -> Result<Option<Checkpoint>> {
     let ckpt_path = ckpt_temp.path();
     let mut ictx = format::input(ckpt_path).ctx(|| format!("opening {}", ckpt_path.display()))?;
@@ -1419,6 +1454,7 @@ fn checkpoint_from(
         k,
         stream_tb,
         packets,
+        video,
     }))
 }
 
@@ -3893,5 +3929,45 @@ mod tests {
             .map(|&(pts, _)| (pts - base).rescale(tb, tb))
             .collect();
         assert_eq!(shifted_at, vec![0, 3, 1, 2]);
+    }
+
+    #[test]
+    fn splice_shape_detects_range_start_color_and_field_changes() {
+        use vidcut_core::model::{ResizeFilter, TimelineSpace};
+        use vidcut_core::render::RenderPlan;
+        let base = RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 320,
+            height: 180,
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 48,
+            video: Vec::new(),
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 48),
+            lead: 0,
+            name: "t".into(),
+            colors: TimelineSpace::Sdr,
+            output_colors: None,
+            resize_filter: ResizeFilter::Sharper,
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        };
+        let mut shifted = base.clone();
+        shifted.range = (10, 48);
+        assert_ne!(super::splice_shape(&base), super::splice_shape(&shifted));
+
+        let mut hdr = base.clone();
+        hdr.output_colors = Some(TimelineSpace::P3D65);
+        assert_ne!(super::splice_shape(&base), super::splice_shape(&hdr));
+
+        let mut interlaced = base.clone();
+        interlaced.fields = true;
+        assert_ne!(super::splice_shape(&base), super::splice_shape(&interlaced));
     }
 }

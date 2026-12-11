@@ -536,10 +536,12 @@ impl Live {
             .then(|| project.open_id().map(str::to_string))
             .flatten();
         info.timeline = timeline.clone();
+        info.project_path = Some(project_path.clone());
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
             render: vidcut_av::export::RenderControl::new(cancel.clone()),
             latest_project: Arc::new(std::sync::Mutex::new(None)),
+            project_path: project_path.clone(),
             timeline,
         };
         let control = jobs::JobControl {
@@ -680,10 +682,12 @@ impl Live {
             let timeline = picked.project.open_id().map(str::to_string);
             info.render = Some(picked.job.clone());
             info.timeline = timeline.clone();
+            info.project_path = Some(project_path.clone());
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
                 render: vidcut_av::export::RenderControl::new(cancel.clone()),
                 latest_project: Arc::new(std::sync::Mutex::new(None)),
+                project_path: project_path.clone(),
                 timeline,
             };
             let control = jobs::JobControl {
@@ -748,6 +752,7 @@ impl Live {
                 }
             };
             let meta = std::cell::Cell::new((None::<(i64, i64)>, false));
+            let sent_planned = std::cell::Cell::new(false);
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
@@ -760,11 +765,20 @@ impl Live {
                     progress: &mut report,
                     planned: Some(&mut |range, rewindable| {
                         meta.set((range, rewindable));
+                        if sent_planned.get()
+                            && let Some(range) = range
+                        {
+                            let _ = tx.send(Msg::JobRange {
+                                id: id.clone(),
+                                range,
+                            });
+                        }
                     }),
                 },
                 &mut rendered_clips,
                 &mut |outputs| {
                     let (range, rewindable) = meta.get();
+                    sent_planned.set(true);
                     let _ = tx.send(Msg::JobPlanned {
                         id: id.clone(),
                         outputs,
@@ -1031,6 +1045,11 @@ impl Live {
         let Some(exp) = ctrl.export.clone() else {
             return Err(Error::invalid(format!("job {id} cannot be rewound")));
         };
+        if open.store.path() != exp.project_path.as_path() {
+            return Err(Error::invalid(format!(
+                "job {id} belongs to another project; open it before rewinding"
+            )));
+        }
         let mut snapshot = vidcut_core::ops::render::top(open.project());
         if let Some(tid) = exp.timeline.as_deref()
             && snapshot.open_id() != Some(tid)

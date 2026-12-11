@@ -2124,7 +2124,7 @@ impl Workspace {
                 if was.is_some_and(|w| {
                     matches!(w, JobState::Queued | JobState::Running | JobState::Paused)
                 }) && j.state == JobState::Done
-                    && j.render.is_some()
+                    && self.own_render_job(j)
                     && self.export.review_before_upload
                 {
                     let id = j.render.clone().unwrap_or_else(|| j.id.clone());
@@ -2228,7 +2228,8 @@ impl Workspace {
                         for n in job_lines(j, "notes") {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
-                        job_view(ui, j, self.snap.timeline.position, |method, params| {
+                        let can_rewind = self.can_rewind_job(j);
+                        job_view(ui, j, can_rewind, |method, params| {
                             self.send(method, params)
                         });
                         egui::CollapsingHeader::new("Details")
@@ -2745,7 +2746,12 @@ pub(super) fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) 
     bitrate as f64 / (pixels * rate)
 }
 
-pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, playhead: i64, send: impl Fn(&str, Value)) {
+pub(super) fn job_view(
+    ui: &mut egui::Ui,
+    j: &JobInfo,
+    can_rewind: bool,
+    send: impl Fn(&str, Value),
+) {
     match j.state {
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
@@ -2808,13 +2814,10 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, playhead: i64, send: impl
                         send("jobs.pause", json!({ "job": j.id }));
                     }
                     if ui
-                        .add_enabled(j.rewindable, egui::Button::new("Rewind"))
+                        .add_enabled(can_rewind, egui::Button::new("Rewind"))
                         .clicked()
                     {
-                        send(
-                            "jobs.rewind",
-                            json!({ "job": j.id, "to": format!("{playhead}f") }),
-                        );
+                        send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
                     }
                 }
                 if ui.button("Cancel").clicked() {
@@ -2834,13 +2837,10 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, playhead: i64, send: impl
                     send("jobs.resume", json!({ "job": j.id }));
                 }
                 if ui
-                    .add_enabled(j.rewindable, egui::Button::new("Rewind"))
+                    .add_enabled(can_rewind, egui::Button::new("Rewind"))
                     .clicked()
                 {
-                    send(
-                        "jobs.rewind",
-                        json!({ "job": j.id, "to": format!("{playhead}f") }),
-                    );
+                    send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
                 }
                 if ui.button("Cancel").clicked() {
                     send("jobs.cancel", json!({ "job": j.id }));

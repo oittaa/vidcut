@@ -828,11 +828,29 @@ impl Workspace {
         Ok(())
     }
 
+    pub(super) fn own_render_job(&self, j: &crate::live::JobInfo) -> bool {
+        j.render.is_some() && j.for_project(self.snap.project.as_ref().map(|p| p.path.as_path()))
+    }
+
+    pub(super) fn can_rewind_job(&self, j: &crate::live::JobInfo) -> bool {
+        j.rewindable
+            && matches!(
+                j.state,
+                crate::live::JobState::Running | crate::live::JobState::Paused
+            )
+            && j.for_project(self.snap.project.as_ref().map(|p| p.path.as_path()))
+            && self.project().is_some_and(|p| {
+                p.compound_path.is_empty()
+                    && j.timeline.is_some()
+                    && j.timeline.as_deref() == p.open_id()
+            })
+    }
+
     pub(super) fn queue_rendering(&self) -> bool {
         self.snap
             .jobs
             .iter()
-            .any(|j| j.render.is_some() && j.unfinished())
+            .any(|j| self.own_render_job(j) && j.unfinished())
     }
 
     fn render_queue_panel(&mut self, ui: &mut egui::Ui) {
@@ -890,7 +908,7 @@ impl Workspace {
             .iter()
             .rev()
             .find(|j| {
-                j.render.is_some()
+                self.own_render_job(j)
                     && matches!(
                         j.state,
                         crate::live::JobState::Running | crate::live::JobState::Paused
@@ -901,7 +919,7 @@ impl Workspace {
                     .jobs
                     .iter()
                     .rev()
-                    .find(|j| j.render.is_some() && j.unfinished())
+                    .find(|j| self.own_render_job(j) && j.unfinished())
             })
             .cloned();
         let queue_low_disk = if active_job.is_none()
@@ -1024,12 +1042,7 @@ impl Workspace {
                                 }
                                 if ui
                                     .add_enabled(
-                                        j.rewindable
-                                            && matches!(
-                                                j.state,
-                                                crate::live::JobState::Running
-                                                    | crate::live::JobState::Paused
-                                            ),
+                                        self.can_rewind_job(j),
                                         egui::Button::new("Rewind"),
                                     )
                                     .clicked()
@@ -1059,8 +1072,7 @@ impl Workspace {
             self.send(method, json!({ "job": id }));
         }
         if let Some(id) = rewind_id {
-            let at = self.snap.timeline.position;
-            self.send("jobs.rewind", json!({ "job": id, "to": format!("{at}f") }));
+            self.send("jobs.rewind", json!({ "job": id, "to": "playhead" }));
         }
         let has_others = self.export.show_all_projects && !self.export.other_queues.is_empty();
         if queue.is_empty() && !has_others {
@@ -1069,7 +1081,7 @@ impl Workspace {
             self.queue_rows(ui, &queue);
         }
         if stop {
-            for j in self.snap.jobs.iter().filter(|j| j.render.is_some()) {
+            for j in self.snap.jobs.iter().filter(|j| self.own_render_job(j)) {
                 if j.unfinished() {
                     self.send("jobs.cancel", json!({ "job": j.id }));
                 }
@@ -1107,7 +1119,7 @@ impl Workspace {
             }
         }
         let left: Vec<&JobInfo> = (self.snap.jobs.iter())
-            .filter(|j| j.render.is_some() && j.unfinished())
+            .filter(|j| self.own_render_job(j) && j.unfinished())
             .collect();
         let first = left.first()?;
         Some((1, left.len(), share(first)))
@@ -1138,7 +1150,11 @@ impl Workspace {
                     };
                     let live = (self.snap.jobs.iter())
                         .rev()
-                        .find(|k| k.render.as_deref() == Some(j.id.as_str()) && k.unfinished())
+                        .find(|k| {
+                            self.own_render_job(k)
+                                && k.render.as_deref() == Some(j.id.as_str())
+                                && k.unfinished()
+                        })
                         .cloned();
                     let place = egui::UiBuilder::new()
                         .id_salt(("render-job", &j.id))
@@ -1225,12 +1241,12 @@ impl Workspace {
                                 }
                             }
                             match (&live, &j.status) {
-                                (Some(k), _) => export::job_view(
-                                    ui,
-                                    k,
-                                    self.snap.timeline.position,
-                                    |method, params| self.send(method, params),
-                                ),
+                                (Some(k), _) => {
+                                    let can_rewind = self.can_rewind_job(k);
+                                    export::job_view(ui, k, can_rewind, |method, params| {
+                                        self.send(method, params)
+                                    });
+                                }
                                 (None, Some(RenderStatus::Completed { seconds })) => {
                                     ui.label(
                                         RichText::new(format!("Completed in {}", hms(*seconds)))

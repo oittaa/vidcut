@@ -1116,7 +1116,7 @@ pub fn export_media(
     } else {
         Default::default()
     };
-    let single_output = prepared.outputs.len() == 1;
+    let single_output = !params.per_clip && prepared.outputs.len() == 1;
     let range = single_output.then(|| prepared.outputs[0].range);
     let rewindable = single_output
         && p.compound_path.is_empty()
@@ -1131,7 +1131,8 @@ pub fn export_media(
                     .ok()
                     .is_some_and(|enc| enc.passes.runs() == 1)
             });
-    if let Some(planned) = hooks.planned.as_mut() {
+    let mut planned = hooks.planned.take();
+    if let Some(planned) = planned.as_mut() {
         planned(range, rewindable);
     }
     started(
@@ -1202,6 +1203,9 @@ pub fn export_media(
         let Some(o) = next.outputs.into_iter().next() else {
             return Err("no output to rewind".into());
         };
+        if let Some(planned) = planned.as_mut() {
+            planned(Some(o.range), true);
+        }
         *subs_reload
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = next_subs;

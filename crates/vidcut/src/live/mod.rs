@@ -340,6 +340,14 @@ impl Live {
                         j.planned(outputs, range, rewindable);
                     }
                 }
+                Ok(Msg::JobRange { id, range }) => {
+                    if let Some(j) = Arc::make_mut(&mut self.jobs)
+                        .iter_mut()
+                        .find(|j| j.id == id)
+                    {
+                        j.range = Some(range);
+                    }
+                }
                 Ok(_) => {}
                 Err(_) => break,
             }
@@ -769,6 +777,15 @@ impl Live {
                 range,
                 rewindable,
             } => self.job_planned(id, outputs, range, rewindable),
+            Msg::JobRange { id, range } => {
+                if let Some(j) = Arc::make_mut(&mut self.jobs)
+                    .iter_mut()
+                    .find(|j| j.id == id)
+                {
+                    j.range = Some(range);
+                    self.dirty = true;
+                }
+            }
             Msg::JobProgress {
                 id,
                 output,

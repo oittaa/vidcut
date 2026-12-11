@@ -29,6 +29,7 @@ pub enum JobState {
 pub(crate) struct ExportControl {
     pub(crate) render: Arc<vidcut_av::export::RenderControl>,
     pub(crate) latest_project: Arc<Mutex<Option<vidcut_core::Project>>>,
+    pub(crate) project_path: PathBuf,
     pub(crate) timeline: Option<String>,
 }
 
@@ -95,6 +96,8 @@ pub struct JobInfo {
     pub range: Option<(i64, i64)>,
     #[serde(default)]
     pub rewindable: bool,
+    #[serde(skip)]
+    pub project_path: Option<PathBuf>,
     #[serde(skip)]
     pub(crate) clock: Instant,
     #[serde(skip)]
@@ -235,6 +238,7 @@ impl JobInfo {
             timeline: None,
             range: None,
             rewindable: false,
+            project_path: None,
             clock: Instant::now(),
             paused_since: None,
             paused_total: Duration::ZERO,
@@ -253,6 +257,12 @@ impl JobInfo {
             title,
             ..Self::new(id, origin, params)
         }
+    }
+
+    pub fn for_project(&self, open: Option<&std::path::Path>) -> bool {
+        self.project_path
+            .as_deref()
+            .is_some_and(|p| open == Some(p))
     }
 
     pub fn unfinished(&self) -> bool {
