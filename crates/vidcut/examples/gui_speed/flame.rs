@@ -25,7 +25,7 @@ h1{font-size:22px;margin:0}h2{font-size:16px;margin:0}p{margin:4px 0 12px;color:
 section{background:var(--box);border-radius:10px;padding:16px;margin:16px 0}
 i{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 6px 0 16px;vertical-align:-1px}
 .flame{position:relative;overflow:hidden}
-.flame div{position:absolute;box-sizing:border-box;height:21px;padding-left:5px;border-right:1px solid var(--box);border-radius:3px;color:#111;font-size:12px;line-height:21px;white-space:nowrap;overflow:hidden}
+.flame div{position:absolute;box-sizing:border-box;height:21px;text-indent:5px;border-right:1px solid var(--box);border-radius:3px;color:#111;font-size:12px;line-height:21px;white-space:nowrap;overflow:hidden}
 .timeline{background:var(--timeline)}.window{background:var(--window)}.library{background:var(--library)}
 table{border-collapse:collapse;margin-top:14px;font-variant-numeric:tabular-nums}
 th,td{padding:2px 24px 2px 0;text-align:right;font-weight:400}th{color:var(--faint)}th:first-child,td:first-child{text-align:left}
@@ -33,6 +33,11 @@ th,td{padding:2px 24px 2px 0;text-align:right;font-weight:400}th{color:var(--fai
 <p>Each bar is a part of the frame and its width is its CPU time. The bars below it are the parts inside it. Point at a bar for its numbers.</p>
 <p><i class="timeline"></i>the timeline of vidcut<i class="window"></i>the rest of vidcut<i class="library"></i>egui, eframe and wgpu</p>
 "#;
+
+pub enum Sum {
+    EachFrame,
+    AllFrames,
+}
 
 #[derive(Clone, Copy, Default)]
 struct Spent {
@@ -172,7 +177,7 @@ impl Flame {
         let _ = write!(
             out,
             "<div class=\"{}\" style=\"left:{left:.3}%;width:{width:.3}%;top:{}px\" \
-             title=\"{name}: {ms:.3} ms, {width:.1}% of the frame, {:.1} times\">{name} {ms:.2} ms</div>",
+             title=\"{name}: {ms:.3} ms, {width:.1}% of the time, {:.1} times\">{name} {ms:.2} ms</div>",
             part.side,
             row * ROW,
             f64::from(part.kept.times) / frames,
@@ -188,9 +193,12 @@ impl Flame {
         rows
     }
 
-    fn section(&self, title: &str) -> String {
+    fn section(&self, title: &str, sum: Sum) -> String {
         let whole = self.parts[0].kept;
-        let frames = f64::from(whole.times);
+        let (frames, per) = match sum {
+            Sum::EachFrame => (f64::from(whole.times), "each frame"),
+            Sum::AllFrames => (1.0, "all frames"),
+        };
         let ms = |time: Duration| time.as_secs_f64() * 1000.0 / frames;
         let mut bars = String::new();
         let rows = self.draw(0, 0.0, 0, frames, &mut bars);
@@ -216,10 +224,10 @@ impl Flame {
             })
             .collect();
         format!(
-            "<section><h2>{title}</h2><p>{:.2} ms of CPU time for each frame (frames: {}). \
-             Not in it: {:.2} ms to hand the frame to the graphics card and to wait for the screen.</p>\
+            "<section><h2>{title}</h2><p>{:.2} ms of CPU time for {per} (frames: {}). \
+             Not in it: {:.2} ms to hand over to the graphics card and to wait for the screen.</p>\
              <div class=\"flame\" style=\"height:{}px\">{bars}</div>\
-             <table><tr><th>slowest parts, without the parts inside them<th>each frame<th>share<th>times\
+             <table><tr><th>slowest parts, without the parts inside them<th>{per}<th>share<th>times\
              {lines}</table></section>\n",
             ms(whole.time),
             whole.times,
@@ -271,10 +279,10 @@ pub fn keep(this_frame: bool) {
     FLAME.with_borrow_mut(|f| f.keep = this_frame);
 }
 
-pub fn finish(title: &str) {
+pub fn finish(title: &str, sum: Sum) {
     FLAME.with_borrow_mut(|f| {
         if f.parts.first().is_some_and(|whole| whole.kept.times > 0) {
-            let section = f.section(title);
+            let section = f.section(title, sum);
             f.page.push_str(&section);
         }
         f.waited = Spent::default();

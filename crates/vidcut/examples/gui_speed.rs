@@ -366,7 +366,7 @@ impl Driven {
             } => {
                 let_go(raw);
                 let waited = pressed.elapsed().as_secs_f64() * 1000.0;
-                flame::finish(SELECT);
+                flame::finish(SELECT, flame::Sum::AllFrames);
                 say(&format!("{:<39}{waited:>10.0} ms", SELECT));
                 self.start()
             }
@@ -570,7 +570,7 @@ impl Driven {
     fn finish(&mut self, ctx: &egui::Context) {
         if self.counts {
             self.tell();
-            flame::finish(STEPS[self.at].name);
+            flame::finish(STEPS[self.at].name, flame::Sum::EachFrame);
         }
         self.cpu.clear();
         self.frames.clear();

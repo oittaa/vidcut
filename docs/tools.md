@@ -63,7 +63,8 @@ cargo run --release -p vidcut --features profile --example gui_speed
 ```
 
 - This does the same test and also writes `flame.html`, with a flame graph for each step and for Ctrl+A.
-- A graph shows the mean of the frames that the table counts. The names are the names in the code.
+- A graph shows the mean of the frames that the table counts. The graph for Ctrl+A shows the sum of its frames.
+- The names are the names in the code.
 - `profiling::function_scope!()` at the start of a function adds it to the graphs.
 - The recording takes some time itself. Use the numbers of the command without `profile` as the result.
 
