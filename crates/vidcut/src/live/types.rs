@@ -490,6 +490,7 @@ pub struct Config {
     pub renderer: Arc<dyn Renderer>,
     pub notify: Arc<dyn Fn() + Send + Sync>,
     pub socket: Option<PathBuf>,
+    pub registers_dir: Option<PathBuf>,
 }
 
 pub struct PlayerConfig {

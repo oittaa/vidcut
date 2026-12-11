@@ -787,6 +787,7 @@ fn start_nested_live(
         renderer: Arc::new(NoRenderer),
         notify: Arc::new(|| {}),
         socket: None,
+        registers_dir: Some(dir.path().join("registers")),
     });
     (handle, thread, t1, t2)
 }
@@ -1075,22 +1076,6 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
 
 #[test]
 fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
-    struct RestoreGlobal(PathBuf, Option<Vec<u8>>);
-    impl Drop for RestoreGlobal {
-        fn drop(&mut self) {
-            match &self.1 {
-                Some(bytes) => {
-                    let _ = std::fs::write(&self.0, bytes);
-                }
-                None => {
-                    let _ = std::fs::remove_file(&self.0);
-                }
-            }
-        }
-    }
-    let reg_path = vidcut_core::registers::global_path(&crate::paths::config_dir());
-    let _guard = RestoreGlobal(reg_path.clone(), std::fs::read(&reg_path).ok());
-
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, _) = start_nested_live(&dir);
     let _ = call(&handle, "selection.get", json!({}));

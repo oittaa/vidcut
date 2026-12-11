@@ -816,10 +816,19 @@ impl Workspace {
                 live::GuiChange::InspectorPin(clip) => {
                     self.inspector.pinned =
                         clip.filter(|id| self.project().is_some_and(|p| p.clip(id).is_some()));
-                    if self.inspector.pinned.is_some() {
+                    self.inspector.seen = None;
+                    if let Some(pinned) = self.inspector.pinned.clone() {
                         self.inspector.audio_track = None;
-                        self.close_forms();
-                        self.inspector.seen = None;
+                        self.close_cue_form();
+                        self.close_track_form();
+                        if self
+                            .timeline
+                            .title_dialog
+                            .as_ref()
+                            .is_some_and(|d| d.clip() != pinned)
+                        {
+                            self.close_title_form();
+                        }
                     }
                 }
             }
@@ -835,7 +844,21 @@ impl Workspace {
     pub(in crate::gui) fn prune_pinned(&mut self) {
         if self.inspector.pinned.is_some() && self.valid_pinned_clip().is_none() {
             self.inspector.pinned = None;
+            self.inspector.seen = None;
         }
+    }
+
+    pub(in crate::gui) fn sync_snapshot(&mut self) {
+        self.snap = self.live.snapshot();
+        if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
+            let path = self.snap.project.as_ref().map(|p| p.path.clone());
+            self.inspector.pinned = None;
+            self.inspector.seen = None;
+            self.timeline.switch_project(path);
+            self.effects_page.switch_project();
+            self.export.switch_project();
+        }
+        self.prune_pinned();
     }
 
     pub(super) fn register_and_pin_keys(&mut self, fired: &Fired) {
@@ -3806,7 +3829,7 @@ impl Workspace {
         if !std::mem::take(&mut self.second_drawn) {
             self.second_window.close();
         }
-        self.snap = self.live.snapshot();
+        self.sync_snapshot();
         self.shots_want = None;
         self.curve_hist_want = None;
         self.other_want = None;
@@ -3821,14 +3844,6 @@ impl Workspace {
             theme::apply(&ctx, &self.snap.theme);
             self.theme = Some(self.snap.theme.clone());
         }
-        if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
-            let path = self.snap.project.as_ref().map(|p| p.path.clone());
-            self.inspector.pinned = None;
-            self.timeline.switch_project(path);
-            self.effects_page.switch_project();
-            self.export.switch_project();
-        }
-        self.prune_pinned();
         let sel = &self.snap.selection;
         if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {

@@ -937,4 +937,85 @@ mod tests {
         .unwrap();
         assert!(p.media("m1").unwrap().flags.is_empty());
     }
+
+    #[test]
+    fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() {
+        use crate::effect_keys::Keyed;
+        use crate::model::EffectValue::Blend;
+        use crate::registers::RegisterScope::Global;
+
+        let mut f = Fixture::new(&[(8.0, false), (4.0, false)]);
+        let a = f.append("m1", 30, 80);
+        let b = f.append("m2", 0, 50);
+        f.ok(json!({ "method": "speed.set", "params": { "clips": [a], "at": "0f", "speed": 2.0, "ripple": false } }));
+        let xf = f
+            .ok(json!({ "method": "comp.add", "params": { "clip": a, "tool": "blur" } }))
+            .result["node"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        f.ok(json!({ "method": "comp.set", "params": { "clip": a, "node": xf, "blend": 0.25 } }));
+        f.ok(json!({ "method": "comp.key", "params": { "clip": a, "node": xf, "frame": 0, "value": "blend" } }));
+        f.ok(json!({ "method": "comp.set", "params": { "clip": a, "node": xf, "frame": 10, "blend": 0.75 } }));
+        let reg = crate::registers::capture(
+            f.editor.project(),
+            &a,
+            None,
+            Some(vec![ClipAttribute::Composition]),
+            PasteKeyTiming::Maintain,
+            false,
+            Global,
+            Some(1),
+        )
+        .unwrap();
+        let src = source(&reg.clips);
+        let mut p_keep = f.editor.project().clone();
+        paste_with_flags(
+            &mut p_keep,
+            &src,
+            std::slice::from_ref(&b),
+            &reg.attributes,
+            PasteKeyTiming::Maintain,
+            false,
+            None,
+        )
+        .unwrap();
+        let comp = p_keep
+            .clip(&b)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let nk = comp.node(&xf).unwrap();
+        assert_eq!(nk.value_at(Blend, comp.start as f64), 0.25);
+        assert_eq!(nk.value_at(Blend, comp.start as f64 + 10.0), 0.75);
+
+        let mut p_none = f.editor.project().clone();
+        paste_with_flags(
+            &mut p_none,
+            &src,
+            std::slice::from_ref(&b),
+            &reg.attributes,
+            PasteKeyTiming::None,
+            false,
+            None,
+        )
+        .unwrap();
+        let nn = p_none
+            .clip(&b)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap()
+            .node(&xf)
+            .unwrap();
+        assert!(!nn.has_keys());
+        assert_eq!(nn.read(Blend).map(|(v, _)| v), Some(0.25));
+    }
 }

@@ -965,6 +965,9 @@ impl Workspace {
     ) -> Result<(), String> {
         let next = match id {
             Some(id) => {
+                if self.inspector.pinned.is_some() {
+                    return Err("Inspector is pinned to a clip; unpin it first".into());
+                }
                 let p = self.project_shared().ok_or("Open a project first")?;
                 let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
                 if !t.has_sound() {
@@ -1009,23 +1012,21 @@ impl Workspace {
         if !pinned && self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
             self.inspector.audio_track = None;
         }
-        if !pinned {
-            let title = self.project_shared().and_then(|p| {
-                let is_title = |id: &String| p.clip(id).is_some_and(|c| c.title.is_some());
-                let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
-                now.0
-                    .iter()
-                    .find(|id| is_title(id))
-                    .filter(|_| !several)
-                    .cloned()
-            });
-            if let Some(id) = title {
-                self.inspect_title(&id, false);
-            } else if let Some(id) = now.1.first().cloned() {
-                self.inspect_cue(&id, false);
-            } else {
-                self.close_forms();
-            }
+        let title = self.project_shared().and_then(|p| {
+            let is_title = |id: &String| p.clip(id).is_some_and(|c| c.title.is_some());
+            let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
+            now.0
+                .iter()
+                .find(|id| is_title(id))
+                .filter(|_| !several)
+                .cloned()
+        });
+        if let Some(id) = title {
+            self.inspect_title(&id, false);
+        } else if !pinned && let Some(id) = now.1.first().cloned() {
+            self.inspect_cue(&id, false);
+        } else {
+            self.close_forms();
         }
         self.inspector.seen = Some(now);
     }

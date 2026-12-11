@@ -209,15 +209,13 @@ impl Live {
             }
             Request::RegistersList { scope } => {
                 let store = self.project.as_ref().map(|o| &o.store);
-                Step::Now(
-                    crate::registers::list(store, scope, &crate::paths::config_dir()).map(answer),
-                )
+                Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
             }
             Request::RegistersClear { slot, scope } => {
                 let store = self.project.as_ref().map(|o| &o.store);
                 let (reply, updated) = match crate::registers::clear(
                     store,
-                    &crate::paths::config_dir(),
+                    &self.registers_dir,
                     slot,
                     scope,
                     envelope.dry_run,
@@ -1457,7 +1455,11 @@ impl Live {
             }
             Request::GuiInspectorPin { clip, pinned } => {
                 let p = self.project.as_ref().map(|o| o.project());
-                let cur = self.renderer.gui_state().and_then(|s| s.pinned_clip);
+                let cur = self
+                    .renderer
+                    .gui_state()
+                    .and_then(|s| s.pinned_clip)
+                    .filter(|id| p.is_some_and(|p| p.clip(id).is_some()));
                 let playhead = Some(self.player.position(TIMELINE));
                 let target: Option<String> = match pinned {
                     Some(false) => None,
@@ -1578,7 +1580,7 @@ impl Live {
                 let (reply, updated) = match crate::registers::save(
                     Some(&open.store),
                     open.project(),
-                    &crate::paths::config_dir(),
+                    &self.registers_dir,
                     slot,
                     scope,
                     &clip_id,
@@ -1614,7 +1616,7 @@ impl Live {
                 let store = self.project.as_ref().map(|o| &o.store);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
-                    &crate::paths::config_dir(),
+                    &self.registers_dir,
                     (envelope.if_rev, envelope.dry_run, envelope.client),
                     slot,
                     scope,
