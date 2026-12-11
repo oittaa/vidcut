@@ -1047,6 +1047,9 @@ impl Workspace {
     }
 
     pub(super) fn inspect_cue(&mut self, id: &str, focus: bool) {
+        if self.inspector.pinned.is_some() {
+            return;
+        }
         self.close_title_form();
         self.close_track_form();
         self.inspector_saw_selection();
@@ -1106,6 +1109,9 @@ impl Workspace {
     }
 
     pub(crate) fn open_track_dialog(&mut self, t: &SubtitleTrack) {
+        if self.inspector.pinned.is_some() {
+            return;
+        }
         self.open_inspector();
         self.close_forms();
         self.inspector_saw_selection();
