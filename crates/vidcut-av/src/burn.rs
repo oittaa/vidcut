@@ -525,10 +525,11 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
     temp_db.load_font_data(bytes);
     add_family_names_for(&mut temp_db, None);
     add_instance_faces_for(&mut temp_db, None);
+    let family_lower = family.to_lowercase();
     let mut families: Vec<String> = temp_db
         .faces()
         .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_string()))
-        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&family))
+        .filter(|n| !n.is_empty() && n.to_lowercase() != family_lower)
         .collect();
     families.sort_by_cached_key(|n| n.to_lowercase());
     families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());

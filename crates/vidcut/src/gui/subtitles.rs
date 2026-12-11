@@ -881,8 +881,9 @@ pub(super) fn font_list_hover(
         return (changed, hovered);
     }
     let mut pick_from = |ui: &mut egui::Ui, names: &[String]| {
+        let needle = font.trim().to_lowercase();
         for name in names {
-            let r = ui.selectable_label(font.trim().eq_ignore_ascii_case(name), name);
+            let r = ui.selectable_label(name.trim().to_lowercase() == needle, name);
             if r.hovered() {
                 hovered = Some(name.clone());
             }
