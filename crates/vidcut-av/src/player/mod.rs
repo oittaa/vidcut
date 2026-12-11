@@ -504,6 +504,13 @@ pub(crate) fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SmoothSpeed {
+    Updated,
+    Paused,
+    Restart,
+}
+
 impl Shared {
     fn control(&self) -> MutexGuard<'_, Control> {
         lock(&self.control)
@@ -584,7 +591,7 @@ impl Shared {
         }
     }
 
-    fn smooth_speed(&self, speed: f64) -> bool {
+    fn smooth_speed(&self, speed: f64) -> SmoothSpeed {
         let mut ctl = self.control();
         let now = Instant::now();
         let _ = self.position(&mut ctl, now);
@@ -594,22 +601,19 @@ impl Shared {
             epoch,
         } = ctl.mode
         else {
-            return false;
+            return SmoothSpeed::Paused;
         };
-        if old_speed.signum() != speed.signum() {
-            return false;
+        if old_speed.signum() != speed.signum() || (speed.abs() - 1.0).abs() < 1e-6 {
+            return SmoothSpeed::Restart;
         }
         if (speed - old_speed).abs() < 1e-6 {
-            return true;
-        }
-        if (speed.abs() - 1.0).abs() < 1e-6 {
-            return false;
+            return SmoothSpeed::Updated;
         }
         ctl.motion = 0.0;
         ctl.followed = false;
         ctl.mode = Mode::Playing { from, speed, epoch };
         self.notify(ctl);
-        true
+        SmoothSpeed::Updated
     }
 
     fn change(&self, video: bool, f: impl FnOnce(&mut Control, i64, Option<f64>)) {
@@ -1047,7 +1051,12 @@ impl Player {
             return self.pause();
         }
         self.retry_lost_gpu();
-        if smooth && self.shared.smooth_speed(speed) {
+        if smooth
+            && matches!(
+                self.shared.smooth_speed(speed),
+                SmoothSpeed::Updated | SmoothSpeed::Paused
+            )
+        {
             return;
         }
         self.shared.change(true, |ctl, pos, sample| {
@@ -1748,7 +1757,7 @@ mod tests {
             let ctl = shared.control();
             (ctl.version, ctl.changes)
         };
-        assert!(shared.smooth_speed(2.5));
+        assert_eq!(shared.smooth_speed(2.5), super::SmoothSpeed::Updated);
         assert!(!shared.interrupt.load(std::sync::atomic::Ordering::Relaxed));
         let ctl = shared.control();
         assert_eq!(ctl.version, v0);
@@ -1790,7 +1799,7 @@ mod tests {
             speed: 2.5,
             epoch: 7,
         });
-        assert!(!shared.smooth_speed(3.0));
+        player.play_at(3.0, true);
         assert!(matches!(shared.control().mode, Mode::Paused { .. }));
     }
 
@@ -1811,7 +1820,7 @@ mod tests {
                 epoch: 7,
             };
         }
-        assert!(!shared.smooth_speed(1.0));
+        assert_eq!(shared.smooth_speed(1.0), super::SmoothSpeed::Restart);
         assert!(matches!(
             shared.control().mode,
             Mode::Playing {
