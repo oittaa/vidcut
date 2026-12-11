@@ -1107,3 +1107,30 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
     handle.shutdown();
     thread.join().unwrap();
 }
+
+#[test]
+fn registers_list_picks_up_outside_global_writes_and_reports_unreadable_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, _) = start_nested_live(&dir);
+    let regs = dir.path().join("registers");
+    std::fs::create_dir_all(&regs).unwrap();
+    std::fs::write(
+        regs.join("registers.json"),
+        r#"{"slots": [{"name": 7}, null, null, null, null]}"#,
+    )
+    .unwrap();
+    assert_eq!(handle.snapshot().registers.global[0].error, None);
+
+    let listed = call(&handle, "registers.list", json!({ "scope": "global" }));
+    assert!(listed["global"][0]["error"].is_string());
+    assert!(handle.snapshot().registers.global[0].error.is_some());
+
+    call(
+        &handle,
+        "registers.clear",
+        json!({ "slot": 1, "scope": "global" }),
+    );
+    assert_eq!(handle.snapshot().registers.global[0].error, None);
+    handle.shutdown();
+    thread.join().unwrap();
+}

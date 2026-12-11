@@ -1,31 +1,21 @@
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Value, json};
 use vidcut_core::registers::{
-    Register, RegisterScope, RegisterSummary, SLOTS, check_slot, empty_slots, list_json,
-    load_global, save_global, summaries,
+    RegisterScope, RegisterSummary, Slots, check_slot, list_json, load_global, save_global,
+    summaries, unreadable_slots,
 };
 use vidcut_core::request::{ClipAttribute, ClipRef, OneOrMany, PasteKeyTiming};
 use vidcut_core::{Envelope, Error, Project, Request, Result, Store};
 
-static GLOBAL_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
-pub fn load_slots(
-    store: Option<&Store>,
-    scope: RegisterScope,
-    config_dir: &Path,
-) -> Result<[Option<Register>; SLOTS]> {
+pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
     match scope {
         RegisterScope::Project => {
             let store =
                 store.ok_or_else(|| Error::usage("no project open for project register"))?;
             store.registers()
         }
-        RegisterScope::Global => {
-            let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            load_global(config_dir)
-        }
+        RegisterScope::Global => load_global(config_dir),
     }
 }
 
@@ -33,13 +23,9 @@ pub fn load_summaries(
     store: Option<&Store>,
     config_dir: &Path,
 ) -> (Vec<RegisterSummary>, Vec<RegisterSummary>) {
-    let proj = store
-        .and_then(|s| s.registers().ok())
-        .unwrap_or_else(empty_slots);
-    let glob = {
-        let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        load_global(config_dir).unwrap_or_else(|_| empty_slots())
-    };
+    let or_unreadable = |r: Result<Slots>| r.unwrap_or_else(|e| unreadable_slots(&e.message));
+    let proj = store.map_or_else(Slots::default, |s| or_unreadable(s.registers()));
+    let glob = or_unreadable(load_global(config_dir));
     (
         summaries(RegisterScope::Project, &proj),
         summaries(RegisterScope::Global, &glob),
@@ -107,10 +93,7 @@ pub fn save(
                     store.ok_or_else(|| Error::usage("no project open for project register"))?;
                 store.set_register(slot, Some(&reg))?
             }
-            RegisterScope::Global => {
-                let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                save_global(config_dir, slot, Some(&reg))?
-            }
+            RegisterScope::Global => save_global(config_dir, slot, Some(&reg))?,
         };
         Some(summaries(scope, &slots))
     };
@@ -143,10 +126,7 @@ pub fn clear(
                     store.ok_or_else(|| Error::usage("no project open for project register"))?;
                 store.set_register(slot, None)?
             }
-            RegisterScope::Global => {
-                let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                save_global(config_dir, slot, None)?
-            }
+            RegisterScope::Global => save_global(config_dir, slot, None)?,
         };
         Some(summaries(scope, &slots))
     };
@@ -174,9 +154,7 @@ pub fn paste_envelope(
 ) -> Result<(Envelope, Value)> {
     let idx = check_slot(slot)?;
     let slots = load_slots(store, scope, config_dir)?;
-    let reg = slots[idx]
-        .as_ref()
-        .ok_or_else(|| Error::not_found(format!("register {slot} is empty")))?;
+    let reg = slots[idx].need(slot)?;
     let attrs = attributes
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| reg.attributes.clone());

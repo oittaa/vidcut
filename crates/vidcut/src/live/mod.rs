@@ -723,6 +723,7 @@ impl Live {
                     None => false,
                 };
                 if refreshed {
+                    self.refresh_registers();
                     self.project_changed(None);
                 }
                 changed = refreshed;

@@ -208,6 +208,7 @@ impl Live {
                 Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
             }
             Request::RegistersList { scope } => {
+                self.refresh_registers();
                 let store = self.project.as_ref().map(|o| &o.store);
                 Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
             }

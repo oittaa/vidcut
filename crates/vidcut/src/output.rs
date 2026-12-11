@@ -1884,6 +1884,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
                             entry["name"].as_str().unwrap_or_default(),
                             entry["keyframes"].as_str().unwrap_or("maintain")
                         );
+                    } else if let Some(why) = entry["error"].as_str() {
+                        println!("  {scope:<7} #{slot}  <unreadable: {why}>");
                     } else {
                         println!("  {scope:<7} #{slot}  <empty>");
                     }
