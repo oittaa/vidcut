@@ -917,13 +917,13 @@ pub fn rate_stretch(
         return Ok(());
     }
     let olds: Vec<Clip> = targets.iter().filter_map(|cid| q_clip(p, cid)).collect();
-    let same_durs = olds.iter().all(|c| c.duration == lead.duration);
     let mut q = p.clone();
     if fit == Refit::RippleAcross {
         for group in grouped_by_end(&q, &targets)? {
             let mut trims = Vec::new();
-            for (cid, is_lead) in group_with_links(&q, &group) {
+            for (cid, _) in group_with_links(&q, &group) {
                 if !target_set.contains(cid.as_str()) {
+                    trims.push((cid, 0));
                     continue;
                 }
                 let Some(c) = q.clip(&cid).cloned() else {
@@ -934,9 +934,7 @@ pub fn rate_stretch(
                 let want = n.duration;
                 (n.start, n.duration) = (c.start, c.duration);
                 let lo = repaced(&mut q, &c, n, want, "while rate-stretching")?;
-                if !same_durs || (is_lead && lo != c.duration) {
-                    trims.push((cid, lo - c.duration));
-                }
+                trims.push((cid, lo - c.duration));
             }
             ripple_tail_group_across(&mut q, &trims)?;
         }
@@ -982,7 +980,7 @@ pub fn rate_stretch(
         for (part, after_ids) in taken.into_iter().zip(after_by_track) {
             let mut c = part.clip;
             let (from, old_end) = (c.start, c.end());
-            let delta = deltas.get(&c.id).copied().unwrap_or(lead_delta);
+            let delta = deltas.get(&c.id).copied().unwrap_or(0);
             c.duration += delta;
             c.start = from + moved_start;
             super::check_source(&q, &c)?;
@@ -1701,5 +1699,65 @@ mod tests {
         assert_eq!((ac.start, ac.duration), (0, 40));
         assert!(ac.speed.is_none());
         assert_eq!(ac.constant_speed(), Some(1.0));
+    }
+
+    #[test]
+    fn rate_stretch_linked_title_and_audio_keeps_title_and_stretches_audio() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        let v1 = f.append("m1", 0, 100);
+        let a1 = audio_id(&f, 0);
+        let a2 = f.append("m2", 0, 100);
+        let a2_aud = audio_id(&f, 1);
+        req(&mut f, "clip.unlink", json!({"clips": [v1]}));
+        req(
+            &mut f,
+            "titles.add",
+            json!({"text": "Title", "at": "0f", "duration": "100f", "track": "V2"}),
+        );
+        let t = f.editor.project().track("V2").unwrap().clips[0].id.clone();
+        req(&mut f, "clip.link", json!({"clips": [a1, t]}));
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": a1, "edge": "tail", "to": "150f", "across": true}),
+        );
+        let p = f.editor.project();
+        assert_eq!(
+            (p.clip(&a1).unwrap().start, p.clip(&a1).unwrap().duration),
+            (0, 150)
+        );
+        assert_eq!(
+            (p.clip(&t).unwrap().start, p.clip(&t).unwrap().duration),
+            (0, 100)
+        );
+        assert_eq!(p.clip(&a2_aud).unwrap().start, 150);
+
+        req(&mut f, "history.undo", json!({}));
+        req(&mut f, "clip.link", json!({"clips": [v1, a1, t]}));
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": t, "edge": "tail", "by": "-70f", "ripple": false, "alone": true}),
+        );
+        req(
+            &mut f,
+            "edit.rate_stretch",
+            json!({"clip": v1, "edge": "tail", "to": "150f", "ripple": true}),
+        );
+        let p = f.editor.project();
+        assert_eq!(
+            (p.clip(&v1).unwrap().start, p.clip(&v1).unwrap().duration),
+            (0, 150)
+        );
+        assert_eq!(
+            (p.clip(&a1).unwrap().start, p.clip(&a1).unwrap().duration),
+            (0, 150)
+        );
+        assert_eq!(
+            (p.clip(&t).unwrap().start, p.clip(&t).unwrap().duration),
+            (0, 30)
+        );
+        assert_eq!(p.clip(&a2).unwrap().start, 150);
+        assert_eq!(p.clip(&a2_aud).unwrap().start, 150);
     }
 }
