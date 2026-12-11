@@ -80,9 +80,13 @@ fn list_looks(kind: Option<looks::LookKind>) -> Value {
     json!({ "looks": found, "refused": refused })
 }
 
+#[allow(clippy::type_complexity)]
 pub struct Hooks<'a> {
     pub cancel: &'a Arc<AtomicBool>,
+    pub control: Option<Arc<vidcut_av::export::RenderControl>>,
+    pub latest_project: Option<Arc<std::sync::Mutex<Option<Project>>>>,
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
+    pub planned: Option<&'a mut dyn FnMut(Option<(i64, i64)>, bool)>,
 }
 
 pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
@@ -92,7 +96,10 @@ pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
         envelope,
         &mut Hooks {
             cancel: &cancel,
+            control: None,
+            latest_project: None,
             progress: &mut |_, _, _, _| {},
+            planned: None,
         },
     )
 }
@@ -1063,8 +1070,15 @@ pub fn export_media(
     vidcut_core::editor::masks_refreshed(&mut fresh);
     let p = &fresh;
     let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
-    let subtitles = export::subtitles_beside(p, &prepared, params)?;
-    export::refuse_existing(&subtitles, params.overwrite)?;
+    let subtitles = Arc::new(std::sync::Mutex::new(export::subtitles_beside(
+        p, &prepared, params,
+    )?));
+    {
+        let subs = subtitles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        export::refuse_existing(&subs, params.overwrite)?;
+    }
     if prepared.settings.audio.is_some()
         && prepared
             .outputs
@@ -1102,6 +1116,25 @@ pub fn export_media(
     } else {
         Default::default()
     };
+    let single_output = !params.per_clip && prepared.outputs.len() == 1;
+    let range = single_output.then(|| prepared.outputs[0].range);
+    let rewindable = single_output
+        && p.compound_path.is_empty()
+        && prepared.outputs[0].more.is_empty()
+        && !prepared.outputs[0].settings.container.image_sequence()
+        && prepared.outputs[0]
+            .settings
+            .video
+            .as_ref()
+            .is_some_and(|v| {
+                vidcut_av::export::encode::resolve_video(v, &available)
+                    .ok()
+                    .is_some_and(|enc| enc.passes.runs() == 1)
+            });
+    let mut planned = hooks.planned.take();
+    if let Some(planned) = planned.as_mut() {
+        planned(range, rewindable);
+    }
     started(
         prepared
             .outputs
@@ -1136,6 +1169,58 @@ pub fn export_media(
         }),
     )?;
     let upscaled = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let project_path_reload = path.to_path_buf();
+    let params_reload = params.clone();
+    let latest_lock = hooks.latest_project.clone();
+    let mut latest_snapshot = fresh.clone();
+    let subs_reload = subtitles.clone();
+    let mut reload_cb = move || -> std::result::Result<(vidcut_core::render::RenderPlan, vidcut_av::export::subtitles::Subtitles), String> {
+        if let Some(next) = latest_lock
+            .as_ref()
+            .and_then(|m| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take())
+        {
+            latest_snapshot = next;
+        }
+        let mut refreshed = latest_snapshot.clone();
+        vidcut_core::editor::masks_refreshed(&mut refreshed);
+        let env = AvEnv::for_project(&project_path_reload);
+        let mut next =
+            export::prepare(&refreshed, &params_reload, None, &env.proxy_dir())
+                .map_err(|e| e.message)?;
+        if next.settings.video.is_some() {
+            masks_remade(&refreshed, &env, params_reload.download).map_err(|e| e.message)?;
+        }
+        let next_subs =
+            export::subtitles_beside(&refreshed, &next, &params_reload).map_err(|e| e.message)?;
+        export::refuse_existing(&next_subs, params_reload.overwrite).map_err(|e| e.message)?;
+        if next.settings.audio.is_some() {
+            for o in &mut next.outputs {
+                vidcut_core::duck::hear_with(&mut o.plan, &refreshed, &env, params_reload.download)
+                    .map_err(|e| e.message)?;
+            }
+        }
+        export::as_preferred(&mut next, crate::preferences::gpu_acceleration());
+        let Some(o) = next.outputs.into_iter().next() else {
+            return Err("no output to rewind".into());
+        };
+        if let Some(planned) = planned.as_mut() {
+            planned(Some(o.range), true);
+        }
+        *subs_reload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next_subs;
+        Ok((o.plan, o.subtitles))
+    };
+    let reload_ref: Option<
+        &mut dyn FnMut() -> std::result::Result<
+            (
+                vidcut_core::render::RenderPlan,
+                vidcut_av::export::subtitles::Subtitles,
+            ),
+            String,
+        >,
+    > = rewindable.then_some(&mut reload_cb as &mut _);
+    let control_ref = hooks.control.as_deref();
     let reports = {
         let (kept, before) = (upscaled.clone(), vidcut_av::progress::notes());
         let _noting = vidcut_av::progress::Noting::set(Arc::new(move |note| {
@@ -1149,15 +1234,20 @@ pub fn export_media(
                 before(note);
             }
         }));
-        export::run(
+        export::run_controlled(
             &prepared,
             &available,
             decoder.as_ref(),
             hooks.cancel,
+            control_ref,
+            reload_ref,
             rendered_clips,
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),
         )?
     };
+    let subtitles = subtitles
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     export::write_subtitles(&subtitles)?;
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));

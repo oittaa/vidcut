@@ -49,7 +49,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::Sender;
@@ -163,7 +162,7 @@ struct Live {
     waveforms_wanted: HashMap<String, String>,
     workers: Workers,
     jobs: Arc<Vec<JobInfo>>,
-    job_cancels: HashMap<String, Arc<AtomicBool>>,
+    job_controls: HashMap<String, jobs::JobControl>,
     turns: jobs::Turns,
     gates: HashMap<String, Sender<()>>,
     job_replies: HashMap<String, (Job, bool)>,
@@ -305,12 +304,12 @@ impl Live {
     pub(super) fn shutdown(&mut self) {
         self.render.stop();
         self.layout_work = None;
-        for c in self.job_cancels.values() {
-            c.store(true, Ordering::Relaxed);
+        for c in self.job_controls.values() {
+            c.cancel();
         }
         self.gates.clear();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !self.job_cancels.is_empty() {
+        while !self.job_controls.is_empty() {
             match self
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -325,15 +324,28 @@ impl Live {
                     encode: Some(id),
                     ..
                 }) => {
-                    self.job_cancels.remove(&id);
+                    self.job_controls.remove(&id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                 }
-                Ok(Msg::JobPlanned { id, outputs }) => {
+                Ok(Msg::JobPlanned {
+                    id,
+                    outputs,
+                    range,
+                    rewindable,
+                }) => {
                     if let Some(j) = Arc::make_mut(&mut self.jobs)
                         .iter_mut()
                         .find(|j| j.id == id)
                     {
-                        j.planned(outputs);
+                        j.planned(outputs, range, rewindable);
+                    }
+                }
+                Ok(Msg::JobRange { id, range }) => {
+                    if let Some(j) = Arc::make_mut(&mut self.jobs)
+                        .iter_mut()
+                        .find(|j| j.id == id)
+                    {
+                        j.range = Some(range);
                     }
                 }
                 Ok(_) => {}
@@ -759,7 +771,21 @@ impl Live {
                     self.make_proxies(Some(&lost));
                 }
             }
-            Msg::JobPlanned { id, outputs } => self.job_planned(id, outputs),
+            Msg::JobPlanned {
+                id,
+                outputs,
+                range,
+                rewindable,
+            } => self.job_planned(id, outputs, range, rewindable),
+            Msg::JobRange { id, range } => {
+                if let Some(j) = Arc::make_mut(&mut self.jobs)
+                    .iter_mut()
+                    .find(|j| j.id == id)
+                {
+                    j.range = Some(range);
+                    self.dirty = true;
+                }
+            }
             Msg::JobProgress {
                 id,
                 output,
@@ -803,7 +829,7 @@ impl Live {
             .drop_counts(TIMELINE)
             .filter(|_| smart && timeline);
         let quiet =
-            self.job_cancels.is_empty() && !self.render.rendering() && self.renderer.shown();
+            self.job_controls.is_empty() && !self.render.rendering() && self.renderer.shown();
         let (speed, position, counts) = counts.unwrap_or_default();
         let sample = drops::Sample {
             counting: speed == 1.0 && quiet,
@@ -890,7 +916,7 @@ impl Live {
             rev: self.project.as_ref().map(|o| o.project().rev),
             at: self.player.position(TIMELINE),
             playing,
-            busy: !self.job_cancels.is_empty(),
+            busy: !self.job_controls.is_empty(),
         };
         let project = self.project.as_ref().map(OpenProject::project);
         if let Some(due) = self.render.tick(now, mark, project) {

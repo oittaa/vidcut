@@ -194,6 +194,8 @@ impl PresetInfo {
     }
 }
 
+const DISK_CACHE_CAP: usize = 16;
+
 #[derive(Default)]
 pub struct ExportUi {
     pub(super) presets: Vec<PresetInfo>,
@@ -238,6 +240,7 @@ pub struct ExportUi {
     confirm_quit: bool,
     pub quit_confirmed: bool,
     pub(super) jobs_window: super::window::Tool,
+    disk_cache: vidcut_core::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
 
 const JOBS: super::window::Separate = super::window::Separate {
@@ -247,6 +250,19 @@ const JOBS: super::window::Separate = super::window::Separate {
 };
 
 impl ExportUi {
+    pub(super) fn free_bytes_at(&mut self, dir: &Path) -> Option<u64> {
+        let now = std::time::Instant::now();
+        if let Some((at, free)) = self.disk_cache.get(dir)
+            && now.duration_since(*at) < std::time::Duration::from_secs(2)
+        {
+            return *free;
+        }
+        let target = dir.ancestors().find(|p| p.exists()).unwrap_or(dir);
+        let free = crate::system::disk(target).map(|d| d.free);
+        self.disk_cache.insert(dir.to_path_buf(), (now, free));
+        free
+    }
+
     pub(super) fn quick_open(&self) -> bool {
         self.quick.is_some()
     }
@@ -478,6 +494,8 @@ pub(super) struct Render {
     pub(super) more: Vec<MoreOutput>,
     pub(super) output_tab: usize,
     pub(super) filter: Option<vidcut_core::model::ClipFilter>,
+    pub(super) bpp_locked: bool,
+    pub(super) target_bpp: f64,
 }
 
 pub(super) struct SavePreset {
@@ -819,6 +837,8 @@ impl Render {
             more: Vec::new(),
             output_tab: 0,
             filter: None,
+            bpp_locked: false,
+            target_bpp: 0.15,
         }
     }
 
@@ -836,6 +856,7 @@ impl Render {
             a.bitrate = rate;
         }
         self.stashed_video = None;
+        self.bpp_locked = false;
     }
 
     pub(super) fn changed(&self) -> bool {
@@ -878,6 +899,7 @@ impl Render {
         self.base = preset.settings.clone();
         self.settings = settings;
         self.stashed_video = None;
+        self.bpp_locked = false;
         self.per_clip = e.per_clip;
         self.template = e.name.clone().unwrap_or_else(|| CLIP_NAME.into());
         self.timeline_name = e.timeline_name;
@@ -2099,9 +2121,10 @@ impl Workspace {
             if was != Some(j.state) && (was.is_none() || !j.unfinished()) {
                 changed = true;
                 failed |= j.state == JobState::Failed;
-                if was.is_some_and(|w| matches!(w, JobState::Queued | JobState::Running))
-                    && j.state == JobState::Done
-                    && j.render.is_some()
+                if was.is_some_and(|w| {
+                    matches!(w, JobState::Queued | JobState::Running | JobState::Paused)
+                }) && j.state == JobState::Done
+                    && self.own_render_job(j)
                     && self.export.review_before_upload
                 {
                     let id = j.render.clone().unwrap_or_else(|| j.id.clone());
@@ -2205,7 +2228,10 @@ impl Workspace {
                         for n in job_lines(j, "notes") {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
-                        job_view(ui, j, |method, params| self.send(method, params));
+                        let can_rewind = self.can_rewind_job(j);
+                        job_view(ui, j, can_rewind, |method, params| {
+                            self.send(method, params)
+                        });
                         egui::CollapsingHeader::new("Details")
                             .id_salt(("job-details", &j.id))
                             .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
@@ -2571,7 +2597,11 @@ fn job_meter(j: &JobInfo) -> (Option<f32>, String) {
     match j.fraction() {
         None => (
             None,
-            format!("{} elapsed", clock(j.clock.elapsed().as_secs_f64())),
+            if j.state == JobState::Paused {
+                format!("Paused · {} elapsed", clock(j.active_elapsed()))
+            } else {
+                format!("{} elapsed", clock(j.active_elapsed()))
+            },
         ),
         Some(share) => {
             let text = match j.eta {
@@ -2581,6 +2611,13 @@ fn job_meter(j: &JobInfo) -> (Option<f32>, String) {
                     clock(j.elapsed),
                     clock(eta)
                 ),
+                None if j.state == JobState::Paused => {
+                    format!(
+                        "{:.0}% · {} elapsed · paused",
+                        share * 100.0,
+                        clock(j.elapsed)
+                    )
+                }
                 None => "starting…".into(),
             };
             (Some(share as f32), text)
@@ -2661,7 +2698,60 @@ fn job_bar(ui: &mut egui::Ui, share: Option<f32>, text: &str) {
     painter.with_clip_rect(rect).galley(pos, galley, text_color);
 }
 
-pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, send: impl Fn(&str, Value)) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DiskCheck {
+    Ok,
+    Low { needed: u64, free: u64 },
+}
+
+pub(super) fn preflight_disk(estimated: u64, free: u64, faststart_mp4_mov: bool) -> DiskCheck {
+    let max_faststart = if faststart_mp4_mov { estimated } else { 0 };
+    preflight_queue_disk(estimated, max_faststart, free)
+}
+
+pub(super) fn preflight_queue_disk(raw_sum: u64, max_faststart: u64, free: u64) -> DiskCheck {
+    if raw_sum == 0 {
+        return DiskCheck::Ok;
+    }
+    let with_headroom = ((raw_sum as f64) * 1.15).ceil() as u64;
+    let needed = raw_sum.saturating_add(max_faststart).max(with_headroom);
+    match needed > free {
+        true => DiskCheck::Low { needed, free },
+        false => DiskCheck::Ok,
+    }
+}
+
+pub(super) fn bitrate_from_bpp(width: u32, height: u32, fps: f64, bpp: f64) -> u64 {
+    let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
+    let rate = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        24.0
+    };
+    let bpp = if bpp.is_finite() && bpp > 0.0 {
+        bpp
+    } else {
+        0.0
+    };
+    (pixels * rate * bpp).round().clamp(0.0, u64::MAX as f64) as u64
+}
+
+pub(super) fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) -> f64 {
+    let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
+    let rate = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        24.0
+    };
+    bitrate as f64 / (pixels * rate)
+}
+
+pub(super) fn job_view(
+    ui: &mut egui::Ui,
+    j: &JobInfo,
+    can_rewind: bool,
+    send: impl Fn(&str, Value),
+) {
     match j.state {
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
@@ -2718,9 +2808,44 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, send: impl Fn(&str, Value
                     }
                 ),
             }));
-            if ui.button("Cancel").clicked() {
-                send("jobs.cancel", json!({ "job": j.id }));
-            }
+            ui.horizontal(|ui| {
+                if j.kind == "export" {
+                    if ui.button("Pause").clicked() {
+                        send("jobs.pause", json!({ "job": j.id }));
+                    }
+                    if ui
+                        .add_enabled(can_rewind, egui::Button::new("Rewind"))
+                        .clicked()
+                    {
+                        send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    send("jobs.cancel", json!({ "job": j.id }));
+                }
+            });
+        }
+        JobState::Paused => {
+            let (share, text) = job_meter(j);
+            job_bar(ui, share, &text);
+            ui.label(
+                RichText::new(format!("Paused · {} / {} frames", j.frames, j.total))
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Resume").clicked() {
+                    send("jobs.resume", json!({ "job": j.id }));
+                }
+                if ui
+                    .add_enabled(can_rewind, egui::Button::new("Rewind"))
+                    .clicked()
+                {
+                    send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
+                }
+                if ui.button("Cancel").clicked() {
+                    send("jobs.cancel", json!({ "job": j.id }));
+                }
+            });
         }
         JobState::Done => {
             ui.label(
@@ -2913,6 +3038,7 @@ fn details_text(j: &JobInfo, rate: Option<f64>) -> String {
     let state = match j.state {
         JobState::Queued => "queued",
         JobState::Running => "running",
+        JobState::Paused => "paused",
         JobState::Done => "done",
         JobState::Failed => "failed",
         JobState::Cancelled => "cancelled",
@@ -3751,7 +3877,13 @@ pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
     }
 }
 
-pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u32, u32)) {
+pub(super) fn video_tab(
+    ui: &mut egui::Ui,
+    d: &mut Render,
+    can: &Value,
+    size: (u32, u32),
+    fps: f64,
+) {
     let plan = d.plan_result.as_ref().and_then(|r| r.as_ref().ok());
     let planned = plan.map(|p| p["video_encoder"].clone()).unwrap_or_default();
     let picked = plan.map(|p| p["auto"].clone()).unwrap_or_default();
@@ -3773,9 +3905,13 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
         let per_clip = d.per_clip;
         let timeline_effects = &mut d.timeline_effects;
         let source_resolution = &mut d.source_resolution;
+        let bpp_locked = &mut d.bpp_locked;
+        let target_bpp = &mut d.target_bpp;
         let Some(v) = &mut d.settings.video else {
             return;
         };
+        let prev_dim = (v.width, v.height);
+        let (out_w, out_h) = (v.width.unwrap_or(size.0), v.height.unwrap_or(size.1));
         super::dialog::row(ui, "Codec", |ui| {
             egui::ComboBox::from_id_salt("export-vcodec")
                 .selected_text(name(&v.codec))
@@ -3852,9 +3988,35 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
                     )
                     .changed()
                 {
-                    v.bitrate = Some((mbps * 1e6).round() as u64);
+                    let br = (mbps * 1e6).round() as u64;
+                    v.bitrate = Some(br);
+                    *target_bpp = bpp_from_bitrate(out_w, out_h, fps, br);
                 }
             });
+            if !fixed_format(v.codec) {
+                super::dialog::row(ui, "Target BPP", |ui| {
+                    let cur = bpp_from_bitrate(out_w, out_h, fps, v.bitrate.unwrap_or(20_000_000));
+                    if !*bpp_locked {
+                        *target_bpp = cur;
+                    }
+                    let resp = ui.add(
+                        egui::DragValue::new(target_bpp)
+                            .range(0.01..=2.0)
+                            .speed(0.005)
+                            .fixed_decimals(3),
+                    );
+                    if resp.changed() {
+                        v.bitrate = Some(
+                            bitrate_from_bpp(out_w, out_h, fps, *target_bpp)
+                                .clamp(100_000, 500_000_000),
+                        );
+                    }
+                    if ui.toggle_value(bpp_locked, "Lock").clicked() && *bpp_locked {
+                        *target_bpp =
+                            bpp_from_bitrate(out_w, out_h, fps, v.bitrate.unwrap_or(20_000_000));
+                    }
+                });
+            }
         }
         if v.bitrate.is_some() && !fixed_format(v.codec) {
             let auto = auto_label(&picked, "passes", |p| {
@@ -3972,6 +4134,15 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
             });
         } else {
             v.alpha = false;
+        }
+        if *bpp_locked
+            && v.bitrate.is_some()
+            && !fixed_format(v.codec)
+            && (v.width, v.height) != prev_dim
+        {
+            let (nw, nh) = (v.width.unwrap_or(size.0), v.height.unwrap_or(size.1));
+            v.bitrate =
+                Some(bitrate_from_bpp(nw, nh, fps, *target_bpp).clamp(100_000, 500_000_000));
         }
     });
     let Some(v) = &mut d.settings.video else {
@@ -4895,5 +5066,54 @@ mod tests {
         assert_eq!(pending[0].job, "r2");
         super::approve_pending_reviews(&mut pending, None).unwrap();
         assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn preflight_disk_scales_faststart_and_non_faststart() {
+        assert_eq!(
+            super::preflight_disk(1_000_000, 1_999_999, true),
+            super::DiskCheck::Low {
+                needed: 2_000_000,
+                free: 1_999_999,
+            }
+        );
+        assert_eq!(
+            super::preflight_disk(1_000_000, 2_000_000, true),
+            super::DiskCheck::Ok
+        );
+        assert_eq!(
+            super::preflight_disk(1_000_000, 1_149_999, false),
+            super::DiskCheck::Low {
+                needed: 1_150_000,
+                free: 1_149_999,
+            }
+        );
+        assert_eq!(
+            super::preflight_disk(1_000_000, 1_150_000, false),
+            super::DiskCheck::Ok
+        );
+    }
+
+    #[test]
+    fn preflight_queue_disk_adds_single_max_faststart_headroom() {
+        assert_eq!(
+            super::preflight_queue_disk(300_000_000, 100_000_000, 399_999_999),
+            super::DiskCheck::Low {
+                needed: 400_000_000,
+                free: 399_999_999,
+            }
+        );
+        assert_eq!(
+            super::preflight_queue_disk(300_000_000, 100_000_000, 400_000_000),
+            super::DiskCheck::Ok
+        );
+    }
+
+    #[test]
+    fn bitrate_and_bpp_round_trip_consistently() {
+        let br = super::bitrate_from_bpp(1920, 1080, 24.0, 0.25);
+        assert_eq!(br, 12_441_600);
+        let bpp = super::bpp_from_bitrate(1920, 1080, 24.0, br);
+        assert!((bpp - 0.25).abs() < 1e-6);
     }
 }

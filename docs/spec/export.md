@@ -681,3 +681,14 @@
     - Dolby Vision only sets the mastering display to the item of the Dolby Vision display list.
     - 4000-nit P3 then gives 4000 and 0.005 cd/m², 1000-nit P3 gives 1000 and 0.0001, and 4000-nit BT.2020 gives 4000 and 0.005.
   - The report of the export tells where each value comes from: given, from the sources, measured, or manual.
+
+## Live Job Controls and Pre-Flight Checks
+
+- Running export jobs can be paused with `jobs.pause` and resumed with `jobs.resume`.
+- Paused exports hold cleanly at the next frame boundary and exclude paused time from elapsed and ETA.
+- Single-file, single-pass video exports can be rewound mid-flight to an earlier timeline frame with `jobs.rewind`.
+- Rewind keeps closed-GOP video packets up to that checkpoint and re-renders audio, subtitles, and remaining frames from the current timeline.
+- Cancelling a paused job wakes the render thread immediately and deletes any partial output file.
+- The Deliver page warns before starting when proxy media is enabled or free disk space is below the required margin.
+- An optional Target BPP control lets users derive bitrate from bits per pixel without overriding manually typed bitrates.
+- Active timeline exports also show a thin progress bar along the bottom of the timeline ruler.

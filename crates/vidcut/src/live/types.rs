@@ -612,6 +612,12 @@ pub(crate) enum Msg {
     JobPlanned {
         id: String,
         outputs: Vec<JobOutput>,
+        range: Option<(i64, i64)>,
+        rewindable: bool,
+    },
+    JobRange {
+        id: String,
+        range: (i64, i64),
     },
     JobProgress {
         id: String,

@@ -330,7 +330,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         waveforms_wanted: HashMap::new(),
         workers: Workers::new(2),
         jobs: Arc::new(Vec::new()),
-        job_cancels: HashMap::new(),
+        job_controls: HashMap::new(),
         turns: jobs::Turns::default(),
         render: render_cache::Background::new(tx.clone(), &prefs),
         drops: drops::Drops::default(),

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
@@ -379,6 +381,12 @@ impl Workspace {
         let busy = self.export.busy();
         let editing = self.export.editing.clone();
         let estimated = self.estimated_file_size(&d, (span_a, span_b));
+        let faststart = matches!(d.settings.container.muxer(), "mp4" | "mov" | "ipod");
+        let disk_check = self
+            .export
+            .free_bytes_at(Path::new(&d.folder))
+            .map(|free| super::export::preflight_disk(estimated, free, faststart));
+        let proxy_warning = d.settings.video.as_ref().is_some_and(|v| v.use_proxy_media);
         let mut add = false;
         let mut update = false;
         let mut cancel = false;
@@ -387,6 +395,19 @@ impl Workspace {
             .show(ui, |ui| {
                 if let Some(e) = &d.error {
                     super::dialog::warn(ui, e.clone());
+                }
+                if proxy_warning {
+                    ui.label(RichText::new("Using Proxy Media").color(ui.visuals().warn_fg_color));
+                }
+                if let Some(super::export::DiskCheck::Low { needed, free }) = disk_check {
+                    ui.label(
+                        RichText::new(format!(
+                            "Low Disk Space: Need {}, {} Free",
+                            vidcut_core::export::format_file_size(needed),
+                            vidcut_core::export::format_file_size(free),
+                        ))
+                        .color(ui.visuals().warn_fg_color),
+                    );
                 }
                 ui.horizontal(|ui| {
                     ui.label(dim("Estimated File Size"));
@@ -546,7 +567,8 @@ impl Workspace {
                     ui.add_space(6.0);
                     match d.tab {
                         Tab::Video => {
-                            video_tab(ui, &mut d, &can, size);
+                            let fps = self.project().map_or(24.0, |p| p.fps().as_f64());
+                            video_tab(ui, &mut d, &can, size, fps);
                             subtitle_settings(ui, &mut d, &tracks, has_nested_subtitles);
                         }
                         Tab::Audio => audio_tab(ui, &mut d, &can, (audio.0, &audio.1)),
@@ -602,43 +624,10 @@ impl Workspace {
         let Some(p) = self.project() else {
             return 0;
         };
-        let timeline = (p.width(), p.height());
-        let fps = p.fps();
-        let sample_rate = p.settings.sample_rate;
-        let buses = p.buses();
-        let channels = |settings: &vidcut_core::export::ExportSettings| -> Vec<u16> {
-            let Some(a) = &settings.audio else {
-                return Vec::new();
-            };
-            a.tracks()
-                .iter()
-                .map(|t| {
-                    t.channels.unwrap_or_else(|| {
-                        vidcut_core::model::Bus::position(&buses, &t.bus)
-                            .and_then(|i| u16::try_from(buses[i].format.channels()).ok())
-                            .unwrap_or(2)
-                    })
-                })
-                .collect()
-        };
-        let mut total = vidcut_core::export::estimated_size_bytes(
-            &d.settings,
-            timeline,
-            fps,
-            frames,
-            sample_rate,
-            &channels(&d.settings),
-        );
+        let mut total = estimate_settings_bytes(p, &d.settings, frames);
         for m in &d.more {
             let ms = m.settings(&d.settings);
-            total = total.saturating_add(vidcut_core::export::estimated_size_bytes(
-                &ms,
-                timeline,
-                fps,
-                frames,
-                sample_rate,
-                &channels(&ms),
-            ));
+            total = total.saturating_add(estimate_settings_bytes(p, &ms, frames));
         }
         total
     }
@@ -839,11 +828,29 @@ impl Workspace {
         Ok(())
     }
 
+    pub(super) fn own_render_job(&self, j: &crate::live::JobInfo) -> bool {
+        j.render.is_some() && j.for_project(self.snap.project.as_ref().map(|p| p.path.as_path()))
+    }
+
+    pub(super) fn can_rewind_job(&self, j: &crate::live::JobInfo) -> bool {
+        j.rewindable
+            && matches!(
+                j.state,
+                crate::live::JobState::Running | crate::live::JobState::Paused
+            )
+            && j.for_project(self.snap.project.as_ref().map(|p| p.path.as_path()))
+            && self.project().is_some_and(|p| {
+                p.compound_path.is_empty()
+                    && j.timeline.is_some()
+                    && j.timeline.as_deref() == p.open_id()
+            })
+    }
+
     pub(super) fn queue_rendering(&self) -> bool {
         self.snap
             .jobs
             .iter()
-            .any(|j| j.render.is_some() && j.unfinished())
+            .any(|j| self.own_render_job(j) && j.unfinished())
     }
 
     fn render_queue_panel(&mut self, ui: &mut egui::Ui) {
@@ -895,18 +902,156 @@ impl Workspace {
         ui.separator();
         let mut render = false;
         let mut stop = false;
+        let active_job = self
+            .snap
+            .jobs
+            .iter()
+            .rev()
+            .find(|j| {
+                self.own_render_job(j)
+                    && matches!(
+                        j.state,
+                        crate::live::JobState::Running | crate::live::JobState::Paused
+                    )
+            })
+            .or_else(|| {
+                self.snap
+                    .jobs
+                    .iter()
+                    .rev()
+                    .find(|j| self.own_render_job(j) && j.unfinished())
+            })
+            .cloned();
+        let queue_low_disk = if active_job.is_none()
+            && let Some(p) = self.project().cloned()
+        {
+            let mut by_dir: Vec<(PathBuf, u64, u64)> = Vec::new();
+            let mut add_dir = |dir: PathBuf, bytes: u64, fast: bool| {
+                let fast_bytes = if fast { bytes } else { 0 };
+                if let Some(entry) = by_dir.iter_mut().find(|(d, _, _)| d == &dir) {
+                    entry.1 = entry.1.saturating_add(bytes);
+                    entry.2 = entry.2.max(fast_bytes);
+                } else {
+                    by_dir.push((dir, bytes, fast_bytes));
+                }
+            };
+            for qj in &queue {
+                if matches!(qj.status, Some(RenderStatus::Completed { .. })) {
+                    continue;
+                }
+                let src = vidcut_core::ops::render::source(&p, qj).ok();
+                let tp = src.as_ref().unwrap_or(&p);
+                let name = qj
+                    .export
+                    .preset
+                    .as_deref()
+                    .unwrap_or(crate::export::usual_preset(&qj.export));
+                let preset = self
+                    .export
+                    .presets
+                    .iter()
+                    .find(|pr| pr.name == name)
+                    .map(|pr| pr.on((tp.width(), tp.height())).settings);
+                let Some(settings) = qj.export.settings.clone().or(preset) else {
+                    continue;
+                };
+                let frames = match &qj.export.range {
+                    Some(r) => tp
+                        .time_context(None)
+                        .range(r)
+                        .map_or(0, |(a, b)| (b - a).max(0)),
+                    None => tp.sheet().end(),
+                };
+                let base_dir = qj
+                    .export
+                    .output
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+                let bytes = estimate_settings_bytes(tp, &settings, frames);
+                let fast = matches!(settings.container.muxer(), "mp4" | "mov" | "ipod");
+                add_dir(base_dir.clone(), bytes, fast);
+                for more in &qj.export.more_outputs {
+                    let asked = more.settings(&settings);
+                    let m_bytes = estimate_settings_bytes(tp, &asked, frames);
+                    let m_fast = matches!(asked.container.muxer(), "mp4" | "mov" | "ipod");
+                    let m_dir = match more.folder() {
+                        Some(f) => base_dir.join(f),
+                        None => base_dir.clone(),
+                    };
+                    add_dir(m_dir, m_bytes, m_fast);
+                }
+            }
+            by_dir
+                .into_iter()
+                .find_map(|(dir, raw_sum, max_faststart)| {
+                    self.export.free_bytes_at(&dir).and_then(|free| {
+                        match super::export::preflight_queue_disk(raw_sum, max_faststart, free) {
+                            super::export::DiskCheck::Low { needed, free } => Some((needed, free)),
+                            super::export::DiskCheck::Ok => None,
+                        }
+                    })
+                })
+        } else {
+            None
+        };
+        let mut pause_resume: Option<(&'static str, String)> = None;
+        let mut rewind_id: Option<String> = None;
         egui::Panel::bottom("render-queue-footer")
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 if let Some(QueueStep::Error(e)) = &self.export.queue {
                     super::dialog::warn(ui, e.clone());
                 }
+                if let Some((needed, free)) = queue_low_disk {
+                    ui.label(
+                        RichText::new(format!(
+                            "Low Disk Space: Need {}, {} Free",
+                            vidcut_core::export::format_file_size(needed),
+                            vidcut_core::export::format_file_size(free),
+                        ))
+                        .color(ui.visuals().warn_fg_color),
+                    );
+                }
                 match self.queue_progress() {
                     Some((k, n, share)) => {
-                        ui.label(dim("Rendering in Progress"));
+                        let paused = active_job
+                            .as_ref()
+                            .is_some_and(|j| j.state == crate::live::JobState::Paused);
+                        ui.label(dim(if paused {
+                            "Rendering Paused"
+                        } else {
+                            "Rendering in Progress"
+                        }));
                         ui.label(dim(format!("{k} of {n}")));
                         ui.add(egui::ProgressBar::new(share).show_percentage());
-                        super::dialog::footer(ui, |ui| stop = ui.button("Stop").clicked());
+                        super::dialog::footer(ui, |ui| {
+                            if let Some(j) = &active_job {
+                                match j.state {
+                                    crate::live::JobState::Running
+                                        if ui.button("Pause").clicked() =>
+                                    {
+                                        pause_resume = Some(("jobs.pause", j.id.clone()));
+                                    }
+                                    crate::live::JobState::Paused
+                                        if ui.button("Resume").clicked() =>
+                                    {
+                                        pause_resume = Some(("jobs.resume", j.id.clone()));
+                                    }
+                                    _ => {}
+                                }
+                                if ui
+                                    .add_enabled(
+                                        self.can_rewind_job(j),
+                                        egui::Button::new("Rewind"),
+                                    )
+                                    .clicked()
+                                {
+                                    rewind_id = Some(j.id.clone());
+                                }
+                            }
+                            stop = ui.button("Stop").clicked();
+                        });
                     }
                     None => super::dialog::footer(ui, |ui| {
                         let n = self.export.selected.len();
@@ -923,6 +1068,12 @@ impl Workspace {
                     }),
                 }
             });
+        if let Some((method, id)) = pause_resume {
+            self.send(method, json!({ "job": id }));
+        }
+        if let Some(id) = rewind_id {
+            self.send("jobs.rewind", json!({ "job": id, "to": "playhead" }));
+        }
         let has_others = self.export.show_all_projects && !self.export.other_queues.is_empty();
         if queue.is_empty() && !has_others {
             ui.centered_and_justified(|ui| ui.label(dim("No jobs in queue")));
@@ -930,7 +1081,7 @@ impl Workspace {
             self.queue_rows(ui, &queue);
         }
         if stop {
-            for j in self.snap.jobs.iter().filter(|j| j.render.is_some()) {
+            for j in self.snap.jobs.iter().filter(|j| self.own_render_job(j)) {
                 if j.unfinished() {
                     self.send("jobs.cancel", json!({ "job": j.id }));
                 }
@@ -968,7 +1119,7 @@ impl Workspace {
             }
         }
         let left: Vec<&JobInfo> = (self.snap.jobs.iter())
-            .filter(|j| j.render.is_some() && j.unfinished())
+            .filter(|j| self.own_render_job(j) && j.unfinished())
             .collect();
         let first = left.first()?;
         Some((1, left.len(), share(first)))
@@ -999,7 +1150,11 @@ impl Workspace {
                     };
                     let live = (self.snap.jobs.iter())
                         .rev()
-                        .find(|k| k.render.as_deref() == Some(j.id.as_str()) && k.unfinished())
+                        .find(|k| {
+                            self.own_render_job(k)
+                                && k.render.as_deref() == Some(j.id.as_str())
+                                && k.unfinished()
+                        })
                         .cloned();
                     let place = egui::UiBuilder::new()
                         .id_salt(("render-job", &j.id))
@@ -1086,9 +1241,12 @@ impl Workspace {
                                 }
                             }
                             match (&live, &j.status) {
-                                (Some(k), _) => export::job_view(ui, k, |method, params| {
-                                    self.send(method, params)
-                                }),
+                                (Some(k), _) => {
+                                    let can_rewind = self.can_rewind_job(k);
+                                    export::job_view(ui, k, can_rewind, |method, params| {
+                                        self.send(method, params)
+                                    });
+                                }
                                 (None, Some(RenderStatus::Completed { seconds })) => {
                                     ui.label(
                                         RichText::new(format!("Completed in {}", hms(*seconds)))
@@ -1729,6 +1887,36 @@ fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
         answer = Some(false);
     }
     answer
+}
+
+fn estimate_settings_bytes(
+    p: &vidcut_core::Project,
+    settings: &vidcut_core::export::ExportSettings,
+    frames: i64,
+) -> u64 {
+    let buses = p.buses();
+    let channels: Vec<u16> = match &settings.audio {
+        Some(a) => a
+            .tracks()
+            .iter()
+            .map(|t| {
+                t.channels.unwrap_or_else(|| {
+                    vidcut_core::model::Bus::position(&buses, &t.bus)
+                        .and_then(|i| u16::try_from(buses[i].format.channels()).ok())
+                        .unwrap_or(2)
+                })
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    vidcut_core::export::estimated_size_bytes(
+        settings,
+        (p.width(), p.height()),
+        p.fps(),
+        frames,
+        p.settings.sample_rate,
+        &channels,
+    )
 }
 
 fn plan_estimated_bytes(

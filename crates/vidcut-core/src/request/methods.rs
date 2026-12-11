@@ -8269,6 +8269,16 @@ pub enum Request {
     /// Cancel a running job; its partial output is removed.
     #[serde(rename = "jobs.cancel")]
     JobsCancel { job: String },
+    /// Pause a running export job.
+    #[serde(rename = "jobs.pause")]
+    JobsPause { job: String },
+    /// Resume a paused export job.
+    #[serde(rename = "jobs.resume")]
+    JobsResume { job: String },
+    /// Rewind a running or paused single-file export job to `to` and re-render
+    /// from there using the current timeline.
+    #[serde(rename = "jobs.rewind")]
+    JobsRewind { job: String, to: TimeSpec },
     /// Wait until a job ends (or `timeout` seconds pass) and return it.
     #[serde(rename = "jobs.wait")]
     JobsWait {

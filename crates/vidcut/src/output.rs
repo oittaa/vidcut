@@ -2097,7 +2097,9 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 println!("{}", job_line(&j));
             }
         }
-        "jobs.get" | "jobs.wait" | "jobs.cancel" => println!("{}", job_line(v)),
+        "jobs.get" | "jobs.wait" | "jobs.cancel" | "jobs.pause" | "jobs.resume" | "jobs.rewind" => {
+            println!("{}", job_line(v))
+        }
         _ => return None,
     }
     Some(())
@@ -2202,6 +2204,7 @@ fn job_line(j: &Value) -> String {
         ("running", Some(eta)) => format!("ETA {}", clock(eta)),
         ("running", None) => "starting".into(),
         ("queued", _) => "waiting".into(),
+        ("paused", _) => format!("paused at {}", clock(j["elapsed"].as_f64().unwrap_or(0.0))),
         _ => format!("took {}", clock(j["elapsed"].as_f64().unwrap_or(0.0))),
     };
     let error = j["error"]["message"]
