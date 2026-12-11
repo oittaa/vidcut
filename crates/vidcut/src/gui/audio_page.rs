@@ -88,7 +88,7 @@ impl Workspace {
             rect
         });
         if media.is_none() {
-            self.pool_gone();
+            self.pool_gone(ui.ctx());
         }
         if page.inspector {
             let p = self

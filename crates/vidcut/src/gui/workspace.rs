@@ -3995,7 +3995,7 @@ impl Workspace {
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| {
                         self.left_tick(ui);
-                        self.pool_gone();
+                        self.pool_gone(ui.ctx());
                     })
                 });
         }
@@ -4016,8 +4016,8 @@ impl Workspace {
 
     fn left_tick(&mut self, ui: &mut egui::Ui) {
         self.left_tabs(ui);
-        if self.left != LeftTab::Pool && self.pool_hovered_media.take().is_some() {
-            ui.ctx().request_repaint();
+        if self.left != LeftTab::Pool {
+            self.pool_gone(ui.ctx());
         }
         if self.left != LeftTab::Titles {
             self.end_title_hover();
@@ -4058,16 +4058,18 @@ impl Workspace {
                 self.pool_focus = false;
                 self.keyframe_panel(ui);
             }
-            LeftTab::Hidden => self.pool_gone(),
+            LeftTab::Hidden => self.pool_gone(ui.ctx()),
         }
     }
 
-    pub(super) fn pool_gone(&mut self) {
-        self.hover = None;
-        self.pool_hovered_media = None;
+    pub(super) fn pool_gone(&mut self, ctx: &egui::Context) {
+        let had = self.hover.take().is_some() | self.pool_hovered_media.take().is_some();
         self.bins.targets.clear();
         self.bins.area = None;
         self.pool_focus = false;
+        if had {
+            ctx.request_repaint();
+        }
     }
 }
 

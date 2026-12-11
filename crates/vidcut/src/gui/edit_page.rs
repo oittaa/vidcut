@@ -352,7 +352,7 @@ impl Workspace {
             self.settle_transition_drafts(None, &ctx);
         }
         if !page.visible(EditLeft::Media) {
-            self.pool_gone();
+            self.pool_gone(&ctx);
         }
         if !self.library_titles_shown() {
             self.end_title_hover();
