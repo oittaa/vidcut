@@ -338,6 +338,7 @@ impl Workspace {
             on_picture: None,
             hardware: crate::preferences::gpu_decoding().on,
             gpu_pictures: gpu_pictures.clone(),
+            ..Config::default()
         };
         match Player::new(plan.clone(), config(), super::app::audio_device()) {
             Ok(player) => return Some(player),

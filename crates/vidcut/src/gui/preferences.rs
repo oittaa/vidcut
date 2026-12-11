@@ -41,6 +41,7 @@ pub(super) struct PreferencesUi {
     folders: [String; 2],
     player_memory: String,
     video_memory: String,
+    shuttle_step: String,
     audio_outputs: Option<Result<Vec<vidcut_av::player::OutputDevice>, String>>,
     listing:
         Option<std::sync::mpsc::Receiver<Result<Vec<vidcut_av::player::OutputDevice>, String>>>,
@@ -667,6 +668,8 @@ impl Workspace {
                     };
                     ui_state.player_memory = size("memory_mb", "player_memory_auto_mb");
                     ui_state.video_memory = size("video_memory_mb", "player_video_memory_auto_mb");
+                    ui_state.shuttle_step =
+                        format_secs(p["player"]["shuttle_step"].as_f64().unwrap_or(2.0));
                     if let (Some(tiles), Ok(t)) = (
                         &mut self.tiles,
                         serde_json::from_value(p["thumbnails"].clone()),
@@ -709,6 +712,8 @@ impl Workspace {
                             format_secs(p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0));
                         ui_state.pre_shadow = n(&p["editing"]["pre_playhead_shadow_frames"]);
                         ui_state.post_shadow = n(&p["editing"]["post_playhead_shadow_frames"]);
+                        ui_state.shuttle_step =
+                            format_secs(p["player"]["shuttle_step"].as_f64().unwrap_or(2.0));
                     }
                     ui_state.error = Some(e.message);
                 }
@@ -1903,7 +1908,7 @@ fn sound(
     ui: &mut egui::Ui,
     state: &Value,
     busy: bool,
-    ui_state: &PreferencesUi,
+    ui_state: &mut PreferencesUi,
     patch: &mut Option<Value>,
 ) {
     page(ui, "Sound", "Where the viewer's sound plays", |ui| {
@@ -1951,6 +1956,53 @@ fn sound(
                     }
                 }
             }
+            ui.end_row();
+            let audio_mode: vidcut_core::preferences::ShuttleAudio =
+                serde_json::from_value(state["preferences"]["player"]["shuttle_audio"].clone())
+                    .unwrap_or_default();
+            let mut next_mode = audio_mode;
+            label(ui, "Audio at Speed");
+            ui.add_enabled_ui(!busy, |ui| {
+                egui::ComboBox::from_id_salt("preferences-shuttle-audio")
+                    .selected_text(audio_mode.name())
+                    .show_ui(ui, |ui| {
+                        for mode in vidcut_core::preferences::ShuttleAudio::ALL {
+                            ui.selectable_value(&mut next_mode, mode, mode.name());
+                        }
+                    });
+            });
+            if next_mode != audio_mode {
+                *patch = Some(json!({ "player": { "shuttle_audio": next_mode } }));
+            }
+            ui.end_row();
+            let mut ramp = state["preferences"]["player"]["shuttle_ramp"]
+                .as_bool()
+                .unwrap_or(true);
+            label(ui, "Shuttle Hold Ramp");
+            if ui
+                .add_enabled(!busy, egui::Checkbox::new(&mut ramp, "Ramp Speed on Hold"))
+                .changed()
+            {
+                *patch = Some(json!({ "player": { "shuttle_ramp": ramp } }));
+            }
+            ui.end_row();
+            let named = label(ui, "Shuttle Step");
+            ui.horizontal(|ui| {
+                let saved = state["preferences"]["player"]["shuttle_step"]
+                    .as_f64()
+                    .unwrap_or(2.0);
+                let field = SecsField {
+                    label: named.id,
+                    saved,
+                    range: 1.25..=8.0,
+                    enabled: !busy,
+                    refusal: "Shuttle step is 1.25 to 8",
+                };
+                if let Some(v) = field.show(ui, &mut ui_state.shuttle_step, &mut ui_state.error) {
+                    *patch = Some(json!({ "player": { "shuttle_step": v } }));
+                }
+                ui.label("×");
+            });
             ui.end_row();
         });
     });

@@ -68,6 +68,7 @@ struct Producer {
     run: Option<Run>,
     trims_gen: Option<u64>,
     muted: bool,
+    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -88,6 +89,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         run: None,
         trims_gen: None,
         muted: false,
+        shuttle_audio: first.shuttle_audio,
         looping: None,
         bounds: None,
         waiting: Waiting::default(),
@@ -133,6 +135,10 @@ impl Producer {
                 self.restart(at);
             }
         }
+        let shuttle_changed = self.shuttle_audio != snap.shuttle_audio;
+        if shuttle_changed {
+            self.shuttle_audio = snap.shuttle_audio;
+        }
         match snap.mode {
             Mode::Paused { .. } => {
                 if self.run.take().is_some() {
@@ -145,6 +151,25 @@ impl Producer {
                 if self.run.as_ref().map(|r| r.epoch) != Some(epoch) {
                     self.waiting.clear();
                     self.start(from, speed, epoch);
+                } else if shuttle_changed && self.run.as_ref().is_some_and(|r| r.speed.abs() != 1.0)
+                {
+                    if let Some(run) = self.run.as_mut() {
+                        run.speed = speed;
+                    }
+                    let at = self
+                        .read_sample(epoch)
+                        .unwrap_or_else(|| self.run.as_ref().map_or(from, |r| r.cursor));
+                    self.restart(at);
+                } else if let Some(run) = self.run.as_mut()
+                    && run.speed != speed
+                {
+                    set_same_epoch_speed(
+                        run,
+                        speed,
+                        self.shuttle_audio,
+                        self.plan.rate(),
+                        usize::from(self.plan.plan.channels),
+                    );
                 }
             }
         }
@@ -283,8 +308,10 @@ impl Producer {
         run.pending.clear();
         run.metered.clear();
         run.stretch = (run.speed.abs() != 1.0).then(|| {
-            Stretch::new(
+            Stretch::for_shuttle_from(
+                0.0,
                 run.speed.abs(),
+                self.shuttle_audio,
                 self.plan.rate(),
                 usize::from(self.plan.plan.channels),
             )
@@ -499,63 +526,92 @@ impl Producer {
             }
         }
         let exhausted = parts.is_empty();
-        match run.stretch.as_mut() {
-            None => run.pending.extend(parts.into_iter().enumerate().map(
+        if run.stretch.is_some() {
+            let mut blocks = Vec::new();
+            if let Some(stretch) = run.stretch.as_mut() {
+                for (at, s, lanes, strips) in parts {
+                    let frames = (s.len() / channels) as f64;
+                    run.metered.push_back((at, at + frames, lanes, strips));
+                    blocks.extend(stretch.push(&s));
+                }
+            }
+            if exhausted && let Some(mut stretch) = run.stretch.take() {
+                blocks.extend(stretch.finish());
+            }
+            push_blocks(run, blocks, channels);
+        } else if !parts.is_empty() {
+            run.pending.extend(parts.into_iter().enumerate().map(
                 |(i, (at, samples, lanes, strips))| Piece {
                     samples,
                     mark: (wrapped && i == 0).then_some((at, 1.0)),
                     lanes,
                     strips,
                 },
-            )),
-            Some(stretch) => {
-                let mut blocks = Vec::new();
-                for (at, s, lanes, strips) in parts {
-                    let frames = (s.len() / channels) as f64;
-                    run.metered.push_back((at, at + frames, lanes, strips));
-                    blocks.extend(stretch.push(&s));
-                }
-                if exhausted {
-                    blocks.extend(stretch.finish());
-                }
-                for b in blocks {
-                    let frames = b.samples.len() / channels;
-                    let to = b.at + frames as f64 * b.rate;
-                    let (lanes, strips) = peaks_over(&run.metered, b.at, to);
-                    while run.metered.front().is_some_and(|m| m.1 <= b.at) {
-                        run.metered.pop_front();
-                    }
-                    let mut samples = b.samples;
-                    let cut = run
-                        .wraps
-                        .iter()
-                        .find(|&&(w, _)| w > b.at && w < to)
-                        .map(|&(w, _)| ((w - b.at) / b.rate).ceil() as usize)
-                        .filter(|&k| k < frames);
-                    if let Some(k) = cut {
-                        let rest = samples.split_off(k * channels);
-                        run.pending.push_back(Piece {
-                            samples,
-                            mark: Some((b.at, b.rate)),
-                            lanes: lanes.clone(),
-                            strips: strips.clone(),
-                        });
-                        samples = rest;
-                    }
-                    let at = b.at + cut.unwrap_or(0) as f64 * b.rate;
-                    run.pending.push_back(Piece {
-                        samples,
-                        mark: Some((at, b.rate)),
-                        lanes,
-                        strips,
-                    });
-                }
-            }
+            ));
         }
         if exhausted {
             run.exhausted = true;
         }
         failed
+    }
+}
+
+fn push_blocks(run: &mut Run, blocks: Vec<crate::stretch::Block>, channels: usize) {
+    for b in blocks {
+        let frames = b.samples.len() / channels;
+        let to = b.at + frames as f64 * b.rate;
+        let (lanes, strips) = peaks_over(&run.metered, b.at, to);
+        while run.metered.front().is_some_and(|m| m.1 <= b.at) {
+            run.metered.pop_front();
+        }
+        let mut samples = b.samples;
+        let cut = run
+            .wraps
+            .iter()
+            .find(|&&(w, _)| w > b.at && w < to)
+            .map(|&(w, _)| ((w - b.at) / b.rate).ceil() as usize)
+            .filter(|&k| k < frames);
+        if let Some(k) = cut {
+            let rest = samples.split_off(k * channels);
+            run.pending.push_back(Piece {
+                samples,
+                mark: Some((b.at, b.rate)),
+                lanes: lanes.clone(),
+                strips: strips.clone(),
+            });
+            samples = rest;
+        }
+        let at = b.at + cut.unwrap_or(0) as f64 * b.rate;
+        run.pending.push_back(Piece {
+            samples,
+            mark: Some((at, b.rate)),
+            lanes,
+            strips,
+        });
+    }
+}
+
+fn set_same_epoch_speed(
+    run: &mut Run,
+    speed: f64,
+    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    rate: u32,
+    channels: usize,
+) {
+    run.speed = speed;
+    if run.exhausted || (speed.abs() - 1.0).abs() < 1e-6 {
+        return;
+    }
+    if let Some(stretch) = run.stretch.as_mut() {
+        stretch.set_speed(speed.abs());
+    } else {
+        run.stretch = Some(Stretch::for_shuttle_from(
+            run.fed as f64,
+            speed.abs(),
+            shuttle_audio,
+            rate,
+            channels,
+        ));
     }
 }
 

@@ -62,6 +62,7 @@ pub struct Player {
     scrubbing: bool,
     decoding: crate::preferences::GpuDecoding,
     audio_device: Option<String>,
+    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     pub audio_error: Option<String>,
     subtitles: [Option<engine::SubtitleView>; 2],
@@ -101,6 +102,10 @@ impl Player {
             scrubbing: true,
             decoding,
             audio_device: crate::preferences::audio_device(),
+            shuttle_audio: crate::preferences::load()
+                .unwrap_or_default()
+                .player
+                .shuttle_audio,
             plays_on: PlaysOn::Default,
             audio_error: None,
             subtitles: [None, None],
@@ -321,6 +326,7 @@ impl Player {
             on_picture: Some(self.on_picture.clone()),
             hardware: self.decoding.on,
             gpu_pictures: self.gpu_pictures.clone(),
+            shuttle_audio: self.shuttle_audio,
         };
         self.audio_error = None;
         match engine::Player::new(plan.clone(), config(), make()) {
@@ -515,15 +521,25 @@ impl Player {
         self.motion
     }
 
-    pub fn play(&mut self, speed: f64) {
+    pub fn play_with(&mut self, speed: f64, smooth: bool) {
         self.end_audition();
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {
-            e.play(speed);
+            e.play_at(speed, smooth);
+        }
+    }
+
+    pub fn smooth_play(&mut self, speed: f64) {
+        self.bouncing = self.bounced().map(|_| speed);
+        if let Some(e) = self.shown_engine() {
+            e.play_at(speed, true);
         }
     }
 
     fn bounced(&self) -> Option<(i64, i64)> {
+        if self.auditioning {
+            return None;
+        }
         match self.bounds {
             Some((range, Wrap::PingPong)) if self.active == PlayerId::Timeline => Some(range),
             _ => None,
@@ -660,6 +676,17 @@ impl Player {
         }
         self.audio_device = device;
         self.reopen();
+        true
+    }
+
+    pub fn follow_shuttle_audio(&mut self, mode: vidcut_core::preferences::ShuttleAudio) -> bool {
+        if self.shuttle_audio == mode {
+            return false;
+        }
+        self.shuttle_audio = mode;
+        if let Some(e) = &self.engine {
+            e.set_shuttle_audio(mode);
+        }
         true
     }
 

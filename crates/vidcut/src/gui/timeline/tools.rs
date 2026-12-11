@@ -420,9 +420,9 @@ pub fn landing<T: PartialEq>(at: T, since: std::time::Duration, from: T, positio
     (position == from && since < LANDING).then_some(at)
 }
 
-pub fn faster(speed: f64, dir: f64) -> f64 {
+pub fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     if speed * dir > 0.0 {
-        (speed * 2.0).clamp(-MAX_SPEED, MAX_SPEED)
+        (speed * step).clamp(-MAX_SPEED, MAX_SPEED)
     } else {
         dir
     }
@@ -1391,11 +1391,13 @@ impl Workspace {
 
     pub(crate) fn dynamic_jkl(&mut self, jkl: Jkl, now: f64) {
         let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
+        let step = self.snap.shuttle_step;
         match jkl {
             Jkl::Play(dir) => {
                 let speed = self.timeline.dynamic.as_ref().map_or(0.0, Dynamic::speed);
-                self.dynamic_start(faster(speed, dir), now);
+                self.dynamic_start(faster(speed, dir, step), now);
             }
+            Jkl::Ramp(speed) => self.dynamic_start(speed, now),
             Jkl::Step(dir) => {
                 if let Some(d) = &mut self.timeline.dynamic {
                     d.pending += dir as i64;
@@ -1613,16 +1615,21 @@ mod tests {
 
     #[test]
     fn l_again_at_32_times_runs_at_64() {
-        assert_eq!(faster(32.0, 1.0), 64.0);
+        assert_eq!(faster(32.0, 1.0, 2.0), 64.0);
     }
 
     #[test]
     fn j_again_at_64_times_backward_stays_at_64() {
-        assert_eq!(faster(-64.0, -1.0), -64.0);
+        assert_eq!(faster(-64.0, -1.0, 2.0), -64.0);
     }
 
     #[test]
     fn j_during_a_run_forward_runs_backward_at_normal_speed() {
-        assert_eq!(faster(8.0, -1.0), -1.0);
+        assert_eq!(faster(8.0, -1.0, 2.0), -1.0);
+    }
+
+    #[test]
+    fn custom_shuttle_step_scales_speed_without_exceeding_max() {
+        assert_eq!(faster(2.0, 1.0, 1.5), 3.0);
     }
 }

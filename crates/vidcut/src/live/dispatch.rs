@@ -399,7 +399,11 @@ impl Live {
                 self.viewer_frame = mode;
                 Step::Now(Ok(self.state_response()))
             }
-            Request::PlayerPlay { speed, viewer } => {
+            Request::PlayerPlay {
+                speed,
+                viewer,
+                smooth,
+            } => {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
@@ -414,7 +418,7 @@ impl Live {
                     self.play_reviewed();
                 } else {
                     self.review_speed = None;
-                    self.play(speed);
+                    self.play_with(speed, smooth);
                 }
                 Step::Now(Ok(self.state_response()))
             }

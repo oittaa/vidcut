@@ -7382,6 +7382,9 @@ pub enum Request {
         speed: Option<f64>,
         #[serde(default)]
         viewer: Option<ViewerMode>,
+        /// Update playback speed without resetting the current play epoch or busy video decode.
+        #[serde(default)]
+        smooth: bool,
     },
     #[serde(rename = "player.pause")]
     PlayerPause {

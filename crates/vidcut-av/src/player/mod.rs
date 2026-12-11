@@ -101,6 +101,7 @@ pub struct Config {
     pub on_picture: Option<Arc<dyn Fn() + Send + Sync>>,
     pub hardware: bool,
     pub gpu_pictures: crate::hw::GpuPictures,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
 }
 
 impl Default for Config {
@@ -111,6 +112,7 @@ impl Default for Config {
             on_picture: None,
             hardware: false,
             gpu_pictures: Vec::new(),
+            shuttle_audio: vidcut_core::preferences::ShuttleAudio::default(),
         }
     }
 }
@@ -204,6 +206,7 @@ pub(crate) struct Control {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -301,6 +304,7 @@ pub(crate) struct AudioSnap {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
+    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -500,6 +504,13 @@ pub(crate) fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SmoothSpeed {
+    Updated,
+    Paused,
+    Restart,
+}
+
 impl Shared {
     fn control(&self) -> MutexGuard<'_, Control> {
         lock(&self.control)
@@ -578,6 +589,31 @@ impl Shared {
                 ms(self.heard.latency().unwrap_or_default()),
             );
         }
+    }
+
+    fn smooth_speed(&self, speed: f64) -> SmoothSpeed {
+        let mut ctl = self.control();
+        let now = Instant::now();
+        let _ = self.position(&mut ctl, now);
+        let Mode::Playing {
+            from,
+            speed: old_speed,
+            epoch,
+        } = ctl.mode
+        else {
+            return SmoothSpeed::Paused;
+        };
+        if (speed - old_speed).abs() < 1e-6 {
+            return SmoothSpeed::Updated;
+        }
+        if old_speed.signum() != speed.signum() || (speed.abs() - 1.0).abs() < 1e-6 {
+            return SmoothSpeed::Restart;
+        }
+        ctl.motion = 0.0;
+        ctl.followed = false;
+        ctl.mode = Mode::Playing { from, speed, epoch };
+        self.notify(ctl);
+        SmoothSpeed::Updated
     }
 
     fn change(&self, video: bool, f: impl FnOnce(&mut Control, i64, Option<f64>)) {
@@ -678,6 +714,7 @@ impl Shared {
             bus_faders: ctl.bus_faders.clone(),
             trims_gen: ctl.trims_gen,
             muted: ctl.muted,
+            shuttle_audio: ctl.shuttle_audio,
             scrub: ctl.scrub,
             looping: ctl.looping,
             bounds: ctl.bounds,
@@ -812,6 +849,7 @@ impl Player {
                 bus_faders: Vec::new(),
                 trims_gen: 0,
                 muted: false,
+                shuttle_audio: config.shuttle_audio,
                 scrubbing: config.audio_scrubbing,
                 scrub: None,
                 looping: None,
@@ -1005,10 +1043,22 @@ impl Player {
     }
 
     pub fn play(&self, speed: f64) {
+        self.play_at(speed, false);
+    }
+
+    pub fn play_at(&self, speed: f64, smooth: bool) {
         if speed == 0.0 || !speed.is_finite() {
             return self.pause();
         }
         self.retry_lost_gpu();
+        if smooth
+            && matches!(
+                self.shared.smooth_speed(speed),
+                SmoothSpeed::Updated | SmoothSpeed::Paused
+            )
+        {
+            return;
+        }
         self.shared.change(true, |ctl, pos, sample| {
             let from = match (ctl.mode, sample) {
                 (Mode::Playing { .. }, Some(s)) => s.round() as i64,
@@ -1035,6 +1085,14 @@ impl Player {
                 epoch: ctl.epoch,
             };
         });
+    }
+
+    pub fn set_shuttle_audio(&self, mode: vidcut_core::preferences::ShuttleAudio) {
+        if self.shared.control().shuttle_audio == mode {
+            return;
+        }
+        self.shared
+            .change(false, |ctl, _, _| ctl.shuttle_audio = mode);
     }
 
     pub fn pause(&self) {
@@ -1672,5 +1730,104 @@ mod tests {
         let _share = store::Share::join(u64::MAX, 1);
         store::global().put(planned.id(0), Arc::new(picture));
         assert!(Kept::of(&plan, &plan).at(0, None, (4, 4)).is_some());
+    }
+
+    #[test]
+    fn smooth_speed_keeps_epoch_and_origin_without_interrupting() {
+        use super::{Control, Mode};
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        let shared = &player.shared;
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.bounds = Some((0, 1));
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 1.0,
+                epoch: 7,
+            };
+        }
+        shared
+            .interrupt
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let (v0, c0) = {
+            let ctl = shared.control();
+            (ctl.version, ctl.changes)
+        };
+        assert_eq!(shared.smooth_speed(2.5), super::SmoothSpeed::Updated);
+        assert!(!shared.interrupt.load(std::sync::atomic::Ordering::Relaxed));
+        let ctl = shared.control();
+        assert_eq!(ctl.version, v0);
+        assert!(ctl.changes > c0);
+        assert!(matches!(
+            ctl.mode,
+            Mode::Playing {
+                from: 0,
+                speed,
+                epoch: 7
+            } if (speed - 2.5).abs() < 1e-9
+        ));
+    }
+
+    #[test]
+    fn smooth_speed_pauses_at_bound() {
+        use super::{Control, Mode};
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        let shared = &player.shared;
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.bounds = Some((0, 1));
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 2.5,
+                epoch: 7,
+            };
+        }
+        shared
+            .heard
+            .record(10_000, 100, Instant::now() - Duration::from_secs(1));
+        shared.markers.push(super::clock::Marker {
+            counter: 0,
+            sample: 0,
+            speed: 2.5,
+            epoch: 7,
+        });
+        player.play_at(3.0, true);
+        assert!(matches!(shared.control().mode, Mode::Paused { .. }));
+    }
+
+    #[test]
+    fn smooth_speed_returns_false_when_returning_to_unit_speed() {
+        use super::{Control, Mode};
+        let config = Config {
+            audio_scrubbing: false,
+            ..Config::default()
+        };
+        let player = Player::new(one_frame(), config, Box::new(ManualOutput::new())).unwrap();
+        let shared = &player.shared;
+        {
+            let mut ctl: std::sync::MutexGuard<'_, Control> = shared.control();
+            ctl.mode = Mode::Playing {
+                from: 0,
+                speed: 2.5,
+                epoch: 7,
+            };
+        }
+        assert_eq!(shared.smooth_speed(1.0), super::SmoothSpeed::Restart);
+        assert!(matches!(
+            shared.control().mode,
+            Mode::Playing {
+                speed,
+                epoch: 7,
+                ..
+            } if (speed - 2.5).abs() < 1e-9
+        ));
     }
 }

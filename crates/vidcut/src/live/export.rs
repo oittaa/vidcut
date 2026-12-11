@@ -1055,6 +1055,7 @@ impl Live {
                     | "jobs.list"
                     | "preferences.get"
             ))
+            || (job.method == "player.play" && job.params["smooth"] == true)
             || (matches!(job.method.as_str(), "player.seek" | "gui.page_time")
                 && job.params["fast"] == json!(true))
             || (job.method == "player.bounds" && matches!(job.origin, Origin::Gui { .. }))

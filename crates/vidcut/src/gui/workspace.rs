@@ -2380,6 +2380,15 @@ impl Workspace {
         }
     }
 
+    fn cancel_shuttle_ramp(&mut self) {
+        if let Some(prior) = self.shuttle.cancel_ramp() {
+            match prior == 0.0 {
+                true => self.send("player.pause", json!({})),
+                false => self.send("player.play", json!({ "speed": prior, "smooth": true })),
+            }
+        }
+    }
+
     fn keys(&mut self, ctx: &egui::Context) {
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
@@ -2399,11 +2408,16 @@ impl Workspace {
                 }
             });
         }
+        if !ctx.input(|i| i.focused) {
+            self.cancel_shuttle_ramp();
+        }
         if self.capture_key(ctx) {
+            self.cancel_shuttle_ramp();
             return;
         }
         self.take_timecode_paste(ctx);
         if ctx.egui_wants_keyboard_input() {
+            self.cancel_shuttle_ramp();
             return;
         }
         let bindings = self.snap.bindings.clone();
@@ -2412,6 +2426,7 @@ impl Workspace {
         }
         self.sync_clips_keys(ctx);
         if self.asking() {
+            self.cancel_shuttle_ramp();
             ctx.input_mut(|i| {
                 i.events.retain(|e| match e {
                     egui::Event::Key {
@@ -2458,7 +2473,7 @@ impl Workspace {
             return;
         }
         if self.effects_page.page == Page::Effects {
-            self.effects_keys(&fired, &input);
+            self.effects_keys(ctx, &fired, &input);
             self.undo_keys(&fired);
             return;
         }
@@ -2532,15 +2547,32 @@ impl Workspace {
         if fired.struck(Action::Stop) && !trimming {
             self.send("player.pause", json!({}));
         }
-        for jkl in self.shuttle.input(&bindings, &input) {
+        let shuttle_ramp = !trimming && self.snap.shuttle_ramp;
+        let shuttle_speed = if trimming {
+            self.timeline
+                .dynamic
+                .as_ref()
+                .map_or(0.0, super::timeline::tools::Dynamic::speed)
+        } else {
+            player.speed
+        };
+        let shuttle_step = self.snap.shuttle_step;
+        for jkl in
+            self.shuttle
+                .input_with(&bindings, &input, shuttle_ramp, shuttle_speed, shuttle_step)
+        {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);
                 continue;
             }
             match jkl {
                 Jkl::Play(dir) => {
-                    let speed = crate::gui::timeline::tools::faster(player.speed, dir);
+                    let speed =
+                        crate::gui::timeline::tools::faster(player.speed, dir, shuttle_step);
                     self.send("player.play", json!({ "speed": speed }));
+                }
+                Jkl::Ramp(speed) => {
+                    self.send("player.play", json!({ "speed": speed, "smooth": true }));
                 }
                 Jkl::Step(dir) => self.send("player.step", json!({ "frames": dir as i64 })),
                 Jkl::Slow(speed) => self.send("player.play", json!({ "speed": speed })),

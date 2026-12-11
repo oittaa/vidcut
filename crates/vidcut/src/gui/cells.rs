@@ -115,6 +115,7 @@ impl Cells {
                 on_picture: Some(Arc::new(move || ctx.request_repaint())),
                 hardware: crate::preferences::gpu_decoding().on,
                 gpu_pictures: self.gpu_pictures.clone(),
+                ..Config::default()
             };
             let player = Player::new(plan.clone(), config, Box::new(ManualOutput::new())).ok()?;
             player.follow(frame, 0.0);
