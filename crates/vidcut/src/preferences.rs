@@ -13,7 +13,14 @@ use vidcut_core::{Error, Result};
 
 use crate::{paths, themes, thumbcache};
 
-static LAST_LAYOUT_TOML: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OwnLayoutWrite {
+    toml: String,
+    locked: bool,
+    active: String,
+}
+
+static SETTING: std::sync::Mutex<Option<OwnLayoutWrite>> = std::sync::Mutex::new(None);
 
 pub fn path() -> PathBuf {
     paths::config_dir().join("preferences.toml")
@@ -42,18 +49,32 @@ fn apply_runtime(p: &Preferences) {
     vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
 }
 
-fn is_own_layout_toml(text: &str) -> bool {
-    LAST_LAYOUT_TOML
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+fn load_with_own_layout_check_in(
+    path: &std::path::Path,
+    last: &mut Option<OwnLayoutWrite>,
+) -> Result<(Preferences, bool)> {
+    let (p, _, raw) = match read_raw_from(path) {
+        Ok(res) => res,
+        Err(e) => {
+            *last = None;
+            return Err(e);
+        }
+    };
+    let own = raw
         .as_deref()
-        == Some(text)
+        .is_some_and(|t| last.as_ref().is_some_and(|w| w.toml == t));
+    if !own {
+        *last = None;
+    }
+    Ok((p, own))
 }
 
 pub fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
-    let (p, _, raw) = read_raw()?;
+    let (p, own) = {
+        let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+        load_with_own_layout_check_in(&path(), &mut last)?
+    };
     apply_runtime(&p);
-    let own = raw.as_deref().is_some_and(is_own_layout_toml);
     Ok((p, own))
 }
 
@@ -75,8 +96,11 @@ fn read_noting() -> Result<(Preferences, Vec<String>)> {
 }
 
 fn read_raw() -> Result<(Preferences, Vec<String>, Option<String>)> {
-    let path = path();
-    let text = match std::fs::read_to_string(&path) {
+    read_raw_from(&path())
+}
+
+fn read_raw_from(path: &std::path::Path) -> Result<(Preferences, Vec<String>, Option<String>)> {
+    let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok((Preferences::default(), Vec::new(), None));
@@ -237,10 +261,8 @@ pub fn get() -> Result<Value> {
     Ok(v)
 }
 
-static SETTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 pub fn reset(dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let path = path();
     let backup = path.exists().then(|| free_backup(&path));
     let p = Preferences::default();
@@ -249,7 +271,8 @@ pub fn reset(dry_run: bool) -> Result<Value> {
             std::fs::copy(&path, b)
                 .map_err(|e| Error::internal(format!("{}: {e}", b.display())))?;
         }
-        write(&p)?;
+        write(&p, &mut last)?;
+        *last = None;
     }
     let mut v = describe(&p);
     v["backup"] = json!(backup);
@@ -265,7 +288,7 @@ fn free_backup(path: &std::path::Path) -> PathBuf {
 }
 
 pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
         if themes::is_file(theme) {
@@ -278,29 +301,29 @@ pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
     if dry_run {
         return Ok(describe(&p));
     }
-    write(&p)?;
+    write(&p, &mut last)?;
     Ok(describe(&p))
 }
 
 pub fn set_guides(patch: vidcut_core::preferences::GuidesPatch, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     p.viewer.guides = p.viewer.guides.applied(&patch);
     p.check()?;
     if dry_run {
         return Ok(json!({ "guides": p.viewer.guides }));
     }
-    write(&p)?;
+    write(&p, &mut last)?;
     Ok(json!({ "guides": p.viewer.guides }))
 }
 
 pub fn set_scopes(patch: vidcut_core::preferences::ScopesPatch, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     p.viewer.scopes = p.viewer.scopes.patched(&patch);
     p.check()?;
     if !dry_run && patch != Default::default() {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "scopes": p.viewer.scopes }))
 }
@@ -318,7 +341,7 @@ pub fn set_favorite_effects(
             "effects.favorites takes at most one of `add`, `remove` or `toggle`",
         ));
     }
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let before = p.favorite_effects.clone();
     let trimmed = |raw: &str| -> Result<String> {
@@ -346,7 +369,7 @@ pub fn set_favorite_effects(
     }
     p.check()?;
     if !dry_run && p.favorite_effects != before {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "favorites": p.favorite_effects }))
 }
@@ -423,11 +446,16 @@ pub fn keys_list(key: Option<Combo>) -> Result<Value> {
     Ok(out)
 }
 
-fn keys_changed(p: &Preferences, before: &Bindings, dry_run: bool) -> Result<Value> {
+fn keys_changed(
+    p: &Preferences,
+    before: &Bindings,
+    dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
+) -> Result<Value> {
     p.check()?;
     let after = bindings_of(p)?;
     if !dry_run {
-        write(p)?;
+        write(p, last)?;
     }
     let changed: Vec<Value> = SHORTCUTS
         .iter()
@@ -442,19 +470,19 @@ fn keys_changed(p: &Preferences, before: &Bindings, dry_run: bool) -> Result<Val
 }
 
 pub fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let before = bindings_of(&p)?;
     p.keys = before.set(action, keys)?;
-    keys_changed(&p, &before, dry_run)
+    keys_changed(&p, &before, dry_run, &mut last)
 }
 
 pub fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let before = bindings_of(&p)?;
     p.keys = before.reset(action)?;
-    keys_changed(&p, &before, dry_run)
+    keys_changed(&p, &before, dry_run, &mut last)
 }
 
 pub fn keys_sets() -> Result<Value> {
@@ -490,13 +518,13 @@ fn named_set(name: &str) -> Option<String> {
 }
 
 pub fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let before = bindings_of(&p)?;
     let found = key_sets::find(&key_sets::dir(), set)?;
     p.keys = found.keys;
     p.key_set = named_set(&found.name);
-    keys_changed(&p, &before, dry_run)
+    keys_changed(&p, &before, dry_run, &mut last)
 }
 
 pub fn keys_save(
@@ -506,7 +534,7 @@ pub fn keys_save(
     from: Option<&str>,
     dry_run: bool,
 ) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let keys = match keys {
         Some(keys) => Bindings::of(keys)?.changes(),
@@ -526,13 +554,13 @@ pub fn keys_save(
     p.key_set = Some(set.name.clone());
     p.check()?;
     if !dry_run {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "saved": set.name, "path": path }))
 }
 
 pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
     let was_in_force = p
@@ -543,7 +571,7 @@ pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
         p.key_set = None;
         p.keys = Custom::new();
         if !dry_run {
-            write(&p)?;
+            write(&p, &mut last)?;
         }
     }
     Ok(json!({ "deleted": name.trim(), "path": path, "was_in_force": was_in_force }))
@@ -560,13 +588,13 @@ pub fn keys_import(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let before = bindings_of(&p)?;
     let (set, path, read) = key_sets::import(&key_sets::dir(), from, name, overwrite, dry_run)?;
     p.keys = set.keys;
     p.key_set = named_set(&set.name);
-    let mut out = keys_changed(&p, &before, dry_run)?;
+    let mut out = keys_changed(&p, &before, dry_run, &mut last)?;
     out["imported"] = json!(set.name);
     out["path"] = json!(path);
     out["unknown_commands"] = json!(read.unknown);
@@ -599,7 +627,7 @@ pub fn index_layouts_save(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let name = name.trim().to_string();
     let layout = IndexColumnLayout {
         columns: columns.to_vec(),
@@ -616,13 +644,13 @@ pub fn index_layouts_save(
     p.index_layout = Some(name.clone());
     p.check()?;
     if !dry_run {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "name": name, "layout": layout }))
 }
 
 pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = load()?;
     let active = name.map(str::trim).filter(|s| !s.is_empty());
     let layout = match active {
@@ -641,13 +669,13 @@ pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
         }
     };
     if !dry_run {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "active": p.index_layout, "layout": layout }))
 }
 
 pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     let name = name.trim();
     let mut p = load()?;
     if p.index_layouts.remove(name).is_none() {
@@ -658,7 +686,7 @@ pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
         p.index_layout = None;
     }
     if !dry_run {
-        write(&p)?;
+        write(&p, &mut last)?;
     }
     Ok(json!({ "deleted": name, "was_active": was_active }))
 }
@@ -670,17 +698,22 @@ fn format_toml(p: &Preferences) -> Result<String> {
     ))
 }
 
-fn write_toml(text: &str) -> Result<()> {
-    let path = path();
-    let dir = path.parent().expect("in the config dir");
-    std::fs::create_dir_all(dir)
-        .and_then(|()| vidcut_core::temp::write(&path, text.as_bytes()))
+fn write_toml_to(path: &std::path::Path, text: &str) -> Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    }
+    vidcut_core::temp::write(path, text.as_bytes())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }
 
-pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
-    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
-    let mut p = read()?;
+fn set_layout_in(
+    path: &std::path::Path,
+    last: &mut Option<OwnLayoutWrite>,
+    locked: Option<bool>,
+    active: Option<String>,
+) -> Result<()> {
+    let (mut p, _, _) = read_raw_from(path)?;
     if let Some(v) = locked {
         p.appearance.layout_locked = v;
     }
@@ -689,14 +722,41 @@ pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
     }
     p.check()?;
     let text = format_toml(&p)?;
-    *LAST_LAYOUT_TOML.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
-    write_toml(&text)
+    write_toml_to(path, &text)?;
+    *last = Some(OwnLayoutWrite {
+        toml: text,
+        locked: p.appearance.layout_locked,
+        active: p.appearance.active_layout,
+    });
+    Ok(())
 }
 
-fn write(p: &Preferences) -> Result<()> {
+pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
+    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    set_layout_in(&path(), &mut last, locked, active)
+}
+
+fn write_in(
+    path: &std::path::Path,
+    last: &mut Option<OwnLayoutWrite>,
+    p: &Preferences,
+) -> Result<()> {
     let text = format_toml(p)?;
-    *LAST_LAYOUT_TOML.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    write_toml(&text)?;
+    write_toml_to(path, &text)?;
+    match last {
+        Some(prev)
+            if prev.locked == p.appearance.layout_locked
+                && prev.active == p.appearance.active_layout =>
+        {
+            prev.toml = text;
+        }
+        _ => *last = None,
+    }
+    Ok(())
+}
+
+fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
+    write_in(&path(), last, p)?;
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
     vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
@@ -875,15 +935,39 @@ widths = [38.0, 34.0, 160.0]
     }
 
     #[test]
-    fn own_layout_toml_marker_detects_matching_writes_and_clears_on_external() {
-        let mut p = Preferences::default();
-        p.appearance.layout_locked = true;
-        p.appearance.active_layout = "EditWide".into();
-        let text = format_toml(&p).unwrap();
-        *LAST_LAYOUT_TOML.lock().unwrap() = Some(text.clone());
-        assert!(is_own_layout_toml(&text));
-        assert!(!is_own_layout_toml("modified = true"));
-        *LAST_LAYOUT_TOML.lock().unwrap() = None;
-        assert!(!is_own_layout_toml(&text));
+    fn own_layout_write_marker_tracks_writes_and_clears_on_external_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preferences.toml");
+        let mut last = None;
+
+        set_layout_in(&file, &mut last, Some(true), Some("EditWide".into())).unwrap();
+        let (p1, own1) = load_with_own_layout_check_in(&file, &mut last).unwrap();
+        assert!(own1);
+        assert!(p1.appearance.layout_locked);
+        assert_eq!(p1.appearance.active_layout, "EditWide");
+
+        let mut p_unrelated = p1.clone();
+        p_unrelated.favorite_effects.push("blur".into());
+        write_in(&file, &mut last, &p_unrelated).unwrap();
+        let (_, own2) = load_with_own_layout_check_in(&file, &mut last).unwrap();
+        assert!(own2);
+
+        let mut p_ext = p_unrelated.clone();
+        p_ext.appearance.layout_locked = false;
+        std::fs::write(&file, format_toml(&p_ext).unwrap()).unwrap();
+        let (p3, own3) = load_with_own_layout_check_in(&file, &mut last).unwrap();
+        assert!(!own3);
+        assert!(!p3.appearance.layout_locked);
+        assert!(last.is_none());
+
+        std::fs::write(&file, format_toml(&p_unrelated).unwrap()).unwrap();
+        let (p4, own4) = load_with_own_layout_check_in(&file, &mut last).unwrap();
+        assert!(!own4);
+        assert!(p4.appearance.layout_locked);
+
+        set_layout_in(&file, &mut last, Some(false), None).unwrap();
+        std::fs::write(&file, "not valid toml = [").unwrap();
+        assert!(load_with_own_layout_check_in(&file, &mut last).is_err());
+        assert!(last.is_none());
     }
 }
