@@ -16,6 +16,8 @@ use vidcut_core::{Envelope, Store};
 const OPENING: Duration = Duration::from_secs(3);
 const SETTLE: Duration = Duration::from_millis(700);
 const PATIENCE: Duration = Duration::from_secs(60);
+const LEAST_FRAMES: usize = 5;
+const LOOKS: [f64; 2] = [0.15, 0.5];
 const CLIPS: usize = 30_000;
 const FILES: [(&str, &str); 4] = [
     ("bbb-1080p30", "bbb_sunflower_1080p_30fps_normal.mp4"),
@@ -32,6 +34,7 @@ const SEEN: &str = "gui-speed-seen";
 const TIMELINE: f32 = 0.75;
 const ROW: f32 = 50.0;
 const WHEEL: f64 = 1200.0;
+const ZOOM_WHEEL: f64 = 540.0;
 const CLOSE: f64 = 4.0;
 const MIDDLE: f64 = 0.3;
 const OUT: f64 = 0.01;
@@ -217,7 +220,8 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
         let length = dice.frames(l.seconds, fps).min(whole / 2);
         let from = dice.below((whole - length) as u64) as i64;
         let link = l.audio.map(|_| p.next_id.clip);
-        for track in std::iter::once(l.video).chain(l.audio) {
+        let tracks = std::iter::once(l.video).chain(l.audio);
+        for track in tracks.take(CLIPS - made) {
             let video = track == l.video;
             let mut clip = json!({
                 "id": format!("c{}", p.next_id.clip),
@@ -249,8 +253,14 @@ enum Stage {
     Opening(Instant),
     Next,
     Setting(Instant),
-    Selecting { pressed: Instant, shown: bool },
-    Running { began: Instant, last: Instant },
+    Selecting {
+        pressed: Instant,
+        shown: bool,
+    },
+    Running {
+        began: Instant,
+        last: Option<Instant>,
+    },
     Done,
 }
 
@@ -268,7 +278,10 @@ struct Driven {
     cpu: Vec<f64>,
     counted: bool,
     over: bool,
+    moved: Arc<AtomicBool>,
+    looks: usize,
     screen: egui::Rect,
+    scale: f32,
 }
 
 impl Driven {
@@ -291,6 +304,7 @@ impl Driven {
         if let Some(rect) = raw.screen_rect {
             self.screen = rect;
         }
+        self.scale = ctx.pixels_per_point();
         let spot = self.screen.min + self.screen.size() * vec2(0.6, 0.82);
         raw.events.push(Event::PointerMoved(spot));
         self.stage = match self.stage {
@@ -308,6 +322,9 @@ impl Driven {
                 }
             }
             Stage::Opening(at) if at.elapsed() < OPENING => Stage::Opening(at),
+            Stage::Opening(_) if raw.viewport().fullscreen == Some(false) => {
+                give_up(ctx, "vidcut is not on the full screen")
+            }
             Stage::Opening(_) => {
                 self.ready.store(false, Ordering::Relaxed);
                 if self.counts {
@@ -319,13 +336,11 @@ impl Driven {
                 self.prepare();
                 Stage::Setting(Instant::now())
             }
-            Stage::Setting(at) if !self.ready.swap(false, Ordering::Relaxed) => {
+            Stage::Setting(at) if !self.ready.swap(false, Ordering::Acquire) => {
                 self.patient(ctx, at, Stage::Setting(at))
             }
             Stage::Setting(_) if self.unfit.load(Ordering::Relaxed) => {
-                say("the timeline is too small or not at its middle, so the test stops");
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                Stage::Done
+                give_up(ctx, "the step is not set up right")
             }
             Stage::Setting(_) if STEPS[self.at].act == Act::MoveAll => {
                 raw.events.push(Event::ModifiersChanged(Modifiers::COMMAND));
@@ -345,31 +360,76 @@ impl Driven {
                 pressed,
                 shown: true,
             } => {
+                let_go(raw);
                 let waited = pressed.elapsed().as_secs_f64() * 1000.0;
-                say(&format!("{:<32}{waited:>8.0} ms", "Ctrl+A, until it shows"));
-                running()
+                say(&format!(
+                    "{:<39}{waited:>10.0} ms",
+                    "Ctrl+A, until it shows"
+                ));
+                self.start()
             }
             Stage::Selecting { pressed, .. } => {
+                let_go(raw);
                 let shown = self.live.snapshot().selection.clips.len() >= self.clips;
                 self.patient(ctx, pressed, Stage::Selecting { pressed, shown })
             }
-            Stage::Setting(_) => running(),
-            Stage::Running { began, last } => self.turn(raw, began, last),
+            Stage::Setting(_) => self.start(),
+            Stage::Running { began, last } => self.turn(ctx, raw, began, last),
             Stage::Done => Stage::Done,
         };
     }
 
-    fn turn(&mut self, raw: &mut egui::RawInput, began: Instant, last: Instant) -> Stage {
+    fn start(&mut self) -> Stage {
+        self.moved.store(false, Ordering::Relaxed);
+        self.looks = 0;
+        Stage::Running {
+            began: Instant::now(),
+            last: None,
+        }
+    }
+
+    fn look(&self) {
+        let (live, moved, middle) = (self.live.clone(), self.moved.clone(), self.middle);
+        let step = &STEPS[self.at];
+        std::thread::spawn(move || {
+            let went = match step.act {
+                Act::Zoom => call(&live, "gui.state", json!({})).is_ok_and(|state| {
+                    let zoom = state["timeline"]["zoom"].as_f64();
+                    zoom.is_some_and(|z| (z / step.zoom - 1.0).abs() > 0.01)
+                }),
+                _ => live.snapshot().active().position != middle,
+            };
+            moved.fetch_or(went, Ordering::Relaxed);
+        });
+    }
+
+    fn turn(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        began: Instant,
+        last: Option<Instant>,
+    ) -> Stage {
         let step = &STEPS[self.at];
         let now = Instant::now();
-        let passed = (now - last).as_secs_f64();
-        self.frames.push(passed * 1000.0);
-        self.counted = true;
+        let passed = last.map_or(0.0, |l| (now - l).as_secs_f64());
+        if last.is_some() {
+            self.frames.push(passed * 1000.0);
+            self.counted = true;
+        }
         let pace = if self.counts { 1.0 } else { FILL_PACE };
         let part = (now - began).as_secs_f64() * pace / step.seconds;
-        if part >= 1.0 {
+        if part >= 1.0 && self.frames.len() >= LEAST_FRAMES {
+            if !self.moved.load(Ordering::Relaxed) {
+                return give_up(ctx, "the timeline did not move");
+            }
             self.over = true;
             return Stage::Next;
+        }
+        let next = LOOKS.get(self.looks);
+        if next.is_some_and(|&at| part >= at) && self.frames.len() >= 2 {
+            self.looks += 1;
+            self.look();
         }
         let way = match step.act {
             Act::Zoom if !(0.2..0.6).contains(&part) => 1.0,
@@ -377,7 +437,11 @@ impl Driven {
             _ if part < 0.5 => -1.0,
             _ => 1.0,
         };
-        let turned = (way * WHEEL * pace * passed.min(0.25)) as f32;
+        let speed = match step.act {
+            Act::Zoom => ZOOM_WHEEL,
+            _ => WHEEL,
+        };
+        let turned = (way * speed * pace * passed.clamp(0.004, 0.25)) as f32;
         let (delta, modifiers) = match step.act {
             Act::Zoom => (vec2(0.0, turned), Modifiers::ALT),
             _ => (vec2(turned, 0.0), Modifiers::NONE),
@@ -390,27 +454,33 @@ impl Driven {
             source: egui::MouseWheelSource::Unknown,
             modifiers,
         });
-        Stage::Running { began, last: now }
+        Stage::Running {
+            began,
+            last: Some(now),
+        }
     }
 
     fn patient(&self, ctx: &egui::Context, since: Instant, stage: Stage) -> Stage {
         if since.elapsed() < PATIENCE {
             return stage;
         }
-        say("vidcut does not answer, so the test stops");
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        Stage::Done
+        give_up(ctx, "vidcut does not answer")
     }
 
     fn headings(&self) {
-        let size = self.screen.size();
+        let size = self.screen.size() * self.scale;
         say(&format!(
-            "{} clips, screen {} x {}",
-            self.clips, size.x, size.y
+            "{} clips, screen {} x {} pixels, scale {}",
+            self.clips, size.x, size.y, self.scale
         ));
         say(&format!(
-            "{:<32}{:>11}{:>12}{:>12}{:>16}",
-            "goal: CPU under 1 ms a frame", "CPU usual", "CPU slowest", "frames/s", "slowest frame"
+            "{:<32}{:>7}{:>13}{:>13}{:>10}{:>15}",
+            "goal: CPU under 1 ms a frame",
+            "frames",
+            "CPU usual",
+            "CPU slowest",
+            "frames/s",
+            "slowest frame"
         ));
     }
 
@@ -435,10 +505,15 @@ impl Driven {
         let (live, ready, unfit) = (self.live.clone(), self.ready.clone(), self.unfit.clone());
         let (page, middle) = (STEPS[self.at].page, self.middle);
         std::thread::spawn(move || {
-            for (method, params) in calls {
-                if let Err(e) = call(&live, method, params) {
-                    eprintln!("{e}");
+            let tell = |sent: Result<Value>| {
+                if let Err(e) = &sent {
+                    say(&e.to_string());
                 }
+                sent.is_ok()
+            };
+            let mut fit = true;
+            for (method, params) in calls {
+                fit &= tell(call(&live, method, params));
             }
             if let Some(out) = shot {
                 std::thread::sleep(SETTLE);
@@ -455,13 +530,19 @@ impl Driven {
                     std::thread::sleep(SETTLE);
                     live.snapshot().active().position == middle
                 });
-                unfit.store(!(high && there), Ordering::Relaxed);
-                let params = json!({ "out": out, "target": "window" });
-                if let Err(e) = call(&live, "gui.screenshot", params) {
-                    eprintln!("{e}");
+                if !high {
+                    say("the timeline is too small to show the tracks");
                 }
+                if !there {
+                    say("the timeline is not at its middle");
+                }
+                let params = json!({ "out": out, "target": "window" });
+                fit &= high && there && tell(call(&live, "gui.screenshot", params));
+                unfit.fetch_or(!fit, Ordering::Relaxed);
+                ready.store(true, Ordering::Release);
+            } else {
+                unfit.fetch_or(!fit, Ordering::Relaxed);
             }
-            ready.store(true, Ordering::Relaxed);
         });
     }
 
@@ -470,8 +551,9 @@ impl Driven {
         let whole: f64 = self.frames.iter().sum();
         let slowest = self.frames.iter().copied().fold(0.0, f64::max);
         say(&format!(
-            "{:<32}{:>8.2} ms{:>9.2} ms{:>12.1}{:>13.0} ms",
+            "{:<32}{:>7}{:>10.2} ms{:>10.2} ms{:>10.1}{:>12.0} ms",
             STEPS[self.at].name,
+            self.frames.len(),
             self.cpu.get(self.cpu.len() / 2).unwrap_or(&0.0),
             self.cpu.last().unwrap_or(&0.0),
             self.frames.len() as f64 * 1000.0 / whole,
@@ -493,6 +575,9 @@ impl Driven {
         };
         if self.at == last {
             self.stage = Stage::Done;
+            if let Err(e) = std::fs::write(done(), "") {
+                eprintln!("{e}");
+            }
             if self.counts {
                 say(&format!("pictures of the steps: {}", own().display()));
             }
@@ -501,12 +586,21 @@ impl Driven {
     }
 }
 
-fn running() -> Stage {
-    let now = Instant::now();
-    Stage::Running {
-        began: now,
-        last: now,
-    }
+fn let_go(raw: &mut egui::RawInput) {
+    raw.events.push(Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    });
+    raw.events.push(Event::ModifiersChanged(Modifiers::NONE));
+}
+
+fn give_up(ctx: &egui::Context, why: &str) -> Stage {
+    say(&format!("{why}, so the test stops"));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    Stage::Done
 }
 
 fn own() -> PathBuf {
@@ -515,6 +609,10 @@ fn own() -> PathBuf {
 
 fn project() -> PathBuf {
     own().join("project").join("30000-clips.vidcut")
+}
+
+fn done() -> PathBuf {
+    own().join("done")
 }
 
 fn picture(step: usize) -> PathBuf {
@@ -576,7 +674,12 @@ fn part(name: &str) -> Result<()> {
     for (name, folder) in FOLDERS {
         again.env(name, own().join(folder));
     }
-    anyhow::ensure!(again.status()?.success(), "the test stopped early");
+    let _ = std::fs::remove_file(done());
+    let ended = again.status()?;
+    anyhow::ensure!(
+        ended.success() && done().exists(),
+        "the test stopped early, so it gives no result"
+    );
     Ok(())
 }
 
@@ -639,7 +742,10 @@ fn run(counts: bool) -> Result<()> {
             cpu: Vec::new(),
             counted: false,
             over: false,
+            moved: Arc::new(AtomicBool::new(false)),
+            looks: 0,
             screen: egui::Rect::ZERO,
+            scale: 1.0,
         })
     })
     .map_err(|e| anyhow!(e.message))
@@ -649,7 +755,10 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => all(),
-        ["make"] => make(&project()),
+        ["make"] => {
+            make(&project())?;
+            Ok(std::fs::write(done(), "")?)
+        }
         ["fill"] => run(false),
         ["count"] => run(true),
         _ => anyhow::bail!("gui_speed takes no arguments"),
