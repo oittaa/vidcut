@@ -535,7 +535,8 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 disk_cache::set_policy(crate::preferences::cache_policy());
-                let prefs = crate::preferences::load().unwrap_or_default();
+                let (prefs, own_layout) =
+                    crate::preferences::load_with_own_layout_check().unwrap_or_default();
                 changed = self
                     .player
                     .follow_decoding(crate::preferences::gpu_decoding());
@@ -653,19 +654,21 @@ impl Live {
                     self.index_layout = prefs.index_layout.clone();
                     changed = true;
                 }
-                let mut layout_pref_changed = false;
-                if self.layout_locked != prefs.appearance.layout_locked {
-                    self.layout_locked = prefs.appearance.layout_locked;
-                    layout_pref_changed = true;
-                    changed = true;
-                }
-                if self.active_layout != prefs.appearance.active_layout {
-                    self.active_layout = prefs.appearance.active_layout.clone();
-                    layout_pref_changed = true;
-                    changed = true;
-                }
-                if layout_pref_changed {
-                    self.layout_prefs_rev += 1;
+                if !own_layout {
+                    let mut layout_pref_changed = false;
+                    if self.layout_locked != prefs.appearance.layout_locked {
+                        self.layout_locked = prefs.appearance.layout_locked;
+                        layout_pref_changed = true;
+                        changed = true;
+                    }
+                    if self.active_layout != prefs.appearance.active_layout {
+                        self.active_layout = prefs.appearance.active_layout.clone();
+                        layout_pref_changed = true;
+                        changed = true;
+                    }
+                    if layout_pref_changed {
+                        self.layout_prefs_rev += 1;
+                    }
                 }
                 if *self.index_layouts != prefs.index_layouts {
                     self.index_layouts = Arc::new(prefs.index_layouts.clone());

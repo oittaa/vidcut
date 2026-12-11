@@ -40,15 +40,7 @@ pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
 }
 
 fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
-    let patch = vidcut_core::preferences::PreferencesPatch {
-        appearance: Some(vidcut_core::preferences::AppearancePatch {
-            theme: None,
-            layout_locked: locked,
-            active_layout: active,
-        }),
-        ..Default::default()
-    };
-    crate::preferences::set(&patch, false).map(|_| ())
+    crate::preferences::set_layout(locked, active)
 }
 
 impl Live {
@@ -1377,13 +1369,13 @@ impl Live {
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                     let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
                     vidcut_core::layouts::delete(&name)?;
-                    if was_active {
-                        set_layout_prefs(None, Some(String::new()))?;
-                    }
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutDeleted(name.clone())],
                     )?;
+                    if was_active {
+                        set_layout_prefs(None, Some(String::new()))?;
+                    }
                     let _ = tx.send(Msg::LayoutUpdated {
                         locked: None,
                         active: Some(s.active_layout.clone()),

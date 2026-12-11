@@ -13,6 +13,8 @@ use vidcut_core::{Error, Result};
 
 use crate::{paths, themes, thumbcache};
 
+static LAST_LAYOUT_TOML: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 pub fn path() -> PathBuf {
     paths::config_dir().join("preferences.toml")
 }
@@ -29,11 +31,30 @@ pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_av::plugins::ScanConf
 
 pub fn load() -> Result<Preferences> {
     let p = read()?;
+    apply_runtime(&p);
+    Ok(p)
+}
+
+fn apply_runtime(p: &Preferences) {
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
+    vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
     vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
-    Ok(p)
+}
+
+fn is_own_layout_toml(text: &str) -> bool {
+    LAST_LAYOUT_TOML
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == Some(text)
+}
+
+pub fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
+    let (p, _, raw) = read_raw()?;
+    apply_runtime(&p);
+    let own = raw.as_deref().is_some_and(is_own_layout_toml);
+    Ok((p, own))
 }
 
 pub fn filler_lists() -> BTreeMap<String, Vec<String>> {
@@ -49,11 +70,16 @@ fn read() -> Result<Preferences> {
 }
 
 fn read_noting() -> Result<(Preferences, Vec<String>)> {
+    let (p, ignored, _) = read_raw()?;
+    Ok((p, ignored))
+}
+
+fn read_raw() -> Result<(Preferences, Vec<String>, Option<String>)> {
     let path = path();
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Preferences::default(), Vec::new()));
+            return Ok((Preferences::default(), Vec::new(), None));
         }
         Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
     };
@@ -80,7 +106,7 @@ fn read_noting() -> Result<(Preferences, Vec<String>)> {
     };
     p.check()
         .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
-    Ok((p, ignored))
+    Ok((p, ignored, Some(text)))
 }
 
 fn known() -> toml::Table {
@@ -637,16 +663,40 @@ pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
     Ok(json!({ "deleted": name, "was_active": was_active }))
 }
 
-fn write(p: &Preferences) -> Result<()> {
+fn format_toml(p: &Preferences) -> Result<String> {
+    Ok(format!(
+        "# vidcut preferences: `vidcut preferences set --help`, or File > Preferences.\n\n{}",
+        toml::to_string(p).map_err(|e| Error::internal(e.to_string()))?
+    ))
+}
+
+fn write_toml(text: &str) -> Result<()> {
     let path = path();
     let dir = path.parent().expect("in the config dir");
-    let text = format!(
-        "# vidcut preferences: `vidcut preferences set --help`, or File > Preferences.\n\n{}",
-        toml::to_string(&p).map_err(|e| Error::internal(e.to_string()))?
-    );
     std::fs::create_dir_all(dir)
         .and_then(|()| vidcut_core::temp::write(&path, text.as_bytes()))
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
+}
+
+pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
+    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = read()?;
+    if let Some(v) = locked {
+        p.appearance.layout_locked = v;
+    }
+    if let Some(v) = active {
+        p.appearance.active_layout = v;
+    }
+    p.check()?;
+    let text = format_toml(&p)?;
+    *LAST_LAYOUT_TOML.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
+    write_toml(&text)
+}
+
+fn write(p: &Preferences) -> Result<()> {
+    let text = format_toml(p)?;
+    *LAST_LAYOUT_TOML.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    write_toml(&text)?;
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
     vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
@@ -822,5 +872,18 @@ widths = [38.0, 34.0, 160.0]
             parsed.index_layouts["compact"].columns,
             vec![IndexColumn::Number, IndexColumn::Track, IndexColumn::Name]
         );
+    }
+
+    #[test]
+    fn own_layout_toml_marker_detects_matching_writes_and_clears_on_external() {
+        let mut p = Preferences::default();
+        p.appearance.layout_locked = true;
+        p.appearance.active_layout = "EditWide".into();
+        let text = format_toml(&p).unwrap();
+        *LAST_LAYOUT_TOML.lock().unwrap() = Some(text.clone());
+        assert!(is_own_layout_toml(&text));
+        assert!(!is_own_layout_toml("modified = true"));
+        *LAST_LAYOUT_TOML.lock().unwrap() = None;
+        assert!(!is_own_layout_toml(&text));
     }
 }
