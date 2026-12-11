@@ -195,6 +195,7 @@ pub enum GuiChange {
     },
     LayoutDeleted(String),
     LayoutReset,
+    InspectorPin(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -429,6 +430,7 @@ pub struct GuiState {
     pub active_layout: String,
     pub layout_modified: bool,
     pub saved_layouts: Vec<String>,
+    pub pinned_clip: Option<String>,
     #[serde(skip)]
     pub layout_snapshot: vidcut_core::layouts::LayoutPreset,
 }
@@ -488,6 +490,7 @@ pub struct Config {
     pub renderer: Arc<dyn Renderer>,
     pub notify: Arc<dyn Fn() + Send + Sync>,
     pub socket: Option<PathBuf>,
+    pub registers_dir: Option<PathBuf>,
 }
 
 pub struct PlayerConfig {

@@ -1861,6 +1861,60 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 .unwrap_or("default");
             println!("ok {method} {name}");
         }
+        "gui.inspector.pin" => {
+            let clip = v["clip"].as_str().unwrap_or("selection");
+            match (r.dry_run, v["pinned"] == true) {
+                (true, true) => println!("would pin inspector to {clip}"),
+                (true, false) => println!("would unpin inspector"),
+                (false, true) => println!("inspector pinned to {clip}"),
+                (false, false) => println!("inspector unpinned"),
+            }
+        }
+        "registers.list" => {
+            for (scope, key) in [("project", "project"), ("global", "global")] {
+                let Some(slots) = v[key].as_array() else {
+                    continue;
+                };
+                for entry in slots {
+                    let slot = entry["slot"].as_u64().unwrap_or_default();
+                    if entry["filled"] == true {
+                        let attrs = entry["attributes"].as_array().map_or(0, Vec::len);
+                        println!(
+                            "  {scope:<7} #{slot}  {:<24} ({attrs} attr, {})",
+                            entry["name"].as_str().unwrap_or_default(),
+                            entry["keyframes"].as_str().unwrap_or("maintain")
+                        );
+                    } else {
+                        println!("  {scope:<7} #{slot}  <empty>");
+                    }
+                }
+            }
+        }
+        "registers.save" => {
+            let verb = if r.dry_run { "would save" } else { "saved" };
+            println!(
+                "{verb} {} register #{}: {}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default(),
+                v["name"].as_str().unwrap_or_default()
+            );
+        }
+        "registers.paste" => {
+            let verb = if r.dry_run { "would paste" } else { "pasted" };
+            println!(
+                "{verb} {} register #{}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default()
+            );
+        }
+        "registers.clear" => {
+            let verb = if r.dry_run { "would clear" } else { "cleared" };
+            println!(
+                "{verb} {} register #{}",
+                v["scope"].as_str().unwrap_or("project"),
+                v["slot"].as_u64().unwrap_or_default()
+            );
+        }
         "gui.state"
         | "gui.show"
         | "gui.close"

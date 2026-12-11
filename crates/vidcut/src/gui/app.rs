@@ -198,6 +198,7 @@ impl App {
             renderer: port.clone(),
             notify,
             socket: Some(socket.clone()),
+            registers_dir: None,
         });
         let _ = port.session.set(handle.clone());
         let ipc = handle.clone();
@@ -281,6 +282,7 @@ impl eframe::App for App {
                     }
                 }
                 UiTask::Gui(changes, done) => {
+                    self.ws.sync_snapshot();
                     let made = self.ws.gui_change(changes, ctx);
                     self.publish();
                     done(made.map(|()| self.ws.gui_state()));

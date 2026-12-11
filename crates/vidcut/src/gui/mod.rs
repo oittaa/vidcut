@@ -72,6 +72,7 @@ mod preferences;
 mod project;
 mod recording;
 mod reframe;
+mod registers;
 mod relink;
 mod retime;
 mod retime_process;

@@ -688,6 +688,9 @@ impl Workspace {
     }
 
     pub(super) fn inspect_title(&mut self, id: &str, focus: bool) {
+        if self.inspector.pinned.as_deref().is_some_and(|p| p != id) {
+            return;
+        }
         self.close_cue_form();
         self.close_track_form();
         self.inspector_saw_selection();

@@ -9,7 +9,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
 use crate::render::source_frame;
-use crate::request::KeyTiming;
+use crate::request::{KeyTiming, PasteKeyTiming};
 
 fn clip_of(p: &Project, id: &str) -> Result<Clip> {
     let c = p
@@ -1172,7 +1172,7 @@ pub(super) fn paste(
     p: &mut Project,
     from: &Clip,
     ids: &[String],
-    timing: KeyTiming,
+    timing: PasteKeyTiming,
     ripple: bool,
 ) -> Result<()> {
     let takers: Vec<String> = ids
@@ -1203,7 +1203,7 @@ pub(super) fn paste(
             template.push((sec.at - src_skip, sec.speed, sec.ease));
         }
     }
-    if template.len() == 1 {
+    if template.len() == 1 || timing == PasteKeyTiming::None {
         return change_speed(p, &takers, template[0].1, (fit, None), KeyTiming::Maintain);
     }
     let src_pace = from.pace();
@@ -1218,14 +1218,14 @@ pub(super) fn paste(
         let frozen = raw_span == 0.0;
         let dst_span = if frozen { c.duration as f64 } else { raw_span };
         let scale = match timing {
-            KeyTiming::Maintain => 1.0,
-            KeyTiming::Stretch if ripple && !frozen && src_span > 0.0 => {
+            PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
+            PasteKeyTiming::Stretch if ripple && !frozen && src_span > 0.0 => {
                 let target_len = (from.duration as f64 * (dst_span / src_span))
                     .round()
                     .max(1.0);
                 target_len / from.duration.max(1) as f64
             }
-            KeyTiming::Stretch => c.duration as f64 / from.duration.max(1) as f64,
+            PasteKeyTiming::Stretch => c.duration as f64 / from.duration.max(1) as f64,
         };
         let mut map = vec![Section {
             at: 0,

@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::request::{ClipAttribute, KeyTiming};
+use vidcut_core::request::{ClipAttribute, PasteKeyTiming};
 
 use super::dialog;
 use super::workspace::Workspace;
@@ -55,7 +55,7 @@ pub struct AttributesDialog {
     clips: Vec<String>,
     paste: bool,
     picked: Vec<A>,
-    timing: KeyTiming,
+    timing: PasteKeyTiming,
     ripple: bool,
     hide: bool,
 }
@@ -64,12 +64,12 @@ pub struct AttributesDialog {
 pub struct PasteChoice {
     copy: u64,
     picked: Vec<A>,
-    timing: KeyTiming,
+    timing: PasteKeyTiming,
     ripple: bool,
     hide: bool,
 }
 
-fn paste_request(clips: &[String], picked: &[A], timing: KeyTiming, ripple: bool) -> Value {
+fn paste_request(clips: &[String], picked: &[A], timing: PasteKeyTiming, ripple: bool) -> Value {
     json!({
         "clips": clips,
         "attributes": picked,
@@ -192,7 +192,7 @@ impl Workspace {
                 clips,
                 paste: true,
                 picked: copied.picked.clone(),
-                timing: KeyTiming::Maintain,
+                timing: PasteKeyTiming::Maintain,
                 ripple: false,
                 hide: false,
             },
@@ -205,7 +205,7 @@ impl Workspace {
             clips,
             paste: false,
             picked: Vec::new(),
-            timing: KeyTiming::Maintain,
+            timing: PasteKeyTiming::Maintain,
             ripple: false,
             hide: false,
         });
@@ -248,14 +248,15 @@ impl Workspace {
                         dialog::switch(ui, |ui| {
                             ui.selectable_value(
                                 &mut d.timing,
-                                KeyTiming::Maintain,
+                                PasteKeyTiming::Maintain,
                                 "Maintain Timing",
                             );
                             ui.selectable_value(
                                 &mut d.timing,
-                                KeyTiming::Stretch,
+                                PasteKeyTiming::Stretch,
                                 "Stretch to Fit",
                             );
+                            ui.selectable_value(&mut d.timing, PasteKeyTiming::None, "None");
                         })
                     });
                 });
@@ -328,7 +329,7 @@ mod tests {
         let choice = PasteChoice {
             copy: 3,
             picked: vec![A::Flags, A::Speed],
-            timing: KeyTiming::Stretch,
+            timing: PasteKeyTiming::Stretch,
             ripple: true,
             hide: true,
         };
@@ -350,7 +351,7 @@ mod tests {
         };
         assert_eq!(instant_paste(Some(&shown_again), 3, &clips), None);
         assert_eq!(
-            paste_request(&clips, &[A::Flags], KeyTiming::Maintain, true)["ripple"],
+            paste_request(&clips, &[A::Flags], PasteKeyTiming::Maintain, true)["ripple"],
             json!(false)
         );
     }

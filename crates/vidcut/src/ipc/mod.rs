@@ -68,6 +68,15 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
     {
         return clear_route(&projects.to_vec(), options);
     }
+    if !options.headless
+        && let Some(scope) = match request {
+            Request::RegistersList { scope } => Some(*scope),
+            Request::RegistersClear { scope, .. } => Some(Some(*scope)),
+            _ => None,
+        }
+    {
+        return registers_route(project, options, scope);
+    }
     if request.is_projectless() {
         return Ok(Route::Headless);
     }
@@ -107,6 +116,45 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
             "{} needs a running vidcut GUI; start one with `vidcut` or `vidcut -p FILE`",
             request.method()
         ))),
+        [] => Ok(Route::Headless),
+        many => Err(Error::usage(format!(
+            "{} vidcut GUIs are running ({}); pick one with -p FILE or --instance PID",
+            many.len(),
+            many.iter()
+                .map(|i| i.pid.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+fn registers_route(
+    project: Option<&Path>,
+    options: &RouteOptions,
+    scope: Option<vidcut_core::registers::RegisterScope>,
+) -> Result<Route> {
+    if let Some(which) = &options.instance {
+        return find_explicit(which).map(Route::Instance);
+    }
+    let instances = registry::list();
+    if let Some(project) = project {
+        let want = vidcut_core::dirs::canonical(project).ok();
+        return match instances
+            .iter()
+            .find(|i| i.project.is_some() && i.project.as_deref() == want.as_deref())
+        {
+            Some(i) => Ok(Route::Instance(i.clone())),
+            None => Ok(Route::Headless),
+        };
+    }
+    let candidates: Vec<&Instance> = match scope {
+        Some(vidcut_core::registers::RegisterScope::Project) => {
+            instances.iter().filter(|i| i.project.is_some()).collect()
+        }
+        _ => instances.iter().collect(),
+    };
+    match candidates.as_slice() {
+        [one] => Ok(Route::Instance((*one).clone())),
         [] => Ok(Route::Headless),
         many => Err(Error::usage(format!(
             "{} vidcut GUIs are running ({}); pick one with -p FILE or --instance PID",

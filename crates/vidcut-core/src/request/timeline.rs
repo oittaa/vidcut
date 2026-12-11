@@ -278,17 +278,29 @@ pub enum ClipAttribute {
     DialogueLeveler,
 }
 
-/// Where `clip.paste_attributes` and `edit.change_speed` put the keyframes
-/// in each clip.
+/// Where `edit.change_speed` puts the keyframes in each clip.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyTiming {
     /// The same frames from the start of the clip (Maintain Timing).
     #[default]
     Maintain,
-    /// Stretch to Fit: in a paste, the same part of the length of the clip.
-    /// In a speed change, the same source frames.
+    /// Stretch to Fit: the same source frames.
     Stretch,
+}
+
+/// Where `clip.paste_attributes` and register pastes put the keyframes in each
+/// clip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteKeyTiming {
+    /// The same frames from the start of the clip (Maintain Timing).
+    #[default]
+    Maintain,
+    /// Stretch to Fit: the same part of the length of the clip.
+    Stretch,
+    /// Bake values at the clip's opening frame and paste without keyframes.
+    None,
 }
 
 /// Where `unique` puts the track and the place of a clip.

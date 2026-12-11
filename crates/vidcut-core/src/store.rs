@@ -23,7 +23,7 @@ use crate::model::{
 use crate::shared::SharedVec;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,7 +38,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -105,6 +105,10 @@ CREATE TABLE compounds (
 CREATE TABLE blobs (
     hash TEXT PRIMARY KEY,
     data BLOB NOT NULL
+);
+CREATE TABLE registers (
+    slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 1 AND 5),
+    data TEXT NOT NULL
 );
 CREATE TABLE history_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1103,6 +1107,67 @@ impl Store {
 
     pub fn compact(&self) -> Result<()> {
         self.history_db().compact()
+    }
+
+    pub fn registers(
+        &self,
+    ) -> Result<[Option<crate::registers::Register>; crate::registers::SLOTS]> {
+        self.with_conn(|conn| {
+            read_tx(conn, &self.path, |tx| {
+                let mut slots = crate::registers::empty_slots();
+                let mut stmt = tx
+                    .prepare_cached("SELECT slot, data FROM registers ORDER BY slot ASC")
+                    .map_err(|e| sqlite_err(&self.path, e))?;
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(|e| sqlite_err(&self.path, e))?;
+                for row in rows {
+                    let (slot, data) = row.map_err(|e| sqlite_err(&self.path, e))?;
+                    if let Ok(slot_u8) = u8::try_from(slot)
+                        && let Ok(idx) = crate::registers::check_slot(slot_u8)
+                    {
+                        let reg: crate::registers::Register = serde_json::from_str(&data)
+                            .map_err(|e| Error::invalid(format!("corrupt register {slot}: {e}")))?;
+                        slots[idx] = Some(reg);
+                    }
+                }
+                Ok(slots)
+            })
+        })
+    }
+
+    pub fn set_register(
+        &self,
+        slot: u8,
+        reg: Option<&crate::registers::Register>,
+    ) -> Result<[Option<crate::registers::Register>; crate::registers::SLOTS]> {
+        crate::registers::check_slot(slot)?;
+        self.with_conn(|conn| {
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| sqlite_err(&self.path, e))?;
+            match reg {
+                Some(r) => {
+                    let data = serde_json::to_string(r).map_err(json_err)?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO registers (slot, data) VALUES (?1, ?2)",
+                        params![i64::from(slot), data],
+                    )
+                    .map_err(|e| sqlite_err(&self.path, e))?;
+                }
+                None => {
+                    tx.execute(
+                        "DELETE FROM registers WHERE slot = ?1",
+                        params![i64::from(slot)],
+                    )
+                    .map_err(|e| sqlite_err(&self.path, e))?;
+                }
+            }
+            tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
+            settle(conn);
+            Ok(())
+        })?;
+        self.registers()
     }
 }
 
@@ -3400,5 +3465,44 @@ mod tests {
         assert!(absolute_elsewhere(r"C:\x\a.mp4"));
         assert!(absolute_elsewhere(r"\\server\share\a.mp4"));
         assert!(!absolute_elsewhere("/Users/x/a.mp4"));
+    }
+
+    #[test]
+    fn registers_persist_without_marking_external_dirty_and_reset_on_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let project = Project::new(Settings::default());
+        let store = Store::create(&path, &project).unwrap();
+        let reg = crate::registers::Register {
+            name: "Color Pass".into(),
+            clips: Vec::new(),
+            attributes: vec![crate::request::ClipAttribute::Opacity],
+            keyframes: crate::request::PasteKeyTiming::None,
+            ripple: false,
+            flags: vec!["blue".into()],
+            saved_at: Some(42),
+        };
+        let slots = store.set_register(3, Some(&reg)).unwrap();
+        assert_eq!(slots[2].as_ref(), Some(&reg));
+        store.close();
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.registers().unwrap()[2].as_ref(), Some(&reg));
+        let dirty: i64 = reopened
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT external_dirty FROM history_meta WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| sqlite_err(&path, e))
+            })
+            .unwrap();
+        assert_eq!(dirty, 0);
+        reopened.close();
+        let replaced = Store::replace(&path, &project).unwrap();
+        assert_eq!(
+            replaced.registers().unwrap(),
+            crate::registers::empty_slots()
+        );
     }
 }

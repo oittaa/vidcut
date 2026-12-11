@@ -247,7 +247,7 @@ pub struct Inspector {
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(super) seen: Option<(Vec<String>, Vec<String>)>,
+    pub(in crate::gui) seen: Option<(Vec<String>, Vec<String>)>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,
@@ -268,6 +268,7 @@ pub struct Inspector {
     pub(super) timeline: vidcut_core::model::TimelineSpace,
     pub(in crate::gui) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,
+    pub(in crate::gui) pinned: Option<String>,
 }
 
 impl Inspector {

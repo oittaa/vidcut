@@ -3530,6 +3530,7 @@ impl Workspace {
         if input.key_pressed(egui::Key::Escape) && self.inspector.stopping.is_none() {
             self.stop_tracks();
         }
+        self.register_and_pin_keys(fired);
         let Some((_, _, f)) = self.page_frames() else {
             return;
         };

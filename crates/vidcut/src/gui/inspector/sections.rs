@@ -955,8 +955,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn inspector_saw_selection(&mut self) {
-        let s = &self.snap.selection;
-        self.inspector.seen = Some((s.clips.clone(), s.cues.clone()));
+        self.inspector.seen = Some(self.inspector_selection());
     }
 
     pub(in crate::gui) fn inspect_audio_track(
@@ -966,6 +965,9 @@ impl Workspace {
     ) -> Result<(), String> {
         let next = match id {
             Some(id) => {
+                if self.inspector.pinned.is_some() {
+                    return Err("Inspector is pinned to a clip; unpin it first".into());
+                }
                 let p = self.project_shared().ok_or("Open a project first")?;
                 let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
                 if !t.has_sound() {
@@ -984,6 +986,8 @@ impl Workspace {
     }
 
     pub(super) fn follow_selection(&mut self) {
+        self.prune_pinned();
+        let pinned = self.inspector.pinned.is_some();
         let picked = self.mixer.picked_track.take();
         let next = next_audio_track(
             picked,
@@ -995,16 +999,17 @@ impl Workspace {
                     .is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
             },
         );
-        if let Some(id) = next {
+        if let Some(id) = next
+            && !pinned
+        {
             self.inspector.audio_track = Some(id);
             self.close_track_form();
         }
-        let s = &self.snap.selection;
-        let now = (s.clips.clone(), s.cues.clone());
+        let now = self.inspector_selection();
         if self.inspector.seen.as_ref() == Some(&now) {
             return;
         }
-        if self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
+        if !pinned && self.inspector.seen.is_some() && (!now.0.is_empty() || !now.1.is_empty()) {
             self.inspector.audio_track = None;
         }
         let title = self.project_shared().and_then(|p| {
@@ -1018,7 +1023,7 @@ impl Workspace {
         });
         if let Some(id) = title {
             self.inspect_title(&id, false);
-        } else if let Some(id) = now.1.first().cloned() {
+        } else if !pinned && let Some(id) = now.1.first().cloned() {
             self.inspect_cue(&id, false);
         } else {
             self.close_forms();
@@ -1068,7 +1073,7 @@ impl Workspace {
         let mut acts = Vec::new();
         self.settle_tabs(&chosen, &sounds);
         let shared = self.project_shared();
-        if self.timeline.track_dialog.is_some() {
+        if self.timeline.track_dialog.is_some() || self.inspector.pinned.is_some() {
             self.inspector.audio_track = None;
         }
         if let Some(id) = &self.inspector.audio_track
@@ -1146,7 +1151,9 @@ impl Workspace {
             .unwrap_or(Tab::Video);
         if let (Some(p), Some(first)) = (&shared, first) {
             ui.horizontal(|ui| {
-                if let Some(tid) = clip_audio_track.as_ref() {
+                if let Some(tid) = clip_audio_track.as_ref()
+                    && self.inspector.pinned.is_none()
+                {
                     dialog::switch(ui, |ui| {
                         let _ = ui.add(egui::Button::selectable(true, "Clip"));
                         if ui.add(egui::Button::selectable(false, "Track")).clicked() {
@@ -1155,6 +1162,27 @@ impl Workspace {
                     });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let pinned = self.inspector.pinned.is_some();
+                    if ui
+                        .add(egui::Button::selectable(
+                            pinned,
+                            egui_phosphor::regular::PUSH_PIN,
+                        ))
+                        .on_hover_text(if pinned {
+                            "Unpin Inspector"
+                        } else {
+                            "Pin Inspector"
+                        })
+                        .clicked()
+                    {
+                        self.send(
+                            "gui.inspector.pin",
+                            json!({
+                                "clip": (!pinned).then_some(first.id.as_str()),
+                                "pinned": !pinned,
+                            }),
+                        );
+                    }
                     if chosen.len() > 1 {
                         ui.label(dim(format!("{} clips selected", chosen.len())));
                     }
@@ -1180,9 +1208,17 @@ impl Workspace {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
-                let titled = (first.is_none() || tab == Tab::Video) && self.title_form(ui);
-                let forms =
-                    titled | self.cue_form(ui) | self.track_form(ui) | self.transition_form(ui);
+                let pinned = self.inspector.pinned.is_some();
+                let show_title = !pinned
+                    || (self.timeline.title_dialog.as_ref())
+                        .is_some_and(|d| Some(d.clip()) == self.inspector.pinned.as_deref());
+                let titled =
+                    show_title && (first.is_none() || tab == Tab::Video) && self.title_form(ui);
+                let forms = if pinned {
+                    titled
+                } else {
+                    titled | self.cue_form(ui) | self.track_form(ui) | self.transition_form(ui)
+                };
                 let (Some(p), Some(first)) = (&shared, first) else {
                     if shared.is_some() && !forms {
                         ui.label(dim("Select a clip or audio track"));

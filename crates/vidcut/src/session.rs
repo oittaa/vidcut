@@ -386,6 +386,91 @@ pub fn run_with(
                 "path": path,
             }))
         }
+        Request::RegistersList { scope } => {
+            let store = match scope {
+                Some(vidcut_core::registers::RegisterScope::Global) => None,
+                Some(vidcut_core::registers::RegisterScope::Project) => Some(open(project)?),
+                None => project.map(Store::open).transpose()?,
+            };
+            answer(crate::registers::list(
+                store.as_ref(),
+                *scope,
+                &crate::paths::config_dir(),
+            )?)
+        }
+        Request::RegistersSave {
+            slot,
+            scope,
+            clip,
+            name,
+            attributes,
+            keyframes,
+            ripple,
+        } => {
+            let store = open(project)?;
+            let editor = store.load_project()?;
+            let Some(clip_ref) = clip.as_ref() else {
+                return Err(Error::usage("headless registers.save requires `clip`"));
+            };
+            let clip_id = vidcut_core::editor::resolve_clip(editor.project(), clip_ref, None)?;
+            let (reply, _) = crate::registers::save(
+                Some(&store),
+                editor.project(),
+                &crate::paths::config_dir(),
+                *slot,
+                *scope,
+                &clip_id,
+                name.clone(),
+                attributes.clone(),
+                keyframes.unwrap_or_default(),
+                ripple.unwrap_or(false),
+                envelope.dry_run,
+            )?;
+            let mut r = answer(reply);
+            r.dry_run = envelope.dry_run;
+            r
+        }
+        Request::RegistersPaste {
+            slot,
+            scope,
+            clips,
+            attributes,
+            keyframes,
+            ripple,
+        } => {
+            let store = open(project)?;
+            let env = AvEnv::for_project(store.path());
+            let (next, meta) = crate::registers::paste_envelope(
+                Some(&store),
+                &crate::paths::config_dir(),
+                (envelope.if_rev, envelope.dry_run, envelope.client),
+                *slot,
+                *scope,
+                clips.clone(),
+                attributes.as_deref(),
+                *keyframes,
+                *ripple,
+            )?;
+            let mut resp = store.transact(|editor| editor.apply(next, &env, None))?;
+            resp.result = meta;
+            resp
+        }
+        Request::RegistersClear { slot, scope } => {
+            let store = match scope {
+                vidcut_core::registers::RegisterScope::Project => Some(open(project)?),
+                vidcut_core::registers::RegisterScope::Global => None,
+            };
+            let (reply, _) = crate::registers::clear(
+                store.as_ref(),
+                &crate::paths::config_dir(),
+                *slot,
+                *scope,
+                envelope.dry_run,
+            )?;
+            let mut r = answer(reply);
+            r.dry_run = envelope.dry_run;
+            r
+        }
         Request::EncodersList { refresh } => {
             let detected = export::detected(*refresh);
             let mut answer_json = json!(detected);

@@ -219,6 +219,7 @@ pub struct Workspace {
     pub(super) saved_layouts: Vec<String>,
     pub(super) layout_pool_sync: bool,
     pub(super) palette: super::palette::PaletteState,
+    pub(super) registers_dialog: Option<super::registers::RegistersDialog>,
 }
 
 const ALONE: [&str; 11] = [
@@ -437,6 +438,7 @@ impl Workspace {
             saved_layouts: vidcut_core::layouts::list(),
             layout_pool_sync: active_preset.is_some(),
             palette: Default::default(),
+            registers_dialog: None,
         };
         if let Some(preset) = active_preset.as_ref() {
             ws.apply_layout(preset, false);
@@ -811,9 +813,82 @@ impl Workspace {
                 live::GuiChange::LayoutReset => {
                     self.reset_layout();
                 }
+                live::GuiChange::InspectorPin(clip) => {
+                    self.inspector.pinned =
+                        clip.filter(|id| self.project().is_some_and(|p| p.clip(id).is_some()));
+                    self.inspector.seen = None;
+                    if let Some(pinned) = self.inspector.pinned.clone() {
+                        self.inspector.audio_track = None;
+                        self.close_cue_form();
+                        self.close_track_form();
+                        if self
+                            .timeline
+                            .title_dialog
+                            .as_ref()
+                            .is_some_and(|d| d.clip() != pinned)
+                        {
+                            self.close_title_form();
+                        }
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    pub(in crate::gui) fn valid_pinned_clip(&self) -> Option<String> {
+        let id = self.inspector.pinned.as_ref()?;
+        self.project()?.clip(id).map(|_| id.clone())
+    }
+
+    pub(in crate::gui) fn prune_pinned(&mut self) {
+        if self.inspector.pinned.is_some() && self.valid_pinned_clip().is_none() {
+            self.inspector.pinned = None;
+            self.inspector.seen = None;
+        }
+    }
+
+    pub(in crate::gui) fn sync_snapshot(&mut self) {
+        self.snap = self.live.snapshot();
+        if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
+            let path = self.snap.project.as_ref().map(|p| p.path.clone());
+            self.inspector.pinned = None;
+            self.inspector.seen = None;
+            self.timeline.switch_project(path);
+            self.effects_page.switch_project();
+            self.export.switch_project();
+        }
+        self.prune_pinned();
+    }
+
+    pub(super) fn register_and_pin_keys(&mut self, fired: &Fired) {
+        if self.snap.project.is_none() {
+            return;
+        }
+        let not_export = self.effects_page.page != Page::Export;
+        if fired.pressed(Action::PasteAttributes)
+            && not_export
+            && !self.snap.selection.clips.is_empty()
+        {
+            self.open_paste_attributes(self.snap.selection.clips.clone());
+        }
+        if fired.pressed(Action::SaveToRegister)
+            && not_export
+            && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip().is_some())
+        {
+            self.open_registers(super::registers::RegisterMode::Save);
+        }
+        if fired.pressed(Action::PasteFromRegister)
+            && not_export
+            && !self.snap.selection.clips.is_empty()
+        {
+            self.open_registers(super::registers::RegisterMode::Paste);
+        }
+        if fired.pressed(Action::PinInspector)
+            && (self.valid_pinned_clip().is_some() || !self.snap.selection.clips.is_empty())
+        {
+            self.send("gui.inspector.pin", json!({}));
+        }
     }
 
     pub fn close_panel(&mut self, panel: vidcut_core::request::GuiPanel) {
@@ -1165,6 +1240,7 @@ impl Workspace {
             active_layout: self.active_layout.clone(),
             layout_modified: self.layout_modified(),
             saved_layouts: self.saved_layouts.clone(),
+            pinned_clip: self.valid_pinned_clip(),
             layout_snapshot: self.capture_layout(),
         }
     }
@@ -1938,6 +2014,33 @@ impl Workspace {
                 if ui.add_enabled(pasted && !export, paste).clicked() {
                     self.open_paste_attributes(clips.clone());
                 }
+                let save_reg = egui::Button::new("Save to Register…").shortcut_text(
+                    (self.snap.bindings)
+                        .first(Action::SaveToRegister)
+                        .unwrap_or_default(),
+                );
+                if ui
+                    .add_enabled(
+                        (!clips.is_empty() || self.valid_pinned_clip().is_some())
+                            && !export
+                            && self.snap.project.is_some(),
+                        save_reg,
+                    )
+                    .clicked()
+                {
+                    self.open_registers(super::registers::RegisterMode::Save);
+                }
+                let paste_reg = egui::Button::new("Paste from Register…").shortcut_text(
+                    (self.snap.bindings)
+                        .first(Action::PasteFromRegister)
+                        .unwrap_or_default(),
+                );
+                if ui
+                    .add_enabled(!clips.is_empty() && !export, paste_reg)
+                    .clicked()
+                {
+                    self.open_registers(super::registers::RegisterMode::Paste);
+                }
                 let remove = egui::Button::new("Remove Attributes…");
                 if ui
                     .add_enabled(!clips.is_empty() && !export, remove)
@@ -2413,6 +2516,7 @@ impl Workspace {
             || self.select_tool_open()
             || self.effects_search_open()
             || self.layout_save.is_some()
+            || self.registers_dialog.is_some()
             || self.palette.open
             || self
                 .mixer
@@ -2707,12 +2811,7 @@ impl Workspace {
             }
         }
         self.multicam_keys(fired);
-        if fired.pressed(Action::PasteAttributes)
-            && self.effects_page.page != Page::Export
-            && !self.snap.selection.clips.is_empty()
-        {
-            self.open_paste_attributes(self.snap.selection.clips.clone());
-        }
+        self.register_and_pin_keys(fired);
 
         let dynamic = self.timeline.dynamic.is_some();
         let trimming = dynamic && self.dynamic_target().is_some();
@@ -3730,7 +3829,7 @@ impl Workspace {
         if !std::mem::take(&mut self.second_drawn) {
             self.second_window.close();
         }
-        self.snap = self.live.snapshot();
+        self.sync_snapshot();
         self.shots_want = None;
         self.curve_hist_want = None;
         self.other_want = None;
@@ -3744,12 +3843,6 @@ impl Workspace {
         {
             theme::apply(&ctx, &self.snap.theme);
             self.theme = Some(self.snap.theme.clone());
-        }
-        if self.snap.project.as_ref().map(|p| &p.path) != self.timeline.project.as_ref() {
-            let path = self.snap.project.as_ref().map(|p| p.path.clone());
-            self.timeline.switch_project(path);
-            self.effects_page.switch_project();
-            self.export.switch_project();
         }
         let sel = &self.snap.selection;
         if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
@@ -3840,6 +3933,7 @@ impl Workspace {
         self.sync_clips_window(&ctx);
         self.effects_search_window(&ctx);
         self.attributes_window(&ctx);
+        self.registers_window(&ctx);
         self.layout_save_window(&ctx);
         self.palette_window(&ctx);
         let panel = theme::colors().panel;

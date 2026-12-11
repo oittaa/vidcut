@@ -240,6 +240,16 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let env = AvEnv::new();
     let powergrades = Arc::new(env.load_powergrades().unwrap_or_default());
     let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
+    let registers_dir: Arc<Path> = Arc::from(
+        config
+            .registers_dir
+            .unwrap_or_else(crate::paths::config_dir),
+    );
+    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, &registers_dir);
+    let registers = Arc::new(snapshot::RegistersSnapshot {
+        project: proj_regs,
+        global: glob_regs,
+    });
     let preferences = crate::preferences::path();
     if let Some(dir) = preferences.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -323,6 +333,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         powergrades,
         powergrades_dir,
         powergrades_stamp: None,
+        registers_dir,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
         thumbs_on: prefs.thumbnails.disk_cache,
@@ -387,6 +398,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         after_tracks: Vec::new(),
         masks_failed: Lru::new(),
         audio_noticed: None,
+        registers,
         playing: false,
         waits: Vec::new(),
         next_capture: 1,
