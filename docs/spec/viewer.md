@@ -82,10 +82,11 @@
   - In vidcut, Play Reverse or Play Forward is lit while the viewer plays in its direction.
 - §11 gives the keys.
 - J/K/L shuttle (pp. 696, 871; D54):
-  - Each repeated J or L multiplies the speed by the Shuttle Step preference (default 2×), up to 64×.
-  - Holding J or L alone for 0.5 s ramps speed continuously when Shuttle Hold Ramp is on, returning on release.
+  - Each repeated J or L makes the speed higher, from 2× to 64×.
   - K held with J or L plays slowly.
   - K held with a tap of J or L steps a frame.
+  - vidcut: each repeated J or L multiplies the speed by the Shuttle Step preference (default 2×), up to 64×.
+  - vidcut: holding J or L alone for 0.5 s ramps speed continuously when Shuttle Hold Ramp is on, returning on release (deviation X26).
 - Ctrl+/ loops playback (D51).
 - A drag on the jog control scrubs finely (p. 640, D97).
   - The Jog control is on the viewer transport, before Previous.
@@ -385,7 +386,8 @@
   - vidcut: the sound plays slowed, with its pitch kept, as at any speed other than 1×. It does so forward and backward, on every system.
   - vidcut: Sound preferences choose Audio at Speed (Speech, Spectral or Varispeed), Shuttle Hold Ramp and Shuttle Step (1.25 to 8).
   - Play Slow (Shift+K) at 0.5x keeps the pitch, forward and backward, also on Windows.
-  - The repeats of a held key are not presses. With Shuttle Hold Ramp off, L held alone plays at 1×.
+  - The repeats of a held key are not presses. L held alone plays at 1×.
+  - vidcut: with Shuttle Hold Ramp on, holding J or L alone ramps speed (deviation X26).
 - **D60. The Duration field** (§4.4; p. 693).
   - A number alone is frames (`48`). It is not digits that fill a timecode, as in the timecode field (§4.3).
   - A timecode, or a time with a unit (`00:00:02:00`, `2s`), is that duration.

@@ -392,7 +392,8 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 ## X26. Holding J or L ramps shuttle speed continuously
 
 - **Resolve:**
-  - Holding J or L alone plays at constant −1× or 1× speed (p. 730).
+  - Pressing J or L plays at −1× or 1× speed, and pressing J or L again increases speed (p. 871).
+  - Holding J or L alone stays at −1× or 1× speed (D54; the manual does not state hold behavior).
 - **vidcut:**
   - `shuttle_ramp` defaults to `true`.
   - Holding J or L longer than 0.5 s ramps playback speed continuously up to 64×, returning smoothly on release.

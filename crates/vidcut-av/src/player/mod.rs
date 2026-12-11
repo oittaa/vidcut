@@ -603,11 +603,11 @@ impl Shared {
         else {
             return SmoothSpeed::Paused;
         };
-        if old_speed.signum() != speed.signum() || (speed.abs() - 1.0).abs() < 1e-6 {
-            return SmoothSpeed::Restart;
-        }
         if (speed - old_speed).abs() < 1e-6 {
             return SmoothSpeed::Updated;
+        }
+        if old_speed.signum() != speed.signum() || (speed.abs() - 1.0).abs() < 1e-6 {
+            return SmoothSpeed::Restart;
         }
         ctl.motion = 0.0;
         ctl.followed = false;
