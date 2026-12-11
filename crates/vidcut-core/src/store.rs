@@ -1109,9 +1109,9 @@ impl Store {
         self.history_db().compact()
     }
 
-    pub fn registers(
-        &self,
-    ) -> Result<[Option<crate::registers::Register>; crate::registers::SLOTS]> {
+    /// The project registers. A slot whose data does not parse reads as
+    /// [`Slot::Unreadable`](crate::registers::Slot) and does not hide the others.
+    pub fn registers(&self) -> Result<crate::registers::Slots> {
         self.with_conn(|conn| {
             read_tx(conn, &self.path, |tx| {
                 let mut slots = crate::registers::empty_slots();
@@ -1126,9 +1126,7 @@ impl Store {
                     if let Ok(slot_u8) = u8::try_from(slot)
                         && let Ok(idx) = crate::registers::check_slot(slot_u8)
                     {
-                        let reg: crate::registers::Register = serde_json::from_str(&data)
-                            .map_err(|e| Error::invalid(format!("corrupt register {slot}: {e}")))?;
-                        slots[idx] = Some(reg);
+                        slots[idx] = crate::registers::Slot::parse(&data);
                     }
                 }
                 Ok(slots)
@@ -1140,7 +1138,7 @@ impl Store {
         &self,
         slot: u8,
         reg: Option<&crate::registers::Register>,
-    ) -> Result<[Option<crate::registers::Register>; crate::registers::SLOTS]> {
+    ) -> Result<crate::registers::Slots> {
         crate::registers::check_slot(slot)?;
         self.with_conn(|conn| {
             let tx = conn
@@ -3483,10 +3481,10 @@ mod tests {
             saved_at: Some(42),
         };
         let slots = store.set_register(3, Some(&reg)).unwrap();
-        assert_eq!(slots[2].as_ref(), Some(&reg));
+        assert_eq!(slots[2].register(), Some(&reg));
         store.close();
         let reopened = Store::open(&path).unwrap();
-        assert_eq!(reopened.registers().unwrap()[2].as_ref(), Some(&reg));
+        assert_eq!(reopened.registers().unwrap()[2].register(), Some(&reg));
         let dirty: i64 = reopened
             .with_conn(|conn| {
                 conn.query_row(
@@ -3504,5 +3502,41 @@ mod tests {
             replaced.registers().unwrap(),
             crate::registers::empty_slots()
         );
+    }
+
+    #[test]
+    fn unreadable_project_register_does_not_hide_others_and_can_be_cleared() {
+        use crate::registers::Slot;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &Project::new(Settings::default())).unwrap();
+        let reg = crate::registers::Register {
+            name: "Look".into(),
+            clips: Vec::new(),
+            attributes: vec![crate::request::ClipAttribute::Opacity],
+            keyframes: crate::request::PasteKeyTiming::Maintain,
+            ripple: false,
+            flags: Vec::new(),
+            saved_at: None,
+        };
+        store.set_register(1, Some(&reg)).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO registers (slot, data) VALUES (2, '{\"name\": 7}')",
+                    [],
+                )
+                .map_err(|e| sqlite_err(&path, e))
+            })
+            .unwrap();
+
+        let slots = store.registers().unwrap();
+        assert_eq!(slots[0], Slot::Filled(reg.clone()));
+        assert!(matches!(slots[1], Slot::Unreadable(_)));
+        assert_eq!(slots[2], Slot::Empty);
+
+        let cleared = store.set_register(2, None).unwrap();
+        assert_eq!(cleared[0], Slot::Filled(reg));
+        assert_eq!(cleared[1], Slot::Empty);
     }
 }

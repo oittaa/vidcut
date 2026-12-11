@@ -56,6 +56,7 @@ impl Workspace {
         if self.effects_page.page == Page::Export {
             return;
         }
+        self.send("registers.list", json!({}));
         self.registers_dialog = Some(RegistersDialog {
             mode,
             scope: RegisterScope::Project,
@@ -199,6 +200,9 @@ impl Workspace {
                                 s.attributes.len(),
                                 timing_label(s.keyframes)
                             )));
+                        } else if s.error.is_some() {
+                            ui.label(dim("Unreadable"));
+                            ui.label("");
                         } else {
                             ui.label(dim("Empty"));
                             ui.label("");
@@ -218,7 +222,8 @@ impl Workspace {
                             }
                             if ui
                                 .add_enabled(
-                                    s.filled && (d.scope == RegisterScope::Global || project_open),
+                                    (s.filled || s.error.is_some())
+                                        && (d.scope == RegisterScope::Global || project_open),
                                     egui::Button::new("Clear"),
                                 )
                                 .clicked()

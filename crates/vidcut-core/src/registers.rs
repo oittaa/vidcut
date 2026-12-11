@@ -45,15 +45,68 @@ pub struct RegisterSummary {
     pub keyframes: PasteKeyTiming,
     pub ripple: bool,
     pub saved_at: Option<i64>,
+    /// Why a stored slot could not be read. Saving or clearing the slot
+    /// replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct StoredGlobals {
-    slots: [Option<Register>; SLOTS],
+/// One register slot as read from storage.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Slot {
+    #[default]
+    Empty,
+    Filled(Register),
+    /// Stored data that does not parse, with the reason.
+    Unreadable(String),
 }
 
-pub fn empty_slots() -> [Option<Register>; SLOTS] {
-    [None, None, None, None, None]
+pub type Slots = [Slot; SLOTS];
+
+impl Slot {
+    pub fn parse(data: &str) -> Self {
+        match serde_json::from_str(data) {
+            Ok(reg) => Self::Filled(reg),
+            Err(e) => Self::Unreadable(e.to_string()),
+        }
+    }
+
+    fn from_value(raw: &Value) -> Self {
+        match raw {
+            Value::Null => Self::Empty,
+            v => match Register::deserialize(v) {
+                Ok(reg) => Self::Filled(reg),
+                Err(e) => Self::Unreadable(e.to_string()),
+            },
+        }
+    }
+
+    pub fn register(&self) -> Option<&Register> {
+        match self {
+            Self::Filled(reg) => Some(reg),
+            _ => None,
+        }
+    }
+
+    /// The register in slot `slot` (1-based), or why there is none.
+    pub fn need(&self, slot: u8) -> Result<&Register> {
+        match self {
+            Self::Filled(reg) => Ok(reg),
+            Self::Empty => Err(Error::not_found(format!("register {slot} is empty"))),
+            Self::Unreadable(e) => Err(Error::invalid(format!(
+                "register {slot} is unreadable ({e}); save or clear it to replace it"
+            ))),
+        }
+    }
+}
+
+pub fn empty_slots() -> Slots {
+    Default::default()
+}
+
+/// Every slot unreadable for the same reason, e.g. when its storage fails.
+pub fn unreadable_slots(why: &str) -> Slots {
+    std::array::from_fn(|_| Slot::Unreadable(why.to_string()))
 }
 
 pub fn check_slot(slot: u8) -> Result<usize> {
@@ -69,44 +122,56 @@ pub fn global_path(config_dir: &Path) -> PathBuf {
     config_dir.join("registers.json")
 }
 
-pub fn load_global(config_dir: &Path) -> Result<[Option<Register>; SLOTS]> {
-    let path = global_path(config_dir);
-    let text = match std::fs::read_to_string(&path) {
+/// The raw JSON of each slot of `registers.json`: `null` for empty. A file
+/// that is not a JSON object with `slots` reads as all slots unreadable.
+fn read_raw(path: &Path) -> Result<std::result::Result<[Value; SLOTS], String>> {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty_slots()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Ok(Default::default())),
         Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
     };
-    let parsed: StoredGlobals = serde_json::from_str(&text)
-        .map_err(|e| Error::invalid(format!("{}: invalid registers ({e})", path.display())))?;
-    Ok(parsed.slots)
+    let parsed: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => return Ok(Err(format!("invalid registers file ({e})"))),
+    };
+    let Some(list) = parsed.get("slots").and_then(Value::as_array) else {
+        return Ok(Err("invalid registers file (no `slots` list)".into()));
+    };
+    Ok(Ok(std::array::from_fn(|i| {
+        list.get(i).cloned().unwrap_or_default()
+    })))
 }
 
-pub fn save_global(
-    config_dir: &Path,
-    slot: u8,
-    reg: Option<&Register>,
-) -> Result<[Option<Register>; SLOTS]> {
+pub fn load_global(config_dir: &Path) -> Result<Slots> {
+    Ok(match read_raw(&global_path(config_dir))? {
+        Ok(raw) => raw.each_ref().map(Slot::from_value),
+        Err(why) => unreadable_slots(&why),
+    })
+}
+
+/// Sets one slot of `registers.json` (`None` clears it) and returns the slots
+/// after the change. A lock file beside it serializes writers across
+/// processes, and other slots keep their stored JSON, readable or not. A file
+/// that does not parse at all is replaced.
+pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
     let idx = check_slot(slot)?;
-    let mut slots = load_global(config_dir)?;
-    slots[idx] = reg.cloned();
     let path = global_path(config_dir);
-    let parent = path.parent().unwrap_or(config_dir);
-    std::fs::create_dir_all(parent)
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
-    let stored = StoredGlobals {
-        slots: slots.clone(),
+    let failed = |e: &dyn std::fmt::Display| Error::internal(format!("{}: {e}", path.display()));
+    std::fs::create_dir_all(config_dir).map_err(|e| failed(&e))?;
+    let _held = crate::temp::lock(&path).map_err(|e| failed(&e))?;
+    let mut raw = read_raw(&path)?.unwrap_or_default();
+    raw[idx] = match reg {
+        Some(r) => serde_json::to_value(r).map_err(|e| Error::internal(e.to_string()))?,
+        None => Value::Null,
     };
-    let json = serde_json::to_vec_pretty(&stored).map_err(|e| Error::internal(e.to_string()))?;
-    let (temp, mut file) = crate::temp::file(&path)
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
-    file.write_all(&json)
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
-    file.sync_all()
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    let json = serde_json::to_vec_pretty(&json!({ "slots": raw }))
+        .map_err(|e| Error::internal(e.to_string()))?;
+    let (temp, mut file) = crate::temp::file(&path).map_err(|e| failed(&e))?;
+    file.write_all(&json).map_err(|e| failed(&e))?;
+    file.sync_all().map_err(|e| failed(&e))?;
     drop(file);
-    temp.keep(&path)
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
-    Ok(slots)
+    temp.keep(&path).map_err(|e| failed(&e))?;
+    Ok(raw.each_ref().map(Slot::from_value))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -219,22 +284,12 @@ pub fn capture(
     })
 }
 
-pub fn summaries(scope: RegisterScope, slots: &[Option<Register>; SLOTS]) -> Vec<RegisterSummary> {
+pub fn summaries(scope: RegisterScope, slots: &Slots) -> Vec<RegisterSummary> {
     slots
         .iter()
         .enumerate()
-        .map(|(i, slot)| match slot {
-            Some(r) => RegisterSummary {
-                slot: (i + 1) as u8,
-                scope,
-                filled: true,
-                name: r.name.clone(),
-                attributes: r.attributes.clone(),
-                keyframes: r.keyframes,
-                ripple: r.ripple,
-                saved_at: r.saved_at,
-            },
-            None => RegisterSummary {
+        .map(|(i, slot)| {
+            let blank = RegisterSummary {
                 slot: (i + 1) as u8,
                 scope,
                 filled: false,
@@ -243,17 +298,34 @@ pub fn summaries(scope: RegisterScope, slots: &[Option<Register>; SLOTS]) -> Vec
                 keyframes: PasteKeyTiming::Maintain,
                 ripple: false,
                 saved_at: None,
-            },
+                error: None,
+            };
+            match slot {
+                Slot::Filled(r) => RegisterSummary {
+                    filled: true,
+                    name: r.name.clone(),
+                    attributes: r.attributes.clone(),
+                    keyframes: r.keyframes,
+                    ripple: r.ripple,
+                    saved_at: r.saved_at,
+                    ..blank
+                },
+                Slot::Empty => blank,
+                Slot::Unreadable(why) => RegisterSummary {
+                    error: Some(why.clone()),
+                    ..blank
+                },
+            }
         })
         .collect()
 }
 
-pub fn list_json(scope: RegisterScope, slots: &[Option<Register>; SLOTS]) -> Value {
+pub fn list_json(scope: RegisterScope, slots: &Slots) -> Value {
     let entries: Vec<Value> = summaries(scope, slots)
         .into_iter()
         .zip(slots.iter())
         .map(|(s, raw)| {
-            json!({
+            let mut entry = json!({
                 "slot": s.slot,
                 "scope": s.scope,
                 "filled": s.filled,
@@ -261,9 +333,13 @@ pub fn list_json(scope: RegisterScope, slots: &[Option<Register>; SLOTS]) -> Val
                 "attributes": s.attributes,
                 "keyframes": s.keyframes,
                 "ripple": s.ripple,
-                "flags": raw.as_ref().map(|r| &r.flags).unwrap_or(&Vec::new()),
+                "flags": raw.register().map(|r| &r.flags).unwrap_or(&Vec::new()),
                 "saved_at": s.saved_at,
-            })
+            });
+            if let Some(why) = &s.error {
+                entry["error"] = json!(why);
+            }
+            entry
         })
         .collect();
     Value::Array(entries)
@@ -322,11 +398,73 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let saved = save_global(dir.path(), 2, Some(&reg)).unwrap();
-        assert_eq!(saved[1].as_ref().unwrap().name, "Grade Look");
+        assert_eq!(saved[1].register().unwrap().name, "Grade Look");
         let reloaded = load_global(dir.path()).unwrap();
-        assert_eq!(reloaded[1].as_ref(), Some(&reg));
+        assert_eq!(reloaded[1].register(), Some(&reg));
         let cleared = save_global(dir.path(), 2, None).unwrap();
-        assert!(cleared[1].is_none());
+        assert_eq!(cleared[1], Slot::Empty);
+    }
+
+    fn plain(name: &str) -> Register {
+        Register {
+            name: name.into(),
+            clips: Vec::new(),
+            attributes: vec![ClipAttribute::Opacity],
+            keyframes: PasteKeyTiming::Maintain,
+            ripple: false,
+            flags: Vec::new(),
+            saved_at: None,
+        }
+    }
+
+    #[test]
+    fn unreadable_global_slot_stays_reported_until_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            global_path(dir.path()),
+            r#"{"slots": [null, {"name": 7}, null, null, null]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            load_global(dir.path()).unwrap()[1],
+            Slot::Unreadable(_)
+        ));
+
+        let saved = save_global(dir.path(), 1, Some(&plain("A"))).unwrap();
+        assert_eq!(saved[0], Slot::Filled(plain("A")));
+        assert!(matches!(saved[1], Slot::Unreadable(_)));
+
+        let cleared = save_global(dir.path(), 2, None).unwrap();
+        assert_eq!(cleared[1], Slot::Empty);
+        assert_eq!(
+            load_global(dir.path()).unwrap()[0],
+            Slot::Filled(plain("A"))
+        );
+    }
+
+    #[test]
+    fn invalid_global_file_reads_unreadable_and_save_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(global_path(dir.path()), "not json").unwrap();
+        let loaded = load_global(dir.path()).unwrap();
+        assert!(loaded.iter().all(|s| matches!(s, Slot::Unreadable(_))));
+
+        let saved = save_global(dir.path(), 3, Some(&plain("B"))).unwrap();
+        assert_eq!(saved[0], Slot::Empty);
+        assert_eq!(saved[2], Slot::Filled(plain("B")));
+    }
+
+    #[test]
+    fn summary_reports_unreadable_slot_as_unfilled_with_error() {
+        let mut slots = empty_slots();
+        slots[0] = Slot::Unreadable("bad".into());
+        let s = &summaries(RegisterScope::Global, &slots)[0];
+        assert!(!s.filled);
+        assert_eq!(s.error.as_deref(), Some("bad"));
+        assert_eq!(
+            list_json(RegisterScope::Global, &slots)[0]["error"],
+            json!("bad")
+        );
     }
 
     #[test]

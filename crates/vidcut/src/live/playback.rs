@@ -79,6 +79,7 @@ impl Live {
         self.duck_failed.clear();
         self.remember_recent(path);
         self.register();
+        self.refresh_registers();
         self.project_changed(None);
         Ok(())
     }
@@ -106,7 +107,6 @@ impl Live {
             self.playheads.clear();
             self.open_timeline = None;
             crate::env::sync_project_fonts(None);
-            self.refresh_registers();
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -149,7 +149,6 @@ impl Live {
         if let Some(msg) = pg_err {
             self.notice(msg, true);
         }
-        self.refresh_registers();
         let history = match self.project.as_mut().map(OpenProject::steps) {
             Some(Ok(steps)) => Arc::new(steps),
             Some(Err(e)) => {
