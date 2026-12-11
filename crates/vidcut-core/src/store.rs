@@ -1109,8 +1109,6 @@ impl Store {
         self.history_db().compact()
     }
 
-    /// The project registers. A slot whose data does not parse reads as
-    /// [`Slot::Unreadable`](crate::registers::Slot) and does not hide the others.
     pub fn registers(&self) -> Result<crate::registers::Slots> {
         self.with_conn(|conn| {
             read_tx(conn, &self.path, |tx| {

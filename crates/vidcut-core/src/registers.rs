@@ -45,19 +45,15 @@ pub struct RegisterSummary {
     pub keyframes: PasteKeyTiming,
     pub ripple: bool,
     pub saved_at: Option<i64>,
-    /// Why a stored slot could not be read. Saving or clearing the slot
-    /// replaces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// One register slot as read from storage.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Slot {
     #[default]
     Empty,
     Filled(Register),
-    /// Stored data that does not parse, with the reason.
     Unreadable(String),
 }
 
@@ -88,7 +84,6 @@ impl Slot {
         }
     }
 
-    /// The register in slot `slot` (1-based), or why there is none.
     pub fn need(&self, slot: u8) -> Result<&Register> {
         match self {
             Self::Filled(reg) => Ok(reg),
@@ -104,7 +99,6 @@ pub fn empty_slots() -> Slots {
     Default::default()
 }
 
-/// Every slot unreadable for the same reason, e.g. when its storage fails.
 pub fn unreadable_slots(why: &str) -> Slots {
     std::array::from_fn(|_| Slot::Unreadable(why.to_string()))
 }
@@ -122,8 +116,6 @@ pub fn global_path(config_dir: &Path) -> PathBuf {
     config_dir.join("registers.json")
 }
 
-/// The raw JSON of each slot of `registers.json`: `null` for empty. A file
-/// that is not a JSON object with `slots` reads as all slots unreadable.
 fn read_raw(path: &Path) -> Result<std::result::Result<[Value; SLOTS], String>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -149,10 +141,6 @@ pub fn load_global(config_dir: &Path) -> Result<Slots> {
     })
 }
 
-/// Sets one slot of `registers.json` (`None` clears it) and returns the slots
-/// after the change. A lock file beside it serializes writers across
-/// processes, and other slots keep their stored JSON, readable or not. A file
-/// that does not parse at all is replaced.
 pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
     let idx = check_slot(slot)?;
     let path = global_path(config_dir);

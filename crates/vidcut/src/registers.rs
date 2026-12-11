@@ -19,8 +19,6 @@ pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path
     }
 }
 
-/// Summaries of the project (empty without `store`) and global slots. Storage
-/// that fails to read shows each of its slots as unreadable.
 pub fn load_summaries(
     store: Option<&Store>,
     config_dir: &Path,

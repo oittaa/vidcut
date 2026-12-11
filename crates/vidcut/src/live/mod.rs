@@ -1132,9 +1132,6 @@ impl Live {
         }
     }
 
-    /// Rereads both register scopes into the snapshot. Runs on project open
-    /// and reload and on `registers.list`, not on every edit: register
-    /// requests update the snapshot themselves.
     pub(super) fn refresh_registers(&mut self) {
         let store = self.project.as_ref().map(|o| &o.store);
         let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
