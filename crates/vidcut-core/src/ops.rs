@@ -1830,6 +1830,25 @@ pub fn delete_range_tracks(
     })
 }
 
+pub fn delete_ranges_tracks(
+    p: &mut Project,
+    ranges: &[crate::request::FrameRange],
+    ripple: bool,
+    across: bool,
+    auto_select: bool,
+) -> Result<(bool, Vec<(i64, i64)>)> {
+    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    if merged.is_empty() {
+        return Err(Error::usage("give at least one non-empty range"));
+    }
+    let mut moved = false;
+    for r in merged.iter().rev() {
+        moved |= delete_range_tracks(p, r.start, r.end, ripple, across, auto_select, None)?;
+    }
+    let pairs = merged.into_iter().map(|r| (r.start, r.end)).collect();
+    Ok((moved, pairs))
+}
+
 fn take_out(
     p: &mut Project,
     a: i64,
@@ -3133,7 +3152,7 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
     }
     active.sort_by_key(|(ti, _, _)| *ti);
     let sync_by = active[0].2;
-    if active.iter().all(|(_, _, by)| *by == sync_by) {
+    if moves.iter().all(|(_, by)| *by == sync_by) {
         let edges: Vec<(String, Edge)> = active
             .into_iter()
             .map(|(_, id, _)| (id, Edge::Tail))
@@ -3149,9 +3168,17 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
         let lead = parts.leads.first().unwrap_or(id).clone();
         let (ti, ci) = locate(p, &lead)?;
         let c = p.tracks[ti].clips.remove(ci);
-        taken.push((p.tracks[ti].id.clone(), c, *by));
+        let lead_by = moves
+            .iter()
+            .find(|(mid, _)| *mid == lead)
+            .map_or(*by, |(_, b)| *b);
+        taken.push((p.tracks[ti].id.clone(), c, lead_by));
         for t in linked::take(p, &parts.rest)? {
-            taken.push((t.track, t.clip, *by));
+            let own_by = moves
+                .iter()
+                .find(|(mid, _)| *mid == t.clip.id)
+                .map_or(*by, |(_, b)| *b);
+            taken.push((t.track, t.clip, own_by));
         }
     }
     let Some(first) = taken
@@ -3176,13 +3203,15 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
         };
         if by < 0 {
             clear_range(p, ti, at + by, at);
-        } else {
+        } else if by > 0 {
             split_at(p, ti, at);
         }
-        if home.is_some() {
-            layers::spanning(p, ti, at, at, by)?;
+        if by != 0 {
+            if home.is_some() {
+                layers::spanning(p, ti, at, at, by)?;
+            }
+            shift_from(p, ti, at, by);
         }
-        shift_from(p, ti, at, by);
     }
     subtitles::remap(p, |x| match x {
         x if x >= first => Some(x + sync_by),
@@ -3480,6 +3509,45 @@ fn stretched(p: &mut Project, old: &Clip, speed: f64, steady: Option<f64>) -> Re
     let ratio = |k: i64| old.speed_at(new.key_time(k).round() as i64) / speed;
     pic.scale_value_times(&conv, &ratio);
     p.tracks[ti].clips[ci].picture = Some(pic);
+    Ok(())
+}
+
+pub(super) fn stretch_clip_keys(p: &mut Project, old: &Clip, id: &str) -> Result<()> {
+    let (ti, ci) = locate(p, id)?;
+    let cur = &p.tracks[ti].clips[ci];
+    if cur.duration == old.duration && cur.start == old.start {
+        return Ok(());
+    }
+    let mut new = cur.clone();
+    let r = new.duration as f64 / old.duration.max(1) as f64;
+    let conv = |k: i64| {
+        let t_old = cur.key_time(k);
+        let t_new = cur.start as f64 + (t_old - old.start as f64) * r;
+        cur.key_at(t_new).round() as i64
+    };
+    let keys = new.audio.as_ref().map(|a| {
+        (
+            crate::keyframes::scaled(&a.gain_keys, conv, r),
+            crate::keyframes::scaled(&a.pan_keys, conv, r),
+        )
+    });
+    if let (Some(a), Some((gain, pan))) = (new.audio.as_mut(), keys) {
+        a.gain_keys = gain;
+        a.pan_keys = pan;
+    }
+    if new.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
+        let shared = new.shares_grade();
+        let mut pic = new.picture.take().expect("keyed");
+        pic.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| r));
+        new.picture = Some(pic);
+    }
+    if let Some(mut v) = new.versions.take() {
+        for g in v.grades_mut() {
+            g.map_key_frames(conv);
+        }
+        new.versions = Some(v);
+    }
+    p.tracks[ti].clips[ci] = new;
     Ok(())
 }
 
@@ -4976,6 +5044,48 @@ pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<V
     Ok(out)
 }
 
+pub fn copy_ranges_on(
+    p: &Project,
+    ranges: &[crate::request::FrameRange],
+    auto_select: bool,
+) -> Result<Vec<TrackClip>> {
+    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    if merged.is_empty() {
+        return Err(Error::usage("give at least one non-empty range"));
+    }
+    let mut q = p.clone();
+    let mut out = Vec::new();
+    for ti in 0..q.tracks.len() {
+        if q.tracks[ti].locked || (auto_select && !q.tracks[ti].auto_select) {
+            continue;
+        }
+        for r in &merged {
+            split_at(&mut q, ti, r.start);
+            split_at(&mut q, ti, r.end);
+        }
+        let t = &q.tracks[ti];
+        out.extend(
+            t.clips
+                .iter()
+                .filter(|c| {
+                    merged
+                        .iter()
+                        .any(|r| r.start <= c.start && c.end() <= r.end)
+                })
+                .map(|c| TrackClip {
+                    track: t.id.clone(),
+                    clip: c.clone(),
+                    automation: automation::of_clip(t, c),
+                }),
+        );
+    }
+    if out.is_empty() {
+        return Err(Error::invalid("no clips in those ranges"));
+    }
+    out.sort_by_key(|c| c.clip.start);
+    Ok(out)
+}
+
 pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
     let Some(first) = clips.iter().map(|c| c.clip.start).min() else {
         return Vec::new();
@@ -5322,4 +5432,73 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn delete_ranges_tracks_coalesces_and_ripples_right_to_left() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        f.ok(json!({
+            "method": "edit.delete_ranges",
+            "params": {"ranges": ["120f..150f", "20f..40f", "30f..50f"], "across": true}
+        }));
+        let clips: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(clips, vec![(0, 20, 0), (20, 70, 50), (90, 50, 150)]);
+        f.ok(json!({"method": "history.undo"}));
+        let restored: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(restored, vec![(0, 200, 0)]);
+    }
+
+    #[test]
+    fn copy_ranges_on_slices_clips_across_disjoint_ranges() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        let res = f.ok(json!({
+            "method": "edit.copy_ranges",
+            "params": {"ranges": ["20f..50f", "120f..150f"]}
+        }));
+        let got: Vec<(i64, i64, i64)> = res.result["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["start"].as_i64().unwrap(),
+                    c["duration"].as_i64().unwrap(),
+                    c["source_in"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(got, vec![(20, 30, 20), (120, 30, 120)]);
+        f.err(json!({
+            "method": "edit.copy_ranges",
+            "params": {"ranges": ["220f..250f"]}
+        }));
+    }
+
+    #[test]
+    fn edit_cut_ranges_copies_deletes_and_undoes_in_one_step() {
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 200);
+        let res = f.ok(json!({
+            "method": "edit.cut",
+            "params": {"ranges": ["20f..50f", "120f..150f"], "across": true}
+        }));
+        assert_eq!(res.result["clips"].as_array().unwrap().len(), 2);
+        let clips: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(clips, vec![(0, 20, 0), (20, 70, 50), (90, 50, 150)]);
+        f.ok(json!({"method": "history.undo"}));
+        let restored: Vec<(i64, i64, i64)> =
+            f.v1().into_iter().map(|(_, s, d, si)| (s, d, si)).collect();
+        assert_eq!(restored, vec![(0, 200, 0)]);
+    }
 }

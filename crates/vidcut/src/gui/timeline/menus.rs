@@ -173,7 +173,7 @@ impl Workspace {
         let params = if mods.command {
             json!({ "clips": sel })
         } else {
-            json!({ "clips": sel, "cues": [] })
+            json!({ "clips": sel, "cues": [], "ranges": [] })
         };
         self.send("selection.set", params);
     }
@@ -203,7 +203,50 @@ impl Workspace {
         })
     }
 
+    pub(super) fn range_specs(&self) -> Vec<String> {
+        self.snap
+            .selection
+            .ranges
+            .iter()
+            .map(|r| format!("{}f..{}f", r.start, r.end))
+            .collect()
+    }
+
+    pub(super) fn range_menu(&mut self, ui: &mut egui::Ui) {
+        let specs = self.range_specs();
+        if specs.is_empty() {
+            return;
+        }
+        let edit = self.effects_page.page == Page::Edit;
+        if ui.button("Delete Ranges").clicked() {
+            self.send(
+                "edit.delete_ranges",
+                json!({ "ranges": specs, "lift": true, "auto_select": edit }),
+            );
+            ui.close();
+        }
+        if ui.button("Ripple Delete Ranges").clicked() {
+            self.send(
+                "edit.delete_ranges",
+                json!({ "ranges": specs, "lift": false, "across": true, "auto_select": edit }),
+            );
+            ui.close();
+        }
+        if ui.button("Copy Ranges").clicked() {
+            self.clip_selection(ui.ctx(), crate::gui::clipboard::Clipping::Copy);
+            ui.close();
+        }
+        if ui.button("Clear Ranges").clicked() {
+            self.send("selection.set", json!({ "ranges": [] }));
+            ui.close();
+        }
+    }
+
     pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_core::model::Clip) {
+        if !self.snap.selection.ranges.is_empty() {
+            self.range_menu(ui);
+            ui.separator();
+        }
         let clips = if self.snap.selection.clips.contains(&c.id) {
             self.snap.selection.clips.clone()
         } else {
@@ -680,16 +723,15 @@ impl Workspace {
             return;
         }
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Bin {
                     path: path.to_string(),
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_media_drag(
@@ -714,8 +756,8 @@ impl Workspace {
             return;
         }
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Media {
                     media: media.to_string(),
                     range,
@@ -727,9 +769,8 @@ impl Workspace {
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_compound_drag(
@@ -740,8 +781,8 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Compound {
                     compound: compound.to_string(),
                     name: name.to_string(),
@@ -750,9 +791,8 @@ impl Workspace {
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_subtitle_drag(&mut self, media: &str, press: Pos2) {
@@ -786,17 +826,16 @@ impl Workspace {
             return;
         }
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Subtitles {
                     media: media.to_string(),
                     cues,
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_title_drag(
@@ -806,17 +845,16 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Title {
                     template: Box::new(template),
                     len: vidcut_core::ops::titles::default_length(p),
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_generator_drag(
@@ -830,8 +868,8 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(
                 Gesture::Generator {
                     kind,
                     settings,
@@ -840,18 +878,16 @@ impl Workspace {
                 },
                 press,
             ),
-            upper: false,
-            preview: Preview::default(),
-        });
+            false,
+        ));
     }
 
     pub(crate) fn start_adjustment_drag(&mut self, len: i64, press: Pos2) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::Adjustment { len }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Adjustment { len }, press),
+            false,
+        ));
     }
 
     pub(crate) fn start_transition_drag(
@@ -860,11 +896,10 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::Transition { kind, label }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Transition { kind, label }, press),
+            false,
+        ));
     }
 
     pub(crate) fn start_audio_transition_drag(
@@ -873,11 +908,10 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::AudioTransition { kind, label }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::AudioTransition { kind, label }, press),
+            false,
+        ));
     }
 
     pub(crate) fn start_effect_drag(
@@ -886,11 +920,10 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::Effect { kind, label }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Effect { kind, label }, press),
+            false,
+        ));
     }
 
     pub(crate) fn start_audio_plugin_drag(
@@ -901,20 +934,18 @@ impl Workspace {
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::AudioPlugin { format, id, label }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::AudioPlugin { format, id, label }, press),
+            false,
+        ));
     }
 
     pub(crate) fn start_look_drag(&mut self, name: String, press: Pos2) {
         self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag {
-            drag: Drag::new(Gesture::Look { name }, press),
-            upper: false,
-            preview: Preview::default(),
-        });
+        self.timeline.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Look { name }, press),
+            false,
+        ));
     }
 
     pub(crate) fn media_drag_overlay(&self, ctx: &egui::Context) {

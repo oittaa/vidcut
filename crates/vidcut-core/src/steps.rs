@@ -308,10 +308,12 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.trim_to_playhead"
         | "edit.roll_to_playhead"
         | "edit.change_duration"
-        | "edit.change_speed" => "Trims",
+        | "edit.change_speed"
+        | "edit.rate_stretch" => "Trims",
         k if k.starts_with("speed.") => "Trims",
         "edit.delete"
         | "edit.delete_range"
+        | "edit.delete_ranges"
         | "edit.close_gap"
         | "edit.delete_gaps"
         | "edit.ripple_delete_silence"

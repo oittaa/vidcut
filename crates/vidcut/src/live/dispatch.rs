@@ -669,6 +669,7 @@ impl Live {
                 side,
                 add,
                 clear,
+                ranges,
             } => {
                 let mut changes = Vec::new();
                 if clear {
@@ -721,7 +722,12 @@ impl Live {
                     None if clear => Some(OneOrMany::Many(Vec::new())),
                     c => c,
                 };
-                if let Err(e) = self.set_selection(clips, cues, media, (thumbnails, stills)) {
+                let ranges = match ranges {
+                    None if clear => Some(Vec::new()),
+                    r => r,
+                };
+                if let Err(e) = self.set_selection(clips, cues, media, (thumbnails, stills), ranges)
+                {
                     return Step::Now(Err(e));
                 }
                 if changes.is_empty() {
@@ -2284,10 +2290,13 @@ impl Live {
         if let Ok(r) = &result {
             if !r.dry_run && request_opens_timeline(&request) {
                 self.timeline_open_seq += 1;
+                self.selection.ranges.clear();
                 self.dirty = true;
             }
             match &request {
-                Request::EditCopy { .. } | Request::EditCut { .. } => {
+                Request::EditCopy { .. }
+                | Request::EditCopyRanges { .. }
+                | Request::EditCut { .. } => {
                     self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
                     if let Ok(clips) = serde_json::from_value(r.result["clips"].clone()) {
                         self.clipboard = clips;
@@ -2306,13 +2315,28 @@ impl Live {
                         self.key_clipboard.clear();
                         self.automation_clipboard = None;
                     }
+                    if matches!(
+                        request,
+                        Request::EditCut {
+                            ranges: Some(_),
+                            ..
+                        }
+                    ) && !r.dry_run
+                    {
+                        self.selection.ranges.clear();
+                    }
                 }
-                Request::EditPaste { cues: None, .. } if !r.dry_run => {
-                    if let Ok(clips) =
-                        serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                Request::EditPaste { cues, .. } if !r.dry_run => {
+                    self.selection.ranges.clear();
+                    if cues.is_none()
+                        && let Ok(clips) =
+                            serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
                     {
                         self.selection.clips = clips;
                     }
+                }
+                Request::EditDeleteRanges { .. } if !r.dry_run => {
+                    self.selection.ranges.clear();
                 }
                 Request::GradeCopy { .. } => {
                     if let Ok(node) = serde_json::from_value(r.result["settings"].clone()) {

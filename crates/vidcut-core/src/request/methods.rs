@@ -1574,6 +1574,20 @@ pub enum Request {
         #[serde(default)]
         track: Option<String>,
     },
+    /// Delete multiple timeline ranges in one undoable edit (right-to-left).
+    /// Coalesces overlapping ranges and ripples unless `lift` or Ripple On
+    /// is off. When any ripple moves the playhead, returns the new
+    /// `playhead`.
+    #[serde(rename = "edit.delete_ranges")]
+    EditDeleteRanges {
+        ranges: Vec<RangeSpec>,
+        #[serde(default)]
+        lift: bool,
+        #[serde(default)]
+        across: bool,
+        #[serde(default)]
+        auto_select: bool,
+    },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
@@ -2107,6 +2121,22 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Rate-stretch a clip by dragging its `head` or `tail` edge to `to`,
+    /// keeping the same source frames played at an adjusted speed.
+    #[serde(rename = "edit.rate_stretch")]
+    EditRateStretch {
+        clip: ClipRef,
+        edge: Edge,
+        to: TimeSpec,
+        #[serde(default)]
+        ripple: Option<bool>,
+        #[serde(default)]
+        across: bool,
+        #[serde(default)]
+        keyframes: KeyTiming,
+        #[serde(default)]
+        alone: bool,
+    },
     /// Set the speed of the section under `at` (the playhead) in each clip:
     /// 2.0 twice as fast, 0.5 half. The section keeps its source frames, and
     /// the sections after it move. With ripple (Ripple On unless overridden)
@@ -2238,21 +2268,32 @@ pub enum Request {
         #[serde(default)]
         auto_select: bool,
     },
+    /// Copy clip segments across multiple timeline ranges into `clips`,
+    /// ready for `edit.paste` and the GUI clipboard.
+    #[serde(rename = "edit.copy_ranges")]
+    EditCopyRanges {
+        ranges: Vec<RangeSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
+        #[serde(default)]
+        auto_select: bool,
+    },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
-    /// `range` instead of `clips`: copy the parts in that range, then take
-    /// them out of every unlocked track and leave a gap (Cut in the
-    /// Transcription window). With `auto_select`, copy only unlocked tracks
-    /// whose Auto Select is on, and delete them; with `across`, ripple the
-    /// tracks whose Auto Select or Sync Lock is on. With `cues` instead (`q3`,
-    /// or `S1@15s`): copy those cues with their subtitle tracks, as `cues`,
-    /// then delete them and leave a gap.
+    /// `range` or `ranges` instead of `clips`: copy the parts in those ranges,
+    /// then take them out and leave a gap or ripple. With `auto_select`, copy
+    /// only unlocked tracks whose Auto Select is on, and delete them; with
+    /// `across`, ripple the tracks whose Auto Select or Sync Lock is on. With
+    /// `cues` instead (`q3`, or `S1@15s`): copy those cues with their subtitle
+    /// tracks, as `cues`, then delete them and leave a gap.
     #[serde(rename = "edit.cut")]
     EditCut {
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
         #[serde(default)]
         range: Option<RangeSpec>,
+        #[serde(default)]
+        ranges: Option<Vec<RangeSpec>>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
         /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
@@ -7607,6 +7648,9 @@ pub enum Request {
         /// Ctrl+Shift+A does.
         #[serde(default)]
         clear: bool,
+        /// Selected timeline ranges (`A..B`). Empty clears ranges.
+        #[serde(default)]
+        ranges: Option<Vec<RangeSpec>>,
     },
     /// Save a PNG of the viewer (the frame as shown) or of the whole window.
     #[serde(rename = "gui.screenshot")]

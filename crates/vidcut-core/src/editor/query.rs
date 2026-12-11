@@ -878,6 +878,32 @@ pub fn query(
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
         }
+        Request::EditCopyRanges {
+            ranges,
+            timeline,
+            auto_select,
+        } => {
+            let owned;
+            let src = match timeline {
+                Some(q) => {
+                    let mut view = p.clone();
+                    ops::timelines::open(&mut view, q)?;
+                    owned = view;
+                    &owned
+                }
+                None => p,
+            };
+            let at = if timeline.is_some() { None } else { playhead };
+            let c = ctx(src, at);
+            let mut resolved = Vec::with_capacity(ranges.len());
+            for r in ranges {
+                let (a, b) = c.range(r)?;
+                resolved.push(crate::request::FrameRange { start: a, end: b });
+            }
+            let copied = ops::copy_ranges_on(src, &resolved, *auto_select)?;
+            let compounds = ops::compound::copied_compounds(src, &copied);
+            copied_json(src, copied, compounds)
+        }
         live if live.is_live() => {
             return Err(Error::no_instance(format!(
                 "{} controls a running vidcut GUI; open the project with `vidcut -p FILE` \

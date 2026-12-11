@@ -1806,16 +1806,17 @@ fn live(method: &str, r: &Response) -> Option<()> {
                     .unwrap_or_else(|| "-".into())
             };
             println!(
-                "clips {}  cues {}  media {}  thumbnails {}  edit {}",
+                "clips {}  cues {}  media {}  thumbnails {}  ranges {}  edit {}",
                 ids("clips"),
                 ids("cues"),
                 ids("media"),
                 ids("thumbnails"),
+                v["ranges"].as_array().map_or(0, Vec::len),
                 edit_point(&v["edit"])
             );
             println!("edits {}", edit_points(&v["edits"]));
         }
-        "edit.copy" => println!(
+        "edit.copy" | "edit.copy_ranges" => println!(
             "copied {} clip(s); paste with `vidcut edit paste` (GUI) or --clips",
             v["clips"].as_array().map_or(0, Vec::len)
         ),

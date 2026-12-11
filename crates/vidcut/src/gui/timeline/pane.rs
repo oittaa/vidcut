@@ -51,7 +51,7 @@ impl Workspace {
         i64::from(self.snap.fast_nudge_frames.max(1))
     }
 
-    pub(super) fn snapping(&self) -> bool {
+    pub(in crate::gui) fn snapping(&self) -> bool {
         self.timeline.options.snapping != self.timeline.snap_flipped
     }
 
@@ -744,6 +744,21 @@ impl Workspace {
                 );
             }
             self.paint_silence(&painter, &layout.lower, &lower_scale, drawn);
+            let live_range = self
+                .timeline
+                .drag
+                .as_ref()
+                .filter(|d| !d.upper)
+                .and_then(|d| d.preview.range);
+            if !self.snap.selection.ranges.is_empty() || live_range.is_some() {
+                paint::selection_ranges(
+                    &painter,
+                    &layout.lower,
+                    &lower_scale,
+                    &self.snap.selection.ranges,
+                    live_range,
+                );
+            }
             if let Some(m) = &marks {
                 paint::marks(&painter, &layout.lower, &lower_scale, drawn, m);
             }
@@ -808,10 +823,16 @@ impl Workspace {
                 Gesture::Trim {
                     edge: Edge::Head, ..
                 }
+                | Gesture::RateStretch {
+                    edge: Edge::Head, ..
+                }
                 | Gesture::CueTrim {
                     edge: Edge::Head, ..
                 } => Some(paint::TrimPointer::Start),
                 Gesture::Trim {
+                    edge: Edge::Tail, ..
+                }
+                | Gesture::RateStretch {
                     edge: Edge::Tail, ..
                 }
                 | Gesture::CueTrim {
@@ -837,7 +858,10 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                     None
                 }
-                Gesture::Mark { .. } | Gesture::Marker { .. } | Gesture::PreviewMark { .. } => {
+                Gesture::Mark { .. }
+                | Gesture::Marker { .. }
+                | Gesture::PreviewMark { .. }
+                | Gesture::RangeSelect { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
                 }

@@ -1409,6 +1409,7 @@ impl Live {
         cues: Option<OneOrMany<String>>,
         media: Option<OneOrMany<String>>,
         (thumbnails, stills): (Option<OneOrMany<String>>, Option<OneOrMany<String>>),
+        ranges: Option<Vec<vidcut_core::time::RangeSpec>>,
     ) -> Result<()> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
@@ -1449,6 +1450,18 @@ impl Live {
                     .ok_or_else(|| Error::not_found(format!("no still {id}")))?;
             }
         }
+        let ranges = ranges
+            .map(|list| {
+                let tc = p.time_context(playhead);
+                let mut out = Vec::with_capacity(list.len());
+                for r in list {
+                    let (a, b) = tc.range(&r)?;
+                    out.push(vidcut_core::request::FrameRange { start: a, end: b });
+                }
+                Ok::<_, Error>(vidcut_core::request::FrameRange::coalesce(out))
+            })
+            .transpose()?;
+        let clear_ranges = ranges.is_none() && (clips.is_some() || cues.is_some());
         if let Some(mut c) = clips {
             c.dedup();
             self.selection.clips = c;
@@ -1470,6 +1483,11 @@ impl Live {
             self.selection.stills = (s.to_vec().into_iter())
                 .filter(|id| seen.insert(id.clone()))
                 .collect();
+        }
+        if let Some(ranges) = ranges {
+            self.selection.ranges = ranges;
+        } else if clear_ranges {
+            self.selection.ranges.clear();
         }
         self.selection.keep_order();
         Ok(())

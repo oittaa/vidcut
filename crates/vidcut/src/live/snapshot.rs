@@ -181,6 +181,8 @@ pub struct Selection {
     pub media: Vec<String>,
     pub thumbnails: Vec<String>,
     pub stills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<vidcut_core::request::FrameRange>,
     pub first: Option<String>,
     #[serde(skip)]
     pub order: Vec<String>,

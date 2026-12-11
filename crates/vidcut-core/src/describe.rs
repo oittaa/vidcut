@@ -209,6 +209,7 @@ pub fn describe_at(
         ),
         "edit.delete" => format!("Delete {}{}", d.clips("clips"), d.place("clips", None)),
         "edit.delete_range" => format!("Delete {}", d.range("range")),
+        "edit.delete_ranges" => "Delete selected ranges".into(),
         "edit.close_gap" => format!("Close the gap at {}", d.time("at")),
         "edit.delete_gaps" => "Delete Gaps".into(),
         "edit.move" => format!(
@@ -316,6 +317,7 @@ pub fn describe_at(
                 None => "?".to_string(),
             }
         ),
+        "edit.rate_stretch" => format!("Rate stretch {}", d.clips("clip")),
         "speed.set" => format!(
             "Speed of {} at {} to {}",
             d.clips("clips"),
@@ -362,7 +364,9 @@ pub fn describe_at(
         "speed.clear" => format!("Clear Timing Points of {}", d.clips("clips")),
         "edit.copy" if !params["cues"].is_null() => format!("Copy {}", d.cues("cues")),
         "edit.copy" => format!("Copy {}", d.clips("clips")),
+        "edit.copy_ranges" => "Copy selected ranges".into(),
         "edit.cut" if d.params["range"].is_string() => format!("Cut {}", d.range("range")),
+        "edit.cut" if !params["ranges"].is_null() => "Cut selected ranges".into(),
         "edit.cut" if !params["cues"].is_null() => format!("Cut {}", d.cues("cues")),
         "edit.cut" => format!("Cut {}", d.clips("clips")),
         "edit.paste" => format!("Paste at {}", d.time("at")),
@@ -1212,11 +1216,25 @@ pub fn describe_at(
             let clips = d.list("clips");
             let cues = d.list("cues");
             let media = d.list("media");
-            match (clips.is_empty(), cues.is_empty(), media.is_empty()) {
-                (true, true, true) => "Select nothing".into(),
-                (false, _, _) => format!("Select {}", d.clips("clips")),
-                (true, false, _) => format!("Select {}", d.cues("cues")),
-                (true, true, false) => format!("Select {}", d.media("media")),
+            let has_ranges = params["ranges"].as_array().is_some();
+            match (
+                clips.is_empty(),
+                cues.is_empty(),
+                media.is_empty(),
+                has_ranges,
+            ) {
+                (true, true, true, true) => {
+                    let count = params["ranges"].as_array().map_or(0, Vec::len);
+                    match count {
+                        0 => "Clear selected ranges".into(),
+                        1 => "Select 1 range".into(),
+                        n => format!("Select {n} ranges"),
+                    }
+                }
+                (true, true, true, false) => "Select nothing".into(),
+                (false, _, _, _) => format!("Select {}", d.clips("clips")),
+                (true, false, _, _) => format!("Select {}", d.cues("cues")),
+                (true, true, false, _) => format!("Select {}", d.media("media")),
             }
         }
         "gui.show" => format!("Show {}", d.text("panel")),

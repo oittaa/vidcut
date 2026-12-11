@@ -231,6 +231,17 @@ pub(super) fn held(b: &Bindings, input: &egui::InputState, action: Action) -> bo
     })
 }
 
+pub(super) fn held_with_extras(b: &Bindings, input: &egui::InputState, action: Action) -> bool {
+    let now = held_of(input.modifiers);
+    b.keys(action).iter().any(|c| {
+        (!c.held.ctrl || now.ctrl)
+            && (!c.held.control || now.control)
+            && (!c.held.alt || now.alt)
+            && (!c.held.shift || now.shift)
+            && Key::from_name(c.key).is_some_and(|k| input.key_down(k))
+    })
+}
+
 pub(super) fn caught(b: &Bindings, panel: Panel, event: &Event) -> Option<(Combo, Option<Action>)> {
     let found = match event {
         Event::Key {
