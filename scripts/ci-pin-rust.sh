@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify the pinned Rust toolchain and remove every other rustup toolchain.
+# Install the pinned Rust toolchain and remove every other rustup toolchain.
 # Swatinem/rust-cache hashes all installed rustc builds into its env key.
 # GitHub-hosted runners sometimes keep an older one from the image; that
 # flips the key and makes PRs miss the master cache. Call this after
@@ -13,6 +13,9 @@ if [[ -z "$channel" ]]; then
   exit 1
 fi
 
+# Without a name, this installs the toolchain of rust-toolchain.toml.
+rustup toolchain install
+rustup default "$channel"
 rustup show active-toolchain
 rustc --version
 got=$(rustc --version | awk '{ print $2 }')
@@ -29,6 +32,4 @@ while IFS= read -r tc; do
   rustup toolchain uninstall "$tc"
 done < <(rustup toolchain list | awk '{ print $1 }')
 
-# The image may have marked the removed toolchain as default.
-rustup default "$channel"
 rustup toolchain list
