@@ -8,6 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+use vidcut_av::burn::FontSet;
 use vidcut_core::Error;
 use vidcut_core::Project;
 use vidcut_core::Response;
@@ -106,7 +107,6 @@ impl Live {
             self.missing_watch.watch(Vec::new(), Vec::new());
             self.playheads.clear();
             self.open_timeline = None;
-            crate::env::sync_project_fonts(None);
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -128,10 +128,8 @@ impl Live {
             }
         }
         let p = open.project();
-        let font_synced = crate::env::sync_project_fonts(Some(p));
-        if font_synced {
-            self.timeline_base = None;
-        }
+        let fonts = FontSet::of(&p.fonts());
+        let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         self.missing_watch.watch(
             p.pool_media()
                 .map(|m| (m.id.clone(), m.path.clone()))
@@ -170,6 +168,7 @@ impl Live {
             colors,
             project: project.clone(),
             history,
+            fonts,
         });
         let p = &*project;
         let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
@@ -219,7 +218,7 @@ impl Live {
         self.check_media();
         self.schedule_timeline();
         self.switch_playhead();
-        if font_synced
+        if fonts_changed
             || source_needs_refresh(
                 prev_project.as_deref(),
                 &project,
@@ -728,6 +727,7 @@ impl Live {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: p.fonts(),
         };
         vidcut_core::preview::apply_proxies(
             &mut stub,

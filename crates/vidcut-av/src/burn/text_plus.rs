@@ -17,8 +17,8 @@ use super::text_plus_image::{
     PictureBuffer, blur_alpha, brush_picture, clip_picture, file_stamp, sample_picture,
 };
 use super::{
-    Fonts, Letter, Letters, emoji_split, face_of, font_location, fonts, installed, installed_usual,
-    layout_runs, plain_key, straightened, varied_layouts, with_face_weight,
+    FontSet, Fonts, Letter, Letters, emoji_split, face_of, font_location, installed,
+    installed_usual, layout_runs, plain_key, straightened, varied_layouts, with_face_weight,
 };
 
 const LINE: f64 = 0.8;
@@ -229,7 +229,6 @@ pub struct Lettering {
     soft_raw: [u64; 4],
     sort_by: SortBy,
     size: (u32, u32),
-    font_gen: u64,
 }
 
 impl Lettering {
@@ -391,7 +390,6 @@ impl Lettering {
             soft_raw,
             sort_by: t.sorting(),
             size,
-            font_gen: super::font_generation(),
         }
     }
 
@@ -502,12 +500,11 @@ fn heights(f: &Fonts, id: fontdb::ID, weight: Weight) -> Option<[f64; 3]> {
     })?
 }
 
-pub fn styles(family: Option<&str>) -> Vec<String> {
+pub(super) fn styles(f: &Fonts, family: Option<&str>) -> Vec<String> {
     use skrifa::MetadataProvider;
     use skrifa::string::StringId;
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
     let Some(name) = (match family {
-        Some(n) if !n.trim().is_empty() => installed(&f, n),
+        Some(n) if !n.trim().is_empty() => installed(f, n),
         _ => installed_usual(&f.system).map(str::to_string),
     }) else {
         return Vec::new();
@@ -1750,13 +1747,13 @@ impl Inks {
     }
 }
 
-pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
+pub fn inked(fonts: &FontSet, keys: &[Lettering], sigmas: f64) -> Option<Inks> {
     let first = keys.first()?;
     let size = (f64::from(first.size.0), f64::from(first.size.1));
     let mut all: Vec<(usize, Shape, SortKey)> = Vec::new();
     let mut looks: Vec<Look> = Vec::new();
     for (key_idx, key) in keys.iter().enumerate() {
-        let Some((shapes, own_looks)) = shaped(key, key_idx, sigmas) else {
+        let Some((shapes, own_looks)) = shaped(fonts, key, key_idx, sigmas) else {
             continue;
         };
         let base = looks.len();
@@ -2248,7 +2245,7 @@ fn still(n: &[f64]) -> bool {
     n[3..8].iter().all(|v| *v == 0.0) && n[8..10].iter().all(|v| *v == 1.0)
 }
 
-pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
+pub fn text_plus_letters(fonts: &FontSet, a: &Arrangement) -> Option<Letters> {
     let key = &a.0;
     let [
         _,
@@ -2273,7 +2270,7 @@ pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
     if layout == 0.0 || !flat || d < EDGE {
         return None;
     }
-    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = fonts.lock();
     let laid = arranged(key, &mut held)?;
     drop(held);
     if laid.bend.is_some() {
@@ -2478,7 +2475,7 @@ struct BorderGroup {
     box_unit: f64,
 }
 
-fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
+fn shaped(fonts: &FontSet, key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
     let [
         size,
         _,
@@ -2552,7 +2549,7 @@ fn shaped(key: &Lettering, key_idx: usize, sigmas: f64) -> Option<Drawn> {
         let scale = if i == 0 { unit } else { w };
         Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], scale)
     });
-    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = fonts.lock();
     let f = &mut *held;
     let Arranged {
         shown,
@@ -3401,7 +3398,11 @@ mod tests {
             ..TextPlus::default()
         };
         let key = super::Lettering::of(&t, &t.element(1), (128, 64));
-        super::inked(&[key], 3.0).unwrap().drawn().next().unwrap()
+        super::inked(&super::FontSet::default(), &[key], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap()
     }
 
     #[test]
@@ -3440,7 +3441,8 @@ mod tests {
     fn text_plus_variable_width_face_is_narrower_than_default() {
         use vidcut_core::model::TextPlus;
         let has_bahn = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = super::FontSet::default();
+            let f = fonts.lock();
             super::installed(&f, "Bahnschrift Condensed").is_some()
                 && super::installed(&f, "Bahnschrift").is_some()
         };
@@ -3457,10 +3459,16 @@ mod tests {
             font: Some("Bahnschrift".into()),
             ..condensed.clone()
         };
-        let l_cond = super::text_plus_letters(&super::Arrangement::of(&condensed, (640, 360)))
-            .expect("condensed letters");
-        let l_reg = super::text_plus_letters(&super::Arrangement::of(&regular, (640, 360)))
-            .expect("regular letters");
+        let l_cond = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(&condensed, (640, 360)),
+        )
+        .expect("condensed letters");
+        let l_reg = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(&regular, (640, 360)),
+        )
+        .expect("regular letters");
         let span = |l: &super::Letters| {
             let x0 = l.letters.iter().map(|c| c.x[0]).fold(f32::MAX, f32::min);
             let x1 = l.letters.iter().map(|c| c.x[1]).fold(f32::MIN, f32::max);
@@ -3493,8 +3501,11 @@ mod tests {
             ],
             ..TextPlus::default()
         };
-        let laid = super::text_plus_letters(&super::Arrangement::of(&t, (1000, 400)))
-            .expect("tabbed letters");
+        let laid = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(&t, (1000, 400)),
+        )
+        .expect("tabbed letters");
         let box_of = |start: usize, len: usize| {
             let mut lo = f32::MAX;
             let mut hi = f32::MIN;
@@ -3535,8 +3546,11 @@ mod tests {
             tabs,
             ..TextPlus::default()
         };
-        let laid = super::text_plus_letters(&super::Arrangement::of(&t, (1000, 400)))
-            .expect("clamped letters");
+        let laid = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(&t, (1000, 400)),
+        )
+        .expect("clamped letters");
         let i_letter = laid.letters.iter().find(|l| l.at == 16).unwrap();
         let j_letter = laid.letters.iter().find(|l| l.at == 18).unwrap();
         assert!((i_letter.x[0] - 1500.0).abs() < 0.5);
@@ -3564,7 +3578,11 @@ mod tests {
         };
         let key = super::Lettering::of(&t, &t.element(1), (128, 64));
         assert!(!key.imaged());
-        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let layer = super::inked(&super::FontSet::default(), &[key], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap();
         assert!(layer.image.is_none());
         let green = layer
             .rgba
@@ -3584,7 +3602,7 @@ mod tests {
             ..t
         };
         let key_soft = super::Lettering::of(&t_soft, &t_soft.element(1), (128, 64));
-        let soft_layer = super::inked(&[key_soft], 3.0)
+        let soft_layer = super::inked(&super::FontSet::default(), &[key_soft], 3.0)
             .unwrap()
             .drawn()
             .next()
@@ -3626,7 +3644,11 @@ mod tests {
         };
         let key = super::Lettering::of(&t, &t.element(1), (128, 64));
         assert!(!key.imaged());
-        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let layer = super::inked(&super::FontSet::default(), &[key], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap();
         let want_red = 2.5_f32.powf(1.0 / 2.4);
         let hdr_red = layer
             .rgba
@@ -3653,7 +3675,7 @@ mod tests {
             ..t
         };
         let key_miss = super::Lettering::of(&t_miss, &t_miss.element(1), (128, 64));
-        let fallback = super::inked(&[key_miss], 3.0)
+        let fallback = super::inked(&super::FontSet::default(), &[key_miss], 3.0)
             .unwrap()
             .drawn()
             .next()
@@ -3722,33 +3744,42 @@ mod tests {
             tabs: tabs.clone(),
             ..TextPlus::default()
         };
-        let with_tab = super::text_plus_letters(&super::Arrangement::of(
-            &TextPlus {
-                text: "HH\tHH".into(),
-                ..base.clone()
-            },
-            (1000, 400),
-        ))
+        let with_tab = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(
+                &TextPlus {
+                    text: "HH\tHH".into(),
+                    ..base.clone()
+                },
+                (1000, 400),
+            ),
+        )
         .unwrap();
-        let plain = super::text_plus_letters(&super::Arrangement::of(
-            &TextPlus {
-                text: "HHHH".into(),
-                ..base.clone()
-            },
-            (1000, 400),
-        ))
+        let plain = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(
+                &TextPlus {
+                    text: "HHHH".into(),
+                    ..base.clone()
+                },
+                (1000, 400),
+            ),
+        )
         .unwrap();
         assert_eq!(with_tab.letters.len(), 4);
         assert!((with_tab.letters[2].x[0] - plain.letters[2].x[0]).abs() < 0.5);
 
-        let wrapped = super::text_plus_letters(&super::Arrangement::of(
-            &TextPlus {
-                text: "alpha\tbeta gamma\tdelta epsilon\tzeta".into(),
-                width: Some(0.22),
-                ..base.clone()
-            },
-            (1000, 400),
-        ))
+        let wrapped = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(
+                &TextPlus {
+                    text: "alpha\tbeta gamma\tdelta epsilon\tzeta".into(),
+                    width: Some(0.22),
+                    ..base.clone()
+                },
+                (1000, 400),
+            ),
+        )
         .unwrap();
         let ys: std::collections::BTreeSet<i32> = wrapped
             .letters
@@ -3757,14 +3788,17 @@ mod tests {
             .collect();
         assert!(ys.len() >= 2);
 
-        let unwrapped = super::text_plus_letters(&super::Arrangement::of(
-            &TextPlus {
-                text: "A\tB".into(),
-                wrap_to_box: Some(false),
-                ..base
-            },
-            (1000, 400),
-        ))
+        let unwrapped = super::text_plus_letters(
+            &super::FontSet::default(),
+            &super::Arrangement::of(
+                &TextPlus {
+                    text: "A\tB".into(),
+                    wrap_to_box: Some(false),
+                    ..base
+                },
+                (1000, 400),
+            ),
+        )
         .unwrap();
         let b = unwrapped.letters.iter().find(|l| l.at == 2).unwrap();
         assert!((b.x[0] - 750.0).abs() < 0.5);
@@ -3833,7 +3867,10 @@ mod tests {
             .iter()
             .map(|e| super::Lettering::of(t, e, (320, 160)))
             .collect();
-        let layers: Vec<super::Inked> = super::inked(&keys, 3.0).unwrap().drawn().collect();
+        let layers: Vec<super::Inked> = super::inked(&super::FontSet::default(), &keys, 3.0)
+            .unwrap()
+            .drawn()
+            .collect();
         assert!(layers.len() >= 3);
         let has_red = layers.iter().any(|l| {
             l.rgba
@@ -3896,7 +3933,11 @@ mod tests {
             panic!("expected text_plus");
         };
         let key = super::Lettering::of(t, &t.element(1), (320, 120));
-        let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let layer = super::inked(&super::FontSet::default(), &[key], 3.0)
+            .unwrap()
+            .drawn()
+            .next()
+            .unwrap();
         let left_ink = (0..layer.height).any(|y| {
             (0..layer.width).any(|x| {
                 let gx = layer.left + x;
@@ -3970,7 +4011,7 @@ mod tests {
             panic!("expected text_plus");
         };
         let k1 = super::Lettering::of(t1, &t1.element(1), (320, 160));
-        let (shapes1, _) = super::shaped(&k1, 0, 3.0).unwrap();
+        let (shapes1, _) = super::shaped(&super::FontSet::default(), &k1, 0, 3.0).unwrap();
         assert_eq!(shapes1.len(), 2);
 
         el.border_level = Some(BorderLevel::Character);
@@ -4004,9 +4045,12 @@ mod tests {
             panic!("expected text_plus");
         };
         let k2 = super::Lettering::of(t2, &t2.element(1), (320, 160));
-        let (shapes2, _) = super::shaped(&k2, 0, 3.0).unwrap();
+        let (shapes2, _) = super::shaped(&super::FontSet::default(), &k2, 0, 3.0).unwrap();
         assert_eq!(shapes2.len(), 1);
-        let tall = super::inked(&[k2], 3.0).unwrap().bounds().unwrap();
+        let tall = super::inked(&super::FontSet::default(), &[k2], 3.0)
+            .unwrap()
+            .bounds()
+            .unwrap();
         let plain_k = super::Lettering::of(
             &TextPlus {
                 text: "HH".into(),
@@ -4017,7 +4061,10 @@ mod tests {
             &t1.element(1),
             (320, 160),
         );
-        let normal = super::inked(&[plain_k], 3.0).unwrap().bounds().unwrap();
+        let normal = super::inked(&super::FontSet::default(), &[plain_k], 3.0)
+            .unwrap()
+            .bounds()
+            .unwrap();
         assert!(tall[3] - tall[1] > normal[3] - normal[1] + 10);
     }
 
@@ -4073,7 +4120,10 @@ mod tests {
             .iter()
             .map(|e| super::Lettering::of(t, e, (128, 128)))
             .collect();
-        let layers: Vec<_> = super::inked(&keys, 3.0).unwrap().drawn().collect();
+        let layers: Vec<_> = super::inked(&super::FontSet::default(), &keys, 3.0)
+            .unwrap()
+            .drawn()
+            .collect();
         let top = layers.last().unwrap();
         assert!(top.rgba.iter().any(|p| p[0] > 0.8 && p[2] < 0.1));
     }

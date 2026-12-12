@@ -769,9 +769,9 @@ impl Live {
                 self.lost_proxies = Arc::new(proxies);
                 if font_changed
                     && let Some(open) = &self.project
-                    && crate::env::sync_project_fonts(Some(open.project()))
+                    && let Some(snap) = &mut self.project_snap
                 {
-                    self.timeline_base = None;
+                    snap.fonts = vidcut_av::burn::FontSet::of(&open.project().fonts());
                     self.schedule_timeline();
                     self.refresh_source();
                 } else if changed

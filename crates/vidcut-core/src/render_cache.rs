@@ -250,15 +250,11 @@ impl Setup<'_> {
     }
 
     fn fonts_stamp(&self) -> String {
-        let mut fonts: Vec<String> = self
-            .project
-            .media
+        let fonts = self.project.fonts();
+        let named = fonts
             .iter()
-            .filter(|m| !m.removed && m.is_font() && m.path.is_file())
-            .map(|m| format!("{}|{}|{}", m.path.display(), m.size, m.mtime_ns))
-            .collect();
-        fonts.sort_unstable();
-        fonts.join(";")
+            .map(|f| format!("{}|{}|{}", f.path.display(), f.size, f.mtime_ns));
+        named.collect::<Vec<_>>().join(";")
     }
 
     fn with_fonts(&self, base: String) -> String {
@@ -1105,6 +1101,7 @@ fn clip_plan(plan: &RenderPlan, layer: VideoPiece, (width, height): (u32, u32)) 
         output_lut: None,
         timeline_grade: None,
         fields: plan.fields,
+        fonts: plan.fonts.clone(),
     }
 }
 
@@ -1141,6 +1138,7 @@ pub fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> Rende
         output_lut: None,
         timeline_grade: None,
         fields: plan.fields,
+        fonts: plan.fonts.clone(),
     }
 }
 
@@ -1435,6 +1433,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
         };
         let project = Project::new(Settings::default());
         let prefs = RenderCachePrefs::default();
@@ -1526,6 +1525,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
         };
         let boxed = RenderPlan {
             resize_filter: ResizeFilter::Box,
@@ -1581,6 +1581,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
         };
         let setup_none = Setup {
             mode: RenderCache::Smart,

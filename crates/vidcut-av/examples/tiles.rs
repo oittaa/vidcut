@@ -80,6 +80,7 @@ fn main() {
                         None,
                         None,
                         Default::default(),
+                        &Default::default(),
                     ),
                 )
                 .expect("tile");

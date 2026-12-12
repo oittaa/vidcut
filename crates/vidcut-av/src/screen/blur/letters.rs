@@ -486,7 +486,7 @@ pub(super) fn letters_into(
         .map(|e| Lettering::of(&inking.text, e, (size.width, size.height)))
         .collect();
     if key.iter().any(Lettering::imaged) {
-        let Some(inks) = crate::burn::inked(&key, REACH) else {
+        let Some(inks) = crate::burn::inked(&worked.fonts, &key, REACH) else {
             return;
         };
         if inks.sharp() {
@@ -520,7 +520,7 @@ pub(super) fn letters_into(
         return;
     }
     if !worked.letters.contains(&key) {
-        let made = crate::burn::inked(&key, REACH)
+        let made = crate::burn::inked(&worked.fonts, &key, REACH)
             .and_then(|inks| softened(gpu, &mut worked.soft, inks, &[], encoder));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();

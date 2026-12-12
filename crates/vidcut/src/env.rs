@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use vidcut_av::burn::FontSet;
 use vidcut_core::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -40,16 +41,6 @@ struct Memos {
     lens: Memo<f64>,
     flows: Memo<WindowFlow>,
     transcripts: Mutex<Lru<(Origin, u32), Vec<Kept>, MEMOS_KEPT>>,
-}
-
-pub fn sync_project_fonts(project: Option<&vidcut_core::Project>) -> bool {
-    let keys: Vec<(PathBuf, u64, i64)> = project
-        .into_iter()
-        .flat_map(|p| &p.media)
-        .filter(|m| !m.removed && m.is_font())
-        .map(|m| (m.path.clone(), m.size, m.mtime_ns))
-        .collect();
-    vidcut_av::burn::set_project_fonts(&keys)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -679,7 +670,8 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let fonts = FontSet::of(&plan.fonts);
+        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -726,7 +718,8 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let fonts = FontSet::of(&plan.fonts);
+        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -994,7 +987,8 @@ impl Env for AvEnv {
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let fonts = FontSet::of(&plan.fonts);
+        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
         let (w, h, pixels) = vidcut_av::export::still::floats_sized(
             piece,
             plan.fps,
@@ -1153,6 +1147,7 @@ impl Env for AvEnv {
             Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_av::export::renderer::FrameReader::default(),
         };
+        let fonts = FontSet::of(&p.fonts());
         rows.iter()
             .map(|r| {
                 let pieces = vidcut_core::render::video_span(p, r.at, r.at + 1).ok()?;
@@ -1170,6 +1165,7 @@ impl Env for AvEnv {
                                     None,
                                     None,
                                     p.resize_filter(),
+                                    &fonts,
                                 ),
                             )
                             .ok()

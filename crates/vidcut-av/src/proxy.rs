@@ -735,7 +735,8 @@ pub(crate) fn encode_plan(
                 .encode_on(handoff)
                 .deferred_memory()
                 .with_timeline(plan.colors)
-                .with_resize_filter(plan.resize_filter);
+                .with_resize_filter(plan.resize_filter)
+                .with_fonts(&crate::burn::FontSet::of(&plan.fonts));
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
         }

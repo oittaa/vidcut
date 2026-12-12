@@ -4729,6 +4729,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
         }
     }
 

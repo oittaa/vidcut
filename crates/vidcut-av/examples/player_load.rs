@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use vidcut_av::burn::FontSet;
 use vidcut_av::export::renderer::FrameReader;
 use vidcut_av::export::video::VideoFrames;
 use vidcut_av::ffmpeg::format::Pixel;
@@ -187,7 +188,13 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
                 piece,
                 plan.fps,
                 (160, 90),
-                (plan.colors, None, None, plan.resize_filter),
+                (
+                    plan.colors,
+                    None,
+                    None,
+                    plan.resize_filter,
+                    &FontSet::of(&plan.fonts),
+                ),
             );
             done.fetch_add(1, Ordering::SeqCst);
         }

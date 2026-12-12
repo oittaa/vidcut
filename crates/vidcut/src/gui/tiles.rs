@@ -824,6 +824,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                             None,
                             None,
                             Default::default(),
+                            &Default::default(),
                         ),
                     )
                     .ok()

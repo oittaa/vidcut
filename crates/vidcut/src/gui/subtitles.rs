@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
+use vidcut_av::burn::FontSet;
 use vidcut_core::looks::{LookKind, Styled, SubtitleLook};
 use vidcut_core::model::{
     Cue, LetterCase, Place, Project, Settings, SpeakerPaint, Speakers, SubtitleAlign,
@@ -39,7 +40,6 @@ pub struct CueDialog {
     base: SubtitleStyle,
     track: SubtitleStyle,
     frame: [f64; 2],
-    fonts: FontChoices,
     error: String,
     loaded: bool,
     focus: bool,
@@ -105,7 +105,6 @@ impl CueDialog {
         self.word = None;
         self.kept = c.style.clone();
         self.apply_style(c.style.as_ref());
-        self.fonts.refresh();
         self.loaded = true;
     }
 
@@ -626,7 +625,6 @@ pub struct TrackDialog {
     dirty: bool,
     from: Option<(Option<String>, Option<String>, SubtitleStyle)>,
     error: String,
-    fonts: FontChoices,
     hover_font: Option<String>,
     preview: Option<SubtitleStyle>,
     picker: Picker,
@@ -829,22 +827,21 @@ pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bo
     changed
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug)]
 pub(in crate::gui) struct FontChoices {
-    font_gen: u64,
+    fonts: FontSet,
     pub(in crate::gui) all: Vec<String>,
     pub(in crate::gui) project: Vec<String>,
     known: std::collections::HashSet<String>,
 }
 
 impl FontChoices {
-    pub(in crate::gui) fn refresh(&mut self) {
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.all.is_empty() || self.font_gen != font_gen {
-            self.all = vidcut_av::burn::families();
-            self.project = vidcut_av::burn::project_families();
-            self.known = vidcut_av::burn::known_families();
-            self.font_gen = font_gen;
+    fn of(fonts: FontSet) -> Self {
+        Self {
+            all: fonts.families(),
+            project: fonts.project_families(),
+            known: fonts.known_families(),
+            fonts,
         }
     }
 
@@ -853,18 +850,25 @@ impl FontChoices {
     }
 }
 
+pub(in crate::gui) fn show_fonts(ctx: &egui::Context, fonts: FontSet) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gui-fonts"), fonts));
+}
+
+pub(in crate::gui) fn shown_fonts(ctx: &egui::Context) -> FontSet {
+    ctx.data(|d| d.get_temp(egui::Id::unique("gui-fonts")))
+        .unwrap_or_default()
+}
+
 pub(in crate::gui) fn cached_font_choices(ctx: &egui::Context) -> std::sync::Arc<FontChoices> {
     let key = egui::Id::unique("gui-font-choices");
-    let gen_now = vidcut_av::burn::font_generation();
+    let fonts = shown_fonts(ctx);
     if let Some(cached) = ctx.data(|d| d.get_temp::<std::sync::Arc<FontChoices>>(key))
         && !cached.all.is_empty()
-        && cached.font_gen == gen_now
+        && cached.fonts == fonts
     {
         return cached;
     }
-    let mut next = FontChoices::default();
-    next.refresh();
-    let next = std::sync::Arc::new(next);
+    let next = std::sync::Arc::new(FontChoices::of(fonts));
     ctx.data_mut(|d| d.insert_temp(key, next.clone()));
     next
 }
@@ -1086,7 +1090,6 @@ impl Workspace {
             base: SubtitleStyle::default(),
             track: SubtitleStyle::default(),
             frame: frame_of(&Settings::default()),
-            fonts: FontChoices::default(),
             error: String::new(),
             loaded: false,
             focus,
@@ -1147,11 +1150,6 @@ impl Workspace {
             dirty: false,
             from: None,
             error: String::new(),
-            fonts: {
-                let mut f = FontChoices::default();
-                f.refresh();
-                f
-            },
             hover_font: None,
             preview: None,
             picker,
@@ -1517,11 +1515,11 @@ impl Workspace {
                 );
             });
         });
-        d.fonts.refresh();
+        let fonts = cached_font_choices(ui.ctx());
         egui::Grid::new("cue-style-fields").show(ui, |ui| {
             let _ = d
                 .fields
-                .rows(ui, "cue-style", &d.fonts, &Usual::cue(), None, None);
+                .rows(ui, "cue-style", &fonts, &Usual::cue(), None, None);
             ui.label("Margin");
             ui.add(
                 egui::TextEdit::singleline(&mut d.margin)
@@ -1846,11 +1844,11 @@ impl Workspace {
         }
         let size_hint = format!("{}% of the picture", percent(Some(SubtitleStyle::SIZE)));
         let outline_hint = format!("{} pixel", super::looks::plain(Some(SubtitleStyle::STROKE)));
-        d.fonts.refresh();
+        let fonts = cached_font_choices(ui.ctx());
         let mut hovered_font = None;
         egui::Grid::new("subtitle-style-fields").show(ui, |ui| {
             let usual = Usual::subtitles(&size_hint, &outline_hint);
-            let (c, e, h) = d.fields.rows(ui, "subtitle", &d.fonts, &usual, None, None);
+            let (c, e, h) = d.fields.rows(ui, "subtitle", &fonts, &usual, None, None);
             changed |= c;
             enter |= e;
             hovered_font = h;

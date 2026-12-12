@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Fallback, Family, FontSystem,
@@ -10,10 +10,10 @@ use cosmic_text::{
 };
 use unicode_properties::{EmojiStatus, UnicodeEmoji};
 use unicode_script::{Script, UnicodeScript};
-use vidcut_core::lru::ByBytes;
+use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
-    Place, SubtitleAlign, SubtitleStyle, TextStroke, Title, TitleAlign, TitleBlock, TitleCase,
-    TitleKind, TitlePart, TitleShadow, TitleStyle,
+    Place, ProjectFont, SubtitleAlign, SubtitleStyle, TextStroke, Title, TitleAlign, TitleBlock,
+    TitleCase, TitleKind, TitlePart, TitleShadow, TitleStyle,
 };
 use vidcut_core::rich::Shift;
 use vidcut_core::slate::Coverage;
@@ -22,9 +22,7 @@ use vidcut_core::subtitles::{Piece, Shown, rgb};
 mod text_plus;
 mod text_plus_image;
 
-pub use text_plus::{
-    Arrangement, Imaged, Inked, Inks, Lettering, inked, styles, text_plus_letters,
-};
+pub use text_plus::{Arrangement, Imaged, Inked, Inks, Lettering, inked, text_plus_letters};
 
 const CHORD_LIMIT: f32 = 1.0 / 6.0;
 const CHORD_SHORTEST: f32 = 1.0 / 256.0;
@@ -101,21 +99,11 @@ const GLYPH_BYTES: usize = 64 << 20;
 
 type AxisCoords = Vec<([u8; 4], f32)>;
 type Variations = HashMap<fontdb::ID, AxisCoords>;
-type FontKey = (PathBuf, u64, i64);
-
-static FONT_GEN: AtomicU64 = AtomicU64::new(0);
-
-pub fn font_generation() -> u64 {
-    FONT_GEN.load(Ordering::Relaxed)
-}
 
 struct Fonts {
-    locale: String,
     system: FontSystem,
     cache: SwashCache,
     variations: Variations,
-    project_keys: Vec<FontKey>,
-    project_faces: Vec<fontdb::ID>,
     project_names: Vec<String>,
 }
 
@@ -429,6 +417,7 @@ fn add_family_names_for(
     swaps
 }
 
+#[derive(Clone)]
 struct Linked {
     common: Vec<&'static str>,
     forbidden: Vec<&'static str>,
@@ -473,31 +462,197 @@ impl Fallback for Linked {
     }
 }
 
-fn fonts() -> &'static Mutex<Fonts> {
-    static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
-    FONTS.get_or_init(|| {
+struct Installed {
+    locale: String,
+    db: fontdb::Database,
+    variations: Variations,
+    fallback: Linked,
+}
+
+fn installed_fonts() -> &'static Installed {
+    static INSTALLED: OnceLock<Installed> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
         let _ = add_family_names_for(&mut db, None);
         let (variations, _) = add_instance_faces_for(&mut db, None);
         let fallback = Linked::new(&locale);
-        let mut system =
-            FontSystem::new_with_locale_and_db_and_fallback(locale.clone(), db, fallback);
-        if let Some(name) = installed_usual(&system) {
-            system.db_mut().set_sans_serif_family(name);
-        }
-        Mutex::new(Fonts {
+        Installed {
             locale,
-            system,
-            cache: SwashCache::new(),
+            db,
             variations,
-            project_keys: Vec::new(),
-            project_faces: Vec::new(),
-            project_names: Vec::new(),
-        })
+            fallback,
+        }
     })
 }
 
 const PROJECT_FONTS_MAX_BYTES: usize = 128 << 20;
+
+impl Fonts {
+    fn with(files: &[ProjectFont], max_bytes: usize) -> Self {
+        let installed = installed_fonts();
+        let (mut db, mut variations) = (installed.db.clone(), installed.variations.clone());
+        let mut added = HashSet::new();
+        let mut total_bytes = 0usize;
+        for file in files {
+            let Ok(bytes) = std::fs::read(&file.path) else {
+                continue;
+            };
+            if total_bytes.saturating_add(bytes.len()) > max_bytes {
+                continue;
+            }
+            total_bytes += bytes.len();
+            let before: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
+            db.load_font_data(bytes);
+            for face in db.faces() {
+                if !before.contains(&face.id) {
+                    added.insert(face.id);
+                }
+            }
+        }
+        for (old, new) in add_family_names_for(&mut db, Some(&added)) {
+            added.remove(&old);
+            added.insert(new);
+        }
+        let (extra_vars, created) = add_instance_faces_for(&mut db, Some(&added));
+        variations.extend(extra_vars);
+        added.extend(created);
+        let mut project_names: Vec<String> = added
+            .iter()
+            .filter_map(|id| db.face(*id))
+            .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
+            .collect();
+        project_names.sort_by_cached_key(|n| n.to_lowercase());
+        project_names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+        let mut system = FontSystem::new_with_locale_and_db_and_fallback(
+            installed.locale.clone(),
+            db,
+            installed.fallback.clone(),
+        );
+        if let Some(name) = installed_usual(&system) {
+            system.db_mut().set_sans_serif_family(name);
+        }
+        Self {
+            system,
+            cache: SwashCache::new(),
+            variations,
+            project_names,
+        }
+    }
+}
+
+struct Held {
+    id: u64,
+    fonts: OnceLock<Mutex<Fonts>>,
+}
+
+#[derive(Clone)]
+pub struct FontSet(Arc<Held>);
+
+const FONT_SETS_KEPT: usize = 4;
+
+impl Default for FontSet {
+    fn default() -> Self {
+        static PLAIN: OnceLock<FontSet> = OnceLock::new();
+        PLAIN.get_or_init(|| Self::holding(OnceLock::new())).clone()
+    }
+}
+
+impl PartialEq for FontSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for FontSet {}
+
+impl std::hash::Hash for FontSet {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id().hash(state);
+    }
+}
+
+impl std::fmt::Debug for FontSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("FontSet").field(&self.id()).finish()
+    }
+}
+
+impl FontSet {
+    pub fn of(files: &[ProjectFont]) -> Self {
+        static SETS: Mutex<Lru<Vec<ProjectFont>, FontSet, FONT_SETS_KEPT>> = Mutex::new(Lru::new());
+        if files.is_empty() {
+            return Self::default();
+        }
+        let mut sets = SETS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(set) = sets.get(files) {
+            return set.clone();
+        }
+        let set = Self::loaded(files, PROJECT_FONTS_MAX_BYTES);
+        sets.insert(files.to_vec(), set.clone());
+        set
+    }
+
+    fn loaded(files: &[ProjectFont], max_bytes: usize) -> Self {
+        let fonts = Fonts::with(files, max_bytes);
+        Self::holding(OnceLock::from(Mutex::new(fonts)))
+    }
+
+    fn holding(fonts: OnceLock<Mutex<Fonts>>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::new(Held { id, fonts }))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Fonts> {
+        self.0
+            .fonts
+            .get_or_init(|| Mutex::new(Fonts::with(&[], 0)))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn project_families(&self) -> Vec<String> {
+        self.lock().project_names.clone()
+    }
+
+    pub fn has_family(&self, name: &str) -> bool {
+        installed(&self.lock(), name).is_some()
+    }
+
+    pub fn known_families(&self) -> HashSet<String> {
+        let f = self.lock();
+        f.system
+            .db()
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_lowercase()))
+            .collect()
+    }
+
+    pub fn usual_family(&self) -> Option<String> {
+        installed_usual(&self.lock().system).map(str::to_string)
+    }
+
+    pub fn families(&self) -> Vec<String> {
+        let f = self.lock();
+        let mut names: Vec<String> = f
+            .system
+            .db()
+            .faces()
+            .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
+            .collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names
+    }
+
+    pub fn styles(&self, family: Option<&str>) -> Vec<String> {
+        text_plus::styles(&self.lock(), family)
+    }
+}
 
 pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
     use skrifa::{MetadataProvider, string::StringId};
@@ -542,106 +697,9 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
     })
 }
 
-pub fn set_project_fonts(fonts_in: &[FontKey]) -> bool {
-    set_project_fonts_with_cap(fonts_in, PROJECT_FONTS_MAX_BYTES)
-}
-
-fn set_project_fonts_with_cap(fonts_in: &[FontKey], max_bytes: usize) -> bool {
-    let mut present: Vec<FontKey> = fonts_in
-        .iter()
-        .filter(|(path, _, _)| std::fs::metadata(path).is_ok_and(|m| m.is_file()))
-        .cloned()
-        .collect();
-    present.sort_unstable();
-    present.dedup();
-    {
-        let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
-        let f = &mut *held;
-        if f.project_keys == present {
-            return false;
-        }
-        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
-        let (locale, mut db) = std::mem::replace(&mut f.system, empty).into_locale_and_db();
-        for id in f.project_faces.drain(..) {
-            db.remove_face(id);
-            f.variations.remove(&id);
-        }
-        let mut added = HashSet::new();
-        let mut total_bytes = 0usize;
-        for (path, _, _) in &present {
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            if total_bytes.saturating_add(bytes.len()) > max_bytes {
-                continue;
-            }
-            total_bytes += bytes.len();
-            let before: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
-            db.load_font_data(bytes);
-            for face in db.faces() {
-                if !before.contains(&face.id) {
-                    added.insert(face.id);
-                }
-            }
-        }
-        for (old, new) in add_family_names_for(&mut db, Some(&added)) {
-            added.remove(&old);
-            added.insert(new);
-        }
-        let (extra_vars, created) = add_instance_faces_for(&mut db, Some(&added));
-        f.variations.extend(extra_vars);
-        added.extend(created);
-        let mut names: Vec<String> = added
-            .iter()
-            .filter_map(|id| db.face(*id))
-            .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
-            .collect();
-        names.sort_by_cached_key(|n| n.to_lowercase());
-        names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
-        let mut system =
-            FontSystem::new_with_locale_and_db_and_fallback(locale, db, Linked::new(&f.locale));
-        if let Some(name) = installed_usual(&system) {
-            system.db_mut().set_sans_serif_family(name);
-        }
-        f.system = system;
-        f.cache.image_cache.clear();
-        f.cache.outline_command_cache.clear();
-        f.project_faces = added.into_iter().collect();
-        f.project_keys = present;
-        f.project_names = names;
-    }
-    FONT_GEN.fetch_add(1, Ordering::Relaxed);
-    line_store()
-        .inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .kept
-        .clear();
-    crate::player::store::global().clear();
-    true
-}
-
-pub fn project_families() -> Vec<String> {
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    f.project_names.clone()
-}
-
-pub fn has_family(name: &str) -> bool {
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    installed(&f, name).is_some()
-}
-
-pub fn known_families() -> HashSet<String> {
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    f.system
-        .db()
-        .faces()
-        .flat_map(|face| face.families.iter().map(|(n, _)| n.trim().to_lowercase()))
-        .collect()
-}
-
 pub fn line_coverage(text: &str, size: f32, [middle, baseline]: [f32; 2]) -> Option<Coverage> {
-    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let fonts = FontSet::default();
+    let mut held = fonts.lock();
     let f = &mut *held;
     f.limit_glyphs();
     let attrs = Attrs::new()
@@ -683,24 +741,6 @@ pub fn line_coverage(text: &str, size: f32, [middle, baseline]: [f32; 2]) -> Opt
         width,
         alpha,
     })
-}
-
-pub fn usual_family() -> Option<String> {
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    installed_usual(&f.system).map(str::to_string)
-}
-
-pub fn families() -> Vec<String> {
-    let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    let mut names: Vec<String> = f
-        .system
-        .db()
-        .faces()
-        .filter_map(|face| face.families.first().map(|(n, _)| n.clone()))
-        .collect();
-    names.sort_by_cached_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
 }
 
 fn color([r, g, b]: [u8; 3]) -> Color {
@@ -1151,7 +1191,7 @@ struct Line {
     size: (u32, u32),
     timeline: u32,
     style: SubtitleStyle,
-    font_gen: u64,
+    fonts: u64,
 }
 
 const LINES_BYTES: usize = 64 << 20;
@@ -1196,7 +1236,7 @@ impl Drop for BuildingLine<'_> {
     }
 }
 
-fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
+fn laid_line(fonts: &FontSet, line: Line, look: &Typeset) -> Option<Laid> {
     let store = line_store();
     {
         let mut inner = store.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1215,7 +1255,7 @@ fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
         store,
         line: Some(line),
     };
-    let laid = lay_out(look)?;
+    let laid = lay_out(fonts, look)?;
     let pixels = laid.sprite.as_ref().map_or(0, |s| s.rgba.len());
     let bytes = pixels * size_of::<[f32; 4]>() + LINE_ENTRY_BYTES;
     let line = guard.line.take().expect("claimed above");
@@ -1223,10 +1263,8 @@ fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
     if let Some(at) = inner.building.iter().position(|l| *l == line) {
         inner.building.swap_remove(at);
     }
-    if font_generation() == line.font_gen {
-        inner.kept.insert(line, laid.clone(), bytes);
-        inner.kept.fit(LINES_BYTES);
-    }
+    inner.kept.insert(line, laid.clone(), bytes);
+    inner.kept.fit(LINES_BYTES);
     store.ready.notify_all();
     Some(laid)
 }
@@ -2605,11 +2643,11 @@ fn letters_of(buffer: &Buffer, runs: &[LayoutRun<'_>], empty: f32) -> Vec<Letter
     out
 }
 
-fn lay_out(look: &Typeset) -> Option<Laid> {
+fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
     let size = look.size;
     let line = look.rules.line();
     let wrap = look.wrap;
-    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = fonts.lock();
     let f = &mut *held;
     f.limit_glyphs();
     let is_title = matches!(look.rules, Rules::Title(_));
@@ -3053,6 +3091,7 @@ fn placed(mut sprite: Sprite, left: f32, top: f32) -> Sprite {
 }
 
 fn block(
+    fonts: &FontSet,
     pieces: &[Piece],
     pop: f64,
     place: Place,
@@ -3093,9 +3132,9 @@ fn block(
         size: (width, height),
         timeline,
         style: style.clone(),
-        font_gen: font_generation(),
+        fonts: fonts.id(),
     };
-    let Some(laid) = laid_line(line, &look) else {
+    let Some(laid) = laid_line(fonts, line, &look) else {
         return (None, None);
     };
     let (left, top) = style.block_box(
@@ -3131,7 +3170,7 @@ fn block(
             markup: Markup::Pieces(&word),
             ..look
         };
-        let popped = lay_out(&big).and_then(|l| {
+        let popped = lay_out(fonts, &big).and_then(|l| {
             Some(placed(
                 l.sprite?,
                 left + cx - big.wrap / 2.0,
@@ -3168,7 +3207,13 @@ pub struct Painted<'a> {
     pub style: &'a SubtitleStyle,
 }
 
-pub fn paint(cues: &[Painted<'_>], width: u32, height: u32, timeline: u32) -> Drawing {
+pub fn paint(
+    fonts: &FontSet,
+    cues: &[Painted<'_>],
+    width: u32,
+    height: u32,
+    timeline: u32,
+) -> Drawing {
     let mut drawing = Drawing::default();
     for place in [Place::Top, Place::Middle, Place::Bottom] {
         let here: Vec<&Painted<'_>> = cues
@@ -3195,7 +3240,7 @@ pub fn paint(cues: &[Painted<'_>], width: u32, height: u32, timeline: u32) -> Dr
             let pop = here[i..j].iter().map(|c| c.shown.pop).fold(1.0, f64::max);
             let (line, popped) = match pieces.is_empty() {
                 true => (None, None),
-                false => block(&pieces, pop, place, (width, height), timeline, style),
+                false => block(fonts, &pieces, pop, place, (width, height), timeline, style),
             };
             drawing.lines.extend(line);
             drawing.pops.extend(popped);
@@ -3205,7 +3250,13 @@ pub fn paint(cues: &[Painted<'_>], width: u32, height: u32, timeline: u32) -> Dr
     drawing
 }
 
-pub fn draw(cues: &[(&Shown, Place)], width: u32, height: u32, style: &SubtitleStyle) -> Drawing {
+pub fn draw(
+    fonts: &FontSet,
+    cues: &[(&Shown, Place)],
+    width: u32,
+    height: u32,
+    style: &SubtitleStyle,
+) -> Drawing {
     let painted: Vec<Painted<'_>> = cues
         .iter()
         .map(|(shown, place)| Painted {
@@ -3214,11 +3265,11 @@ pub fn draw(cues: &[(&Shown, Place)], width: u32, height: u32, style: &SubtitleS
             style,
         })
         .collect();
-    paint(&painted, width, height, height)
+    paint(fonts, &painted, width, height, height)
 }
 
-pub fn title(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Sprite> {
-    let blocks = title_blocks(t, width, height, timeline);
+pub fn title(fonts: &FontSet, t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Sprite> {
+    let blocks = title_blocks(fonts, t, width, height, timeline);
     let parts = t.blocks();
     let kept = blocks
         .into_iter()
@@ -3228,13 +3279,19 @@ pub fn title(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Sprite> {
     merged(kept.collect()).into_iter().collect()
 }
 
-pub fn title_blocks(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Option<Sprite>> {
+pub fn title_blocks(
+    fonts: &FontSet,
+    t: &Title,
+    width: u32,
+    height: u32,
+    timeline: u32,
+) -> Vec<Option<Sprite>> {
     if t.text.trim().is_empty() {
         return Vec::new();
     }
     t.blocks()
         .iter()
-        .map(|b| title_block(t, b, width, height, timeline))
+        .map(|b| title_block(fonts, t, b, width, height, timeline))
         .collect()
 }
 
@@ -3339,6 +3396,7 @@ fn shaped_box(t: &Title, block: &TitleBlock, (w, h): (f64, f64), pixel: f64) -> 
 }
 
 fn title_block(
+    fonts: &FontSet,
     t: &Title,
     block: &TitleBlock,
     width: u32,
@@ -3349,7 +3407,7 @@ fn title_block(
     if block.part == TitlePart::Shape {
         return shaped_box(t, block, (w, h), h / f64::from(timeline.max(1)));
     }
-    let (sprite, _) = upright_block(t, block, (width, height), timeline)?;
+    let (sprite, _) = upright_block(fonts, t, block, (width, height), timeline)?;
     let stretch = block.stretch();
     if block.turn == 0.0 && stretch == 1.0 {
         return Some(sprite);
@@ -3368,7 +3426,13 @@ fn title_block(
     ))
 }
 
-pub fn title_letters(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<Letters> {
+pub fn title_letters(
+    fonts: &FontSet,
+    t: &Title,
+    width: u32,
+    height: u32,
+    timeline: u32,
+) -> Vec<Letters> {
     if t.text.trim().is_empty() {
         return Vec::new();
     }
@@ -3383,7 +3447,7 @@ pub fn title_letters(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<L
                 TitlePart::Lower => last,
                 TitlePart::Shape | TitlePart::Backing => return None,
             };
-            let (s, letters) = upright_block(t, b, (width, height), timeline)?;
+            let (s, letters) = upright_block(fonts, t, b, (width, height), timeline)?;
             Some(Letters {
                 part: b.part,
                 letters: letters
@@ -3406,6 +3470,7 @@ pub fn title_letters(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<L
 }
 
 fn upright_block(
+    fonts: &FontSet,
     t: &Title,
     block: &TitleBlock,
     (width, height): (u32, u32),
@@ -3479,7 +3544,7 @@ fn upright_block(
         first,
         letters,
         ..
-    } = lay_out(&look)?
+    } = lay_out(fonts, &look)?
     else {
         return None;
     };
@@ -3599,7 +3664,7 @@ fn turned(s: Sprite, (px, py): (f32, f32), stretch: f32, degrees: f64) -> Sprite
     }
 }
 
-pub fn backing_box(t: &Title, width: u32, height: u32) -> Option<[f64; 4]> {
+pub fn backing_box(fonts: &FontSet, t: &Title, width: u32, height: u32) -> Option<[f64; 4]> {
     t.backing()?;
     if t.shape().is_some() {
         return None;
@@ -3613,7 +3678,9 @@ pub fn backing_box(t: &Title, width: u32, height: u32) -> Option<[f64; 4]> {
         },
         ..t.clone()
     };
-    let s = title(&upright, width, height, height).into_iter().next()?;
+    let s = title(fonts, &upright, width, height, height)
+        .into_iter()
+        .next()?;
     let (w, h) = (f64::from(width), f64::from(height));
     Some([
         f64::from(s.x) / w,
@@ -3641,8 +3708,8 @@ impl Sprite {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, draw};
-    use vidcut_core::model::{Place, SubtitleBackground, SubtitleStyle};
+    use super::{Drawing, FontSet, draw};
+    use vidcut_core::model::{Place, ProjectFont, SubtitleBackground, SubtitleStyle};
     use vidcut_core::subtitles::{Piece, Shown};
 
     fn drawn(piece: Piece) -> Drawing {
@@ -3653,6 +3720,7 @@ mod tests {
             pop: 1.15,
         };
         draw(
+            &FontSet::default(),
             &[(&shown, Place::Bottom)],
             1280,
             720,
@@ -3731,7 +3799,13 @@ mod tests {
                             pop,
                         };
                         barrier.wait();
-                        draw(&[(&shown, Place::Bottom)], 320, 180, style)
+                        draw(
+                            &FontSet::default(),
+                            &[(&shown, Place::Bottom)],
+                            320,
+                            180,
+                            style,
+                        )
                     })
                 })
                 .collect();
@@ -3780,7 +3854,8 @@ mod tests {
     fn missing_title_font_draws_tahoma_when_tahoma_is_installed() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_tahoma = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = FontSet::default();
+            let f = fonts.lock();
             super::installed(&f, super::MISSING_FONT).is_some()
         };
         if !has_tahoma {
@@ -3797,8 +3872,8 @@ mod tests {
             ..TitleStyle::default()
         };
         assert_eq!(
-            super::title(&missing, 640, 360, 1080),
-            super::title(&tahoma, 640, 360, 1080)
+            super::title(&FontSet::default(), &missing, 640, 360, 1080),
+            super::title(&FontSet::default(), &tahoma, 640, 360, 1080)
         );
     }
 
@@ -3814,8 +3889,8 @@ mod tests {
         let mut pt = px.clone();
         pt.style.size_in_points = true;
 
-        let s_px = &super::title(&px, 1920, 1080, 1080)[0];
-        let s_pt = &super::title(&pt, 1920, 1080, 1080)[0];
+        let s_px = &super::title(&FontSet::default(), &px, 1920, 1080, 1080)[0];
+        let s_pt = &super::title(&FontSet::default(), &pt, 1920, 1080, 1080)[0];
         assert_eq!(s_pt.travel, s_px.travel);
         assert!(s_pt.height > s_px.height);
         assert!(s_pt.lift > s_px.lift);
@@ -3835,8 +3910,20 @@ mod tests {
             ..TextPlus::default()
         };
 
-        assert!(super::text_plus_letters(&super::Arrangement::of(&ok, (640, 360))).is_some());
-        assert!(super::text_plus_letters(&super::Arrangement::of(&missing, (640, 360))).is_none());
+        assert!(
+            super::text_plus_letters(
+                &FontSet::default(),
+                &super::Arrangement::of(&ok, (640, 360))
+            )
+            .is_some()
+        );
+        assert!(
+            super::text_plus_letters(
+                &FontSet::default(),
+                &super::Arrangement::of(&missing, (640, 360))
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -3871,7 +3958,8 @@ mod tests {
     fn variable_font_optical_size_draws_distinct_width_from_default() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_sitka = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = FontSet::default();
+            let f = fonts.lock();
             super::installed(&f, "Sitka Small").is_some()
                 && super::installed(&f, "Sitka Text").is_some()
         };
@@ -3886,8 +3974,8 @@ mod tests {
         };
         let mut text = small.clone();
         text.style.font = Some("Sitka Text".into());
-        let s_small = &super::title(&small, 1920, 1080, 1080)[0];
-        let s_text = &super::title(&text, 1920, 1080, 1080)[0];
+        let s_small = &super::title(&FontSet::default(), &small, 1920, 1080, 1080)[0];
+        let s_text = &super::title(&FontSet::default(), &text, 1920, 1080, 1080)[0];
         assert!(s_small.width > s_text.width);
         assert_ne!(s_small.rgba, s_text.rgba);
     }
@@ -3896,7 +3984,8 @@ mod tests {
     fn variable_font_width_face_is_narrower_than_default() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_bahn = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = FontSet::default();
+            let f = fonts.lock();
             super::installed(&f, "Bahnschrift Condensed").is_some()
                 && super::installed(&f, "Bahnschrift").is_some()
         };
@@ -3911,8 +4000,8 @@ mod tests {
         };
         let mut regular = condensed.clone();
         regular.style.font = Some("Bahnschrift".into());
-        let s_condensed = &super::title(&condensed, 1920, 1080, 1080)[0];
-        let s_regular = &super::title(&regular, 1920, 1080, 1080)[0];
+        let s_condensed = &super::title(&FontSet::default(), &condensed, 1920, 1080, 1080)[0];
+        let s_regular = &super::title(&FontSet::default(), &regular, 1920, 1080, 1080)[0];
         assert!(s_condensed.width < s_regular.width);
     }
 
@@ -3920,7 +4009,8 @@ mod tests {
     fn variable_font_scroll_hinted_face_draws_distinct_width() {
         use vidcut_core::model::{Title, TitleKind, TitleStyle};
         let has_bahn = {
-            let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+            let fonts = FontSet::default();
+            let f = fonts.lock();
             super::installed(&f, "Bahnschrift Condensed").is_some()
                 && super::installed(&f, "Bahnschrift").is_some()
         };
@@ -3936,14 +4026,15 @@ mod tests {
         };
         let mut regular = condensed.clone();
         regular.style.font = Some("Bahnschrift".into());
-        let s_condensed = &super::title(&condensed, 1920, 1080, 1080)[0];
-        let s_regular = &super::title(&regular, 1920, 1080, 1080)[0];
+        let s_condensed = &super::title(&FontSet::default(), &condensed, 1920, 1080, 1080)[0];
+        let s_regular = &super::title(&FontSet::default(), &regular, 1920, 1080, 1080)[0];
         assert!(s_condensed.width < s_regular.width);
     }
 
     #[test]
     fn variable_font_truncated_named_instance_resolves_at_31_chars() {
-        let f = super::fonts().lock().unwrap_or_else(|e| e.into_inner());
+        let fonts = FontSet::default();
+        let f = fonts.lock();
         if super::installed(&f, "Segoe UI Variable").is_none() {
             return;
         }
@@ -3966,10 +4057,10 @@ mod tests {
         use vidcut_core::model::Title;
         let plain = Title::new("AB");
         let tabbed = Title::new("A\tB");
-        let s_plain = &super::title(&plain, 1280, 720, 720)[0];
-        let s_tabbed = &super::title(&tabbed, 1280, 720, 720)[0];
+        let s_plain = &super::title(&FontSet::default(), &plain, 1280, 720, 720)[0];
+        let s_tabbed = &super::title(&FontSet::default(), &tabbed, 1280, 720, 720)[0];
         assert!(s_tabbed.width > s_plain.width);
-        let blocks = super::title_letters(&tabbed, 1280, 720, 720);
+        let blocks = super::title_letters(&FontSet::default(), &tabbed, 1280, 720, 720);
         assert_eq!(blocks.len(), 1);
         let ls = &blocks[0].letters;
         assert_eq!(ls.len(), 3);
@@ -3983,7 +4074,7 @@ mod tests {
         use vidcut_core::model::{Title, TitleKind, TitlePart};
         let mut t = Title::new("TITLE\nSample");
         t.kind = TitleKind::LowerThird;
-        let blocks = super::title_letters(&t, 1280, 720, 720);
+        let blocks = super::title_letters(&FontSet::default(), &t, 1280, 720, 720);
         assert_eq!(blocks.len(), 2);
         let lower = blocks.iter().find(|b| b.part == TitlePart::Lower).unwrap();
         let upper = blocks.iter().find(|b| b.part == TitlePart::Upper).unwrap();
@@ -4072,71 +4163,44 @@ mod tests {
         out
     }
 
-    struct ProjectFontsGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-    }
-
-    impl Drop for ProjectFontsGuard {
-        fn drop(&mut self) {
-            super::set_project_fonts(&[]);
+    fn font_file(path: &std::path::Path, ttf: &[u8]) -> ProjectFont {
+        std::fs::write(path, ttf).unwrap();
+        ProjectFont {
+            path: path.to_path_buf(),
+            size: ttf.len() as u64,
+            mtime_ns: 1,
         }
     }
 
-    fn lock_project_fonts() -> ProjectFontsGuard {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        super::set_project_fonts(&[]);
-        ProjectFontsGuard { _lock }
-    }
-
     #[test]
-    fn probe_and_set_project_fonts_handle_offline_recovery_deterministically() {
-        let _guard = lock_project_fonts();
-        let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
+    fn a_font_set_has_the_fonts_of_its_own_files_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let font_path = dir.path().join("TestBrand-Bold.ttf");
-        assert!(!super::set_project_fonts(&[(
-            font_path.clone(),
-            ttf.len() as u64,
-            1
-        )]));
-        std::fs::write(&font_path, &ttf).unwrap();
-        let probed = super::probe_font(&font_path).unwrap();
+        let path = dir.path().join("TestBrand-Bold.ttf");
+        let file = font_file(&path, &minimal_ttf("Test Brand Sans", "Bold", 700));
+        let probed = super::probe_font(&path).unwrap();
         assert_eq!(probed.family, "Test Brand Sans");
         assert_eq!(probed.weight, 700);
         assert_eq!(probed.style, "Bold");
         assert!(!probed.italic);
-        let g0 = super::font_generation();
-        assert!(super::set_project_fonts(&[(
-            font_path,
-            ttf.len() as u64,
-            1
-        )]));
-        assert!(super::font_generation() > g0);
-        assert!(super::has_family("Test Brand Sans"));
-        assert!(super::set_project_fonts(&[]));
-        assert!(super::project_families().is_empty());
+        let own = FontSet::of(&[file]);
+        assert!(own.has_family("Test Brand Sans"));
+        assert_eq!(own.project_families(), ["Test Brand Sans"]);
+        assert!(!FontSet::of(&[]).has_family("Test Brand Sans"));
     }
 
     #[test]
-    fn set_project_fonts_above_cap_does_not_reload_repeatedly() {
-        let _guard = lock_project_fonts();
+    fn a_font_past_the_byte_limit_stays_out_of_the_set() {
         let dir = tempfile::tempdir().unwrap();
-        let a = dir.path().join("A.ttf");
-        let b = dir.path().join("B.ttf");
-        let ttf_a = minimal_ttf("CapFontA", "Regular", 400);
-        let ttf_b = minimal_ttf("CapFontB", "Regular", 400);
-        std::fs::write(&a, &ttf_a).unwrap();
-        std::fs::write(&b, &ttf_b).unwrap();
-        let keys = vec![(a, ttf_a.len() as u64, 1), (b, ttf_b.len() as u64, 2)];
-        let g0 = super::font_generation();
-        assert!(super::set_project_fonts_with_cap(&keys, ttf_a.len()));
-        let g1 = super::font_generation();
-        assert!(g1 > g0);
-        assert!(super::has_family("CapFontA"));
-        assert!(!super::has_family("CapFontB"));
-        assert!(!super::set_project_fonts_with_cap(&keys, ttf_a.len()));
-        assert_eq!(super::font_generation(), g1);
-        assert!(super::set_project_fonts(&[]));
+        let ttf = minimal_ttf("CapFontA", "Regular", 400);
+        let files = [
+            font_file(&dir.path().join("A.ttf"), &ttf),
+            font_file(
+                &dir.path().join("B.ttf"),
+                &minimal_ttf("CapFontB", "Regular", 400),
+            ),
+        ];
+        let set = FontSet::loaded(&files, ttf.len());
+        assert!(set.has_family("CapFontA"));
+        assert!(!set.has_family("CapFontB"));
     }
 }

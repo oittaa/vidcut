@@ -2,6 +2,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
+use crate::burn::FontSet;
 use crate::cuda::PlaneCopy;
 use crate::hw::Kind;
 use crate::player::{Layout, Picture, Sampling};
@@ -106,6 +107,7 @@ pub(super) struct Slot {
     pub(super) converted: Option<Converted>,
     pub(super) converted_from: Option<ConvertedFrom>,
     pub(super) composer: Option<blur::Composer>,
+    pub(super) fonts: FontSet,
     pub(super) own: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(super) around: Option<Box<[Slot; 2]>>,
     pub(super) resampler: blur::ResampleScratch,
@@ -137,6 +139,14 @@ pub(super) fn converted_matches(
 }
 
 impl Slot {
+    pub(super) fn set_fonts(&mut self, fonts: &FontSet) {
+        if self.fonts != *fonts {
+            self.fonts = fonts.clone();
+            self.converted_from = None;
+            self.resampled_key = None;
+        }
+    }
+
     pub(super) fn prepare(
         &mut self,
         gpu: &Gpu,
@@ -433,7 +443,7 @@ impl Slot {
                 let composer = self.composer.get_or_insert_with(Default::default);
                 let canvas = composer.canvas(gpu, upright_c);
                 draw(encoder, canvas, &gpu.composing_in, &mip0_bind);
-                composer.compose(gpu, plan, encoder);
+                composer.compose(gpu, plan, &self.fonts, encoder);
                 let canvas_view = composer.canvas(gpu, upright_c).clone();
                 let canvas_bind = bound(params_at, &canvas_view);
                 draw(encoder, &mips[0], &gpu.composing_out, &canvas_bind);

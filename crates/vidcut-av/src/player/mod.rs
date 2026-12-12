@@ -28,7 +28,7 @@ pub use output::{
 };
 pub(crate) use plan::{placed_of, scales_of};
 pub use subtitles::SubtitleView;
-pub(crate) use subtitles::Subtitles;
+pub(crate) use subtitles::{Canvas, Subtitles};
 pub(crate) use video::picture;
 
 use crate::error::{Error, Result};
@@ -1200,6 +1200,7 @@ impl Player {
                 false => g,
             });
         let (titles, drawn) = self.shared.subtitles.shown(&plan, pos);
+        let fonts = plan.fonts.clone();
         let picture = self.shared.store.get(&id);
         let landed = lock(&self.shared.landed).clone();
         let mut p = lock(&self.shared.presenter);
@@ -1224,6 +1225,7 @@ impl Player {
                     timeline_grade,
                     size,
                     resize_filter,
+                    fonts,
                 };
                 p.shown = Some(shown.clone());
                 p.shown_landing = landed.0;
@@ -1249,6 +1251,7 @@ impl Player {
                         timeline_grade: timeline_grade.clone(),
                         size,
                         resize_filter,
+                        fonts: fonts.clone(),
                     });
                 }
                 p.shown.clone().map(|s| Shown {
@@ -1262,6 +1265,7 @@ impl Player {
                     timeline_grade,
                     size,
                     resize_filter,
+                    fonts,
                     ..s
                 })
             }
@@ -1294,6 +1298,7 @@ impl Player {
             timeline_grade,
             size: plan.size(),
             resize_filter: plan.plan.resize_filter,
+            fonts: plan.fonts.clone(),
         })
     }
 
@@ -1601,6 +1606,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             resize_filter: Default::default(),
         };
         let config = Config {
@@ -1676,6 +1682,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             resize_filter: Default::default(),
         }
     }

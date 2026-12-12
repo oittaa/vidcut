@@ -18,10 +18,11 @@ use vidcut_core::time::Rational;
 
 use super::ahead::Ahead;
 use super::make::{Fitting, Maker};
+use crate::burn::FontSet;
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, format, frame};
-use crate::player::{AlphaUse, Cached, Fit, Made, Origin, Sampling, Upscaled};
+use crate::player::{AlphaUse, Cached, Canvas, Fit, Made, Origin, Sampling, Upscaled};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Clock {
@@ -145,6 +146,7 @@ struct Look {
     alpha: Option<Through>,
     lut: Option<crate::screen::Lut>,
     matted: bool,
+    fonts: FontSet,
 }
 
 struct Matte {
@@ -189,6 +191,7 @@ impl Look {
             alpha: None,
             lut: None,
             matted: false,
+            fonts: FontSet::default(),
         }
     }
 
@@ -211,11 +214,16 @@ impl Look {
             alpha: None,
             lut: None,
             matted: false,
+            fonts: FontSet::default(),
         }
     }
 
     fn with_lut(self, lut: Option<crate::screen::Lut>) -> Self {
         Self { lut, ..self }
+    }
+
+    fn with_fonts(self, fonts: FontSet) -> Self {
+        Self { fonts, ..self }
     }
 
     fn plain(&self, size: (u32, u32)) -> bool {
@@ -1623,6 +1631,7 @@ fn placed_look(
         alpha: None,
         lut: None,
         matted: false,
+        fonts: FontSet::default(),
     })
 }
 
@@ -1929,6 +1938,7 @@ pub struct VideoFrames {
     fields: bool,
     frame_size: Option<(u32, u32)>,
     resize_filter: vidcut_core::model::ResizeFilter,
+    fonts: FontSet,
     whole: Option<(u32, u32)>,
     input_luts: vidcut_core::lru::Lru<String, crate::screen::Lut, INPUT_LUTS_KEPT>,
     kept: crate::hdr::Dynamic,
@@ -1950,9 +1960,7 @@ pub(crate) struct Ready {
 }
 
 struct DrawConfig {
-    size: (u32, u32),
-    fps: f64,
-    timeline_height: u32,
+    canvas: Canvas,
     out: (format::Pixel, TimelineSpace),
     timeline: TimelineSpace,
     kept: crate::hdr::Dynamic,
@@ -2006,10 +2014,8 @@ fn draw_with(
     if let Some(grade) = ready.timeline_grade.as_ref() {
         drawer.screen.set_timeline_grade(Some(grade));
     }
-    subtitles.hold_at(config.fps, config.size, config.timeline_height, ready.j);
-    let titles = subtitles
-        .shown_at(config.fps, config.size, config.timeline_height, ready.j)
-        .0;
+    subtitles.hold_at(&config.canvas, ready.j);
+    let titles = subtitles.shown_at(&config.canvas, ready.j).0;
     let split = !titles.is_empty() && drawer.has_clean_more();
     let mut more: Vec<Option<frame::Video>> = vec![None; drawer.more_len()];
     if split {
@@ -2017,7 +2023,7 @@ fn draw_with(
             &ready.picture,
             &[],
             (&ready.placed, &ready.kernels, config.timeline),
-            config.size,
+            config.canvas.size,
         );
         for (i, frame) in drawer.more_frames_matching(config.timeline, false)? {
             more[i] = Some(frame);
@@ -2027,7 +2033,7 @@ fn draw_with(
         &ready.picture,
         &titles,
         (&ready.placed, &ready.kernels, config.timeline),
-        config.size,
+        config.canvas.size,
         (config.out.0, (config.timeline, config.out.1)),
     )?;
     for (i, frame) in drawer.more_frames_matching(config.timeline, true)? {
@@ -2472,6 +2478,7 @@ impl Single {
         let picture = std::sync::Arc::new(picture);
         let (gpu, screen) = (&self.drawer.on.gpu, &mut self.drawer.screen);
         let ((w, h), form) = (look.size, look.form);
+        screen.set_fonts(&look.fonts);
         screen.draw_pending(
             gpu,
             Some(&picture),
@@ -2548,6 +2555,7 @@ impl VideoFrames {
             fields: false,
             frame_size: None,
             resize_filter: Default::default(),
+            fonts: Default::default(),
             whole: None,
             input_luts: Default::default(),
             kept: Default::default(),
@@ -2645,6 +2653,32 @@ impl VideoFrames {
         }
     }
 
+    pub fn with_fonts(mut self, fonts: &FontSet) -> Self {
+        self.set_fonts(fonts);
+        self
+    }
+
+    pub fn set_fonts(&mut self, fonts: &FontSet) {
+        if self.fonts != *fonts {
+            self.fonts = fonts.clone();
+            self.flats.clear();
+            self.mattes.clear();
+        }
+        if let Some(drawer) = &mut self.drawer {
+            drawer.screen.set_fonts(fonts);
+        }
+    }
+
+    fn canvas(&self) -> Canvas {
+        let (w, h, _) = self.maker.out();
+        Canvas {
+            fps: self.fps.as_f64(),
+            size: (w, h),
+            timeline: self.timeline_height,
+            fonts: self.fonts.clone(),
+        }
+    }
+
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
         let (w, h, _) = self.maker.out();
         let most = self.max_texture?;
@@ -2669,17 +2703,10 @@ impl VideoFrames {
         style: SubtitleStyle,
         timeline_height: u32,
     ) -> Self {
-        let (w, h, _) = self.maker.out();
-        let frames = self.pieces.iter().map(VideoPiece::frames).sum();
-        self.subtitles.burn_ahead(
-            &cues,
-            &style,
-            self.fps.as_f64(),
-            (w, h),
-            timeline_height,
-            frames,
-        );
         self.timeline_height = timeline_height;
+        let frames = self.pieces.iter().map(VideoPiece::frames).sum();
+        self.subtitles
+            .burn_ahead(&cues, &style, self.canvas(), frames);
         self
     }
 
@@ -2813,6 +2840,7 @@ impl VideoFrames {
                 .set_timeline_grade(self.timeline_grade.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
             drawer.screen.set_resize_filter(self.resize_filter);
+            drawer.screen.set_fonts(&self.fonts);
             self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
@@ -2824,14 +2852,11 @@ impl VideoFrames {
     pub(crate) fn take_painter(&mut self) -> Result<Painter> {
         self.start_drawing()?;
         let drawer = self.drawer.take().expect("made above").deferred_memory();
-        let (w, h, _) = self.maker.out();
         Ok(Painter {
             drawer,
             subtitles: std::mem::take(&mut self.subtitles),
             config: DrawConfig {
-                size: (w, h),
-                fps: self.fps.as_f64(),
-                timeline_height: self.timeline_height,
+                canvas: self.canvas(),
                 out: self.out,
                 timeline: self.timeline,
                 kept: self.kept,
@@ -2950,11 +2975,8 @@ impl VideoFrames {
     }
 
     fn draw_ready(&mut self, ready: Ready) -> Result<frame::Video> {
-        let (w, h, _) = self.maker.out();
         let config = DrawConfig {
-            size: (w, h),
-            fps: self.fps.as_f64(),
-            timeline_height: self.timeline_height,
+            canvas: self.canvas(),
             out: self.out,
             timeline: self.timeline,
             kept: self.kept,
@@ -3338,10 +3360,15 @@ impl VideoFrames {
 
     fn title_frame(&mut self, shown: &ShownTitle) -> Result<(frame::Video, Placed)> {
         let (w, h) = self.made_size();
-        let (placing, moved) =
-            crate::player::titles::laid(shown, (w, h), self.timeline_height, self.timeline);
+        let (placing, moved) = crate::player::titles::laid(
+            shown,
+            (w, h),
+            self.timeline_height,
+            self.timeline,
+            &self.fonts,
+        );
         if !self.titled.contains(&placing) {
-            let made = crate::player::titles::frame(&placing);
+            let made = crate::player::titles::frame(&placing, &self.fonts);
             self.titled.insert(placing.clone(), made);
         }
         let (made, origin) = self.titled.get(&placing).expect("just set");
@@ -3918,6 +3945,7 @@ impl VideoFrames {
         let Some(look) = look else {
             return self.shown(i, s, layer, changed);
         };
+        let look = look.with_fonts(self.fonts.clone());
         let look = match has_alpha {
             true => look.with_alpha(*alpha_mode, false),
             false => look,
@@ -4073,7 +4101,8 @@ impl VideoFrames {
             (w, h),
             kernel,
             (crate::screen::held::Depth::Float, self.timeline),
-        );
+        )
+        .with_fonts(self.fonts.clone());
         let aim = self.aim(s, placed, upscale);
         let timeline = self.timeline;
         let src = &mut self.open[s];
@@ -4154,7 +4183,8 @@ impl VideoFrames {
             let pixel = format::Pixel::GBRAPF32LE;
             let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
                 .writing_alpha(Some(AlphaOut::Premultiplied))
-                .with_resize_filter(self.resize_filter);
+                .with_resize_filter(self.resize_filter)
+                .with_fonts(&self.fonts);
             if let Some((g, from, pace)) = grade {
                 reader = reader
                     .with_timeline_grade(Some(g))
@@ -4190,7 +4220,8 @@ impl VideoFrames {
             let mut reader = VideoFrames::new(pieces, rate, w, h, pixel, self.timeline)
                 .writing_alpha(alpha.then_some(AlphaOut::Premultiplied))
                 .encode_on((!alpha).then_some(Handoff::Held))
-                .with_resize_filter(self.resize_filter);
+                .with_resize_filter(self.resize_filter)
+                .with_fonts(&self.fonts);
             reader.decoder = self.decoder.clone();
             self.mattes.insert(key, FlatSide::new(pieces, reader));
         }

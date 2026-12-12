@@ -17,6 +17,7 @@ use super::{
     BORDER_CLAMP, MOST, Pass, Pipes, StoragePool, Texture, Views, Worked, cells_buffer, draw_step,
     effects_into, flag, float_bytes, gaussian_ways, pass_bytes,
 };
+use crate::burn::FontSet;
 
 const MASK_NEAR: f64 = 4.0;
 
@@ -952,8 +953,10 @@ impl Composer {
         &mut self,
         gpu: &Gpu,
         program: &Program,
+        fonts: &FontSet,
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        self.worked.set_fonts(fonts);
         let Some(canvas) = self.canvas.as_ref() else {
             return;
         };

@@ -642,7 +642,8 @@ impl WipeStills {
                         ((**f).clone(), self.sender.clone(), Arc::clone(shared));
                     let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
                         let decoder = crate::preferences::gpu_decoding().own_decoder();
-                        let finish = (f.colors, None, None, f.resize_filter);
+                        let fonts = Default::default();
+                        let finish = (f.colors, None, None, f.resize_filter, &fonts);
                         let decoded = vidcut_av::export::still::floats_sized(
                             &f.piece,
                             f.fps,
@@ -774,6 +775,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 .as_ref()
                 .map_or_else(Default::default, |s| s.resize_filter),
         );
+        screen.set_fonts(&(shown.as_ref()).map_or_else(Default::default, |s| s.fonts.clone()));
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
         screen.set_curve_hist(curve_hist);
@@ -917,6 +919,7 @@ fn draw_prepared(
     screen.set_timeline_grade(shown.timeline_grade.as_ref());
     screen.set_frame_size(Some(shown.size));
     screen.set_resize_filter(shown.resize_filter);
+    screen.set_fonts(&shown.fonts);
     Some(screen.draw(
         gpu,
         Some(&shown.picture),

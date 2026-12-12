@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
+use vidcut_av::burn::FontSet;
 use vidcut_av::export::renderer::FrameReader;
 use vidcut_core::model::{Project, TrackKind};
 use vidcut_core::render::{self, VideoPiece};
@@ -39,11 +40,13 @@ pub fn render(
         return Err(Error::invalid("the storyboard's range is empty"));
     }
     let plan = render::flatten(p, a, b)?;
+    let fonts = FontSet::of(&plan.fonts);
     let colors = (
         plan.colors,
         plan.output_lut.as_deref(),
         plan.timeline_grade.as_ref(),
         plan.resize_filter,
+        &fonts,
     );
     let at = |piece: &VideoPiece, k: i64| piece.part(k, 1);
     let mut cells = Vec::new();
@@ -167,7 +170,7 @@ fn pictures(
                     part.iter()
                         .map(|c| {
                             let grade = colors.2.map(|g| g.at(c.frame as f64));
-                            let colors = (colors.0, colors.1, grade.as_deref(), colors.3);
+                            let colors = (colors.0, colors.1, grade.as_deref(), colors.3, colors.4);
                             reader
                                 .rgba(&c.piece, fps, (w as u32, h as u32), colors)
                                 .map(|image| image.rgba)

@@ -1,3 +1,4 @@
+use crate::gui::subtitles::{cached_font_choices, shown_fonts};
 use crate::gui::theme;
 use crate::gui::workspace::dim;
 use eframe::egui;
@@ -663,7 +664,7 @@ pub(super) fn font_combo(
     shown: &str,
     selected_override: Option<&str>,
 ) -> Option<String> {
-    let choices = crate::gui::subtitles::cached_font_choices(ui.ctx());
+    let choices = cached_font_choices(ui.ctx());
     let missing = selected_override
         .map(str::trim)
         .is_some_and(|f| !f.is_empty() && !choices.has(f));
@@ -696,7 +697,7 @@ pub(super) fn font_combo(
 
 pub(super) fn font_row(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut Vec<Act>) {
     let shown = (t.font.clone())
-        .or_else(vidcut_av::burn::usual_family)
+        .or_else(|| shown_fonts(ui.ctx()).usual_family())
         .unwrap_or_default();
     label(ui, "Font", t.font.is_some());
     if let Some(name) = font_combo(ui, ("inspector-text-font", slot), &shown, t.font.as_deref()) {
@@ -714,7 +715,7 @@ pub(super) fn style_row(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut
     egui::ComboBox::from_id_salt(("inspector-text-style", slot))
         .selected_text(shown)
         .show_ui(ui, |ui| {
-            for name in vidcut_av::burn::styles(t.font.as_deref()) {
+            for name in shown_fonts(ui.ctx()).styles(t.font.as_deref()) {
                 if ui.selectable_label(name == shown, &name).clicked() && name != shown {
                     acts.push(node_set(slot, "style", json!(name)));
                 }

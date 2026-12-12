@@ -29,7 +29,6 @@ struct Presenting {
 #[derive(Default)]
 struct Content {
     plan: Option<RenderPlan>,
-    font_gen: u64,
     lanes: Vec<LaneTrack>,
     faders: std::collections::BTreeMap<usize, f64>,
     bus_faders: std::collections::BTreeMap<usize, f64>,
@@ -233,8 +232,7 @@ impl Player {
             c.error = None;
             return None;
         }
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.contents[i].plan.as_ref() == Some(&plan) && self.contents[i].font_gen == font_gen {
+        if self.contents[i].plan.as_ref() == Some(&plan) {
             self.contents[i].frames = frames;
             let to = at?.clamp(0, frames);
             if to == self.position(id) && (id != self.active || to == self.target) {
@@ -244,7 +242,6 @@ impl Player {
         }
         let c = &mut self.contents[i];
         c.plan = Some(plan);
-        c.font_gen = font_gen;
         c.frames = frames;
         c.lanes = lanes;
         c.faders.clear();

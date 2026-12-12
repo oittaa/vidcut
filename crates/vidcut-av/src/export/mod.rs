@@ -29,6 +29,7 @@ use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
 use vidcut_core::render::{RenderPlan, VideoPiece};
 use vidcut_core::time::Rational;
 
+use crate::burn::FontSet;
 use crate::decode::ffmpeg_rate;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, Rescale, encoder, ffi, format, frame};
@@ -628,6 +629,7 @@ fn frames_of(
     .written_at(written)
     .in_frame((plan.width, plan.height))
     .with_resize_filter(plan.resize_filter)
+    .with_fonts(&FontSet::of(&plan.fonts))
     .with_timeline(plan.colors)
     .with_output_lut(plan.output_lut.as_deref())?
     .with_timeline_grade(plan.timeline_grade.as_ref())
@@ -3612,6 +3614,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             resize_filter: Default::default(),
         };
         for space in [
@@ -3799,6 +3802,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             resize_filter: Default::default(),
         };
         let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
@@ -3876,6 +3880,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             resize_filter: Default::default(),
         };
         let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
@@ -3957,6 +3962,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
         };
         let mut shifted = base.clone();
         shifted.range = (10, 48);

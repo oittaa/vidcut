@@ -569,6 +569,7 @@ fn tape_plan(
         output_lut: None,
         timeline_grade: None,
         fields: false,
+        fonts: p.fonts(),
     }
 }
 
@@ -628,6 +629,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         output_lut: None,
         timeline_grade: None,
         fields: false,
+        fonts: Vec::new(),
     })
 }
 

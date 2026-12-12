@@ -601,6 +601,7 @@ pub struct Shown {
     pub timeline_grade: Option<vidcut_core::model::Grade>,
     pub size: (u32, u32),
     pub resize_filter: vidcut_core::model::ResizeFilter,
+    pub fonts: crate::burn::FontSet,
 }
 
 pub struct TitlePicture {

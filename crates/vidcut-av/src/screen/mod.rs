@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::burn::FontSet;
 #[cfg(any(target_os = "linux", windows, test))]
 use crate::hw::Kind;
 use crate::player::{Picture, Sampling, TitleOver};
@@ -128,6 +129,7 @@ pub struct Screen {
     drawn_alpha: bool,
     resize_filter: vidcut_core::model::ResizeFilter,
     drawn_resize_filter: vidcut_core::model::ResizeFilter,
+    fonts: FontSet,
     draws: u64,
     plots: scope::Plots,
     scope_wanted: Vec<(Scope, (u32, u32))>,
@@ -211,6 +213,13 @@ impl Screen {
     pub fn set_frame_size(&mut self, frame: Option<(u32, u32)>) {
         if self.frame != frame {
             self.frame = frame;
+            self.drawn = None;
+        }
+    }
+
+    pub fn set_fonts(&mut self, fonts: &FontSet) {
+        if self.fonts != *fonts {
+            self.fonts = fonts.clone();
             self.drawn = None;
         }
     }
@@ -353,6 +362,9 @@ impl Screen {
         if self.slots.len() < layers.len() {
             self.slots.resize_with(layers.len(), Slot::default);
         }
+        for slot in &mut self.slots {
+            slot.set_fonts(&self.fonts);
+        }
         #[cfg(any(target_os = "linux", windows))]
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if layers
@@ -430,7 +442,7 @@ impl Screen {
             ShotsOf::Timeline => None,
         });
         let clock = std::time::Instant::now();
-        self.blurred.sized(gpu, size, self.frame.unwrap_or(size), n);
+        self.blurred.sized(gpu, size, in_frame, n, &self.fonts);
         let blurred = &mut self.blurred;
         let binds: Vec<Bound> = layers
             .iter()
@@ -957,6 +969,7 @@ impl Screen {
         full.exported = exported;
         full.alpha = alpha;
         full.resize_filter = self.resize_filter;
+        full.set_fonts(&self.fonts);
         full.timeline_grade = self.timeline_grade.clone();
         full.set_frame_size(Some(whole));
         std::mem::swap(&mut self.shots, &mut full.shots);
@@ -997,7 +1010,7 @@ impl Screen {
         let from = self.full.as_ref().and_then(|f| f.wide.as_ref());
         let wide = self.wide.as_ref().expect("made above");
         if let Some(from) = from {
-            self.blurred.sized(gpu, size, whole, 1);
+            self.blurred.sized(gpu, size, whole, 1, &self.fonts);
             let view = self
                 .blurred
                 .scaled(gpu, 0, (&from.view, whole), kernel, &mut encoder);

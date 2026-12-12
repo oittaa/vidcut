@@ -52,7 +52,6 @@ pub(super) struct Background {
     decodes: Arc<HashMap<PathBuf, bool>>,
     base: Option<Arc<RenderPlan>>,
     luts: BTreeMap<PathBuf, String>,
-    font_gen: u64,
     mark: Option<Mark>,
     touched: u64,
     seen: u64,
@@ -118,7 +117,6 @@ impl Background {
             decodes: Arc::default(),
             base: None,
             luts: BTreeMap::new(),
-            font_gen: vidcut_av::burn::font_generation(),
             mark: None,
             touched: 0,
             seen: 0,
@@ -243,11 +241,9 @@ impl Background {
 
     pub(super) fn apply(&mut self, plan: &mut RenderPlan, project: &Project) -> bool {
         let luts = plan.lut_stamps();
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.luts != luts || self.font_gen != font_gen || self.base.as_deref() != Some(plan) {
+        if self.luts != luts || self.base.as_deref() != Some(plan) {
             self.base = Some(Arc::new(plan.clone()));
             self.luts = luts;
-            self.font_gen = font_gen;
             self.done = false;
             self.stop();
             self.lock().unblock();
@@ -552,7 +548,6 @@ pub(crate) fn render_all(
     dry_run: bool,
 ) -> vidcut_core::Result<Value> {
     let prefs = crate::preferences::load().unwrap_or_default();
-    crate::env::sync_project_fonts(Some(project));
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut background = Background::new(tx, &prefs);
     background.open(file);
@@ -774,6 +769,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            fonts: Vec::new(),
             fps: Rational::new(25, 1).unwrap(),
             width: 16,
             height: 16,
@@ -896,20 +892,23 @@ mod tests {
     }
 
     #[test]
-    fn apply_invalidates_and_stops_when_font_gen_changes() {
+    fn apply_invalidates_and_stops_when_the_fonts_change() {
         let (tx, _rx) = mpsc::channel();
         let mut bg = Background::new(tx, &Preferences::default());
         let project = Project::new(Settings::default());
         let mut first = plan(1);
         bg.base = Some(Arc::new(first.clone()));
         bg.done = true;
-        bg.font_gen = vidcut_av::burn::font_generation().wrapping_sub(1);
+        first.fonts = vec![vidcut_core::model::ProjectFont {
+            path: "a.ttf".into(),
+            size: 1,
+            mtime_ns: 1,
+        }];
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         let _ = bg.apply(&mut first, &project);
         assert!(!bg.done);
         assert!(job.load(Ordering::Relaxed));
         assert!(bg.running.is_none());
-        assert_eq!(bg.font_gen, vidcut_av::burn::font_generation());
     }
 }

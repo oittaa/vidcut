@@ -22,7 +22,7 @@ struct Typed {
 #[derive(Debug, Default)]
 pub(super) struct TextPlusText {
     typed: Option<Typed>,
-    letters: Lru<Arrangement, Option<Letters>, LETTERS_KEPT>,
+    letters: Lru<(u64, Arrangement), Option<Letters>, LETTERS_KEPT>,
 }
 
 fn outline(letters: &Letters, picture: Rect, (w, h): (f32, f32)) -> Option<[Pos2; 4]> {
@@ -58,12 +58,13 @@ fn text_of(comp: &Composition, node: &str) -> Option<TextPlus> {
 
 impl Workspace {
     fn text_plus_letters(&mut self, t: &TextPlus, size: (u32, u32)) -> Option<Letters> {
-        let key = Arrangement::of(t, size);
+        let fonts = self.fonts();
+        let key = (fonts.id(), Arrangement::of(t, size));
         let kept = &mut self.effects_page.text.letters;
         if let Some(l) = kept.get(&key) {
             return l.clone();
         }
-        let made = vidcut_av::burn::text_plus_letters(&key);
+        let made = vidcut_av::burn::text_plus_letters(&fonts, &key.1);
         kept.insert(key, made.clone());
         made
     }

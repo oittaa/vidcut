@@ -494,7 +494,8 @@ impl Pictures {
         crate::cancel::stop()?;
         crate::init();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let fonts = crate::burn::FontSet::of(&plan.fonts);
+        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
         let pixel = crate::ffmpeg::format::Pixel::GBRPF32LE;
         let frames = crate::export::renderer::stream(plan.fps, size, pixel, colors, decoder)?;
         let mut frames = frames.in_frame(size);
@@ -510,7 +511,8 @@ impl Pictures {
         crate::cancel::stop()?;
         crate::init();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let fonts = crate::burn::FontSet::of(&plan.fonts);
+        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
         let pixel = crate::ffmpeg::format::Pixel::RGBAF32LE;
         let frames = crate::export::renderer::stream(plan.fps, size, pixel, colors, decoder)?
             .encode_on(Some(crate::export::video::Handoff::Held));

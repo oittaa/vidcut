@@ -94,6 +94,7 @@ impl Frame {
         screen.set_timeline_grade(shown.timeline_grade.as_ref());
         screen.set_frame_size(Some(shown.size));
         screen.set_resize_filter(shown.resize_filter);
+        screen.set_fonts(&shown.fonts);
         screen.draw(
             &self.offscreen.gpu,
             Some(&shown.picture),
