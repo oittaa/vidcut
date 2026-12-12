@@ -3839,6 +3839,14 @@ impl Workspace {
         }
     }
 
+    pub(super) fn dress(&mut self, ctx: &egui::Context) {
+        let theme = &self.snap.theme;
+        if (self.theme.as_ref()).is_none_or(|t| !Arc::ptr_eq(t, theme)) {
+            theme::apply(ctx, theme);
+            self.theme = Some(theme.clone());
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.sync_snapshot();
         self.kept.begin(ui.ctx(), &self.snap);
@@ -3859,14 +3867,7 @@ impl Workspace {
         if let Some(t) = &mut self.tiles {
             t.proxies = self.snap.proxy_dir.clone();
         }
-        if !self
-            .theme
-            .as_ref()
-            .is_some_and(|t| Arc::ptr_eq(t, &self.snap.theme))
-        {
-            theme::apply(&ctx, &self.snap.theme);
-            self.theme = Some(self.snap.theme.clone());
-        }
+        self.dress(&ctx);
         let sel = &self.snap.selection;
         if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {

@@ -2500,11 +2500,10 @@ impl Workspace {
         if self.timecode.is_some() {
             return self.timecode_field(ui);
         }
-        let text = self.snap.timecode_text();
-        let galley = (ui.painter()).layout_no_wrap(text, TIMECODE_FONT, egui::Color32::WHITE);
-        let (_, at) = ui.allocate_space(galley.size());
+        let text = RichText::new(self.snap.timecode_text()).font(TIMECODE_FONT);
+        let (_, _, space) = egui::Label::new(text).selectable(false).layout_in_ui(ui);
         if !ui.is_sizing_pass() {
-            self.timecode_at[id.index()] = Some(at);
+            self.timecode_at[id.index()] = Some(space.rect);
         }
     }
 

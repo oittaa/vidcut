@@ -215,6 +215,7 @@ impl App {
             );
         }
         let mut ws = Workspace::new(handle);
+        ws.dress(&cc.egui_ctx);
         ws.screens = Some(super::cells::Screens::new(&render, viewer.gpu()));
         ws.timeline.board = super::timeline::Board::on(&render);
         let info = render.adapter.get_info();
