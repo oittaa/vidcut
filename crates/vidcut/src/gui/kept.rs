@@ -304,13 +304,12 @@ impl Kept {
     }
 
     pub fn end(&mut self, ctx: &Context) {
-        let Some(asked) = self.asked.as_ref().filter(|_| self.next.is_finite()) else {
-            return;
-        };
         if ctx.fonts(|f| f.font_image_resolution()) != self.atlas.0 {
             ctx.request_discard("the font texture grew");
         }
-        asked.quietly(ctx, self.next - self.now);
+        if let Some(asked) = self.asked.as_ref().filter(|_| self.next.is_finite()) {
+            asked.quietly(ctx, self.next - self.now);
+        }
     }
 
     fn unchanged(&mut self, ctx: &Context, id: Id, key: u64, spoken: bool) -> Option<&Panel> {
