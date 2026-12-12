@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use vidcut_av::export::renderer::FrameReader;
+use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_core::render::VideoPiece;
 use vidcut_core::time::Rational;
 
@@ -71,18 +71,7 @@ fn main() {
             };
             let t = Instant::now();
             reader
-                .rgba(
-                    &piece,
-                    fps,
-                    (width, height),
-                    (
-                        vidcut_core::model::TimelineSpace::Sdr,
-                        None,
-                        None,
-                        Default::default(),
-                        &Default::default(),
-                    ),
-                )
+                .rgba(&piece, fps, (width, height), Finish::default())
                 .expect("tile");
             first.get_or_insert(t.elapsed());
             n += 1;

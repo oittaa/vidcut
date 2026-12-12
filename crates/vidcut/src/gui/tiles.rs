@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use vidcut_av::export::renderer::FrameReader;
+use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::thumbs::Image;
 use vidcut_core::fingerprint::Origin;
 use vidcut_core::lru::{Lru, Uncapped};
@@ -819,13 +819,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                         piece,
                         job.fps,
                         (job.width, job.key.height),
-                        (
-                            vidcut_core::model::TimelineSpace::Sdr,
-                            None,
-                            None,
-                            Default::default(),
-                            &Default::default(),
-                        ),
+                        Finish::default(),
                     )
                     .ok()
             });

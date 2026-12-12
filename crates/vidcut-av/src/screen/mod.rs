@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::burn::FontSet;
 #[cfg(any(target_os = "linux", windows, test))]
 use crate::hw::Kind;
-use crate::player::{Picture, Sampling, TitleOver};
+use crate::player::{Picture, Sampling, Shown, TitleOver};
 use crate::thumbs::Image;
 #[cfg(test)]
 use vidcut_core::model::CompositeMode;
@@ -185,6 +185,14 @@ impl Screen {
     pub fn set_timeline_grade(&mut self, grade: Option<&Grade>) {
         self.timeline_grade = grade.filter(|g| g.is_active()).cloned();
         self.shots.timeline = grade.cloned();
+    }
+
+    pub fn set_shown(&mut self, shown: Option<&Shown>) {
+        self.set_output_lut(shown.and_then(|s| s.output_lut.clone()));
+        self.set_timeline_grade(shown.and_then(|s| s.timeline_grade.as_ref()));
+        self.set_frame_size(shown.map(|s| s.size));
+        self.set_resize_filter(shown.map(|s| s.resize_filter).unwrap_or_default());
+        self.set_fonts(&shown.map(|s| s.fonts.clone()).unwrap_or_default());
     }
 
     pub fn set_wipe(&mut self, wipe: Option<WipeOverlay>) {

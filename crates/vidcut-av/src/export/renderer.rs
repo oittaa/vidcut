@@ -1,23 +1,36 @@
 use std::path::{Path, PathBuf};
 
 use vidcut_core::model::{Grade, ResizeFilter, TimelineSpace};
-use vidcut_core::render::VideoPiece;
+use vidcut_core::render::{RenderPlan, VideoPiece};
 use vidcut_core::time::Rational;
 
+use crate::burn::FontSet;
 use crate::error::{Error, Result};
 use crate::ffmpeg::format;
 use crate::thumbs::Image;
 
 use super::video::VideoFrames;
-use crate::burn::FontSet;
 
-pub type Finish<'a> = (
-    TimelineSpace,
-    Option<&'a Path>,
-    Option<&'a Grade>,
-    ResizeFilter,
-    &'a FontSet,
-);
+#[derive(Clone, Default)]
+pub struct Finish<'a> {
+    pub colors: TimelineSpace,
+    pub lut: Option<&'a Path>,
+    pub grade: Option<&'a Grade>,
+    pub filter: ResizeFilter,
+    pub fonts: FontSet,
+}
+
+impl Finish<'_> {
+    pub fn ungraded(plan: &RenderPlan) -> Self {
+        Self {
+            colors: plan.colors,
+            lut: None,
+            grade: None,
+            filter: plan.resize_filter,
+            fonts: FontSet::of(&plan.fonts),
+        }
+    }
+}
 
 type Opened = (
     Rational,
@@ -51,28 +64,28 @@ impl FrameReader {
         piece: &VideoPiece,
         fps: Rational,
         (width, height): (u32, u32),
-        (colors, lut, grade, filter, fonts): Finish<'_>,
+        finish: Finish<'_>,
     ) -> Result<Image> {
         crate::cancel::stop()?;
         crate::init();
         let same = matches!(&self.frames, Some((f, w, h, c, l, _))
-            if (*f, *w, *h, *c) == (fps, width, height, colors) && l.as_deref() == lut);
+            if (*f, *w, *h, *c) == (fps, width, height, finish.colors) && l.as_deref() == finish.lut);
         if !same {
-            let finish = (colors, lut, grade, filter, fonts);
-            let frames = frames(fps, (width, height), RGBA, finish, self.decoder.as_ref())?;
+            let size = (width, height);
+            let frames = frames(fps, size, RGBA, finish.clone(), self.decoder.as_ref())?;
             self.frames = Some((
                 fps,
                 width,
                 height,
-                colors,
-                lut.map(Path::to_path_buf),
+                finish.colors,
+                finish.lut.map(Path::to_path_buf),
                 frames,
             ));
         }
         let (.., frames) = self.frames.as_mut().expect("set above");
-        frames.set_timeline_grade(grade);
-        frames.set_resize_filter(filter);
-        frames.set_fonts(fonts);
+        frames.set_timeline_grade(finish.grade);
+        frames.set_resize_filter(finish.filter);
+        frames.set_fonts(&finish.fonts);
         frames.read_piece(&piece.part(0, 1));
         let frame = frames
             .next_frame()?
@@ -97,15 +110,15 @@ pub(crate) fn stream(
     fps: Rational,
     (width, height): (u32, u32),
     pixel: format::Pixel,
-    (colors, lut, grade, filter, fonts): Finish<'_>,
+    finish: Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
     let frames = VideoFrames::new(&[], fps, width, height, pixel, TimelineSpace::Sdr)
-        .with_timeline(colors)
-        .with_output_lut(lut)?
-        .with_timeline_grade(grade)
-        .with_resize_filter(filter)
-        .with_fonts(fonts);
+        .with_timeline(finish.colors)
+        .with_output_lut(finish.lut)?
+        .with_timeline_grade(finish.grade)
+        .with_resize_filter(finish.filter)
+        .with_fonts(&finish.fonts);
     Ok(match decoder {
         Some(d) => frames.decode_on(d.clone()),
         None => frames,

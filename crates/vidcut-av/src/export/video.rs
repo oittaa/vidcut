@@ -204,17 +204,8 @@ impl Look {
 
     fn whole(placed: &[Placed], frame: (u32, u32), kernel: u32, form: Form) -> Self {
         Self {
-            size: frame,
-            kernel,
             placed: placed.to_vec(),
-            frame,
-            origin: (0, 0),
-            form,
-            rounded: false,
-            alpha: None,
-            lut: None,
-            matted: false,
-            fonts: FontSet::default(),
+            ..Self::fitted(frame, kernel, form)
         }
     }
 
@@ -1622,16 +1613,8 @@ fn placed_look(
     );
     (x1 > x0 && y1 > y0).then(|| Look {
         size: (x1 - x0, y1 - y0),
-        kernel,
-        placed: placed.to_vec(),
-        frame,
         origin: (x0, y0),
-        form,
-        rounded: false,
-        alpha: None,
-        lut: None,
-        matted: false,
-        fonts: FontSet::default(),
+        ..Look::whole(placed, frame, kernel, form)
     })
 }
 

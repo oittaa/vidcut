@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_av::burn::FontSet;
+use vidcut_av::export::renderer::Finish;
 use vidcut_core::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -670,10 +671,9 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let fonts = FontSet::of(&plan.fonts);
-        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
+        let finish = Finish::ungraded(plan);
         let (w, h, pixels) =
-            vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
+            vidcut_av::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
                 .map_err(av_error)?;
         let result = match legacy {
             true => AutoResult::Legacy(vidcut_core::auto_color::balance(pixels)),
@@ -718,10 +718,9 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let fonts = FontSet::of(&plan.fonts);
-        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
+        let finish = Finish::ungraded(plan);
         let (w, h, pixels) =
-            vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
+            vidcut_av::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
                 .map_err(av_error)?;
         if w == 0 || h == 0 {
             return Err(Error::invalid("the picture has no pixels"));
@@ -987,13 +986,12 @@ impl Env for AvEnv {
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let fonts = FontSet::of(&plan.fonts);
-        let colors = (plan.colors, None, None, plan.resize_filter, &fonts);
+        let finish = Finish::ungraded(plan);
         let (w, h, pixels) = vidcut_av::export::still::floats_sized(
             piece,
             plan.fps,
             (plan.width, plan.height),
-            colors,
+            finish,
             decoder.as_ref(),
         )
         .map_err(av_error)?;
@@ -1147,29 +1145,18 @@ impl Env for AvEnv {
             Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_av::export::renderer::FrameReader::default(),
         };
-        let fonts = FontSet::of(&p.fonts());
+        let finish = Finish {
+            filter: p.resize_filter(),
+            fonts: FontSet::of(&p.fonts()),
+            ..Default::default()
+        };
         rows.iter()
             .map(|r| {
                 let pieces = vidcut_core::render::video_span(p, r.at, r.at + 1).ok()?;
                 let img = pieces
                     .iter()
                     .filter(|piece| !matches!(piece, vidcut_core::render::VideoPiece::Black { .. }))
-                    .find_map(|piece| {
-                        reader
-                            .rgba(
-                                piece,
-                                fps,
-                                (160, 90),
-                                (
-                                    vidcut_core::model::TimelineSpace::Sdr,
-                                    None,
-                                    None,
-                                    p.resize_filter(),
-                                    &fonts,
-                                ),
-                            )
-                            .ok()
-                    })?;
+                    .find_map(|piece| reader.rgba(piece, fps, (160, 90), finish.clone()).ok())?;
                 let mut rgb = Vec::with_capacity((img.width as usize) * (img.height as usize) * 3);
                 for px in img.rgba.as_chunks::<4>().0 {
                     rgb.extend_from_slice(&px[..3]);

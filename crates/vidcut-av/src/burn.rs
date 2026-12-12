@@ -3712,6 +3712,23 @@ mod tests {
     use vidcut_core::model::{Place, ProjectFont, SubtitleBackground, SubtitleStyle};
     use vidcut_core::subtitles::{Piece, Shown};
 
+    fn title(t: &super::Title, width: u32, height: u32, timeline: u32) -> Vec<super::Sprite> {
+        super::title(&FontSet::default(), t, width, height, timeline)
+    }
+
+    fn title_letters(
+        t: &super::Title,
+        width: u32,
+        height: u32,
+        timeline: u32,
+    ) -> Vec<super::Letters> {
+        super::title_letters(&FontSet::default(), t, width, height, timeline)
+    }
+
+    fn letters(t: &vidcut_core::model::TextPlus, size: (u32, u32)) -> Option<super::Letters> {
+        super::text_plus_letters(&FontSet::default(), &super::Arrangement::of(t, size))
+    }
+
     fn drawn(piece: Piece) -> Drawing {
         let shown = Shown {
             pieces: vec![piece],
@@ -3854,9 +3871,8 @@ mod tests {
     fn missing_title_font_draws_tahoma_when_tahoma_is_installed() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_tahoma = {
-            let fonts = FontSet::default();
-            let f = fonts.lock();
-            super::installed(&f, super::MISSING_FONT).is_some()
+            let f = FontSet::default();
+            f.has_family(super::MISSING_FONT)
         };
         if !has_tahoma {
             return;
@@ -3872,8 +3888,8 @@ mod tests {
             ..TitleStyle::default()
         };
         assert_eq!(
-            super::title(&FontSet::default(), &missing, 640, 360, 1080),
-            super::title(&FontSet::default(), &tahoma, 640, 360, 1080)
+            title(&missing, 640, 360, 1080),
+            title(&tahoma, 640, 360, 1080)
         );
     }
 
@@ -3889,8 +3905,8 @@ mod tests {
         let mut pt = px.clone();
         pt.style.size_in_points = true;
 
-        let s_px = &super::title(&FontSet::default(), &px, 1920, 1080, 1080)[0];
-        let s_pt = &super::title(&FontSet::default(), &pt, 1920, 1080, 1080)[0];
+        let s_px = &title(&px, 1920, 1080, 1080)[0];
+        let s_pt = &title(&pt, 1920, 1080, 1080)[0];
         assert_eq!(s_pt.travel, s_px.travel);
         assert!(s_pt.height > s_px.height);
         assert!(s_pt.lift > s_px.lift);
@@ -3910,20 +3926,8 @@ mod tests {
             ..TextPlus::default()
         };
 
-        assert!(
-            super::text_plus_letters(
-                &FontSet::default(),
-                &super::Arrangement::of(&ok, (640, 360))
-            )
-            .is_some()
-        );
-        assert!(
-            super::text_plus_letters(
-                &FontSet::default(),
-                &super::Arrangement::of(&missing, (640, 360))
-            )
-            .is_none()
-        );
+        assert!(letters(&ok, (640, 360)).is_some());
+        assert!(letters(&missing, (640, 360)).is_none());
     }
 
     #[test]
@@ -3958,10 +3962,8 @@ mod tests {
     fn variable_font_optical_size_draws_distinct_width_from_default() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_sitka = {
-            let fonts = FontSet::default();
-            let f = fonts.lock();
-            super::installed(&f, "Sitka Small").is_some()
-                && super::installed(&f, "Sitka Text").is_some()
+            let f = FontSet::default();
+            f.has_family("Sitka Small") && f.has_family("Sitka Text")
         };
         if !has_sitka {
             return;
@@ -3974,8 +3976,8 @@ mod tests {
         };
         let mut text = small.clone();
         text.style.font = Some("Sitka Text".into());
-        let s_small = &super::title(&FontSet::default(), &small, 1920, 1080, 1080)[0];
-        let s_text = &super::title(&FontSet::default(), &text, 1920, 1080, 1080)[0];
+        let s_small = &title(&small, 1920, 1080, 1080)[0];
+        let s_text = &title(&text, 1920, 1080, 1080)[0];
         assert!(s_small.width > s_text.width);
         assert_ne!(s_small.rgba, s_text.rgba);
     }
@@ -3984,10 +3986,8 @@ mod tests {
     fn variable_font_width_face_is_narrower_than_default() {
         use vidcut_core::model::{Title, TitleStyle};
         let has_bahn = {
-            let fonts = FontSet::default();
-            let f = fonts.lock();
-            super::installed(&f, "Bahnschrift Condensed").is_some()
-                && super::installed(&f, "Bahnschrift").is_some()
+            let f = FontSet::default();
+            f.has_family("Bahnschrift Condensed") && f.has_family("Bahnschrift")
         };
         if !has_bahn {
             return;
@@ -4000,8 +4000,8 @@ mod tests {
         };
         let mut regular = condensed.clone();
         regular.style.font = Some("Bahnschrift".into());
-        let s_condensed = &super::title(&FontSet::default(), &condensed, 1920, 1080, 1080)[0];
-        let s_regular = &super::title(&FontSet::default(), &regular, 1920, 1080, 1080)[0];
+        let s_condensed = &title(&condensed, 1920, 1080, 1080)[0];
+        let s_regular = &title(&regular, 1920, 1080, 1080)[0];
         assert!(s_condensed.width < s_regular.width);
     }
 
@@ -4009,10 +4009,8 @@ mod tests {
     fn variable_font_scroll_hinted_face_draws_distinct_width() {
         use vidcut_core::model::{Title, TitleKind, TitleStyle};
         let has_bahn = {
-            let fonts = FontSet::default();
-            let f = fonts.lock();
-            super::installed(&f, "Bahnschrift Condensed").is_some()
-                && super::installed(&f, "Bahnschrift").is_some()
+            let f = FontSet::default();
+            f.has_family("Bahnschrift Condensed") && f.has_family("Bahnschrift")
         };
         if !has_bahn {
             return;
@@ -4026,8 +4024,8 @@ mod tests {
         };
         let mut regular = condensed.clone();
         regular.style.font = Some("Bahnschrift".into());
-        let s_condensed = &super::title(&FontSet::default(), &condensed, 1920, 1080, 1080)[0];
-        let s_regular = &super::title(&FontSet::default(), &regular, 1920, 1080, 1080)[0];
+        let s_condensed = &title(&condensed, 1920, 1080, 1080)[0];
+        let s_regular = &title(&regular, 1920, 1080, 1080)[0];
         assert!(s_condensed.width < s_regular.width);
     }
 
@@ -4057,10 +4055,10 @@ mod tests {
         use vidcut_core::model::Title;
         let plain = Title::new("AB");
         let tabbed = Title::new("A\tB");
-        let s_plain = &super::title(&FontSet::default(), &plain, 1280, 720, 720)[0];
-        let s_tabbed = &super::title(&FontSet::default(), &tabbed, 1280, 720, 720)[0];
+        let s_plain = &title(&plain, 1280, 720, 720)[0];
+        let s_tabbed = &title(&tabbed, 1280, 720, 720)[0];
         assert!(s_tabbed.width > s_plain.width);
-        let blocks = super::title_letters(&FontSet::default(), &tabbed, 1280, 720, 720);
+        let blocks = title_letters(&tabbed, 1280, 720, 720);
         assert_eq!(blocks.len(), 1);
         let ls = &blocks[0].letters;
         assert_eq!(ls.len(), 3);
@@ -4074,7 +4072,7 @@ mod tests {
         use vidcut_core::model::{Title, TitleKind, TitlePart};
         let mut t = Title::new("TITLE\nSample");
         t.kind = TitleKind::LowerThird;
-        let blocks = super::title_letters(&FontSet::default(), &t, 1280, 720, 720);
+        let blocks = title_letters(&t, 1280, 720, 720);
         assert_eq!(blocks.len(), 2);
         let lower = blocks.iter().find(|b| b.part == TitlePart::Lower).unwrap();
         let upper = blocks.iter().find(|b| b.part == TitlePart::Upper).unwrap();

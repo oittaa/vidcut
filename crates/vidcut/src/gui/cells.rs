@@ -271,11 +271,7 @@ impl Screens {
             self.screens.resize_with(i + 1, Screen::new);
             self.textures.resize(i + 1, None);
         }
-        self.screens[i].set_output_lut(shown.output_lut.clone());
-        self.screens[i].set_timeline_grade(shown.timeline_grade.as_ref());
-        self.screens[i].set_frame_size(Some(shown.size));
-        self.screens[i].set_resize_filter(shown.resize_filter);
-        self.screens[i].set_fonts(&shown.fonts);
+        self.screens[i].set_shown(Some(shown));
         let overlaid = overlay.map(|(clip, node)| {
             shown
                 .placed
