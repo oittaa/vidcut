@@ -374,7 +374,7 @@ fn peak(spot: Spot, first: i32, to: i32) -> Peak {
 }
 
 fn on_path(look: Look, frame: i32, part: f32) -> vec2<f32> {
-    let k = clamp(frame, 0, look.length - 1);
+    let k = clamp(frame, 0, max(look.length, 1) - 1);
     let a = paths[look.path + u32(k)];
     let b = paths[look.path + u32(k) + 1u];
     let at = f32(frame - k) + part;

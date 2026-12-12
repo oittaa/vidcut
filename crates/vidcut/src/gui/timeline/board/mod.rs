@@ -401,7 +401,7 @@ impl Board {
             scene.used = used;
             scene.prune();
         }
-        scene.show(&shared.gpu, shown);
+        scene.show(&shared.gpu, &shared.waves, shown);
         Some(Stage {
             shared,
             scene,
@@ -511,7 +511,7 @@ impl Stage<'_> {
                 shown.clone(),
                 look.lanes,
             );
-            if shared.waves.late {
+            if shared.waves.unsettled() {
                 at.painter.ctx().request_repaint();
             }
         }

@@ -114,13 +114,20 @@ struct Voices {
     edition: u64,
 }
 
+struct Asked {
+    places: Range<usize>,
+    edition: u64,
+    lanes: bool,
+    coarse: bool,
+}
+
 pub struct Row {
     orders: Vec<Order>,
     version: u64,
     pub places: Vec<Place>,
     pub longest: i32,
     pub store: Store<Place>,
-    heard: Option<(Range<usize>, u64, bool)>,
+    heard: Option<Asked>,
     pub bound: Option<(u64, eframe::wgpu::BindGroup)>,
     used: u64,
 }
@@ -299,8 +306,12 @@ impl Scene {
         }
     }
 
-    pub fn show(&mut self, gpu: &Gpu, shown: &Shown<'_>) {
+    pub fn show(&mut self, gpu: &Gpu, waves: &Waves, shown: &Shown<'_>) {
         profiling::function_scope!();
+        if self.moved != waves.moved {
+            self.moved = waves.moved;
+            self.voices.forget();
+        }
         let p = shown.project;
         let fresh = self.seen.as_ref().is_none_or(|seen| {
             !seen.media.same(&p.media)
@@ -414,7 +425,11 @@ impl Scene {
             }
             self.facts[at].span = (frame(now.clip.start), frame(now.clip.end()));
             self.facts[at].muted = self.on.get(&now.row).is_some_and(|on| on.muted);
+            let voice = self.looks[at].voice;
             self.looks[at] = self.look(p, now.clip);
+            if self.looks[at].voice != voice {
+                self.voices.edition += 1;
+            }
             range = range.start.min(at)..range.end.max(at + 1);
         }
         if fresh {
@@ -641,7 +656,8 @@ impl Scene {
                 let sounds = t.clips.placed();
                 let sounds = sounds.filter_map(|c| facts[c.no().index()].sound);
                 row.places.extend(sounds.map(sound));
-                row.places.sort_by_key(|x| x.start);
+                row.places.sort_by_key(|x| (x.start, x.no));
+                row.places.dedup();
             }
             Kind::Alone => {
                 let alone = t.clips.placed().map(|c| c.no());
@@ -676,16 +692,13 @@ impl Scene {
         shown: Range<usize>,
         lanes: bool,
     ) {
-        if self.moved != waves.moved {
-            self.moved = waves.moved;
-            self.voices.forget();
-        }
         let edition = self.voices.edition;
         let Some(row) = self.rows.get_mut(&key) else {
             return;
         };
         let done = match &row.heard {
-            Some((done, at, each)) if *at == edition && *each == lanes => done.clone(),
+            Some(x) if (x.edition, x.lanes) != (edition, lanes) => 0..0,
+            Some(x) if !x.coarse || x.places == shown => x.places.clone(),
             _ => 0..0,
         };
         if done.start <= shown.start && shown.end <= done.end {
@@ -693,7 +706,6 @@ impl Scene {
         }
         profiling::function_scope!();
         let join = done.start <= shown.end && shown.start <= done.end && !done.is_empty();
-        let mut late = false;
         let missing = if join {
             [
                 shown.start..done.start.max(shown.start),
@@ -702,6 +714,7 @@ impl Scene {
         } else {
             [shown.clone(), 0..0]
         };
+        let mut coarse = false;
         let mut last = NONE;
         for place in missing.into_iter().flat_map(|part| &row.places[part]) {
             let voice = self.looks[place.clip()].voice;
@@ -720,24 +733,29 @@ impl Scene {
             let want = each.flatten().chain((!lanes).then_some(&all[..]));
             for (k, channels) in want.enumerate() {
                 let word = heard.at + if lanes { 4 + k } else { 2 };
-                if self.voices.words[word] != NONE && !waves.coarse() {
+                let held = self.voices.words[word];
+                if held != NONE && !waves.coarse(held) {
                     continue;
                 }
                 let spot = waves.want(gpu, wave, heard.of.stream, channels);
-                late |= spot.is_none();
                 let spot = spot.unwrap_or(NONE);
-                if self.voices.words[word] != spot {
+                coarse |= spot == NONE || waves.coarse(spot);
+                if held != spot {
                     self.voices.words[word] = spot;
                     self.voices.changed = true;
                 }
             }
         }
-        let all = match join {
+        let places = match join && !coarse {
             true => done.start.min(shown.start)..done.end.max(shown.end),
             false => shown,
         };
-        let keep = !late && !waves.coarse() && self.moved == waves.moved;
-        row.heard = keep.then_some((all, edition, lanes));
+        row.heard = (!waves.late).then_some(Asked {
+            places,
+            edition,
+            lanes,
+            coarse,
+        });
     }
 
     pub fn send(&mut self, gpu: &Gpu) {
