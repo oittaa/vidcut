@@ -289,6 +289,13 @@ pub struct Heights<'a> {
 }
 
 impl Rows {
+    pub fn places(&self) -> Vec<(&str, [u32; 3])> {
+        let place = |r: &TrackRect| [r.rect.top(), r.rect.bottom(), r.audio_top].map(f32::to_bits);
+        (self.rows.iter())
+            .map(|row| (row.track.as_str(), place(&row.rect)))
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
         p: &Project,

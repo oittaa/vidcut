@@ -23,6 +23,7 @@ use crate::live::{PlayerId, seek_frame};
 
 pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);
 const VIEWER_CHECKER_TILE: f32 = 8.0;
+const TIMECODE_FONT: FontId = FontId::monospace(18.0);
 
 fn paint_viewer_background(
     ui: &egui::Ui,
@@ -454,8 +455,14 @@ impl Workspace {
                 | Header::Duration => 2,
             },
         };
-        ui.horizontal(|ui| {
-            self.fit_row(ui, row, |ws, ui, h| match h {
+        let media = self.snap.source_at().map(|(media, _)| media.to_string());
+        let own = (mode as u8, lit, media);
+        let name = match idle {
+            true => "idle-viewer-header",
+            false => "viewer-header",
+        };
+        let header = |ws: &mut Self, ui: &mut egui::Ui| {
+            ws.fit_row(ui, row, |ws, ui, h| match h {
                 Header::Mode(m) => {
                     let label = match m {
                         ViewerMode::SourceClip => "Source Clip",
@@ -605,6 +612,9 @@ impl Workspace {
                 }
                 Header::Duration => ui.scope(|ui| ws.duration_field(ui)).response,
             });
+        };
+        self.kept(ui, name, own, |ws, ui| {
+            ui.horizontal(|ui| header(ws, ui));
         });
         if export {
             self.render_range_row(ui);
@@ -2006,10 +2016,11 @@ impl Workspace {
         });
     }
 
-    fn jog_control(&mut self, ui: &mut egui::Ui, id: PlayerId, position: i64) -> egui::Response {
+    fn jog_control(&mut self, ui: &mut egui::Ui, id: PlayerId) -> egui::Response {
         let r = ui.button("Jog");
         let key = r.id;
         if r.drag_started() {
+            let position = self.snap.player(id).position;
             ui.data_mut(|d| d.insert_temp(key, (position, 0.0f32, position)));
         }
         if r.dragged()
@@ -2146,6 +2157,26 @@ impl Workspace {
         id: PlayerId,
         trim: Option<crate::gui::timeline::EditSel>,
     ) {
+        let name = match id {
+            PlayerId::Source => "source-transport",
+            PlayerId::Timeline => "timeline-transport",
+        };
+        let typing = self.timecode.is_some();
+        let own = (trim.is_some(), typing, self.snap.timecode_text().len());
+        self.kept(ui, name, own, |ws, ui| ws.transport_row(ui, id, trim));
+        if let Some(at) = self.timecode_at[id.index()].filter(|_| !typing) {
+            let builder = egui::UiBuilder::new().max_rect(at).id_salt("timecode");
+            self.timecode_field(&mut ui.new_child(builder));
+        }
+    }
+
+    fn transport_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: PlayerId,
+        trim: Option<crate::gui::timeline::EditSel>,
+    ) {
+        profiling::function_scope!();
         use Transport as T;
         let player = self.snap.player(id).clone();
         let shuttling = player.speed != 0.0 && player.speed != 1.0;
@@ -2231,7 +2262,7 @@ impl Workspace {
                         ui.horizontal(|ui| ws.trim_pair(ui, e, t == T::TrimOut))
                             .response
                     }
-                    T::Jog => ws.jog_control(ui, id, player.position),
+                    T::Jog => ws.jog_control(ui, id),
                     T::Previous => {
                         let r = ui.button(big("⏮"));
                         if r.clicked() {
@@ -2326,7 +2357,7 @@ impl Workspace {
                     T::Timecode => {
                         ui.scope(|ui| {
                             ui.add_space(12.0);
-                            ws.timecode_field(ui);
+                            ws.timecode_space(ui, id);
                         })
                         .response
                     }
@@ -2465,9 +2496,21 @@ impl Workspace {
         self.seek(id, target, false);
     }
 
+    fn timecode_space(&mut self, ui: &mut egui::Ui, id: PlayerId) {
+        if self.timecode.is_some() {
+            return self.timecode_field(ui);
+        }
+        let text = self.snap.timecode_text();
+        let galley = (ui.painter()).layout_no_wrap(text, TIMECODE_FONT, egui::Color32::WHITE);
+        let (_, at) = ui.allocate_space(galley.size());
+        if !ui.is_sizing_pass() {
+            self.timecode_at[id.index()] = Some(at);
+        }
+    }
+
     fn timecode_field(&mut self, ui: &mut egui::Ui) {
         let current = self.snap.timecode_text();
-        let font = FontId::monospace(18.0);
+        let font = TIMECODE_FONT;
         if let Some(entry) = &mut self.timecode {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut entry.text)

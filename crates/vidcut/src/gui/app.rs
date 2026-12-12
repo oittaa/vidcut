@@ -251,6 +251,7 @@ impl eframe::App for App {
         let hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
         self.port.hidden.store(hidden, Ordering::Relaxed);
         for task in self.port.take() {
+            self.ws.kept.stir();
             match task {
                 UiTask::CaptureWindow(done) => {
                     let capturing = Capturing::start(&self.captures);

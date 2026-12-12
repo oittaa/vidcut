@@ -232,6 +232,10 @@ wgpu = { version = "30", default-features = false, features = [
 ] }
 # Hands the timeline's clips to wgpu as bytes.
 bytemuck = { version = "1", features = ["derive"] }
+# Hands out memory to the whole program. egui asks for many small pieces on
+# every frame, and the system's own allocator is slow at those on Windows.
+# MIT; built from C.
+mimalloc = "0.1"
 # Waits for wgpu's adapter and device without a window (tests, the AI upscaler).
 pollster = "1"
 # Names the parts of a GUI frame, like egui and wgpu do. The names cost nothing

@@ -247,7 +247,9 @@ impl Workspace {
             self.timeline.elastic_view = None;
         }
         self.clear_timing_dialog(ui.ctx());
-        self.timeline_toolbar(ui, &p);
+        self.kept(ui, "timeline-toolbar", Arc::as_ptr(&p), |ws, ui| {
+            ws.timeline_toolbar(ui, &p)
+        });
         let full = ui.available_rect_before_wrap();
         if self.stacked_active() {
             self.stacked_timeline_body(ui, &p, full);
@@ -824,7 +826,10 @@ impl Workspace {
         match audio_page {
             true => self.audio_headers(&mut headers, lower_rect, &layout.lower, &p),
             false => {
-                self.track_headers(&mut headers, lower_rect, &layout.lower, &p);
+                let shown = (Arc::as_ptr(&p), layout.lower.places());
+                self.kept(&mut headers, "track-headers", shown, |ws, ui| {
+                    ws.track_headers(ui, lower_rect, &layout.lower, &p)
+                });
                 let header = Rect::from_min_max(
                     lower_rect.min,
                     pos2(content.left() - 1.0, lower_rect.bottom()),
@@ -839,7 +844,11 @@ impl Workspace {
             lower_rect.min,
             pos2(content.left() - 1.0, layout.lower_ruler.bottom()),
         );
-        self.timeline_boxes(ui, upper_box, lower_box, &layout.upper, &p);
+        let mut boxes = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
+        let shown = (Arc::as_ptr(&p), layout.upper.places());
+        self.kept(&mut boxes, "timeline-boxes", shown, |ws, ui| {
+            ws.timeline_boxes(ui, upper_box, lower_box, &layout.upper, &p)
+        });
 
         if let Some(d) = &self.timeline.drag
             && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
