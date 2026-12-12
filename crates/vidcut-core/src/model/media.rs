@@ -1398,6 +1398,31 @@ pub struct DolbyVision {
     pub compatibility: u8,
 }
 
+impl DolbyVision {
+    pub fn of_output(av1: bool, hdr: Hdr) -> Self {
+        Self {
+            profile: if av1 { 10 } else { 8 },
+            compatibility: match hdr {
+                Hdr::Pq => 1,
+                Hdr::Hlg => 4,
+            },
+        }
+    }
+
+    pub fn needs_reshaping(self) -> bool {
+        matches!((self.profile, self.compatibility), (5, _) | (10, 0))
+    }
+
+    pub fn transfer(self) -> Option<Hdr> {
+        match (self.profile, self.compatibility) {
+            _ if self.needs_reshaping() => Some(Hdr::Pq),
+            (7, 6) | (8 | 10, 1) => Some(Hdr::Pq),
+            (8 | 10, 4) => Some(Hdr::Hlg),
+            _ => None,
+        }
+    }
+}
+
 impl VideoInfo {
     pub fn display_size(&self) -> (u32, u32) {
         let sar = if self.sar[0] > 0 && self.sar[1] > 0 {
