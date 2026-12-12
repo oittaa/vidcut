@@ -14,6 +14,12 @@ use crate::shared::{Shared, SharedVec};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MediaNo(usize);
 
+impl MediaNo {
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MediaPool {
     list: SharedVec<Arc<Media>>,

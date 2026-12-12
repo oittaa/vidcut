@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::shared::SharedVec;
 
-use super::clip_table::{ClipNo, ClipTable, RowNo};
+use super::clip_table::{Changed, ClipNo, ClipTable, RowNo};
 use super::sequence::{self, Sequence};
 use super::{Clip, ClipMut, Inside, Marker, Placed, Track};
 
@@ -24,8 +24,12 @@ impl Order {
         Self { row, clips }
     }
 
-    fn same(&self, other: &Self) -> bool {
+    pub fn same(&self, other: &Self) -> bool {
         self.row == other.row && self.clips.same(&other.clips)
+    }
+
+    pub fn row(&self) -> RowNo {
+        self.row
     }
 
     fn all(&self) -> sequence::Iter<'_, Placed> {
@@ -102,6 +106,10 @@ impl<'a> Clips<'a> {
             from: 0,
             to: order.clips.len(),
         }
+    }
+
+    pub fn order(&self) -> &'a Order {
+        self.order
     }
 
     pub fn len(&self) -> usize {
@@ -421,6 +429,34 @@ impl Tracks {
 
     pub fn same(&self, other: &Self) -> bool {
         SharedVec::ptr_eq(&self.heads, &other.heads) && self.table.same(&other.table)
+    }
+
+    pub fn slots(&self) -> usize {
+        self.table.slots()
+    }
+
+    pub fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
+        self.table.changed(&was.table)
+    }
+
+    pub fn nos<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
+        self.table.all(id)
+    }
+
+    pub fn by_no(&self, no: ClipNo) -> &Clip {
+        self.table.get(no)
+    }
+
+    pub fn numbered(&self, at: usize) -> Option<&Clip> {
+        self.table.at(at)
+    }
+
+    pub fn row_of(&self, no: ClipNo) -> RowNo {
+        self.table.row_of(no)
+    }
+
+    pub fn group(&self, link: u32) -> &[ClipNo] {
+        self.table.linked(link)
     }
 
     pub fn unmoved(&self, other: &Self) -> bool {

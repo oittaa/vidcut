@@ -11,10 +11,29 @@ use super::{Clip, ClipAudio, Generator, Marker, Picture, Title};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ClipNo(u32);
+pub struct ClipNo(u32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct RowNo(u32);
+impl ClipNo {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowNo(u32);
+
+#[derive(Debug, Clone, Copy)]
+pub struct OnRow<'a> {
+    pub clip: &'a Clip,
+    pub row: RowNo,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Changed<'a> {
+    pub no: ClipNo,
+    pub was: Option<OnRow<'a>>,
+    pub now: Option<OnRow<'a>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
@@ -30,6 +49,10 @@ impl Placed {
             start: clip.start,
             end: clip.end(),
         }
+    }
+
+    pub fn no(&self) -> ClipNo {
+        self.no
     }
 
     pub fn end(&self) -> i64 {
@@ -101,6 +124,30 @@ impl ClipTable {
         self.clips.same(&other.clips)
     }
 
+    pub fn slots(&self) -> usize {
+        self.slots as usize
+    }
+
+    pub fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
+        let mut out = Vec::new();
+        self.clips.each_apart(&was.clips, |no, now, was| {
+            let held = |slot: Option<&'a Slot>| match slot {
+                Some(Slot::Held(held)) => Some(OnRow {
+                    clip: &held.clip,
+                    row: held.row,
+                }),
+                _ => None,
+            };
+            let (was, now) = (held(was), held(now));
+            let key = |x: Option<OnRow<'_>>| x.map(|x| (std::ptr::from_ref(x.clip), x.row));
+            if key(was) != key(now) {
+                let no = ClipNo(no);
+                out.push(Changed { no, was, now });
+            }
+        });
+        out
+    }
+
     pub fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
         let same = self.ids.iter_hash(self.hasher.hash_one(id));
         same.copied().filter(move |&no| self.get(no).id == id)
@@ -112,6 +159,13 @@ impl ClipTable {
 
     pub fn get(&self, no: ClipNo) -> &Clip {
         &self.held(no).clip
+    }
+
+    pub fn at(&self, at: usize) -> Option<&Clip> {
+        match self.clips.get(u32::try_from(at).ok()?)? {
+            Slot::Held(held) => Some(&held.clip),
+            Slot::Free(_) => None,
+        }
     }
 
     pub fn row_of(&self, no: ClipNo) -> RowNo {

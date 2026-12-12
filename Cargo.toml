@@ -230,6 +230,8 @@ wgpu = { version = "30", default-features = false, features = [
     "metal",
     "dx12",
 ] }
+# Hands the timeline's clips to wgpu as bytes.
+bytemuck = { version = "1", features = ["derive"] }
 # Waits for wgpu's adapter and device without a window (tests, the AI upscaler).
 pollster = "1"
 # Names the parts of a GUI frame, like egui and wgpu do. The names cost nothing

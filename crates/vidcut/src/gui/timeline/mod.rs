@@ -1,4 +1,5 @@
 pub mod automation;
+pub mod board;
 pub mod cues;
 mod dialogs;
 mod drag;
@@ -41,6 +42,8 @@ pub(super) use widgets::label_line;
 pub(super) use widgets::track_color_menu;
 use widgets::{header_button, icon};
 
+use super::window::SETTLE;
+pub use board::Board;
 use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
@@ -287,6 +290,8 @@ pub struct TimelineView {
     pub clear_timing: Option<Vec<String>>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
+    pub zoomed: Option<Instant>,
+    pub board: board::Board,
     pub smart: smart::Idle,
     pub marker_dialog: Option<MarkerDialog>,
     pub duration_dialog: Option<String>,
@@ -380,6 +385,8 @@ impl Default for TimelineView {
             clear_timing: None,
             scrub_sent: None,
             swipe: None,
+            zoomed: None,
+            board: Board::default(),
             smart: smart::Idle::default(),
             marker_dialog: None,
             duration_dialog: None,
@@ -448,9 +455,29 @@ impl TimelineView {
             normalize_last: self.normalize_last.take(),
             batch_last: self.batch_last.take(),
             heard: self.heard,
+            zoomed: self.zoomed,
+            board: std::mem::take(&mut self.board),
             project,
             ..Self::default()
         };
+    }
+
+    pub fn settle_zoom(&mut self, ctx: &egui::Context) {
+        let Some(zoomed) = self.zoomed else {
+            return;
+        };
+        let left = SETTLE.saturating_sub(zoomed.elapsed());
+        if left.is_zero() {
+            self.flush_zoom();
+        } else {
+            ctx.request_repaint_after(left);
+        }
+    }
+
+    pub fn flush_zoom(&mut self) {
+        if self.zoomed.take().is_some() {
+            self.options.save();
+        }
     }
 
     pub fn set_edit(&mut self, e: Option<EditSel>) {

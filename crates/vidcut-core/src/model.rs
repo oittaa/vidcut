@@ -24,7 +24,7 @@ mod transitions;
 
 pub use audio::*;
 pub use clip::*;
-pub use clip_table::{ClipMut, Inside, Placed};
+pub use clip_table::{Changed, ClipMut, ClipNo, Inside, OnRow, Placed, RowNo};
 pub use comp::*;
 pub use effects::*;
 pub use gallery::*;

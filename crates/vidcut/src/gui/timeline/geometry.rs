@@ -163,12 +163,21 @@ fn is_top(p: &Project, sound: &Clip) -> bool {
     sound_of(p, sound).is_some_and(|(_, s)| s.id == sound.id)
 }
 
-pub fn sound_only(p: &Project, c: &Clip) -> bool {
-    kin(p, c, TrackKind::Video).next().is_none()
+pub fn in_band(
+    p: &Project,
+    t: TrackView<'_>,
+    under: Option<&str>,
+    on: TrackView<'_>,
+    sound: &Clip,
+) -> bool {
+    let mut pictures = kin(p, sound, TrackKind::Video).peekable();
+    match pictures.peek() {
+        None => under == Some(on.id.as_str()),
+        Some(_) => is_top(p, sound) && pictures.any(|(at, _)| p.tracks.at(at.track).id == t.id),
+    }
 }
 
 pub struct Banded<'a> {
-    pub track: TrackView<'a>,
     pub sound: &'a Clip,
     pub picture: &'a Clip,
 }
@@ -182,11 +191,7 @@ pub fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Ban
         for sound in track.clips.within(a, b).iter().filter(|s| is_top(p, s)) {
             let on_t = kin(p, sound, TrackKind::Video)
                 .filter(|(at, _)| p.tracks.at(at.track).id == t.id)
-                .map(|(_, picture)| Banded {
-                    track,
-                    sound,
-                    picture,
-                });
+                .map(|(_, picture)| Banded { sound, picture });
             out.extend(on_t);
         }
     }
@@ -1161,10 +1166,11 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
     found.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
 
-fn shown_hit(t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
+fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
     let up = vidcut_core::ops::layers::raised(t, f, f + 1);
-    (up.first()).map_or(Hit::Empty, |(c, ..)| Hit::Clip(c.id.clone()))
+    let top = up.first().map(|(c, ..)| p.tracks.by_no(c.no()));
+    top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
 
 pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<String>, Hit) {
@@ -1179,7 +1185,7 @@ pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<S
                         k => upper_hit(t, k, scale, pos),
                     },
                 },
-                Some(t) => match shown_hit(t, scale, pos) {
+                Some(t) => match shown_hit(p, t, scale, pos) {
                     Hit::Empty => hit_top(p, rows, t, scale, &r.rect, pos),
                     h => h,
                 },
