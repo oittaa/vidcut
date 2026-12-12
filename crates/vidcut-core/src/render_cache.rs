@@ -11,7 +11,7 @@ use crate::model::{
     Upscale, Upscaler,
 };
 use crate::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
-use crate::render::{CacheFrames, Image, Placed, RenderPlan, Shape, VideoPiece};
+use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
 
 pub type Key = [u8; 16];
 
@@ -506,7 +506,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             *path = PathBuf::new();
             *cache = ClipCache::Auto;
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
             if let Some(lut) = input_lut {
                 *lut = PathBuf::from(crate::cube::stamp(lut));
             }
@@ -519,7 +519,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             placed, excluded, ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
         }
         VideoPiece::Flat {
             pieces,
@@ -528,7 +528,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
             let mut inner = pieces.to_vec();
             inner.iter_mut().for_each(|p| plain(p, name, one));
             *pieces = inner.into();
@@ -542,7 +542,10 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
     }
 }
 
-fn plain_placed(p: &mut Placed, one: bool) {
+fn plain_placed(p: &mut Placed, name: &dyn Fn(&str, &Path) -> String, one: bool) {
+    for piece in p.mattes.iter_mut().flat_map(MatteFile::pieces_mut) {
+        plain(piece, name, false);
+    }
     match p
         .picture
         .composition

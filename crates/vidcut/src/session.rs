@@ -1256,15 +1256,16 @@ impl Ready {
         let subtitles = export::subtitles_beside(&p, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = crate::paths::models_dir();
-        let failed = |e| export::av_error(&e, ErrorCode::Export, String::new());
         if prepared.settings.audio.is_some()
             && (prepared.outputs.iter()).any(|o| vidcut_av::isolate::wanted(&o.plan.audio))
         {
-            vidcut_av::isolate::get_ready(&models, params.download).map_err(failed)?;
+            vidcut_av::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
         }
         let plans = || prepared.outputs.iter().map(|o| &o.plan);
-        vidcut_av::upscale::check(&p, plans(), &models, params.download).map_err(failed)?;
-        vidcut_av::interpolate::check(&p, plans(), &models, params.download).map_err(failed)?;
+        vidcut_av::upscale::check(&p, plans(), &models, params.download)
+            .map_err(export::from_av)?;
+        vidcut_av::interpolate::check(&p, plans(), &models, params.download)
+            .map_err(export::from_av)?;
         if prepared.settings.video.is_some() {
             masks_remade(&p, &env, params.download, &go_on)?;
         }

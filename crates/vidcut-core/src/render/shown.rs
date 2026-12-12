@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::{RenderPlan, VideoPiece};
+use super::RenderPlan;
 
 #[derive(Debug, Clone)]
 pub struct Shown(RenderPlan);
@@ -16,14 +16,8 @@ impl Shown {
                 .or_insert_with_key(|p| crate::cube::stamp(p).into());
             path.clone_from(stamped);
         };
-        for layer in plan.video.iter_mut().flat_map(VideoPiece::flat_layers_mut) {
-            if let VideoPiece::Source {
-                path, input_lut, ..
-            } = layer
-            {
-                stamp(path);
-                input_lut.iter_mut().for_each(&mut stamp);
-            }
+        for piece in &mut plan.video {
+            piece.each_file(&mut stamp);
         }
         plan.output_lut.iter_mut().for_each(&mut stamp);
         Self(plan)
@@ -87,7 +81,7 @@ fn every_frame(p: &RenderPlan) -> impl PartialEq + use<'_> {
 #[cfg(test)]
 mod tests {
     use crate::model::{Project, Settings, TimelineSpace};
-    use crate::render::flatten_video;
+    use crate::render::{VideoPiece, flatten_video};
 
     use super::*;
 
