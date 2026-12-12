@@ -96,6 +96,10 @@ fn name(span: &Attributes<'_>) -> String {
     }
 }
 
+fn plain(name: &str) -> String {
+    (name.replace('&', "&amp;").replace('<', "&lt;")).replace('"', "&quot;")
+}
+
 impl Flame {
     fn part(&mut self, span: &Attributes<'_>) -> Option<usize> {
         if !self.on {
@@ -181,7 +185,7 @@ impl Flame {
             part.side,
             row * ROW,
             f64::from(part.kept.times) / frames,
-            name = part.name.replace('<', "&lt;"),
+            name = plain(&part.name),
             ms = part.kept.time.as_secs_f64() * 1000.0 / frames,
         );
         let mut left = left;
@@ -216,7 +220,7 @@ impl Flame {
             .map(|(name, spent)| {
                 format!(
                     "<tr><td>{}<td>{:.2} ms<td>{:.0}%<td>{:.1}",
-                    name.replace('<', "&lt;"),
+                    plain(name),
                     ms(spent.time),
                     spent.time.as_secs_f64() / whole.time.as_secs_f64() * 100.0,
                     f64::from(spent.times) / frames,
@@ -258,7 +262,11 @@ impl Subscriber for Recorder {
     fn enter(&self, id: &Id) {
         let id = id.into_u64();
         if id != OUTSIDE {
-            FLAME.with_borrow_mut(|f| f.open.push((id as usize - 1, Instant::now())));
+            FLAME.with_borrow_mut(|f| {
+                if f.on {
+                    f.open.push((id as usize - 1, Instant::now()));
+                }
+            });
         }
     }
 

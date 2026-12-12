@@ -734,7 +734,7 @@ fn all() -> Result<()> {
 }
 
 fn run(counts: bool) -> Result<()> {
-    if cfg!(feature = "profile") {
+    if cfg!(feature = "profile") && counts {
         flame::start()?;
     }
     let panels = ["edit-timeline", "timeline"].map(|p| (p.to_string(), TIMELINE));
