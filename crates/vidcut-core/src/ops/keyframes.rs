@@ -12,8 +12,8 @@ use crate::keyframes::{
     tilt, value_limits,
 };
 use crate::model::{
-    Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, KeyRepeat, KeyStep,
-    Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, Inside, KeyRepeat,
+    KeyStep, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeySkew, KeyValue};
 use crate::validate::{GAIN, PAN};
@@ -190,11 +190,11 @@ impl Number {
         }
     }
 
-    fn channel_mut(self, c: &mut Clip) -> Option<Channel<'_>> {
+    fn channel_mut(self, c: Inside<'_>) -> Option<Channel<'_>> {
         match self {
             Self::Volume => c.audio.as_mut().map(|a| (&mut a.gain_keys, None)),
             Self::Pan => c.audio.as_mut().map(|a| (&mut a.pan_keys, None)),
-            Self::Center(axis) => match &mut c.generator {
+            Self::Center(axis) => match c.generator {
                 Some(Generator::FourColorGradient(g)) => Some((g.keys_mut(axis), None)),
                 _ => None,
             },
@@ -316,10 +316,9 @@ fn gradient(c: &Clip) -> Option<&Gradient> {
 
 fn number_mut<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Channel<'a>, Clip)> {
     let (ti, ci) = locate(p, id)?;
-    let c = p.tracks.content_mut(ti, ci);
-    let shape = c.clone();
+    let shape = p.tracks.at(ti).clips[ci].clone();
     let channel = number
-        .channel_mut(c)
+        .channel_mut(p.tracks.content_mut(ti, ci))
         .ok_or_else(|| Error::invalid(format!("{id} {}", number.missing())))?;
     Ok((channel, shape))
 }
@@ -712,9 +711,11 @@ fn remove_number(p: &mut Project, ids: &[String], number: Number, pick: &Pick) -
 
 pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
     let mut clips = Vec::new();
+    let named: Option<HashSet<&String>> = ids.map(|ids| ids.iter().collect());
+    let wants = |id: &String| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in &p.tracks {
         for c in &t.clips {
-            let wanted = ids.is_none_or(|ids| ids.contains(&c.id));
+            let wanted = wants(&c.id);
             if !wanted {
                 continue;
             }
@@ -807,7 +808,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
     }
     for t in &p.subtitles {
         for q in &t.cues {
-            if ids.is_none_or(|ids| ids.contains(&q.id))
+            if wants(&q.id)
                 && let Some(picture) = &q.picture
             {
                 let names = (&PictureValue::TRACKS[..], clip_names);
@@ -1664,12 +1665,15 @@ fn ease_path(p: &mut Project, id: &str, frames: impl IntoIterator<Item = i64>, e
 }
 
 fn save(p: &mut Project, id: &str, text: bool, picture: &Picture) -> Result<()> {
-    if let Some((ti, ci)) = p.find_cue(id) {
+    let at = locate(p, id);
+    if at.is_err()
+        && let Some((ti, ci)) = p.find_cue(id)
+    {
         super::subtitles::unlocked(p, ti)?;
         p.subtitles[ti].cues[ci].picture = super::picture::checked(picture)?;
         return Ok(());
     }
-    let (ti, ci) = locate(p, id)?;
+    let (ti, ci) = at?;
     let mut c = p.tracks.clip_mut(ti, ci);
     let Some(mut t) = c.title.clone().filter(|_| text) else {
         c.picture = super::picture::checked(picture)?;

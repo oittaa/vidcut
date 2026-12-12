@@ -420,10 +420,12 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
         picked.iter_mut().for_each(renamed);
     }
     for track in t.tracks.heads_mut() {
-        for x in &mut track.transitions {
-            x.id = p.alloc_transition_id();
-            x.from.iter_mut().chain(x.to.iter_mut()).for_each(renamed);
-        }
+        track.transitions.change(|list| {
+            for x in list {
+                x.id = p.alloc_transition_id();
+                x.from.iter_mut().chain(x.to.iter_mut()).for_each(renamed);
+            }
+        });
     }
     super::motion::remap_follows_in_tracks(&mut t.tracks, t.grade.as_mut(), &clips);
     for m in &mut t.markers {

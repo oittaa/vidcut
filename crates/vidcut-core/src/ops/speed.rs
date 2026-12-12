@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::keyframes::{Pick, picked_as};
 use super::{
-    Edge, Refit, change_speed, check_source, clear_range, fitting, group_with_links,
-    grouped_by_end, linked, plain_speed_edit, repaced, retimed, ripple_tail_group_across,
-    split_clip, stretch_clip_keys,
+    Edge, Later, Refit, change_speed, check_source, clear_range, fitting, group_with_links,
+    grouped_by_end, linked, plain_speed_edit, repaced, retimed, split_clip, stretch_clip_keys,
+    tails_across, trim_tails,
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
@@ -39,28 +39,23 @@ fn under(p: &Project, id: &str, t: i64) -> Result<Clip> {
     Ok(c)
 }
 
-pub(super) fn latest_first(p: &Project, ids: &[String]) -> Vec<(String, bool)> {
+pub(super) fn latest(p: &Project, ids: &[String]) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let parts = linked::parts(p, ids);
-    let mut groups: Vec<(i64, String, Vec<String>)> = parts
-        .leads
-        .into_iter()
-        .map(|lead| {
-            let start = p.clip(&lead).map_or(0, |c| c.start);
-            let rest = parts
-                .rest
-                .iter()
-                .filter(|(_, of)| *of == lead)
-                .map(|(id, _)| id.clone())
-                .collect();
-            (start, lead, rest)
-        })
-        .collect();
-    groups.sort_by_key(|&(start, _, _)| std::cmp::Reverse(start));
+    let mut rest: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, lead) in parts.rest {
+        rest.entry(lead).or_default().push(id);
+    }
+    let mut leads = parts.leads;
+    leads.sort_by_key(|lead| std::cmp::Reverse(p.clip(lead).map_or(0, |c| c.start)));
+    (leads, rest)
+}
+
+fn latest_first(p: &Project, ids: &[String]) -> Vec<(String, bool)> {
+    let (leads, mut rest) = latest(p, ids);
     let mut list = Vec::new();
-    for (_, lead, rest) in groups {
-        for id in rest {
-            list.push((id, false));
-        }
+    for lead in leads {
+        let rest = rest.remove(&lead).unwrap_or_default();
+        list.extend(rest.into_iter().map(|id| (id, false)));
         list.push((lead, true));
     }
     list
@@ -316,6 +311,7 @@ fn section_speed_edit(
 
 pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
     if fit == Refit::RippleAcross {
+        let mut later = Later::default();
         for group in grouped_by_end(p, ids)? {
             let mut trims = Vec::new();
             let mut freezes = Vec::new();
@@ -347,11 +343,15 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
                     trims.push((id, lo - c.duration));
                 }
             }
-            ripple_tail_group_across(p, &trims)?;
+            tails_across(p, &trims, &mut later)?;
+            if !freezes.is_empty() {
+                later.settle(p);
+            }
             for c in freezes {
                 freeze_from(p, &c, t)?;
             }
         }
+        later.settle(p);
         return Ok(());
     }
     for (id, lead) in latest_first(p, ids) {
@@ -426,6 +426,7 @@ pub fn freeze(
     let ripple_on = fit != Refit::Keep;
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
     if fit == Refit::RippleAcross {
+        let mut later = Later::default();
         for group in grouped_by_end(p, ids)? {
             let mut trims = Vec::new();
             for (id, lead) in group_with_links(p, &group) {
@@ -436,8 +437,9 @@ pub fn freeze(
                     trims.push((id, lo - c.duration));
                 }
             }
-            ripple_tail_group_across(p, &trims)?;
+            tails_across(p, &trims, &mut later)?;
         }
+        later.settle(p);
         return Ok(());
     }
     for (id, lead) in latest_first(p, ids) {
@@ -808,10 +810,11 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     if d == 0 {
         return Ok(());
     }
+    let named: HashSet<&String> = ids.iter().collect();
     let mut made = Vec::new();
     for (c, g) in targets {
         let mut n = moved(p, &c, g, d, slide)?;
-        let keeps = matches!(g, Grip::Tail) && !ids.contains(&c.id);
+        let keeps = matches!(g, Grip::Tail) && !named.contains(&c.id);
         if keeps {
             n.duration = c.duration;
         }
@@ -919,6 +922,7 @@ pub fn rate_stretch(
     let olds: Vec<Clip> = targets.iter().filter_map(|cid| q_clip(p, cid)).collect();
     let mut q = p.clone();
     if fit == Refit::RippleAcross {
+        let mut later = Later::default();
         for group in grouped_by_end(&q, &targets)? {
             let mut trims = Vec::new();
             for (cid, _) in group_with_links(&q, &group) {
@@ -936,8 +940,9 @@ pub fn rate_stretch(
                 let lo = repaced(&mut q, &c, n, want, "while rate-stretching")?;
                 trims.push((cid, lo - c.duration));
             }
-            ripple_tail_group_across(&mut q, &trims)?;
+            tails_across(&mut q, &trims, &mut later)?;
         }
+        later.settle(&mut q);
     } else if fit == Refit::Ripple {
         let mut deltas = HashMap::new();
         for cid in &targets {
@@ -984,9 +989,6 @@ pub fn rate_stretch(
             c.duration += delta;
             c.start = from + moved_start;
             super::check_source(&q, &c)?;
-            if c.start < 0 {
-                return Err(Error::invalid(format!("{} would start before 0", c.id)));
-            }
             let own = q.track_index(&part.track).expect("tracks stay");
             if main {
                 let first_after = q
@@ -1009,7 +1011,7 @@ pub fn rate_stretch(
                 super::layers::spanning(&mut q, own, old_end, old_end, c.end() - old_end)?;
                 super::shift_from(&mut q, own, old_end, c.end() - old_end);
             }
-            linked::put(&mut q, &part.track, c);
+            linked::put(&mut q, &part.track, c)?;
         }
     } else {
         for (cid, is_lead) in latest_first(&q, &targets) {
@@ -1214,8 +1216,10 @@ pub(super) fn paste(
         .into_iter()
         .map(|(a, b)| (b - a) as f64 * src_pace.rate(a - from.start).abs())
         .sum();
-    for (id, lead) in latest_first(p, &takers) {
-        let c = p.clip(&id).expect("found").clone();
+    let pace = |p: &mut Project, id: &str| -> Result<Option<i64>> {
+        let Some(c) = p.clip(id).cloned() else {
+            return Ok(None);
+        };
         let raw_span = source_span(&c);
         let frozen = raw_span == 0.0;
         let dst_span = if frozen { c.duration as f64 } else { raw_span };
@@ -1287,13 +1291,16 @@ pub(super) fn paste(
         } else {
             c.duration
         };
-        if lead {
-            retimed(p, &c, n, want, fit, "with this speed")?;
-        } else {
-            repaced(p, &c, n, want, "with this speed")?;
+        let len = repaced(p, &c, n, want, "with this speed")?;
+        Ok(Some(len - c.duration))
+    };
+    let (leads, mut rest) = latest(p, &takers);
+    trim_tails(p, leads, Some(ripple), |p, id| {
+        for id in rest.remove(id).unwrap_or_default() {
+            pace(p, &id)?;
         }
-    }
-    Ok(())
+        Ok(pace(p, id)?.map(|by| (by, 0)))
+    })
 }
 
 #[cfg(test)]

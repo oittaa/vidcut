@@ -20,13 +20,12 @@ fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, id)?;
     takes(p, ti, &p.tracks.at(ti).clips[ci])?;
     let start = Frames::of(p, &p.tracks.at(ti).clips[ci]).zero;
-    let c = p.tracks.content_mut(ti, ci);
-    if c.generates() {
+    if p.tracks.at(ti).clips[ci].generates() {
         return Err(Error::invalid(format!(
             "{id} is a generator, which takes no composition"
         )));
     }
-    let picture = c.picture.get_or_insert_with(Default::default);
+    let picture = (p.tracks.content_mut(ti, ci).picture).get_or_insert_with(Default::default);
     Ok(picture.composition.get_or_insert_with(|| Composition {
         start,
         ..Composition::plain()

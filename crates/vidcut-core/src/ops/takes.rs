@@ -411,12 +411,14 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
         .collect();
     let room = (p.tracks.iter())
         .filter(|t| homes.contains(&t.id))
-        .flat_map(|t| t.clips)
-        .filter(|x| x.end() > end)
+        .filter_map(|t| {
+            let after = t.clips.partition_point(|c| c.end() <= end);
+            t.clips.placed_at(after)
+        })
         .map(|x| (x.start - end).max(0))
         .fold(gap, i64::min);
     if room > 0 {
-        take_out(p, end, end + room, true, |t| {
+        take_out(p, &[(end, end + room)], true, |t| {
             homes.contains(&t.id) || t.sync_lock
         })?;
     }

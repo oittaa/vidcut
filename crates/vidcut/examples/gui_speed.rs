@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, anyhow};
 use eframe::egui::{self, Event, Modifiers, vec2};
 use serde_json::{Value, json};
 use vidcut::live::{self, Handle, Origin};
+use vidcut::system;
 use vidcut_core::layouts::{self, LayoutPreset};
 use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
 use vidcut_core::request::Page;
@@ -42,14 +43,11 @@ const ZOOM_WHEEL: f64 = 540.0;
 const CLOSE: f64 = 4.0;
 const MIDDLE: f64 = 0.3;
 const OUT: f64 = 0.01;
-const SPOT: egui::Vec2 = vec2(0.6, 0.82);
-const ROUND: f32 = 100.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Zoom,
     Move,
-    Still,
     MoveAll,
 }
 
@@ -61,25 +59,11 @@ struct Step {
     seconds: f64,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 6] = [
     step("Edit page, zoom in and out", "edit", MIDDLE, Act::Zoom, 5.0),
     step("Cut page, zoom in and out", "cut", MIDDLE, Act::Zoom, 5.0),
     step("Edit page, move", "edit", MIDDLE, Act::Move, 4.0),
     step("Cut page, move", "cut", CLOSE, Act::Move, 4.0),
-    step(
-        "Edit page, only the mouse moves",
-        "edit",
-        MIDDLE,
-        Act::Still,
-        3.0,
-    ),
-    step(
-        "Cut page, only the mouse moves",
-        "cut",
-        CLOSE,
-        Act::Still,
-        3.0,
-    ),
     step("Edit page, move, zoomed out", "edit", OUT, Act::Move, 4.0),
     step(
         "Edit page, move, all selected",
@@ -327,7 +311,8 @@ impl Driven {
             self.screen = rect;
         }
         self.scale = ctx.pixels_per_point();
-        raw.events.push(Event::PointerMoved(self.spot()));
+        let spot = self.screen.min + self.screen.size() * vec2(0.6, 0.82);
+        raw.events.push(Event::PointerMoved(spot));
         self.stage = match self.stage {
             Stage::Loading => {
                 let found = (self.live.snapshot().project())
@@ -402,10 +387,6 @@ impl Driven {
         ));
     }
 
-    fn spot(&self) -> egui::Pos2 {
-        self.screen.min + self.screen.size() * SPOT
-    }
-
     fn start(&mut self) -> Stage {
         self.moved.store(false, Ordering::Relaxed);
         self.looks = 0;
@@ -447,10 +428,8 @@ impl Driven {
         let pace = if self.counts { 1.0 } else { FILL_PACE };
         let part = (now - began).as_secs_f64() * pace / step.seconds;
         if part >= 1.0 && self.frames.len() >= LEAST_FRAMES {
-            match (step.act, self.moved.load(Ordering::Relaxed)) {
-                (Act::Still, true) => return give_up(ctx, "the timeline moved"),
-                (Act::Still, false) | (_, true) => {}
-                (_, false) => return give_up(ctx, "the timeline did not move"),
+            if !self.moved.load(Ordering::Relaxed) {
+                return give_up(ctx, "the timeline did not move");
             }
             self.over = true;
             return Stage::Next;
@@ -459,16 +438,6 @@ impl Driven {
         if next.is_some_and(|&at| part >= at) && self.frames.len() >= 2 {
             self.looks += 1;
             self.look();
-        }
-        let next = Stage::Running {
-            began,
-            last: Some(now),
-        };
-        if step.act == Act::Still {
-            let turn = (part * step.seconds * std::f64::consts::TAU) as f32;
-            let spot = self.spot() + egui::Vec2::angled(turn) * ROUND;
-            raw.events.push(Event::PointerMoved(spot));
-            return next;
         }
         let way = match step.act {
             Act::Zoom if !(0.2..0.6).contains(&part) => 1.0,
@@ -493,7 +462,10 @@ impl Driven {
             source: egui::MouseWheelSource::Unknown,
             modifiers,
         });
-        next
+        Stage::Running {
+            began,
+            last: Some(now),
+        }
     }
 
     fn patient(&self, ctx: &egui::Context, since: Instant, stage: Stage) -> Stage {
@@ -505,6 +477,7 @@ impl Driven {
 
     fn headings(&self) {
         let size = self.screen.size() * self.scale;
+        say(&format!("{}, {}", system::BUILD, system::version()));
         say(&format!(
             "{} clips, screen {} x {} pixels, scale {}",
             self.clips, size.x, size.y, self.scale
@@ -620,6 +593,10 @@ impl Driven {
             if self.counts {
                 say(&format!("pictures of the steps: {}", own().display()));
                 if cfg!(feature = "profile") {
+                    say(
+                        "\nWhere the CPU time of a frame goes, each part without the parts inside it:",
+                    );
+                    say(&flame::list());
                     let page = own().join("flame.html");
                     match flame::save(&page) {
                         Ok(()) => say(&format!("flame graphs: {}", page.display())),

@@ -43,17 +43,16 @@ cargo run --release -p vidcut --example gui_speed
 
 - The first command gets the four videos (2.1 GB) and checks them against their checksums. It does nothing if they are there.
 - The second command has no options. It makes the same project of 30,000 clips on 17 tracks each time.
-- It opens vidcut on the full screen of the main monitor and zooms and moves the timeline with mouse wheel events. This takes about 50 seconds, longer if vidcut freezes.
+- It opens vidcut on the full screen of the main monitor and zooms and moves the timeline with mouse wheel events. This takes about 40 seconds, longer if vidcut freezes.
 - The first time, vidcut opens two times. The first window fills the cache with the thumbnails, for about a minute. Only the second window gives numbers.
 - For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
 - 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
-- It counts only frames with a mouse event, at least five for each step.
-- In the steps where only the mouse moves, the timeline stays still. These frames show the cost of a frame where nothing changes.
+- It counts only frames that a wheel event moved or zoomed, at least five for each step.
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.
-- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move as planned. It also stops if the timeline is too small to show the tracks.
+- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks.
 - It saves a picture of the window before each step.
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
@@ -64,7 +63,9 @@ To see which part of a frame is slow, add `--features profile`:
 cargo run --release -p vidcut --features profile --example gui_speed
 ```
 
-- This does the same test and also writes `flame.html`, with flame graphs for each step and for Ctrl+A.
+- This does the same test. At the end, it prints where the CPU time of a frame goes, for each step and for Ctrl+A.
+- The time of a part does not include the parts inside it.
+- It also writes `flame.html`, with flame graphs of the same parts.
 - The graphs show the mean, the p99 frame and the slowest frame. For Ctrl+A, the sum of its frames replaces the mean.
 - The names are the names in the code.
 - `profiling::function_scope!()` at the start of a function adds it to the graphs.

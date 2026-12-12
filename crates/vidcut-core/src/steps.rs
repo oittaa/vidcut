@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,6 +7,7 @@ use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
     Clip, Cue, Marks, Project, Sheet, SubtitleTrack, TimelineSettings, Track, Transition,
+    Transitions,
 };
 use crate::request::{Client, ClientKind};
 use crate::shared::SharedVec;
@@ -443,28 +444,28 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
                     spans.push(on(c.start, c.end()));
                 }
             }
-            let around = |clips: &[&Clip], x: &Transition| {
+            let around = |clips: &HashMap<&str, &Clip>, x: &Transition| {
                 cut(clips, x).map(|at| on(at - x.before, at + x.after))
             };
             let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
             for x in xb {
                 if old.get(x.id.as_str()) != Some(&x) {
-                    spans.extend(around(&cb, x));
+                    spans.extend(around(&is, x));
                     if let Some(o) = old.get(x.id.as_str()) {
-                        spans.extend(around(&ca, o));
+                        spans.extend(around(&was, o));
                     }
                 }
             }
-            for x in xa {
-                if !xb.iter().any(|y| y.id == x.id) {
-                    spans.extend(around(&ca, x));
-                }
+            let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
+            for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
+                spans.extend(around(&was, x));
             }
         }
     }
     if spans.is_empty() && clips.is_empty() {
+        let mut named = HashSet::new();
         for (id, span) in shifted {
-            if !clips.contains(&id) {
+            if named.insert(id.clone()) {
                 clips.push(id);
             }
             spans.push(span);
@@ -530,14 +531,9 @@ fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
 }
 
 pub fn union(steps: &[Step]) -> (Vec<String>, Vec<Span>) {
-    let mut clips: Vec<String> = Vec::new();
-    for s in steps {
-        for c in &s.clips {
-            if !clips.contains(c) {
-                clips.push(c.clone());
-            }
-        }
-    }
+    let mut named = HashSet::new();
+    let all = steps.iter().flat_map(|s| &s.clips);
+    let clips = all.filter(|c| named.insert(c.as_str())).cloned().collect();
     let spans = merged(steps.iter().flat_map(|s| s.spans.clone()).collect());
     (clips, spans)
 }
@@ -903,7 +899,7 @@ fn bare(p: Sheet<'_>) -> Vec<Track> {
     p.tracks
         .iter()
         .map(|t| Track {
-            transitions: Vec::new(),
+            transitions: Transitions::default(),
             ..t.without_clips()
         })
         .collect()
@@ -1009,11 +1005,8 @@ fn only_moved(a: &Clip, b: &Clip) -> bool {
             }
 }
 
-fn cut(clips: &[&Clip], x: &Transition) -> Option<i64> {
-    let clip = |id: &Option<String>| {
-        id.as_ref()
-            .and_then(|id| clips.iter().find(|c| &c.id == id))
-    };
+fn cut(clips: &HashMap<&str, &Clip>, x: &Transition) -> Option<i64> {
+    let clip = |id: &Option<String>| clips.get(id.as_deref()?);
     clip(&x.from)
         .map(|c| c.end())
         .or_else(|| clip(&x.to).map(|c| c.start))

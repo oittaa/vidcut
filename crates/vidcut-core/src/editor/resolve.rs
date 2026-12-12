@@ -573,7 +573,12 @@ pub(super) fn resolve_cues(
     refs: &[String],
     playhead: Option<i64>,
 ) -> Result<Vec<String>> {
-    refs.iter().map(|r| resolve_cue(p, r, playhead)).collect()
+    let places = ops::subtitles::places(p, refs);
+    let one = |r: &String| match places.contains_key(r.as_str()) {
+        true => Ok(r.clone()),
+        false => resolve_cue(p, r, playhead),
+    };
+    refs.iter().map(one).collect()
 }
 
 pub fn source_context(
@@ -937,24 +942,36 @@ pub(super) fn matte_target(
     Ok(())
 }
 
-pub(super) fn remove_media(p: &mut Project, media: &str) {
-    let mattes: Vec<String> = p.clip_mattes(media).map(|m| m.id.clone()).collect();
-    for m in &mattes {
-        remove_media(p, m);
+pub(super) fn remove_media(p: &mut Project, media: &[String]) {
+    let mut gone: HashSet<String> = media.iter().cloned().collect();
+    loop {
+        let of = |m: &Media| m.matte.as_ref().and_then(|x| x.of.clone());
+        let mattes: Vec<String> = (p.pool_media())
+            .filter(|m| !gone.contains(&m.id) && of(m).is_some_and(|of| gone.contains(&of)))
+            .map(|m| m.id.clone())
+            .collect();
+        if mattes.is_empty() {
+            break;
+        }
+        gone.extend(mattes);
     }
-    if let Some(m) = p.media.get_mut(media) {
-        m.removed = true;
-        m.bin.clear();
+    for id in &gone {
+        if let Some(m) = p.media.get_mut(id) {
+            m.removed = true;
+            m.bin.clear();
+        }
     }
     for g in &mut p.groups {
-        g.dropped.retain(|m| m != media);
+        g.dropped.retain(|m| !gone.contains(m));
         for row in &mut g.rows {
-            row.clips.retain(|c| c.media != media);
+            row.clips.retain(|c| !gone.contains(&c.media));
         }
         g.rows.retain(|row| !row.clips.is_empty());
     }
     p.groups.retain(|g| !g.rows.is_empty());
-    forget_tape_marks(p, media);
+    if p.tape_marks.order.iter().any(|m| gone.contains(m)) {
+        p.tape_marks = Default::default();
+    }
 }
 
 pub(super) fn touches_timelines(request: &Request) -> bool {

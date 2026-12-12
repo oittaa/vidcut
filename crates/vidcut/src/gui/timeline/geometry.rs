@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_core::model::{Clip, Clips, Keyframe, Project, RowAt, TrackKind, TrackView, Transition};
 use vidcut_core::ops::{Edge, MAIN};
-use vidcut_core::otio::transitions::place;
+use vidcut_core::otio::transitions::placed_in;
 use vidcut_core::validate::GAIN;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1029,7 +1029,8 @@ pub fn track_transition<'a>(p: &Project, track: TrackView<'a>, at: i64) -> Optio
     if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
         return None;
     }
-    (track.head.transitions.iter()).find(|x| place(p, track, x) == Some(at))
+    let mut near = placed_in(p, track, (at, at)).into_iter();
+    near.find(|x| x.0 == at).map(|x| x.1)
 }
 
 pub fn picture_transition<'a>(
@@ -1056,8 +1057,8 @@ pub fn fade_edge_at(
     {
         return None;
     }
-    track.transitions.iter().find_map(|x| {
-        let at = place(p, track, x)?;
+    let near = placed_in(p, track, around(scale, pos.x, FADE_EDGE));
+    near.into_iter().find_map(|(at, x)| {
         if (pos.x - scale.xf(at)).abs() <= ROLL {
             return None;
         }
@@ -1092,8 +1093,8 @@ pub fn transition_over(p: &Project, track: TrackView<'_>, scale: &Scale, x: f32)
     if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
         return None;
     }
-    track.transitions.iter().find_map(|t| {
-        let at = place(p, track, t)?;
+    let near = placed_in(p, track, around(scale, x, 0.0));
+    near.into_iter().find_map(|(at, t)| {
         (scale.xf(at - t.before) <= x && x <= scale.xf(at + t.after)).then_some(at)
     })
 }

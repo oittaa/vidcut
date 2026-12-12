@@ -1007,6 +1007,7 @@ fn target_groups(
         expand_through_edits(p, std::slice::from_ref(&lead.id), switch)
     };
     let mut eligible: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for id in raw {
         let Some((ti, ci)) = p.find_clip(&id) else {
             continue;
@@ -1015,7 +1016,7 @@ fn target_groups(
             continue;
         }
         let c = &p.tracks.at(ti).clips[ci];
-        if switches_part(p, c, p.tracks.at(ti).kind, switch) && !eligible.contains(&id) {
+        if switches_part(p, c, p.tracks.at(ti).kind, switch) && seen.insert(id.clone()) {
             eligible.push(id);
         }
     }
@@ -1120,11 +1121,8 @@ fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
                 let right = p.tracks.clips_mut(ti).remove(ci + 1);
                 wanted.remove(&right.id);
                 *p.tracks.clip_mut(ti, ci) = whole;
-                for x in &mut p.tracks.head_mut(ti).transitions {
-                    if x.from.as_deref() == Some(right.id.as_str()) {
-                        x.from = Some(left_id.clone());
-                    }
-                }
+                let transitions = &mut p.tracks.head_mut(ti).transitions;
+                transitions.hand_over(&right.id, &left_id, false);
             } else {
                 ci += 1;
             }
@@ -1161,7 +1159,8 @@ fn set_piece_angles(
             continue;
         }
         let start = p.tracks.at(ti).clips[ci].start;
-        if let Some(seg) = segments.iter().find(|s| s.start <= start && start < s.end) {
+        let seg = segments.partition_point(|s| s.end <= start);
+        if let Some(seg) = segments.get(seg).filter(|s| s.start <= start) {
             p.tracks.clip_mut(ti, ci).angle = Some(seg.angle);
         }
     }
@@ -1381,11 +1380,9 @@ pub fn apply(
             if !switches_part(p, c, p.tracks.at(ti).kind, settings.switch) {
                 continue;
             }
-            let local_cuts: Vec<i64> = cuts
-                .iter()
-                .copied()
-                .filter(|&cut| c.start < cut && cut < c.end())
-                .collect();
+            let from = cuts.partition_point(|&cut| cut <= c.start);
+            let to = cuts.partition_point(|&cut| cut < c.end());
+            let local_cuts = cuts[from..to.max(from)].to_vec();
             let created = if local_cuts.is_empty() {
                 Vec::new()
             } else {

@@ -216,8 +216,6 @@ impl App {
         }
         let mut ws = Workspace::new(handle);
         ws.screens = Some(super::cells::Screens::new(&render, viewer.gpu()));
-        ws.timeline.overview = super::timeline::drawing::Drawing::new(&render);
-        ws.timeline.tracks_drawn = super::timeline::drawing::Drawing::new(&render);
         let info = render.adapter.get_info();
         ws.display = Some(format!("{} ({:?})", info.name, info.backend));
         Ok(Self {

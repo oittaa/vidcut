@@ -42,7 +42,9 @@ pub(super) fn batch(
             if let Some(labels) = labels.as_deref_mut() {
                 labels.push(label_of(cmd, p, playhead));
             }
-            ops::grade_versions::stores_filled(p);
+            if cmd.method().starts_with("grade.version.") {
+                ops::grade_versions::stores_filled(p);
+            }
             let r = mutate(p, pg, cmd, env, playhead, dry_run)
                 .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);

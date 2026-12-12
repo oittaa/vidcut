@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::TrackView;
-use crate::model::{Clip, Clips, Order, Project, Track, TrackKind, Tracks, Transition};
+use crate::model::{Clip, Clips, Order, Project, Track, TrackKind, Tracks, Transitions};
 use crate::request::Request;
 
 fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
@@ -15,7 +15,7 @@ fn row(t: TrackView<'_>, k: usize) -> Clips<'_> {
 
 fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
     (0..=t.layers.len())
-        .filter(|&k| row(t, k).iter().any(|c| overlaps(c, a, b)))
+        .filter(|&k| row(t, k).any_within(a, b))
         .map(|k| k + 1)
         .max()
         .unwrap_or(0)
@@ -71,16 +71,18 @@ pub fn trimmed(p: &mut Project, before: Before) {
         let old: HashMap<&str, &Clip> = clips.iter().map(|c| (c.id.as_str(), c)).collect();
         let t = p.tracks.at(ti);
         let now: HashMap<&str, &Clip> = t.clips.iter().map(|c| (c.id.as_str(), c)).collect();
-        let grown: Vec<&Clip> = (t.clips.iter())
-            .filter(|c| {
-                old.get(c.id.as_str())
-                    .is_some_and(|o| c.duration > o.duration)
-            })
+        let grew = |c: &Clip| (old.get(c.id.as_str())).is_some_and(|o| c.duration > o.duration);
+        let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|c| grew(c)))
+            .map(|c| (c.start, c.end()))
             .collect();
+        let covered = |o: &Clip| {
+            let next = grown.partition_point(|&(_, end)| end <= o.start);
+            grown.get(next).is_some_and(|&(start, _)| start < o.end())
+        };
         let met: Vec<Clip> = (clips.iter())
-            .filter(|o| !grown.iter().any(|g| g.id == o.id))
-            .filter(|o| grown.iter().any(|g| overlaps(o, g.start, g.end())))
+            .filter(|o| covered(o))
             .filter(|o| (now.get(o.id.as_str())).is_none_or(|n| n.duration != o.duration))
+            .filter(|o| !now.get(o.id.as_str()).is_some_and(|n| grew(n)))
             .cloned()
             .collect();
         if met.is_empty() {
@@ -106,10 +108,10 @@ pub(crate) fn shift(p: &mut Project, ti: usize, from: i64, d: i64) {
     }
 }
 
-fn moved(p: &mut Project, ti: usize, pick: impl Fn(&Clip) -> bool, d: i64) -> Result<()> {
+fn moved(p: &mut Project, ti: usize, by: impl Fn(&Clip) -> i64) -> Result<()> {
     for k in 1..=p.tracks.at(ti).layers.len() {
         let mut layer = p.tracks.row_mut(ti, k);
-        layer.each(&pick, |c| c.start += d);
+        layer.each(|c| by(c) != 0, |c| c.start += by(c));
         if let Some(c) = layer.view().iter().find(|c| c.start < 0) {
             return Err(Error::invalid(format!("{} would start before 0", c.id)));
         }
@@ -117,12 +119,61 @@ fn moved(p: &mut Project, ti: usize, pick: impl Fn(&Clip) -> bool, d: i64) -> Re
     Ok(())
 }
 
-pub(crate) fn close(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
-    moved(p, ti, |c| c.start >= a, a - b)
+pub(crate) fn close(p: &mut Project, ti: usize, spans: &[(i64, i64)]) -> Result<()> {
+    if p.tracks.at(ti).layers.is_empty() {
+        return Ok(());
+    }
+    let mut closed = 0;
+    let sums = spans.iter().map(|(a, b)| {
+        closed += b - a;
+        closed
+    });
+    let sums: Vec<i64> = sums.collect();
+    let by = |c: &Clip| {
+        let (mut start, mut left) = (c.start, spans.len());
+        loop {
+            left = spans[..left].partition_point(|&(a, _)| a <= start);
+            let Some(k) = left.checked_sub(1) else {
+                return start - c.start;
+            };
+            let (a, b) = spans[k];
+            if start >= b {
+                return start - sums[k] - c.start;
+            }
+            (start, left) = (start - (b - a), k);
+        }
+    };
+    moved(p, ti, by)
 }
 
 pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) -> Result<()> {
-    moved(p, ti, |c| c.end() > at && c.start < from, d)
+    let over = |c: &Clip| c.end() > at && c.start < from;
+    moved(p, ti, |c| if over(c) { d } else { 0 })
+}
+
+pub(crate) fn shift_after(
+    p: &mut Project,
+    ti: usize,
+    trims: &[(i64, i64)],
+    gaps: &[(i64, i64)],
+) -> Result<()> {
+    if p.tracks.at(ti).layers.is_empty() {
+        return Ok(());
+    }
+    let sums = |edits: &[(i64, i64)]| -> Vec<(i64, i64)> {
+        let mut sum = 0;
+        let sums = edits.iter().map(|&(at, by)| {
+            sum += by;
+            (at, sum)
+        });
+        sums.collect()
+    };
+    let (trims, gaps) = (sums(trims), sums(gaps));
+    let upto = |sums: &[(i64, i64)], t: i64| {
+        let after = sums.partition_point(|&(at, _)| at <= t);
+        after.checked_sub(1).map_or(0, |k| sums[k].1)
+    };
+    moved(p, ti, |c| upto(&trims, c.end() - 1) + upto(&gaps, c.start))
 }
 
 pub fn settle(p: &mut Project) {
@@ -195,8 +246,8 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     let mut t = p.tracks.track_mut(ti);
     let met = t.row(k).take_if(|x| overlaps(x, c.start, c.end()));
     if k == 0 {
-        let gone =
-            |x: &Option<String>| (x.as_deref()).is_some_and(|x| met.iter().any(|m| m.id == x));
+        let met: HashSet<&str> = met.iter().map(|m| m.id.as_str()).collect();
+        let gone = |x: &Option<String>| x.as_deref().is_some_and(|x| met.contains(x));
         t.transitions.retain(|x| !gone(&x.from) && !gone(&x.to));
     }
     t.put(k, c);
@@ -362,9 +413,10 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
     (heard, lower)
 }
 
-fn kept(t: TrackView<'_>, heard: &[Clip]) -> Vec<Transition> {
+fn kept(t: TrackView<'_>, heard: &[Clip]) -> Transitions {
+    let heard: HashMap<&str, &Clip> = heard.iter().map(|c| (c.id.as_str(), c)).collect();
     let was = |id: &str| t.clip(id);
-    let now = |id: &str| heard.iter().find(|c| c.id == id);
+    let now = |id: &str| heard.get(id).copied();
     let same = |id: &Option<String>, head: bool| {
         id.as_deref().is_none_or(|id| match (was(id), now(id)) {
             (Some(a), Some(b)) if head => a.start == b.start,
@@ -469,7 +521,7 @@ pub struct Swapped {
     row: usize,
     clips: Order,
     layers: Vec<Order>,
-    transitions: Vec<Transition>,
+    transitions: Transitions,
 }
 
 const CLIP_KEYS: [&str; 5] = ["clip", "clips", "from", "onto", "thumbnails"];

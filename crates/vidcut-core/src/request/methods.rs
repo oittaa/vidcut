@@ -398,7 +398,7 @@ pub enum Request {
     /// left goes too. The clips and the compound clips that use it stay, and
     /// its clips are offline. Adding its file again brings them back.
     #[serde(rename = "media.remove")]
-    MediaRemove { media: String },
+    MediaRemove { media: OneOrMany<String> },
     /// Point pool items at their files again (re-probed): one at `path`, or
     /// each found by name in the `search` folders and their subfolders.
     /// A file found is relinked only if it is the item's file (the same

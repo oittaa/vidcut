@@ -43,9 +43,7 @@ pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
             .flatten()
             .all(|id| held.contains(id))
     });
-    for x in &mut t.transitions {
-        transition(x, r);
-    }
+    (t.transitions).change(|list| list.iter_mut().for_each(|x| transition(x, r)));
     t.transitions.retain(|x| x.before > 0 || x.after > 0);
 }
 

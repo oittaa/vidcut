@@ -559,7 +559,8 @@ fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
             after: 10,
             otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
         },
-    ];
+    ]
+    .into();
     let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
     let mut base = TimelineBase {
         prepared: p.clone(),

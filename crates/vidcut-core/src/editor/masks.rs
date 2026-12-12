@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -274,14 +276,16 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             {
                 continue;
             }
-            let fresh: Vec<&crate::model::Clip> =
-                inside.tracks.iter().flat_map(|t| t.clips).collect();
+            let fresh: HashMap<&str, &crate::model::Clip> = (inside.tracks.iter())
+                .flat_map(|t| t.clips)
+                .map(|f| (f.id.as_str(), f))
+                .collect();
             if let Some(k) = p.compound_mut(&id) {
                 for i in 0..k.tracks.len() {
                     k.tracks.clips_mut(i).each(
-                        |c| fresh.iter().any(|f| f.id == c.id),
+                        |c| fresh.contains_key(c.id.as_str()),
                         |c| {
-                            if let Some(f) = fresh.iter().find(|f| f.id == c.id) {
+                            if let Some(f) = fresh.get(c.id.as_str()) {
                                 c.picture = f.picture.clone();
                             }
                         },

@@ -1594,7 +1594,6 @@ impl Workspace {
             theme::waveform_bands(self.timeline.options.waveform_style, theme::colors().track);
         let fallback = theme::colors().waveform;
         let dim = theme::colors().text_dim;
-        let mut mesh = egui::Mesh::default();
         let mut x = rect.left().floor();
         while x < rect.right() {
             let f0 = f64::from(x - rect.left()) * per_px;
@@ -1606,9 +1605,9 @@ impl Workspace {
                     true => (band_colors, fallback),
                     false => (None, dim),
                 };
-                super::timeline::paint::wave_column(
-                    (&mut mesh, painter.pixels_per_point(), rect.y_range()),
-                    x,
+                super::timeline::paint::paint_wave_column(
+                    painter,
+                    x + 0.5,
                     (top, rect.bottom(), rect.bottom()),
                     col.bands,
                     colors,
@@ -1617,7 +1616,6 @@ impl Workspace {
             }
             x += 1.0;
         }
-        painter.add(mesh);
     }
 
     fn scroll_bar(&mut self, ui: &mut egui::Ui) {

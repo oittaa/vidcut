@@ -15,6 +15,7 @@ const OUTSIDE: u64 = u64::MAX;
 const THINNEST: f64 = 0.1;
 const ROW: usize = 22;
 const SLOWEST: usize = 10;
+const SMALL: f64 = 1.0;
 
 const HEAD: &str = r#"<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <title>Where the time of a vidcut frame goes</title><style>
@@ -86,6 +87,14 @@ struct Flame {
     waited: Duration,
     frames: Vec<Frame>,
     page: String,
+    list: String,
+}
+
+struct Line<'a> {
+    name: &'a str,
+    side: &'static str,
+    times: Vec<Duration>,
+    count: u32,
 }
 
 thread_local! {
@@ -252,8 +261,48 @@ impl Flame {
         views
     }
 
-    fn section(&self, title: &str, sum: Sum) -> String {
-        let views = self.views(sum);
+    fn lines(&self, views: &[View]) -> Vec<Line<'_>> {
+        let mut lines: HashMap<(&str, &str), Line<'_>> = HashMap::new();
+        for (at, part) in self.parts.iter().enumerate() {
+            let line = lines.entry((&part.name, part.side)).or_insert(Line {
+                name: &part.name,
+                side: part.side,
+                times: vec![Duration::ZERO; views.len()],
+                count: 0,
+            });
+            for (time, view) in line.times.iter_mut().zip(views) {
+                *time += self.own(at, &view.spent);
+            }
+            line.count += views[0].spent[at].times;
+        }
+        let mut lines: Vec<Line<'_>> = lines.into_values().filter(|l| l.count > 0).collect();
+        lines.sort_by_key(|line| std::cmp::Reverse(line.times[0]));
+        lines
+    }
+
+    fn told(&self, title: &str, views: &[View]) -> String {
+        let mean = &views[0];
+        let whole = mean.ms(mean.spent[0].time);
+        let mut out = format!("\n{title}: {whole:.2} ms, {} frames\n", self.frames.len());
+        let mut row = |ms: f64, side: &str, name: &str| {
+            let share = ms / whole * 100.0;
+            let _ = writeln!(out, "{ms:>9.3} ms {share:>5.1}%  {side:<9} {name}");
+        };
+        let (mut small, mut count) = (0.0, 0);
+        for line in self.lines(views) {
+            let ms = mean.ms(line.times[0]);
+            if ms / whole * 100.0 >= SMALL {
+                row(ms, line.side, line.name);
+            } else {
+                small += ms;
+                count += 1;
+            }
+        }
+        row(small, "", &format!("{count} parts under {SMALL:.0}% each"));
+        out
+    }
+
+    fn section(&self, title: &str, views: &[View]) -> String {
         let waited: Duration = self.frames.iter().map(|frame| frame.waited).sum();
         let mut out = format!(
             "<section><h2>{title}</h2><p>Frames: {}. Not in the times: {:.2} ms for each frame \
@@ -261,7 +310,7 @@ impl Flame {
             self.frames.len(),
             waited.as_secs_f64() * 1000.0 / self.frames.len() as f64,
         );
-        for view in &views {
+        for view in views {
             let mut bars = String::new();
             let rows = self.draw(0, 0.0, 0, view, &mut bars);
             let _ = write!(
@@ -272,28 +321,18 @@ impl Flame {
                 rows * ROW,
             );
         }
-        let mut lines: HashMap<&str, (Vec<Duration>, u32)> = HashMap::new();
-        for (at, part) in self.parts.iter().enumerate() {
-            let line = (lines.entry(&part.name)).or_insert((vec![Duration::ZERO; views.len()], 0));
-            for (time, view) in line.0.iter_mut().zip(&views) {
-                *time += self.own(at, &view.spent);
-            }
-            line.1 += views[0].spent[at].times;
-        }
-        lines.retain(|_, (_, count)| *count > 0);
-        let mut lines: Vec<(&str, (Vec<Duration>, u32))> = lines.into_iter().collect();
-        lines.sort_by_key(|(_, (times, _))| std::cmp::Reverse(times[0]));
+        let lines = self.lines(views);
         out += "<table><tr><th>slowest parts, without the parts inside them";
-        for view in &views {
+        for view in views {
             let _ = write!(out, "<th>{}", view.title);
         }
         out += "<th>times";
-        for (name, (times, count)) in &lines[..lines.len().min(SLOWEST)] {
-            let _ = write!(out, "<tr><td>{}", plain(name));
-            for (time, view) in times.iter().zip(&views) {
+        for line in &lines[..lines.len().min(SLOWEST)] {
+            let _ = write!(out, "<tr><td>{}", plain(line.name));
+            for (time, view) in line.times.iter().zip(views) {
                 let _ = write!(out, "<td>{:.2} ms", view.ms(*time));
             }
-            let _ = write!(out, "<td>{:.2}", f64::from(*count) / views[0].frames);
+            let _ = write!(out, "<td>{:.2}", f64::from(line.count) / views[0].frames);
         }
         out + "</table></section>\n"
     }
@@ -358,8 +397,10 @@ pub fn keep(this_frame: bool) {
 pub fn finish(title: &str, sum: Sum) {
     FLAME.with_borrow_mut(|f| {
         if !f.frames.is_empty() {
-            let section = f.section(title, sum);
+            let views = f.views(sum);
+            let (section, list) = (f.section(title, &views), f.told(title, &views));
             f.page.push_str(&section);
+            f.list.push_str(&list);
             f.frames.clear();
         }
     });
@@ -367,4 +408,8 @@ pub fn finish(title: &str, sum: Sum) {
 
 pub fn save(file: &Path) -> std::io::Result<()> {
     FLAME.with_borrow(|f| std::fs::write(file, format!("{HEAD}{}</html>\n", f.page)))
+}
+
+pub fn list() -> String {
+    FLAME.with_borrow(|f| f.list.clone())
 }

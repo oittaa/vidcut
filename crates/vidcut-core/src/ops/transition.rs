@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashSet};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -203,33 +205,58 @@ fn nearest(p: &Project, ti: usize, at: i64) -> Option<i64> {
         .min_by_key(|&e| ((e - at).abs(), e))
 }
 
-fn sides(p: &Project, ti: usize, e: i64) -> (Option<String>, Option<String>) {
-    let clips = &p.tracks.at(ti).clips;
-    let find = |end: bool| {
-        clips
-            .iter()
-            .find(|c| if end { c.end() == e } else { c.start == e })
-            .map(|c| c.id.clone())
-    };
-    (find(true), find(false))
+#[derive(Debug, Default)]
+pub(crate) struct Replaced(BTreeMap<usize, HashSet<usize>>);
+
+impl Replaced {
+    fn holds(&self, ti: usize, at: usize) -> bool {
+        self.0.get(&ti).is_some_and(|gone| gone.contains(&at))
+    }
+
+    pub(crate) fn clear(self, p: &mut Project) {
+        for (ti, gone) in self.0 {
+            let mut at = 0..;
+            let mut keep = |_: &Transition| at.next().is_none_or(|at| !gone.contains(&at));
+            p.tracks.head_mut(ti).transitions.retain(&mut keep);
+        }
+    }
 }
 
-fn room(p: &Project, ti: usize, e: i64, from: Option<&str>, to: Option<&str>) -> (i64, i64) {
-    let clips = &p.tracks.at(ti).clips;
+fn sides(p: &Project, ti: usize, e: i64) -> (Option<String>, Option<String>) {
+    let clips = p.tracks.at(ti).clips;
+    let id = |c: Option<&Clip>| c.map(|c| c.id.clone());
+    (id(clips.ending(e)), id(clips.starting(e)))
+}
+
+fn standing(p: &Project, ti: usize, e: i64, replaced: &Replaced) -> Vec<usize> {
+    let t = p.tracks.at(ti);
+    let (from, to) = (t.clips.ending(e), t.clips.starting(e));
+    let on = from.into_iter().chain(to);
+    let mut all: Vec<usize> = on
+        .flat_map(|c| t.head.transitions.places(&c.id))
+        .copied()
+        .filter(|&at| !replaced.holds(ti, at))
+        .filter(|&at| place(p, t, &t.head.transitions[at]) == Some(e))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+fn room(
+    p: &Project,
+    ti: usize,
+    e: i64,
+    (from, to): (Option<&str>, Option<&str>),
+    replaced: &Replaced,
+) -> (i64, i64) {
+    let clips = p.tracks.at(ti).clips;
     let clip = |id: Option<&str>| id.and_then(|id| p.tracks.at(ti).clip(id));
     let (f, g) = (clip(from), clip(to));
-    let free_before = e - clips
-        .iter()
-        .map(Clip::end)
-        .filter(|&b| b <= e)
-        .max()
-        .unwrap_or(0);
-    let free_after = clips
-        .iter()
-        .map(|c| c.start)
-        .filter(|&a| a >= e)
-        .min()
-        .map_or(i64::MAX / 4, |a| a - e);
+    let ended = clips.partition_point(|c| c.end() <= e).checked_sub(1);
+    let free_before = e - ended.map_or(0, |i| clips.at(i).end());
+    let later = clips.get(clips.partition_point(|c| c.start < e));
+    let free_after = later.map_or(i64::MAX / 4, |c| c.start - e);
     let media = |c: &Clip, tail: bool| match p.source_range(c) {
         _ if c.is_generator() => i64::MAX / 4,
         Some(have) => c.room(tail, have),
@@ -242,7 +269,8 @@ fn room(p: &Project, ti: usize, e: i64, from: Option<&str>, to: Option<&str>) ->
         .map_or(free_after, |g| g.end() - e)
         .min(f.map_or(i64::MAX / 4, |f| media(f, true)));
     let (mut before, mut after) = (before, after);
-    for t in transitions::playing(p, p.tracks.at(ti), |_| true) {
+    let near = (e - before.max(0), e + after.max(0));
+    for t in transitions::playing_in(p, p.tracks.at(ti), near, |at| !replaced.holds(ti, at)) {
         let (w0, w1) = t.frames;
         if w0 + t.transition.before == e {
         } else if w1 <= e {
@@ -259,7 +287,8 @@ fn room(p: &Project, ti: usize, e: i64, from: Option<&str>, to: Option<&str>) ->
 pub fn room_at(p: &Project, track: &str, at: i64) -> Option<(i64, i64)> {
     let ti = p.track_index(track)?;
     let (from, to) = sides(p, ti, at);
-    Some(room(p, ti, at, from.as_deref(), to.as_deref()))
+    let sides = (from.as_deref(), to.as_deref());
+    Some(room(p, ti, at, sides, &Replaced::default()))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -274,20 +303,21 @@ pub struct Made {
 
 type Plan = (Option<String>, Option<String>, i64, i64);
 
-fn plan(p: &Project, ti: usize, e: i64, shape: Shape) -> Option<Plan> {
+fn plan(p: &Project, ti: usize, e: i64, shape: Shape, replaced: &Replaced) -> Option<Plan> {
     let (from, to) = sides(p, ti, e);
     if from.is_none() && to.is_none() {
         return None;
     }
     let (want_before, want_after) = wanted(shape, from.is_some(), to.is_some())?;
-    let (room_before, room_after) = room(p, ti, e, from.as_deref(), to.as_deref());
+    let (room_before, room_after) = room(p, ti, e, (from.as_deref(), to.as_deref()), replaced);
     let (before, after) = (want_before.min(room_before), want_after.min(room_after));
     (before + after > 0).then_some((from, to, before, after))
 }
 
 pub fn planned(p: &Project, track: &str, e: i64, shape: Shape) -> Option<(i64, i64)> {
     let ti = p.track_index(track)?;
-    plan(p, ti, e, shape).map(|(_, _, before, after)| (before, after))
+    let planned = plan(p, ti, e, shape, &Replaced::default());
+    planned.map(|(_, _, before, after)| (before, after))
 }
 
 fn put(
@@ -297,27 +327,22 @@ fn put(
     shape: Shape,
     kind: &PictureTransition,
     audio: Option<AudioTransition>,
+    replaced: &mut Replaced,
 ) -> Option<Made> {
     if p.tracks.at(ti).locked {
         return None;
     }
     let sound = is_sound(p, ti);
-    let (from, to, before, after) = plan(p, ti, e, shape)?;
-    let gone: Vec<bool> = p
-        .tracks
-        .at(ti)
-        .transitions
-        .iter()
-        .map(|x| place(p, p.tracks.at(ti), x) == Some(e))
-        .collect();
+    let (from, to, before, after) = plan(p, ti, e, shape, replaced)?;
+    let gone = standing(p, ti, e, replaced);
     let track = p.tracks.at(ti);
-    let old = track.transitions.iter().zip(&gone).find(|g| *g.1);
+    let old = gone.first().map(|&at| &track.head.transitions[at]);
     let kind = match old {
-        Some((x, _)) => resized(x, kind, before + after),
+        Some(x) => resized(x, kind, before + after),
         None => kind.clone(),
     };
     let audio = match (sound, audio, old) {
-        (true, None, Some((x, _))) => transitions::audio_kind_of(x),
+        (true, None, Some(x)) => transitions::audio_kind_of(x),
         (_, explicit, _) => explicit,
     };
     let mut t = Transition {
@@ -331,11 +356,9 @@ fn put(
     if place(p, p.tracks.at(ti), &t) != Some(e) {
         return None;
     }
-    let mut gone = gone.into_iter();
-    p.tracks
-        .head_mut(ti)
-        .transitions
-        .retain(|_| !gone.next().unwrap_or(false));
+    if !gone.is_empty() {
+        replaced.0.entry(ti).or_default().extend(gone);
+    }
     let id = p.alloc_transition_id();
     t.id = id.clone();
     p.tracks.head_mut(ti).transitions.push(t);
@@ -386,17 +409,24 @@ pub fn dissolve(
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     let mut made = Vec::new();
+    let mut replaced = Replaced::default();
+    let mut at_edit = |p: &mut Project, e: i64| {
+        let parts = (picture, sound);
+        at_edit(p, (ti, e), parts, shape, (kind, audio), &mut replaced)
+    };
     if all {
         for e in edits(p, ti) {
             if let (Some(_), Some(_)) = sides(p, ti, e) {
-                made.extend(at_edit(p, ti, picture, sound, e, shape, kind, audio));
+                made.extend(at_edit(p, e));
             }
         }
+        replaced.clear(p);
         return Ok(made);
     }
     let e = nearest(p, ti, at)
         .ok_or_else(|| Error::invalid(format!("{track} has no edit to dissolve")))?;
-    let made = at_edit(p, ti, picture, sound, e, shape, kind, audio);
+    let made = at_edit(p, e);
+    replaced.clear(p);
     if made.is_empty() {
         let (from, to) = sides(p, ti, e);
         return Err(Error::invalid(
@@ -412,40 +442,37 @@ pub fn dissolve(
 
 pub fn cross_fade_joins(p: &mut Project, joins: &[(usize, i64)]) -> Vec<Made> {
     let mut made = Vec::new();
+    let mut replaced = Replaced::default();
     let kind = AudioTransition::cross_fade(FadeGain::ZeroDb);
     for &(ti, e) in joins {
         if !is_sound(p, ti) {
             continue;
         }
         let shape = Shape::Length(2, Align::Center);
-        let Some(m) = put(p, ti, e, shape, &PictureTransition::Dissolve, Some(kind)) else {
-            continue;
-        };
-        made.push(m);
+        let dissolve = &PictureTransition::Dissolve;
+        made.extend(put(p, ti, e, shape, dissolve, Some(kind), &mut replaced));
     }
+    replaced.clear(p);
     made
 }
 
-pub fn has_transition(p: &Project, ti: usize, e: i64) -> bool {
-    p.tracks
-        .at(ti)
-        .transitions
-        .iter()
-        .any(|x| place(p, p.tracks.at(ti), x) == Some(e))
+pub(crate) fn has_transition(p: &Project, ti: usize, e: i64, replaced: &Replaced) -> bool {
+    !standing(p, ti, e, replaced).is_empty()
 }
 
-pub fn batch_cross_fade(
+pub(crate) fn batch_cross_fade(
     p: &mut Project,
     ti: usize,
     e: i64,
     frames: i64,
     gain: bool,
+    replaced: &mut Replaced,
 ) -> Option<Made> {
     if !is_sound(p, ti) {
         return None;
     }
     let shape = Shape::Length(frames, Align::Center);
-    let (_, _, before, after) = plan(p, ti, e, shape)?;
+    let (_, _, before, after) = plan(p, ti, e, shape, replaced)?;
     if before + after != frames {
         return None;
     }
@@ -454,7 +481,8 @@ pub fn batch_cross_fade(
     } else {
         FadeGain::Plus3Db
     });
-    put(p, ti, e, shape, &PictureTransition::Dissolve, Some(kind))
+    let dissolve = &PictureTransition::Dissolve;
+    put(p, ti, e, shape, dissolve, Some(kind), replaced)
 }
 
 pub fn dissolve_clips(
@@ -467,6 +495,7 @@ pub fn dissolve_clips(
     audio: Option<AudioTransition>,
 ) -> Result<Vec<Made>> {
     checked(kind)?;
+    let clips: HashSet<&String> = clips.iter().collect();
     let beside_picture = |c: &Clip| !c.video && p.tied(&c.id).iter().any(|x| clips.contains(x));
     let mut locked = Vec::new();
     let mut points: Vec<(usize, i64)> = Vec::new();
@@ -490,9 +519,12 @@ pub fn dissolve_clips(
     points.sort_unstable();
     points.dedup();
     let mut made = Vec::new();
-    for &(ti, e) in &points {
-        made.extend(at_edit(p, ti, picture, sound, e, shape, kind, audio));
+    let mut replaced = Replaced::default();
+    for &at in &points {
+        let parts = (picture, sound);
+        made.extend(at_edit(p, at, parts, shape, (kind, audio), &mut replaced));
     }
+    replaced.clear(p);
     if made.is_empty() {
         return Err(Error::invalid(
             "the clips have no frames past their edges to dissolve with",
@@ -501,49 +533,53 @@ pub fn dissolve_clips(
     Ok(made)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn at_edit(
     p: &mut Project,
-    ti: usize,
-    picture: bool,
-    sound: bool,
-    e: i64,
+    (ti, e): (usize, i64),
+    (picture, sound): (bool, bool),
     shape: Shape,
-    kind: &PictureTransition,
-    audio: Option<AudioTransition>,
+    (kind, audio): (&PictureTransition, Option<AudioTransition>),
+    replaced: &mut Replaced,
 ) -> Vec<Made> {
     if is_sound(p, ti) {
         return match sound {
-            true => put(p, ti, e, shape, kind, audio).into_iter().collect(),
+            true => Vec::from_iter(put(p, ti, e, shape, kind, audio, replaced)),
             false => Vec::new(),
         };
     }
     let mut made = Vec::new();
     let (from, to) = sides(p, ti, e);
     if picture {
-        made.extend(put(p, ti, e, shape, kind, None));
+        made.extend(put(p, ti, e, shape, kind, None, replaced));
     }
     if sound {
         for (ai, e) in sound_edits(p, from.as_deref(), to.as_deref()) {
-            made.extend(put(p, ai, e, shape, kind, audio));
+            made.extend(put(p, ai, e, shape, kind, audio, replaced));
         }
     }
     made
 }
 
 fn sound_edits(p: &Project, from: Option<&str>, to: Option<&str>) -> Vec<(usize, i64)> {
-    let on = |id: Option<&str>, ti: usize| {
-        let id = id?;
-        let tied = p.tied(id);
-        p.tracks.at(ti).clips.iter().find(|c| tied.contains(&c.id))
-    };
-    (0..p.tracks.len())
-        .filter(|&ti| is_sound(p, ti) && !p.tracks.at(ti).locked)
-        .filter_map(|ti| {
-            let e = match (on(from, ti), on(to, ti)) {
-                (Some(f), Some(g)) => (f.end() == g.start).then_some(g.start)?,
-                (Some(f), None) if sides(p, ti, f.end()).1.is_none() => f.end(),
-                (None, Some(g)) if sides(p, ti, g.start).0.is_none() => g.start,
+    let mut on: BTreeMap<usize, [Option<usize>; 2]> = BTreeMap::new();
+    for (side, id) in [from, to].into_iter().enumerate() {
+        for (ti, ci) in id
+            .into_iter()
+            .flat_map(|id| p.tied(id))
+            .filter_map(|x| p.find_clip(&x))
+        {
+            let first = &mut on.entry(ti).or_default()[side];
+            *first = Some(first.map_or(ci, |at| at.min(ci)));
+        }
+    }
+    on.into_iter()
+        .filter(|&(ti, _)| is_sound(p, ti) && !p.tracks.at(ti).locked)
+        .filter_map(|(ti, at)| {
+            let clips = p.tracks.at(ti).clips;
+            let e = match at.map(|at| at.map(|at| clips.at(at))) {
+                [Some(f), Some(g)] => (f.end() == g.start).then_some(g.start)?,
+                [Some(f), None] if clips.starting(f.end()).is_none() => f.end(),
+                [None, Some(g)] if clips.ending(g.start).is_none() => g.start,
                 _ => return None,
             };
             Some((ti, e))
@@ -552,13 +588,9 @@ fn sound_edits(p: &Project, from: Option<&str>, to: Option<&str>) -> Vec<(usize,
 }
 
 pub fn sound_paired(p: &Project, from: Option<&str>, to: Option<&str>) -> bool {
-    sound_edits(p, from, to).into_iter().any(|(ai, e)| {
-        p.tracks
-            .at(ai)
-            .transitions
-            .iter()
-            .any(|t| place(p, p.tracks.at(ai), t) == Some(e))
-    })
+    let edits = sound_edits(p, from, to);
+    let has = |(ai, e)| has_transition(p, ai, e, &Replaced::default());
+    edits.into_iter().any(has)
 }
 
 pub fn set_transition(
@@ -587,17 +619,18 @@ pub fn set_transition(
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no picture transition"));
     };
-    let t = &mut p.tracks.head_mut(ti).transitions[slot];
-    let frames = t.before + t.after;
-    *t.otio.make_mut() = otio(false, frames, kind, None);
-    Ok(Made {
-        id: t.id.clone(),
-        track: track.to_string(),
-        sound: false,
-        cut: e,
-        before: t.before,
-        after: t.after,
-    })
+    Ok(p.tracks.head_mut(ti).transitions.change(|list| {
+        let t = &mut list[slot];
+        *t.otio.make_mut() = otio(false, t.before + t.after, kind, None);
+        Made {
+            id: t.id.clone(),
+            track: track.to_string(),
+            sound: false,
+            cut: e,
+            before: t.before,
+            after: t.after,
+        }
+    }))
 }
 
 pub fn set_audio_transition(
@@ -625,16 +658,18 @@ pub fn set_audio_transition(
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no audio transition"));
     };
-    let t = &mut p.tracks.head_mut(ti).transitions[slot];
-    *t.otio.make_mut() = transitions::cross_fade_otio(kind);
-    Ok(Made {
-        id: t.id.clone(),
-        track: track.to_string(),
-        sound: true,
-        cut: e,
-        before: t.before,
-        after: t.after,
-    })
+    Ok(p.tracks.head_mut(ti).transitions.change(|list| {
+        let t = &mut list[slot];
+        *t.otio.make_mut() = transitions::cross_fade_otio(kind);
+        Made {
+            id: t.id.clone(),
+            track: track.to_string(),
+            sound: true,
+            cut: e,
+            before: t.before,
+            after: t.after,
+        }
+    }))
 }
 
 pub fn to_cut(
@@ -658,10 +693,10 @@ pub fn to_cut(
             vec![nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?]
         }
     };
-    let mut places: Vec<(usize, i64)> = Vec::new();
+    let mut places: HashSet<(usize, i64)> = HashSet::new();
     for e in points {
         if own {
-            places.push((ti, e));
+            places.insert((ti, e));
         }
         if sound && !is_sound(p, ti) {
             let (from, to) = sides(p, ti, e);

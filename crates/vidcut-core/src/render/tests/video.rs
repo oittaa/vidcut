@@ -198,8 +198,9 @@ fn a_wipe_plays_as_a_cut() {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let mut p = dissolve(&f, Some("c1"), Some("c2"), 5, 5);
-    p.track_mut("V1").unwrap().transitions[0].otio =
-        json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"}).into();
+    let wipe = json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"});
+    let track = p.track_mut("V1").unwrap();
+    track.transitions.change(|list| list[0].otio = wipe.into());
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+50"]);
 }

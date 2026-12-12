@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use super::{linked, locate, transition};
 use crate::error::{Error, Result};
-use crate::model::{Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use crate::model::{Clip, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use crate::request::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
 pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> Result<Vec<String>> {
@@ -95,8 +97,11 @@ pub fn batch(
         locate(p, id)?;
     }
     let mut out = Batched::default();
-    let mut joined: Vec<(String, FadeEnd)> = Vec::new();
+    let mut replaced = transition::Replaced::default();
+    let mut joined: HashSet<(String, FadeEnd)> = HashSet::new();
     if let Some(x) = cross {
+        let heard: HashSet<&String> = heard.iter().collect();
+        let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
         let edits: Vec<(usize, i64, String, String)> = p
             .tracks
             .iter()
@@ -105,18 +110,18 @@ pub fn batch(
                 t.clips
                     .pairs()
                     .filter(|w| w[0].end() == w[1].start)
-                    .filter(|w| heard.contains(&w[0].id) && heard.contains(&w[1].id))
+                    .filter(hears)
                     .map(move |w| (ti, w[1].start, w[0].id.clone(), w[1].id.clone()))
             })
             .collect();
         for (ti, e, from, to) in edits {
-            joined.push((from.clone(), FadeEnd::Out));
-            joined.push((to, FadeEnd::In));
-            let why = if transition::has_transition(p, ti, e) && !x.overwrite {
+            joined.insert((from.clone(), FadeEnd::Out));
+            joined.insert((to, FadeEnd::In));
+            let why = if transition::has_transition(p, ti, e, &replaced) && !x.overwrite {
                 Some("the edit has a transition")
             } else {
                 let gain = x.kind == CrossFadeKind::EqualGain;
-                match transition::batch_cross_fade(p, ti, e, x.frames, gain) {
+                match transition::batch_cross_fade(p, ti, e, x.frames, gain, &mut replaced) {
                     Some(m) => {
                         out.cross_faded.push(m.id);
                         None
@@ -133,6 +138,7 @@ pub fn batch(
             }
         }
     }
+    replaced.clear(p);
     for id in &heard {
         for (k, end) in [FadeEnd::In, FadeEnd::Out].into_iter().enumerate() {
             let Some(fade) = made[k] else {
@@ -166,7 +172,7 @@ pub fn batch(
                 }),
                 None => {
                     *a = next;
-                    if !out.faded.contains(id) {
+                    if out.faded.last() != Some(id) {
                         out.faded.push(id.clone());
                     }
                 }

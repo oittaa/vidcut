@@ -2040,12 +2040,7 @@ impl Project {
     }
 
     pub fn free_link(&self) -> u32 {
-        self.tracks
-            .iter()
-            .flat_map(TrackView::every_clip)
-            .filter_map(|c| c.link)
-            .max()
-            .map_or(1, |n| n + 1)
+        self.tracks.last_link().map_or(1, |n| n + 1)
     }
 
     pub fn clip_color<'a>(&'a self, c: &'a Clip) -> Option<&'a str> {

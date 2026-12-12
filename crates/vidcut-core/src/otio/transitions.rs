@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use serde_json::{Value, json};
@@ -770,9 +770,58 @@ pub fn playing<'a>(
     track: TrackView<'a>,
     plays: impl Fn(&Transition) -> bool,
 ) -> Vec<Playing<'a>> {
+    let all = track.head.transitions.iter().filter(|t| plays(t));
+    first_come(&fitting(p, track, all))
+}
+
+pub fn playing_in<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    (a, b): (i64, i64),
+    plays: impl Fn(usize) -> bool,
+) -> Vec<Playing<'a>> {
+    let list = &track.head.transitions;
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let reach = list.reach();
+    let mut wider = reach.max(1);
+    loop {
+        let from = a.saturating_sub(wider);
+        let near = track.clips.within(
+            from.saturating_sub(1),
+            b.saturating_add(reach).saturating_add(1),
+        );
+        let on: BTreeSet<usize> = (near.iter())
+            .flat_map(|c| list.places(&c.id))
+            .copied()
+            .filter(|&at| plays(at))
+            .collect();
+        let found = fitting(p, track, on.into_iter().map(|at| &list[at]));
+        let mut end = i64::MIN;
+        let apart = found.iter().position(|x| {
+            let clear = end <= x.frames.0 && (from <= 0 || x.frames.0 - reach >= from);
+            end = end.max(x.frames.1);
+            clear
+        });
+        let seen = apart.unwrap_or(found.len());
+        if from <= 0 || found[..seen].iter().all(|x| x.frames.1 <= a) {
+            let mut out = first_come(&found[seen..]);
+            out.retain(|x| x.frames.1 > a && x.frames.0 < b);
+            return out;
+        }
+        wider = wider.saturating_mul(2);
+    }
+}
+
+fn fitting<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    list: impl Iterator<Item = &'a Transition>,
+) -> Vec<Playing<'a>> {
     let find = |id: &Option<String>| track.clip(id.as_ref()?);
     let mut found: Vec<Playing<'a>> = Vec::new();
-    for t in track.head.transitions.iter().filter(|t| plays(t)) {
+    for t in list {
         let Some(cut) = place(p, track, t) else {
             continue;
         };
@@ -794,13 +843,51 @@ pub fn playing<'a>(
         }
     }
     found.sort_by_key(|x| x.frames.0);
+    found
+}
+
+fn first_come<'a>(found: &[Playing<'a>]) -> Vec<Playing<'a>> {
     let mut out: Vec<Playing<'a>> = Vec::new();
     for x in found {
         if out.last().is_none_or(|l| l.frames.1 <= x.frames.0) {
-            out.push(x);
+            out.push(*x);
         }
     }
     out
+}
+
+pub fn placed_in<'a>(
+    p: &Project,
+    track: TrackView<'a>,
+    (a, b): (i64, i64),
+) -> Vec<(i64, &'a Transition)> {
+    let list = &track.head.transitions;
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let reach = list.reach();
+    let from = a.saturating_sub(reach).saturating_sub(1);
+    let near = (track.clips).within(from, b.saturating_add(reach).saturating_add(1));
+    let placed = |x: &'a Transition| {
+        let at = place(p, track, x)?;
+        (at + x.after >= a && at - x.before <= b).then_some((at, x))
+    };
+    if near.len() >= list.len() {
+        return list.iter().filter_map(placed).collect();
+    }
+    let on: BTreeSet<usize> = (near.iter())
+        .flat_map(|c| list.places(&c.id))
+        .copied()
+        .collect();
+    on.into_iter().filter_map(|k| placed(&list[k])).collect()
+}
+
+pub fn cross_fades_at<'a>(p: &'a Project, track: TrackView<'a>, at: i64) -> Vec<Playing<'a>> {
+    if track.kind != TrackKind::Audio {
+        return Vec::new();
+    }
+    let list = &track.head.transitions;
+    playing_in(p, track, (at, at + 1), |k| cross_fade(&list[k]).is_some())
 }
 
 pub fn cross_fades<'a>(p: &'a Project, track: TrackView<'a>) -> Vec<Playing<'a>> {

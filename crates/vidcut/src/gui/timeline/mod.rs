@@ -2,7 +2,6 @@ pub mod automation;
 pub mod cues;
 mod dialogs;
 mod drag;
-pub mod drawing;
 mod edit_points;
 pub mod edits;
 pub mod fades;
@@ -63,7 +62,7 @@ use vidcut_core::request::ClipView;
 use vidcut_core::request::EditTool;
 use vidcut_core::shortcuts::Action;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrackRef {
     pub audio: bool,
     pub n: u16,
@@ -255,8 +254,6 @@ pub struct FollowKey {
 #[derive(Debug)]
 pub struct TimelineView {
     pub options: Options,
-    pub overview: drawing::Drawing,
-    pub tracks_drawn: drawing::Drawing,
     pub epoch: Instant,
     pub snap_flipped: bool,
     pub ripple_flipped: bool,
@@ -350,8 +347,6 @@ impl Default for TimelineView {
     fn default() -> Self {
         Self {
             options: Options::default(),
-            overview: drawing::Drawing::default(),
-            tracks_drawn: drawing::Drawing::default(),
             epoch: Instant::now(),
             snap_flipped: false,
             ripple_flipped: false,
@@ -447,8 +442,6 @@ impl TimelineView {
     pub fn switch_project(&mut self, project: Option<std::path::PathBuf>) {
         *self = Self {
             options: std::mem::take(&mut self.options),
-            overview: std::mem::take(&mut self.overview),
-            tracks_drawn: std::mem::take(&mut self.tracks_drawn),
             snap_flipped: self.snap_flipped,
             ripple_flipped: false,
             fade_in_frames: self.fade_in_frames,

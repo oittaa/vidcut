@@ -90,10 +90,18 @@ pub fn strip_at<'a>(
     f: Option<&ClipFilter>,
     now_ms: u64,
 ) -> Vec<(TrackView<'a>, &'a Clip)> {
+    let picked: Option<HashSet<&str>> = match f {
+        Some(ClipFilter::Selected { clips }) => Some(clips.iter().map(String::as_str).collect()),
+        _ => None,
+    };
+    let meets = |c: &Clip| match (&picked, f) {
+        (Some(ids), _) => ids.contains(c.id.as_str()),
+        (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
+    };
     let mut clips: Vec<_> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
-        .filter(|(_, c)| !c.is_generator() && f.is_none_or(|f| admits_at(p, c, f, now_ms)))
+        .filter(|(_, c)| !c.is_generator() && meets(c))
         .collect();
     clips.sort_by_key(|(t, c)| (c.start, c.end(), t.number()));
     clips

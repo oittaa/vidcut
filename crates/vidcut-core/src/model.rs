@@ -13,16 +13,18 @@ mod pages;
 mod picture;
 mod project;
 mod qualifier;
+mod sequence;
 mod subtitles;
 mod text_modifiers;
 mod titles;
 mod track;
+mod track_transitions;
 mod tracks;
 mod transitions;
 
 pub use audio::*;
 pub use clip::*;
-pub use clip_table::{ClipMut, ClipNo, ClipTable, RowNo, is_clip_id};
+pub use clip_table::{ClipMut, Inside, Placed};
 pub use comp::*;
 pub use effects::*;
 pub use gallery::*;
@@ -36,6 +38,7 @@ pub use subtitles::*;
 pub use text_modifiers::*;
 pub use titles::*;
 pub use track::*;
+pub use track_transitions::Transitions;
 pub use tracks::{
     ClipAt, ClipIter, Clips, Head, Order, RowAt, RowMut, TrackMut, TrackView, Tracks,
 };

@@ -2873,28 +2873,8 @@ impl Workspace {
     }
 
     pub(super) fn remove_media(&mut self, ids: &[String]) {
-        let ids: Vec<String> = (ids.iter())
-            .filter(|id| {
-                let of = self
-                    .project()
-                    .and_then(|p| p.media(id)?.matte.as_ref()?.of.clone());
-                of.is_none_or(|of| !ids.contains(&of))
-            })
-            .cloned()
-            .collect();
-        match ids.as_slice() {
-            [] => {}
-            [id] => self.send("media.remove", json!({ "media": id })),
-            _ => self.send(
-                "apply",
-                json!({
-                    "label": format!("Remove {} items from Media", ids.len()),
-                    "commands": ids
-                        .iter()
-                        .map(|id| json!({ "method": "media.remove", "params": { "media": id } }))
-                        .collect::<Vec<_>>(),
-                }),
-            ),
+        if !ids.is_empty() {
+            self.send("media.remove", json!({ "media": ids }));
         }
     }
 

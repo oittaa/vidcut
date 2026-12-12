@@ -5,8 +5,8 @@ use serde_json::Value;
 use crate::change::{Change, ItemList};
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Clips, Compound, Marker, Media, MediaNo, MediaPool, Project, RowMut, SubtitleTrack,
-    Timeline, TrackMut, TrackView, Tracks,
+    Clip, Clips, Compound, Marker, Media, MediaPool, Project, RowMut, SubtitleTrack, Timeline,
+    TrackMut, TrackView, Tracks,
 };
 use crate::ops::{self};
 use crate::request::{Changes, Request};
@@ -322,12 +322,18 @@ pub(super) fn track_change(a: TrackView<'_>, b: TrackView<'_>) -> Option<Change>
             true => t.without_clips(),
             false => t.bare(),
         };
-        (std::mem::take(&mut head.transitions), head)
+        head.transitions.clear();
+        head
     };
-    let ((mut xa, mut ha), (mut xb, mut hb)) = (rest(a), rest(b));
-    let transitions_change = listed_vec(&mut xa, &mut xb, |a, b| {
-        Change::of_items(a, b, |x| &x.id, leaf)
-    });
+    let (mut ha, mut hb) = (rest(a), rest(b));
+    let transitions_change = (a.transitions != b.transitions)
+        .then(|| {
+            let (mut a, mut b) = (a.transitions.to_vec(), b.transitions.to_vec());
+            listed_vec(&mut a, &mut b, |a, b| {
+                Change::of_items(a, b, |x| &x.id, leaf)
+            })
+        })
+        .flatten();
     let lists = [
         ("clips", clips_change(a.clips, b.clips)),
         ("transitions", transitions_change),
@@ -497,11 +503,7 @@ pub(super) fn undo_step(
             break;
         }
         stepped = match name {
-            "media" => {
-                let at = p.media.numbered().map(|(no, _)| no).collect();
-                let pool = &mut p.media;
-                c.apply_to_list(&mut MediaList { pool, at }, forward)
-            }
+            "media" => c.apply_to_list(&mut MediaList(&mut p.media), forward),
             "timelines" => c.apply_to_items(
                 &mut timelines,
                 forward,
@@ -687,24 +689,23 @@ impl ItemList for TrackList<'_> {
         self.0.arrange(from);
     }
 
-    fn insert(&mut self, at: usize, item: Value) -> std::result::Result<(), String> {
-        self.0.insert(at, read(item)?);
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
+        for (at, item) in items {
+            self.0.insert(at, read(item)?);
+        }
         Ok(())
     }
 }
 
-struct MediaList<'a> {
-    pool: &'a mut MediaPool,
-    at: Vec<MediaNo>,
-}
+struct MediaList<'a>(&'a mut MediaPool);
 
 impl ItemList for MediaList<'_> {
     fn ids(&self) -> Vec<String> {
-        self.pool.iter().map(|m| m.id.clone()).collect()
+        self.0.iter().map(|m| m.id.clone()).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
-        *self.pool = read(all)?;
+        *self.0 = read(all)?;
         Ok(())
     }
 
@@ -714,21 +715,25 @@ impl ItemList for MediaList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        crate::change::apply_json(&mut self.pool[self.at[at]], change, forward)
+        crate::change::apply_json(self.0.at_mut(at), change, forward)
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        crate::change::shift_json(&mut self.pool[self.at[at]], field, by)
+        crate::change::shift_json(self.0.at_mut(at), field, by)
     }
 
     fn keep(&mut self, keep: impl Fn(&str) -> bool) {
-        self.pool.retain(|m| keep(&m.id));
+        self.0.retain(|m| keep(&m.id));
     }
 
-    fn arrange(&mut self, _: &[usize]) {}
+    fn arrange(&mut self, from: &[usize]) {
+        self.0.arrange(from);
+    }
 
-    fn insert(&mut self, _: usize, item: Value) -> std::result::Result<(), String> {
-        self.pool.put(read(item)?).map(|_| ())
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
+        let items = items.into_iter().map(|(at, m)| Ok((at, read(m)?)));
+        self.0
+            .insert(items.collect::<std::result::Result<_, String>>()?)
     }
 }
 
@@ -771,8 +776,10 @@ impl ItemList for ClipList<'_> {
         self.0.arrange(from);
     }
 
-    fn insert(&mut self, at: usize, item: Value) -> std::result::Result<(), String> {
-        self.0.insert(at, read(item)?);
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
+        for (at, item) in items {
+            self.0.insert(at, read(item)?);
+        }
         Ok(())
     }
 }
@@ -806,13 +813,9 @@ pub(super) fn track_step(
     for (name, c) in lists {
         match name {
             "clips" => c.apply_to_list(&mut ClipList(t.clips()), forward)?,
-            _ => c.apply_to_items(
-                &mut t.transitions,
-                forward,
-                |x| &x.id,
-                apply_json,
-                shift_json,
-            )?,
+            _ => t.transitions.change(|list| {
+                c.apply_to_items(list, forward, |x| &x.id, apply_json, shift_json)
+            })?,
         }
     }
     Ok(())

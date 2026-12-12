@@ -1,20 +1,24 @@
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
+use hashbrown::{DefaultHashBuilder, HashTable};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Media;
-use super::pages::{Pages, number};
+use crate::change::placed;
+use crate::shared::{Shared, SharedVec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MediaNo(u32);
+pub struct MediaNo(usize);
 
 #[derive(Debug, Clone, Default)]
 pub struct MediaPool {
-    held: Pages<Arc<Media>>,
-    len: usize,
+    list: SharedVec<Arc<Media>>,
+    ids: Shared<HashTable<usize>>,
+    hasher: DefaultHashBuilder,
 }
 
 impl MediaPool {
@@ -27,24 +31,25 @@ impl MediaPool {
     }
 
     pub fn len(&self) -> usize {
-        self.len
+        self.list.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.list.is_empty()
     }
 
     pub fn same(&self, other: &Self) -> bool {
-        self.held.same(&other.held)
+        SharedVec::ptr_eq(&self.list, &other.list)
     }
 
     pub fn no(&self, id: &str) -> Option<MediaNo> {
-        let n = number(id, 'm')?;
-        self.held.get(n).map(|_| MediaNo(n))
+        let hash = self.hasher.hash_one(id);
+        let at = self.ids.find(hash, |&at| self.list[at].id == id)?;
+        Some(MediaNo(*at))
     }
 
     pub fn get(&self, id: &str) -> Option<&Media> {
-        self.held.get(number(id, 'm')?).map(|m| &**m)
+        self.no(id).map(|no| &self[no])
     }
 
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Media> {
@@ -52,16 +57,20 @@ impl MediaPool {
         Some(&mut self[no])
     }
 
-    pub fn numbered(&self) -> impl DoubleEndedIterator<Item = (MediaNo, &Media)> + Clone {
-        self.held.iter().map(|(n, m)| (MediaNo(n), &**m))
+    pub(crate) fn at_mut(&mut self, at: usize) -> &mut Media {
+        &mut self[MediaNo(at)]
     }
 
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Media> + Clone {
-        self.held.iter().map(|(_, m)| &**m)
+    pub fn numbers(&self) -> impl Iterator<Item = MediaNo> + use<> {
+        (0..self.len()).map(MediaNo)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Media> + ExactSizeIterator + Clone {
+        self.list.iter().map(|m| &**m)
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Media> {
-        self.held.iter_mut().map(Arc::make_mut)
+        self.list.iter_mut().map(Arc::make_mut)
     }
 
     pub fn each(
@@ -69,11 +78,10 @@ impl MediaPool {
         mut pick: impl FnMut(&Media) -> bool,
         mut change: impl FnMut(&mut Media),
     ) {
-        let picked: Vec<MediaNo> = (self.numbered().filter(|(_, m)| pick(m)))
-            .map(|(no, _)| no)
-            .collect();
-        for no in picked {
-            change(&mut self[no]);
+        for no in self.numbers() {
+            if pick(&self[no]) {
+                change(&mut self[no]);
+            }
         }
     }
 
@@ -82,29 +90,60 @@ impl MediaPool {
     }
 
     pub fn put(&mut self, media: Media) -> Result<MediaNo, String> {
-        let n = number(&media.id, 'm').ok_or_else(|| format!("{} is no media id", media.id))?;
-        if self.held.get(n).is_some() {
+        if self.no(&media.id).is_some() {
             return Err(format!("duplicate id {}", media.id));
         }
-        *self.held.slot(n) = Some(Arc::new(media));
-        self.len += 1;
-        Ok(MediaNo(n))
+        self.list.push(Arc::new(media));
+        let at = self.list.len() - 1;
+        self.name(at)?;
+        Ok(MediaNo(at))
     }
 
     pub fn push(&mut self, media: Media) -> MediaNo {
         self.put(media).expect("a new media id")
     }
 
+    pub fn insert(&mut self, items: Vec<(usize, Media)>) -> Result<(), String> {
+        let items = items.into_iter().map(|(at, m)| (at, Arc::new(m))).collect();
+        self.list = placed(std::mem::take(&mut self.list).into_vec(), items).into();
+        self.name_all()
+    }
+
+    pub fn arrange(&mut self, from: &[usize]) {
+        self.list = from.iter().map(|&i| self.list[i].clone()).collect();
+        self.named();
+    }
+
     pub fn retain(&mut self, mut keep: impl FnMut(&Media) -> bool) {
-        let gone = self.numbered().filter(|(_, m)| !keep(m));
-        for no in gone.map(|(no, _)| no).collect::<Vec<_>>() {
-            *self.held.slot(no.0) = None;
-            self.len -= 1;
+        let kept: Vec<Arc<Media>> = (self.list.iter().filter(|m| keep(m))).cloned().collect();
+        if kept.len() < self.list.len() {
+            self.list = kept.into();
+            self.named();
         }
     }
 
     pub fn to_vec(&self) -> Vec<Media> {
         self.iter().cloned().collect()
+    }
+
+    fn name(&mut self, at: usize) -> Result<(), String> {
+        let (list, hasher) = (&self.list, &self.hasher);
+        let id = |at: usize| list[at].id.as_str();
+        let hash = |&at: &usize| hasher.hash_one(id(at));
+        if self.ids.find(hash(&at), |&x| id(x) == id(at)).is_some() {
+            return Err(format!("duplicate id {}", id(at)));
+        }
+        self.ids.insert_unique(hash(&at), at, hash);
+        Ok(())
+    }
+
+    fn name_all(&mut self) -> Result<(), String> {
+        self.ids = Shared::default();
+        (0..self.len()).try_for_each(|at| self.name(at))
+    }
+
+    fn named(&mut self) {
+        self.name_all().expect("the pool has each id once");
     }
 }
 
@@ -112,14 +151,13 @@ impl Index<MediaNo> for MediaPool {
     type Output = Media;
 
     fn index(&self, no: MediaNo) -> &Media {
-        self.held.get(no.0).expect("a number of this pool")
+        &self.list[no.0]
     }
 }
 
 impl IndexMut<MediaNo> for MediaPool {
     fn index_mut(&mut self, no: MediaNo) -> &mut Media {
-        let held = self.held.slot(no.0).as_mut();
-        Arc::make_mut(held.expect("a number of this pool"))
+        Arc::make_mut(&mut self.list[no.0])
     }
 }
 
@@ -134,8 +172,8 @@ impl<'a> IntoIterator for &'a MediaPool {
 
 impl PartialEq for MediaPool {
     fn eq(&self, other: &Self) -> bool {
-        let same = |(a, b): (&Media, &Media)| std::ptr::eq(a, b) || a == b;
-        self.same(other) || self.len == other.len && self.iter().zip(other.iter()).all(same)
+        let same = |(a, b): (&Arc<Media>, &Arc<Media>)| Arc::ptr_eq(a, b) || a == b;
+        self.same(other) || self.len() == other.len() && self.list.iter().zip(&other.list).all(same)
     }
 }
 

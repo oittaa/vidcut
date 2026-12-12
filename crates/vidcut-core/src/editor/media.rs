@@ -37,7 +37,7 @@ pub(super) struct PoolFiles(HashMap<PathBuf, Vec<MediaNo>>);
 impl PoolFiles {
     pub(super) fn of(p: &Project) -> Self {
         let mut files = Self(HashMap::new());
-        for (i, _) in p.media.numbered() {
+        for i in p.media.numbers() {
             files.note(p, i);
         }
         files
@@ -144,7 +144,7 @@ pub(super) fn add_media(
 
 pub(super) fn bring_back(p: &mut Project, id: &str, probed: &ProbedMedia) -> bool {
     let mut back = p.clone();
-    let Some(m) = back.media.iter_mut().find(|m| m.id == id) else {
+    let Some(m) = back.media.get_mut(id) else {
         return false;
     };
     m.removed = false;
@@ -183,6 +183,7 @@ pub(super) struct FolderImport {
     pub(super) sequence: bool,
     pub(super) fps: Option<Rational>,
     pub(super) media: Vec<String>,
+    pub(super) named: HashSet<String>,
     pub(super) skipped: Vec<Value>,
 }
 
@@ -251,7 +252,7 @@ pub(super) fn add_folder(
         let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &added, bin)?;
         for id in added {
-            if !out.media.contains(&id) {
+            if out.named.insert(id.clone()) {
                 out.media.push(id);
             }
         }

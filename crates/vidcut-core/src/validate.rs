@@ -283,9 +283,6 @@ pub fn violations(p: &Project) -> Vec<String> {
                 if !ids.insert(c.id.as_str()) {
                     v.push(format!("duplicate id {}", c.id));
                 }
-                if !crate::model::is_clip_id(&c.id) {
-                    v.push(format!("{} is no clip id", c.id));
-                }
                 for k in &c.markers {
                     if !ids.insert(k.id.as_str()) {
                         v.push(format!("duplicate id {}", k.id));
@@ -316,9 +313,6 @@ pub fn violations(p: &Project) -> Vec<String> {
         for c in &t.clips {
             if !ids.insert(c.id.as_str()) {
                 v.push(format!("duplicate id {}", c.id));
-            }
-            if !crate::model::is_clip_id(&c.id) {
-                v.push(format!("{} is no clip id", c.id));
             }
             for k in &c.markers {
                 if !ids.insert(k.id.as_str()) {
@@ -1066,9 +1060,10 @@ mod tests {
         f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
         let mut p = f.editor.project().clone();
         let cid = p.tracks.at(0).clips[0].compound.clone().unwrap();
-        let inner = p.compound_mut(&cid).unwrap().tracks.content_mut(0, 0);
+        let mut inner = p.compound_mut(&cid).unwrap().tracks.clip_mut(0, 0);
         inner.media = "gone".into();
         let want = format!("{}: unknown media gone", inner.id);
+        drop(inner);
         assert_eq!(violations(&p), vec![want]);
     }
 
@@ -1134,10 +1129,11 @@ mod tests {
         f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
         let mut p = f.editor.project().clone();
         let outer_kid = p.compounds[1].id.clone();
-        let c = p.compounds[0].tracks.content_mut(0, 0);
+        let mut c = p.compounds[0].tracks.clip_mut(0, 0);
         c.media.clear();
         c.audio = None;
         c.compound = Some(outer_kid);
+        drop(c);
         assert!(violations(&p).iter().any(|e| e.contains("holds itself")));
     }
 }

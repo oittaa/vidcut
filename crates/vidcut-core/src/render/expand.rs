@@ -6,7 +6,7 @@ use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
     Clip, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track, TrackKind,
-    Transition, VcaLevel,
+    Transition, Transitions, VcaLevel,
 };
 use crate::otio::transitions;
 use crate::shared::Shared;
@@ -884,7 +884,7 @@ pub(crate) fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
 
 struct Laid {
     clips: Vec<(Clip, Run)>,
-    transitions: Vec<Transition>,
+    transitions: Transitions,
     held: bool,
 }
 
@@ -908,7 +908,7 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Laid {
             Some(&(t, cut)) => held_on(n, c, t, cut),
             None => Laid {
                 clips: n.clips.iter().filter_map(|x| inside(x, c)).collect(),
-                transitions: Vec::new(),
+                transitions: Transitions::default(),
                 held: false,
             },
         };
@@ -1026,7 +1026,7 @@ fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Laid {
     ];
     Laid {
         clips: clips.into_iter().flatten().collect(),
-        transitions: vec![t.clone()],
+        transitions: vec![t.clone()].into(),
         held: true,
     }
 }

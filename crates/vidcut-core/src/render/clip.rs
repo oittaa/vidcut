@@ -166,7 +166,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
-    let parts: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+    let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
     let owner = p
         .tracks
         .iter()
@@ -330,7 +330,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     }
     let from = parts.iter().map(|x| x.start).min().unwrap_or(0).max(0);
     let to = parts.iter().map(|x| x.end()).max().unwrap_or(0);
-    let ids: Vec<String> = parts.iter().map(|x| x.id.clone()).collect();
+    let ids: HashSet<String> = parts.iter().map(|x| x.id.clone()).collect();
     let mut alone = p.clone();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);

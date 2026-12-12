@@ -1,8 +1,10 @@
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{Value, json};
 use vidcut_core::model::Project;
 use vidcut_core::ops::{self, Edge};
 
-use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
+use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Ripple {
@@ -205,6 +207,7 @@ impl Plan {
         };
         let first = resolved(&lead)?;
         let mut cuts = Vec::new();
+        let mut tied: HashSet<String> = HashSet::new();
         for e in edits {
             let c = resolved(e)?;
             if c.rolls() != first.rolls() && !c.by_gap() && !first.by_gap() {
@@ -212,9 +215,11 @@ impl Plan {
                     "a roll and a trim cannot move together",
                 ));
             }
-            let part_of = |x: &Cut| p.tied(x.clip()).iter().any(|o| o == c.clip());
-            if !alone && cuts.iter().any(|(_, x, _)| part_of(x)) {
-                continue;
+            if !alone {
+                if tied.contains(c.clip()) {
+                    continue;
+                }
+                tied.extend(p.tied(c.clip()));
             }
             let facing = matches!(
                 (&first, &c),
@@ -240,26 +245,28 @@ impl Plan {
             .map(|(_, c, _)| c.ripples(p, ripple))
             .collect();
         let across = ripple == Ripple::Across;
+        let moving = || (self.cuts.iter().zip(&rippling)).filter(|(_, r)| **r);
+        let mut frames: Vec<i64> = moving().map(|((e, ..), _)| e.at).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        let mut mates: HashMap<TrackRef, (i64, i64)> = HashMap::new();
+        for ((e, ..), _) in moving() {
+            mates.entry(e.track).or_default().0 += 1;
+        }
         self.cuts
             .iter()
-            .enumerate()
-            .map(|(i, (e, c, sign))| {
-                if !rippling[i] {
+            .zip(&rippling)
+            .map(|((e, c, sign), ripples)| {
+                if !ripples {
                     return (*e, c.clone(), sign * by);
                 }
                 let (n, k) = if across {
-                    let mut frames: Vec<i64> = (0..self.cuts.len())
-                        .filter(|&j| rippling[j])
-                        .map(|j| self.cuts[j].0.at)
-                        .collect();
-                    frames.sort_unstable();
-                    frames.dedup();
-                    let k = frames.iter().filter(|&&f| f < e.at).count();
+                    let k = frames.partition_point(|&f| f < e.at);
                     (frames.len() as i64, k as i64)
                 } else {
-                    let mates = |j: &usize| rippling[*j] && self.cuts[*j].0.track == e.track;
-                    let n = (0..self.cuts.len()).filter(mates).count();
-                    (n as i64, (0..i).filter(mates).count() as i64)
+                    let (n, before) = mates.get_mut(&e.track).expect("counted above");
+                    *before += 1;
+                    (*n, *before - 1)
                 };
                 let extra = i64::from(k < (by % n).abs()) * by.signum();
                 (*e, c.clone(), sign * (by / n + extra))

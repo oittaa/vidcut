@@ -1195,6 +1195,33 @@ impl Clip {
         !self.is_generator() || self.is_offline()
     }
 
+    pub fn compound_ends(&self) -> Vec<(&str, i64)> {
+        let own = self.compound.iter().map(|id| (id.as_str(), self.shown().1));
+        let takes = self.take_sources().filter_map(|s| {
+            let id = s.compound.as_deref()?;
+            Some((id, s.source_in + s.duration))
+        });
+        own.chain(takes).collect()
+    }
+
+    pub fn followed(&self) -> Vec<&str> {
+        let Some(x) = &self.picture else {
+            return Vec::new();
+        };
+        let masks = x.effects.iter().filter_map(|e| e.mask.as_ref());
+        let own = x
+            .follow
+            .iter()
+            .chain(masks.filter_map(|m| m.follow.as_ref()));
+        let mut all: Vec<&str> = own.map(|f| f.clip.as_str()).collect();
+        for g in x.grade.iter().chain(&x.pre_clip_grade) {
+            g.each_follow(&mut |f| all.push(&f.clip));
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     pub fn generates(&self) -> bool {
         self.draws() || self.title.is_some()
     }
@@ -1249,14 +1276,8 @@ impl Clip {
         out
     }
 
-    pub fn sounds(&self) -> impl Fn(f64) -> f64 {
-        let (from, start) = (self.source_in as f64 + self.phase, self.start as f64);
-        let pace = self.pace();
-        move |t| from + pace.sound(t - start)
-    }
-
     pub fn sound_at(&self, t: f64) -> f64 {
-        self.sounds()(t)
+        self.source_in as f64 + self.phase + self.pace().sound(t - self.start as f64)
     }
 
     pub fn walk(&mut self, k: i64) {

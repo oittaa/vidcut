@@ -212,9 +212,8 @@ impl Change {
             if *i > len {
                 return Err(format!("no place {i} for {}", id(v)));
             }
-            list.insert(*i, v.clone())?;
         }
-        Ok(())
+        list.insert(come.clone())
     }
 
     pub fn touched(&self) -> Vec<Vec<String>> {
@@ -311,7 +310,7 @@ pub trait ItemList {
     fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String>;
     fn keep(&mut self, keep: impl Fn(&str) -> bool);
     fn arrange(&mut self, from: &[usize]);
-    fn insert(&mut self, at: usize, item: Value) -> Result<(), String>;
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> Result<(), String>;
 }
 
 struct Plain<'a, T, I, E, S> {
@@ -353,10 +352,26 @@ where
         arrange(self.list, from);
     }
 
-    fn insert(&mut self, at: usize, item: Value) -> Result<(), String> {
-        self.list.insert(at, from_json(item)?);
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> Result<(), String> {
+        let items = (items.into_iter())
+            .map(|(at, item)| Ok((at, from_json(item)?)))
+            .collect::<Result<_, String>>()?;
+        *self.list = placed(std::mem::take(self.list), items);
         Ok(())
     }
+}
+
+pub(crate) fn placed<T>(list: Vec<T>, items: Vec<(usize, T)>) -> Vec<T> {
+    let mut out = Vec::with_capacity(list.len() + items.len());
+    let mut items = items.into_iter().peekable();
+    for x in list {
+        while let Some((_, item)) = items.next_if(|(at, _)| *at <= out.len()) {
+            out.push(item);
+        }
+        out.push(x);
+    }
+    out.extend(items.map(|(_, item)| item));
+    out
 }
 
 fn arrangement(ids: &[String], order: &[String]) -> Vec<usize> {

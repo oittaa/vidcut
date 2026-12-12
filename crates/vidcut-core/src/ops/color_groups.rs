@@ -121,6 +121,7 @@ fn joined(p: &mut Project, clips: &[String], group: &str) -> Result<()> {
     for id in clips {
         grade::whole(p, id)?;
     }
+    let clips: HashSet<&String> = clips.iter().collect();
     p.tracks.each_clip(
         |c| clips.contains(&c.id),
         |c| c.color_group = Some(group.to_string()),
@@ -163,6 +164,7 @@ pub fn unassign(p: &mut Project, clips: &[String]) -> Result<()> {
     for id in clips {
         of_clip(p, id)?;
     }
+    let clips: HashSet<&String> = clips.iter().collect();
     p.tracks
         .each_clip(|c| clips.contains(&c.id), |c| c.color_group = None);
     Ok(())

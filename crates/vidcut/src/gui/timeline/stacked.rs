@@ -1824,7 +1824,7 @@ impl Workspace {
             pool: &view.media,
             titles: &title_thumbs,
             keys: &empty_keys,
-            audio_trim: &[],
+            audio_trim: None,
             sync: false,
             pointer: None,
             fading: None,

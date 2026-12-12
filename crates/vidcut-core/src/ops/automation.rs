@@ -1028,6 +1028,7 @@ pub fn follow(before: &Before, p: &mut Project) {
     if !following(p)
         || open != before.timeline.as_deref()
         || before.tracks.iter().all(|t| t.automation.is_empty())
+        || before.tracks.unmoved(&p.tracks)
     {
         return;
     }

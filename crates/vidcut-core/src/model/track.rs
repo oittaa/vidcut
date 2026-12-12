@@ -16,6 +16,10 @@ pub enum TrackKind {
     Audio,
 }
 
+fn is_bare(transitions: &Transitions) -> bool {
+    transitions.is_empty()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Track")]
 pub struct Track<C = SharedVec<Clip>> {
@@ -162,8 +166,8 @@ pub struct Track<C = SharedVec<Clip>> {
     pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub transitions: Vec<Transition>,
+    #[serde(default, skip_serializing_if = "is_bare")]
+    pub transitions: Transitions,
     /// Off, the render cache's User mode renders none of its speed
     /// changes, Retime Processes, transitions, opacity and composite modes
     /// (video tracks only). Usual: on.
@@ -679,7 +683,7 @@ impl Track {
             auto_select: true,
             color: None,
             position_lock: false,
-            transitions: Vec::new(),
+            transitions: Transitions::default(),
             render_cache: true,
             monitor: false,
             adc: true,

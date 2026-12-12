@@ -197,7 +197,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
     let n = project_channels(p);
     let fps = p.fps().as_f64();
     let mut level = vec![0.0; n];
-    let fades = vidcut_core::otio::transitions::cross_fades(p, t);
+    let fades = vidcut_core::otio::transitions::cross_fades_at(p, t, at);
     let (from, to) = (fades.iter().map(|f| f.frames))
         .filter(|f| f.0 <= at && at < f.1)
         .fold((at, at + 1), |a, b| (a.0.min(b.0), a.1.max(b.1)));

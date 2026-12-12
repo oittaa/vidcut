@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, scaled};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
@@ -53,11 +55,10 @@ fn heard(from: &[Clip]) -> Option<&Clip> {
 
 fn with_sounds(p: &Project, ids: &[String]) -> Vec<String> {
     let mut all = ids.to_vec();
-    for id in linked::sounds(p, ids) {
-        if !all.contains(&id) {
-            all.push(id);
-        }
-    }
+    let held: HashSet<&String> = ids.iter().collect();
+    let mut seen = HashSet::new();
+    let sounds = linked::sounds(p, ids).into_iter();
+    all.extend(sounds.filter(|id| !held.contains(id) && seen.insert(id.clone())));
     all
 }
 
@@ -343,7 +344,7 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
 }
 
 fn set_flags(p: &mut Project, ids: &[String], flags: &[String]) {
-    let media_ids: Vec<String> = ids
+    let media_ids: HashSet<String> = ids
         .iter()
         .filter_map(|id| p.clip(id).map(|c| c.media.clone()))
         .filter(|m| !m.is_empty())

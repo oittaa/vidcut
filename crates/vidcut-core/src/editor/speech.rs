@@ -847,10 +847,11 @@ pub(super) fn given_parts(
     ids: &[String],
     playhead: Option<i64>,
 ) -> Result<Vec<ops::ClipSpans>> {
-    let mut cuts = Vec::new();
+    let chosen: HashSet<&String> = ids.iter().collect();
+    let mut cuts: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
     for g in given {
         let id = resolve_clip(p, &g.clip, playhead)?;
-        if !ids.contains(&id) {
+        if !chosen.contains(&id) {
             return Err(Error::usage(format!("{id} isn't one of `clips`")));
         }
         let (a, b) = (
@@ -865,18 +866,13 @@ pub(super) fn given_parts(
                 c.end()
             )));
         }
-        cuts.push((id, a, b));
+        cuts.entry(id).or_default().push((a, b));
     }
     let mut parts: Vec<ops::ClipSpans> = Vec::new();
     for id in ids {
-        let mut spans: Vec<(i64, i64)> = cuts
-            .iter()
-            .filter(|c| &c.0 == id)
-            .map(|c| (c.1, c.2))
-            .collect();
-        if spans.is_empty() || parts.iter().any(|(x, _)| x == id) {
+        let Some(mut spans) = cuts.remove(id) else {
             continue;
-        }
+        };
         spans.sort_unstable();
         if let Some(w) = spans.windows(2).find(|w| w[1].0 < w[0].1) {
             return Err(Error::usage(format!(

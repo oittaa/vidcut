@@ -61,18 +61,9 @@ fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
 fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
     let mut out: HashMap<String, Vec<(Rational, i64)>> = HashMap::new();
     for (fps, tracks) in sheets(p) {
-        for c in tracks.iter().flat_map(|t| t.clips) {
-            if let Some(id) = c.compound.as_deref().filter(|id| is_nested(p, id)) {
-                out.entry(id.to_string())
-                    .or_default()
-                    .push((fps, c.shown().1));
-            }
-            for s in c.take_sources() {
-                if let Some(id) = s.compound.as_deref().filter(|id| is_nested(p, id)) {
-                    out.entry(id.to_string())
-                        .or_default()
-                        .push((fps, s.source_in + s.duration));
-                }
+        for (id, end) in tracks.compound_ends() {
+            if is_nested(p, id) {
+                out.entry(id.to_string()).or_default().push((fps, end));
             }
         }
     }

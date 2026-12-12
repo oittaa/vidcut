@@ -1,32 +1,72 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::BuildHasher;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use super::Clip;
-use super::pages::{Pages, number};
+use hashbrown::{DefaultHashBuilder, HashTable};
 
-pub fn is_clip_id(id: &str) -> bool {
-    number(id, 'c').is_some()
+use super::pages::Pages;
+use super::sequence::Sequence;
+use super::{Clip, ClipAudio, Generator, Marker, Picture, Title};
+use crate::shared::Shared;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ClipNo(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct RowNo(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub(super) no: ClipNo,
+    pub start: i64,
+    end: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ClipNo {
-    Own(u32),
-    Copy(u32),
-}
+impl Placed {
+    fn of(no: ClipNo, clip: &Clip) -> Self {
+        Self {
+            no,
+            start: clip.start,
+            end: clip.end(),
+        }
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RowNo(pub u32);
+    pub fn end(&self) -> i64 {
+        self.end
+    }
+}
 
 #[derive(Debug, Clone, Default)]
-pub struct ClipTable {
-    own: Pages<Slot>,
-    copies: Pages<Slot>,
-    next_copy: u32,
-    twins: BTreeMap<u32, Vec<ClipNo>>,
-    next_row: u32,
+pub(super) struct ClipTable {
+    clips: Pages<Slot>,
+    slots: u32,
+    free: Option<u32>,
+    ids: Shared<HashTable<ClipNo>>,
+    hasher: DefaultHashBuilder,
+    rows: u32,
     links: Pages<Group>,
-    shared: BTreeMap<(RowNo, RowNo), u32>,
+    shared: Shared<BTreeMap<(RowNo, RowNo), u32>>,
+    lone: Shared<BTreeSet<u32>>,
+    follows: Shared<BTreeSet<(String, u32)>>,
+    ends: Shared<BTreeSet<(String, i64, u32)>>,
+    opened: Shared<BTreeSet<u32>>,
+}
+
+#[derive(Debug, Clone)]
+enum Slot {
+    Held(Held),
+    Free(Option<u32>),
+}
+
+#[derive(Debug, Clone)]
+struct Held {
+    clip: Arc<Clip>,
+    row: RowNo,
+    hash: u64,
+    link: Option<(u32, u32)>,
+    follows: Vec<String>,
+    ends: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -35,149 +75,291 @@ struct Group {
     rows: Vec<(RowNo, u32)>,
 }
 
-#[derive(Debug, Clone)]
-struct Slot {
-    clip: Arc<Clip>,
-    row: RowNo,
-}
+const HELD: &str = "a track holds only clips of its table";
 
 impl ClipTable {
-    fn held(&self, no: ClipNo) -> Option<&Slot> {
-        match no {
-            ClipNo::Own(n) => self.own.get(n),
-            ClipNo::Copy(n) => self.copies.get(n),
+    fn held(&self, no: ClipNo) -> &Held {
+        match self.clips.get(no.0) {
+            Some(Slot::Held(held)) => held,
+            _ => panic!("{HELD}"),
         }
     }
 
-    fn slot(&mut self, no: ClipNo) -> &mut Option<Slot> {
-        match no {
-            ClipNo::Own(n) => self.own.slot(n),
-            ClipNo::Copy(n) => self.copies.slot(n),
+    fn held_mut(&mut self, no: ClipNo) -> &mut Held {
+        match self.clips.get_mut(no.0) {
+            Some(Slot::Held(held)) => held,
+            _ => panic!("{HELD}"),
         }
     }
 
     pub fn new_row(&mut self) -> RowNo {
-        self.next_row += 1;
-        RowNo(self.next_row)
-    }
-
-    pub(super) fn inside(&mut self, no: ClipNo) -> Option<&mut Clip> {
-        self.held(no)?;
-        let slot = self.slot(no).as_mut()?;
-        Some(Arc::make_mut(&mut slot.clip))
+        self.rows += 1;
+        RowNo(self.rows)
     }
 
     pub fn same(&self, other: &Self) -> bool {
-        self.own.same(&other.own) && self.copies.same(&other.copies)
+        self.clips.same(&other.clips)
     }
 
-    pub fn drop_clip(&mut self, no: ClipNo) {
-        self.out(no);
-    }
-
-    pub fn find(&self, id: &str) -> Option<ClipNo> {
-        self.all(id).next()
+    pub fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
+        let same = self.ids.iter_hash(self.hasher.hash_one(id));
+        same.copied().filter(move |&no| self.get(no).id == id)
     }
 
     pub fn find_on(&self, id: &str, row: RowNo) -> Option<ClipNo> {
-        self.all(id).find(|&no| self.row_of(no) == Some(row))
+        self.all(id).find(|&no| self.row_of(no) == row)
     }
 
-    fn all(&self, id: &str) -> impl Iterator<Item = ClipNo> {
-        let n = number(id, 'c');
-        let own = n.filter(|&n| self.own.get(n).is_some());
-        let twins = n.and_then(|n| self.twins.get(&n));
-        (own.map(ClipNo::Own).into_iter()).chain(twins.into_iter().flatten().copied())
+    pub fn get(&self, no: ClipNo) -> &Clip {
+        &self.held(no).clip
     }
 
-    pub fn get(&self, no: ClipNo) -> Option<&Clip> {
-        self.held(no).map(|s| &*s.clip)
-    }
-
-    pub fn row_of(&self, no: ClipNo) -> Option<RowNo> {
-        self.held(no).map(|s| s.row)
+    pub fn row_of(&self, no: ClipNo) -> RowNo {
+        self.held(no).row
     }
 
     pub fn linked(&self, link: u32) -> &[ClipNo] {
         self.links.get(link).map_or(&[], |g| &g.clips)
     }
 
+    pub fn last_link(&self) -> Option<u32> {
+        self.links.last()
+    }
+
     pub fn share_links(&self, a: RowNo, b: RowNo) -> bool {
         self.shared.contains_key(&pair(a, b))
     }
 
-    pub fn put(&mut self, clip: Clip, row: RowNo) -> ClipNo {
-        let n = number(&clip.id, 'c');
-        let no = match n.filter(|&n| self.own.get(n).is_none()) {
-            Some(n) => ClipNo::Own(n),
-            None => {
-                let copy = ClipNo::Copy(self.next_copy);
-                self.next_copy += 1;
-                if let Some(n) = n {
-                    self.twins.entry(n).or_default().push(copy);
-                }
-                copy
-            }
+    pub fn put(&mut self, clip: Clip, row: RowNo) -> Placed {
+        let no = self.free.unwrap_or(self.slots);
+        match self.clips.get(no) {
+            Some(Slot::Free(next)) => self.free = *next,
+            _ => self.slots += 1,
+        }
+        let no = ClipNo(no);
+        let placed = Placed::of(no, &clip);
+        let hash = self.hasher.hash_one(clip.id.as_str());
+        let held = Held {
+            clip: Arc::new(clip),
+            row,
+            hash,
+            link: None,
+            follows: Vec::new(),
+            ends: Vec::new(),
         };
-        if let Some(link) = clip.link {
-            self.join(no, row, link);
+        self.clips.set(no.0, Slot::Held(held));
+        self.name(no, hash);
+        self.join(no);
+        self.follow(no);
+        self.hold(no);
+        placed
+    }
+
+    pub fn take(&mut self, no: ClipNo) -> Arc<Clip> {
+        self.leave(no);
+        self.unname(no);
+        self.unfollow(no);
+        for (id, end) in std::mem::take(&mut self.held_mut(no).ends) {
+            self.ends.remove(&(id, end, no.0));
         }
-        let clip = Arc::new(clip);
-        *self.slot(no) = Some(Slot { clip, row });
-        no
+        let slot = self.clips.get_mut(no.0).expect(HELD);
+        let Slot::Held(held) = std::mem::replace(slot, Slot::Free(self.free)) else {
+            panic!("{HELD}");
+        };
+        self.free = Some(no.0);
+        held.clip
     }
 
-    pub fn take(&mut self, no: ClipNo) -> Option<Clip> {
-        self.out(no).map(Arc::unwrap_or_clone)
+    pub fn edit<'a>(&'a mut self, clips: &'a mut Sequence<Placed>, at: usize) -> ClipMut<'a> {
+        let no = clips.get(at).expect(HELD).no;
+        ClipMut {
+            table: self,
+            clips,
+            at,
+            no,
+        }
     }
 
-    fn out(&mut self, no: ClipNo) -> Option<Arc<Clip>> {
-        self.held(no)?;
-        let Slot { clip, row } = self.slot(no).take()?;
-        if let (ClipNo::Copy(_), Some(n)) = (no, number(&clip.id, 'c')) {
-            let twins = self.twins.entry(n).or_default();
-            twins.retain(|&x| x != no);
-            if twins.is_empty() {
-                self.twins.remove(&n);
+    pub fn slide(&mut self, placed: &mut Placed, by: i64) {
+        Arc::make_mut(&mut self.held_mut(placed.no).clip).start += by;
+        placed.start += by;
+        placed.end += by;
+    }
+
+    pub fn lone(&self) -> Vec<ClipNo> {
+        let links = self.lone.iter();
+        links.map(|&link| self.linked(link)[0]).collect()
+    }
+
+    pub fn followers(&mut self) -> Vec<ClipNo> {
+        self.follow_opened();
+        let mut all: Vec<u32> = self.follows.iter().map(|f| f.1).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.into_iter().map(ClipNo).collect()
+    }
+
+    pub fn following(&mut self, id: &str) -> Vec<ClipNo> {
+        self.follow_opened();
+        let range = (id.to_string(), 0)..=(id.to_string(), u32::MAX);
+        self.follows.range(range).map(|f| ClipNo(f.1)).collect()
+    }
+
+    fn follow_opened(&mut self) {
+        if !self.opened.is_empty() {
+            for no in std::mem::take(&mut *self.opened) {
+                self.follow(ClipNo(no));
             }
         }
-        if let Some(link) = clip.link {
-            self.leave(no, row, link);
-        }
-        Some(clip)
     }
 
-    pub fn edit(&mut self, no: ClipNo) -> Option<ClipMut<'_>> {
-        let was = self.get(no)?.link;
-        Some(ClipMut {
-            table: self,
-            no,
-            was,
-        })
-    }
-
-    fn join(&mut self, no: ClipNo, row: RowNo, link: u32) {
-        let group = self.links.slot(link).get_or_insert_default();
-        group.clips.push(no);
-        if let Some(r) = group.rows.iter_mut().find(|r| r.0 == row) {
-            r.1 += 1;
+    fn follow(&mut self, no: ClipNo) {
+        let held = self.held(no);
+        let now = held.clip.followed();
+        if held.follows == now {
             return;
         }
-        for &(other, _) in &group.rows {
-            *self.shared.entry(pair(row, other)).or_default() += 1;
+        let now: Vec<String> = now.into_iter().map(String::from).collect();
+        self.follows.extend(now.iter().map(|id| (id.clone(), no.0)));
+        for id in std::mem::replace(&mut self.held_mut(no).follows, now) {
+            if !self.held(no).follows.contains(&id) {
+                self.follows.remove(&(id, no.0));
+            }
         }
-        group.rows.push((row, 1));
     }
 
-    fn leave(&mut self, no: ClipNo, row: RowNo, link: u32) {
-        let held = self.links.slot(link);
-        let group = held.as_mut().expect("a linked clip is in its group");
-        group.clips.retain(|&x| x != no);
-        let at = (group.rows.iter()).position(|r| r.0 == row);
-        let at = at.expect("a group knows the rows of its clips");
-        group.rows[at].1 -= 1;
-        if group.rows[at].1 == 0 {
-            group.rows.remove(at);
+    pub fn compound_ends(&self) -> Vec<(&str, i64)> {
+        let mut out = Vec::new();
+        let mut last = self.ends.last();
+        while let Some((id, end, _)) = last {
+            out.push((id.as_str(), *end));
+            last = self.ends.range(..(id.clone(), i64::MIN, 0)).next_back();
+        }
+        out
+    }
+
+    fn hold(&mut self, no: ClipNo) {
+        let held = self.held(no);
+        let now = held.clip.compound_ends();
+        if (held.ends.iter().map(|(id, end)| (id.as_str(), *end))).eq(now.iter().copied()) {
+            return;
+        }
+        let now: Vec<(String, i64)> = now.into_iter().map(|(id, end)| (id.into(), end)).collect();
+        let was = std::mem::replace(&mut self.held_mut(no).ends, now.clone());
+        for (id, end) in was {
+            self.ends.remove(&(id, end, no.0));
+        }
+        self.ends
+            .extend(now.into_iter().map(|(id, end)| (id, end, no.0)));
+    }
+
+    fn unfollow(&mut self, no: ClipNo) {
+        for id in std::mem::take(&mut self.held_mut(no).follows) {
+            self.follows.remove(&(id, no.0));
+        }
+        if self.opened.contains(&no.0) {
+            self.opened.remove(&no.0);
+        }
+    }
+
+    pub fn inside(&mut self, no: ClipNo) -> Inside<'_> {
+        if !self.opened.contains(&no.0) {
+            self.opened.insert(no.0);
+        }
+        let clip = Arc::make_mut(&mut self.held_mut(no).clip);
+        Inside {
+            audio: &mut clip.audio,
+            generator: &mut clip.generator,
+            markers: &mut clip.markers,
+            picture: &mut clip.picture,
+            title: &mut clip.title,
+        }
+    }
+
+    fn name(&mut self, no: ClipNo, hash: u64) {
+        let clips = &self.clips;
+        let hash_of = |no: &ClipNo| match clips.get(no.0) {
+            Some(Slot::Held(held)) => held.hash,
+            _ => panic!("{HELD}"),
+        };
+        self.ids.insert_unique(hash, no, hash_of);
+    }
+
+    fn unname(&mut self, no: ClipNo) {
+        let hash = self.held(no).hash;
+        if let Ok(entry) = self.ids.find_entry(hash, |&x| x == no) {
+            entry.remove();
+        }
+    }
+
+    fn settled(&mut self, no: ClipNo) {
+        let held = self.held(no);
+        let hash = self.hasher.hash_one(held.clip.id.as_str());
+        let (renamed, relinked) = (
+            hash != held.hash,
+            held.clip.link != held.link.map(|(link, _)| link),
+        );
+        if renamed {
+            self.unname(no);
+            self.held_mut(no).hash = hash;
+            self.name(no, hash);
+        }
+        if relinked {
+            self.leave(no);
+            self.join(no);
+        }
+        self.follow(no);
+        self.hold(no);
+    }
+
+    fn join(&mut self, no: ClipNo) {
+        let held = self.held(no);
+        let (Some(link), row) = (held.clip.link, held.row) else {
+            return;
+        };
+        if self.links.get(link).is_none() {
+            self.links.set(link, Group::default());
+        }
+        let group = self.links.get_mut(link).expect("set above");
+        let at = group.clips.len() as u32;
+        group.clips.push(no);
+        let alone = group.clips.len() == 1;
+        match group.rows.iter_mut().find(|r| r.0 == row) {
+            Some(held) => held.1 += 1,
+            None => {
+                for &(other, _) in &group.rows {
+                    *self.shared.entry(pair(row, other)).or_default() += 1;
+                }
+                group.rows.push((row, 1));
+            }
+        }
+        self.held_mut(no).link = Some((link, at));
+        self.count(link, alone);
+    }
+
+    fn count(&mut self, link: u32, alone: bool) {
+        match alone {
+            _ if alone == self.lone.contains(&link) => {}
+            true => drop(self.lone.insert(link)),
+            false => drop(self.lone.remove(&link)),
+        }
+    }
+
+    fn leave(&mut self, no: ClipNo) {
+        let held = self.held(no);
+        let (Some((link, at)), row) = (held.link, held.row) else {
+            return;
+        };
+        self.held_mut(no).link = None;
+        let group = self.links.get_mut(link).expect("a linked clip has a group");
+        group.clips.swap_remove(at as usize);
+        let moved = group.clips.get(at as usize).copied();
+        let left = group.clips.len();
+        let k = (group.rows.iter()).position(|r| r.0 == row);
+        let k = k.expect("a group knows the rows of its clips");
+        group.rows[k].1 -= 1;
+        if group.rows[k].1 == 0 {
+            group.rows.swap_remove(k);
             for &(other, _) in &group.rows {
                 let pair = pair(row, other);
                 let count = self.shared.get_mut(&pair);
@@ -188,9 +370,13 @@ impl ClipTable {
                 }
             }
         }
-        if group.clips.is_empty() {
-            *held = None;
+        if let Some(moved) = moved {
+            self.held_mut(moved).link = Some((link, at));
         }
+        if left == 0 {
+            self.links.take(link);
+        }
+        self.count(link, left == 1);
     }
 }
 
@@ -198,47 +384,43 @@ fn pair(a: RowNo, b: RowNo) -> (RowNo, RowNo) {
     (a.min(b), a.max(b))
 }
 
-pub struct ClipMut<'a> {
-    table: &'a mut ClipTable,
-    no: ClipNo,
-    was: Option<u32>,
+#[derive(Debug)]
+pub struct Inside<'a> {
+    pub audio: &'a mut Option<ClipAudio>,
+    pub generator: &'a mut Option<Generator>,
+    pub markers: &'a mut Vec<Marker>,
+    pub picture: &'a mut Option<Shared<Picture>>,
+    pub title: &'a mut Option<Title>,
 }
 
-const HELD: &str = "a track holds only clips of its table";
+#[derive(Debug)]
+pub struct ClipMut<'a> {
+    table: &'a mut ClipTable,
+    clips: &'a mut Sequence<Placed>,
+    at: usize,
+    no: ClipNo,
+}
 
 impl Deref for ClipMut<'_> {
     type Target = Clip;
 
     fn deref(&self) -> &Clip {
-        self.table.get(self.no).expect(HELD)
+        self.table.get(self.no)
     }
 }
 
 impl DerefMut for ClipMut<'_> {
     fn deref_mut(&mut self) -> &mut Clip {
-        let slot = self.table.slot(self.no).as_mut();
-        Arc::make_mut(&mut slot.expect(HELD).clip)
+        Arc::make_mut(&mut self.table.held_mut(self.no).clip)
     }
 }
 
 impl Drop for ClipMut<'_> {
     fn drop(&mut self) {
-        let Some(Slot { clip, row }) = self.table.held(self.no) else {
-            return;
-        };
-        debug_assert!(match self.no {
-            ClipNo::Own(n) => number(&clip.id, 'c') == Some(n),
-            ClipNo::Copy(_) => true,
-        });
-        let (now, row) = (clip.link, *row);
-        if now == self.was {
-            return;
+        let now = Placed::of(self.no, self.table.get(self.no));
+        if self.clips.get(self.at) != Some(now) {
+            self.clips.set(self.at, now);
         }
-        if let Some(link) = self.was {
-            self.table.leave(self.no, row, link);
-        }
-        if let Some(link) = now {
-            self.table.join(self.no, row, link);
-        }
+        self.table.settled(self.no);
     }
 }
