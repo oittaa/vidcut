@@ -1,7 +1,6 @@
 use crate::error::{Error, Result};
-use crate::model::{
-    AudioPlugin, Bus, Insert, InsertEffect, Project, Track, TrackFormat, TrackKind,
-};
+use crate::model::TrackView;
+use crate::model::{AudioPlugin, Bus, Insert, InsertEffect, Project, TrackFormat, TrackKind};
 use crate::plugins::PluginCatalog;
 use crate::request::{AudioPluginSet, NoiseReductionSet, ReverbSet};
 use crate::time::Rational;
@@ -135,7 +134,7 @@ pub fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -> Resul
     Ok(())
 }
 
-pub fn checked(t: &Track, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
+pub fn checked(t: TrackView<'_>, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
     checked_strip(&t.id, format, inserts)
 }
 
@@ -149,7 +148,7 @@ pub fn strip_problem(inserts: &[Insert]) -> Option<String> {
     inserts.iter().find_map(Insert::problem)
 }
 
-pub fn problem(t: &Track) -> Option<String> {
+pub fn problem(t: TrackView<'_>) -> Option<String> {
     strip_problem(&t.inserts)
 }
 

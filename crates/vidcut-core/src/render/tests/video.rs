@@ -298,14 +298,14 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks[0].clips[0].id.clone();
+    let comp = f.editor.project().tracks.at(0).clips[0].id.clone();
     req(
         &mut f,
         "edit.trim",
         json!({"clip": comp, "edge": "tail", "to": "50f", "ripple": true}),
     );
     f.append("m2", 10, 60);
-    let right = f.editor.project().tracks[0].clips[1].id.clone();
+    let right = f.editor.project().tracks.at(0).clips[1].id.clone();
     let p = dissolve(&f, Some(&comp), Some(&right), 5, 5);
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(plan.video.len(), 3);
@@ -332,7 +332,7 @@ fn smooth_cut_on_compound_clip_keeps_smooth_transition() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks[0].clips[0].id.clone();
+    let comp = f.editor.project().tracks.at(0).clips[0].id.clone();
     req(
         &mut f,
         "edit.trim",
@@ -490,7 +490,14 @@ fn auto_colors_returns_pq_for_majority_pq_media() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
-    p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
+    p.media
+        .get_mut("m2")
+        .unwrap()
+        .info
+        .video
+        .as_mut()
+        .unwrap()
+        .hdr = Some(crate::model::Hdr::Pq);
     assert_eq!(auto_colors(&p), TimelineSpace::Pq);
 }
 
@@ -500,8 +507,15 @@ fn auto_colors_uses_bt709_override_over_pq_stream() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
-    p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
-    p.media[1].color_space = ColorSpace::Bt709;
+    p.media
+        .get_mut("m2")
+        .unwrap()
+        .info
+        .video
+        .as_mut()
+        .unwrap()
+        .hdr = Some(crate::model::Hdr::Pq);
+    p.media.get_mut("m2").unwrap().color_space = ColorSpace::Bt709;
     assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
 }
 
@@ -511,8 +525,15 @@ fn auto_colors_uses_hlg_override_over_pq_stream() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
-    p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
-    p.media[1].color_space = ColorSpace::Hlg;
+    p.media
+        .get_mut("m2")
+        .unwrap()
+        .info
+        .video
+        .as_mut()
+        .unwrap()
+        .hdr = Some(crate::model::Hdr::Pq);
+    p.media.get_mut("m2").unwrap().color_space = ColorSpace::Hlg;
     assert_eq!(auto_colors(&p), TimelineSpace::Hlg);
 }
 
@@ -578,7 +599,7 @@ fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
         json!({"clips": [c], "zoom": [0.5, 0.5]}),
     );
     let mut p = f.editor.project().clone();
-    let v = p.media[0].info.video.as_mut().unwrap();
+    let v = p.media.get_mut("m1").unwrap().info.video.as_mut().unwrap();
     v.width = 320;
     v.height = 180;
     let timeline_plan = flatten_clip_with(
@@ -858,7 +879,7 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let id = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
-    p.media[0].name = "Hero Shot".into();
+    p.media.get_mut("m1").unwrap().name = "Hero Shot".into();
     let mut comp = Composition::plain();
     comp.nodes.push(Node::new(
         "Text1",
@@ -868,13 +889,8 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
         })),
         [0.0, 0.0],
     ));
-    let clip = p
-        .tracks
-        .iter_mut()
-        .flat_map(|t| &mut t.clips)
-        .find(|c| c.id == id)
-        .unwrap();
-    clip.picture = Some(
+    let (ti, ci) = p.find_clip(&id).unwrap();
+    p.tracks.clip_mut(ti, ci).picture = Some(
         Picture {
             composition: Some(comp),
             ..Picture::default()

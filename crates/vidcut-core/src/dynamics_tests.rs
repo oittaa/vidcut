@@ -269,7 +269,7 @@ fn a_stored_sidechain_source_is_another_audio_track() {
     set_dynamics(&mut f, "A1", json!({ "compressor": { "on": true } }));
     let mut p = f.editor.project().clone();
     let mut keyed = |source: &str| {
-        let t = p.tracks.iter_mut().find(|t| t.id == "A1").unwrap();
+        let t = p.track_mut("A1").unwrap();
         t.dynamics.as_mut().unwrap().sidechain.source = Some(source.into());
         crate::validate::violations(&p)
     };

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 
@@ -114,41 +115,41 @@ impl Change {
             return None;
         }
         let json = |x: &T| serde_json::to_value(x).expect("a project is JSON");
-        let (ia, ib): (Vec<String>, Vec<String>) = (
-            a.iter().map(|x| id(x).to_string()).collect(),
-            b.iter().map(|x| id(x).to_string()).collect(),
-        );
-        let ra: Vec<&str> = ia.iter().map(String::as_str).collect();
-        let rb: Vec<&str> = ib.iter().map(String::as_str).collect();
-        let (in_a, in_b): (HashSet<&str>, HashSet<&str>) =
-            (ra.iter().copied().collect(), rb.iter().copied().collect());
-        if in_a.len() != ra.len() || in_b.len() != rb.len() {
-            let all = |list: &[T]| Value::Array(list.iter().map(json).collect());
-            return Some(Self::replaced(&all(a), &all(b)));
+        let ids = |list: &[T]| -> Vec<String> { list.iter().map(|x| id(x).to_string()).collect() };
+        let (ia, ib) = (ids(a), ids(b));
+        let (a, b) = (RefCell::new(a), RefCell::new(b));
+        Self::of_lists(
+            &ia.iter().map(String::as_str).collect::<Vec<_>>(),
+            &ib.iter().map(String::as_str).collect::<Vec<_>>(),
+            |i| json(&a.borrow()[i]),
+            |i| json(&b.borrow()[i]),
+            |i, j| each(&mut a.borrow_mut()[i], &mut b.borrow_mut()[j]),
+        )
+    }
+
+    pub fn of_lists(
+        ia: &[&str],
+        ib: &[&str],
+        json_a: impl Fn(usize) -> Value,
+        json_b: impl Fn(usize) -> Value,
+        mut each: impl FnMut(usize, usize) -> Option<Self>,
+    ) -> Option<Self> {
+        let at_a: HashMap<&str, usize> = ia.iter().copied().zip(0..).collect();
+        let at_b: HashMap<&str, usize> = ib.iter().copied().zip(0..).collect();
+        if at_a.len() != ia.len() || at_b.len() != ib.len() {
+            let before = Value::Array((0..ia.len()).map(json_a).collect());
+            let after = Value::Array((0..ib.len()).map(json_b).collect());
+            return Some(Self::replaced(&before, &after));
         }
-        let only = |list: &[T], ids: &[&str], other: &HashSet<&str>| {
-            list.iter()
-                .zip(ids)
-                .enumerate()
-                .filter(|(_, (_, id))| !other.contains(*id))
-                .map(|(i, (x, _))| (i, json(x)))
+        let only = |ids: &[&str], other: &HashMap<&str, usize>, json: &dyn Fn(usize) -> Value| {
+            (ids.iter().enumerate())
+                .filter(|(_, id)| !other.contains_key(*id))
+                .map(|(i, _)| (i, json(i)))
                 .collect()
         };
-        let (removed, added) = (only(a, &ra, &in_b), only(b, &rb, &in_a));
-        let at_a: HashMap<&str, usize> = ra.iter().copied().zip(0..).collect();
-        let at_b: HashMap<&str, usize> = rb.iter().copied().zip(0..).collect();
-        let items = Items::build(&ra, &rb, removed, added, |id| {
-            each(&mut a[at_a[id]], &mut b[at_b[id]])
-        });
-        if items.removed.is_empty()
-            && items.added.is_empty()
-            && items.order.is_none()
-            && items.runs.is_empty()
-            && items.changed.is_empty()
-        {
-            return None;
-        }
-        Some(Self::Items(Box::new(items)))
+        let (removed, added) = (only(ia, &at_b, &json_a), only(ib, &at_a, &json_b));
+        let items = Items::build(ia, ib, removed, added, |id| each(at_a[id], at_b[id]));
+        (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
     pub fn apply_to_items<T: Serialize + DeserializeOwned>(
@@ -156,17 +157,24 @@ impl Change {
         list: &mut Vec<T>,
         forward: bool,
         id: impl Fn(&T) -> &str,
-        mut each: impl FnMut(&mut T, &Change, bool) -> Result<(), String>,
-        mut shift: impl FnMut(&mut T, &str, i64) -> Result<(), String>,
+        each: impl FnMut(&mut T, &Change, bool) -> Result<(), String>,
+        shift: impl FnMut(&mut T, &str, i64) -> Result<(), String>,
     ) -> Result<(), String> {
+        let mut list = Plain {
+            list,
+            id,
+            each,
+            shift,
+        };
+        self.apply_to_list(&mut list, forward)
+    }
+
+    pub fn apply_to_list(&self, list: &mut impl ItemList, forward: bool) -> Result<(), String> {
         let items = match self {
             Self::Items(items) => items,
             Self::Set { before, after } => {
-                *list = match if forward { after } else { before } {
-                    Some(v) => from_json(v.clone())?,
-                    None => Vec::new(),
-                };
-                return Ok(());
+                let all = if forward { after } else { before };
+                return list.set(all.clone().unwrap_or_else(|| Value::Array(Vec::new())));
             }
             Self::Fields(_) => return Err("not a list".into()),
         };
@@ -179,34 +187,32 @@ impl Change {
             .order
             .as_ref()
             .map(|(a, b)| if forward { b } else { a });
-        let at: HashMap<String, usize> = list
-            .iter()
-            .enumerate()
-            .map(|(i, x)| (id(x).to_string(), i))
-            .collect();
+        let mut ids = list.ids();
+        let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
         let place = |k: &str| at.get(k).copied().ok_or(format!("no {k}"));
         for (k, change) in &items.changed {
-            each(&mut list[place(k)?], change, forward)?;
+            list.change(place(k)?, change, forward)?;
         }
-        let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| self::id(v)).collect();
+        let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| id(v)).collect();
         for run in &items.runs {
             let (span, by) = run.span(place(&run.first)?, place(&run.last)?, forward)?;
-            for x in &mut list[span] {
-                if !moving.contains(id(x)) {
-                    shift(x, &run.field, by)?;
-                }
+            for i in span.filter(|&i| !moving.contains(ids[i].as_str())) {
+                list.shift(i, &run.field, by)?;
             }
         }
-        let going: HashSet<&str> = gone.iter().map(|(_, v)| self::id(v)).collect();
-        list.retain(|x| !going.contains(id(x)));
+        if !gone.is_empty() {
+            let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
+            list.keep(|id| !going.contains(id));
+            ids.retain(|id| !going.contains(id.as_str()));
+        }
         if let Some(order) = order {
-            reorder(list, order, id);
+            list.arrange(&arrangement(&ids, order));
         }
-        for (i, v) in come {
-            if *i > list.len() {
-                return Err(format!("no place {i} for {}", self::id(v)));
+        for (len, (i, v)) in (ids.len()..).zip(come) {
+            if *i > len {
+                return Err(format!("no place {i} for {}", id(v)));
             }
-            list.insert(*i, from_json(v.clone())?);
+            list.insert(*i, v.clone())?;
         }
         Ok(())
     }
@@ -298,27 +304,78 @@ pub fn overlap<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> Option<&'a [St
     None
 }
 
-fn reorder<T>(list: &mut Vec<T>, order: &[String], id: impl Fn(&T) -> &str) {
-    let wanted: Vec<usize> = {
-        let at: HashMap<&str, usize> = list.iter().enumerate().map(|(i, x)| (id(x), i)).collect();
-        order
-            .iter()
-            .filter_map(|k| at.get(k.as_str()).copied())
-            .collect()
-    };
+pub trait ItemList {
+    fn ids(&self) -> Vec<String>;
+    fn set(&mut self, all: Value) -> Result<(), String>;
+    fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String>;
+    fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String>;
+    fn keep(&mut self, keep: impl Fn(&str) -> bool);
+    fn arrange(&mut self, from: &[usize]);
+    fn insert(&mut self, at: usize, item: Value) -> Result<(), String>;
+}
+
+struct Plain<'a, T, I, E, S> {
+    list: &'a mut Vec<T>,
+    id: I,
+    each: E,
+    shift: S,
+}
+
+impl<T, I, E, S> ItemList for Plain<'_, T, I, E, S>
+where
+    T: Serialize + DeserializeOwned,
+    I: Fn(&T) -> &str,
+    E: FnMut(&mut T, &Change, bool) -> Result<(), String>,
+    S: FnMut(&mut T, &str, i64) -> Result<(), String>,
+{
+    fn ids(&self) -> Vec<String> {
+        self.list.iter().map(|x| (self.id)(x).to_string()).collect()
+    }
+
+    fn set(&mut self, all: Value) -> Result<(), String> {
+        *self.list = from_json(all)?;
+        Ok(())
+    }
+
+    fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String> {
+        (self.each)(&mut self.list[at], change, forward)
+    }
+
+    fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String> {
+        (self.shift)(&mut self.list[at], field, by)
+    }
+
+    fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+        self.list.retain(|x| keep((self.id)(x)));
+    }
+
+    fn arrange(&mut self, from: &[usize]) {
+        arrange(self.list, from);
+    }
+
+    fn insert(&mut self, at: usize, item: Value) -> Result<(), String> {
+        self.list.insert(at, from_json(item)?);
+        Ok(())
+    }
+}
+
+fn arrangement(ids: &[String], order: &[String]) -> Vec<usize> {
+    let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
+    let wanted: Vec<usize> = (order.iter())
+        .filter_map(|k| at.get(k.as_str()).copied())
+        .collect();
     let mut slots = wanted.clone();
     slots.sort_unstable();
+    let mut from: Vec<usize> = (0..ids.len()).collect();
+    for (slot, i) in slots.into_iter().zip(wanted) {
+        from[slot] = i;
+    }
+    from
+}
+
+fn arrange<T>(list: &mut Vec<T>, from: &[usize]) {
     let mut items: Vec<Option<T>> = list.drain(..).map(Some).collect();
-    let mut out: Vec<Option<T>> = std::iter::repeat_with(|| None).take(items.len()).collect();
-    for (slot, from) in slots.into_iter().zip(wanted) {
-        out[slot] = items[from].take();
-    }
-    for (i, x) in items.into_iter().enumerate() {
-        if x.is_some() {
-            out[i] = x;
-        }
-    }
-    list.extend(out.into_iter().flatten());
+    list.extend(from.iter().filter_map(|&i| items[i].take()));
 }
 
 fn ids(list: &[Value]) -> Option<Vec<&str>> {
@@ -446,7 +503,8 @@ impl Items {
         let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
         list.retain(|v| !going.contains(id(v)));
         if let Some(order) = order {
-            reorder(list, order, id);
+            let ids: Vec<String> = list.iter().map(|v| id(v).to_string()).collect();
+            arrange(list, &arrangement(&ids, order));
         }
         for (i, v) in come {
             if *i > list.len() {

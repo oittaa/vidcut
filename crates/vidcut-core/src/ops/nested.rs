@@ -4,11 +4,11 @@ use serde_json::json;
 
 use super::compound::end_of;
 use crate::error::{Error, Result};
+use crate::model::Tracks;
 use crate::model::{
     Clip, Compound, Cue, Generator, Project, SubtitleStyle, SubtitleTrack, Timeline,
-    TimelineSettings, Track, TrackKind,
+    TimelineSettings, TrackKind,
 };
-use crate::shared::SharedVec;
 use crate::time::{Rational, rescale};
 
 pub fn is_nested(p: &Project, id: &str) -> bool {
@@ -30,22 +30,22 @@ fn format(p: &Project, t: &Timeline) -> TimelineSettings {
     t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings))
 }
 
-fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a [Track] {
+fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a Tracks {
     match p.checked_out_timeline() == Some(t.id.as_str()) {
         true => &p.tracks,
         false => &t.tracks,
     }
 }
 
-fn sheets(p: &Project) -> Vec<(Rational, &[Track])> {
-    let mut out = vec![(p.fps(), &p.tracks[..])];
+fn sheets(p: &Project) -> Vec<(Rational, &Tracks)> {
+    let mut out = vec![(p.fps(), &p.tracks)];
     let open_t = p.checked_out_timeline();
     for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
-        out.push((format(p, t).fps, &t.tracks[..]));
+        out.push((format(p, t).fps, &t.tracks));
     }
     let open_k = p.checked_out_compound();
     for k in p.compounds.iter().filter(|k| Some(k.id.as_str()) != open_k) {
-        out.push((k.fps, &k.tracks[..]));
+        out.push((k.fps, &k.tracks));
     }
     out
 }
@@ -61,7 +61,7 @@ fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
 fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
     let mut out: HashMap<String, Vec<(Rational, i64)>> = HashMap::new();
     for (fps, tracks) in sheets(p) {
-        for c in tracks.iter().flat_map(|t| &t.clips) {
+        for c in tracks.iter().flat_map(|t| t.clips) {
             if let Some(id) = c.compound.as_deref().filter(|id| is_nested(p, id)) {
                 out.entry(id.to_string())
                     .or_default()
@@ -140,19 +140,19 @@ pub fn offline(p: &mut Project, ids: &[String]) {
         .map(|t| (t.id.clone(), t.name.clone()))
         .collect();
     let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(id));
-    let held = |tracks: &[Track]| tracks.iter().flat_map(|t| &t.clips).any(gone);
-    let any = held(&p.tracks[..])
-        || p.timelines.iter().any(|t| held(&t.tracks[..]))
-        || p.compounds.iter().any(|k| held(&k.tracks[..]));
+    let held = |tracks: &Tracks| tracks.iter().flat_map(|t| t.clips).any(gone);
+    let any = held(&p.tracks)
+        || p.timelines.iter().any(|t| held(&t.tracks))
+        || p.compounds.iter().any(|k| held(&k.tracks));
     if !any {
         return;
     }
     p.check_in();
-    let lost = |tracks: &mut SharedVec<Track>| {
-        if !held(&tracks[..]) {
+    let lost = |tracks: &mut Tracks| {
+        if !held(tracks) {
             return;
         }
-        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+        tracks.each_clip(gone, |c| {
             if let Some(takes) = c.takes.as_mut() {
                 let mut cur = takes.current;
                 let mut kept = Vec::with_capacity(takes.list.len());
@@ -174,7 +174,7 @@ pub fn offline(p: &mut Project, ids: &[String]) {
                 takes.current = cur.clamp(1, takes.list.len().max(1));
             }
             let Some(name) = c.compound.as_ref().and_then(|id| names.get(id)) else {
-                continue;
+                return;
             };
             let mut reference = crate::otio::generators::no_media();
             reference["name"] = json!(name);
@@ -184,7 +184,7 @@ pub fn offline(p: &mut Project, ids: &[String]) {
             c.generator = Some(Generator::Carried {
                 reference: reference.into(),
             });
-        }
+        });
     };
     for t in p.timelines.iter_mut() {
         lost(&mut t.tracks);
@@ -270,14 +270,17 @@ pub fn adopted(p: &mut Project, bin: &str) {
         p.timelines.push(t);
     }
     p.compounds.retain(|k| !ids.contains_key(&k.id));
-    let renamed = |tracks: &mut [Track]| {
-        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            for id in c.compound_refs_mut() {
-                if let Some(new) = ids.get(id.as_str()) {
-                    id.clone_from(new);
+    let renamed = |tracks: &mut Tracks| {
+        tracks.each_clip(
+            |c| c.compound_refs().any(|id| ids.contains_key(id)),
+            |c| {
+                for id in c.compound_refs_mut() {
+                    if let Some(new) = ids.get(id.as_str()) {
+                        id.clone_from(new);
+                    }
                 }
-            }
-        }
+            },
+        );
     };
     for t in p.timelines.iter_mut() {
         renamed(&mut t.tracks);
@@ -299,8 +302,8 @@ pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
 }
 
 pub fn lowered(p: &Project) -> Option<Project> {
-    let uses = |tracks: &[Track]| {
-        (tracks.iter().flat_map(|t| &t.clips)).any(|c| c.compound_refs().any(|id| is_nested(p, id)))
+    let uses = |tracks: &Tracks| {
+        (tracks.iter().flat_map(|t| t.clips)).any(|c| c.compound_refs().any(|id| is_nested(p, id)))
     };
     if !uses(&p.tracks) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
         return None;
@@ -372,7 +375,7 @@ fn baked_cue(p: &Project, cue: &Cue, style: &SubtitleStyle) -> Cue {
 
 fn collect_subtitles(
     p: &Project,
-    tracks: &[Track],
+    tracks: &Tracks,
     fps: Rational,
     depth: usize,
     out: &mut Vec<Cue>,
@@ -406,10 +409,8 @@ fn collect_subtitles(
                     inner.push(baked_cue(p, q, &sub.style));
                 }
             }
-            let inner_tracks: Vec<Track> = (p.compound_tracks(k).iter())
-                .filter(|n| super::compound::plays_track(k, c, n))
-                .cloned()
-                .collect();
+            let mut inner_tracks = p.compound_tracks(k).clone();
+            inner_tracks.retain(|n| super::compound::plays_track(k, c, n));
             collect_subtitles(p, &inner_tracks, k.fps, depth - 1, &mut inner);
             for mut q in inner {
                 if let Some(r) = rates {
@@ -453,7 +454,7 @@ pub fn merge_subtitles(
 
 fn shown_subtitles_in(
     p: &Project,
-    tracks: &[Track],
+    tracks: &Tracks,
     subtitles: &[SubtitleTrack],
     fps: Rational,
 ) -> Option<(SubtitleStyle, Vec<Cue>)> {

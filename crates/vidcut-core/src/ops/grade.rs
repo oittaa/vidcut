@@ -3,11 +3,12 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
+use crate::model::Tracks;
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Ease, Effect,
     EffectType, FULL_INTENSITY, Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow,
     HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
-    MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, Track, WindowKind,
+    MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -1048,7 +1049,7 @@ pub fn frame_of(p: &Project, of: &GradeOf, at: i64) -> Result<i64> {
         None => Ok(at),
         Some(id) => {
             let (ti, ci) = locate(p, id)?;
-            Ok(p.tracks[ti].clips[ci].content_at(at))
+            Ok(p.tracks.at(ti).clips[ci].content_at(at))
         }
     }
 }
@@ -1080,7 +1081,7 @@ pub fn stored(p: &Project, of: &GradeOf) -> Result<Grade> {
 
 pub fn whole(p: &Project, id: &str) -> Result<Option<Grade>> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     grades(p, ti, c)?;
     Ok(c.picture.as_ref().and_then(|pic| pic.grade.clone()))
 }
@@ -1140,9 +1141,9 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
 pub fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, id)?;
-    super::grade_mattes::fit(p, &p.tracks[ti].clips[ci], &mut grade);
+    super::grade_mattes::fit(p, &p.tracks.at(ti).clips[ci], &mut grade);
     let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let mut picture = c.picture.take().unwrap_or_default();
     picture.grade = grade;
     c.picture = (!picture.is_usual()).then_some(picture);
@@ -1165,11 +1166,11 @@ pub fn clear_layers(p: &mut Project, of: &[GradeOf]) -> Result<()> {
 
 pub fn count_layers(p: &mut Project, count: usize) {
     let frame = p.frame_size();
-    let counted = |tracks: &mut [Track]| {
-        let clips = tracks.iter_mut().flat_map(|t| t.clips.iter_mut());
-        for g in clips.flat_map(Clip::grades_mut) {
-            g.counted(count, frame);
-        }
+    let counted = |tracks: &mut Tracks| {
+        tracks.each_clip(
+            |c| c.grades().next().is_some(),
+            |c| c.grades_mut().for_each(|g| g.counted(count, frame)),
+        );
     };
     counted(&mut p.tracks);
     for t in &mut p.timelines {
@@ -1178,14 +1179,15 @@ pub fn count_layers(p: &mut Project, count: usize) {
     for k in &mut p.compounds {
         counted(&mut k.tracks);
     }
-    for i in 0..p.media.len() {
-        if p.media[i].remote_versions.iter().any(|v| v.grade.is_some()) {
-            let stored = p.media[i].remote_versions.iter_mut();
-            for g in stored.filter_map(|v| v.grade.as_mut()) {
-                g.counted(count, frame);
-            }
-        }
-    }
+    p.media.each(
+        |m| m.remote_versions.iter().any(|v| v.grade.is_some()),
+        |m| {
+            let stored = m.remote_versions.iter_mut();
+            stored
+                .filter_map(|v| v.grade.as_mut())
+                .for_each(|g| g.counted(count, frame));
+        },
+    );
 }
 
 pub(super) fn edited(
@@ -2470,7 +2472,7 @@ fn start_of(p: &Project, of: &GradeOf) -> Result<i64> {
         None => Ok(0),
         Some(id) => {
             let (ti, ci) = locate(p, id)?;
-            let c = &p.tracks[ti].clips[ci];
+            let c = &p.tracks.at(ti).clips[ci];
             Ok(c.content_at(c.start))
         }
     }
@@ -3850,7 +3852,7 @@ mod tests {
             "method": "timeline.import",
             "params": { "otio": doc, "mode": "replace" }
         }));
-        let imported = &f2.editor.project().tracks[0].clips[0];
+        let imported = &f2.editor.project().tracks.at(0).clips[0];
         assert_eq!(
             imported.picture.as_ref().unwrap().grade.as_ref().unwrap(),
             &swapped

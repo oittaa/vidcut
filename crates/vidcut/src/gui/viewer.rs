@@ -260,7 +260,7 @@ fn offline_name(
                 .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
                 .find_map(|t| {
                     t.clip_at(position)
-                        .map(|i| &t.clips[i])
+                        .map(|i| t.clips.at(i))
                         .filter(|c| c.enabled && c.video)
                 })?;
             if c.is_offline() {
@@ -1495,8 +1495,7 @@ impl Workspace {
             );
             let picture = fit(cell.shrink(6.0), aspect);
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-            let clip =
-                track.and_then(|t| t.clips.iter().find(|c| c.start <= frame && frame < c.end()));
+            let clip = track.and_then(|t| t.clips.under(frame));
             let Some(c) = clip else {
                 painter.text(
                     picture.center(),
@@ -1595,6 +1594,7 @@ impl Workspace {
             theme::waveform_bands(self.timeline.options.waveform_style, theme::colors().track);
         let fallback = theme::colors().waveform;
         let dim = theme::colors().text_dim;
+        let mut mesh = egui::Mesh::default();
         let mut x = rect.left().floor();
         while x < rect.right() {
             let f0 = f64::from(x - rect.left()) * per_px;
@@ -1606,9 +1606,9 @@ impl Workspace {
                     true => (band_colors, fallback),
                     false => (None, dim),
                 };
-                super::timeline::paint::paint_wave_column(
-                    painter,
-                    x + 0.5,
+                super::timeline::paint::wave_column(
+                    (&mut mesh, painter.pixels_per_point(), rect.y_range()),
+                    x,
                     (top, rect.bottom(), rect.bottom()),
                     col.bands,
                     colors,
@@ -1617,6 +1617,7 @@ impl Workspace {
             }
             x += 1.0;
         }
+        painter.add(mesh);
     }
 
     fn scroll_bar(&mut self, ui: &mut egui::Ui) {
@@ -1984,7 +1985,7 @@ impl Workspace {
         let text = self
             .project()
             .and_then(|p| p.track("V1"))
-            .and_then(|t| t.clip_at(at).map(|i| &t.clips[i]))
+            .and_then(|t| t.clip_at(at).map(|i| t.clips.at(i)))
             .map(|c| {
                 let first = c.start == at;
                 let last = c.end() - 1 == at;
@@ -2344,8 +2345,8 @@ impl Workspace {
             .and_then(|p| {
                 p.track(&e.track.id()).map(|t| {
                     (
-                        t.clips.iter().any(|c| c.end() == e.at),
-                        t.clips.iter().any(|c| c.start == e.at),
+                        t.clips.ending(e.at).is_some(),
+                        t.clips.starting(e.at).is_some(),
                     )
                 })
             })

@@ -7,7 +7,7 @@ use crate::model::{
     AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
     PictureTransition, Project, TrackKind, Transition,
 };
-use crate::otio::transitions::{self, Cuts};
+use crate::otio::transitions::{self, place};
 
 /// Where a dissolve goes about its edit (decision D50).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -181,11 +181,13 @@ fn checked(kind: &PictureTransition) -> Result<()> {
 }
 
 fn is_sound(p: &Project, ti: usize) -> bool {
-    p.tracks[ti].kind == TrackKind::Audio
+    p.tracks.at(ti).kind == TrackKind::Audio
 }
 
 fn edits(p: &Project, ti: usize) -> Vec<i64> {
-    let mut points: Vec<i64> = p.tracks[ti]
+    let mut points: Vec<i64> = p
+        .tracks
+        .at(ti)
         .clips
         .iter()
         .flat_map(|c| [c.start, c.end()])
@@ -202,7 +204,7 @@ fn nearest(p: &Project, ti: usize, at: i64) -> Option<i64> {
 }
 
 fn sides(p: &Project, ti: usize, e: i64) -> (Option<String>, Option<String>) {
-    let clips = &p.tracks[ti].clips;
+    let clips = &p.tracks.at(ti).clips;
     let find = |end: bool| {
         clips
             .iter()
@@ -213,8 +215,8 @@ fn sides(p: &Project, ti: usize, e: i64) -> (Option<String>, Option<String>) {
 }
 
 fn room(p: &Project, ti: usize, e: i64, from: Option<&str>, to: Option<&str>) -> (i64, i64) {
-    let clips = &p.tracks[ti].clips;
-    let clip = |id: Option<&str>| id.and_then(|id| clips.iter().find(|c| c.id == id));
+    let clips = &p.tracks.at(ti).clips;
+    let clip = |id: Option<&str>| id.and_then(|id| p.tracks.at(ti).clip(id));
     let (f, g) = (clip(from), clip(to));
     let free_before = e - clips
         .iter()
@@ -240,7 +242,7 @@ fn room(p: &Project, ti: usize, e: i64, from: Option<&str>, to: Option<&str>) ->
         .map_or(free_after, |g| g.end() - e)
         .min(f.map_or(i64::MAX / 4, |f| media(f, true)));
     let (mut before, mut after) = (before, after);
-    for t in transitions::playing(p, &p.tracks[ti], |_| true) {
+    for t in transitions::playing(p, p.tracks.at(ti), |_| true) {
         let (w0, w1) = t.frames;
         if w0 + t.transition.before == e {
         } else if w1 <= e {
@@ -296,18 +298,20 @@ fn put(
     kind: &PictureTransition,
     audio: Option<AudioTransition>,
 ) -> Option<Made> {
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return None;
     }
     let sound = is_sound(p, ti);
     let (from, to, before, after) = plan(p, ti, e, shape)?;
-    let cuts = Cuts::of(p, &p.tracks[ti]);
-    let gone: Vec<bool> = p.tracks[ti]
+    let gone: Vec<bool> = p
+        .tracks
+        .at(ti)
         .transitions
         .iter()
-        .map(|x| cuts.place(p, x) == Some(e))
+        .map(|x| place(p, p.tracks.at(ti), x) == Some(e))
         .collect();
-    let old = p.tracks[ti].transitions.iter().zip(&gone).find(|g| *g.1);
+    let track = p.tracks.at(ti);
+    let old = track.transitions.iter().zip(&gone).find(|g| *g.1);
     let kind = match old {
         Some((x, _)) => resized(x, kind, before + after),
         None => kind.clone(),
@@ -324,19 +328,20 @@ fn put(
         after,
         otio: otio(sound, before + after, &kind, audio).into(),
     };
-    if cuts.place(p, &t) != Some(e) {
+    if place(p, p.tracks.at(ti), &t) != Some(e) {
         return None;
     }
     let mut gone = gone.into_iter();
-    p.tracks[ti]
+    p.tracks
+        .head_mut(ti)
         .transitions
         .retain(|_| !gone.next().unwrap_or(false));
     let id = p.alloc_transition_id();
     t.id = id.clone();
-    p.tracks[ti].transitions.push(t);
+    p.tracks.head_mut(ti).transitions.push(t);
     Some(Made {
         id,
-        track: p.tracks[ti].id.clone(),
+        track: p.tracks.at(ti).id.clone(),
         sound,
         cut: e,
         before,
@@ -377,7 +382,7 @@ pub fn dissolve(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     let mut made = Vec::new();
@@ -422,11 +427,11 @@ pub fn cross_fade_joins(p: &mut Project, joins: &[(usize, i64)]) -> Vec<Made> {
 }
 
 pub fn has_transition(p: &Project, ti: usize, e: i64) -> bool {
-    let cuts = Cuts::of(p, &p.tracks[ti]);
-    p.tracks[ti]
+    p.tracks
+        .at(ti)
         .transitions
         .iter()
-        .any(|x| cuts.place(p, x) == Some(e))
+        .any(|x| place(p, p.tracks.at(ti), x) == Some(e))
 }
 
 pub fn batch_cross_fade(
@@ -530,10 +535,10 @@ fn sound_edits(p: &Project, from: Option<&str>, to: Option<&str>) -> Vec<(usize,
     let on = |id: Option<&str>, ti: usize| {
         let id = id?;
         let tied = p.tied(id);
-        p.tracks[ti].clips.iter().find(|c| tied.contains(&c.id))
+        p.tracks.at(ti).clips.iter().find(|c| tied.contains(&c.id))
     };
     (0..p.tracks.len())
-        .filter(|&ti| is_sound(p, ti) && !p.tracks[ti].locked)
+        .filter(|&ti| is_sound(p, ti) && !p.tracks.at(ti).locked)
         .filter_map(|ti| {
             let e = match (on(from, ti), on(to, ti)) {
                 (Some(f), Some(g)) => (f.end() == g.start).then_some(g.start)?,
@@ -548,11 +553,11 @@ fn sound_edits(p: &Project, from: Option<&str>, to: Option<&str>) -> Vec<(usize,
 
 pub fn sound_paired(p: &Project, from: Option<&str>, to: Option<&str>) -> bool {
     sound_edits(p, from, to).into_iter().any(|(ai, e)| {
-        let cuts = Cuts::of(p, &p.tracks[ai]);
-        p.tracks[ai]
+        p.tracks
+            .at(ai)
             .transitions
             .iter()
-            .any(|t| cuts.place(p, t) == Some(e))
+            .any(|t| place(p, p.tracks.at(ai), t) == Some(e))
     })
 }
 
@@ -566,22 +571,23 @@ pub fn set_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     if is_sound(p, ti) {
         return Err(Error::invalid(format!("{track} has no picture transition")));
     }
     let e = nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
-    let cuts = Cuts::of(p, &p.tracks[ti]);
-    let slot = p.tracks[ti]
+    let slot = p
+        .tracks
+        .at(ti)
         .transitions
         .iter()
-        .position(|t| cuts.place(p, t) == Some(e));
+        .position(|t| place(p, p.tracks.at(ti), t) == Some(e));
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no picture transition"));
     };
-    let t = &mut p.tracks[ti].transitions[slot];
+    let t = &mut p.tracks.head_mut(ti).transitions[slot];
     let frames = t.before + t.after;
     *t.otio.make_mut() = otio(false, frames, kind, None);
     Ok(Made {
@@ -603,22 +609,23 @@ pub fn set_audio_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     if !is_sound(p, ti) {
         return Err(Error::invalid(format!("{track} has no audio transition")));
     }
     let e = nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
-    let cuts = Cuts::of(p, &p.tracks[ti]);
-    let slot = p.tracks[ti]
+    let slot = p
+        .tracks
+        .at(ti)
         .transitions
         .iter()
-        .position(|t| cuts.place(p, t) == Some(e));
+        .position(|t| place(p, p.tracks.at(ti), t) == Some(e));
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no audio transition"));
     };
-    let t = &mut p.tracks[ti].transitions[slot];
+    let t = &mut p.tracks.head_mut(ti).transitions[slot];
     *t.otio.make_mut() = transitions::cross_fade_otio(kind);
     Ok(Made {
         id: t.id.clone(),
@@ -641,7 +648,7 @@ pub fn to_cut(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     let own = if is_sound(p, ti) { sound } else { picture };
@@ -663,17 +670,16 @@ pub fn to_cut(
     }
     let mut ids = Vec::new();
     for ti in 0..p.tracks.len() {
-        let cuts = Cuts::of(p, &p.tracks[ti]);
-        let gone: Vec<bool> = p.tracks[ti]
+        let gone: Vec<bool> = p
+            .tracks
+            .at(ti)
             .transitions
             .iter()
-            .map(|t| {
-                cuts.place(p, t)
-                    .is_some_and(|at| places.contains(&(ti, at)))
-            })
+            .map(|t| place(p, p.tracks.at(ti), t).is_some_and(|at| places.contains(&(ti, at))))
             .collect();
         ids.extend(
-            p.tracks[ti]
+            p.tracks
+                .at(ti)
                 .transitions
                 .iter()
                 .zip(&gone)
@@ -681,7 +687,8 @@ pub fn to_cut(
                 .map(|(t, _)| t.id.clone()),
         );
         let mut gone = gone.into_iter();
-        p.tracks[ti]
+        p.tracks
+            .head_mut(ti)
             .transitions
             .retain(|_| !gone.next().unwrap_or(false));
     }
@@ -743,7 +750,7 @@ mod tests {
             json!({"at": 50, "transition": wipe}),
         );
         let p = f.editor.project();
-        let t = p.track("V1").unwrap().transitions.first();
+        let t = p.track("V1").unwrap().head.transitions.first();
         assert_eq!(
             t.and_then(crate::otio::transitions::kind_of),
             Some(crate::model::PictureTransition::Wipe {
@@ -767,7 +774,7 @@ mod tests {
             json!({"at": 50, "transition": dip}),
         );
         let p = f.editor.project();
-        let t = p.track("V1").unwrap().transitions.first();
+        let t = p.track("V1").unwrap().head.transitions.first();
         assert_eq!(
             t.and_then(crate::otio::transitions::kind_of),
             Some(crate::model::PictureTransition::DipToColor { color: [255, 0, 0] })
@@ -1022,7 +1029,7 @@ mod tests {
         f.append("m1", 0, 50);
         f.append("m2", 10, 60);
         let mut p = f.editor.project().clone();
-        let inner = p.tracks[0].clone();
+        let inner = p.tracks.at(0).to_track();
         let cid = p.alloc_compound_id();
         let (fps, drop_frame) = (p.fps(), p.counts_drop_frame());
         p.compounds.push(crate::model::Compound {
@@ -1042,7 +1049,7 @@ mod tests {
             multicam: false,
             multicam_audio: Default::default(),
         });
-        p.tracks[0].clips[1].compound = Some(cid);
+        p.tracks.clip_mut(0, 1).compound = Some(cid);
         p
     }
 
@@ -1114,7 +1121,7 @@ mod tests {
             json!({"at": 50, "transition": {"type": "wipe", "angle": 90}}),
         );
         let p = f.editor.project();
-        let t = p.track("V1").unwrap().transitions.first().unwrap();
+        let t = p.track("V1").unwrap().head.transitions.first().unwrap();
         assert_eq!(
             crate::otio::transitions::wipe_of(t).map(|w| w.angle),
             Some(90)

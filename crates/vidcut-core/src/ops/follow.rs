@@ -142,7 +142,8 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
         .collect();
     let mapper = Mapper {
         before,
-        main: snapshot[main_index]
+        main: snapshot
+            .at(main_index)
             .clips
             .iter()
             .map(|c| (c.id.as_str(), c))
@@ -162,37 +163,39 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
         .collect();
     let mut moved = HashSet::new();
     let mut landings = Vec::new();
-    for (ti, track) in p.tracks.iter_mut().enumerate() {
-        if ti == main_index || track.locked {
+    for ti in 0..p.tracks.len() {
+        let t = p.tracks.at(ti);
+        if ti == main_index || t.locked {
             continue;
         }
         let mut gone = HashSet::new();
         let (new_end, old_end) = edit.replaced.unwrap_or_default();
         if new_end < old_end
-            && let Some(first) = track.clips.iter().find(|c| c.start >= old_end)
+            && let Some(first) = (t.clips).get(t.clips.partition_point(|c| c.start < old_end))
         {
             landings.push((ti, first.start + new_end - old_end));
         }
-        for c in &mut track.clips {
+        let mut starts = Vec::new();
+        for (ci, c) in t.clips.iter().enumerate() {
             if edit.placed.contains(&c.id) {
                 continue;
             }
             if let Some(&d) = c.link.and_then(|l| shift.get(&l)) {
                 if d != 0 {
-                    c.start = (c.start + d).max(0);
+                    starts.push((ci, (c.start + d).max(0)));
                     moved.insert(c.id.clone());
                 }
                 continue;
             }
             if (new_end..old_end).contains(&c.start) {
-                if track.kind == TrackKind::Video {
+                if t.kind == TrackKind::Video {
                     gone.insert(c.id.clone());
                 }
                 continue;
             }
             match mapper.map(c.start, &c.id) {
                 Some(x) if x != c.start => {
-                    c.start = x.max(0);
+                    starts.push((ci, x.max(0)));
                     moved.insert(c.id.clone());
                 }
                 Some(_) => {}
@@ -201,25 +204,22 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
                 }
             }
         }
-        track.clips.retain(|c| !gone.contains(&c.id));
-        for layer in &mut track.layers {
-            let mut gone = HashSet::new();
-            for c in layer.iter_mut() {
-                match mapper.map(c.start, &c.id) {
-                    Some(x) => c.start = x.max(0),
-                    None => {
-                        gone.insert(c.id.clone());
-                    }
-                }
-            }
-            layer.retain(|c| !gone.contains(&c.id));
+        for (ci, start) in starts {
+            p.tracks.clip_mut(ti, ci).start = start;
         }
-        track.layers.retain(|l| !l.is_empty());
+        p.tracks.clips_mut(ti).retain(|c| !gone.contains(&c.id));
+        for k in 1..=p.tracks.at(ti).layers.len() {
+            let mut layer = p.tracks.row_mut(ti, k);
+            layer.retain(|c| mapper.map(c.start, &c.id).is_some());
+            let now = |c: &Clip| mapper.map(c.start, &c.id).map_or(c.start, |x| x.max(0));
+            layer.each(|c| now(c) != c.start, |c| c.start = now(c));
+        }
+        p.tracks.track_mut(ti).drop_empty_layers();
     }
     for (ti, at) in landings {
         super::split_at(p, ti, at);
-        p.tracks[ti]
-            .clips
+        p.tracks
+            .clips_mut(ti)
             .retain(|c| c.start < at || moved.contains(&c.id));
     }
     super::subtitles::remap(p, |x| mapper.map(x, ""));
@@ -248,32 +248,28 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
         let mut k = 0;
         while k < p.tracks_of(kind).len() {
             let ti = p.tracks_of(kind)[k];
-            if p.tracks[ti].id == MAIN {
+            if p.tracks.at(ti).id == MAIN {
                 k += 1;
                 continue;
             }
-            let mut clips = std::mem::take(&mut p.tracks[ti].clips);
-            clips.sort_by_key(|c| c.start);
-            let (mut keep, mut rest): (Vec<Clip>, Vec<Clip>) =
-                clips.into_iter().partition(|c| !moved.contains(&c.id));
+            let mut keep = p.tracks.clips_mut(ti);
+            keep.sort();
             let mut bumped = Vec::new();
-            rest.sort_by_key(|c| c.start);
-            for c in rest {
-                if keep.iter().any(|o| o.start < c.end() && c.start < o.end()) {
+            for c in keep.take_if(|c| moved.contains(&c.id)) {
+                let mut kept = keep.view().into_iter();
+                if kept.any(|o| o.start < c.end() && c.start < o.end()) {
                     bumped.push(c);
                 } else {
-                    let at = keep.partition_point(|o| o.start < c.start);
-                    keep.insert(at, c);
+                    keep.place(c);
                 }
             }
-            p.tracks[ti].clips = keep.into();
             if !bumped.is_empty() {
                 let mut n = k + 1;
                 loop {
                     let to = tracks::nth(p, kind, n);
-                    if !p.tracks[to].locked {
-                        p.tracks[to].clips.extend(bumped);
-                        p.tracks[to].sort();
+                    if !p.tracks.at(to).locked {
+                        p.tracks.clips_mut(to).extend(bumped);
+                        p.tracks.clips_mut(to).sort();
                         break;
                     }
                     n += 1;

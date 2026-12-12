@@ -17,20 +17,21 @@ pub enum TrackKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Track {
+#[schemars(rename = "Track")]
+pub struct Track<C = SharedVec<Clip>> {
     /// `V<N>` or `A<N>`, by position: video tracks count up from V1, audio
     /// tracks from A1.
     pub id: String,
     pub kind: TrackKind,
     /// Sorted by `start`, never overlapping. On an audio track with
     /// `layers`, the bottom layer.
-    pub clips: SharedVec<Clip>,
+    pub clips: C,
     /// The layers of an audio track above `clips`, the lowest first. Each
     /// is sorted by `start`, never overlapping. Where a clip covers a clip
     /// of a lower layer, only the upper one is heard, except during the
     /// fades of the upper clip. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub layers: Vec<SharedVec<Clip>>,
+    pub layers: Vec<C>,
     pub locked: bool,
     /// The sound of this audio track is silent. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -207,8 +208,8 @@ pub struct Compound {
     pub frames: i64,
     /// The tracks inside it (video and audio, frames from 0 at `fps`).
     /// Empty while checked out as the active open sheet, or while offline.
-    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
-    pub tracks: SharedVec<Track>,
+    #[serde(default, skip_serializing_if = "Tracks::is_empty")]
+    pub tracks: Tracks,
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
     /// Timeline markers inside the compound clip. Left out when empty.
@@ -243,8 +244,8 @@ pub(super) struct CompoundOut<'a> {
     #[serde(skip_serializing_if = "is_zero_i64")]
     start_tc: i64,
     frames: i64,
-    #[serde(skip_serializing_if = "<[Track]>::is_empty")]
-    tracks: &'a [Track],
+    #[serde(skip_serializing_if = "Tracks::is_empty")]
+    tracks: &'a Tracks,
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
     #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
@@ -581,6 +582,67 @@ fn is_one_frame(frames: &i64) -> bool {
     *frames == 1
 }
 
+impl<C> Track<C> {
+    pub fn heard_pan(&self) -> f64 {
+        if self.pan_on { self.pan } else { 0.0 }
+    }
+
+    pub fn number(&self) -> usize {
+        self.id[1..].parse().unwrap_or(1)
+    }
+
+    pub fn has_sound(&self) -> bool {
+        self.kind == TrackKind::Audio
+    }
+
+    pub fn in_mix(&self, muted: bool, vca: VcaLevel, any_solo: bool) -> bool {
+        !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
+    }
+
+    pub(super) fn with_rows<D>(self, clips: D, layers: Vec<D>) -> (Track<D>, C, Vec<C>) {
+        let head = Track {
+            clips,
+            layers,
+            id: self.id,
+            kind: self.kind,
+            locked: self.locked,
+            muted: self.muted,
+            solo: self.solo,
+            solo_safe: self.solo_safe,
+            volume_db: self.volume_db,
+            voice_isolation: self.voice_isolation,
+            dialogue_leveler: self.dialogue_leveler,
+            duck: self.duck,
+            inserts: self.inserts,
+            effects_in: self.effects_in,
+            effects_order: self.effects_order,
+            trim_db: self.trim_db,
+            polarity: self.polarity,
+            equalizer: self.equalizer,
+            dynamics: self.dynamics,
+            pan: self.pan,
+            pan_on: self.pan_on,
+            video_enabled: self.video_enabled,
+            format: self.format,
+            outputs: self.outputs,
+            sends: self.sends,
+            vca: self.vca,
+            automation: self.automation,
+            automation_armed: self.automation_armed,
+            name: self.name,
+            sync_lock: self.sync_lock,
+            auto_select: self.auto_select,
+            color: self.color,
+            position_lock: self.position_lock,
+            transitions: self.transitions,
+            render_cache: self.render_cache,
+            monitor: self.monitor,
+            adc: self.adc,
+        };
+        (head, self.clips, self.layers)
+    }
+}
+
 impl Track {
     pub fn new(id: impl Into<String>, kind: TrackKind) -> Self {
         Self {
@@ -622,27 +684,6 @@ impl Track {
             monitor: false,
             adc: true,
         }
-    }
-
-    pub fn heard_pan(&self) -> f64 {
-        if self.pan_on { self.pan } else { 0.0 }
-    }
-
-    pub fn number(&self) -> usize {
-        self.id[1..].parse().unwrap_or(1)
-    }
-
-    pub fn has_sound(&self) -> bool {
-        self.kind == TrackKind::Audio
-    }
-
-    pub fn in_mix(&self, muted: bool, vca: VcaLevel, any_solo: bool) -> bool {
-        !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
-    }
-
-    pub fn clip_covering(&self, t: i64) -> Option<usize> {
-        let i = self.clips.partition_point(|c| c.start <= t);
-        (i > 0 && t < self.clips[i - 1].end()).then(|| i - 1)
     }
 
     pub fn end(&self) -> i64 {

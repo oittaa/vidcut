@@ -269,10 +269,11 @@ fn preview_test_project() -> Project {
             "enabled": true,
         }))
         .unwrap();
-        p.tracks[0].clips.push(c);
+        p.tracks.clips_mut(0).push(c);
     }
     p.next_id.clip = 4;
-    p.tracks[0]
+    p.tracks
+        .head_mut(0)
         .transitions
         .push(vidcut_core::model::Transition {
             id: "x1".into(),
@@ -323,9 +324,9 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
     assert_eq!(base.prepared, p);
     let mut full_p = p.clone();
     let (t, c) = full_p.find_clip("c2").unwrap();
-    full_p.tracks[t].clips[c].picture = Some(pic.into());
+    full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
     let (t, c) = full_p.find_clip(&tid).unwrap();
-    full_p.tracks[t].clips[c].title = Some(edited_title);
+    full_p.tracks.clip_mut(t, c).title = Some(edited_title);
     let len = vidcut_core::ops::titles::default_length(&full_p);
     vidcut_core::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();
@@ -407,7 +408,7 @@ fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
     assert_eq!(base.prepared, p);
     let mut full_p = p.clone();
     let (t, c) = full_p.find_clip("c2").unwrap();
-    full_p.tracks[t].clips[c].picture = Some(pic.into());
+    full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
     vidcut_core::editor::masks_made_only(&mut full_p);
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
     assert_eq!(patched, full);
@@ -419,11 +420,11 @@ fn preview_patch_expands_for_transitive_follow_chain() {
     vidcut_core::ops::comp::add(&mut p, "c1", vidcut_core::model::ToolType::Tracker, None).unwrap();
     vidcut_core::ops::comp::add(&mut p, "c2", vidcut_core::model::ToolType::Tracker, None).unwrap();
     let (t2, i2) = p.find_clip("c2").unwrap();
-    p.tracks[t2].clips[i2].picture.as_mut().unwrap().follow = Some(
+    p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
         vidcut_core::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
     );
     let (t3, i3) = p.find_clip("c3").unwrap();
-    p.tracks[t3].clips[i3].picture = Some(
+    p.tracks.clip_mut(t3, i3).picture = Some(
         vidcut_core::model::Picture {
             follow: Some(vidcut_core::model::PathFollow::new(
                 "c2".into(),
@@ -455,7 +456,7 @@ fn preview_patch_expands_for_transitive_follow_chain() {
     assert_ne!(patched.video.last(), base.plan.video.last());
     let mut full_p = p.clone();
     let (t1, i1) = full_p.find_clip("c1").unwrap();
-    full_p.tracks[t1].clips[i1].picture = Some(dragged.into());
+    full_p.tracks.clip_mut(t1, i1).picture = Some(dragged.into());
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
     assert_eq!(patched, full);
 }
@@ -466,7 +467,7 @@ fn preview_patch_falls_back_when_timeline_grade_follows_transitive_follower() {
     vidcut_core::ops::comp::add(&mut p, "c1", vidcut_core::model::ToolType::Tracker, None).unwrap();
     vidcut_core::ops::comp::add(&mut p, "c2", vidcut_core::model::ToolType::Tracker, None).unwrap();
     let (t2, i2) = p.find_clip("c2").unwrap();
-    p.tracks[t2].clips[i2].picture.as_mut().unwrap().follow = Some(
+    p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
         vidcut_core::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
     );
     let frame = p.frame_size();
@@ -508,7 +509,7 @@ fn preview_patch_expands_for_color_group_window_follow() {
         versions: None,
     });
     let (t3, i3) = p.find_clip("c3").unwrap();
-    p.tracks[t3].clips[i3].color_group = Some("cg1".into());
+    p.tracks.clip_mut(t3, i3).color_group = Some("cg1".into());
     let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
     let mut base = TimelineBase {
         prepared: p.clone(),
@@ -530,7 +531,7 @@ fn preview_patch_expands_for_color_group_window_follow() {
     assert_ne!(patched.video.last(), base.plan.video.last());
     let mut full_p = p.clone();
     let (t1, i1) = full_p.find_clip("c1").unwrap();
-    full_p.tracks[t1].clips[i1].picture = Some(dragged.into());
+    full_p.tracks.clip_mut(t1, i1).picture = Some(dragged.into());
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
     assert_eq!(patched, full);
 }
@@ -539,9 +540,9 @@ fn preview_patch_expands_for_color_group_window_follow() {
 fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
     let mut p = preview_test_project();
     let len = vidcut_core::ops::titles::default_length(&p);
-    p.tracks[0].clips.retain(|c| c.id != "c2");
-    p.tracks[0].clips[1].start = 60 + len;
-    p.tracks[0].transitions = vec![
+    p.tracks.clips_mut(0).retain(|c| c.id != "c2");
+    p.tracks.clip_mut(0, 1).start = 60 + len;
+    p.tracks.head_mut(0).transitions = vec![
         vidcut_core::model::Transition {
             id: "x1".into(),
             from: Some("c1".into()),
@@ -601,7 +602,7 @@ fn source_refresh_skips_timeline_clip_picture_edit() {
         zoom: Some([1.2, 1.2]),
         ..Default::default()
     };
-    after.tracks[0].clips[0].picture = Some(pic.into());
+    after.tracks.clip_mut(0, 0).picture = Some(pic.into());
     assert!(!source_needs_refresh(
         Some(&before),
         &after,
@@ -765,18 +766,18 @@ fn start_nested_live(
     let t2 = t2_tl.id.clone();
     p.add_timeline(t2_tl);
     let c_sel: vidcut_core::model::Clip = serde_json::from_value(json!({
-        "id": "c_sel", "media": "m1", "start": 0, "duration": 80,
+        "id": "c21", "media": "m1", "start": 0, "duration": 80,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks[0].clips.push(c_sel);
+    p.tracks.clips_mut(0).push(c_sel);
     p.open_timeline(&t1).unwrap();
     let c_nest: vidcut_core::model::Clip = serde_json::from_value(json!({
-        "id": "c_nest", "media": "", "compound": t2, "start": 180, "duration": 40,
+        "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks[0].clips.push(c_nest);
+    p.tracks.clips_mut(0).push(c_nest);
     vidcut_core::ops::nested::synced(&mut p);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
@@ -836,7 +837,7 @@ fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
 fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, t2) = start_nested_live(&dir);
-    let loaded = call(&handle, "viewer.load", json!({ "clip": "c_nest" }));
+    let loaded = call(&handle, "viewer.load", json!({ "clip": "c20" }));
     assert_eq!(loaded["source"]["content"], json!("timeline_clip"));
     assert_eq!(loaded["source"]["timeline"], json!(t2));
     call(&handle, "viewer.marks.set", json!({ "in": 16 }));
@@ -844,7 +845,7 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
         .snapshot()
         .project()
         .unwrap()
-        .clip("c_nest")
+        .clip("c20")
         .unwrap()
         .clone();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
@@ -1010,8 +1011,8 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let (handle, thread, _, _) = start_nested_live(&dir);
     call(&handle, "edit.split", json!({ "at": "30f" }));
     let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let c1 = p0.tracks[0].clips[0].id.clone();
-    let c2 = p0.tracks[0].clips[1].id.clone();
+    let c1 = p0.tracks.at(0).clips[0].id.clone();
+    let c2 = p0.tracks.at(0).clips[1].id.clone();
     call(
         &handle,
         "clip.set",
@@ -1079,7 +1080,15 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, _) = start_nested_live(&dir);
     let _ = call(&handle, "selection.get", json!({}));
-    let c1 = handle.snapshot().project.as_ref().unwrap().project.tracks[0].clips[0]
+    let c1 = handle
+        .snapshot()
+        .project
+        .as_ref()
+        .unwrap()
+        .project
+        .tracks
+        .at(0)
+        .clips[0]
         .id
         .clone();
     call(

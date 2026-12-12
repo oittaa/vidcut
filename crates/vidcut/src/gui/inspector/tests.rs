@@ -451,7 +451,7 @@ mod suite {
         use vidcut_core::model::{Clip, Media, Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
-        for (id, codec, still) in [("m_vid", "h264", false), ("m_still", "png", true)] {
+        for (id, codec, still) in [("m1", "h264", false), ("m2", "png", true)] {
             let m: Media = serde_json::from_value(json!({
                 "id": id,
                 "path": format!("{id}.mov"),
@@ -484,7 +484,7 @@ mod suite {
             p.media.push(m);
         }
         let mut t = Track::new("V1", TrackKind::Video);
-        for (id, media) in [("c_vid", "m_vid"), ("c_still", "m_still")] {
+        for (id, media) in [("c1", "m1"), ("c2", "m2")] {
             let c: Clip = serde_json::from_value(json!({
                 "id": id,
                 "media": media,
@@ -498,7 +498,7 @@ mod suite {
             t.clips.push(c);
         }
         p.tracks.push(t);
-        assert!(paced_clip(&p, "c_vid").is_some());
-        assert!(paced_clip(&p, "c_still").is_none());
+        assert!(paced_clip(&p, "c1").is_some());
+        assert!(paced_clip(&p, "c2").is_none());
     }
 }

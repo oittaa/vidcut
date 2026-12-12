@@ -170,7 +170,8 @@ pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Resu
         if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
             && k > 0
         {
-            return Ok(t.layers[k - 1][ci].id.clone());
+            let layer = t.row(k).expect("a layer of the track");
+            return Ok(layer[ci].id.clone());
         }
     }
     resolve_clip(p, r, playhead)
@@ -509,7 +510,7 @@ pub(super) fn audio_key_holders(
     if refs.is_empty() {
         let lowest = (p.tracks.iter())
             .filter(|t| t.has_sound())
-            .filter_map(|t| Some((t.number(), &t.clips[t.clip_covering(at)?])))
+            .filter_map(|t| Some((t.number(), t.clips.get(t.clip_at(at)?)?)))
             .filter(|(_, c)| c.audio.is_some())
             .min_by_key(|(n, _)| *n);
         return Ok(lowest.map(|(_, c)| c.id.clone()).into_iter().collect());
@@ -941,7 +942,7 @@ pub(super) fn remove_media(p: &mut Project, media: &str) {
     for m in &mattes {
         remove_media(p, m);
     }
-    if let Some(m) = p.media.iter_mut().find(|m| m.id == media) {
+    if let Some(m) = p.media.get_mut(media) {
         m.removed = true;
         m.bin.clear();
     }

@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::model::{Generator, Grade, Media, Project, StillSource, Track, TrackKind};
+use crate::model::TrackView;
+use crate::model::{Generator, Grade, Project, StillSource, TrackKind};
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
 pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
@@ -13,7 +14,7 @@ pub fn fader_silent(volume_db: f64) -> bool {
     volume_db <= *FADER.start()
 }
 
-fn sound_on_video(t: &Track, v: &mut Vec<String>) {
+fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     if t.kind != TrackKind::Video {
         return;
     }
@@ -52,7 +53,7 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
     }
 }
 
-fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
+fn compounds(p: &Project, v: &mut Vec<String>) {
     let mut ids = HashSet::new();
     for k in &p.compounds {
         if !ids.insert(k.id.as_str()) {
@@ -85,7 +86,7 @@ fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
                 v.push(format!("track {} of compound {} is on {vca}", t.id, k.id));
             }
         }
-        for c in k.tracks.iter().flat_map(|t| &t.clips) {
+        for c in k.tracks.iter().flat_map(|t| t.clips) {
             if let Some(cid) = &c.compound {
                 match p.compound(cid) {
                     None => v.push(format!("{}: unknown compound {cid}", c.id)),
@@ -100,7 +101,7 @@ fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
                         }
                     }
                 }
-            } else if !c.is_block() && !pool.contains_key(c.media.as_str()) {
+            } else if !c.is_block() && p.media(&c.media).is_none() {
                 v.push(format!("{}: unknown media {}", c.id, c.media));
             }
         }
@@ -127,7 +128,7 @@ fn compound_cycle<'a>(
     }
     state.insert(cid, 1);
     if let Some(k) = p.compound(cid) {
-        for c in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+        for c in p.compound_tracks(k).iter().flat_map(|t| t.clips) {
             for inner in c.compound_refs() {
                 compound_cycle(p, inner, state, v);
             }
@@ -159,7 +160,6 @@ pub fn violations(p: &Project) -> Vec<String> {
     if names.iter().any(|n| n.is_empty() || n.trim() != n) {
         v.push("a version name is empty or has spaces at its ends".into());
     }
-    let pool = p.pool();
     let mut ids = HashSet::new();
     for m in &p.media {
         if !ids.insert(m.id.as_str()) {
@@ -184,7 +184,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         }
     }
     for (i, t) in p.tracks.iter().enumerate() {
-        if !seen_tracks.insert(t.id.as_str()) {
+        if !seen_tracks.insert(t.head.id.as_str()) {
             v.push(format!("duplicate track {}", t.id));
         }
         let expected_prefix = match t.kind {
@@ -194,7 +194,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         if !t.id.starts_with(expected_prefix) {
             v.push(format!("track {} has kind {:?}", t.id, t.kind));
         }
-        if i > 0 && t.kind == TrackKind::Video && p.tracks[i - 1].kind == TrackKind::Audio {
+        if i > 0 && t.kind == TrackKind::Video && p.tracks.at(i - 1).kind == TrackKind::Audio {
             v.push(format!("video track {} after audio tracks", t.id));
         }
         sound_on_video(t, &mut v);
@@ -206,7 +206,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         }
         if t.kind == TrackKind::Audio
             && p.compound_path.is_empty()
-            && let Some(why) = crate::ops::buses::sends_problem(&buses, t)
+            && let Some(why) = crate::ops::buses::sends_problem(&buses, t.head)
         {
             v.push(format!("track {}: {why}", t.id));
         }
@@ -266,7 +266,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         {
             v.push(format!("track {}: {why}", t.id));
         }
-        for x in &t.transitions {
+        for x in &t.head.transitions {
             if !ids.insert(x.id.as_str()) {
                 v.push(format!("duplicate id {}", x.id));
             }
@@ -274,7 +274,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         if !t.layers.is_empty() && t.kind != TrackKind::Audio {
             v.push(format!("video track {} has layers", t.id));
         }
-        for layer in &t.layers {
+        for layer in t.over() {
             if layer.is_empty() {
                 v.push(format!("an empty layer on {}", t.id));
             }
@@ -282,6 +282,9 @@ pub fn violations(p: &Project) -> Vec<String> {
             for c in layer.iter() {
                 if !ids.insert(c.id.as_str()) {
                     v.push(format!("duplicate id {}", c.id));
+                }
+                if !crate::model::is_clip_id(&c.id) {
+                    v.push(format!("{} is no clip id", c.id));
                 }
                 for k in &c.markers {
                     if !ids.insert(k.id.as_str()) {
@@ -304,7 +307,7 @@ pub fn violations(p: &Project) -> Vec<String> {
                     ));
                 }
                 end = Some(c.end());
-                if !c.media.is_empty() && !pool.contains_key(c.media.as_str()) {
+                if !c.media.is_empty() && p.media(&c.media).is_none() {
                     v.push(format!("{}: unknown media {}", c.id, c.media));
                 }
             }
@@ -313,6 +316,9 @@ pub fn violations(p: &Project) -> Vec<String> {
         for c in &t.clips {
             if !ids.insert(c.id.as_str()) {
                 v.push(format!("duplicate id {}", c.id));
+            }
+            if !crate::model::is_clip_id(&c.id) {
+                v.push(format!("{} is no clip id", c.id));
             }
             for k in &c.markers {
                 if !ids.insert(k.id.as_str()) {
@@ -388,7 +394,7 @@ pub fn violations(p: &Project) -> Vec<String> {
                 }
                 continue;
             }
-            match pool.get(c.media.as_str()) {
+            match p.media(&c.media) {
                 None => v.push(format!("{}: unknown media {}", c.id, c.media)),
                 Some(m) => {
                     let frames = p.media_limit(m);
@@ -492,8 +498,8 @@ pub fn violations(p: &Project) -> Vec<String> {
     for (kind, prefix) in [(TrackKind::Video, 'V'), (TrackKind::Audio, 'A')] {
         for (n, i) in p.tracks_of(kind).into_iter().enumerate() {
             let want = format!("{prefix}{}", n + 1);
-            if p.tracks[i].id != want {
-                v.push(format!("track {} should be {want}", p.tracks[i].id));
+            if p.tracks.at(i).id != want {
+                v.push(format!("track {} should be {want}", p.tracks.at(i).id));
             }
         }
     }
@@ -509,7 +515,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         }
         let mut held = HashSet::new();
         for c in g.clips() {
-            if !pool.contains_key(c.media.as_str()) {
+            if p.media(&c.media).is_none() {
                 v.push(format!("group {} uses unknown media {}", g.id, c.media));
             }
             if !held.insert(c.media.as_str()) {
@@ -523,7 +529,7 @@ pub fn violations(p: &Project) -> Vec<String> {
             }
         }
         for media in &g.dropped {
-            if !pool.contains_key(media.as_str()) {
+            if p.media(media).is_none() {
                 v.push(format!("group {} drops unknown media {media}", g.id));
             }
             if held.contains(media.as_str()) {
@@ -536,11 +542,11 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("{} is in unknown bin {:?}", m.id, m.bin));
         }
     }
-    compounds(p, &pool, &mut v);
+    compounds(p, &mut v);
     for m in &p.media {
         let of = m.matte.as_ref().and_then(|x| x.of.as_deref());
         if let Some(of) = of
-            && pool.get(of).is_none_or(|x| x.matte.is_some())
+            && p.media(of).is_none_or(|x| x.matte.is_some())
         {
             v.push(format!(
                 "{} is a clip matte of {of}, which is no clip",
@@ -830,7 +836,7 @@ fn shared(p: &Project, v: &mut Vec<String>) {
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
     let clips = (p.tracks.iter())
-        .flat_map(|t| &t.clips)
+        .flat_map(|t| t.clips)
         .flat_map(|c| c.grades().map(|g| ("clip", c.id.as_str(), g)));
     let groups = (p.color_groups.iter())
         .flat_map(|g| g.grades().map(move |x| ("color group", g.id.as_str(), x)));
@@ -983,14 +989,14 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 }
             }
             crate::model::CompoundTarget::Clip { clip } => {
-                let tracks: Option<&[crate::model::Track]> = if i == 0 {
-                    p.timeline().map(|t| t.tracks.as_slice())
+                let tracks: Option<&crate::model::Tracks> = if i == 0 {
+                    p.timeline().map(|t| &t.tracks)
                 } else {
                     p.compound(&p.compound_path[i - 1].compound)
-                        .map(|pk| pk.tracks.as_slice())
+                        .map(|pk| &pk.tracks)
                 };
                 let ok = tracks.is_some_and(|ts| {
-                    ts.iter().flat_map(|t| &t.clips).any(|x| {
+                    ts.iter().flat_map(|t| t.clips).any(|x| {
                         &x.id == clip && x.compound.as_deref() == Some(oc.compound.as_str())
                     })
                 });
@@ -1045,8 +1051,8 @@ mod tests {
         f.append("m1", 0, 25);
         let mut p = f.editor.project().clone();
         assert!(violations(&p).is_empty());
+        p.tracks.content_mut(1, 0).audio.as_mut().unwrap().gain_db = 1000.0;
         let a1 = p.track_mut("A1").unwrap();
-        a1.clips[0].audio.as_mut().unwrap().gain_db = 1000.0;
         a1.volume_db = f64::NAN;
         let v = violations(&p).join("; ");
         assert!(v.contains("gain 1000 dB outside -100..30 dB"), "{v}");
@@ -1059,8 +1065,8 @@ mod tests {
         let a = f.append("m1", 0, 50);
         f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
         let mut p = f.editor.project().clone();
-        let cid = p.tracks[0].clips[0].compound.clone().unwrap();
-        let inner = &mut p.compound_mut(&cid).unwrap().tracks[0].clips[0];
+        let cid = p.tracks.at(0).clips[0].compound.clone().unwrap();
+        let inner = p.compound_mut(&cid).unwrap().tracks.content_mut(0, 0);
         inner.media = "gone".into();
         let want = format!("{}: unknown media gone", inner.id);
         assert_eq!(violations(&p), vec![want]);
@@ -1109,9 +1115,9 @@ mod tests {
         let mut f = Fixture::new(&[(4.0, true)]);
         f.append("m1", 0, 50);
         let mut p = f.editor.project().clone();
-        p.tracks[0].clips[0].media.clear();
-        p.tracks[0].clips[0].audio = None;
-        p.tracks[0].clips[0].compound = Some("k99".into());
+        p.tracks.clip_mut(0, 0).media.clear();
+        p.tracks.clip_mut(0, 0).audio = None;
+        p.tracks.clip_mut(0, 0).compound = Some("k99".into());
         assert!(
             violations(&p)
                 .iter()
@@ -1128,9 +1134,10 @@ mod tests {
         f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
         let mut p = f.editor.project().clone();
         let outer_kid = p.compounds[1].id.clone();
-        p.compounds[0].tracks[0].clips[0].media.clear();
-        p.compounds[0].tracks[0].clips[0].audio = None;
-        p.compounds[0].tracks[0].clips[0].compound = Some(outer_kid);
+        let c = p.compounds[0].tracks.content_mut(0, 0);
+        c.media.clear();
+        c.audio = None;
+        c.compound = Some(outer_kid);
         assert!(violations(&p).iter().any(|e| e.contains("holds itself")));
     }
 }

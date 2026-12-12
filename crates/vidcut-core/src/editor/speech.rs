@@ -41,7 +41,7 @@ pub(super) fn heard_tracks(p: &Project, tracks: Option<&[String]>) -> Result<Vec
         return Ok(p
             .tracks
             .iter()
-            .filter(|t| p.audible(t, solo))
+            .filter(|t| p.audible(*t, solo))
             .map(|t| t.id.clone())
             .collect());
     };
@@ -77,7 +77,7 @@ pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Resul
             (v.muted, v.solo) = (false, false);
         }
     }
-    for t in &mut q.tracks {
+    for t in q.tracks.heads_mut() {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
         t.outputs = vec![crate::model::FIRST_BUS.to_string()];
@@ -473,7 +473,7 @@ pub(super) fn quiet_edges(
     let solo = p.any_solo();
     let mut sources = Vec::new();
     let mut known: Vec<(i64, i64)> = Vec::new();
-    for t in p.tracks.iter().filter(|t| p.audible(t, solo)) {
+    for t in p.tracks.iter().filter(|t| p.audible(*t, solo)) {
         for c in &t.clips {
             let Some(a) = &c.audio else { continue };
             let near = spans
@@ -715,10 +715,7 @@ impl Target<'_> {
             Target::Media(m) => extra["media"] = json!(m.id),
             Target::Clip(c) => {
                 extra["clip"] = json!(c.id);
-                let track = p
-                    .tracks
-                    .iter()
-                    .find(|t| t.clips.iter().any(|x| x.id == c.id));
+                let track = p.tracks.iter().find(|t| t.clip(&c.id).is_some());
                 extra["track"] = json!(track.map(|t| t.id.clone()));
             }
         }
@@ -762,7 +759,7 @@ pub(super) fn targets<'a>(
         (None, None) => Ok(p
             .tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.clips)
             .filter(|c| !c.is_block())
             .filter(|c| if audio { c.audio.is_some() } else { c.video })
             .map(Target::Clip)
@@ -968,7 +965,7 @@ pub(super) fn heard_speech(
         .tracks
         .iter()
         .filter(|t| heard.contains(&t.id))
-        .flat_map(|t| &t.clips)
+        .flat_map(|t| t.clips)
     {
         let Some(a) = c.audio.as_ref().filter(|a| !a.muted) else {
             continue;

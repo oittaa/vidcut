@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2};
 use serde_json::{Value, json};
 use vidcut_core::analysis;
@@ -292,11 +290,9 @@ impl SilenceDialog {
     }
 }
 
-pub fn clip_tracks(p: &Project) -> HashMap<&str, &str> {
-    p.tracks
-        .iter()
-        .flat_map(|t| t.clips.iter().map(|c| (c.id.as_str(), t.id.as_str())))
-        .collect()
+fn stripe_row<'a>(p: &'a Project, rows: &'a Rows, s: &Stripe) -> Option<&'a str> {
+    let on = || Some(p.tracks.at(p.tracks.find(&s.clip)?.track).head.id.as_str());
+    rows.bands.row(p, &s.clip).or_else(on)
 }
 
 fn hatch(painter: &Painter, rect: Rect, color: Color32) {
@@ -330,13 +326,7 @@ pub fn stripe_at(
         return None;
     }
     let row = rows.at(pos.y)?;
-    let tracks = clip_tracks(p);
-    let on_row = |s: &Stripe| {
-        rows.bands
-            .row(&s.clip)
-            .or_else(|| tracks.get(s.clip.as_str()).copied())
-            == Some(row.track.as_str())
-    };
+    let on_row = |s: &Stripe| stripe_row(p, rows, s) == Some(row.track.as_str());
     let spans = d
         .stripes
         .iter()
@@ -467,8 +457,8 @@ pub fn heard(
         }
         (_, Some(e)) => {
             let t = p.track(&e.track.id())?;
-            let out = t.clips.iter().find(|c| c.end() == e.at);
-            let inc = t.clips.iter().find(|c| c.start == e.at);
+            let out = t.clips.ending(e.at);
+            let inc = t.clips.starting(e.at);
             match (e.side, out, inc) {
                 (Side::Out, Some(o), _) | (_, Some(o), None) => (o.id.clone(), true),
                 (_, _, Some(i)) => (i.id.clone(), false),
@@ -481,13 +471,10 @@ pub fn heard(
             if mode.0 == DynamicMode::Slip {
                 return slip_heard(&now, c, end_edge, speed);
             }
-            let t = now
-                .tracks
-                .iter()
-                .find(|t| t.clips.iter().any(|x| x.id == c.id))?;
+            let t = now.tracks.at(now.find_clip(&c.id)?.0);
             let beside = match end_edge {
-                true => t.clips.iter().find(|x| x.start == c.end()),
-                false => t.clips.iter().find(|x| x.end() == c.start),
+                true => t.clips.starting(c.end()),
+                false => t.clips.ending(c.start),
             };
             (beside?.id.clone(), !end_edge)
         }
@@ -549,14 +536,15 @@ fn slip_heard(
         false => c.start,
     };
     let mut q = p.clone();
-    for t in &mut q.tracks {
-        t.clips.retain(|x| x.id == c.id);
-        t.transitions.clear();
+    for ti in 0..q.tracks.len() {
+        q.tracks.clips_mut(ti).retain(|x| x.id == c.id);
+        q.tracks.head_mut(ti).transitions.clear();
     }
     let media = q.media(&c.media).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
-    let moved = q.tracks.iter_mut().flat_map(|t| t.clips.iter_mut());
-    moved.filter(|x| x.id == c.id).for_each(|x| x.start += room);
+    if let Some((ti, ci)) = q.find_clip(&c.id) {
+        q.tracks.clip_mut(ti, ci).start += room;
+    }
     let (edge, dir) = match speed > 0.0 {
         true => (ops::Edge::Head, -1),
         false => (ops::Edge::Tail, 1),
@@ -704,9 +692,7 @@ impl Workspace {
             d.cut().any(|s| {
                 let own = p.find_clip(&s.clip).map(|(ti, _)| ti);
                 p.tracks.iter().enumerate().any(|(ti, t)| {
-                    Some(ti) != own
-                        && !t.locked
-                        && t.clips.iter().any(|c| c.start < s.end && s.start < c.end())
+                    Some(ti) != own && !t.locked && t.clips.any_within(s.start, s.end)
                 })
             })
         });
@@ -1025,16 +1011,11 @@ impl Workspace {
         let Some(d) = &self.timeline.silence else {
             return;
         };
-        let tracks = clip_tracks(p);
         let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
         let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
         let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
         for (i, s) in d.stripes.iter().enumerate() {
-            let shown = rows
-                .bands
-                .row(&s.clip)
-                .or_else(|| tracks.get(s.clip.as_str()).copied());
-            let Some(row) = shown.and_then(|t| rows.get(t)) else {
+            let Some(row) = stripe_row(p, rows, s).and_then(|t| rows.get(t)) else {
                 continue;
             };
             let rect =
@@ -1073,14 +1054,10 @@ impl Workspace {
             (short, Color32::from_rgba_unmultiplied(230, 50, 45, 150)),
         ] {
             for c in clips {
-                let Some(t) = p
-                    .tracks
-                    .iter()
-                    .find(|t| t.clips.iter().any(|x| x.id == c.id))
-                else {
+                let track = p.find_clip(&c.id).map(|(ti, _)| p.tracks.at(ti));
+                let Some(row) = track.and_then(|t| rows.get(&t.id)) else {
                     continue;
                 };
-                let Some(row) = rows.get(&t.id) else { continue };
                 let rect = Rect::from_x_y_ranges(
                     scale.xf(c.start)..=scale.xf(c.end()).max(scale.xf(c.start) + 2.0),
                     row.rect.rect.y_range(),
@@ -1147,7 +1124,7 @@ impl Workspace {
         let clips = &self.snap.selection.clips;
         let clips = match self.project() {
             Some(p) if self.linked_selection() => ops::linked::leads(p, clips),
-            _ => clips.clone(),
+            _ => clips.to_vec(),
         };
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
     }
@@ -1428,7 +1405,7 @@ impl Workspace {
     pub(crate) fn dynamic_keys(&mut self, fired: &Fired) {
         let running = self.timeline.dynamic.as_ref().is_some_and(Dynamic::running);
         let playing = self.snap.timeline.playing;
-        if self.dynamic_target().is_some() && fired.struck(Action::Stop) {
+        if fired.struck(Action::Stop) && self.dynamic_target().is_some() {
             if running {
                 self.dynamic_stop();
             } else if playing {
@@ -1473,9 +1450,9 @@ impl Workspace {
         let position = self.snap.timeline.position;
         let mut ended = None;
         let mode = self.dynamic_way();
-        if let (Some(target), Some(p)) = (self.dynamic_target(), self.shown_project())
+        if let Some((speed, t0, base)) = self.timeline.dynamic.as_ref().and_then(|d| d.run)
+            && let (Some(target), Some(p)) = (self.dynamic_target(), self.shown_project())
             && let Some(d) = &mut self.timeline.dynamic
-            && let Some((speed, t0, base)) = d.run
         {
             let tried = |by: i64| dynamic_preview(&mut Project::clone(&p), &target, mode, by);
             let want = base + (speed * fps * (now - t0)).round() as i64;

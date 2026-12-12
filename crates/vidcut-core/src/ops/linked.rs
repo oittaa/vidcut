@@ -4,9 +4,12 @@ use super::{
     Source, clear_range, ensure_sound_track, locate, main_index, place, split_at, tracks, unlocked,
 };
 use crate::error::{Error, Result};
+use crate::model::TrackView;
 use crate::model::{
-    Clip, ClipAudio, ClipCache, ClipRetime, Project, SoundTrack, Track, TrackFormat, TrackKind,
+    Clip, ClipAudio, ClipCache, ClipRetime, Project, SoundTrack, TrackFormat, TrackKind,
 };
+
+const MOST_LINK: u32 = 1 << 20;
 
 #[derive(Debug, Default)]
 pub(super) struct Parts {
@@ -34,7 +37,7 @@ impl Relink {
             used: p
                 .tracks
                 .iter()
-                .flat_map(|t| &t.clips)
+                .flat_map(|t| t.clips)
                 .filter_map(|c| c.link)
                 .collect(),
         }
@@ -45,7 +48,7 @@ impl Relink {
             return l;
         }
         let l = match u32::try_from(old) {
-            Ok(o) if o > 0 && !self.used.contains(&o) => o,
+            Ok(o) if (1..=MOST_LINK).contains(&o) && !self.used.contains(&o) => o,
             _ => {
                 while self.used.contains(&self.next) {
                     self.next += 1;
@@ -90,7 +93,7 @@ pub(crate) fn link_blocks(p: &mut Project, ids: &[String]) {
         ids.iter()
             .filter_map(|id| p.find_clip(id))
             .filter(|&(ti, ci)| {
-                let c = &p.tracks[ti].clips[ci];
+                let c = &p.tracks.at(ti).clips[ci];
                 c.link.is_none() && c.compound.is_some() && c.video == picture
             })
             .collect()
@@ -98,9 +101,9 @@ pub(crate) fn link_blocks(p: &mut Project, ids: &[String]) {
     let sounds = loose(p, false);
     let mut taken = HashSet::new();
     for (ti, ci) in loose(p, true) {
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let Some(&(si, sj)) = sounds.iter().find(|&&(si, sj)| {
-            let s = &p.tracks[si].clips[sj];
+            let s = &p.tracks.at(si).clips[sj];
             !taken.contains(&(si, sj))
                 && (s.start, s.duration, s.source_in) == (c.start, c.duration, c.source_in)
                 && s.pace() == c.pace()
@@ -110,8 +113,8 @@ pub(crate) fn link_blocks(p: &mut Project, ids: &[String]) {
         };
         taken.insert((si, sj));
         let link = p.free_link();
-        p.tracks[ti].clips[ci].link = Some(link);
-        p.tracks[si].clips[sj].link = Some(link);
+        p.tracks.clip_mut(ti, ci).link = Some(link);
+        p.tracks.clip_mut(si, sj).link = Some(link);
     }
 }
 
@@ -132,29 +135,21 @@ pub fn with_ties(p: &Project, ids: &[String]) -> Vec<String> {
     all
 }
 
-pub fn sounds(p: &Project, ids: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for id in ids {
-        let heard: Vec<String> = match p.clip(id) {
-            Some(c) if c.audio.is_none() => p
-                .tied(id)
-                .into_iter()
-                .filter(|x| p.clip(x).is_some_and(|c| c.audio.is_some()))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let list = if heard.is_empty() {
-            vec![id.clone()]
-        } else {
-            heard
-        };
-        for x in list {
-            if !out.contains(&x) {
-                out.push(x);
-            }
-        }
+pub fn sounds_of(p: &Project, id: &str) -> Vec<String> {
+    let heard = |id: &String| p.clip(id).is_some_and(|c| c.audio.is_some());
+    let silent = p.clip(id).is_some_and(|c| c.audio.is_none());
+    let mut tied = if silent { p.tied(id) } else { Vec::new() };
+    tied.retain(heard);
+    if tied.is_empty() {
+        tied.push(id.to_string());
     }
-    out
+    tied
+}
+
+pub fn sounds(p: &Project, ids: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let heard = ids.iter().flat_map(|id| sounds_of(p, id));
+    heard.filter(|id| seen.insert(id.clone())).collect()
 }
 
 pub(super) fn tied_to(p: &Project, id: &str) -> Vec<(String, String)> {
@@ -169,8 +164,8 @@ pub(super) fn take(p: &mut Project, rest: &[(String, String)]) -> Result<Vec<Tak
     for (id, lead) in rest {
         let (ti, ci) = locate(p, id)?;
         taken.push(Taken {
-            track: p.tracks[ti].id.clone(),
-            clip: p.tracks[ti].clips.remove(ci),
+            track: p.tracks.at(ti).id.clone(),
+            clip: p.tracks.clips_mut(ti).remove(ci),
             lead: lead.clone(),
         });
     }
@@ -179,7 +174,9 @@ pub(super) fn take(p: &mut Project, rest: &[(String, String)]) -> Result<Vec<Tak
 
 pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
     let main = main_index(p);
-    let Some(c) = p.tracks[main]
+    let Some(c) = p
+        .tracks
+        .at(main)
         .clips
         .iter()
         .find(|c| c.start < t && t < c.end() && !moving.contains(&c.id))
@@ -192,7 +189,7 @@ pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
     }
     for o in others {
         if let Some((ti, _)) = p.find_clip(&o)
-            && !p.tracks[ti].locked
+            && !p.tracks.at(ti).locked
         {
             split_at(p, ti, t);
         }
@@ -330,7 +327,7 @@ fn rows(
     Ok(out)
 }
 
-fn fit_around(t: &Track, s: &mut Clip) -> Result<()> {
+fn fit_around(t: TrackView<'_>, s: &mut Clip) -> Result<()> {
     let (at, end) = (s.start, s.end());
     let from = t.clip_at(at).map_or(at, |i| t.clips[i].end());
     let next = t.clips.iter().map(|c| c.start).find(|&x| x >= from);
@@ -367,9 +364,9 @@ fn place_sounds(
     let mut out = ids.clone();
     for id in &ids {
         let (mut ti, ci) = locate(p, id)?;
-        let n = p.tracks[ti].number();
-        if p.tracks[ti].kind == TrackKind::Video && !p.tracks[ti].clips[ci].video {
-            let c = p.tracks[ti].clips.remove(ci);
+        let n = p.tracks.at(ti).number();
+        if p.tracks.at(ti).kind == TrackKind::Video && !p.tracks.at(ti).clips[ci].video {
+            let c = p.tracks.clips_mut(ti).remove(ci);
             let format = super::sound_format(p, &c);
             ti = ensure_sound_track(p, &format!("A{n}"), format)?;
             unlocked(p, ti)?;
@@ -377,19 +374,19 @@ fn place_sounds(
             place(p, ti, c);
         }
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let (lead, parts) = sound_parts(p, c, src);
         let base = match c.video {
             true => n as i64,
-            false => p.tracks[ti].number() as i64 - lead as i64,
+            false => p.tracks.at(ti).number() as i64 - lead as i64,
         };
-        let own = (!c.video).then(|| p.tracks[ti].id.clone());
+        let own = (!c.video).then(|| p.tracks.at(ti).id.clone());
         let parts = rows(p, src, base, own.as_deref(), parts)?;
         if parts.is_empty() {
             continue;
         }
         let link = c.link.unwrap_or_else(|| p.free_link());
-        p.tracks[ti].clips[ci].link = Some(link);
+        p.tracks.clip_mut(ti, ci).link = Some(link);
         for (row, part) in parts {
             let (mut s, format) = (part.clip, part.format);
             let ai = ensure_sound_track(p, &row, format)?;
@@ -398,7 +395,7 @@ fn place_sounds(
             s.link = Some(link);
             s.markers.clear();
             if around {
-                fit_around(&p.tracks[ai], &mut s)?;
+                fit_around(p.tracks.at(ai), &mut s)?;
             } else {
                 clear_range(p, ai, s.start, s.end());
             }
@@ -414,17 +411,18 @@ pub fn end_lone(p: &mut Project) {
     for l in p
         .tracks
         .iter()
-        .flat_map(Track::every_clip)
+        .flat_map(TrackView::every_clip)
         .filter_map(|c| c.link)
     {
         *held.entry(l).or_default() += 1;
     }
     let lone = |c: &Clip| c.link.is_some_and(|l| held[&l] == 1);
-    for t in (p.tracks.iter_mut()).filter(|t| t.every_clip().any(lone)) {
-        let rows = std::iter::once(&mut t.clips).chain(t.layers.iter_mut());
-        for c in rows.flat_map(|r| r.iter_mut()).filter(|c| lone(c)) {
-            c.link = None;
-            c.linked_at = None;
+    for ti in 0..p.tracks.len() {
+        for k in 0..=p.tracks.at(ti).layers.len() {
+            p.tracks.row_mut(ti, k).each(lone, |c| {
+                c.link = None;
+                c.linked_at = None;
+            });
         }
     }
 }
@@ -442,7 +440,7 @@ pub fn link(p: &mut Project, ids: &[String]) -> Result<()> {
     let l = p.free_link();
     for id in &ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &mut p.tracks[ti].clips[ci];
+        let mut c = p.tracks.clip_mut(ti, ci);
         c.link = Some(l);
         c.linked_at = Some(c.start - c.source_in);
     }
@@ -454,7 +452,7 @@ pub fn unlink(p: &mut Project, ids: &[String]) -> Result<()> {
     let mut any = false;
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &mut p.tracks[ti].clips[ci];
+        let mut c = p.tracks.clip_mut(ti, ci);
         c.linked_at = None;
         any |= c.link.take().is_some();
     }
@@ -473,7 +471,7 @@ pub fn alone<T>(
     let mut kept = Vec::new();
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        if let Some(l) = p.tracks[ti].clips[ci].link.take() {
+        if let Some(l) = p.tracks.clip_mut(ti, ci).link.take() {
             kept.push((id.clone(), l));
         }
     }
@@ -481,13 +479,9 @@ pub fn alone<T>(
     let main = main_index(p);
     let mut aside = Vec::new();
     let partner = |c: &Clip| c.link.is_some_and(|l| links.contains(&l));
-    for (ti, t) in p.tracks.iter_mut().enumerate() {
-        if ti == main || !t.clips.iter().any(partner) {
-            continue;
-        }
-        let (out, stay): (Vec<Clip>, Vec<Clip>) =
-            std::mem::take(&mut t.clips).into_iter().partition(partner);
-        t.clips = stay.into();
+    for ti in (0..p.tracks.len()).filter(|&ti| ti != main) {
+        let mut t = p.tracks.track_mut(ti);
+        let out = t.clips().take_if(partner);
         aside.extend(out.into_iter().map(|c| (t.id.clone(), t.kind, c)));
     }
     let out = edit(p);
@@ -502,7 +496,7 @@ pub fn alone<T>(
     super::follow::settle(p, &back);
     for (id, l) in &kept {
         if let Some((ti, ci)) = p.find_clip(id) {
-            p.tracks[ti].clips[ci].link = Some(*l);
+            p.tracks.clip_mut(ti, ci).link = Some(*l);
         }
     }
     end_lone(p);
@@ -521,10 +515,11 @@ pub fn apart<T>(
 pub fn touching(p: &Project, id: &str) -> Vec<String> {
     let mut ids = vec![id.to_string()];
     if let Some((ti, ci)) = p.find_clip(id) {
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let beside = |x: &&Clip| x.id != c.id && (x.end() == c.start || x.start == c.end());
         ids.extend(
-            p.tracks[ti]
+            p.tracks
+                .at(ti)
                 .clips
                 .iter()
                 .filter(beside)
@@ -551,53 +546,17 @@ fn lag(c: &Clip, of: &Clip) -> Option<i64> {
     }
 }
 
-fn in_order(p: &Project) -> impl Iterator<Item = &Clip> {
-    p.tracks
-        .iter()
-        .filter(|t| t.kind == TrackKind::Video)
-        .chain(p.tracks.iter().filter(|t| t.kind == TrackKind::Audio))
-        .flat_map(|t| &t.clips)
-}
-
-fn partner<'a>(group: impl IntoIterator<Item = &'a Clip>, c: &Clip) -> Option<&'a Clip> {
-    let mut kin = group
-        .into_iter()
-        .filter(|o| o.video != c.video && o.tied_with(c) && lag(c, o).is_some());
-    if c.video {
-        kin.find(|o| lag(c, o) != Some(0))
-    } else {
-        kin.next()
-    }
-}
-
 pub fn offset(p: &Project, c: &Clip) -> Option<i64> {
-    lag(c, partner(in_order(p), c)?).filter(|&d| d != 0)
-}
-
-pub fn offsets(p: &Project) -> HashMap<String, i64> {
-    let mut linked: Vec<(u32, usize, &Clip)> = in_order(p)
-        .enumerate()
-        .filter_map(|(i, c)| Some((c.link?, i, c)))
-        .collect();
-    if linked.len() < 2 {
-        return HashMap::new();
-    }
-    linked.sort_unstable_by_key(|&(l, i, _)| (l, i));
-    let mut out = HashMap::new();
-    for group in linked.chunk_by(|a, b| a.0 == b.0) {
-        if group.len() < 2 {
-            continue;
-        }
-        for &(_, _, c) in group {
-            if let Some(d) = partner(group.iter().map(|&(_, _, o)| o), c)
-                .and_then(|o| lag(c, o))
-                .filter(|&d| d != 0)
-            {
-                out.insert(c.id.clone(), d);
-            }
-        }
-    }
-    out
+    let kin = (p.tracks.linked(c.link?))
+        .filter(|(at, o)| at.layer == 0 && o.video != c.video && o.id != c.id)
+        .filter_map(|(at, o)| {
+            let kind = p.tracks.at(at.track).kind;
+            Some(((kind == TrackKind::Audio, at.track, o.start), lag(c, o)?))
+        });
+    let first = kin
+        .filter(|&(_, lag)| !c.video || lag != 0)
+        .min_by_key(|&(at, _)| at)?;
+    Some(first.1).filter(|&d| d != 0)
 }
 
 pub fn others(p: &Project, id: &str) -> Vec<(String, i64)> {
@@ -641,7 +600,7 @@ fn into_place(p: &mut Project, id: &str, d: i64, (slip, gap): (bool, bool)) -> R
             super::slip(p, id, d)
         } else {
             let (ti, ci) = locate(p, id)?;
-            let to = p.tracks[ti].clips[ci].start - d;
+            let to = p.tracks.at(ti).clips[ci].start - d;
             super::move_clips(p, &one, to, super::MoveMode::Overwrite, None, gap)
         }
     })
@@ -675,7 +634,7 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<Stri
         ),
         true => (
             (p.tracks.iter().filter(|t| !t.locked))
-                .filter_map(|t| t.clip_at(at).map(|i| &t.clips[i]))
+                .filter_map(|t| t.clips.get(t.clip_at(at)?))
                 .collect(),
             format!("at frame {at} on unlocked tracks"),
         ),
@@ -696,7 +655,7 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<Stri
 
 fn in_time(p: &mut Project, id: &str, gap: bool) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let to = source_timecode(p, c)? - p.start_tc();
     if to == c.start {
         return Err(Error::invalid(format!(
@@ -728,7 +687,7 @@ pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync, gap: bool)
         Resync::MoveOthers => 3,
     };
     let (ti, ci) = locate(p, id)?;
-    let d = offset(p, &p.tracks[ti].clips[ci])
+    let d = offset(p, &p.tracks.at(ti).clips[ci])
         .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     if !fixes(p, id).is_some_and(|on| on[n]) {
         return Err(Error::invalid(format!("{id} does not take this fix")));
@@ -755,14 +714,21 @@ mod tests {
             "params": { "media": "m1" }
         }));
         let mut p = f.editor.project().clone();
-        let mut a = p.tracks[0].clips[0].clone();
+        let mut a = p.tracks.at(0).clips[0].clone();
         a.id = "c2".into();
         a.video = false;
         a.link = Some(1);
-        p.tracks[0].clips[0].audio = None;
-        p.tracks[0].clips[0].link = Some(1);
-        p.tracks[1].clips.push(a);
+        p.tracks.clip_mut(0, 0).audio = None;
+        p.tracks.clip_mut(0, 0).link = Some(1);
+        p.tracks.clips_mut(1).push(a);
         p
+    }
+
+    fn offsets(p: &Project) -> HashMap<String, i64> {
+        let clips = p.tracks.iter().flat_map(|t| t.clips);
+        clips
+            .filter_map(|c| Some((c.id.clone(), offset(p, c)?)))
+            .collect()
     }
 
     #[test]
@@ -774,7 +740,7 @@ mod tests {
     #[test]
     fn offsets_reports_opposite_lags_for_slipped_linked_pair() {
         let mut p = linked_project();
-        p.tracks[1].clips[0].start += 12;
+        p.tracks.clip_mut(1, 0).start += 12;
         assert_eq!(
             offsets(&p),
             HashMap::from([("c1".into(), -12), ("c2".into(), 12)])
@@ -784,16 +750,16 @@ mod tests {
     #[test]
     fn offsets_ignores_unlinked_clips() {
         let mut p = linked_project();
-        p.tracks[1].clips[0].start += 12;
-        p.tracks[0].clips[0].link = None;
-        p.tracks[1].clips[0].link = None;
+        p.tracks.clip_mut(1, 0).start += 12;
+        p.tracks.clip_mut(0, 0).link = None;
+        p.tracks.clip_mut(1, 0).link = None;
         assert!(offsets(&p).is_empty());
     }
 
     #[test]
     fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
         let mut p = linked_project();
-        let mut a2 = p.tracks[1].clips[0].clone();
+        let mut a2 = p.tracks.at(1).clips[0].clone();
         a2.id = "c3".into();
         a2.start += 7;
         p.tracks.push(crate::model::Track {

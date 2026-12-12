@@ -18,9 +18,9 @@ use super::picture::{node_checked, takes};
 
 fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks[ti].clips[ci])?;
-    let start = Frames::of(p, &p.tracks[ti].clips[ci]).zero;
-    let c = &mut p.tracks[ti].clips[ci];
+    takes(p, ti, &p.tracks.at(ti).clips[ci])?;
+    let start = Frames::of(p, &p.tracks.at(ti).clips[ci]).zero;
+    let c = p.tracks.content_mut(ti, ci);
     if c.generates() {
         return Err(Error::invalid(format!(
             "{id} is a generator, which takes no composition"
@@ -35,7 +35,8 @@ fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
 
 fn kept<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, id)?;
-    p.tracks[ti].clips[ci]
+    p.tracks
+        .content_mut(ti, ci)
         .picture
         .as_mut()
         .and_then(|x| x.composition.as_mut())
@@ -141,7 +142,7 @@ fn insert(c: &mut Composition, mut node: Node, after: Option<&str>, id: &str) ->
 
 fn tidied(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
         c.picture = super::picture::checked(&picture)?;
     }
@@ -2659,10 +2660,11 @@ mod tests {
         let id = f.append("m1", 0, 24);
         let mut p = f.editor.project().clone();
         let (ti, ci) = p.find_clip(&id).unwrap();
-        p.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(crate::model::Picture {
-            composition: Some(comp),
-            ..crate::model::Picture::default()
-        }));
+        p.tracks.clip_mut(ti, ci).picture =
+            Some(crate::shared::Shared::new(crate::model::Picture {
+                composition: Some(comp),
+                ..crate::model::Picture::default()
+            }));
         let plan = flatten_video_in_colors(&p, 0, 10, TimelineSpace::Pq).unwrap();
         let placed = match &plan.video[0] {
             VideoPiece::Source { placed, .. } | VideoPiece::Generated { placed, .. } => placed,

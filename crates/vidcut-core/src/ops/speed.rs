@@ -880,8 +880,8 @@ pub fn rate_stretch(
     };
     for cid in &targets {
         let (ti, _) = super::locate(p, cid)?;
-        if p.tracks[ti].locked {
-            return Err(Error::invalid(format!("{} is locked", p.tracks[ti].id)));
+        if p.tracks.at(ti).locked {
+            return Err(Error::invalid(format!("{} is locked", p.tracks.at(ti).id)));
         }
         let c = clip_of(p, cid)?;
         if grip == Grip::Head {
@@ -952,7 +952,7 @@ pub fn rate_stretch(
         let parts = linked::parts(&q, std::slice::from_ref(&lead.id));
         let main_lead = parts.leads.first().unwrap_or(&lead.id).clone();
         let (ti, ci) = super::locate(&q, &main_lead)?;
-        let was = q.tracks[ti].clips[ci].start;
+        let was = q.tracks.at(ti).clips[ci].start;
         let main = ti == super::main_index(&q);
         let taken = linked::take(&mut q, &parts.rest)?;
         let after_by_track: Vec<HashSet<String>> = taken
@@ -989,7 +989,9 @@ pub fn rate_stretch(
             }
             let own = q.track_index(&part.track).expect("tracks stay");
             if main {
-                let first_after = q.tracks[own]
+                let first_after = q
+                    .tracks
+                    .at(own)
                     .clips
                     .iter()
                     .filter(|x| after_ids.contains(&x.id))
@@ -997,7 +999,7 @@ pub fn rate_stretch(
                     .min();
                 if let Some(at) = first_after
                     && c.end() > at
-                    && !q.tracks[own].locked
+                    && !q.tracks.at(own).locked
                 {
                     let extra = c.end() - at;
                     super::layers::spanning(&mut q, own, at, at, extra)?;
@@ -1151,7 +1153,7 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
     }
     for id in &ties {
         if let Some((ti, ci)) = p.find_clip(id)
-            && let Some(a) = p.tracks[ti].clips[ci].audio.as_mut()
+            && let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut()
         {
             a.elastic_wave = ElasticWave::Off;
         }

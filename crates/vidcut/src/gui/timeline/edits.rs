@@ -72,8 +72,8 @@ impl Cut {
                 Edge::Head => Self::AudioHead(id),
             });
         }
-        let out = t.clips.iter().find(|c| c.end() == e.at);
-        let inc = t.clips.iter().find(|c| c.start == e.at);
+        let out = t.clips.ending(e.at);
+        let inc = t.clips.starting(e.at);
         Some(match (e.side, out, inc) {
             (Side::Both, Some(o), Some(_)) => Self::Roll(o.id.clone()),
             (Side::Both, Some(o), None) => Self::GapTail(o.id.clone()),
@@ -275,13 +275,10 @@ impl Plan {
                     vec![id.clone()]
                 }
                 Cut::Roll(id) => {
-                    let end = p.clip(id).map(|x| x.end());
-                    let incoming = p.find_clip(id).and_then(|(ti, _)| {
-                        p.tracks[ti]
-                            .clips
-                            .iter()
-                            .find(|x| Some(x.start) == end)
-                            .map(|x| x.id.clone())
+                    let incoming = p.find_clip(id).and_then(|(ti, ci)| {
+                        let clips = p.tracks.at(ti).clips;
+                        let next = clips.starting(clips.at(ci).end());
+                        next.map(|x| x.id.clone())
                     });
                     std::iter::once(id.clone()).chain(incoming).collect()
                 }

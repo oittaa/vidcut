@@ -232,8 +232,8 @@ impl Workspace {
         p.tracks
             .iter()
             .filter(|t| t.kind == TrackKind::Audio && !t.locked)
-            .flat_map(|t| t.clips.iter())
-            .find(|c| c.audio.is_some() && c.start <= at && at < c.end())
+            .filter_map(|t| t.clips.under(at))
+            .find(|c| c.audio.is_some())
             .map(|c| vec![c.id.clone()])
             .unwrap_or_default()
     }
@@ -246,7 +246,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, _)| {
-                    p.tracks[ti].format.channels() <= vidcut_core::reverb::MOST_CHANNELS
+                    p.tracks.at(ti).format.channels() <= vidcut_core::reverb::MOST_CHANNELS
                 })
             })
             .cloned()

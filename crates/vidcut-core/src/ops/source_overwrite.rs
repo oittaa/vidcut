@@ -173,7 +173,7 @@ fn first_where<'a>(
 ) -> Option<&'a Clip> {
     l.p.tracks
         .iter()
-        .flat_map(|t| &t.clips)
+        .flat_map(|t| t.clips)
         .find(|c| meets(l, c, file) && test(c))
 }
 
@@ -222,7 +222,7 @@ fn at_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
         l.p.tracks
             .iter()
             .filter(move |t| t.kind == kind)
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.clips)
             .filter(move |c| c.start <= at && at < c.end())
     };
     let met = |kind: TrackKind| here(kind).find(|c| meets(l, c, file));
@@ -395,7 +395,7 @@ pub fn source_overwrite(
     }
     Ok(Placed {
         clip: ids.swap_remove(0),
-        track: p.tracks[ti].id.clone(),
+        track: p.tracks.at(ti).id.clone(),
         reference,
         playhead: if stops_at_end && lining != SourceLining::Grid {
             end.min(timeline_end)

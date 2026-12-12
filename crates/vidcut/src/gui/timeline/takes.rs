@@ -76,7 +76,7 @@ impl Workspace {
 
     pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
         let edit = self.effects_page.page == Page::Edit;
-        let one = match self.snap.selection.clips.as_slice() {
+        let one = match &self.snap.selection.clips[..] {
             [id] => self.project().and_then(|p| p.clip(id).cloned()),
             _ => None,
         };
@@ -127,7 +127,8 @@ impl Workspace {
             return;
         };
         panel.seen = true;
-        let Some(row) = (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks[ti].id))
+        let Some(row) =
+            (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
         else {
             self.timeline.takes = Some(panel);
             if escape {

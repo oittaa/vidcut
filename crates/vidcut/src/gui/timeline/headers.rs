@@ -17,9 +17,9 @@ use vidcut_core::automation::Param;
 use vidcut_core::model::ADAPTIVE_MOST;
 use vidcut_core::model::Clip;
 use vidcut_core::model::Project;
-use vidcut_core::model::Track;
 use vidcut_core::model::TrackFormat;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops;
 use vidcut_core::ops::MAIN;
 use vidcut_core::request::EditTool;
@@ -375,7 +375,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
-        t: &Track,
+        t: TrackView<'_>,
         rows: &[(String, String)],
     ) {
         let want = match t.kind {
@@ -396,7 +396,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn track_name_edit(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn track_name_edit(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         let field = egui::Id::unique(("track-name", &t.id));
         let Some((_, text)) = self.timeline.track_naming.as_mut() else {
             return;
@@ -851,7 +851,7 @@ impl Workspace {
             .add_enabled(sound, egui::Button::new("Ripple Delete Silence…"))
             .clicked()
         {
-            self.open_silence(selected.clone());
+            self.open_silence(selected.to_vec());
             ui.close();
         }
         if !sound {
@@ -1062,11 +1062,16 @@ impl Workspace {
         r
     }
 
-    pub(super) fn auto_select_click(&mut self, p: &Project, t: &Track, keys: egui::Modifiers) {
-        let kind = |x: &&Track| x.kind == t.kind;
+    pub(super) fn auto_select_click(
+        &mut self,
+        p: &Project,
+        t: TrackView<'_>,
+        keys: egui::Modifiers,
+    ) {
+        let kind = |x: &TrackView<'_>| x.kind == t.kind;
         let (change, label): (Vec<(&str, bool)>, String) = if keys.alt {
             let all = p.tracks.iter().filter(kind);
-            let change = all.map(|x| (x.id.as_str(), x.id == t.id)).collect();
+            let change = all.map(|x| (x.head.id.as_str(), x.id == t.id)).collect();
             (change, format!("Auto Select Only {}", t.id))
         } else if keys.shift {
             let on = !t.auto_select;
@@ -1074,7 +1079,7 @@ impl Workspace {
                 .tracks
                 .iter()
                 .filter(kind)
-                .map(|x| (x.id.as_str(), on))
+                .map(|x| (x.head.id.as_str(), on))
                 .collect();
             let what = if on { "On" } else { "Off" };
             (
@@ -1223,7 +1228,7 @@ impl Workspace {
                     self.send("track.add", json!({ "kind": "subtitle" }));
                     ui.close();
                 }
-                let pair: Vec<&Track> = std::iter::once(t)
+                let pair: Vec<TrackView<'_>> = std::iter::once(t)
                     .chain(
                         geometry::over(p, t)
                             .filter(|a| rows.rows.iter().all(|r| &r.track != a))
@@ -1237,7 +1242,7 @@ impl Workspace {
                 } else {
                     format!("Delete Track and Its {n} Clip(s)")
                 };
-                let kept = pair.iter().any(|x| ops::last_of_kind(p, x));
+                let kept = pair.iter().any(|x| ops::last_of_kind(p, *x));
                 if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
                     let commands: Vec<Value> = pair
                         .iter()
@@ -1339,7 +1344,10 @@ impl Workspace {
                 let (shown, heard) = if t.has_sound() {
                     (Some(t.id.clone()), vec![t.id.clone()])
                 } else {
-                    (geometry::over(p, t), geometry::heard_on(p, t))
+                    (
+                        geometry::over(p, t),
+                        (geometry::heard_on(p, t).iter().map(|a| a.id.clone())).collect(),
+                    )
                 };
                 let muted = shown.and_then(|id| p.track(&id)).is_some_and(|a| a.muted);
                 let sound = if muted {
@@ -1425,7 +1433,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
-        t: &Track,
+        t: TrackView<'_>,
         p: &Project,
         tip: &str,
     ) {
@@ -1507,7 +1515,7 @@ impl Workspace {
             let vca = p.vca_level_at(t.vca.as_deref(), now);
             let auto = |param: Param| {
                 (!p.followed(t).points(param).is_empty())
-                    .then(|| ops::automation::value_at(t, param, now))
+                    .then(|| ops::automation::value_at(t.head, param, now))
             };
             let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
             let buttons = [
@@ -1561,7 +1569,7 @@ impl Workspace {
         self.keep_meters_live(ui.ctx(), &meters.mix);
     }
 
-    pub(super) fn track_type_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn track_type_menu(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         let mut chosen = None;
         ui.menu_button("Change Track Type to", |ui| {
             let mut pick = |ui: &mut egui::Ui, f: TrackFormat, text: String| {
@@ -1642,7 +1650,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn audio_header_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    pub(super) fn audio_header_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: TrackView<'_>) {
         if ui.button("Add Audio Track").clicked() {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();

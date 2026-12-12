@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 use crate::composition::Frames;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
+use crate::model::Tracks;
 use crate::model::{
     Clip, Connect, EffectMask, EffectMaskShape, EffectValue, FindValues, Grade, MotionPath,
     NumberOutput, PathBend, PathCenter, PathFollow, PathSample, Pattern, PatternKind, PointOutput,
-    Project, Subject, Track, Tracker,
+    Project, Subject, Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
@@ -73,7 +74,7 @@ fn no_picture(id: &str) -> Error {
 
 fn clip_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Clip> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let c = p.tracks.content_mut(ti, ci);
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -454,7 +455,7 @@ pub fn findable(
     replace: bool,
 ) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -473,7 +474,7 @@ pub fn findable(
 
 pub fn find_values(p: &Project, id: &str, tracker: &str) -> Option<FindValues> {
     let (ti, ci) = locate(p, id).ok()?;
-    tracker_of(&p.tracks[ti].clips[ci], tracker).ok()?.find
+    tracker_of(&p.tracks.at(ti).clips[ci], tracker).ok()?.find
 }
 
 pub fn file_frames(p: &Project, c: &Clip) -> ((i64, i64), f64) {
@@ -533,7 +534,7 @@ pub fn start(
     (frame, length): (i64, Option<u32>),
 ) -> Result<Start> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let media = p.media(&c.media).filter(|m| takes(c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
@@ -921,12 +922,8 @@ fn each_clip_follow_mut(c: &mut Clip, f: &mut impl FnMut(&mut Option<PathFollow>
     }
 }
 
-fn each_tracks_follow_mut(tracks: &mut [Track], f: &mut impl FnMut(&mut Option<PathFollow>)) {
-    for track in tracks {
-        for c in &mut track.clips {
-            each_clip_follow_mut(c, f);
-        }
-    }
+fn each_tracks_follow_mut(tracks: &mut Tracks, f: &mut impl FnMut(&mut Option<PathFollow>)) {
+    tracks.each_clip(|c| c.picture.is_some(), |c| each_clip_follow_mut(c, f));
 }
 
 fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) {
@@ -999,7 +996,7 @@ pub fn pattern_removed(p: &mut Project, clip_id: &str, node: &str, gone: u32) {
 }
 
 pub fn remap_follows_in_tracks(
-    tracks: &mut [Track],
+    tracks: &mut Tracks,
     grade: Option<&mut Grade>,
     map: &HashMap<String, String>,
 ) {
@@ -1025,13 +1022,10 @@ pub fn retarget_split(p: &mut Project, left_id: &str, right_id: &str, at: i64) {
             k.clip = right_id.to_string();
         }
     };
-    for track in &mut p.tracks {
-        for c in &mut track.clips {
-            if c.id == right_id || c.start >= at {
-                each_clip_follow_mut(c, &mut retarget);
-            }
-        }
-    }
+    p.tracks.each_clip(
+        |c| c.id == right_id || c.start >= at,
+        |c| each_clip_follow_mut(c, &mut retarget),
+    );
 }
 
 pub fn remap_follows(
@@ -1051,15 +1045,10 @@ pub fn remap_follows(
         }
     };
     let set: HashSet<&str> = clips.iter().map(String::as_str).collect();
-    for track in &mut p.tracks {
-        for c in track
-            .clips
-            .iter_mut()
-            .filter(|c| set.contains(c.id.as_str()))
-        {
-            each_clip_follow_mut(c, &mut remap);
-        }
-    }
+    p.tracks.each_clip(
+        |c| set.contains(c.id.as_str()),
+        |c| each_clip_follow_mut(c, &mut remap),
+    );
     if timeline_grade && let Some(g) = p.timeline_mut().and_then(|t| t.grade.as_mut()) {
         each_grade_follow_mut(g, &mut remap);
     }
@@ -1739,8 +1728,12 @@ mod tests {
             .tracks
             .iter()
             .filter(|t| t.kind == crate::model::TrackKind::Video);
-        let v1_id = video.next().unwrap().clips[0].id.as_str();
-        let v2_follow = video.next().unwrap().clips[0]
+        let v1_id = video.next().unwrap().clips.at(0).id.as_str();
+        let v2_follow = video
+            .next()
+            .unwrap()
+            .clips
+            .at(0)
             .picture
             .as_ref()
             .unwrap()
@@ -1784,8 +1777,12 @@ mod tests {
         }));
         let _ = std::fs::remove_dir_all(&dir);
         let p2 = f2.editor.project();
-        let v1_id = p2.track("V1").unwrap().clips[0].id.as_str();
-        let pf = p2.track("V2").unwrap().clips[0]
+        let v1_id = p2.track("V1").unwrap().clips.at(0).id.as_str();
+        let pf = p2
+            .track("V2")
+            .unwrap()
+            .clips
+            .at(0)
             .picture
             .as_ref()
             .unwrap()
@@ -1829,7 +1826,7 @@ mod tests {
         }));
         let _ = std::fs::remove_dir_all(&dir);
         let p2 = f2.editor.project();
-        let v1 = &p2.track("V1").unwrap().clips[0];
+        let v1 = &p2.track("V1").unwrap().clips.at(0);
         let mf = v1.picture.as_ref().unwrap().effects[0]
             .mask
             .as_ref()

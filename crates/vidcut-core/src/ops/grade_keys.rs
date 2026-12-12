@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project, Track,
+    Clip, EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project,
     TrackKind, WindowKey,
 };
 
@@ -30,7 +30,7 @@ impl Clock {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
                 let (ti, ci) = locate(p, id)?;
-                Self::Clip(Box::new(p.tracks[ti].clips[ci].clone()))
+                Self::Clip(Box::new(p.tracks.at(ti).clips[ci].clone()))
             }
         })
     }
@@ -290,7 +290,7 @@ pub fn edl_frames(p: &Project) -> Vec<i64> {
     let end = p.end();
     let frames: BTreeSet<i64> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video)
-        .flat_map(Track::edit_points)
+        .flat_map(|t| t.edit_points())
         .filter(|f| *f > 0 && *f < end)
         .collect();
     frames.into_iter().collect()
@@ -494,7 +494,7 @@ mod tests {
         fx.put_point(EffectValue::Center, 20, [0.8, 0.7]);
         g.nodes[0].effect = Some(fx);
         let (ti, ci) = p.find_clip(&cid).unwrap();
-        p.tracks[ti].clips[ci].picture = Some(
+        p.tracks.clip_mut(ti, ci).picture = Some(
             Picture {
                 grade: Some(g),
                 ..Picture::default()

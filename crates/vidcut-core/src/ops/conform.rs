@@ -1,5 +1,8 @@
+use std::collections::HashSet;
+
 use crate::model::{
-    Clip, Cue, Effects, Generator, Marker, Marks, Project, Track, TrackClip, TrackCue, Transition,
+    Clip, Cue, Effects, Generator, Marker, Marks, Project, TrackClip, TrackCue, TrackMut,
+    Transition,
 };
 use crate::time::{Rational, rescale};
 
@@ -30,16 +33,15 @@ pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
     }
 }
 
-pub fn track(p: &Project, t: &mut Track, r: Rates) {
-    for c in &mut t.clips {
-        clip(p, c, r);
-    }
-    t.clips.retain(|c| c.duration > 0);
+pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
+    t.clips().each(|_| true, |c| clip(p, c, r));
+    t.clips().retain(|c| c.duration > 0);
+    let held: HashSet<String> = t.view().clips.iter().map(|c| c.id.clone()).collect();
     t.transitions.retain(|x| {
         [&x.from, &x.to]
             .into_iter()
             .flatten()
-            .all(|id| t.clips.iter().any(|c| &c.id == id))
+            .all(|id| held.contains(id))
     });
     for x in &mut t.transitions {
         transition(x, r);

@@ -341,10 +341,9 @@ fn bin_list(p: &Project) -> Vec<(String, usize)> {
 
 pub(super) fn shown_media<'a>(p: &'a Project, view: &PoolView, search: &str) -> Vec<&'a Media> {
     let needle = search.to_lowercase();
-    let pool = p.pool();
     view.media(p)
         .iter()
-        .filter_map(|id| pool.get(id.as_str()).copied())
+        .filter_map(|id| p.media(id))
         .filter(|m| {
             if needle.is_empty() {
                 m.bin == view.bin
@@ -3063,12 +3062,9 @@ mod tests {
     fn pool() -> Project {
         let mut p = Project::new(Settings::default());
         p.bins = vec!["Day 1".into(), "Day 1/Noon".into()];
-        p.media = vec![
-            media("m1", "Beach", ""),
-            media("m2", "Beach walk", "Day 1/Noon"),
-            media("m3", "Forest", "Day 1"),
-        ]
-        .into();
+        p.media.push(media("m1", "Beach", ""));
+        p.media.push(media("m2", "Beach walk", "Day 1/Noon"));
+        p.media.push(media("m3", "Forest", "Day 1"));
         p
     }
 
@@ -3195,14 +3191,14 @@ mod tests {
     #[test]
     fn media_usage_counts_active_timeline_clips() {
         let mut p = Project::new(vidcut_core::model::Settings::default());
-        p.tracks[0].clips.push(
+        p.tracks.clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c1", "media": "m1", "start": 0, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
-        p.tracks[0].clips.push(
+        p.tracks.clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c2", "media": "m1", "start": 24, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true

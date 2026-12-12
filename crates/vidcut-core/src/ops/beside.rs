@@ -38,11 +38,11 @@ fn gap(c: &Clip, at: i64) -> i64 {
 }
 
 fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) -> Option<&'a Clip> {
-    let kind = p.tracks[ti].kind;
+    let kind = p.tracks.at(ti).kind;
     let kin: Vec<usize> = rows
         .iter()
         .copied()
-        .filter(|&r| p.tracks[r].kind == kind)
+        .filter(|&r| p.tracks.at(r).kind == kind)
         .collect();
     let at_row = kin.iter().position(|&r| r == ti)?;
     let order: Vec<usize> = match up {
@@ -51,7 +51,8 @@ fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) ->
     };
     let (start, end) = (from.start, from.end());
     order.into_iter().find_map(|r| {
-        p.tracks[r]
+        p.tracks
+            .at(r)
             .clips
             .iter()
             .filter(|c| c.start < end && c.end() > start)
@@ -61,7 +62,7 @@ fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) ->
 
 pub fn clip_at_playhead(p: &Project, at: i64) -> Option<String> {
     rows(p).into_iter().find_map(|r| {
-        let t = &p.tracks[r];
+        let t = &p.tracks.at(r);
         if t.locked || !t.auto_select {
             return None;
         }
@@ -81,11 +82,11 @@ pub fn clip_beside(
     let all: Vec<(i64, usize, &Clip)> = numbered
         .iter()
         .enumerate()
-        .flat_map(|(n, &t)| p.tracks[t].clips.iter().map(move |c| (c.start, n, c)))
+        .flat_map(|(n, &t)| p.tracks.at(t).clips.iter().map(move |c| (c.start, n, c)))
         .collect();
     if chosen.is_empty() {
         let under = rows.iter().find_map(|&r| {
-            let t = &p.tracks[r];
+            let t = &p.tracks.at(r);
             t.clip_at(at).map(|i| t.clips[i].id.clone())
         });
         return under.or_else(|| {
@@ -105,7 +106,7 @@ pub fn clip_beside(
         let first_of = |kind: TrackKind| {
             let of_kind = picked
                 .iter()
-                .filter(|(_, n, _)| p.tracks[numbered[*n]].kind == kind);
+                .filter(|(_, n, _)| p.tracks.at(numbered[*n]).kind == kind);
             match up {
                 true => of_kind.min_by_key(|&&&(s, n, _)| (row_of(n), s)),
                 false => of_kind.max_by_key(|&&&(s, n, _)| (row_of(n), s)),
@@ -127,8 +128,8 @@ pub fn clip_beside(
         Toward::Previous => picked.iter().min_by_key(|&&&(s, n, _)| (s, n)),
         _ => picked.iter().max_by_key(|&&&(s, n, _)| (s, n)),
     }?;
-    let track = &p.tracks[numbered[n]];
-    let ci = track.clips.iter().position(|c| c.id == from.id)?;
+    let track = &p.tracks.at(numbered[n]);
+    let ci = track.index_of(&from.id)?;
     let found = match toward {
         Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
             across
@@ -164,10 +165,10 @@ mod tests {
         let mut p = f.editor.project().clone();
         let of = |k: TrackKind| p.tracks.iter().find(|t| t.kind == k).unwrap().clips[0].clone();
         let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
-        let make = |name: &str, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
+        let make = |name: &str, first: i64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
             let mut t = Track::new(name, kind);
             let clips = spans.iter().map(|&(s, e)| Clip {
-                id: format!("{name}@{s}"),
+                id: format!("c{}", first + s),
                 start: s,
                 duration: e - s,
                 ..from.clone()
@@ -176,16 +177,16 @@ mod tests {
             t
         };
         let v1 = [(0, 40), (140, 190), (190, 240)];
-        p.tracks = SharedVec::from_vec(vec![
-            make("V1", TrackKind::Video, &v, &v1),
-            make("V2", TrackKind::Video, &v, &[(30, 70), (196, 240)]),
-            make("A1", TrackKind::Audio, &a, &v1),
+        p.tracks = crate::model::Tracks::from(vec![
+            make("V1", 1000, TrackKind::Video, &v, &v1),
+            make("V2", 2000, TrackKind::Video, &v, &[(30, 70), (196, 240)]),
+            make("A1", 3000, TrackKind::Audio, &a, &v1),
         ]);
         let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next, true, false);
-        assert_eq!(next("V1@140").as_deref(), Some("V1@190"));
-        assert_eq!(next("V1@190").as_deref(), Some("A1@190"));
-        assert_eq!(next("A1@190").as_deref(), Some("V2@196"));
-        assert_eq!(next("V2@196"), None);
+        assert_eq!(next("c1140").as_deref(), Some("c1190"));
+        assert_eq!(next("c1190").as_deref(), Some("c3190"));
+        assert_eq!(next("c3190").as_deref(), Some("c2196"));
+        assert_eq!(next("c2196"), None);
     }
 
     #[test]
@@ -206,7 +207,7 @@ mod tests {
             t.clips = SharedVec::from_vec(clips.collect());
             t
         };
-        p.tracks = SharedVec::from_vec(vec![
+        p.tracks = crate::model::Tracks::from(vec![
             make("V1", TrackKind::Video, &v, &[(0, 40)]),
             make("V2", TrackKind::Video, &v, &[(10, 30)]),
             make("A1", TrackKind::Audio, &a, &[(0, 40)]),
@@ -214,9 +215,9 @@ mod tests {
         assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("V2@10"));
         assert_eq!(clip_at_playhead(&p, 5).as_deref(), Some("V1@0"));
         assert_eq!(clip_at_playhead(&p, 50), None);
-        p.tracks[1].auto_select = false;
+        p.tracks.head_mut(1).auto_select = false;
         assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("V1@0"));
-        p.tracks[0].locked = true;
+        p.tracks.head_mut(0).locked = true;
         assert_eq!(clip_at_playhead(&p, 15).as_deref(), Some("A1@0"));
     }
 }

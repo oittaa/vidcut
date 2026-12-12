@@ -365,7 +365,7 @@ fn head(p: &Project, of: &GradeOf) -> Result<i64> {
     match of {
         GradeOf::Clip(id, _) => {
             let (ti, ci) = locate(p, id)?;
-            frame_of(p, of, p.tracks[ti].clips[ci].start)
+            frame_of(p, of, p.tracks.at(ti).clips[ci].start)
         }
         _ => Ok(0),
     }

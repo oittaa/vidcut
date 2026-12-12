@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
-    Clip, ClipFilter, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool, Track,
-    TrackKind,
+    Clip, ClipFilter, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool, TrackKind,
 };
 
 pub const MODIFIED_HOURS: [u32; 5] = [1, 2, 3, 6, 24];
@@ -80,7 +81,7 @@ pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
     }
 }
 
-pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(&'a Track, &'a Clip)> {
+pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, &'a Clip)> {
     strip_at(p, f, crate::editor::now_ms())
 }
 
@@ -88,7 +89,7 @@ pub fn strip_at<'a>(
     p: &'a Project,
     f: Option<&ClipFilter>,
     now_ms: u64,
-) -> Vec<(&'a Track, &'a Clip)> {
+) -> Vec<(TrackView<'a>, &'a Clip)> {
     let mut clips: Vec<_> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
@@ -290,7 +291,7 @@ fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
     }
 }
 
-pub fn top_at(clips: &[(&Track, &Clip)], at: i64) -> Option<usize> {
+pub fn top_at(clips: &[(TrackView<'_>, &Clip)], at: i64) -> Option<usize> {
     (clips.iter().enumerate())
         .filter(|(_, (_, c))| c.start <= at && at < c.end())
         .max_by_key(|(_, (t, _))| t.number())
@@ -316,19 +317,25 @@ pub fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
     }
     let set: HashSet<&str> = clips.iter().map(String::as_str).collect();
     if p.checked_out_timeline() == Some(timeline) {
-        for c in p.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            if set.contains(c.id.as_str()) {
-                c.rendered = true;
-            }
-        }
+        p.tracks.each_clip(
+            |c| set.contains(c.id.as_str()),
+            |c| {
+                if set.contains(c.id.as_str()) {
+                    c.rendered = true;
+                }
+            },
+        );
         return;
     }
     if let Some(t) = p.timelines.iter_mut().find(|t| t.id == timeline) {
-        for c in t.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            if set.contains(c.id.as_str()) {
-                c.rendered = true;
-            }
-        }
+        t.tracks.each_clip(
+            |c| set.contains(c.id.as_str()),
+            |c| {
+                if set.contains(c.id.as_str()) {
+                    c.rendered = true;
+                }
+            },
+        );
     }
 }
 
@@ -336,7 +343,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     let mut rendered: HashSet<String> = HashSet::new();
     let from_open_tl = from.checked_out_timeline();
     let from_open_k = from.checked_out_compound();
-    let mut collect = |tracks: &[Track]| {
+    let mut collect = |tracks: &Tracks| {
         for c in tracks.iter().flat_map(|t| t.clips.iter()) {
             if c.rendered {
                 rendered.insert(c.id.clone());
@@ -354,10 +361,11 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
             collect(&k.tracks);
         }
     }
-    let apply = |tracks: &mut [Track]| {
-        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            c.rendered = rendered.contains(&c.id);
-        }
+    let apply = |tracks: &mut Tracks| {
+        tracks.each_clip(
+            |c| c.rendered != rendered.contains(&c.id),
+            |c| c.rendered = !c.rendered,
+        );
     };
     let to_open_tl = to.checked_out_timeline().map(str::to_string);
     let to_open_k = to.checked_out_compound().map(str::to_string);
@@ -376,7 +384,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
 
 type ClipGrade<'a> = (Option<&'a Grade>, Option<&'a Grade>, Option<&'a str>);
 
-fn record_grades<'a>(tracks: &'a [Track], out: &mut HashMap<&'a str, ClipGrade<'a>>) {
+fn record_grades<'a>(tracks: &'a Tracks, out: &mut HashMap<&'a str, ClipGrade<'a>>) {
     for c in tracks.iter().flat_map(|t| t.clips.iter()) {
         let g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
         let pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
@@ -418,24 +426,27 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         id.and_then(|gid| before.color_group(gid))
             .is_some_and(|g| g.pre.is_some() || g.post.is_some())
     };
-    let apply = |tracks: &mut [Track]| {
-        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            let Some(&(old_g, old_pre, old_group)) = old_clips.get(c.id.as_str()) else {
-                continue;
-            };
-            let new_g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-            let new_pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
-            let new_group = c.color_group.as_deref();
-            let switched = new_group != old_group
-                && (before_graded(old_group)
-                    || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
-            let group_changed =
-                switched || new_group.is_some_and(|gid| changed_groups.contains(gid));
-            if new_g != old_g || new_pre != old_pre || group_changed {
-                c.rendered = false;
-                c.grade_modified = Some(now_ms);
-            }
-        }
+    let apply = |tracks: &mut Tracks| {
+        tracks.each_clip(
+            |c| old_clips.contains_key(c.id.as_str()),
+            |c| {
+                let Some(&(old_g, old_pre, old_group)) = old_clips.get(c.id.as_str()) else {
+                    return;
+                };
+                let new_g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
+                let new_pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
+                let new_group = c.color_group.as_deref();
+                let switched = new_group != old_group
+                    && (before_graded(old_group)
+                        || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
+                let group_changed =
+                    switched || new_group.is_some_and(|gid| changed_groups.contains(gid));
+                if new_g != old_g || new_pre != old_pre || group_changed {
+                    c.rendered = false;
+                    c.grade_modified = Some(now_ms);
+                }
+            },
+        );
     };
     let after_open_tl = after.checked_out_timeline().map(str::to_string);
     let after_open_k = after.checked_out_compound().map(str::to_string);

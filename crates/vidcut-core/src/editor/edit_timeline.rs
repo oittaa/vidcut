@@ -904,7 +904,10 @@ pub(super) fn try_edit(
                 let near: Vec<String> = ids
                     .iter()
                     .flat_map(|id| ops::linked::touching(p, id))
-                    .filter(|x| p.find_clip(x).is_some_and(|(ti, _)| !p.tracks[ti].locked))
+                    .filter(|x| {
+                        p.find_clip(x)
+                            .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+                    })
                     .collect();
                 ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
                 Value::Null
@@ -1217,7 +1220,7 @@ pub(super) fn try_edit(
                     let (ti, ci) = p
                         .find_clip(&n.id)
                         .ok_or_else(|| Error::not_found(format!("no clip {}", n.id)))?;
-                    match p.tracks[ti].clips[ci].audio.as_mut() {
+                    match p.tracks.clip_mut(ti, ci).audio.as_mut() {
                         Some(a) if a.is_keyed() => a.raise(n.gain_db - n.from_db),
                         Some(a) => a.gain_db = n.gain_db,
                         None => return Err(Error::invalid(format!("{} has no audio", n.id))),

@@ -1160,10 +1160,6 @@ impl Clip {
         self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
-    pub fn tied_with(&self, o: &Clip) -> bool {
-        self.link.is_some() && self.link == o.link
-    }
-
     pub const ADJUSTMENT_CLIP: &str = "Adjustment Clip";
 
     pub fn shown_color<'a>(&'a self, media: Option<&'a Media>) -> Option<&'a str> {
@@ -1253,8 +1249,14 @@ impl Clip {
         out
     }
 
+    pub fn sounds(&self) -> impl Fn(f64) -> f64 {
+        let (from, start) = (self.source_in as f64 + self.phase, self.start as f64);
+        let pace = self.pace();
+        move |t| from + pace.sound(t - start)
+    }
+
     pub fn sound_at(&self, t: f64) -> f64 {
-        self.source_in as f64 + self.phase + self.pace().sound(t - self.start as f64)
+        self.sounds()(t)
     }
 
     pub fn walk(&mut self, k: i64) {

@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::export::FlatPass;
-use crate::model::{Clip, Grade, GradeVersion, GradeVersions, Project, Track, VersionKind};
-use crate::shared::SharedVec;
+use crate::model::MediaNo;
+use crate::model::Tracks;
+use crate::model::{Clip, Grade, GradeVersion, GradeVersions, Project, VersionKind};
 
 use super::grade::{put_whole, whole};
 use super::locate;
@@ -43,7 +44,10 @@ fn word(kind: VersionKind) -> &'static str {
 fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
     whole(p, id)?;
     let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks[ti].clips[ci].versions.clone().unwrap_or_else(lone))
+    Ok(p.tracks.at(ti).clips[ci]
+        .versions
+        .clone()
+        .unwrap_or_else(lone))
 }
 
 fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
@@ -51,14 +55,14 @@ fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
     let named = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
     let first = |x: &GradeVersion| named(x) && !x.render_disabled && !x.flat_pass;
     let alone = !v.remote && v.local.len() == 1 && first(&v.local[0]);
-    p.tracks[ti].clips[ci].versions = (!alone).then_some(v);
+    p.tracks.clip_mut(ti, ci).versions = (!alone).then_some(v);
     Ok(())
 }
 
-fn source(p: &Project, id: &str) -> Result<usize> {
+fn source(p: &Project, id: &str) -> Result<MediaNo> {
     let (ti, ci) = locate(p, id)?;
-    let media = &p.tracks[ti].clips[ci].media;
-    match p.media.iter().position(|m| m.id == *media) {
+    let media = &p.tracks.at(ti).clips[ci].media;
+    match p.media.no(media) {
         Some(i) => Ok(i),
         None => Err(Error::invalid(format!(
             "{id} has no media in the pool, which holds remote versions"
@@ -185,7 +189,7 @@ pub fn add(
     first_mark_only: bool,
 ) -> Result<()> {
     let name = name.map(named).transpose()?;
-    let mut made: HashMap<usize, usize> = HashMap::new();
+    let mut made: HashMap<MediaNo, usize> = HashMap::new();
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
         let kind = kind.unwrap_or(kind_of(&v));
@@ -326,7 +330,10 @@ pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
 
 pub fn rendered_with(p: &mut Project, id: &str, (kind, n): (VersionKind, usize)) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let v = p.tracks[ti].clips[ci].versions.clone().unwrap_or_else(lone);
+    let v = p.tracks.at(ti).clips[ci]
+        .versions
+        .clone()
+        .unwrap_or_else(lone);
     if kind_of(&v) == kind && v.current == n {
         return Ok(());
     }
@@ -354,16 +361,19 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
     }
     each_set_mut(p, |tracks| {
         for i in 0..tracks.len() {
-            if !tracks[i].clips.iter().any(|c| flat.contains(&c.id)) {
+            if !tracks.at(i).clips.iter().any(|c| flat.contains(&c.id)) {
                 continue;
             }
-            for c in tracks[i].clips.iter_mut().filter(|c| flat.contains(&c.id)) {
-                c.color_group = None;
-                if let Some(mut picture) = c.picture.take() {
-                    picture.grade = None;
-                    c.picture = (!picture.is_usual()).then_some(picture);
-                }
-            }
+            tracks.clips_mut(i).each(
+                |c| flat.contains(&c.id),
+                |c| {
+                    c.color_group = None;
+                    if let Some(mut picture) = c.picture.take() {
+                        picture.grade = None;
+                        c.picture = (!picture.is_usual()).then_some(picture);
+                    }
+                },
+            );
         }
     });
 }
@@ -465,10 +475,10 @@ fn local_kept(v: &mut GradeVersions) {
     }
 }
 
-fn remote_kept(p: &mut Project, id: &str, m: usize) -> Result<()> {
+fn remote_kept(p: &mut Project, id: &str, m: MediaNo) -> Result<()> {
     let media = p.media[m].id.clone();
     let (ti, ci) = locate(p, id)?;
-    let own = (p.tracks[ti].clips[ci].versions.as_ref())
+    let own = (p.tracks.at(ti).clips[ci].versions.as_ref())
         .filter(|v| v.remote)
         .map(|v| v.current - 1);
     let mut used: Vec<usize> = own.into_iter().collect();
@@ -499,7 +509,7 @@ fn users(p: &Project, media: &str) -> Vec<(String, usize)> {
     out
 }
 
-fn dropped(p: &mut Project, m: usize, gone: &[usize]) -> Result<()> {
+fn dropped(p: &mut Project, m: MediaNo, gone: &[usize]) -> Result<()> {
     if gone.is_empty() {
         return Ok(());
     }
@@ -524,7 +534,7 @@ fn dropped(p: &mut Project, m: usize, gone: &[usize]) -> Result<()> {
     Ok(())
 }
 
-fn moved_first(p: &mut Project, m: usize, at: usize) {
+fn moved_first(p: &mut Project, m: MediaNo, at: usize) {
     if at == 0 {
         return;
     }
@@ -543,25 +553,28 @@ fn renumbered(p: &mut Project, media: &str, to: impl Fn(usize) -> usize) {
     let hit = |c: &Clip| c.media == media && c.versions.as_ref().is_some_and(|v| v.remote);
     each_set_mut(p, |tracks| {
         for i in 0..tracks.len() {
-            if !tracks[i].clips.iter().any(hit) {
+            if !tracks.at(i).clips.iter().any(hit) {
                 continue;
             }
-            for c in tracks[i].clips.iter_mut().filter(|c| hit(c)) {
-                if let Some(v) = c.versions.as_mut() {
-                    v.current = to(v.current);
-                }
-            }
+            tracks.clips_mut(i).each(
+                |c| hit(c),
+                |c| {
+                    if let Some(v) = c.versions.as_mut() {
+                        v.current = to(v.current);
+                    }
+                },
+            );
         }
     });
 }
 
-fn each_set(p: &Project, mut f: impl FnMut(&SharedVec<Track>)) {
+fn each_set(p: &Project, mut f: impl FnMut(&Tracks)) {
     f(&p.tracks);
     p.timelines.iter().for_each(|t| f(&t.tracks));
     p.compounds.iter().for_each(|k| f(&k.tracks));
 }
 
-fn each_set_mut(p: &mut Project, mut f: impl FnMut(&mut SharedVec<Track>)) {
+fn each_set_mut(p: &mut Project, mut f: impl FnMut(&mut Tracks)) {
     f(&mut p.tracks);
     for i in 0..p.timelines.len() {
         f(&mut p.timelines[i].tracks);
@@ -634,7 +647,7 @@ fn graded(p: &Project, remote: bool) -> Vec<String> {
     out.into_iter().map(|(_, _, id)| id).collect()
 }
 
-fn first_remote(p: &mut Project, id: &str) -> Result<usize> {
+fn first_remote(p: &mut Project, id: &str) -> Result<MediaNo> {
     let m = source(p, id)?;
     if p.media[m].remote_versions.is_empty() {
         p.media[m].remote_versions.push(GradeVersion::default());
@@ -755,7 +768,7 @@ pub fn stores_filled(p: &mut Project) {
         used.extend(clips.filter_map(key).map(|(m, _)| m.to_string()));
     });
     for m in used {
-        if let Some(i) = p.media.iter().position(|x| x.id == m)
+        if let Some(i) = p.media.no(&m)
             && p.media[i].remote_versions.is_empty()
         {
             p.media[i].remote_versions.push(GradeVersion::default());
@@ -808,7 +821,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     });
     stores_filled(p);
     for (m, n, g) in edits {
-        if let Some(i) = p.media.iter().position(|x| x.id == m)
+        if let Some(i) = p.media.no(&m)
             && n <= p.media[i].remote_versions.len()
         {
             p.media[i].remote_versions[n - 1].grade = g;
@@ -828,16 +841,19 @@ pub fn linked(before: &Project, p: &mut Project) {
     };
     each_set_mut(p, |tracks| {
         for i in 0..tracks.len() {
-            if !tracks[i].clips.iter().any(|c| want(c).is_some()) {
+            if !tracks.at(i).clips.iter().any(|c| want(c).is_some()) {
                 continue;
             }
-            for c in tracks[i].clips.iter_mut() {
-                if let Some(g) = want(c) {
-                    let mut picture = c.picture.take().unwrap_or_default();
-                    picture.grade = g;
-                    c.picture = (!picture.is_usual()).then_some(picture);
-                }
-            }
+            tracks.clips_mut(i).each(
+                |c| want(c).is_some(),
+                |c| {
+                    if let Some(g) = want(c) {
+                        let mut picture = c.picture.take().unwrap_or_default();
+                        picture.grade = g;
+                        c.picture = (!picture.is_usual()).then_some(picture);
+                    }
+                },
+            );
         }
     });
 }

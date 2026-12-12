@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_core::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
-use vidcut_core::model::{OpenCompound, Project, Track, Vca};
+use vidcut_core::model::{OpenCompound, Project, TrackView, Vca};
 use vidcut_core::ops::recording::{self, Pass};
 
 use super::theme;
@@ -183,7 +183,13 @@ impl Workspace {
         }
     }
 
-    fn written_line(&self, p: &Project, t: &Track, param: Param, now: i64) -> Option<Vec<Point>> {
+    fn written_line(
+        &self,
+        p: &Project,
+        t: TrackView<'_>,
+        param: Param,
+        now: i64,
+    ) -> Option<Vec<Point>> {
         let moves = self.recording.of(&t.id, param);
         if moves.is_empty() {
             return None;
@@ -267,7 +273,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn recorded(&self, p: &Project, t: &Track, param: Param) -> Option<Recorded> {
+    pub(super) fn recorded(&self, p: &Project, t: TrackView<'_>, param: Param) -> Option<Recorded> {
         let latch = recording::latched(p, t, param).ok()?;
         let pass = self.pass(p);
         let trim = pass.trims(param);
@@ -284,7 +290,7 @@ impl Workspace {
             true => (&[][..], 0.0),
             false => (
                 t.automation.points(param),
-                vidcut_core::ops::automation::own_value(t, param),
+                vidcut_core::ops::automation::own_value(t.head, param),
             ),
         };
         let (points, (a, z)) =
@@ -299,7 +305,7 @@ impl Workspace {
     pub(super) fn recording_points(
         &self,
         p: &Project,
-        t: &Track,
+        t: TrackView<'_>,
         param: Param,
     ) -> Option<Vec<Point>> {
         self.pass_frame()?;

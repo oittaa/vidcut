@@ -288,7 +288,7 @@ fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
     if let Number::Title(_) = number {
         for id in ids {
             let (ti, ci) = locate(p, id)?;
-            if let Some(t) = p.tracks[ti].clips[ci].title.as_mut() {
+            if let Some(t) = p.tracks.clip_mut(ti, ci).title.as_mut() {
                 *t = super::titles::checked(t)?;
             }
         }
@@ -299,7 +299,7 @@ fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
     };
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let picture = p.tracks[ti].clips[ci].picture.as_mut();
+        let picture = p.tracks.content_mut(ti, ci).picture.as_mut();
         if let Some(e) = picture.and_then(|x| x.effects.get_mut(q.effect)) {
             *e = super::picture::effect_checked(e)?;
         }
@@ -316,7 +316,7 @@ fn gradient(c: &Clip) -> Option<&Gradient> {
 
 fn number_mut<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Channel<'a>, Clip)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let c = p.tracks.content_mut(ti, ci);
     let shape = c.clone();
     let channel = number
         .channel_mut(c)
@@ -1620,7 +1620,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
         ));
     }
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     if text {
         let Some(t) = c.title.as_ref() else {
             return Err(Error::invalid(format!("{id} is not a title")));
@@ -1648,7 +1648,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
 
 fn title_mut<'a>(p: &'a mut Project, id: &str) -> Option<&'a mut Title> {
     let (ti, ci) = p.find_clip(id)?;
-    p.tracks[ti].clips[ci].title.as_mut()
+    p.tracks.content_mut(ti, ci).title.as_mut()
 }
 
 fn bends(c: &Clip, (v, text): Held) -> bool {
@@ -1670,7 +1670,7 @@ fn save(p: &mut Project, id: &str, text: bool, picture: &Picture) -> Result<()> 
         return Ok(());
     }
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let Some(mut t) = c.title.clone().filter(|_| text) else {
         c.picture = super::picture::checked(picture)?;
         return Ok(());

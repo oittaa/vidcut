@@ -14,6 +14,10 @@ use crate::editor::{Editor, Entry, History, Moved};
 use crate::error::{Error, Result};
 use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
 use crate::lru::Lru;
+use crate::model::Clips;
+use crate::model::MediaPool;
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
     Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media, Memory,
     NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode,
@@ -448,7 +452,7 @@ struct TrackRow<'a> {
 }
 
 impl<'a> TrackRow<'a> {
-    fn of(t: &'a Track) -> Self {
+    fn of(t: TrackView<'a>) -> Self {
         let Track {
             id,
             kind,
@@ -487,7 +491,7 @@ impl<'a> TrackRow<'a> {
             render_cache,
             monitor,
             adc,
-        } = t;
+        } = t.head;
         Self {
             id: Cow::Borrowed(id.as_str()),
             kind: *kind,
@@ -1195,19 +1199,20 @@ fn load_project_from_conn(
     let meta: MetaRow = serde_json::from_str(&meta_json)
         .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
 
-    let media: Vec<Media> = {
+    let media = {
         let mut stmt = conn
             .prepare_cached("SELECT data FROM media ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))
             .map_err(|e| sqlite_err(path, e))?;
-        let mut out = Vec::new();
+        let wrong =
+            |e: String| Error::invalid(format!("{} is not a vidcut project: {e}", path.display()));
+        let mut out = MediaPool::default();
         for row in rows {
             let s = row.map_err(|e| sqlite_err(path, e))?;
-            out.push(serde_json::from_str(&s).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?);
+            let m: Media = serde_json::from_str(&s).map_err(|e| wrong(e.to_string()))?;
+            out.put(m).map_err(wrong)?;
         }
         out
     };
@@ -1422,8 +1427,8 @@ fn load_project_from_conn(
         rev,
         edited,
         settings: meta.settings.into_owned(),
-        media: media.into(),
-        tracks: SharedVec::new(),
+        media,
+        tracks: Tracks::default(),
         compounds: compounds.into(),
         nested: SharedVec::new(),
         compound_path: meta.compound_path.into_owned(),
@@ -1491,11 +1496,11 @@ fn sync_project(
 fn sync_media(
     tx: &Transaction<'_>,
     dir: &Path,
-    old: Option<&SharedVec<Media>>,
-    new: &SharedVec<Media>,
+    old: Option<&MediaPool>,
+    new: &MediaPool,
 ) -> Result<()> {
     if let Some(old) = old {
-        if SharedVec::ptr_eq(old, new) || old == new {
+        if old == new {
             return Ok(());
         }
         let keep: HashSet<&str> = new.iter().map(|m| m.id.as_str()).collect();
@@ -1566,7 +1571,7 @@ fn timeline_sheet<'a>(
     p: &'a Project,
     t: &'a Timeline,
 ) -> (
-    &'a SharedVec<Track>,
+    &'a Tracks,
     &'a Marks,
     &'a Vec<Marker>,
     &'a SharedVec<SubtitleTrack>,
@@ -1662,10 +1667,7 @@ fn sync_timelines(
     Ok(())
 }
 
-fn compound_sheet<'a>(
-    p: &'a Project,
-    k: &'a Compound,
-) -> (&'a SharedVec<Track>, &'a Marks, &'a Vec<Marker>) {
+fn compound_sheet<'a>(p: &'a Project, k: &'a Compound) -> (&'a Tracks, &'a Marks, &'a Vec<Marker>) {
     if p.checked_out_compound() == Some(k.id.as_str()) {
         (&p.tracks, &p.marks, &p.markers)
     } else {
@@ -1746,7 +1748,7 @@ fn sync_compounds(
     Ok(())
 }
 
-fn upsert_track(tx: &Transaction<'_>, owner: &str, ord: usize, tr: &Track) -> Result<()> {
+fn upsert_track(tx: &Transaction<'_>, owner: &str, ord: usize, tr: TrackView<'_>) -> Result<()> {
     let row = TrackRow::of(tr);
     let kind = match tr.kind {
         TrackKind::Video => "video",
@@ -1769,16 +1771,14 @@ fn layer_row(track: &str, k: usize) -> String {
 fn sync_layers(
     tx: &Transaction<'_>,
     owner: &str,
-    old: Option<&Track>,
-    new: &Track,
+    old: Option<TrackView<'_>>,
+    new: TrackView<'_>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
     let had = old.map_or(0, |t| t.layers.len());
-    let none = SharedVec::new();
     for k in 0..had.max(new.layers.len()) {
         let id = layer_row(&new.id, k);
-        let was = old.and_then(|t| t.layers.get(k));
-        let now = new.layers.get(k).unwrap_or(&none);
+        let (was, now) = (old.and_then(|t| t.row(k + 1)), new.row(k + 1));
         sync_clips(tx, owner, &id, was, now, blob_hashes)?;
     }
     Ok(())
@@ -1787,15 +1787,15 @@ fn sync_layers(
 fn sync_tracks(
     tx: &Transaction<'_>,
     owner: &str,
-    old: Option<&SharedVec<Track>>,
-    new: &SharedVec<Track>,
+    old: Option<&Tracks>,
+    new: &Tracks,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
     if let Some(old) = old {
-        if SharedVec::ptr_eq(old, new) {
+        if old.same(new) {
             return Ok(());
         }
-        let keep: HashSet<&str> = new.iter().map(|t| t.id.as_str()).collect();
+        let keep: HashSet<&str> = new.iter().map(|t| t.head.id.as_str()).collect();
         for t in old {
             if !keep.contains(t.id.as_str()) {
                 tx.execute(
@@ -1815,10 +1815,10 @@ fn sync_tracks(
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
-        let old_map: HashMap<&str, (usize, &Track)> = old
+        let old_map: HashMap<&str, (usize, TrackView<'_>)> = old
             .iter()
             .enumerate()
-            .map(|(i, t)| (t.id.as_str(), (i, t)))
+            .map(|(i, t)| (t.head.id.as_str(), (i, t)))
             .collect();
         for (ord, new_tr) in new.iter().enumerate() {
             let old_entry = old_map.get(new_tr.id.as_str()).copied();
@@ -1831,8 +1831,8 @@ fn sync_tracks(
                 tx,
                 owner,
                 &new_tr.id,
-                old_entry.map(|(_, t)| &t.clips),
-                &new_tr.clips,
+                old_entry.map(|(_, t)| t.clips),
+                Some(new_tr.clips),
                 blob_hashes,
             )?;
             sync_layers(tx, owner, old_entry.map(|(_, t)| t), new_tr, blob_hashes)?;
@@ -1841,7 +1841,7 @@ fn sync_tracks(
     }
     for (ord, new_tr) in new.iter().enumerate() {
         upsert_track(tx, owner, ord, new_tr)?;
-        sync_clips(tx, owner, &new_tr.id, None, &new_tr.clips, blob_hashes)?;
+        sync_clips(tx, owner, &new_tr.id, None, Some(new_tr.clips), blob_hashes)?;
         sync_layers(tx, owner, None, new_tr, blob_hashes)?;
     }
     Ok(())
@@ -1851,14 +1851,16 @@ fn sync_clips(
     tx: &Transaction<'_>,
     owner: &str,
     track_id: &str,
-    old: Option<&SharedVec<Clip>>,
-    new: &SharedVec<Clip>,
+    old: Option<Clips<'_>>,
+    new: Option<Clips<'_>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
+    let same = |old: Clips<'_>| new.is_some_and(|new| old.same(&new));
+    if old.is_some_and(same) {
+        return Ok(());
+    }
+    let new: Vec<&Clip> = new.into_iter().flatten().collect();
     if let Some(old) = old {
-        if SharedVec::ptr_eq(old, new) {
-            return Ok(());
-        }
         let keep: HashSet<&str> = new.iter().map(|c| c.id.as_str()).collect();
         {
             let mut del = tx
@@ -1876,10 +1878,11 @@ fn sync_clips(
             .enumerate()
             .map(|(i, c)| (c.id.as_str(), (i, c)))
             .collect();
-        for (ord, new_c) in new.iter().enumerate() {
+        let same = |a: &Clip, b: &Clip| std::ptr::eq(a, b) || a == b;
+        for (ord, &new_c) in new.iter().enumerate() {
             match old_map.get(new_c.id.as_str()).copied() {
-                Some((old_ord, old_c)) if old_ord == ord && old_c == new_c => {}
-                Some((_, old_c)) if old_c == new_c => {
+                Some((old_ord, old_c)) if old_ord == ord && same(old_c, new_c) => {}
+                Some((_, old_c)) if same(old_c, new_c) => {
                     tx.prepare_cached(
                         "UPDATE clips SET ord = ?1 WHERE owner = ?2 AND track_id = ?3 AND id = ?4",
                     )
@@ -2636,7 +2639,7 @@ fn map_change(change: &mut Change, map: &impl Fn(&mut String)) {
 
 pub(crate) fn relativize_project(project: &mut Project, dir: &Path) {
     relativize_settings(&mut project.settings, dir);
-    for m in &mut project.media {
+    for m in project.media.iter_mut() {
         relativize_media(m, dir);
     }
 }
@@ -2692,7 +2695,7 @@ pub(crate) fn resolve_paths(project: &mut Project, dir: &Path) {
     let Project {
         media, settings, ..
     } = project;
-    for m in media {
+    for m in media.iter_mut() {
         resolve_path(&mut m.path, dir);
         if let Some(lut) = m.input_lut.as_mut() {
             resolve_path(lut, dir);
@@ -2943,12 +2946,15 @@ mod tests {
         let dir = crate::dirs::canonical(tmp.path()).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut project = fixture.editor.project().clone();
-        project.media[0].path = dir.join("1.mp4");
+        project.media.get_mut("m1").unwrap().path = dir.join("1.mp4");
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
         let mut editor = store.load().unwrap();
         store.save(&mut editor).unwrap();
-        assert_eq!(editor.project().media[0].path, dir.join("1.mp4"));
+        assert_eq!(
+            editor.project().media("m1").unwrap().path,
+            dir.join("1.mp4")
+        );
     }
 
     #[test]
@@ -3007,11 +3013,10 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks[0].clips = vec![
+        proj.tracks.clips_mut(0).replace(vec![
             motion_clip("c1", 0, samples.clone()),
             motion_clip("c2", 20, samples),
-        ]
-        .into();
+        ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let (count, row_data): (i64, String) = store
@@ -3035,11 +3040,10 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks[0].clips = vec![
+        proj.tracks.clips_mut(0).replace(vec![
             motion_clip("c1", 0, samples.clone()),
             motion_clip("c2", 20, samples),
-        ]
-        .into();
+        ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let mut ed = store.load().unwrap();
@@ -3086,7 +3090,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media[0].path = a.join("clip.mp4");
+        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         add_bin(&store, "scenes");
@@ -3097,7 +3101,7 @@ mod tests {
         let moved = Store::open(&path_b).unwrap().load().unwrap();
         assert_eq!(
             (
-                moved.project().media[0].path.clone(),
+                moved.project().media("m1").unwrap().path.clone(),
                 moved.project().bins.clone(),
                 moved.history_counts()
             ),
@@ -3110,7 +3114,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks[0].clips = vec![motion_clip("c1", 0, sample_path())].into();
+        proj.tracks
+            .clips_mut(0)
+            .replace(vec![motion_clip("c1", 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         store
@@ -3157,7 +3163,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks[0].clips = vec![motion_clip("c1", 0, sample_path())].into();
+        proj.tracks
+            .clips_mut(0)
+            .replace(vec![motion_clip("c1", 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let mut ed = store.load().unwrap();
@@ -3181,7 +3189,12 @@ mod tests {
             })
             .unwrap();
         let reloaded = store.load().unwrap();
-        let comp = reloaded.project().tracks[0].clips[0]
+        let comp = reloaded
+            .project()
+            .tracks
+            .at(0)
+            .clips
+            .at(0)
             .picture
             .as_deref()
             .unwrap()
@@ -3229,7 +3242,7 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media[0].path = a.join("clip.mp4");
+        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         store.close();
@@ -3244,7 +3257,7 @@ mod tests {
         assert_eq!(
             (
                 moved.project().settings.ripple_on,
-                moved.project().media[0].path.clone()
+                moved.project().media("m1").unwrap().path.clone()
             ),
             (true, b.join("clip.mp4"))
         );
@@ -3259,7 +3272,7 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media[0].path = a.join("clip.mp4");
+        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         let mut env = FakeEnv::default();
@@ -3283,7 +3296,10 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved.apply(undo, &FakeEnv::default(), None).unwrap();
-        assert_eq!(moved.project().media[0].path, b.join("clip.mp4"));
+        assert_eq!(
+            moved.project().media("m1").unwrap().path,
+            b.join("clip.mp4")
+        );
     }
 
     #[test]
@@ -3379,7 +3395,7 @@ mod tests {
             }
             .into(),
         );
-        proj.tracks[0].clips = vec![clip].into();
+        proj.tracks.clips_mut(0).replace(vec![clip]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let (blobs, raw_clip): (i64, String) = store
@@ -3394,7 +3410,12 @@ mod tests {
             })
             .unwrap();
         let loaded = store.load().unwrap();
-        let frames = &loaded.project().tracks[0].clips[0]
+        let frames = &loaded
+            .project()
+            .tracks
+            .at(0)
+            .clips
+            .at(0)
             .picture
             .as_deref()
             .unwrap()

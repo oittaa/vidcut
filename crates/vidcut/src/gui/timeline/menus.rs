@@ -96,11 +96,10 @@ impl Workspace {
         };
         let join = |q: &Project, e: &EditSel| {
             let t = q.track(&e.track.id())?;
-            let clips = t
-                .clips
-                .iter()
-                .filter(|c| c.end() == e.at || c.start == e.at);
-            let clips: Vec<String> = clips.map(|c| c.id.clone()).collect();
+            let clips = [t.clips.ending(e.at), t.clips.starting(e.at)];
+            let clips: Vec<String> = (clips.into_iter().flatten())
+                .map(|c| c.id.clone())
+                .collect();
             Some(json!({ "at": e.at, "clips": clips }))
         };
         let mut q = (*p).clone();
@@ -143,7 +142,7 @@ impl Workspace {
 
     pub(super) fn click_clip(&mut self, id: &str, mods: egui::Modifiers, p: &Project) {
         self.timeline.gap = None;
-        let mut sel = self.snap.selection.clips.clone();
+        let mut sel = self.snap.selection.clips.to_vec();
         if mods.command {
             match sel.iter().position(|c| c == id) {
                 Some(i) => {
@@ -156,15 +155,9 @@ impl Workspace {
             && let Some((ti, _)) = p.find_clip(id)
             && let Some(t) = p.tracks.get(ti)
         {
-            let ids: Vec<&str> = t.clips.iter().map(|c| c.id.as_str()).collect();
-            if let (Some(a), Some(b)) = (
-                ids.iter().position(|c| *c == last),
-                ids.iter().position(|c| *c == id),
-            ) {
-                sel = ids[a.min(b)..=a.max(b)]
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect();
+            if let (Some(a), Some(b)) = (t.index_of(&last), t.index_of(id)) {
+                let between = t.clips.part(a.min(b)..a.max(b) + 1);
+                sel = between.iter().map(|c| c.id.clone()).collect();
             }
         } else if !sel.iter().any(|c| c == id) {
             sel = vec![id.to_string()];
@@ -248,7 +241,7 @@ impl Workspace {
             ui.separator();
         }
         let clips = if self.snap.selection.clips.contains(&c.id) {
-            self.snap.selection.clips.clone()
+            self.snap.selection.clips.to_vec()
         } else {
             vec![c.id.clone()]
         };

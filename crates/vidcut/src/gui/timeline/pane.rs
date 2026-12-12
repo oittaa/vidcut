@@ -1,3 +1,4 @@
+use super::drawing::{Same, Scene};
 use super::geometry::Heights;
 use super::geometry::Hit;
 use super::geometry::NEW_TRACK_STRIP;
@@ -5,9 +6,9 @@ use super::geometry::Rows;
 use super::geometry::Scale;
 use super::geometry::hit_rows;
 use super::gesture::Gesture;
-use super::paint::Assets;
 use super::paint::Look;
 use crate::gui::theme;
+use crate::gui::tiles::Tiles;
 use crate::gui::workspace::Workspace;
 use crate::gui::workspace::dim;
 use eframe::egui;
@@ -20,12 +21,10 @@ use eframe::egui::Sense;
 use eframe::egui::pos2;
 use eframe::egui::vec2;
 use serde_json::json;
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_core::model::Project;
-use vidcut_core::model::Track;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops;
 use vidcut_core::ops::Edge;
 use vidcut_core::ops::MAIN;
@@ -34,7 +33,6 @@ use vidcut_core::request::ClipView;
 use vidcut_core::request::EditTool;
 use vidcut_core::request::Page;
 
-use super::cues;
 use super::edit_points::{SentTrim, Side, audio_edge, blade_at};
 use super::edits;
 use super::geometry;
@@ -117,9 +115,8 @@ impl Workspace {
             Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => clips.clone(),
             Some(Gesture::Roll { outgoing, .. }) => {
                 let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
-                    let t = &p.tracks[ti];
-                    let end = t.clips[ci].end();
-                    t.clips.iter().find(|c| c.start == end)
+                    let t = p.tracks.at(ti);
+                    t.clips.starting(t.clips[ci].end())
                 });
                 std::iter::once(outgoing.clone())
                     .chain(incoming.map(|c| c.id.clone()))
@@ -401,12 +398,12 @@ impl Workspace {
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
         let edit_rows = self.effects_page.page == Page::Edit;
-        let cut_rows = |t: &Track| match t.kind {
+        let cut_rows = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => LOWER_ROWS[2],
             _ if t.id == MAIN => LOWER_ROWS[0],
             _ => LOWER_ROWS[1],
         };
-        let edit_height = |t: &Track| self.row_height(t);
+        let edit_height = |t: TrackView<'_>| self.row_height(t);
         let rows_area = Rect::from_min_max(
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
@@ -471,23 +468,8 @@ impl Workspace {
         } else {
             &[]
         };
-        let placed = self.timeline.placed_for(&drawn_arc);
-        let none = Vec::new();
-        let placed_on = |t: &Track| placed.get(&t.id).unwrap_or(&none);
-        let pool_index = self.timeline.pool_for(&drawn_arc);
-        let pool = paint::Pool::new(drawn, &pool_index);
         let tiles = self.tiles.take();
-        let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
-        let transcribed = self.snap.transcribed.clone();
         let title_thumbs = self.title_thumbs.prepare(ui.ctx(), &drawn_arc);
-        let chosen_keys = self.timeline.keys.clone();
-        let audio_trim = self.audio_trim(drawn);
-        let empty_sync = HashMap::new();
-        let sync_arc = match self.effects_page.page {
-            Page::Cut => None,
-            _ => Some(self.timeline.sync_for(&drawn_arc)),
-        };
-        let sync: &HashMap<String, i64> = sync_arc.as_deref().unwrap_or(&empty_sync);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
             Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
@@ -495,7 +477,6 @@ impl Workspace {
             }
             _ => None,
         };
-        let elastic_view = self.elastic_clip(drawn).map(str::to_string);
         let hovered_media = self
             .pool_hovered_media
             .clone()
@@ -503,27 +484,6 @@ impl Workspace {
                 Some(super::super::workspace::PoolHover::Media(id, _)) => Some(id.clone()),
                 _ => None,
             });
-        let assets = Assets {
-            waveforms: &waveforms,
-            tiles: tiles.as_ref(),
-            missing: &missing,
-            transcribed: &transcribed,
-            pool,
-            titles: &title_thumbs,
-            keys: &chosen_keys,
-            audio_trim: &audio_trim,
-            sync,
-            pointer,
-            fading: fading.as_deref(),
-            elastic_view: elastic_view.as_deref(),
-            hovered_media: hovered_media.as_deref(),
-        };
-        let overview = Assets {
-            audio_trim: &[],
-            pointer: None,
-            fading: None,
-            ..assets
-        };
         let look = self.look();
         let preview_mark = (self.preview_mark(drawn))
             .map(|(_, i)| i)
@@ -534,33 +494,45 @@ impl Workspace {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
-        let chosen = match self.linked_selection() {
-            true => {
-                profiling::scope!("linked_selection");
-                ops::linked::with_ties(drawn, &self.snap.selection.clips)
-            }
-            false => self.snap.selection.clips.clone(),
-        };
-        let selected: HashSet<&str> = chosen.iter().map(String::as_str).collect();
-        let picked_cues: HashSet<&str> = self
-            .snap
-            .selection
-            .cues
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let typing: Vec<(&str, &str)> = self
-            .timeline
-            .cue_landings
-            .iter()
+        let typing: Vec<(String, String)> = (self.timeline.cue_landings.iter())
             .map(crate::gui::subtitles::Landing::cue_text)
-            .chain(
-                self.timeline
-                    .cue_dialog
-                    .as_ref()
-                    .map(|d| (d.cue.as_str(), d.text.as_str())),
-            )
+            .chain((self.timeline.cue_dialog.as_ref()).map(|d| (d.cue.as_str(), d.text.as_str())))
+            .map(|(cue, text)| (cue.to_string(), text.to_string()))
             .collect();
+        let scene = Scene {
+            project: Same(drawn_arc.clone()),
+            rows: layout.lower.clone(),
+            scale: lower_scale,
+            looks: (layout.lower.rows.iter())
+                .map(|row| Look {
+                    clip_view: match look.clip_view == ClipView::ColorStrip
+                        || row.rect.rect.height() >= PICTURES_LEAST
+                    {
+                        true => look.clip_view,
+                        false => ClipView::None,
+                    },
+                    durations: look.durations && row.rect.rect.height() >= 40.0,
+                    target: self.is_target(&row.track),
+                    ..look
+                })
+                .collect(),
+            compact: false,
+            selection: self.snap.selection.clone(),
+            linked: self.linked_selection(),
+            typing,
+            waveforms: Same(self.snap.waveforms.clone()),
+            titles: Same(title_thumbs),
+            missing: Same(self.snap.missing.clone()),
+            transcribed: Same(self.snap.transcribed.clone()),
+            tiles: tiles.as_ref().map_or(0, Tiles::changes),
+            keys: self.timeline.keys.clone(),
+            audio_trim: self.audio_trim(drawn),
+            sync: self.effects_page.page != Page::Cut,
+            fading,
+            elastic_view: self.elastic_clip(drawn).map(str::to_string),
+            hovered_media,
+            theme: Same(self.snap.theme.clone()),
+        };
         if !one {
             profiling::scope!("overview");
             let painter = ui.painter_at(upper_rect);
@@ -574,46 +546,28 @@ impl Workspace {
                 true,
             );
             paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
-            for row in &layout.upper.rows {
-                if let Some(s) = drawn.subtitle_track(&row.track) {
-                    cues::paint_track(
-                        &painter,
-                        &row.rect,
-                        &upper_scale,
-                        s,
-                        &drawn.speakers,
-                        &picked_cues,
-                        true,
-                        &typing,
-                    );
-                    continue;
-                }
-                let Some(t) = drawn.track(&row.track) else {
-                    continue;
-                };
-                let compact = Look {
-                    clip_view: ClipView::None,
-                    waveforms: false,
-                    durations: false,
-                    fades: false,
-                    lanes: false,
-                    names: look.names && row.track == MAIN,
-                    target: self.is_target(&row.track),
-                    ..look
-                };
-                paint::track(
-                    &painter,
-                    &row.rect,
-                    &upper_scale,
-                    drawn,
-                    t,
-                    &selected,
-                    &overview,
-                    compact,
-                    placed_on(t),
-                    &layout.upper.bands,
-                );
-            }
+            let overview = Scene {
+                rows: layout.upper.clone(),
+                scale: upper_scale,
+                looks: (layout.upper.rows.iter())
+                    .map(|row| Look {
+                        clip_view: ClipView::None,
+                        waveforms: false,
+                        durations: false,
+                        fades: false,
+                        lanes: false,
+                        names: look.names && row.track == MAIN,
+                        target: self.is_target(&row.track),
+                        ..look
+                    })
+                    .collect(),
+                compact: true,
+                tiles: 0,
+                audio_trim: Vec::new(),
+                fading: None,
+                ..scene.clone()
+            };
+            (self.timeline.overview).show(&painter, &overview, tiles.as_ref(), None);
             self.paint_boring(&painter, &layout.upper, &upper_scale, drawn);
             self.paint_silence(&painter, &layout.upper, &upper_scale, drawn);
             if let Some(m) = &marks {
@@ -702,47 +656,7 @@ impl Workspace {
                     job.state == crate::live::JobState::Paused,
                 );
             }
-            for row in &layout.lower.rows {
-                if let Some(s) = drawn.subtitle_track(&row.track) {
-                    cues::paint_track(
-                        &painter,
-                        &row.rect,
-                        &lower_scale,
-                        s,
-                        &drawn.speakers,
-                        &picked_cues,
-                        false,
-                        &typing,
-                    );
-                    continue;
-                }
-                let Some(t) = drawn.track(&row.track) else {
-                    continue;
-                };
-                let look = Look {
-                    clip_view: match look.clip_view == ClipView::ColorStrip
-                        || row.rect.rect.height() >= PICTURES_LEAST
-                    {
-                        true => look.clip_view,
-                        false => ClipView::None,
-                    },
-                    durations: look.durations && row.rect.rect.height() >= 40.0,
-                    target: self.is_target(&row.track),
-                    ..look
-                };
-                paint::track(
-                    &painter,
-                    &row.rect,
-                    &lower_scale,
-                    drawn,
-                    t,
-                    &selected,
-                    &assets,
-                    look,
-                    placed_on(t),
-                    &layout.lower.bands,
-                );
-            }
+            (self.timeline.tracks_drawn).show(&painter, &scene, tiles.as_ref(), pointer);
             if audio_page {
                 self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
             }
@@ -826,6 +740,7 @@ impl Workspace {
             ui.painter_at(strip)
                 .rect_filled(gutter, 0.0, theme::colors().panel_dark);
             let hbar = Rect::from_min_max(pos2(content.left(), strip.top()), strip.max);
+            let assets = scene.assets(tiles.as_ref(), pointer);
             self.horizontal_scrollbar(ui, (hbar, content), &lower_scale, drawn, glided, &assets);
             ui.advance_cursor_after_rect(strip);
         }

@@ -2304,7 +2304,7 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
 fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
     match p.clip_compound(c) {
         Some(k) => {
-            for inner in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+            for inner in p.compound_tracks(k).iter().flat_map(|t| t.clips) {
                 inside(p, inner, all);
             }
         }
@@ -2324,7 +2324,7 @@ pub fn stabilizable(
     set: &StabilizationSet,
 ) -> Result<(Vec<crate::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let media = steadies(p, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
@@ -2339,7 +2339,7 @@ pub fn stabilized(
     s: crate::stabilize::Steadied,
 ) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.stabilization = Some(Stabilization {
         made: Some(s.made),
@@ -2358,7 +2358,7 @@ pub fn stabilized(
 
 pub fn reframable(p: &Project, id: &str) -> Result<crate::model::Media> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     takes(p, ti, c)?;
     let media = p
         .media(&c.media)
@@ -2373,7 +2373,7 @@ pub fn reframable(p: &Project, id: &str) -> Result<crate::model::Media> {
 
 pub fn reframed(p: &mut Project, id: &str, moved: crate::reframe::Moved) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let frames = c.duration.max(1) as f64;
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.position_y_keys = crate::keyframes::y_keys(&moved.keys, &moved.y);
@@ -2428,7 +2428,7 @@ pub(super) fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
             c.id
         )));
     }
-    if !c.video || p.tracks[ti].kind != TrackKind::Video {
+    if !c.video || p.tracks.at(ti).kind != TrackKind::Video {
         return Err(Error::invalid(format!("{} has no picture", c.id)));
     }
     Ok(())
@@ -2573,7 +2573,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
     let mut missed = false;
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         takes(p, ti, c)?;
         if change.stabilization.is_some() {
             steadies(p, ti, c)?;
@@ -2663,7 +2663,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
         }
         applied = true;
         let picture = checked(&picture)?;
-        p.tracks[ti].clips[ci].picture = picture;
+        p.tracks.clip_mut(ti, ci).picture = picture;
     }
     if !applied {
         return Err(if missed {
@@ -2678,7 +2678,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
 pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Result<()> {
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &mut p.tracks[ti].clips[ci];
+        let mut c = p.tracks.clip_mut(ti, ci);
         let Some(old) = c.picture.take() else {
             continue;
         };
@@ -2824,7 +2824,7 @@ pub fn shown(c: &Clip) -> Value {
 
 pub fn lens_analyzable(p: &Project, id: &str) -> Result<Vec<crate::model::Media>> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     steadies(p, ti, c).map_err(|_| {
         Error::invalid(format!(
             "{id} takes no Lens Correction analysis: only a clip of a file or a compound clip does"
@@ -2834,7 +2834,7 @@ pub fn lens_analyzable(p: &Project, id: &str) -> Result<Vec<crate::model::Media>
 
 pub fn lens_analyzed(p: &mut Project, id: &str, distortion: f64, at: Option<i64>) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.lens_correction_off = false;
@@ -3009,7 +3009,7 @@ pub fn get(p: &Project, id: &str) -> Result<Value> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     takes(p, ti, c)?;
     Ok(shown(c))
 }
@@ -3269,7 +3269,7 @@ mod tests {
             .unwrap_or_default();
         pic_with_comp.composition = Some(comp);
         let (ti, ci) = super::locate(&with_comp, &cid).unwrap();
-        with_comp.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(pic_with_comp));
+        with_comp.tracks.clip_mut(ti, ci).picture = Some(crate::shared::Shared::new(pic_with_comp));
         let looks_comp = crate::editor::lens_looks(&with_comp, &at_five, Some(5));
         assert_eq!(looks_comp.len(), 1);
         assert_eq!(looks_comp[0].2, 45);

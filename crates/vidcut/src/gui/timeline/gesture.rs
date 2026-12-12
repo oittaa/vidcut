@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -6,7 +7,7 @@ use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media,
-    PictureTransition, Project, SoundFade, Speed, Track, TrackKind,
+    PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
@@ -15,9 +16,9 @@ use vidcut_core::validate::GAIN;
 
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
-    Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
-    hit_rows, in_drop_row, is_subtitle, level_at, sound_band, transition_over, transition_span,
-    volume_gain, volume_level, volume_span, volume_y,
+    Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, edit_near, fade_gain, fade_span, hit_rows,
+    in_drop_row, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
+    volume_level, volume_span, volume_y,
 };
 use super::{EditSel, Side, TrackRef};
 
@@ -338,7 +339,7 @@ impl Preview {
             moved.marks = m.clone();
         }
         if let Some((id, marks)) = &self.source_marks
-            && let Some(m) = moved.media.iter_mut().find(|m| &m.id == id)
+            && let Some(m) = moved.media.get_mut(id)
         {
             m.marks = marks.clone();
         }
@@ -349,21 +350,21 @@ impl Preview {
         }
         for (id, gain) in self.gains.iter().flat_map(|g| &g.clips) {
             if let Some((ti, ci)) = moved.find_clip(id)
-                && let Some(a) = moved.tracks[ti].clips[ci].audio.as_mut()
+                && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_db = *gain;
             }
         }
         for (id, keys) in self.gains.iter().flat_map(|g| &g.keys) {
             if let Some((ti, ci)) = moved.find_clip(id)
-                && let Some(a) = moved.tracks[ti].clips[ci].audio.as_mut()
+                && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_keys.clone_from(keys);
             }
         }
         if let Some(f) = &self.fades
             && let Some((ti, ci)) = moved.find_clip(&f.clip)
-            && let Some(a) = moved.tracks[ti].clips[ci].audio.as_mut()
+            && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
         {
             a.fade_in = f.fade_in;
             a.fade_out = f.fade_out;
@@ -385,7 +386,7 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn v1(&self) -> Option<&Track> {
+    fn v1(&self) -> Option<TrackView<'_>> {
         self.project.track(MAIN)
     }
 
@@ -393,10 +394,10 @@ impl Ctx<'_> {
         self.project.clip(id)
     }
 
-    fn track_of(&self, id: &str) -> Option<&Track> {
+    fn track_of(&self, id: &str) -> Option<TrackView<'_>> {
         self.project
             .find_clip(id)
-            .map(|(ti, _)| &self.project.tracks[ti])
+            .map(|(ti, _)| self.project.tracks.at(ti))
     }
 
     fn source_range(&self, c: &Clip) -> Range<i64> {
@@ -797,7 +798,7 @@ impl Drag {
         }
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.clips.iter().position(|x| x.id == c.id).unwrap_or(0);
+            let i = t.index_of(&c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -875,7 +876,7 @@ impl Drag {
         };
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.clips.iter().position(|x| x.id == c.id).unwrap_or(0);
+            let i = t.index_of(&c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -1754,7 +1755,7 @@ fn source_preview(
         let audio = ctx.project.tracks_of(TrackKind::Audio);
         dest = audio
             .first()
-            .map_or("A1".to_string(), |&i| ctx.project.tracks[i].id.clone());
+            .map_or("A1".to_string(), |&i| ctx.project.tracks.at(i).id.clone());
     }
     if ctx.edit_page {
         return page_drop(ctx, (pos, keys), items, dest);
@@ -2281,7 +2282,7 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
     let (Some(t), Some(a)) = (ctx.track_of(outgoing), ctx.clip(outgoing)) else {
         return Preview::default();
     };
-    let Some(b) = t.clips.iter().find(|c| c.start == a.end()) else {
+    let Some(b) = t.clips.starting(a.end()) else {
         return Preview::default();
     };
     let (target, snapped) = ctx.snapped(target);
@@ -2520,6 +2521,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     } else {
         (Vec::new(), Vec::new())
     };
+    let kept: HashSet<String> = clips.iter().cloned().collect();
     for row in &ctx.rows.rows {
         if let Some(t) = ctx.project.subtitle_track(&row.track) {
             for (c, r) in super::cues::placed(t, &ctx.scale, row.rect.rect) {
@@ -2535,9 +2537,9 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
         if !rect.intersects(row.rect.rect) {
             continue;
         }
-        for c in &t.clips[clips_in(t, a, b)] {
+        for c in t.clips.within(a, b) {
             let (x0, x1) = (ctx.scale.xf(c.start), ctx.scale.xf(c.end()));
-            if x0 < rect.right() && rect.left() < x1 && !clips.contains(&c.id) {
+            if x0 < rect.right() && rect.left() < x1 && !kept.contains(&c.id) {
                 clips.push(c.id.clone());
             }
         }
@@ -2560,7 +2562,9 @@ fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
         if !rect.intersects(row.rect.rect) {
             continue;
         }
-        let mut cuts: Vec<i64> = t.clips.iter().flat_map(|c| [c.start, c.end()]).collect();
+        let (a, b) = ctx.scale.visible(rect.left(), rect.right());
+        let near = t.clips.within(a - 1, b + 1);
+        let mut cuts: Vec<i64> = near.iter().flat_map(|c| [c.start, c.end()]).collect();
         cuts.sort_unstable();
         cuts.dedup();
         for at in cuts {
@@ -2584,7 +2588,9 @@ fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
-    use vidcut_core::model::{AudioInfo, Marks, Media, MediaInfo, Settings, TrackKind, VideoInfo};
+    use vidcut_core::model::{
+        AudioInfo, Marks, Media, MediaInfo, Settings, Track, TrackKind, VideoInfo,
+    };
     use vidcut_core::time::Rational;
 
     use super::*;
@@ -2709,15 +2715,19 @@ mod tests {
         });
         p.media.push(media("m1", 500));
         p.media.push(media("m2", 300));
-        p.tracks[0] = Track {
-            clips: vec![
-                clip("c1", 0, 100, 0),
-                clip("c2", 100, 50, 200),
-                clip("c3", 150, 100, 300),
-            ]
-            .into(),
-            ..Track::new("V1", TrackKind::Video)
-        };
+        p.tracks.remove(0);
+        p.tracks.insert(
+            0,
+            Track {
+                clips: vec![
+                    clip("c1", 0, 100, 0),
+                    clip("c2", 100, 50, 200),
+                    clip("c3", 150, 100, 300),
+                ]
+                .into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+        );
         p
     }
 
@@ -3145,8 +3155,8 @@ mod tests {
 
     fn audio_world() -> World {
         let mut w = World::new();
-        let mut a1 = clip("a1", 0, 100, 0);
-        let mut a2 = clip("a2", 100, 100, 200);
+        let mut a1 = clip("c11", 0, 100, 0);
+        let mut a2 = clip("c12", 100, 100, 200);
         a1.video = false;
         a1.audio = Some(vidcut_core::model::ClipAudio::of(0));
         a2.video = false;
@@ -3279,10 +3289,10 @@ mod tests {
     fn linked_audio_transition_beats_audio_edit_outside_roll_and_respects_lock() {
         use super::super::geometry::{fade_edge_at, transition_at};
         let mut w = audio_world();
-        w.p.track_mut("V1").unwrap().clips[0].link = Some(1);
-        w.p.track_mut("A1").unwrap().clips[0].link = Some(1);
-        w.p.track_mut("V1").unwrap().clips[1].link = Some(2);
-        w.p.track_mut("A1").unwrap().clips[1].link = Some(2);
+        for (id, link) in [("c1", 1), ("c11", 1), ("c2", 2), ("c12", 2)] {
+            let (ti, ci) = w.p.find_clip(id).unwrap();
+            w.p.tracks.clip_mut(ti, ci).link = Some(link);
+        }
         w.rows.bands = super::super::geometry::Bands::of(&w.p);
         let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
         vidcut_core::ops::dissolve(

@@ -197,6 +197,8 @@ pub struct Tiles {
     epochs: HashMap<String, u64>,
     thumbs_ready: HashSet<String>,
     clock: u64,
+    changes: u64,
+    waiting: bool,
     bytes: usize,
     budget: usize,
     disk: bool,
@@ -221,6 +223,8 @@ impl Tiles {
             epochs: HashMap::new(),
             thumbs_ready: HashSet::new(),
             clock: 0,
+            changes: 0,
+            waiting: false,
             bytes: 0,
             budget: MEMORY,
             disk: false,
@@ -240,6 +244,14 @@ impl Tiles {
         };
         tiles.set_prefs(prefs);
         tiles
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting
     }
 
     pub fn set_prefs(&mut self, prefs: &Thumbnails) {
@@ -280,6 +292,7 @@ impl Tiles {
             .cloned()
             .collect();
         if !newly_ready.is_empty() {
+            self.changes += 1;
             let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
             let mut strips = self.strips.borrow_mut();
             for id in &newly_ready {
@@ -330,6 +343,7 @@ impl Tiles {
                 ),
                 egui::TextureOptions::LINEAR,
             );
+            self.changes += 1;
             let bytes = image.rgba.len();
             let avg = average_rgb(&image);
             let kept = Kept {
@@ -613,6 +627,7 @@ impl Tiles {
         }
         let asked = std::mem::take(self.asked.get_mut());
         let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        self.waiting = asked.iter().any(|j| !w.failed.contains(&j.key));
         let mut seen = HashSet::new();
         let mut jobs: Vec<Job> = asked
             .into_iter()
@@ -630,6 +645,7 @@ impl Tiles {
     }
 
     fn forget(&mut self, media: &str) {
+        self.changes += 1;
         *self.epochs.entry(media.to_string()).or_default() += 1;
         self.thumbs_ready.remove(media);
         self.strips.borrow_mut().remove(media);

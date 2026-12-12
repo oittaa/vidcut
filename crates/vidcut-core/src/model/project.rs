@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -20,8 +20,8 @@ pub struct Project {
     pub rev: u64,
     pub edited: Option<u64>,
     pub settings: Settings,
-    pub media: SharedVec<Media>,
-    pub tracks: SharedVec<Track>,
+    pub media: MediaPool,
+    pub tracks: Tracks,
     pub compounds: SharedVec<Compound>,
     pub nested: SharedVec<Compound>,
     pub compound_path: Vec<OpenCompound>,
@@ -56,7 +56,7 @@ pub struct ProjectFile {
     pub edited: Option<u64>,
     pub settings: Settings,
     /// The media, in pool order.
-    pub media: Vec<Media>,
+    pub media: MediaPool,
     /// The timelines, in the order they were made. Left out when there are
     /// none.
     #[serde(default)]
@@ -121,7 +121,7 @@ struct ProjectOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     edited: Option<u64>,
     settings: &'a Settings,
-    media: &'a [Media],
+    media: &'a MediaPool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     timelines: Vec<TimelineOut<'a>>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -197,8 +197,8 @@ impl From<ProjectFile> for Project {
             rev: f.rev,
             edited: f.edited,
             settings: f.settings,
-            media: f.media.into(),
-            tracks: SharedVec::new(),
+            media: f.media,
+            tracks: Tracks::default(),
             compounds: f.compounds.into(),
             nested: SharedVec::new(),
             compound_path: f.compound_path,
@@ -277,7 +277,7 @@ pub struct Timeline {
     #[serde(default)]
     pub offline_ref: Option<OfflineRef>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
-    pub tracks: SharedVec<Track>,
+    pub tracks: Tracks,
     /// Timeline In/Out marks.
     #[serde(default)]
     pub marks: Marks,
@@ -527,7 +527,7 @@ struct TimelineOut<'a> {
     nested_end: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     offline_ref: Option<&'a OfflineRef>,
-    tracks: &'a [Track],
+    tracks: &'a Tracks,
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
     #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
@@ -569,7 +569,7 @@ impl Serialize for Timeline {
 
 #[derive(Clone, Copy)]
 pub struct Sheet<'a> {
-    pub tracks: &'a [Track],
+    pub tracks: &'a Tracks,
     pub marks: &'a Marks,
     pub markers: &'a [Marker],
     pub subtitles: &'a [SubtitleTrack],
@@ -1124,7 +1124,7 @@ impl Project {
             rev: 0,
             edited: None,
             settings,
-            media: SharedVec::new(),
+            media: MediaPool::default(),
             tracks: Self::fresh_tracks(),
             compounds: SharedVec::new(),
             nested: SharedVec::new(),
@@ -1163,7 +1163,7 @@ impl Project {
         }
     }
 
-    pub fn fresh_tracks() -> SharedVec<Track> {
+    pub fn fresh_tracks() -> Tracks {
         vec![Track::new("V1", TrackKind::Video)].into()
     }
 
@@ -1239,7 +1239,7 @@ impl Project {
         let angle = self
             .compound_tracks(k)
             .iter()
-            .find(|t| crate::ops::compound::plays_track(k, c, t) && c.angle.is_some())
+            .find(|t| crate::ops::compound::plays_track(k, c, *t) && c.angle.is_some())
             .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
         match angle.filter(|_| k.multicam) {
             Some(angle) => format!("{} - {angle}", k.name),
@@ -1271,7 +1271,7 @@ impl Project {
         }
     }
 
-    pub fn compound_tracks<'a>(&'a self, k: &'a Compound) -> &'a [Track] {
+    pub fn compound_tracks<'a>(&'a self, k: &'a Compound) -> &'a Tracks {
         self.compound_sheet(k).tracks
     }
 
@@ -1422,7 +1422,7 @@ impl Project {
         debug_assert!(self.timelines.is_empty());
         self.recent.insert(0, t.id.clone());
         self.timelines.push(Timeline {
-            tracks: SharedVec::new(),
+            tracks: Tracks::default(),
             ..t
         });
     }
@@ -1648,7 +1648,7 @@ impl Project {
         self.tracks
             .iter()
             .find(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id)
-            .map(|t| t.id.as_str())
+            .map(|t| t.head.id.as_str())
     }
 
     pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
@@ -1705,14 +1705,14 @@ impl Project {
 
     pub fn shown_clip(&self, playhead: i64) -> Option<&Clip> {
         for ti in self.tracks_of(TrackKind::Video).into_iter().rev() {
-            let track = &self.tracks[ti];
+            let track = &self.tracks.at(ti);
             if !track.video_enabled {
                 continue;
             }
             let Some(ci) = track.clip_at(playhead) else {
                 continue;
             };
-            let clip = &track.clips[ci];
+            let clip = track.clips.get(ci)?;
             if clip.enabled && clip.video && !clip.is_block() {
                 return Some(clip);
             }
@@ -1726,7 +1726,7 @@ impl Project {
 
     pub fn tracks_of(&self, kind: TrackKind) -> Vec<usize> {
         (0..self.tracks.len())
-            .filter(|&i| self.tracks[i].kind == kind)
+            .filter(|&i| self.tracks.at(i).kind == kind)
             .collect()
     }
 
@@ -1769,11 +1769,11 @@ impl Project {
         VcaLevel::static_of(self.vcas(), on, self.automation_on())
     }
 
-    pub fn fader_db(&self, t: &Track) -> f64 {
+    pub fn fader_db(&self, t: TrackView<'_>) -> f64 {
         t.volume_db + self.vca_level(t.vca.as_deref()).volume_db
     }
 
-    pub fn in_mix(&self, t: &Track, any_solo: bool) -> bool {
+    pub fn in_mix(&self, t: TrackView<'_>, any_solo: bool) -> bool {
         let (vca, _, _) = self.vca_static_level(t.vca.as_deref());
         t.in_mix(self.held_muted(t), vca, any_solo)
     }
@@ -1782,10 +1782,10 @@ impl Project {
         self.timeline().is_some_and(|t| t.automation)
     }
 
-    pub fn followed<'a>(&self, t: &'a Track) -> &'a crate::automation::Automation {
+    pub fn followed<'a>(&self, t: TrackView<'a>) -> &'a crate::automation::Automation {
         static NONE: crate::automation::Automation = crate::automation::Automation::NONE;
         match self.automation_on() {
-            true => &t.automation,
+            true => &t.head.automation,
             false => &NONE,
         }
     }
@@ -1798,20 +1798,20 @@ impl Project {
         }
     }
 
-    pub fn held_muted(&self, t: &Track) -> bool {
+    pub fn held_muted(&self, t: TrackView<'_>) -> bool {
         t.muted && self.followed(t).mute.is_empty()
     }
 
-    pub fn audible(&self, t: &Track, any_solo: bool) -> bool {
+    pub fn audible(&self, t: TrackView<'_>, any_solo: bool) -> bool {
         self.in_mix(t, any_solo) && !self.fader_silent(t)
     }
 
-    pub fn fader_db_at(&self, t: &Track, frame: f64) -> f64 {
+    pub fn fader_db_at(&self, t: TrackView<'_>, frame: f64) -> f64 {
         let own = self.followed(t).at(crate::automation::Param::Fader, frame);
         own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca.as_deref(), frame).volume_db
     }
 
-    pub fn audible_at(&self, t: &Track, any_solo: bool, frame: f64) -> bool {
+    pub fn audible_at(&self, t: TrackView<'_>, any_solo: bool, frame: f64) -> bool {
         let muted = self.followed(t).at(crate::automation::Param::Mute, frame) == Some(1.0);
         let vca = self.vca_level_at(t.vca.as_deref(), frame);
         self.in_mix(t, any_solo)
@@ -1820,7 +1820,7 @@ impl Project {
             && !crate::validate::fader_silent(self.fader_db_at(t, frame))
     }
 
-    pub fn fader_silent(&self, t: &Track) -> bool {
+    pub fn fader_silent(&self, t: TrackView<'_>) -> bool {
         let (vca, has_fader, _) = self.vca_static_level(t.vca.as_deref());
         if has_fader {
             return false;
@@ -1856,16 +1856,21 @@ impl Project {
         has_fader || !crate::validate::fader_silent(b.volume_db + vca.volume_db)
     }
 
-    pub fn track(&self, id: &str) -> Option<&Track> {
+    pub fn track(&self, id: &str) -> Option<TrackView<'_>> {
         self.tracks.iter().find(|t| t.id == id)
     }
 
-    pub fn track_mut(&mut self, id: &str) -> Option<&mut Track> {
-        self.tracks.iter_mut().find(|t| t.id == id)
+    pub fn track_mut(&mut self, id: &str) -> Option<&mut Head> {
+        self.tracks.heads_mut().find(|t| t.id == id)
+    }
+
+    pub fn rows_mut(&mut self, id: &str) -> Option<TrackMut<'_>> {
+        let at = self.tracks.iter().position(|t| t.id == id)?;
+        Some(self.tracks.track_mut(at))
     }
 
     pub fn media(&self, id: &str) -> Option<&Media> {
-        self.media.iter().find(|m| m.id == id)
+        self.media.get(id)
     }
 
     pub fn pool_media(&self) -> impl Iterator<Item = &Media> {
@@ -1940,7 +1945,7 @@ impl Project {
         };
         self.compound_tracks(k)
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.clips)
             .any(|c| self.clip_uses_inner(c, media, seen))
     }
 
@@ -1955,7 +1960,7 @@ impl Project {
     pub fn is_compound_used(&self, compound_id: &str) -> bool {
         let open_tl = self.checked_out_timeline();
         let open_k = self.checked_out_compound();
-        let holds = |ts: &[Track]| {
+        let holds = |ts: &Tracks| {
             ts.iter()
                 .flat_map(|t| t.every_clip())
                 .any(|c| c.compound_refs().any(|k| k == compound_id))
@@ -1999,10 +2004,6 @@ impl Project {
         })
     }
 
-    pub fn pool(&self) -> HashMap<&str, &Media> {
-        self.media.iter().map(|m| (m.id.as_str(), m)).collect()
-    }
-
     pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
         self.tracks
             .iter()
@@ -2011,41 +2012,37 @@ impl Project {
     }
 
     pub fn find_clip(&self, id: &str) -> Option<(usize, usize)> {
-        self.tracks
-            .iter()
-            .enumerate()
-            .find_map(|(ti, t)| t.clips.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
+        let at = self.tracks.find(id)?;
+        (at.layer == 0).then_some((at.track, at.clip))
     }
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
-        self.find_clip(id).map(|(t, c)| &self.tracks[t].clips[c])
+        let (ti, ci) = self.find_clip(id)?;
+        self.tracks.at(ti).clips.get(ci)
     }
 
     pub fn any_clip(&self, id: &str) -> Option<&Clip> {
-        self.clip(id).or_else(|| {
-            (self.tracks.iter()).find_map(|t| t.layer_of(id).map(|(k, ci)| &t.layers[k][ci]))
-        })
+        self.tracks.clip(id)
     }
 
     pub fn tied(&self, id: &str) -> Vec<String> {
         let Some(c) = self.clip(id) else {
             return Vec::new();
         };
-        if c.link.is_none() {
+        let Some(link) = c.link else {
             return Vec::new();
-        }
-        self.tracks
-            .iter()
-            .flat_map(|t| &t.clips)
-            .filter(|o| o.id != id && o.tied_with(c))
-            .map(|o| o.id.clone())
-            .collect()
+        };
+        let mut tied: Vec<(RowAt, &Clip)> = (self.tracks.linked(link))
+            .filter(|(at, o)| at.layer == 0 && o.id != id)
+            .collect();
+        tied.sort_by_key(|(at, o)| (at.track, o.start));
+        tied.into_iter().map(|(_, o)| o.id.clone()).collect()
     }
 
     pub fn free_link(&self) -> u32 {
         self.tracks
             .iter()
-            .flat_map(Track::every_clip)
+            .flat_map(TrackView::every_clip)
             .filter_map(|c| c.link)
             .max()
             .map_or(1, |n| n + 1)

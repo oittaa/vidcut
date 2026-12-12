@@ -175,10 +175,87 @@ pub struct CopiedClip {
     pub copy: u64,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Picked(Arc<PickedIds>);
+
+#[derive(Debug, Default)]
+struct PickedIds {
+    ids: Vec<String>,
+    held: HashSet<String>,
+}
+
+impl Picked {
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.held.contains(id)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&String) -> bool) {
+        if !self.iter().all(&keep) {
+            *self = self.iter().filter(|id| keep(id)).cloned().collect();
+        }
+    }
+}
+
+impl FromIterator<String> for Picked {
+    fn from_iter<I: IntoIterator<Item = String>>(ids: I) -> Self {
+        let mut held = HashSet::new();
+        let ids = ids.into_iter().filter(|id| held.insert(id.clone()));
+        let ids = ids.collect();
+        Self(Arc::new(PickedIds { ids, held }))
+    }
+}
+
+impl From<Vec<String>> for Picked {
+    fn from(ids: Vec<String>) -> Self {
+        ids.into_iter().collect()
+    }
+}
+
+impl std::ops::Deref for Picked {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        &self.0.ids
+    }
+}
+
+impl<'a> IntoIterator for &'a Picked {
+    type Item = &'a String;
+    type IntoIter = std::slice::Iter<'a, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl PartialEq for Picked {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.ids == other.0.ids
+    }
+}
+
+impl Eq for Picked {}
+
+impl std::hash::Hash for Picked {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.ids.hash(state);
+    }
+}
+
+impl Serialize for Picked {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        self.0.ids.serialize(s)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Selection {
-    pub clips: Vec<String>,
-    pub cues: Vec<String>,
+    pub clips: Picked,
+    pub cues: Picked,
     pub media: Vec<String>,
     pub thumbnails: Vec<String>,
     pub stills: Vec<String>,
@@ -186,16 +263,19 @@ pub struct Selection {
     pub ranges: Vec<vidcut_core::request::FrameRange>,
     pub first: Option<String>,
     #[serde(skip)]
-    pub order: Vec<String>,
+    pub order: Picked,
 }
 
 impl Selection {
     pub fn keep_order(&mut self) {
-        let mut fresh: HashSet<&String> = self.clips.iter().chain(&self.cues).collect();
-        self.order.retain(|id| fresh.remove(id));
-        let added = self.clips.iter().chain(&self.cues);
-        self.order
-            .extend(added.filter(|id| fresh.remove(*id)).cloned());
+        let (clips, cues) = (&self.clips, &self.cues);
+        let picked = |id: &&String| clips.contains(id) || cues.contains(id);
+        let stay = self.order.iter().filter(picked);
+        self.order = stay
+            .chain(clips.iter())
+            .chain(cues.iter())
+            .cloned()
+            .collect();
         self.first = self.order.first().cloned();
     }
 }

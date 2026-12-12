@@ -388,8 +388,8 @@ impl Live {
                 let clips = p
                     .tracks
                     .iter()
-                    .filter(|t| p.audible(t, solo))
-                    .flat_map(|t| &t.clips)
+                    .filter(|t| p.audible(*t, solo))
+                    .flat_map(|t| t.clips)
                     .filter(|c| {
                         spans
                             .iter()

@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use crate::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
-use crate::model::{Clip, Project, Track, TrackClip, TrackKind, Vca};
-use crate::shared::SharedVec;
+use crate::model::Head;
+use crate::model::TrackView;
+use crate::model::Tracks;
+use crate::model::{Clip, Project, TrackClip, TrackKind, Vca};
 
 pub const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
@@ -17,12 +19,12 @@ pub enum Clear {
 }
 
 enum Target<'a> {
-    Track(&'a Track),
+    Track(&'a Head),
     Vca(&'a Vca),
 }
 
 enum TargetMut<'a> {
-    Track(&'a mut Track),
+    Track(&'a mut Head),
     Vca(&'a mut Vca),
 }
 
@@ -95,7 +97,7 @@ pub fn list(p: &Project, track: Option<&str>) -> Result<Value> {
             .tracks
             .iter()
             .filter(|t| t.kind == TrackKind::Audio)
-            .map(Target::Track)
+            .map(|t| Target::Track(t.head))
             .chain(p.vcas().iter().map(Target::Vca))
             .collect(),
     };
@@ -122,13 +124,13 @@ pub(super) fn name(param: Param) -> &'static str {
     }
 }
 
-pub fn value_at(t: &Track, param: Param, frame: f64) -> f64 {
+pub fn value_at(t: &Head, param: Param, frame: f64) -> f64 {
     t.automation
         .at(param, frame)
         .unwrap_or_else(|| own_value(t, param))
 }
 
-pub fn own_value(t: &Track, param: Param) -> f64 {
+pub fn own_value(t: &Head, param: Param) -> f64 {
     match param {
         Param::Fader => t.volume_db,
         Param::Pan => t.pan,
@@ -165,14 +167,14 @@ pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
         for v in &mut open.vcas {
             keep_vca(v, Clear::Hold(at));
         }
-        for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+        for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
             keep(t, Clear::Hold(at));
         }
     }
     Ok(())
 }
 
-fn keep(t: &mut Track, how: Clear) {
+fn keep(t: &mut Head, how: Clear) {
     for param in Param::ALL {
         if t.automation.points(param).is_empty() {
             continue;
@@ -544,10 +546,10 @@ pub fn trim(
     Ok(())
 }
 
-pub fn trimmed(t: &Track, param: Param, span: (i64, i64), lift: Lift) -> Result<Vec<Point>> {
+pub fn trimmed(t: TrackView<'_>, param: Param, span: (i64, i64), lift: Lift) -> Result<Vec<Point>> {
     trimmed_points(
         t.automation.points(param),
-        own_value(t, param),
+        own_value(t.head, param),
         param,
         span,
         lift,
@@ -685,7 +687,7 @@ pub fn draw(p: &mut Project, track: &str, param: Param, drawn: &[Point]) -> Resu
     Ok(())
 }
 
-pub fn with_drawn(t: &Track, param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
+pub fn with_drawn(t: TrackView<'_>, param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
     with_drawn_points(t.automation.points(param), param, drawn)
 }
 
@@ -715,7 +717,7 @@ pub fn with_drawn_points(existing: &[Point], param: Param, drawn: &[Point]) -> R
     Ok(points)
 }
 
-fn line(t: &Track, param: Param, frame: i64) -> Point {
+fn line(t: &Head, param: Param, frame: i64) -> Point {
     Point {
         frame,
         value: value_at(t, param, frame as f64),
@@ -750,7 +752,7 @@ pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
 
 pub struct Before {
     timeline: Option<String>,
-    tracks: SharedVec<Track>,
+    tracks: Tracks,
 }
 
 impl Before {
@@ -805,13 +807,13 @@ impl Run {
 
 type Span<'a> = (&'a str, (i64, i64));
 
-fn sound(tracks: &[Track]) -> Vec<&Track> {
+fn sound(tracks: &Tracks) -> Vec<TrackView<'_>> {
     (tracks.iter())
         .filter(|t| t.kind == TrackKind::Audio)
         .collect()
 }
 
-fn renamed(old: &[&Track], new: &[&Track]) -> Vec<Option<usize>> {
+fn renamed(old: &[TrackView<'_>], new: &[TrackView<'_>]) -> Vec<Option<usize>> {
     if old.len() == new.len() {
         return (0..old.len()).map(Some).collect();
     }
@@ -981,11 +983,11 @@ fn runs(pieces: &[Piece], old: &[(&str, &Clip)], removed: &[Span]) -> Vec<Run> {
     out
 }
 
-pub fn of_clip(t: &Track, c: &Clip) -> Automation {
+pub fn of_clip(t: TrackView<'_>, c: &Clip) -> Automation {
     t.automation.cut((c.start, c.end() - 1))
 }
 
-fn carried(t: &Track, (a, b): (i64, i64), to: i64, edges: bool) -> Automation {
+fn carried(t: TrackView<'_>, (a, b): (i64, i64), to: i64, edges: bool) -> Automation {
     let mut out = Automation::default();
     for param in Param::ALL {
         let points = t.automation.points(param);
@@ -995,15 +997,20 @@ fn carried(t: &Track, (a, b): (i64, i64), to: i64, edges: bool) -> Automation {
         let kept = out.points_mut(param);
         kept.extend(points.iter().filter(|k| inside((a, b), k.frame)));
         if edges {
-            keep_point(kept, line(t, param, a));
-            keep_point(kept, line(t, param, b - 1));
+            keep_point(kept, line(t.head, param, a));
+            keep_point(kept, line(t.head, param, b - 1));
         }
     }
     out.moved(to - a)
 }
 
-fn left(t: &Track, param: Param, (x, y): (i64, i64), (start, end): (bool, bool)) -> Vec<Point> {
-    let at = |f: i64| line(t, param, f);
+fn left(
+    t: TrackView<'_>,
+    param: Param,
+    (x, y): (i64, i64),
+    (start, end): (bool, bool),
+) -> Vec<Point> {
+    let at = |f: i64| line(t.head, param, f);
     let flat = |value: f64, frames: [i64; 2]| frames.map(|frame| Point { frame, value });
     let mut out = match (start, end) {
         (_, true) => flat(at(y).value, [x, y]).to_vec(),
@@ -1026,7 +1033,8 @@ pub fn follow(before: &Before, p: &mut Project) {
     }
     let olds = sound(&before.tracks);
     let news = sound(&p.tracks);
-    let mut base: HashMap<&str, &Track> = (news.iter()).map(|t| (t.id.as_str(), *t)).collect();
+    let mut base: HashMap<&str, TrackView<'_>> =
+        (news.iter()).map(|t| (t.id.as_str(), *t)).collect();
     let mut old: Vec<(&str, &Clip)> = Vec::new();
     for (t, j) in olds.iter().zip(renamed(&olds, &news)) {
         let Some(j) = j else {
@@ -1072,7 +1080,7 @@ pub fn follow(before: &Before, p: &mut Project) {
         };
         put.push((
             r.to.clone(),
-            carried(from, r.was, r.now.0, r.closes.is_none()),
+            carried(*from, r.was, r.now.0, r.closes.is_none()),
         ));
         let (x, y) = r.vacated();
         let sides = (free(&r.from, x - 1), r.from != r.to || free(&r.from, y));
@@ -1083,17 +1091,17 @@ pub fn follow(before: &Before, p: &mut Project) {
             if let Some(b) = r.closes {
                 let k = Point {
                     frame: b + r.by(),
-                    value: line(from, param, b).value,
+                    value: line(from.head, param, b).value,
                 };
                 holds.push((r.to.clone(), param, k));
                 continue;
             }
             for f in [r.now.0 - 1, r.now.1] {
                 if f >= 0 && !busy(&r.to, f, None) {
-                    kept.push((r.to.clone(), param, line(to, param, f)));
+                    kept.push((r.to.clone(), param, line(to.head, param, f)));
                 }
             }
-            for k in left(from, param, (x, y), sides) {
+            for k in left(*from, param, (x, y), sides) {
                 if !busy(&r.from, k.frame, Some(i)) {
                     kept.push((r.from.clone(), param, k));
                 }
@@ -1108,7 +1116,7 @@ pub fn follow(before: &Before, p: &mut Project) {
         });
         moving || dropped
     };
-    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+    for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
         for param in Param::ALL {
             t.automation
                 .points_mut(param)
@@ -1153,11 +1161,11 @@ pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
-        let t = &mut p.tracks[ti];
+        let at = span(&p.tracks.at(ti).clips[ci]);
+        let t = p.tracks.head_mut(ti);
         if t.kind != TrackKind::Audio {
             continue;
         }
-        let at = span(&t.clips[ci]);
         for param in Param::ALL {
             t.automation
                 .points_mut(param)
@@ -1178,7 +1186,7 @@ fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usiz
         })
 }
 
-fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
+fn audio<'a>(p: &'a Project, track: &str) -> Result<TrackView<'a>> {
     let t = p
         .track(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
@@ -1197,7 +1205,7 @@ fn target<'a>(p: &'a Project, id: &str) -> Result<Target<'a>> {
             .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
         return Ok(Target::Vca(v));
     }
-    Ok(Target::Track(audio(p, id)?))
+    Ok(Target::Track(audio(p, id)?.head))
 }
 
 fn target_mut<'a>(p: &'a mut Project, id: &str) -> Result<TargetMut<'a>> {

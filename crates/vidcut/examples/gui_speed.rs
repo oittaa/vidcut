@@ -42,11 +42,14 @@ const ZOOM_WHEEL: f64 = 540.0;
 const CLOSE: f64 = 4.0;
 const MIDDLE: f64 = 0.3;
 const OUT: f64 = 0.01;
+const SPOT: egui::Vec2 = vec2(0.6, 0.82);
+const ROUND: f32 = 100.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Zoom,
     Move,
+    Still,
     MoveAll,
 }
 
@@ -58,11 +61,25 @@ struct Step {
     seconds: f64,
 }
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 8] = [
     step("Edit page, zoom in and out", "edit", MIDDLE, Act::Zoom, 5.0),
     step("Cut page, zoom in and out", "cut", MIDDLE, Act::Zoom, 5.0),
     step("Edit page, move", "edit", MIDDLE, Act::Move, 4.0),
     step("Cut page, move", "cut", CLOSE, Act::Move, 4.0),
+    step(
+        "Edit page, only the mouse moves",
+        "edit",
+        MIDDLE,
+        Act::Still,
+        3.0,
+    ),
+    step(
+        "Cut page, only the mouse moves",
+        "cut",
+        CLOSE,
+        Act::Still,
+        3.0,
+    ),
     step("Edit page, move, zoomed out", "edit", OUT, Act::Move, 4.0),
     step(
         "Edit page, move, all selected",
@@ -195,7 +212,8 @@ fn make(project: &Path) -> Result<()> {
                 .filter_map(|l| l.audio)
                 .map(|a| Track::new(a, TrackKind::Audio)),
         )
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     fill(&mut p, &sources)?;
     for side in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
@@ -244,7 +262,7 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
             made += 1;
             let clip: Clip = serde_json::from_value(clip)?;
             let at = (p.tracks.iter().position(|t| t.id == track)).context("no track")?;
-            p.tracks[at].clips.push(clip);
+            p.tracks.clips_mut(at).push(clip);
         }
         ends[k] += length;
     }
@@ -309,8 +327,7 @@ impl Driven {
             self.screen = rect;
         }
         self.scale = ctx.pixels_per_point();
-        let spot = self.screen.min + self.screen.size() * vec2(0.6, 0.82);
-        raw.events.push(Event::PointerMoved(spot));
+        raw.events.push(Event::PointerMoved(self.spot()));
         self.stage = match self.stage {
             Stage::Loading => {
                 let found = (self.live.snapshot().project())
@@ -385,6 +402,10 @@ impl Driven {
         ));
     }
 
+    fn spot(&self) -> egui::Pos2 {
+        self.screen.min + self.screen.size() * SPOT
+    }
+
     fn start(&mut self) -> Stage {
         self.moved.store(false, Ordering::Relaxed);
         self.looks = 0;
@@ -426,8 +447,10 @@ impl Driven {
         let pace = if self.counts { 1.0 } else { FILL_PACE };
         let part = (now - began).as_secs_f64() * pace / step.seconds;
         if part >= 1.0 && self.frames.len() >= LEAST_FRAMES {
-            if !self.moved.load(Ordering::Relaxed) {
-                return give_up(ctx, "the timeline did not move");
+            match (step.act, self.moved.load(Ordering::Relaxed)) {
+                (Act::Still, true) => return give_up(ctx, "the timeline moved"),
+                (Act::Still, false) | (_, true) => {}
+                (_, false) => return give_up(ctx, "the timeline did not move"),
             }
             self.over = true;
             return Stage::Next;
@@ -436,6 +459,16 @@ impl Driven {
         if next.is_some_and(|&at| part >= at) && self.frames.len() >= 2 {
             self.looks += 1;
             self.look();
+        }
+        let next = Stage::Running {
+            began,
+            last: Some(now),
+        };
+        if step.act == Act::Still {
+            let turn = (part * step.seconds * std::f64::consts::TAU) as f32;
+            let spot = self.spot() + egui::Vec2::angled(turn) * ROUND;
+            raw.events.push(Event::PointerMoved(spot));
+            return next;
         }
         let way = match step.act {
             Act::Zoom if !(0.2..0.6).contains(&part) => 1.0,
@@ -460,10 +493,7 @@ impl Driven {
             source: egui::MouseWheelSource::Unknown,
             modifiers,
         });
-        Stage::Running {
-            began,
-            last: Some(now),
-        }
+        next
     }
 
     fn patient(&self, ctx: &egui::Context, since: Instant, stage: Stage) -> Stage {

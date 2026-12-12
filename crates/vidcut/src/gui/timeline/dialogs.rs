@@ -12,6 +12,7 @@ use std::time::Duration;
 use vidcut_core::model::ClipRetime;
 use vidcut_core::model::Project;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops;
 use vidcut_core::request::EditTool;
 use vidcut_core::request::Page;
@@ -232,7 +233,7 @@ impl Workspace {
         let at = self.snap.timeline.position;
         let all = self.timeline.selected_edits();
         let Some(&lead) = all.last() else {
-            if let [id] = self.snap.selection.clips.as_slice()
+            if let [id] = &self.snap.selection.clips[..]
                 && let Some(c) = p.clip(id)
                 && c.start < at
                 && at < c.end()
@@ -1225,8 +1226,7 @@ pub(crate) fn track_toggle_plan(
         TrackKind::Video => "Video",
         _ => "Audio",
     };
-    let current =
-        |t: &vidcut_core::model::Track| if auto_select { t.auto_select } else { t.locked };
+    let current = |t: TrackView<'_>| if auto_select { t.auto_select } else { t.locked };
     if let Some(n) = track {
         let Some(t) = p.tracks.iter().find(|t| t.kind == kind && t.number() == n) else {
             return (Vec::new(), String::new());
@@ -1241,15 +1241,14 @@ pub(crate) fn track_toggle_plan(
         };
         return (vec![(t.id.clone(), on)], label);
     }
-    let matching: Vec<&vidcut_core::model::Track> =
-        p.tracks.iter().filter(|t| t.kind == kind).collect();
+    let matching: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.kind == kind).collect();
     if matching.is_empty() {
         return (Vec::new(), String::new());
     }
-    let on = !matching.iter().all(|t| current(t));
+    let on = !matching.iter().all(|t| current(*t));
     let change: Vec<(String, bool)> = matching
         .into_iter()
-        .filter(|t| current(t) != on)
+        .filter(|t| current(*t) != on)
         .map(|t| (t.id.clone(), on))
         .collect();
     let label = if auto_select {

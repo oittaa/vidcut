@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::model::TrackView;
 use crate::model::{Project, Track, TrackKind};
 
 pub(super) fn prefix(kind: TrackKind) -> char {
@@ -59,7 +60,7 @@ pub(crate) fn resolve(p: &mut Project, id: &str) -> Result<usize> {
 fn renumber(p: &mut Project) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         for (k, i) in p.tracks_of(kind).into_iter().enumerate() {
-            p.tracks[i].id = format!("{}{}", prefix(kind), k + 1);
+            p.tracks.head_mut(i).id = format!("{}{}", prefix(kind), k + 1);
         }
     }
 }
@@ -73,7 +74,7 @@ pub(crate) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
         .enumerate()
         .map(|(i, id)| {
             let now = if i >= at { i + 1 } else { i };
-            (id, p.tracks[now].id.clone())
+            (id, p.tracks.at(now).id.clone())
         })
         .collect();
     if p.compound_path.is_empty()
@@ -85,10 +86,10 @@ pub(crate) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     }
     crate::duck::renamed(p, &names);
     crate::dynamics::renamed(p, &names);
-    p.tracks[at].id.clone()
+    p.tracks.at(at).id.clone()
 }
 
-pub fn last_of_kind(p: &Project, t: &Track) -> bool {
+pub fn last_of_kind(p: &Project, t: TrackView<'_>) -> bool {
     p.tracks_of(t.kind).len() < 2
 }
 
@@ -96,8 +97,8 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     let ti = p
         .track_index(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
-    let t = &p.tracks[ti];
-    if last_of_kind(p, t) {
+    let t = &p.tracks.at(ti);
+    if last_of_kind(p, *t) {
         let kind = match t.kind {
             TrackKind::Video => "video",
             TrackKind::Audio => "audio",
@@ -152,7 +153,7 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
     let ti = p
         .track_index(to)
         .ok_or_else(|| Error::not_found(format!("no track {to}")))?;
-    if p.tracks[fi].kind != p.tracks[ti].kind {
+    if p.tracks.at(fi).kind != p.tracks.at(ti).kind {
         return Err(Error::invalid(format!(
             "cannot move {from} to {to}: tracks must have the same kind"
         )));
@@ -170,7 +171,7 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
     let names: std::collections::HashMap<String, String> = order
         .into_iter()
         .enumerate()
-        .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks[new_i].id.clone()))
+        .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks.at(new_i).id.clone()))
         .collect();
     if p.compound_path.is_empty()
         && let Some(tl) = p.timeline_mut()
@@ -189,7 +190,7 @@ pub fn denoise_latency_samples(sample_rate: u32) -> u32 {
     wanted.max(256).next_power_of_two() / 2
 }
 
-pub fn track_latency_samples(t: &Track, sample_rate: u32) -> u32 {
+pub fn track_latency_samples<C>(t: &Track<C>, sample_rate: u32) -> u32 {
     if t.kind != TrackKind::Audio || !t.effects_in {
         return 0;
     }
@@ -257,7 +258,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         crate::duck::checked(p, id, d)?;
     }
     if let Some(Some(set)) = &props.dynamics {
-        crate::dynamics::check(p.track(id).and_then(|t| t.dynamics.as_ref()), set)?;
+        crate::dynamics::check(p.track(id).and_then(|t| t.head.dynamics.as_ref()), set)?;
         let source = set
             .sidechain
             .as_ref()
@@ -428,7 +429,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         tl.monitor = None;
     }
     if props.exclusive && props.solo == Some(true) {
-        for other in p.tracks.iter_mut().filter(|o| o.id != id && !o.solo_safe) {
+        for other in p.tracks.heads_mut().filter(|o| o.id != id && !o.solo_safe) {
             other.solo = false;
         }
     }
