@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use vidcut_core::export::AlphaOut;
@@ -10,6 +9,7 @@ use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
 use vidcut_core::render::{Over, RenderPlan, VideoPiece};
 use vidcut_core::time::Rational;
 
+use super::RenderControl;
 use super::subtitles::Cue;
 use super::video::Clock;
 use crate::decode::ffmpeg_rate;
@@ -783,7 +783,7 @@ impl Copying {
         ffmpeg_rate(self.fps).invert()
     }
 
-    pub(crate) fn run_at(&mut self, j: i64, cancel: &AtomicBool) -> Result<Option<Run>> {
+    pub(crate) fn run_at(&mut self, j: i64, control: &RenderControl) -> Result<Option<Run>> {
         while self.spans.get(self.at).is_some_and(|s| s.to <= j) {
             self.at += 1;
             self.start = None;
@@ -796,7 +796,7 @@ impl Copying {
         }
         let from = j.max(self.after);
         if self.start.is_none_or(|(i, s)| i != self.at || s < from) {
-            let s = self.find_start(&span, from, cancel)?;
+            let s = self.find_start(&span, from, control)?;
             self.start = Some((self.at, s));
         }
         let Some((_, s)) = self.start else {
@@ -841,15 +841,13 @@ impl Copying {
         Ok(())
     }
 
-    fn find_start(&mut self, span: &Span, from: i64, cancel: &AtomicBool) -> Result<i64> {
+    fn find_start(&mut self, span: &Span, from: i64, control: &RenderControl) -> Result<i64> {
         let end_t = span.target(span.to) - EPS;
         self.reader_for(span, span.target(from))?;
         let f = &self.files[span.file];
         let r = self.reader.as_mut().expect("opened");
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(super::CANCELLED.into()));
-            }
+            control.wait_if_paused()?;
             if r.queue.is_empty() && !r.read(f)? {
                 return Ok(i64::MAX);
             }

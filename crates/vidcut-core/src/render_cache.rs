@@ -481,6 +481,16 @@ fn layered(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<V
     out
 }
 
+pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
+    let mut part = piece.part(from, frames);
+    plain(
+        &mut part,
+        &|_, path| path.to_string_lossy().into_owned(),
+        false,
+    );
+    serde_json::to_vec(&part).unwrap_or_default()
+}
+
 fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) {
     match piece {
         VideoPiece::Source {
@@ -547,7 +557,8 @@ fn plain_placed(p: &mut Placed, one: bool) {
         None => p.clip.clear(),
     }
     p.hold(one);
-    if p.ready {
+    let follows = !one && (p.follow.is_some() || !p.effect_follows.is_empty());
+    if p.ready && !follows {
         p.start = 0;
     }
     let moves = p.picture.effects.iter().any(Effect::moves_by_itself)
@@ -560,7 +571,7 @@ fn plain_placed(p: &mut Placed, one: bool) {
             .composition
             .as_ref()
             .is_some_and(|c| c.moves_by_itself());
-    if !moves {
+    if !moves && !follows {
         p.frame = 0;
     }
     p.picture

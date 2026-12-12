@@ -15,7 +15,7 @@ pub(crate) mod worker;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -26,7 +26,8 @@ use vidcut_core::export::{
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
 use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
-use vidcut_core::render::{RenderPlan, VideoPiece};
+use vidcut_core::render::{RenderPlan, Shown, VideoPiece};
+use vidcut_core::temp::Temp;
 use vidcut_core::time::Rational;
 
 use crate::burn::FontSet;
@@ -87,6 +88,9 @@ pub enum Note {
     Speech(SpeechNote),
     Plugin {
         message: String,
+    },
+    NotRewound {
+        why: String,
     },
 }
 
@@ -265,13 +269,13 @@ pub fn probed_metadata<'a>(
     fps: Rational,
     v: &'a VideoSettings,
     decoder: Option<&'a crate::hw::GpuDecoder>,
-    cancel: Option<&'a AtomicBool>,
+    control: &'a RenderControl,
 ) -> impl FnMut(&VideoPiece) -> PieceMeta + 'a {
     let mut probe = probed_files(decoder);
     let lights = crate::light::Lights::default();
     move |piece| {
         let mut m = probe(piece);
-        m.measured = measured_light(&lights, piece, fps, v, &m, true, decoder, cancel);
+        m.measured = measured_light(&lights, piece, fps, v, &m, true, decoder, Some(control));
         m
     }
 }
@@ -312,12 +316,12 @@ pub fn measured_light(
     m: &PieceMeta,
     measure_now: bool,
     decoder: Option<&crate::hw::GpuDecoder>,
-    cancel: Option<&AtomicBool>,
+    control: Option<&RenderControl>,
 ) -> Measured {
     if !needs_light(v, m) {
         return Measured::No;
     }
-    match lights.piece_level(piece, fps, measure_now, decoder, cancel, &mut |_| {}) {
+    match lights.piece_level(piece, fps, measure_now, decoder, control, &mut |_| {}) {
         Ok(Some(l)) => Measured::Known(l),
         Ok(None) if !measure_now => Measured::Pending,
         Err(e) if is_cancelled(&e) => Measured::No,
@@ -417,7 +421,7 @@ pub fn output_hdr10plus_shots(
     available: &Availability,
     decoder: Option<&crate::hw::GpuDecoder>,
     subs: &Subtitles,
-    cancel: &AtomicBool,
+    control: &RenderControl,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Vec<ShotHdr10Plus>> {
     let Some(v) = settings.video.as_ref() else {
@@ -464,9 +468,7 @@ pub fn output_hdr10plus_shots(
     )?;
     let made = (|| -> Result<()> {
         for j in 0..total {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(CANCELLED.into()));
-            }
+            control.wait_if_paused()?;
             let ready = frames.next_ready()?.ok_or_else(|| {
                 Error::Invalid("plan has fewer video frames than expected".into())
             })?;
@@ -496,7 +498,7 @@ pub fn output_light(
     available: &Availability,
     decoder: Option<&crate::hw::GpuDecoder>,
     subs: &Subtitles,
-    cancel: &AtomicBool,
+    control: &RenderControl,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Option<vidcut_core::model::LightLevel>> {
     let Some(v) = settings.video.as_ref() else {
@@ -530,9 +532,7 @@ pub fn output_light(
     )?;
     let made = (|| -> Result<()> {
         for j in 0..total {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(CANCELLED.into()));
-            }
+            control.wait_if_paused()?;
             let ready = frames.next_ready()?.ok_or_else(|| {
                 Error::Invalid("plan has fewer video frames than expected".into())
             })?;
@@ -700,13 +700,22 @@ pub fn run(
     settings: &ExportSettings,
     output: &Path,
     available: &Availability,
-    cancel: &AtomicBool,
+    control: &RenderControl,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Report> {
+    crate::init();
     let none = Subtitles::default();
-    let mut reports = run_decoding_on(
+    let (settings, color, metadata, shots) =
+        chosen_colors(plan, settings, available, &none, control, progress)?;
+    if color.is_some() || metadata.is_some() {
+        crate::progress::note(Note::Color {
+            color: color.clone(),
+            metadata: metadata.clone(),
+        });
+    }
+    let ran = run_controlled(
         plan,
-        settings,
+        &settings,
         output,
         Numbering {
             first: plan.range.0,
@@ -716,14 +725,23 @@ pub fn run(
             separator: "",
             suffix: String::new(),
         },
+        shots.as_deref(),
         &[],
         available,
         None,
         &none,
-        cancel,
+        control,
+        None,
         progress,
     )?;
-    Ok(reports.remove(0))
+    let Ran::Done(mut reports) = ran else {
+        return Err(Error::Invalid("the export went back".into()));
+    };
+    Ok(Report {
+        color,
+        metadata,
+        ..reports.remove(0)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -742,15 +760,12 @@ type Chosen = (
     Option<Vec<ShotHdr10Plus>>,
 );
 
-#[allow(clippy::too_many_arguments)]
 fn chosen_colors(
     plan: &RenderPlan,
     settings: &ExportSettings,
-    given_shots: Option<&[ShotHdr10Plus]>,
     available: &Availability,
-    decoder: Option<&crate::hw::GpuDecoder>,
     subtitles: &Subtitles,
-    cancel: &AtomicBool,
+    control: &RenderControl,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Chosen> {
     let mut settings = settings.clone();
@@ -758,20 +773,20 @@ fn chosen_colors(
     if let Some(v) = settings.video.as_mut()
         && (v.hdr == HdrMode::Auto || v.bit_depth.is_none())
     {
-        let c = choose_color(plan, &settings, available, probed_kinds(decoder))
+        let c = choose_color(plan, &settings, available, probed_kinds(None))
             .expect("the settings have video");
         c.apply(settings.video.as_mut().expect("checked"));
         chosen = Some(c);
     }
     let mut metadata_chosen = None;
-    let mut shots = given_shots.map(<[ShotHdr10Plus]>::to_vec);
+    let mut shots = None;
     if settings
         .video
         .as_ref()
         .is_some_and(|v| v.hdr_metadata == HdrMetadata::Auto)
     {
         let v = settings.video.clone().expect("checked");
-        let probed = probed_metadata(plan.fps, &v, decoder, Some(cancel));
+        let probed = probed_metadata(plan.fps, &v, None, control);
         let mut c = choose_metadata(plan, &settings, probed).expect("the settings have video");
         c.apply(settings.video.as_mut().expect("checked"));
         if needs_output_light(plan, settings.video.as_ref().expect("checked")) {
@@ -780,18 +795,15 @@ fn chosen_colors(
                 plan,
                 &settings,
                 available,
-                decoder,
+                None,
                 subtitles,
-                cancel,
+                control,
                 &mut |share| progress(Progress::measuring(share, clock.elapsed())),
             )?;
             c.measured(light);
             c.apply(settings.video.as_mut().expect("checked"));
         }
-        if shots.is_none()
-            && c.values == vidcut_core::export::HdrValues::Manual
-            && c.mode.hdr10plus()
-        {
+        if c.values == vidcut_core::export::HdrValues::Manual && c.mode.hdr10plus() {
             let clock = Instant::now();
             let ranges = shot_ranges_from_plan(&plan.video);
             shots = Some(output_hdr10plus_shots(
@@ -799,9 +811,9 @@ fn chosen_colors(
                 &settings,
                 &ranges,
                 available,
-                decoder,
+                None,
                 subtitles,
-                cancel,
+                control,
                 &mut |share| progress(Progress::measuring(share, clock.elapsed())),
             )?);
         }
@@ -810,57 +822,61 @@ fn chosen_colors(
     Ok((settings, chosen, metadata_chosen, shots))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn run_decoding_on(
-    plan: &RenderPlan,
-    settings: &ExportSettings,
-    output: &Path,
-    numbering: Numbering,
-    more: &[More],
-    available: &Availability,
-    decoder: Option<&crate::hw::GpuDecoder>,
-    subtitles: &Subtitles,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<Report>> {
-    run_decoding_on_with_shots(
-        plan, settings, output, numbering, None, more, available, decoder, subtitles, cancel,
-        progress,
-    )
+pub enum Ran {
+    Done(Vec<Report>),
+    Rewound(Box<Unfinished>),
+}
+
+pub struct Unfinished {
+    part: Temp,
+    frames: Frames,
+    written: i64,
+    target: i64,
+    started: Instant,
+}
+
+impl Unfinished {
+    pub fn keep_all(&mut self) {
+        self.target = self.written;
+    }
+}
+
+struct Frames {
+    shown: Shown,
+    video: Option<VideoSettings>,
+    burned: (Vec<subtitles::Cue>, SubtitleStyle),
+    hdr10plus_shots: Option<Vec<ShotHdr10Plus>>,
+}
+
+impl Frames {
+    fn same(&self, other: &Self) -> i64 {
+        if self.video != other.video {
+            return 0;
+        }
+        let cues = same_cues(&self.burned, &other.burned);
+        let shots = match (&self.hdr10plus_shots, &other.hdr10plus_shots) {
+            (Some(a), Some(b)) => (a.iter().zip(b).find(|(a, b)| a != b))
+                .map_or(i64::MAX, |(a, b)| a.start.min(b.start)),
+            (None, None) => i64::MAX,
+            _ => 0,
+        };
+        self.shown.same_frames(&other.shown).min(cues).min(shots)
+    }
+}
+
+fn same_cues(
+    (a, a_style): &(Vec<subtitles::Cue>, SubtitleStyle),
+    (b, b_style): &(Vec<subtitles::Cue>, SubtitleStyle),
+) -> i64 {
+    let same = match a_style == b_style {
+        true => a.iter().zip(b).take_while(|(a, b)| a == b).count(),
+        false => 0,
+    };
+    let changed = a[same..].iter().chain(&b[same..]);
+    changed.map(|c| c.start).min().unwrap_or(i64::MAX)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn run_decoding_on_with_shots(
-    plan: &RenderPlan,
-    settings: &ExportSettings,
-    output: &Path,
-    numbering: Numbering,
-    hdr10plus_shots: Option<&[ShotHdr10Plus]>,
-    more: &[More],
-    available: &Availability,
-    decoder: Option<&crate::hw::GpuDecoder>,
-    subtitles: &Subtitles,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<Report>> {
-    run_inner(
-        plan,
-        settings,
-        output,
-        numbering,
-        hdr10plus_shots,
-        more,
-        available,
-        decoder,
-        subtitles,
-        cancel,
-        None,
-        None,
-        progress,
-    )
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn run_controlled(
     plan: &RenderPlan,
     settings: &ExportSettings,
@@ -872,42 +888,9 @@ pub fn run_controlled(
     decoder: Option<&crate::hw::GpuDecoder>,
     subtitles: &Subtitles,
     control: &RenderControl,
-    reload: Option<&mut dyn FnMut() -> std::result::Result<(RenderPlan, Subtitles), String>>,
+    unfinished: Option<Box<Unfinished>>,
     progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<Report>> {
-    run_inner(
-        plan,
-        settings,
-        output,
-        numbering,
-        hdr10plus_shots,
-        more,
-        available,
-        decoder,
-        subtitles,
-        control.cancel_flag(),
-        Some(control),
-        reload,
-        progress,
-    )
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn run_inner(
-    plan: &RenderPlan,
-    settings: &ExportSettings,
-    output: &Path,
-    numbering: Numbering,
-    hdr10plus_shots: Option<&[ShotHdr10Plus]>,
-    more: &[More],
-    available: &Availability,
-    decoder: Option<&crate::hw::GpuDecoder>,
-    subtitles: &Subtitles,
-    cancel: &AtomicBool,
-    control: Option<&RenderControl>,
-    mut reload: Option<&mut dyn FnMut() -> std::result::Result<(RenderPlan, Subtitles), String>>,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<Report>> {
+) -> Result<Ran> {
     crate::init();
     crate::screen::retry_lost();
     validate(settings).map_err(|e| Error::Invalid(e.message))?;
@@ -919,172 +902,107 @@ fn run_inner(
             "more outputs need the video of the first output, without bypass_reencode".into(),
         ));
     }
-    if let Some(c) = control {
-        c.reset_paused();
+    let started = unfinished.as_ref().map_or_else(
+        || {
+            control.reset_paused();
+            Instant::now()
+        },
+        |u| u.started,
+    );
+    let mut plan = std::borrow::Cow::Borrowed(plan);
+    if (settings.video.as_ref()).is_some_and(|v| v.force_debayer_highest_quality) {
+        plan.to_mut().force_highest_raw_quality();
     }
-    let job_started = Instant::now();
-    let mut owned_plan: Option<RenderPlan> = None;
-    let mut owned_subs: Option<Subtitles> = None;
-    let mut checkpoint: Option<Checkpoint> = None;
-    loop {
-        let base_plan = owned_plan.as_ref().unwrap_or(plan);
-        let active_subs = owned_subs.as_ref().unwrap_or(subtitles);
-        let forced_plan;
-        let active_plan = if settings
-            .video
-            .as_ref()
-            .is_some_and(|v| v.force_debayer_highest_quality)
-        {
-            let mut p = base_plan.clone();
-            p.force_highest_raw_quality();
-            forced_plan = p;
-            &forced_plan
-        } else {
-            base_plan
-        };
-        let copies = std::sync::Arc::new(crate::copies::Copies::default());
-        let _counting = crate::copies::Guard::set(copies.clone());
-        let shots_arg = owned_plan.is_none().then_some(hdr10plus_shots).flatten();
-        let (chosen_settings, chosen, metadata_chosen, first_shots) = chosen_colors(
-            active_plan,
-            settings,
-            shots_arg,
-            available,
-            decoder,
-            active_subs,
-            cancel,
-            progress,
-        )?;
-        if chosen.is_some() || metadata_chosen.is_some() {
-            crate::progress::note(Note::Color {
-                color: chosen.clone(),
-                metadata: metadata_chosen.clone(),
-            });
+    let frames = Frames {
+        shown: Shown::of(&plan),
+        video: settings.video.clone(),
+        burned: burned(subtitles),
+        hdr10plus_shots: hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),
+    };
+    let kept = match unfinished {
+        Some(u) => {
+            let most = u.target.min(u.written).min(plan.frames - 1);
+            let most = most.min(u.frames.same(&frames));
+            Kept::of(u, most, plan.fps)?
         }
-        let mut more_chosen = Vec::new();
-        for m in more {
-            let ms = owned_plan
-                .is_none()
-                .then_some(m.hdr10plus_shots.as_deref())
-                .flatten();
-            more_chosen.push(chosen_colors(
-                active_plan,
-                &m.settings,
-                ms,
-                available,
-                decoder,
-                active_subs,
-                cancel,
-                progress,
-            )?);
-        }
-        let active_settings = &chosen_settings;
-        if checkpoint
-            .as_ref()
-            .is_some_and(|c| c.video != active_settings.video)
-        {
-            checkpoint = None;
-        }
-        if let Some(ctrl) = control {
-            ctrl.wait_if_paused()?;
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Error::Invalid(CANCELLED.into()));
-        }
-        let (part, file) = vidcut_core::temp::file(output)?;
+        None => None,
+    };
+    let copies = Arc::new(crate::copies::Copies::default());
+    let _counting = crate::copies::Guard::set(copies.clone());
+    control.wait_if_paused()?;
+    let (part, file) = vidcut_core::temp::file(output)?;
+    drop(file);
+    let mut parts = Vec::new();
+    for m in more {
+        let (part, file) = vidcut_core::temp::file(&m.output)?;
         drop(file);
-        let mut parts = Vec::new();
-        for m in more {
-            let (part, file) = vidcut_core::temp::file(&m.output)?;
-            drop(file);
-            parts.push(part);
-        }
-        let targets: Vec<Target> = more
-            .iter()
-            .zip(&more_chosen)
-            .zip(&parts)
-            .map(|((m, c), part)| Target {
-                settings: &c.0,
-                part: part.path(),
-                output: &m.output,
-                numbering: &m.numbering,
-                data_burn_in: m.data_burn_in,
-                hdr10plus_shots: c.3.as_deref(),
-            })
-            .collect();
-        let first = Target {
-            settings: active_settings,
+        parts.push(part);
+    }
+    let targets: Vec<Target> = more
+        .iter()
+        .zip(&parts)
+        .map(|(m, part)| Target {
+            settings: &m.settings,
             part: part.path(),
-            output,
-            numbering: &numbering,
-            data_burn_in: DataBurnIn::SameAsProject,
-            hdr10plus_shots: first_shots.as_deref(),
-        };
-        let outcome = encode(
-            active_plan,
-            first,
-            &targets,
-            available,
-            decoder,
-            active_subs,
-            cancel,
-            control,
-            checkpoint.as_ref(),
-            job_started,
-            &mut paced(active_settings.render_speed, cancel, control, progress),
-        )?;
-        match outcome {
-            EncodeOutcome::Done(mut reports) => {
-                if !active_settings.container.image_sequence() {
-                    part.keep(output)?;
-                }
-                for ((part, m), (s, _, _, _)) in parts.into_iter().zip(more).zip(&more_chosen) {
-                    if !s.container.image_sequence() {
-                        part.keep(&m.output)?;
-                    }
-                }
-                let counted = copies.counted();
-                let choices = std::iter::once((chosen, metadata_chosen))
-                    .chain(more_chosen.into_iter().map(|(_, c, m, _)| (c, m)));
-                for (r, (color, metadata)) in reports.iter_mut().zip(choices) {
-                    r.color = color;
-                    r.metadata = metadata;
-                    r.copies = counted;
-                }
-                return Ok(reports);
+            output: &m.output,
+            numbering: &m.numbering,
+            data_burn_in: m.data_burn_in,
+            hdr10plus_shots: m.hdr10plus_shots.as_deref(),
+        })
+        .collect();
+    let first = Target {
+        settings,
+        part: part.path(),
+        output,
+        numbering: &numbering,
+        data_burn_in: DataBurnIn::SameAsProject,
+        hdr10plus_shots,
+    };
+    let outcome = encode(
+        &plan,
+        first,
+        &targets,
+        available,
+        decoder,
+        subtitles,
+        control,
+        kept,
+        started,
+        &mut paced(settings.render_speed, control, progress),
+    )?;
+    match outcome {
+        Outcome::Done(mut reports) => {
+            if !settings.container.image_sequence() {
+                part.keep(output)?;
             }
-            EncodeOutcome::Rewind {
-                target,
-                written,
-                can_splice,
-            } => {
-                checkpoint = None;
-                let prev_shape = splice_shape(active_plan);
-                let mut next_frames = active_plan.frames;
-                let mut shape_ok = true;
-                if let Some(ref mut reload_fn) = reload {
-                    let (new_plan, new_subs) = reload_fn().map_err(Error::Invalid)?;
-                    shape_ok = splice_shape(&new_plan) == prev_shape;
-                    next_frames = new_plan.frames;
-                    owned_plan = Some(new_plan);
-                    owned_subs = Some(new_subs);
-                }
-                let cap_j = target.min(written).min(next_frames.saturating_sub(1));
-                if can_splice && shape_ok && cap_j > 0 && written > 0 {
-                    let (ckpt_temp, ckpt_file) = vidcut_core::temp::file(output)?;
-                    drop(ckpt_file);
-                    part.keep(ckpt_temp.path())?;
-                    if let Some(ckpt) = checkpoint_from(
-                        ckpt_temp,
-                        cap_j,
-                        prev_shape.2,
-                        active_settings.video.clone(),
-                    )? {
-                        checkpoint = Some(ckpt);
-                    }
+            for (part, m) in parts.into_iter().zip(more) {
+                if !m.settings.container.image_sequence() {
+                    part.keep(&m.output)?;
                 }
             }
+            let counted = copies.counted();
+            for r in &mut reports {
+                r.copies = counted;
+            }
+            Ok(Ran::Done(reports))
         }
+        Outcome::Rewound {
+            target,
+            written,
+            kept,
+        } => Ok(Ran::Rewound(match kept {
+            Some(mut from) => {
+                from.target = target;
+                from
+            }
+            None => Box::new(Unfinished {
+                part,
+                frames,
+                written,
+                target,
+                started,
+            }),
+        })),
     }
 }
 
@@ -1223,42 +1141,12 @@ impl PassFiles {
     }
 }
 
-struct Checkpoint {
-    _temp: vidcut_core::temp::Temp,
-    k: i64,
-    stream_tb: ffmpeg::Rational,
-    packets: Vec<(i64, ffmpeg::Packet)>,
-    video: Option<VideoSettings>,
-}
-
-type SpliceShape = (
-    u32,
-    u32,
-    Rational,
-    i64,
-    vidcut_core::model::TimelineSpace,
-    Option<vidcut_core::model::TimelineSpace>,
-    bool,
-);
-
-fn splice_shape(plan: &RenderPlan) -> SpliceShape {
-    (
-        plan.width,
-        plan.height,
-        plan.fps,
-        plan.range.0,
-        plan.colors,
-        plan.output_colors,
-        plan.fields,
-    )
-}
-
-enum EncodeOutcome {
+enum Outcome {
     Done(Vec<Report>),
-    Rewind {
+    Rewound {
         target: i64,
         written: i64,
-        can_splice: bool,
+        kept: Option<Box<Unfinished>>,
     },
 }
 
@@ -1297,74 +1185,104 @@ fn checkpoint_plan(
     best
 }
 
-fn checkpoint_from(
-    ckpt_temp: vidcut_core::temp::Temp,
-    target_j: i64,
-    fps: Rational,
-    video: Option<VideoSettings>,
-) -> Result<Option<Checkpoint>> {
-    let ckpt_path = ckpt_temp.path();
-    let mut ictx = format::input(ckpt_path).ctx(|| format!("opening {}", ckpt_path.display()))?;
-    let Some(st) = ictx.streams().best(ffmpeg::media::Type::Video) else {
-        return Ok(None);
-    };
-    let v_idx = st.index();
-    let stream_tb = st.time_base();
-    let params = st.parameters();
-    let codec_id = params.id();
-    // SAFETY: FFmpeg's AVCodecParameters owns `extradata_size` bytes at `extradata`.
-    let extra = unsafe {
-        let raw = &*params.as_ptr();
-        match raw.extradata.is_null() || raw.extradata_size <= 0 {
-            true => &[][..],
-            false => std::slice::from_raw_parts(raw.extradata, raw.extradata_size as usize),
+struct Kept {
+    input: format::context::Input,
+    stream: usize,
+    stream_tb: ffmpeg::Rational,
+    frame_tb: ffmpeg::Rational,
+    bits: bypass::Bits,
+    packets: usize,
+    copied: usize,
+    base_pts: i64,
+    frames: i64,
+    from: Box<Unfinished>,
+}
+
+impl Kept {
+    fn of(from: Box<Unfinished>, most: i64, fps: Rational) -> Result<Option<Self>> {
+        if most <= 0 {
+            return Ok(None);
         }
-    };
-    let Ok(bits) = bypass::Bits::of(codec_id, extra) else {
-        return Ok(None);
-    };
-    let mut raw: Vec<(ffmpeg::Packet, i64, bool)> = Vec::new();
-    for (s, pkt) in ictx.packets() {
-        if s.index() == v_idx {
-            let pts = pkt.pts().or_else(|| pkt.dts()).unwrap_or(0);
-            let starts = bits.starts(&pkt);
-            raw.push((pkt, pts, starts));
-        }
-    }
-    let enc_tb = ffmpeg_rate(fps).invert();
-    let keys: Vec<(i64, bool)> = raw.iter().map(|(_, pts, starts)| (*pts, *starts)).collect();
-    let Some((split_idx, k, base_pts)) = checkpoint_plan(&keys, stream_tb, enc_tb, target_j) else {
-        return Ok(None);
-    };
-    let mut packets = Vec::with_capacity(split_idx);
-    for (idx, (pkt, pts, _)) in raw.into_iter().take(split_idx).enumerate() {
-        let data = pkt.data().unwrap_or_default();
-        let changed = match idx == 0 {
-            true => bits.first_packet(data),
-            false => bits.later_packet(data),
+        let path = from.part.path();
+        let open = || format::input(path).ctx(|| format!("opening {}", path.display()));
+        let mut input = open()?;
+        let Some(st) = input.streams().best(ffmpeg::media::Type::Video) else {
+            return Ok(None);
         };
+        let (stream, stream_tb) = (st.index(), st.time_base());
+        let frame_tb = ffmpeg_rate(fps).invert();
+        let params = st.parameters();
+        // SAFETY: FFmpeg's AVCodecParameters owns `extradata_size` bytes at `extradata`.
+        let extra = unsafe {
+            let raw = &*params.as_ptr();
+            match raw.extradata.is_null() || raw.extradata_size <= 0 {
+                true => &[][..],
+                false => std::slice::from_raw_parts(raw.extradata, raw.extradata_size as usize),
+            }
+        };
+        let Ok(bits) = bypass::Bits::of(params.id(), extra) else {
+            return Ok(None);
+        };
+        let mut starts = Vec::new();
+        for (s, p) in input.packets() {
+            if s.index() != stream {
+                continue;
+            }
+            let (pts, start) = (shown_at(&p), bits.starts(&p));
+            starts.push((pts, start));
+            if start && (pts - starts[0].0).rescale(stream_tb, frame_tb) > most {
+                break;
+            }
+        }
+        let Some((packets, frames, base_pts)) = checkpoint_plan(&starts, stream_tb, frame_tb, most)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            input: open()?,
+            stream,
+            stream_tb,
+            frame_tb,
+            bits,
+            packets,
+            copied: 0,
+            base_pts,
+            frames,
+            from,
+        }))
+    }
+
+    fn next(&mut self, out_tb: ffmpeg::Rational) -> Result<Option<(i64, ffmpeg::Packet)>> {
+        if self.copied == self.packets {
+            return Ok(None);
+        }
+        let stream = self.stream;
+        let packet = (self.input.packets()).find_map(|(s, p)| (s.index() == stream).then_some(p));
+        let packet = packet.ok_or_else(|| {
+            Error::Invalid(format!("{} ends early", self.from.part.path().display()))
+        })?;
+        let data = packet.data().unwrap_or_default();
+        let changed = match self.copied {
+            0 => self.bits.first_packet(data),
+            _ => self.bits.later_packet(data),
+        };
+        self.copied += 1;
+        let at = (shown_at(&packet) - self.base_pts).rescale(self.stream_tb, self.frame_tb);
         let mut p = match changed {
-            Some(d) => bypass::with_data(&pkt, &d)?,
-            None => pkt,
+            Some(d) => bypass::with_data(&packet, &d)?,
+            None => packet,
         };
-        if base_pts != 0 {
-            if let Some(pp) = p.pts() {
-                p.set_pts(Some(pp - base_pts));
-            }
-            if let Some(pd) = p.dts() {
-                p.set_dts(Some(pd - base_pts));
-            }
-        }
-        let at = (pts - base_pts).rescale(stream_tb, enc_tb).clamp(0, k - 1);
-        packets.push((at, p));
+        p.set_pts(p.pts().map(|t| t - self.base_pts));
+        p.set_dts(p.dts().map(|t| t - self.base_pts));
+        p.rescale_ts(self.stream_tb, out_tb);
+        p.set_stream(0);
+        p.set_position(-1);
+        Ok(Some((at.clamp(0, self.frames - 1), p)))
     }
-    Ok(Some(Checkpoint {
-        _temp: ckpt_temp,
-        k,
-        stream_tb,
-        packets,
-        video,
-    }))
+}
+
+fn shown_at(p: &ffmpeg::Packet) -> i64 {
+    p.pts().or(p.dts()).unwrap_or(0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1375,8 +1293,7 @@ fn first_run(
     ((w, h), written): ((u32, u32), (u32, u32)),
     decoder: Option<&crate::hw::GpuDecoder>,
     burn: (Vec<subtitles::Cue>, SubtitleStyle),
-    cancel: &AtomicBool,
-    control: Option<&RenderControl>,
+    control: &RenderControl,
     started: Instant,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<FirstRun> {
@@ -1436,15 +1353,9 @@ fn first_run(
     let mut rewind_to = None;
     let made = (|| -> Result<()> {
         for j in 0..plan.frames {
-            if let Some(ctrl) = control {
-                ctrl.wait_if_paused()?;
-                if let Some(t) = ctrl.take_rewind() {
-                    rewind_to = Some(t);
-                    break;
-                }
-            }
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(CANCELLED.into()));
+            rewind_to = control.rewound()?;
+            if rewind_to.is_some() {
+                break;
             }
             let ready = frames.next_ready()?.ok_or_else(|| {
                 Error::Invalid("plan has fewer video frames than expected".into())
@@ -1453,7 +1364,7 @@ fn first_run(
             progress(Progress {
                 frames: j + 1,
                 total: plan.frames,
-                elapsed: control.map_or_else(|| started.elapsed(), |c| c.active_elapsed(started)),
+                elapsed: control.active_elapsed(started),
                 pass: 1,
                 passes: 2,
                 measuring: false,
@@ -2128,8 +2039,7 @@ const PACE_STEP: Duration = Duration::from_millis(50);
 
 fn paced<'a>(
     limit: Option<std::num::NonZeroU32>,
-    cancel: &'a AtomicBool,
-    control: Option<&'a RenderControl>,
+    control: &'a RenderControl,
     progress: &'a mut dyn FnMut(Progress),
 ) -> impl FnMut(Progress) + 'a {
     let mut last: Option<(u8, i64, Instant)> = None;
@@ -2144,8 +2054,8 @@ fn paced<'a>(
                 _ => now,
             };
             last = Some((p.pass, p.frames, due));
-            while !cancel.load(Ordering::Relaxed)
-                && !control.is_some_and(RenderControl::is_paused)
+            while !control.is_cancelled()
+                && !control.is_paused()
                 && let Some(wait) =
                     (due.checked_duration_since(Instant::now())).filter(|w| !w.is_zero())
             {
@@ -2164,12 +2074,11 @@ fn encode(
     available: &Availability,
     decoder: Option<&crate::hw::GpuDecoder>,
     subs: &Subtitles,
-    cancel: &AtomicBool,
-    control: Option<&RenderControl>,
-    checkpoint: Option<&Checkpoint>,
+    control: &RenderControl,
+    mut kept: Option<Kept>,
     started: Instant,
     progress: &mut dyn FnMut(Progress),
-) -> Result<EncodeOutcome> {
+) -> Result<Outcome> {
     let Target {
         settings,
         part,
@@ -2271,17 +2180,16 @@ fn encode(
                         (drawn, (w, h)),
                         decoder,
                         burned(subs),
-                        cancel,
                         control,
                         started,
                         progress,
                     )? {
                         FirstRun::Done(stats) => stats,
                         FirstRun::Rewind(target) => {
-                            return Ok(EncodeOutcome::Rewind {
+                            return Ok(Outcome::Rewound {
                                 target,
                                 written: 0,
-                                can_splice: false,
+                                kept: kept.map(|k| k.from),
                             });
                         }
                     };
@@ -2302,7 +2210,7 @@ fn encode(
                 (None, Some(up)) => Some(up.frames),
                 _ => None,
             };
-            let cut = match copying.is_some() || checkpoint.is_some() {
+            let cut = match copying.is_some() || kept.is_some() {
                 true => Some(Cut {
                     reopen: Reopen {
                         enc: enc.clone(),
@@ -2334,12 +2242,12 @@ fn encode(
             }
             if let Some(c) = &copying {
                 ost.set_time_base(c.time_base());
-            } else if let Some(ckpt) = checkpoint {
-                ost.set_time_base(ckpt.stream_tb);
+            } else if let Some(k) = &kept {
+                ost.set_time_base(k.stream_tb);
             } else {
                 ost.set_time_base(fps.invert());
             }
-            if copying.is_some() || checkpoint.is_some() {
+            if copying.is_some() || kept.is_some() {
                 let tag = match (settings.container, id) {
                     (Container::Mp4 | Container::Mov, ffmpeg::codec::Id::H264) => Some(*b"avc3"),
                     (Container::Mp4 | Container::Mov, ffmpeg::codec::Id::HEVC) => Some(*b"hev1"),
@@ -2412,7 +2320,7 @@ fn encode(
                 more: feeds,
             };
             let encoding = VideoOut {
-                encoder: checkpoint.is_none().then_some(encoder),
+                encoder: kept.is_none().then_some(encoder),
                 cut,
                 last_dts: None,
                 enc_tb: fps.invert(),
@@ -2466,7 +2374,7 @@ fn encode(
             mix.skip_lead(plan)?;
             let any_normalized = tracks.iter().any(|t| t.2);
             let measured = match a.loudness.filter(|_| any_normalized) {
-                Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(cancel))?,
+                Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(control))?,
                 None => Vec::new(),
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
@@ -2603,7 +2511,7 @@ fn encode(
             progress(Progress {
                 frames: j + 1,
                 total: plan.frames,
-                elapsed: control.map_or_else(|| started.elapsed(), |c| c.active_elapsed(started)),
+                elapsed: control.active_elapsed(started),
                 pass: runs,
                 passes: runs,
                 measuring: false,
@@ -2614,98 +2522,45 @@ fn encode(
             })
         };
         let mut j = 0;
-        let mut rewind_to: Option<i64> = None;
-        if let Some(ckpt) = checkpoint {
-            let mut until = 0i64;
-            for &(at, ref pkt) in &ckpt.packets {
-                if let Some(ctrl) = control {
-                    ctrl.wait_if_paused()?;
-                    if let Some(t) = ctrl.take_rewind() {
-                        rewind_to = Some(t);
-                        break;
+        if let Some((k, tb)) = kept.as_mut().zip(out_stream_tb) {
+            loop {
+                let next = k.next(tb)?;
+                let until = next.as_ref().map_or(k.frames, |(at, _)| at + 1);
+                let last = next.is_none();
+                if let Some((at, packet)) = next {
+                    let clock = Instant::now();
+                    pipeline.send_packet(at, packet)?;
+                    handing += clock.elapsed();
+                }
+                while j < until {
+                    if let Some(target) = control.rewound()? {
+                        return Ok(Some((target, j)));
                     }
+                    sound_for(j, &mut pipeline, &mut sound, &mut handing)?;
+                    tell(j, video.as_ref(), progress);
+                    j += 1;
                 }
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(Error::Invalid(CANCELLED.into()));
-                }
-                let mut pkt = pkt.clone();
-                if let Some(tb) = out_stream_tb {
-                    pkt.rescale_ts(ckpt.stream_tb, tb);
-                }
-                pkt.set_stream(0);
-                pkt.set_position(-1);
-                let clock = Instant::now();
-                pipeline.send_packet(at, pkt)?;
-                handing += clock.elapsed();
-                while until <= at && until < ckpt.k {
-                    if let Some(ctrl) = control {
-                        ctrl.wait_if_paused()?;
-                        if let Some(t) = ctrl.take_rewind() {
-                            rewind_to = Some(t);
-                            break;
-                        }
-                    }
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(Error::Invalid(CANCELLED.into()));
-                    }
-                    sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
-                    tell(until, video.as_ref(), progress);
-                    until += 1;
-                }
-                if rewind_to.is_some() {
+                if last {
                     break;
                 }
             }
-            while rewind_to.is_none() && until < ckpt.k {
-                if let Some(ctrl) = control {
-                    ctrl.wait_if_paused()?;
-                    if let Some(t) = ctrl.take_rewind() {
-                        rewind_to = Some(t);
-                        break;
-                    }
-                }
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(Error::Invalid(CANCELLED.into()));
-                }
-                sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
-                tell(until, video.as_ref(), progress);
-                until += 1;
-            }
-            if rewind_to.is_some() {
-                j = until;
-            } else {
-                if let Some(v) = video.as_mut() {
-                    v.frames.skip(ckpt.k)?;
-                }
-                j = ckpt.k;
+            if let Some(v) = video.as_mut() {
+                v.frames.skip(k.frames)?;
             }
         }
-        while rewind_to.is_none() && j < plan.frames {
-            if let Some(ctrl) = control {
-                ctrl.wait_if_paused()?;
-                if let Some(t) = ctrl.take_rewind() {
-                    rewind_to = Some(t);
-                    break;
-                }
-            }
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(CANCELLED.into()));
+        kept = None;
+        while j < plan.frames {
+            if let Some(target) = control.rewound()? {
+                return Ok(Some((target, j)));
             }
             if let (Some(v), Some(c)) = (video.as_mut(), copying.as_mut())
-                && let Some(mut run) = c.run_at(j, cancel)?
+                && let Some(mut run) = c.run_at(j, control)?
             {
                 let mut until = j;
                 let mut cut = false;
                 while let Some(batch) = c.next(&mut run)? {
-                    if let Some(ctrl) = control {
-                        ctrl.wait_if_paused()?;
-                        if let Some(t) = ctrl.take_rewind() {
-                            rewind_to = Some(t);
-                            break;
-                        }
-                    }
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(Error::Invalid(CANCELLED.into()));
+                    if let Some(target) = control.rewound()? {
+                        return Ok(Some((target, until)));
                     }
                     if !std::mem::replace(&mut cut, true) {
                         pipeline.send_cut()?;
@@ -2720,10 +2575,6 @@ fn encode(
                         tell(until, Some(&*v), progress);
                         until += 1;
                     }
-                }
-                if rewind_to.is_some() {
-                    j = until;
-                    break;
                 }
                 let end = c.end(&run);
                 if end > j {
@@ -2747,7 +2598,7 @@ fn encode(
             tell(j, video.as_ref(), progress);
             j += 1;
         }
-        Ok(rewind_to.map(|t| (t, j)))
+        Ok(None)
     })();
     let clock = Instant::now();
     let (rewound, report) = match made {
@@ -2755,14 +2606,11 @@ fn encode(
         Err(e) => return Err(pipeline.abandon(e)),
     };
     if let Some((target, written)) = rewound {
-        let can_splice = more.is_empty()
-            && !settings.container.image_sequence()
-            && settings.video.is_some()
-            && runs == 1;
-        return Ok(EncodeOutcome::Rewind {
+        let one_file = more.is_empty() && !settings.container.image_sequence() && runs == 1;
+        return Ok(Outcome::Rewound {
             target,
-            written,
-            can_splice,
+            written: if one_file { written } else { 0 },
+            kept: kept.map(|k| k.from),
         });
     }
     handing += clock.elapsed();
@@ -2819,9 +2667,7 @@ fn encode(
         .as_ref()
         .map_or_else(Vec::new, |v| v.frames.sources().to_vec());
     let more_memory = report.more_through_memory;
-    let seconds = control
-        .map_or_else(|| started.elapsed(), |c| c.active_elapsed(started))
-        .as_secs_f64();
+    let seconds = control.active_elapsed(started).as_secs_f64();
     let mut reports = vec![Report {
         output: settings.first_file(output, numbering),
         frames: plan.frames,
@@ -2886,7 +2732,7 @@ fn encode(
             bypass: None,
         });
     }
-    Ok(EncodeOutcome::Done(reports))
+    Ok(Outcome::Done(reports))
 }
 
 struct Target<'a> {
@@ -3707,7 +3553,7 @@ mod tests {
             &settings,
             &out,
             &Availability::default(),
-            &AtomicBool::new(false),
+            &RenderControl::default(),
             &mut |_| {},
         )
         .unwrap();
@@ -3782,7 +3628,7 @@ mod tests {
             &settings,
             &out,
             &Availability::default(),
-            &AtomicBool::new(false),
+            &RenderControl::default(),
             &mut |_| {},
         )
         .unwrap();
@@ -3822,46 +3668,5 @@ mod tests {
             .map(|&(pts, _)| (pts - base).rescale(tb, tb))
             .collect();
         assert_eq!(shifted_at, vec![0, 3, 1, 2]);
-    }
-
-    #[test]
-    fn splice_shape_detects_range_start_color_and_field_changes() {
-        use vidcut_core::model::{ResizeFilter, TimelineSpace};
-        use vidcut_core::render::RenderPlan;
-        let base = RenderPlan {
-            fps: Rational::new(24, 1).unwrap(),
-            width: 320,
-            height: 180,
-            sample_rate: 48_000,
-            channels: 2,
-            frames: 48,
-            video: Vec::new(),
-            audio: Vec::new(),
-            ducking: Vec::new(),
-            strips: Vec::new(),
-            buses: Vec::new(),
-            bus: 0,
-            range: (0, 48),
-            lead: 0,
-            name: "t".into(),
-            colors: TimelineSpace::Sdr,
-            output_colors: None,
-            resize_filter: ResizeFilter::Sharper,
-            output_lut: None,
-            timeline_grade: None,
-            fields: false,
-            fonts: Vec::new(),
-        };
-        let mut shifted = base.clone();
-        shifted.range = (10, 48);
-        assert_ne!(super::splice_shape(&base), super::splice_shape(&shifted));
-
-        let mut hdr = base.clone();
-        hdr.output_colors = Some(TimelineSpace::P3D65);
-        assert_ne!(super::splice_shape(&base), super::splice_shape(&hdr));
-
-        let mut interlaced = base.clone();
-        interlaced.fields = true;
-        assert_ne!(super::splice_shape(&base), super::splice_shape(&interlaced));
     }
 }

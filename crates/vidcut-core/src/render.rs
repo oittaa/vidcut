@@ -4,6 +4,7 @@ mod expand;
 mod follow;
 mod pace;
 mod plan;
+mod shown;
 mod video;
 mod video_plan;
 
@@ -30,6 +31,7 @@ pub use plan::{
     flatten_led, flatten_video, flatten_video_in_colors, output_colors, patch_video,
     tag_text_clip_colors, timeline_colors, video_span,
 };
+pub use shown::Shown;
 pub use video::{
     BLACK, CacheFrames, FileClock, Generated, Image, MatteFile, Move, Moving, Numbered, Over,
     Placed, Ramp, Run, Shape, Shift, ShownTitle, Smooth, VideoPiece, WHOLE, Way, image_of,

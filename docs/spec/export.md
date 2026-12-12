@@ -697,8 +697,17 @@
 
 - Running export jobs can be paused with `jobs.pause` and resumed with `jobs.resume`.
 - Paused exports hold cleanly at the next frame boundary and exclude paused time from elapsed and ETA.
+  - The passes that measure light and loudness before the first frame hold the same way.
+  - Magic Mask and ducking passes hold before the next mask or file.
 - Single-file, single-pass video exports can be rewound mid-flight to an earlier timeline frame with `jobs.rewind`.
-- Rewind keeps closed-GOP video packets up to that checkpoint and re-renders audio, subtitles, and remaining frames from the current timeline.
+- A rewind prepares the current timeline the same way as the start of an export does.
+  - It makes masks, ducking, sound, subtitles, light levels and HDR10+ shots again.
+  - It copies the video of the unfinished file up to the last closed GOP that ends by the rewind point.
+  - It renders the rest.
+  - A changed picture before the rewind point moves the point back to the start of that clip or compound clip.
+  - All frames render again after a change of the video settings, of MaxCLL or of MaxFALL.
+  - They also do after a change of the timeline's size, rate, colors, grade, output LUT, fonts or range start.
+  - When the current timeline can't be exported, the export goes on with the timeline it had, and a notice says why.
 - Cancelling a paused job wakes the render thread immediately and deletes any partial output file.
 - The Deliver page warns before starting when proxy media is enabled or free disk space is below the required margin.
 - An optional Target BPP control lets users derive bitrate from bits per pixel without overriding manually typed bitrates.

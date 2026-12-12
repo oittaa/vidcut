@@ -709,7 +709,7 @@ fn hear_one(
     Ok(())
 }
 
-fn measuring(
+pub fn measuring(
     env: &dyn Env,
     download: bool,
 ) -> impl FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + '_ {
@@ -721,7 +721,12 @@ fn measuring(
     }
 }
 
-pub fn hear_with(plan: &mut RenderPlan, p: &Project, env: &dyn Env, download: bool) -> Result<()> {
+pub(crate) fn hear_with(
+    plan: &mut RenderPlan,
+    p: &Project,
+    env: &dyn Env,
+    download: bool,
+) -> Result<()> {
     if !any(plan) {
         return Ok(());
     }
