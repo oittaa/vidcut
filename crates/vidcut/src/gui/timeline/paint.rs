@@ -408,7 +408,7 @@ impl Chosen<'_> {
         self.clips.contains(&c.id)
             || (self.linked && !self.clips.is_empty())
                 && (c.link.into_iter().flat_map(|link| p.tracks.linked(link)))
-                    .any(|(_, o)| self.clips.contains(&o.id))
+                    .any(|(at, o)| at.layer == 0 && self.clips.contains(&o.id))
     }
 }
 
@@ -507,7 +507,7 @@ pub fn track(
             p,
             t,
             c,
-            (picked(c), false),
+            (chosen.clips.contains(&c.id), false),
             assets,
             look,
             fps,
