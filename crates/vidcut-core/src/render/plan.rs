@@ -5,7 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{Grade, Hdr, Project, ResizeFilter, TimelineColors, TimelineSpace, TrackFormat};
+use crate::model::{
+    Grade, Hdr, Project, ProjectFont, ResizeFilter, TimelineColors, TimelineSpace, TrackFormat,
+};
 use crate::time::Rational;
 
 use super::audio::{
@@ -80,6 +82,10 @@ pub struct RenderPlan {
     /// frame. Left out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fields: bool,
+    /// The font files of the project that the text in the plan can use.
+    /// Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<ProjectFont>,
 }
 
 pub fn timeline_colors(p: &Project) -> TimelineSpace {
@@ -314,6 +320,7 @@ pub fn flatten_video_in_colors(
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
+            fonts: p.fonts(),
         })
     })
 }
@@ -556,6 +563,7 @@ pub(super) fn plan_lanes(
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
+            fonts: p.fonts(),
         };
         Ok((plan, lanes))
     })

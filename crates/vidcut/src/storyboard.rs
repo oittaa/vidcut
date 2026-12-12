@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use vidcut_av::export::renderer::FrameReader;
+use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_core::model::{Project, TrackKind};
 use vidcut_core::render::{self, VideoPiece};
 use vidcut_core::time::{RangeSpec, TimeSpec};
@@ -39,12 +39,11 @@ pub fn render(
         return Err(Error::invalid("the storyboard's range is empty"));
     }
     let plan = render::flatten(p, a, b)?;
-    let colors = (
-        plan.colors,
-        plan.output_lut.as_deref(),
-        plan.timeline_grade.as_ref(),
-        plan.resize_filter,
-    );
+    let finish = Finish {
+        lut: plan.output_lut.as_deref(),
+        grade: plan.timeline_grade.as_ref(),
+        ..Finish::ungraded(&plan)
+    };
     let at = |piece: &VideoPiece, k: i64| piece.part(k, 1);
     let mut cells = Vec::new();
     match every {
@@ -103,7 +102,7 @@ pub fn render(
         columns * w + (columns + 1) * PAD,
         rows * (h + LABEL) + (rows + 1) * PAD,
     );
-    let pictures = pictures(&cells, p, (w, h), colors)?;
+    let pictures = pictures(&cells, p, (w, h), &finish)?;
     let mut canvas: Vec<u8> = BACKGROUND.repeat(cw * ch);
     let mut out_cells = Vec::new();
     for (i, (cell, rgba)) in cells.iter().zip(&pictures).enumerate() {
@@ -143,7 +142,7 @@ fn pictures(
     cells: &[Cell],
     p: &Project,
     (w, h): (usize, usize),
-    colors: vidcut_av::export::renderer::Finish<'_>,
+    finish: &Finish<'_>,
 ) -> Result<Vec<Vec<u8>>> {
     let fps = p.fps();
     let decoding = crate::preferences::gpu_decoding();
@@ -166,10 +165,13 @@ fn pictures(
                     };
                     part.iter()
                         .map(|c| {
-                            let grade = colors.2.map(|g| g.at(c.frame as f64));
-                            let colors = (colors.0, colors.1, grade.as_deref(), colors.3);
+                            let grade = finish.grade.map(|g| g.at(c.frame as f64));
+                            let finish = Finish {
+                                grade: grade.as_deref(),
+                                ..finish.clone()
+                            };
                             reader
-                                .rgba(&c.piece, fps, (w as u32, h as u32), colors)
+                                .rgba(&c.piece, fps, (w as u32, h as u32), finish)
                                 .map(|image| image.rgba)
                                 .map_err(from_av)
                         })

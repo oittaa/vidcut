@@ -9,6 +9,7 @@ use super::frame::{TitleOver, TitlePicture};
 use super::lock;
 use super::plan::Plan;
 use super::store::{self, HeldTitles, TitleKey, TitlePictures};
+use crate::burn::FontSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubtitleView {
@@ -16,11 +17,31 @@ pub struct SubtitleView {
     pub cues: Vec<Cue>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct Canvas {
+    pub(crate) fps: f64,
+    pub(crate) size: (u32, u32),
+    pub(crate) timeline: u32,
+    pub(crate) fonts: FontSet,
+}
+
+impl Canvas {
+    fn of(plan: &Plan) -> Self {
+        let size = plan.size();
+        Self {
+            fps: plan.fps().as_f64(),
+            size,
+            timeline: size.1,
+            fonts: plan.fonts.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     size: (u32, u32),
     timeline: u32,
-    font_gen: u64,
+    fonts: u64,
     cues: Vec<(Words, Place, SubtitleStyle)>,
 }
 
@@ -28,7 +49,6 @@ type Drawn = Vec<(Key, Vec<Placed>)>;
 
 #[derive(Default)]
 struct Kept {
-    font_gen: u64,
     held: HeldTitles,
     last: Option<Drawn>,
 }
@@ -61,7 +81,6 @@ struct Timed {
 pub(crate) struct Subtitles {
     view: Mutex<Option<Arc<SubtitleView>>>,
     timed: Mutex<Arc<Vec<Timed>>>,
-    burn_font_gen: Mutex<Option<u64>>,
     kept: Mutex<Kept>,
     ahead: Mutex<Option<Arc<Ahead>>>,
 }
@@ -98,10 +117,7 @@ struct AheadState {
 
 struct AheadShared {
     timed: Arc<Vec<Timed>>,
-    fps: f64,
-    size: (u32, u32),
-    timeline: u32,
-    font_gen: u64,
+    canvas: Canvas,
     state: Mutex<AheadState>,
     changed: Condvar,
 }
@@ -122,14 +138,7 @@ impl AheadShared {
                 state.next_frame = next;
                 continue;
             }
-            let drawn = drawn_at(
-                &self.timed,
-                self.fps,
-                self.size,
-                self.timeline,
-                self.font_gen,
-                t,
-            );
+            let drawn = drawn_at(&self.timed, &self.canvas, t);
             let all_static = self
                 .timed
                 .iter()
@@ -236,21 +245,10 @@ struct Ahead {
 }
 
 impl Ahead {
-    fn spawn(
-        timed: Arc<Vec<Timed>>,
-        fps: f64,
-        size: (u32, u32),
-        timeline: u32,
-        font_gen: u64,
-        end: i64,
-        threads: usize,
-    ) -> Self {
+    fn spawn(timed: Arc<Vec<Timed>>, canvas: Canvas, end: i64, threads: usize) -> Self {
         let shared = Arc::new(AheadShared {
             timed,
-            fps,
-            size,
-            timeline,
-            font_gen,
+            canvas,
             state: Mutex::new(AheadState {
                 next_frame: 0,
                 end,
@@ -275,12 +273,6 @@ impl Ahead {
             })
             .collect();
         Self { shared, workers }
-    }
-
-    fn matches(&self, fps: f64, size: (u32, u32), timeline: u32) -> bool {
-        self.shared.fps.to_bits() == fps.to_bits()
-            && self.shared.size == size
-            && self.shared.timeline == timeline
     }
 
     fn skip_to(&self, t: i64) {
@@ -366,7 +358,7 @@ impl Ahead {
                     shared: &self.shared,
                     active: Some(id),
                 };
-                let pictures = painted_of(&key);
+                let pictures = painted_of(&key, &self.shared.canvas.fonts);
                 store::global().keep_titles(TitleKey::Cues(key), pictures.clone());
                 guard.finish(pictures);
                 state = lock(&self.shared.state);
@@ -424,20 +416,19 @@ fn burn_worker(shared: Arc<AheadShared>, job: bool) {
             shared: &shared,
             active: Some(id),
         };
-        let pictures = painted_of(&key);
+        let pictures = painted_of(&key, &shared.canvas.fonts);
         store::global().keep_titles(TitleKey::Cues(key), pictures.clone());
         guard.finish(pictures);
     }
 }
 
-fn drawn_at(
-    timed: &[Timed],
-    fps: f64,
-    size: (u32, u32),
-    timeline: u32,
-    font_gen: u64,
-    t: i64,
-) -> Drawn {
+fn drawn_at(timed: &[Timed], canvas: &Canvas, t: i64) -> Drawn {
+    let key = |cues| Key {
+        size: canvas.size,
+        timeline: canvas.timeline,
+        fonts: canvas.fonts.id(),
+        cues,
+    };
     let mut plain = Vec::new();
     let mut alone = Vec::new();
     for c in timed.iter().filter(|c| c.start <= t && t < c.end) {
@@ -447,7 +438,7 @@ fn drawn_at(
             &c.styles,
             &c.style,
             t - c.start,
-            fps,
+            canvas.fps,
             c.color.as_deref(),
         );
         if words.pieces.is_empty() {
@@ -457,12 +448,7 @@ fn drawn_at(
         match &c.picture {
             None => plain.push(cue),
             Some(picture) => alone.push((
-                Key {
-                    size,
-                    timeline,
-                    font_gen,
-                    cues: vec![cue],
-                },
+                key(vec![cue]),
                 vec![Placed {
                     clip: String::new(),
                     picture: picture.clone(),
@@ -486,13 +472,7 @@ fn drawn_at(
         }
     }
     if !plain.is_empty() {
-        let key = Key {
-            size,
-            timeline,
-            font_gen,
-            cues: plain,
-        };
-        alone.insert(0, (key, Vec::new()));
+        alone.insert(0, (key(plain), Vec::new()));
     }
     alone
 }
@@ -512,8 +492,7 @@ fn over(picture: Arc<TitlePicture>, placed: Vec<Placed>) -> TitleOver {
 impl Subtitles {
     pub(crate) fn set(&self, view: Option<SubtitleView>) -> bool {
         let mut held = lock(&self.view);
-        let font_gen = crate::burn::font_generation();
-        if held.as_deref() == view.as_ref() && lock(&self.kept).font_gen == font_gen {
+        if held.as_deref() == view.as_ref() {
             return false;
         }
         let timed = view.as_ref().map_or_else(Vec::new, |v| {
@@ -533,10 +512,7 @@ impl Subtitles {
                 .collect()
         });
         *lock(&self.ahead) = None;
-        *lock(&self.kept) = Kept {
-            font_gen,
-            ..Kept::default()
-        };
+        *lock(&self.kept) = Kept::default();
         *lock(&self.timed) = Arc::new(timed);
         *held = view.map(Arc::new);
         true
@@ -544,21 +520,14 @@ impl Subtitles {
 
     pub(crate) fn burned(&self, cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle) {
         *lock(&self.ahead) = None;
-        *lock(&self.burn_font_gen) = Some(crate::burn::font_generation());
         *lock(&self.timed) = Arc::new(timed_from_burn(cues, style));
-    }
-
-    fn font_gen(&self) -> u64 {
-        lock(&self.burn_font_gen).unwrap_or_else(crate::burn::font_generation)
     }
 
     pub(crate) fn burn_ahead(
         &self,
         cues: &[crate::export::subtitles::Cue],
         style: &SubtitleStyle,
-        fps: f64,
-        size: (u32, u32),
-        timeline: u32,
+        canvas: Canvas,
         frames: i64,
     ) {
         self.burned(cues, style);
@@ -573,15 +542,7 @@ impl Subtitles {
         if end <= 0 {
             return;
         }
-        let ahead = Ahead::spawn(
-            timed,
-            fps,
-            size,
-            timeline,
-            self.font_gen(),
-            end,
-            burn_threads(),
-        );
+        let ahead = Ahead::spawn(timed, canvas, end, burn_threads());
         *lock(&self.ahead) = Some(Arc::new(ahead));
     }
 
@@ -592,31 +553,16 @@ impl Subtitles {
     }
 
     pub(crate) fn shown(&self, plan: &Plan, t: i64) -> (Vec<TitleOver>, bool) {
-        let size = plan.size();
-        self.shown_at(plan.fps().as_f64(), size, size.1, t)
+        self.shown_at(&Canvas::of(plan), t)
     }
 
-    pub(crate) fn shown_at(
-        &self,
-        fps: f64,
-        size: (u32, u32),
-        timeline: u32,
-        t: i64,
-    ) -> (Vec<TitleOver>, bool) {
+    pub(crate) fn shown_at(&self, canvas: &Canvas, t: i64) -> (Vec<TitleOver>, bool) {
         let timed = lock(&self.timed).clone();
-        let font_gen = self.font_gen();
-        let drawn = drawn_at(&timed, fps, size, timeline, font_gen, t);
+        let drawn = drawn_at(&timed, canvas, t);
         if drawn.is_empty() {
             return (Vec::new(), true);
         }
         let mut kept = lock(&self.kept);
-        if kept.font_gen != font_gen {
-            *kept = Kept {
-                font_gen,
-                ..Kept::default()
-            };
-            return (Vec::new(), false);
-        }
         if let Some(out) = kept.overs(&drawn) {
             kept.last = Some(drawn);
             return (out, true);
@@ -626,53 +572,39 @@ impl Subtitles {
     }
 
     pub(crate) fn draw(&self, plan: &Plan, t: i64) -> bool {
-        let size = plan.size();
-        let font_gen = self.font_gen();
-        self.pictures_at(plan.fps().as_f64(), size, size.1, font_gen, t)
-            .0
+        self.pictures_at(&Canvas::of(plan), t).0
     }
 
     pub(crate) fn hold(&self, plan: &Plan, t: i64) -> bool {
-        let size = plan.size();
-        self.hold_at(plan.fps().as_f64(), size, size.1, t)
+        self.hold_at(&Canvas::of(plan), t)
     }
 
-    pub(crate) fn hold_at(&self, fps: f64, size: (u32, u32), timeline: u32, t: i64) -> bool {
-        let font_gen = self.font_gen();
+    pub(crate) fn hold_at(&self, canvas: &Canvas, t: i64) -> bool {
         let ahead = lock(&self.ahead).clone();
-        let (painted, held) = match ahead.filter(|a| a.matches(fps, size, timeline)) {
+        let (painted, held) = match ahead.filter(|a| a.shared.canvas == *canvas) {
             Some(ahead) => {
                 let timed = lock(&self.timed).clone();
-                let keys: Vec<Key> = drawn_at(&timed, fps, size, timeline, font_gen, t)
+                let keys: Vec<Key> = drawn_at(&timed, canvas, t)
                     .into_iter()
                     .map(|(k, _)| k)
                     .collect();
                 ahead.take(&keys, t)
             }
-            None => self.pictures_at(fps, size, timeline, font_gen, t),
+            None => self.pictures_at(canvas, t),
         };
-        let mut kept = lock(&self.kept);
-        kept.held = HeldTitles::new(held);
-        kept.font_gen = font_gen;
+        lock(&self.kept).held = HeldTitles::new(held);
         painted
     }
 
-    fn pictures_at(
-        &self,
-        fps: f64,
-        size: (u32, u32),
-        timeline: u32,
-        font_gen: u64,
-        t: i64,
-    ) -> (bool, Vec<(TitleKey, TitlePictures)>) {
+    fn pictures_at(&self, canvas: &Canvas, t: i64) -> (bool, Vec<(TitleKey, TitlePictures)>) {
         let timed = lock(&self.timed).clone();
         let mut painted = false;
         let mut out = Vec::new();
-        for (key, _) in drawn_at(&timed, fps, size, timeline, font_gen, t) {
+        for (key, _) in drawn_at(&timed, canvas, t) {
             let whole = TitleKey::Cues(key.clone());
             let found = lock(&self.kept).held.get(&whole);
             let pictures = found.unwrap_or_else(|| {
-                let pictures = painted_of(&key);
+                let pictures = painted_of(&key, &canvas.fonts);
                 store::global().keep_titles(whole.clone(), pictures.clone());
                 painted = true;
                 pictures
@@ -683,7 +615,7 @@ impl Subtitles {
     }
 }
 
-fn painted_of(key: &Key) -> TitlePictures {
+fn painted_of(key: &Key, fonts: &FontSet) -> TitlePictures {
     let (w, h) = key.size;
     let cues: Vec<crate::burn::Painted<'_>> = key
         .cues
@@ -694,7 +626,7 @@ fn painted_of(key: &Key) -> TitlePictures {
             style,
         })
         .collect();
-    crate::burn::paint(&cues, w, h, key.timeline)
+    crate::burn::paint(fonts, &cues, w, h, key.timeline)
         .all()
         .into_iter()
         .map(|s| {
@@ -733,9 +665,18 @@ fn timed_from_burn(cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle
 mod tests {
     use vidcut_core::model::{Picture, Place, SubtitleStyle, SubtitleWords, WordsShow};
 
-    use super::{BURN_AHEAD, Subtitles, lock};
+    use super::{BURN_AHEAD, Canvas, Subtitles, lock};
     use crate::export::subtitles::Cue;
     use crate::player::frame::TitleOver;
+
+    fn canvas() -> Canvas {
+        Canvas {
+            fps: 30.0,
+            size: (320, 180),
+            timeline: 180,
+            fonts: Default::default(),
+        }
+    }
 
     fn pop_style() -> SubtitleStyle {
         SubtitleStyle {
@@ -786,12 +727,12 @@ mod tests {
         let sync = Subtitles::default();
         sync.burned(&cues, &style);
         let ahead = Subtitles::default();
-        ahead.burn_ahead(&cues, &style, 30.0, (320, 180), 180, 12);
+        ahead.burn_ahead(&cues, &style, canvas(), 12);
         for t in 0..12 {
-            sync.hold_at(30.0, (320, 180), 180, t);
-            ahead.hold_at(30.0, (320, 180), 180, t);
-            let a = sync.shown_at(30.0, (320, 180), 180, t).0;
-            let b = ahead.shown_at(30.0, (320, 180), 180, t).0;
+            sync.hold_at(&canvas(), t);
+            ahead.hold_at(&canvas(), t);
+            let a = sync.shown_at(&canvas(), t).0;
+            let b = ahead.shown_at(&canvas(), t).0;
             assert_eq!(picture_bytes(&b), picture_bytes(&a), "frame {t}");
         }
     }
@@ -804,11 +745,11 @@ mod tests {
         ];
         let style = SubtitleStyle::default();
         let ahead = Subtitles::default();
-        ahead.burn_ahead(&cues, &style, 30.0, (320, 180), 180, 10);
+        ahead.burn_ahead(&cues, &style, canvas(), 10);
         let counts: Vec<usize> = (0..10)
             .map(|t| {
-                ahead.hold_at(30.0, (320, 180), 180, t);
-                ahead.shown_at(30.0, (320, 180), 180, t).0.len()
+                ahead.hold_at(&canvas(), t);
+                ahead.shown_at(&canvas(), t).0.len()
             })
             .collect();
         assert_eq!(counts, [1, 1, 1, 0, 0, 0, 0, 1, 1, 1]);
@@ -819,9 +760,9 @@ mod tests {
         let cues = vec![cue(4, 8, "gamma", Vec::new(), Some(Picture::default()))];
         let style = SubtitleStyle::default();
         let ahead = Subtitles::default();
-        ahead.burn_ahead(&cues, &style, 30.0, (320, 180), 180, 8);
-        ahead.hold_at(30.0, (320, 180), 180, 6);
-        let overs = ahead.shown_at(30.0, (320, 180), 180, 6).0;
+        ahead.burn_ahead(&cues, &style, canvas(), 8);
+        ahead.hold_at(&canvas(), 6);
+        let overs = ahead.shown_at(&canvas(), 6).0;
         assert_eq!(overs.len(), 1);
         assert_eq!(overs[0].placed.len(), 1);
         assert_eq!(overs[0].placed[0].source, 2);
@@ -837,12 +778,12 @@ mod tests {
         let sync = Subtitles::default();
         sync.burned(&cues, &style);
         let ahead = Subtitles::default();
-        ahead.burn_ahead(&cues, &style, 30.0, (320, 180), 180, 50);
+        ahead.burn_ahead(&cues, &style, canvas(), 50);
         ahead.skip_to(40);
-        sync.hold_at(30.0, (320, 180), 180, 40);
-        ahead.hold_at(30.0, (320, 180), 180, 40);
-        let a = sync.shown_at(30.0, (320, 180), 180, 40).0;
-        let b = ahead.shown_at(30.0, (320, 180), 180, 40).0;
+        sync.hold_at(&canvas(), 40);
+        ahead.hold_at(&canvas(), 40);
+        let a = sync.shown_at(&canvas(), 40).0;
+        let b = ahead.shown_at(&canvas(), 40).0;
         assert_eq!(b.len(), 1);
         assert_eq!(picture_bytes(&b), picture_bytes(&a));
     }
@@ -853,11 +794,11 @@ mod tests {
         let text = "one two three four five six seven eight nine ten eleven twelve";
         let cues = vec![cue(0, 100, text, words, None)];
         let ahead = Subtitles::default();
-        ahead.burn_ahead(&cues, &pop_style(), 30.0, (320, 180), 180, 100);
+        ahead.burn_ahead(&cues, &pop_style(), canvas(), 100);
         let worker = lock(&ahead.ahead).clone().expect("workers started");
         assert!(lock(&worker.shared.state).queue.len() <= BURN_AHEAD);
         for t in 0..30 {
-            ahead.hold_at(30.0, (320, 180), 180, t);
+            ahead.hold_at(&canvas(), t);
             assert!(lock(&worker.shared.state).queue.len() <= BURN_AHEAD);
         }
     }
@@ -866,15 +807,13 @@ mod tests {
     fn burn_ahead_spawns_no_workers_without_visible_cues() {
         let style = SubtitleStyle::default();
         let empty = Subtitles::default();
-        empty.burn_ahead(&[], &style, 30.0, (320, 180), 180, 30);
+        empty.burn_ahead(&[], &style, canvas(), 30);
         assert!(lock(&empty.ahead).is_none());
         let past = Subtitles::default();
         past.burn_ahead(
             &[cue(40, 50, "outside", Vec::new(), None)],
             &style,
-            30.0,
-            (320, 180),
-            180,
+            canvas(),
             30,
         );
         assert!(lock(&past.ahead).is_none());

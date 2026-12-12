@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions};
-use vidcut_av::burn::Sprite;
+use vidcut_av::burn::{FontSet, Sprite};
 use vidcut_core::looks::{Look, Styled};
 use vidcut_core::model::{Place, SubtitleOutline, SubtitleStyle};
 
+use super::subtitles::shown_fonts;
 use super::title_browser::picture;
 use super::{dialog, theme};
 
@@ -14,7 +15,7 @@ const SAMPLE_SIZE: f64 = 0.34;
 const GAP: f32 = 8.0;
 const TILE: egui::Vec2 = egui::vec2((dialog::WIDTH - 4.0 * GAP) / 5.0, 44.0);
 
-fn sample(style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Sprite> {
+fn sample(fonts: &FontSet, style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Sprite> {
     let grown = SAMPLE_SIZE / style.text_fraction();
     let style = SubtitleStyle {
         size: Some(SAMPLE_SIZE),
@@ -31,7 +32,7 @@ fn sample(style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Sprite> {
         place: Place::Middle,
         style: &style,
     };
-    vidcut_av::burn::paint(&[cue], w, h, 1080).all()
+    vidcut_av::burn::paint(fonts, &[cue], w, h, 1080).all()
 }
 
 pub(super) enum Took<'a> {
@@ -61,9 +62,10 @@ impl Tiles {
         style: &SubtitleStyle,
         size: (u32, u32),
     ) -> egui::TextureId {
+        let fonts = shown_fonts(ctx);
         let key = format!(
             "fg={} {name} {}x{} {}",
-            vidcut_av::burn::font_generation(),
+            fonts.id(),
             size.0,
             size.1,
             serde_json::to_string(style).unwrap_or_default()
@@ -74,7 +76,7 @@ impl Tiles {
         let texture = self.kept.remove(&key).unwrap_or_else(|| {
             ctx.load_texture(
                 format!("look-tile-{name}"),
-                picture(&sample(style, size), size, 0),
+                picture(&sample(&fonts, style, size), size, 0),
                 TextureOptions::LINEAR,
             )
         });

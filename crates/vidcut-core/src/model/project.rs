@@ -1872,6 +1872,21 @@ impl Project {
         self.media.iter().filter(|m| !m.removed)
     }
 
+    pub fn fonts(&self) -> Vec<ProjectFont> {
+        let mut fonts: Vec<ProjectFont> = self
+            .pool_media()
+            .filter(|m| m.is_font() && m.path.is_file())
+            .map(|m| ProjectFont {
+                path: m.path.clone(),
+                size: m.size,
+                mtime_ns: m.mtime_ns,
+            })
+            .collect();
+        fonts.sort_unstable();
+        fonts.dedup();
+        fonts
+    }
+
     pub fn pooled(&self, id: &str) -> Option<&Media> {
         self.media(id).filter(|m| !m.removed)
     }

@@ -222,6 +222,16 @@ pub struct Media {
     pub remote_versions: Vec<GradeVersion>,
 }
 
+/// A font file in the media pool, as the text of a render plan uses it.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+pub struct ProjectFont {
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
 /// Metadata read from a bundled font file in the media pool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FontFile {

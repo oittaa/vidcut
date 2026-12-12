@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use vidcut_core::render::{RenderPlan, VideoPiece, WHOLE};
+use vidcut_core::render::{VideoPiece, WHOLE};
 use vidcut_core::time::Rational;
 
 use super::frame::{Over, Picture, Woven};
@@ -56,6 +56,7 @@ type ReaderKey = (
     u32,
     vidcut_core::model::TimelineSpace,
     vidcut_core::model::ResizeFilter,
+    u64,
     bool,
 );
 
@@ -607,7 +608,7 @@ impl Decoder {
         crate::debug!("player", "prepare {t} of the plan played next");
         self.shared.subtitles.draw(plan, *t);
         let picture = (|| {
-            let mut frames = self.new_reader(&plan.plan);
+            let mut frames = self.new_reader(plan);
             frames.read_pieces(&plan.pieces_from(*t));
             let layers = frames
                 .next_layers()?
@@ -672,10 +673,11 @@ impl Decoder {
             p.height,
             p.colors,
             p.resize_filter,
+            plan.fonts.id(),
             self.hardware,
         );
         if self.frames.as_ref().is_none_or(|(k, _)| *k != key) {
-            let frames = self.new_reader(p);
+            let frames = self.new_reader(&plan);
             if self.frames.replace((key, frames)).is_some() {
                 crate::buffers::give_back();
             }
@@ -684,7 +686,8 @@ impl Decoder {
         &mut self.frames.as_mut().expect("just made").1
     }
 
-    fn new_reader(&mut self, p: &RenderPlan) -> VideoFrames {
+    fn new_reader(&mut self, plan: &Plan) -> VideoFrames {
+        let p = &plan.plan;
         let frames = VideoFrames::new(
             &[],
             p.fps,
@@ -695,6 +698,7 @@ impl Decoder {
         )
         .with_timeline(p.colors)
         .with_resize_filter(p.resize_filter)
+        .with_fonts(&plan.fonts)
         .clear_gaps();
         if !self.hardware {
             crate::debug!(

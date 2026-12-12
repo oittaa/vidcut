@@ -313,7 +313,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     let mut worked = super::super::blur::Worked::default();
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let mut blurred = super::super::blur::Blurred::default();
-    blurred.sized(&on.gpu, (w, h), (w, h), 1);
+    blurred.sized(&on.gpu, (w, h), (w, h), 1, &Default::default());
     let timing = vidcut_core::model::MatteTiming::default();
     let mk = |c: [f32; 4]| {
         Arc::new(crate::player::Picture::new(

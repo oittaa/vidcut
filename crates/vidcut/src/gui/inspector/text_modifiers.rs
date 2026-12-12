@@ -16,6 +16,7 @@ use super::controls::{Act, Inspector, KeyMark, Look, key_acts, label, reset};
 use super::effects::{icon, rows};
 use super::fields::{FIELD_WIDTH, Key, NAME_WIDTH, Part, TEXT_SIZE_SPEED};
 use super::nodes::{Sight, TRANSFORM_ROWS, keyed_row, node_set, node_speed, slot_node};
+use crate::gui::subtitles::shown_fonts;
 
 pub(super) fn modifier_set(slot: usize, m: u32, put: &str, value: Value) -> Act {
     let mut params = json!({ "modifier": m });
@@ -977,7 +978,7 @@ fn cls_rows(
             let shown_font = font_ovr
                 .map(str::to_string)
                 .or_else(|| t.font.clone())
-                .or_else(vidcut_av::burn::usual_family)
+                .or_else(|| shown_fonts(ui.ctx()).usual_family())
                 .unwrap_or_default();
             label(ui, "Font", font_ovr.is_some());
             if let Some(fam) =
@@ -995,7 +996,7 @@ fn cls_rows(
             egui::ComboBox::from_id_salt(("cls-style", slot, name, idx))
                 .selected_text(shown_style)
                 .show_ui(ui, |ui| {
-                    for st in vidcut_av::burn::styles(font_ovr.or(t.font.as_deref())) {
+                    for st in shown_fonts(ui.ctx()).styles(font_ovr.or(t.font.as_deref())) {
                         if ui.selectable_label(st == shown_style, &st).clicked() {
                             acts.push(cls_set(json!({ "style": st })));
                         }

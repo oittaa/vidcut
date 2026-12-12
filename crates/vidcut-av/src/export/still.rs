@@ -10,14 +10,14 @@ pub fn png(
     piece: &VideoPiece,
     fps: Rational,
     ((width, height), frame): ((u32, u32), (u32, u32)),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<Vec<u8>> {
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::RGB24;
     let mut frames =
-        super::renderer::frames(fps, (width, height), pixel, colors, decoder)?.in_frame(frame);
+        super::renderer::frames(fps, (width, height), pixel, finish, decoder)?.in_frame(frame);
     frames.read_piece(piece);
     let frame = frames
         .next_frame()?
@@ -29,23 +29,23 @@ pub fn floats(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<Vec<[f32; 3]>> {
-    Ok(floats_sized(piece, fps, size, colors, decoder)?.2)
+    Ok(floats_sized(piece, fps, size, finish, decoder)?.2)
 }
 
 fn float_frame(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<ffmpeg::frame::Video> {
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::GBRPF32LE;
-    let mut frames = super::renderer::frames(fps, size, pixel, colors, decoder)?.in_frame(size);
+    let mut frames = super::renderer::frames(fps, size, pixel, finish, decoder)?.in_frame(size);
     frames.read_piece(piece);
     frames
         .next_frame()?
@@ -56,10 +56,10 @@ pub fn floats_sized(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<(u32, u32, Vec<[f32; 3]>)> {
-    let frame = float_frame(piece, fps, size, colors, decoder)?;
+    let frame = float_frame(piece, fps, size, finish, decoder)?;
     Ok(floats_of(&frame))
 }
 
@@ -83,9 +83,9 @@ pub fn rgba(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
 ) -> Result<crate::thumbs::Image> {
-    super::renderer::FrameReader::default().rgba(piece, fps, size, colors)
+    super::renderer::FrameReader::default().rgba(piece, fps, size, finish)
 }
 
 pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
@@ -130,11 +130,11 @@ pub fn write_exr(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     path: &Path,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<()> {
-    let frame = float_frame(piece, fps, size, colors, decoder)?;
+    let frame = float_frame(piece, fps, size, finish, decoder)?;
     let (w, h) = (frame.width(), frame.height());
     let row = w as usize * 4;
     let mut planes = Vec::with_capacity(row * h as usize * 3);
@@ -236,11 +236,11 @@ pub fn write_png(
     piece: &VideoPiece,
     fps: Rational,
     sizes: ((u32, u32), (u32, u32)),
-    colors: super::renderer::Finish<'_>,
+    finish: super::renderer::Finish<'_>,
     path: &Path,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<()> {
-    let bytes = png(piece, fps, sizes, colors, decoder)?;
+    let bytes = png(piece, fps, sizes, finish, decoder)?;
     vidcut_core::temp::write(path, &bytes)?;
     Ok(())
 }

@@ -12,7 +12,7 @@ use vidcut_core::request::{KeyParam, Page};
 use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
-use super::subtitles::{FontChoices, filled, font_list, kept_number, percent, swatch};
+use super::subtitles::{cached_font_choices, filled, font_list, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 
@@ -136,7 +136,6 @@ pub struct TitleDialog {
     line: LineFields,
     upper: LineFields,
     error: String,
-    fonts: FontChoices,
     hover_font: Option<String>,
     shown: Option<Title>,
     loaded: bool,
@@ -184,11 +183,6 @@ impl TitleDialog {
             line: LineFields::default(),
             upper: LineFields::default(),
             error: String::new(),
-            fonts: {
-                let mut f = FontChoices::default();
-                f.refresh();
-                f
-            },
             hover_font: None,
             selection: (0, 0),
             word_color: "#ffd700".to_string(),
@@ -791,7 +785,7 @@ impl Workspace {
         let Some(mut d) = self.timeline.title_dialog.take() else {
             return false;
         };
-        d.fonts.refresh();
+        let fonts = cached_font_choices(ui.ctx());
         let Some(p) = self.project_shared() else {
             return false;
         };
@@ -935,7 +929,7 @@ impl Workspace {
                 changed |= wrap(&mut d, format!("<font size=\"{s}\">"), "</font>");
             }
             let mut face = d.word_font.clone();
-            font_list(ui, "title-word-font", &mut face, &d.fonts);
+            font_list(ui, "title-word-font", &mut face, &fonts);
             d.word_font = face;
             if ui.button("Font").clicked() && !d.word_font.trim().is_empty() {
                 let f = vidcut_core::rich::escape(d.word_font.trim()).replace('"', "");
@@ -990,7 +984,7 @@ impl Workspace {
             let (c, _, h) = d.fields.rows(
                 ui,
                 "title",
-                &d.fonts,
+                &fonts,
                 &Usual::title(&size_hint),
                 (!scroll).then_some((&mut d.tracking, &mut d.line_spacing)),
                 Some((&mut d.shape, &mut style_keys)),

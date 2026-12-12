@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use vidcut_av::export::renderer::FrameReader;
+use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::export::video::VideoFrames;
 use vidcut_av::ffmpeg::format::Pixel;
 use vidcut_av::player::{Config, PacedOutput, Player};
@@ -183,12 +183,7 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
         };
         if let Some(piece) = plan.video.first() {
             let _beside = vidcut_av::first::Beside::ask();
-            let _ = reader.rgba(
-                piece,
-                plan.fps,
-                (160, 90),
-                (plan.colors, None, None, plan.resize_filter),
-            );
+            let _ = reader.rgba(piece, plan.fps, (160, 90), Finish::ungraded(&plan));
             done.fetch_add(1, Ordering::SeqCst);
         }
         at += 120;

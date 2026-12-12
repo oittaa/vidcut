@@ -65,6 +65,7 @@ pub struct ProjectSnap {
     pub project: Arc<Project>,
     pub history: Arc<Steps>,
     pub colors: vidcut_core::model::TimelineSpace,
+    pub fonts: vidcut_av::burn::FontSet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

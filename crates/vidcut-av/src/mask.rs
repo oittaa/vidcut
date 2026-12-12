@@ -494,9 +494,9 @@ impl Pictures {
         crate::cancel::stop()?;
         crate::init();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let finish = crate::export::renderer::Finish::ungraded(plan);
         let pixel = crate::ffmpeg::format::Pixel::GBRPF32LE;
-        let frames = crate::export::renderer::stream(plan.fps, size, pixel, colors, decoder)?;
+        let frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?;
         let mut frames = frames.in_frame(size);
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));
         Ok(Self { frames })
@@ -510,9 +510,9 @@ impl Pictures {
         crate::cancel::stop()?;
         crate::init();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None, plan.resize_filter);
+        let finish = crate::export::renderer::Finish::ungraded(plan);
         let pixel = crate::ffmpeg::format::Pixel::RGBAF32LE;
-        let frames = crate::export::renderer::stream(plan.fps, size, pixel, colors, decoder)?
+        let frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?
             .encode_on(Some(crate::export::video::Handoff::Held));
         let mut frames = frames.in_frame(size);
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));

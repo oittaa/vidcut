@@ -5,6 +5,7 @@ use vidcut_core::lru::Lru;
 use vidcut_core::place::{Level, Placing, Program, Work, Working};
 
 use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, sharpen, vignette};
+use crate::burn::FontSet;
 
 mod compose;
 mod effects;
@@ -727,6 +728,7 @@ pub(super) struct Worked {
     planes: Option<sharpen::Planes>,
     spare: Spare,
     tiles: Tiles,
+    fonts: FontSet,
     letters: Letters,
     shrink: [f64; 2],
     frame: [f64; 2],
@@ -749,6 +751,13 @@ impl Worked {
         self.frame = frame;
     }
 
+    fn set_fonts(&mut self, fonts: &FontSet) {
+        if self.fonts != *fonts {
+            self.fonts = fonts.clone();
+            self.letters.clear();
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         self.storage.reset();
         self.soft.reset();
@@ -767,7 +776,14 @@ pub(super) struct Blurred {
 }
 
 impl Blurred {
-    pub(super) fn sized(&mut self, gpu: &Gpu, size: (u32, u32), frame: (u32, u32), n: usize) {
+    pub(super) fn sized(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        frame: (u32, u32),
+        n: usize,
+        fonts: &FontSet,
+    ) {
         if self.size != size {
             self.size = size;
             self.scratch = None;
@@ -778,6 +794,7 @@ impl Blurred {
             self.masks.clear();
             gpu.clear_bind_caches();
         }
+        self.worked.set_fonts(fonts);
         let part = |drawn: u32, whole: u32| (f64::from(drawn) / f64::from(whole.max(1))).min(1.0);
         self.worked.shrink = [part(size.0, frame.0), part(size.1, frame.1)];
         self.worked.frame = [f64::from(frame.0), f64::from(frame.1)];

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
+use vidcut_av::burn::FontSet;
 use vidcut_core::model::{
     FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
 };
@@ -1340,6 +1341,10 @@ impl Workspace {
 
     pub(super) fn project_shared(&self) -> Option<Arc<Project>> {
         self.snap.project.as_ref().map(|s| s.project.clone())
+    }
+
+    pub(super) fn fonts(&self) -> FontSet {
+        (self.snap.project.as_ref()).map_or_else(FontSet::default, |s| s.fonts.clone())
     }
 
     pub(super) fn timeline_colors(&self) -> vidcut_core::model::TimelineSpace {
@@ -3836,6 +3841,7 @@ impl Workspace {
             self.second_window.close();
         }
         self.sync_snapshot();
+        super::subtitles::show_fonts(&ctx, self.fonts());
         self.shots_want = None;
         self.curve_hist_want = None;
         self.other_want = None;

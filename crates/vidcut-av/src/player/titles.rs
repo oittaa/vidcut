@@ -5,6 +5,7 @@ use vidcut_core::render::{Placed, Run, ShownTitle};
 
 use super::frame::TitlePicture;
 use super::store::{self, TitleKey, TitlePictures};
+use crate::burn::FontSet;
 use crate::ffmpeg::{format, frame};
 
 pub(crate) type Key = (Title, (u32, u32), u32, u64);
@@ -27,13 +28,13 @@ const HLG_B: f32 = 0.284_668_92;
 const HLG_C: f32 = 0.559_910_7;
 const WHITE_NITS: f32 = 203.0;
 
-fn pictures(key: &Key) -> TitlePictures {
+fn pictures(key: &Key, fonts: &FontSet) -> TitlePictures {
     let whole = TitleKey::Title(Box::new(key.clone()));
     let global = store::global();
     if let Some(pictures) = global.title_pictures(&whole) {
         return pictures;
     }
-    let pictures = drawn(key);
+    let pictures = drawn(key, fonts);
     global.keep_titles(whole, pictures.clone());
     pictures
 }
@@ -139,11 +140,11 @@ pub(crate) fn laid(
     size: (u32, u32),
     timeline: u32,
     colors: TimelineSpace,
+    fonts: &FontSet,
 ) -> (Placing, Move) {
     let to = shown.title.sampled(shown.frame());
-    let font_gen = crate::burn::font_generation();
-    let key = (steady(&to, size), size, timeline, font_gen);
-    let pictures = pictures(&key);
+    let key = (steady(&to, size), size, timeline, fonts.id());
+    let pictures = pictures(&key, fonts);
     let [x0, y0, x1, y1] = bounds(&pictures, &places(&pictures, &key, None));
     let small = (x1 - x0) as u32 <= LARGEST && (y1 - y0) as u32 <= LARGEST;
     match moves(&key.0, &to, &pictures, shown.run, size).filter(|_| small) {
@@ -151,7 +152,7 @@ pub(crate) fn laid(
         None => {
             let run = to.moves().then_some(shown.run);
             (
-                ((to, size, timeline, font_gen), colors, run, true),
+                ((to, size, timeline, fonts.id()), colors, run, true),
                 Move::STILL,
             )
         }
@@ -275,8 +276,11 @@ fn read(cell: &[u8; PIXEL]) -> [f32; 4] {
     std::array::from_fn(|c| f32::from_le_bytes(floats[c]))
 }
 
-pub(crate) fn frame((key, colors, run, within): &Placing) -> (frame::Video, [i32; 2]) {
-    let pictures = pictures(key);
+pub(crate) fn frame(
+    (key, colors, run, within): &Placing,
+    fonts: &FontSet,
+) -> (frame::Video, [i32; 2]) {
+    let pictures = pictures(key, fonts);
     let at = places(&pictures, key, *run);
     let [mut x0, mut y0, mut x1, mut y1] = bounds(&pictures, &at);
     if *within {
@@ -320,8 +324,8 @@ pub(crate) fn frame((key, colors, run, within): &Placing) -> (frame::Video, [i32
     (f, [x0, y0])
 }
 
-fn drawn((t, (width, height), timeline, _): &Key) -> TitlePictures {
-    crate::burn::title_blocks(t, *width, *height, *timeline)
+fn drawn((t, (width, height), timeline, _): &Key, fonts: &FontSet) -> TitlePictures {
+    crate::burn::title_blocks(fonts, t, *width, *height, *timeline)
         .into_iter()
         .map(|sprite| {
             sprite.map(|sprite| {

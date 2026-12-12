@@ -8,6 +8,7 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use eframe::wgpu::FilterMode::{Linear, Nearest};
+use vidcut_av::export::renderer::Finish;
 use vidcut_av::player::Player;
 use vidcut_core::Error;
 use vidcut_core::lru::{ByBytes, Lru};
@@ -642,7 +643,11 @@ impl WipeStills {
                         ((**f).clone(), self.sender.clone(), Arc::clone(shared));
                     let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
                         let decoder = crate::preferences::gpu_decoding().own_decoder();
-                        let finish = (f.colors, None, None, f.resize_filter);
+                        let finish = Finish {
+                            colors: f.colors,
+                            filter: f.resize_filter,
+                            ..Default::default()
+                        };
                         let decoded = vidcut_av::export::still::floats_sized(
                             &f.piece,
                             f.fps,
@@ -763,17 +768,10 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                     .collect()
             })
             .unwrap_or_default();
-        screen.set_output_lut(shown.as_ref().and_then(|s| s.output_lut.clone()));
+        screen.set_shown(shown.as_ref());
         let [display, scoped] = luts.shown.clone();
         screen.set_display_lut(display);
         screen.set_scopes_lut(scoped);
-        screen.set_timeline_grade(shown.as_ref().and_then(|s| s.timeline_grade.as_ref()));
-        screen.set_frame_size(shown.as_ref().map(|s| s.size));
-        screen.set_resize_filter(
-            shown
-                .as_ref()
-                .map_or_else(Default::default, |s| s.resize_filter),
-        );
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
         screen.set_curve_hist(curve_hist);
@@ -912,11 +910,8 @@ fn draw_prepared(
     };
     screen.set_wipe(wipe);
     screen.set_alpha(alpha);
-    screen.set_output_lut(shown.output_lut.clone());
+    screen.set_shown(Some(&shown));
     screen.set_display_lut(luts.shown[0].clone());
-    screen.set_timeline_grade(shown.timeline_grade.as_ref());
-    screen.set_frame_size(Some(shown.size));
-    screen.set_resize_filter(shown.resize_filter);
     Some(screen.draw(
         gpu,
         Some(&shown.picture),

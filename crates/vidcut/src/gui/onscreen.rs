@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
+use vidcut_av::burn::FontSet;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_core::render::Run;
@@ -42,7 +43,7 @@ pub struct Grab {
     typed_outline: Option<[Pos2; 4]>,
     landing: Option<(String, Title, std::time::Instant, Title)>,
     sent: Option<(String, Title)>,
-    font_gen: u64,
+    fonts: FontSet,
     boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
     letters: Lru<(Title, (u32, u32)), Vec<vidcut_av::burn::Letters>, KEPT>,
 }
@@ -261,17 +262,15 @@ fn axis(t: &Title, side: Side) -> Vec2 {
 }
 
 impl Grab {
-    fn sync_fonts(&mut self) {
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.font_gen != font_gen {
+    fn sync_fonts(&mut self, fonts: FontSet) {
+        if self.fonts != fonts {
             self.boxes.clear();
             self.letters.clear();
-            self.font_gen = font_gen;
+            self.fonts = fonts;
         }
     }
 
     fn upright_box(&mut self, t: &Title, size: (u32, u32)) -> Option<[f32; 6]> {
-        self.sync_fonts();
         let key = (t.clone(), size);
         if let Some(b) = self.boxes.get(&key) {
             return Some(*b);
@@ -284,7 +283,7 @@ impl Grab {
             },
             ..t.clone()
         };
-        let s = vidcut_av::burn::title(&upright, size.0, size.1, size.1)
+        let s = vidcut_av::burn::title(&self.fonts, &upright, size.0, size.1, size.1)
             .into_iter()
             .next()?;
         let b = [
@@ -355,6 +354,8 @@ impl Workspace {
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
         let wanted = self.title_wanted();
+        let fonts = self.fonts();
+        self.timeline.title_grab.sync_fonts(fonts);
         let mut out = Vec::new();
         for (c, stored) in showing(&p, at) {
             let title = match &wanted {
@@ -619,7 +620,8 @@ impl Workspace {
     }
 
     fn title_letters_for(&mut self, title: &Title) -> (Vec<vidcut_av::burn::Letters>, (u32, u32)) {
-        self.timeline.title_grab.sync_fonts();
+        let fonts = self.fonts();
+        self.timeline.title_grab.sync_fonts(fonts.clone());
         let size = self
             .project_shared()
             .map_or((1, 1), |p| (p.width(), p.height()));
@@ -627,7 +629,7 @@ impl Workspace {
         let letters = match self.timeline.title_grab.letters.get(&key) {
             Some(l) => l.clone(),
             None => {
-                let l = vidcut_av::burn::title_letters(title, size.0, size.1, size.1);
+                let l = vidcut_av::burn::title_letters(&fonts, title, size.0, size.1, size.1);
                 self.timeline.title_grab.letters.insert(key, l.clone());
                 l
             }

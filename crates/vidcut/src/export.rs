@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
+use vidcut_av::burn::FontSet;
 use vidcut_av::export::encode::Availability;
+use vidcut_av::export::renderer::Finish;
 use vidcut_av::export::{self as engine, Progress, Report};
 use vidcut_av::light::{Lights, Span};
 use vidcut_core::editor::{media_context, source_context};
@@ -420,11 +422,11 @@ pub fn timeline(
             "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,
         }));
     };
-    crate::env::sync_project_fonts(Some(p));
-    let family = vidcut_av::burn::usual_family();
+    let fonts = FontSet::of(&p.fonts());
+    let family = fonts.usual_family();
     let drawn = |t: &vidcut_core::model::Title| otio::titles::Drawn {
         family: family.clone(),
-        backing: vidcut_av::burn::backing_box(t, p.width(), p.height()),
+        backing: vidcut_av::burn::backing_box(&fonts, t, p.width(), p.height()),
     };
     let doc = otio::export_drawn(p, name, span, locations, &drawn)?;
     let text =
@@ -3149,7 +3151,6 @@ pub fn frame(
     width: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<Value> {
-    crate::env::sync_project_fonts(Some(p));
     let fps = p.fps();
     let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
         (Some(_), Some(_)) => {
@@ -3236,9 +3237,15 @@ pub fn frame(
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let size = (w.max(2), h.max(2));
     let grade = grade.map(|g| g.at(frame as f64).into_owned());
-    let colors = (colors, lut.as_deref(), grade.as_ref(), filter);
+    let finish = Finish {
+        colors,
+        lut: lut.as_deref(),
+        grade: grade.as_ref(),
+        filter,
+        fonts: FontSet::of(&p.fonts()),
+    };
     let sizes = (size, frame_size);
-    vidcut_av::export::still::write_png(&piece, fps, sizes, colors, out, decoder.as_ref())
+    vidcut_av::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
         .map_err(from_av)?;
     Ok(json!({ "path": out, "frame": frame, "width": w, "height": h }))
 }
@@ -3249,14 +3256,13 @@ pub fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
     let frame = plan.range.0;
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let grade = (plan.timeline_grade.as_ref()).map(|g| g.at(frame as f64).into_owned());
-    let colors = (
-        plan.colors,
-        plan.output_lut.as_deref(),
-        grade.as_ref(),
-        plan.resize_filter,
-    );
+    let finish = Finish {
+        lut: plan.output_lut.as_deref(),
+        grade: grade.as_ref(),
+        ..Finish::ungraded(plan)
+    };
     let size = (plan.width, plan.height);
-    vidcut_av::export::still::write_exr(piece, plan.fps, size, colors, out, decoder.as_ref())
+    vidcut_av::export::still::write_exr(piece, plan.fps, size, finish, out, decoder.as_ref())
         .map_err(from_av)
 }
 

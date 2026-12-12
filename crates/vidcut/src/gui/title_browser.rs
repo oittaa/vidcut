@@ -6,7 +6,7 @@ use eframe::egui::{
     TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
 };
 use serde_json::json;
-use vidcut_av::burn::Sprite;
+use vidcut_av::burn::{FontSet, Sprite};
 use vidcut_core::looks::{Look, LookKind, Styled};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
@@ -15,6 +15,7 @@ use vidcut_core::request::Page;
 use super::export::Ask;
 use super::library::{cards_area, favorite_star, title_key};
 use super::look_tiles::{Tiles, Took};
+use super::subtitles::shown_fonts;
 use super::theme;
 use super::workspace::{Workspace, dim};
 
@@ -180,7 +181,7 @@ fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
 
 pub struct Browser {
     pub hover_scrub: bool,
-    font_gen: u64,
+    fonts: FontSet,
     cards: HashMap<String, Card>,
     hovered: Option<(String, i64)>,
     animated: Tiles,
@@ -190,7 +191,7 @@ impl Default for Browser {
     fn default() -> Self {
         Self {
             hover_scrub: true,
-            font_gen: 0,
+            fonts: FontSet::default(),
             cards: HashMap::new(),
             hovered: None,
             animated: Tiles::default(),
@@ -214,16 +215,16 @@ impl Browser {
         size: (u32, u32),
         fraction: f64,
     ) -> TextureId {
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.font_gen != font_gen {
+        let fonts = shown_fonts(ctx);
+        if self.fonts != fonts {
             self.cards.clear();
-            self.font_gen = font_gen;
+            self.fonts = fonts;
         }
         let key = card_key(template);
         let moves = template.title.moves();
         let stale = self.cards.get(&key).is_none_or(|c| c.size != size);
         if stale {
-            let sprite = vidcut_av::burn::title(&template.title, size.0, size.1, 1080)
+            let sprite = vidcut_av::burn::title(&self.fonts, &template.title, size.0, size.1, 1080)
                 .into_iter()
                 .next();
             let dy = if moves {
@@ -262,7 +263,7 @@ impl Browser {
 #[derive(Default)]
 pub struct Thumbs {
     project: Option<Arc<Project>>,
-    font_gen: u64,
+    fonts: FontSet,
     shown_key: String,
     kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
     shown: Arc<HashMap<String, TextureId>>,
@@ -285,11 +286,11 @@ impl Thumbs {
         p: &Project,
         base: &Arc<Project>,
     ) -> Arc<HashMap<String, TextureId>> {
-        let font_gen = vidcut_av::burn::font_generation();
-        if self.font_gen != font_gen {
+        let fonts = shown_fonts(ctx);
+        if self.fonts != fonts {
             self.kept.clear();
             self.shown_key.clear();
-            self.font_gen = font_gen;
+            self.fonts = fonts;
         }
         if self.shown_key == key && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, base)) {
             return self.shown.clone();
@@ -307,7 +308,7 @@ impl Thumbs {
             let id = match self.kept.get(&cache_key) {
                 Some(texture) => texture.id(),
                 None => {
-                    let sprite = vidcut_av::burn::title(t, w, h, p.height())
+                    let sprite = vidcut_av::burn::title(&self.fonts, t, w, h, p.height())
                         .into_iter()
                         .next();
                     let dy = if t.moves() {
