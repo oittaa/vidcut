@@ -112,6 +112,8 @@ const SILENT = 0x80000000u;
 const NONE = 0xffffffffu;
 const PART = 2.3283064365386963e-10;
 
+const SPARE = 32.0;
+
 struct Fixed {
     whole: i32,
     part: u32,
@@ -121,7 +123,7 @@ struct Shape {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) no: u32,
     @location(1) @interpolate(flat) mark: u32,
-    @location(2) @interpolate(flat) span: vec4<f32>,
+    @location(2) @interpolate(flat) span: vec2<f32>,
     @location(3) @interpolate(flat) whole: i32,
     @location(4) @interpolate(flat) from_start: i32,
     @location(5) @interpolate(flat) pace: vec2<f32>,
@@ -169,6 +171,10 @@ fn x_of(frame: i32) -> f32 {
     return row.base_x + f32(frame - row.base) * row.ppf;
 }
 
+fn x_in(in: Shape, frame: f32) -> f32 {
+    return row.base_x + (frame - f32(in.from_start)) * row.ppf;
+}
+
 fn thin(p: Place) -> bool {
     return f32(p.end - p.start) * row.ppf < 1.0;
 }
@@ -204,10 +210,9 @@ fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32
     let x1 = max(x_of(p.end), x0 + row.ppp);
     var left = floor(x0) - 1.0;
     var right = ceil(x1) + 1.0;
-    var cut = vec2<f32>(left, right);
     if on(CUT) {
         let part = places[at + 1u];
-        cut = floor(vec2<f32>(x_of(part.start), x_of(part.end)) + 0.5);
+        let cut = floor(vec2<f32>(x_of(part.start), x_of(part.end)) + 0.5);
         left = max(left, cut.x);
         right = min(right, cut.y);
     }
@@ -228,7 +233,8 @@ fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32
     );
     out.no = p.no;
     out.mark = mark;
-    out.span = vec4<f32>(x0, x1, cut);
+    let spare = SPARE * row.ppp;
+    out.span = vec2<f32>(max(x0, row.area.x - spare), min(x1, row.area.z + spare));
     out.from_start = row.base - p.start;
     if look.voice != NONE {
         let shift = Fixed(bitcast<i32>(voices[look.voice + 1u]), voices[look.voice]);
@@ -546,12 +552,12 @@ fn sound(under: vec4<f32>, p: vec2<f32>, in: Shape, look: Look, opened: bool) ->
     }
     if on(FADES) {
         if look.fade_in > 0.0 {
-            let ends = vec2<f32>(in.span.x, in.span.x + look.fade_in * row.ppf);
+            let ends = vec2<f32>(x_in(in, 0.0), x_in(in, look.fade_in));
             out = ramp(out, p, ends, look.in_power, false, area.y, area.w);
         }
         if look.fade_out > 0.0 {
-            let end = x_of(row.base - in.from_start + look.length);
-            let ends = vec2<f32>(end - look.fade_out * row.ppf, end);
+            let length = f32(look.length);
+            let ends = vec2<f32>(x_in(in, length - look.fade_out), x_in(in, length));
             out = ramp(out, p, ends, look.out_power, true, area.y, area.w);
         }
     }

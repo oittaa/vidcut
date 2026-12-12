@@ -485,15 +485,17 @@ pub fn track(
             transition(painter, tr, scale, cut.0, cut.1);
         }
     }
-    let raised = ops::layers::raised(t, a - 1, b + 1);
-    if !raised.is_empty() {
-        stage.parts(spread, t, p, &raised);
-        for (c, x0, x1) in raised {
-            let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
-            if f64::from(part.width()) >= LEAST_DETAIL {
-                let painter = &painter.with_clip_rect(part);
-                clip(painter, tr, scale, p, t, c, false, assets, look, fps);
-            }
+    if !t.layers.is_empty() {
+        stage.parts(spread, t);
+        let parts = stage.parts_in(t, (a, b)).iter().map(|[_, part]| part);
+        for part in parts.filter(|x| x.end - x.start >= least) {
+            let Some(c) = p.tracks.numbered(part.clip()) else {
+                continue;
+            };
+            let ends = [part.start, part.end].map(|at| scale.xf(i64::from(at)));
+            let part = Rect::from_x_y_ranges(ends[0]..=ends[1], rect.y_range());
+            let painter = &painter.with_clip_rect(part);
+            clip(painter, tr, scale, p, t, c, false, assets, look, fps);
         }
         stage.part_outlines(spread, t);
     }

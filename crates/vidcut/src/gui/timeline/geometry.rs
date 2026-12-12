@@ -1166,10 +1166,11 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
     found.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
 
-fn shown_hit(t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
+fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
     let up = vidcut_core::ops::layers::raised(t, f, f + 1);
-    (up.first()).map_or(Hit::Empty, |(c, ..)| Hit::Clip(c.id.clone()))
+    let top = up.first().map(|(c, ..)| p.tracks.by_no(c.no()));
+    top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
 
 pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<String>, Hit) {
@@ -1184,7 +1185,7 @@ pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<S
                         k => upper_hit(t, k, scale, pos),
                     },
                 },
-                Some(t) => match shown_hit(t, scale, pos) {
+                Some(t) => match shown_hit(p, t, scale, pos) {
                     Hit::Empty => hit_top(p, rows, t, scale, &r.rect, pos),
                     h => h,
                 },

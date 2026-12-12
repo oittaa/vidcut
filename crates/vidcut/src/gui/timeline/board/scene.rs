@@ -9,7 +9,7 @@ use vidcut_core::model::{
     Changed, Clip, ClipNo, Media, MediaPool, OnRow, Order, Project, RowNo, TrackKind, TrackView,
     Tracks,
 };
-use vidcut_core::ops::CLIP_COLORS;
+use vidcut_core::ops::{self, CLIP_COLORS};
 use vidcut_core::time::Rational;
 
 use super::gpu::{Gpu, Store};
@@ -115,7 +115,7 @@ struct Voices {
 }
 
 pub struct Row {
-    order: Option<Order>,
+    orders: Vec<Order>,
     version: u64,
     pub places: Vec<Place>,
     pub longest: i32,
@@ -381,11 +381,17 @@ impl Scene {
             self.looks.clear();
             self.facts.clear();
         }
+        let changes = p.tracks.changed(was);
+        for change in &changes {
+            let look = self.looks.get_mut(change.no.index());
+            if let Some(look) = look.filter(|x| x.path != NONE && x.length > 0) {
+                self.unused += look.length as usize + 1;
+                look.path = NONE;
+            }
+        }
         let slots = p.tracks.slots();
         self.looks.resize(slots, Look::zeroed());
         self.facts.resize(slots, NO_FACT);
-        self.marks.resize(slots.div_ceil(4), 0);
-        let changes = p.tracks.changed(was);
         let mut range = slots..0;
         let paths = self.paths.len();
         let mut links: Vec<u32> = Vec::new();
@@ -395,20 +401,19 @@ impl Scene {
             let apart = change.was.map(key) != change.now.map(key);
             moved |= apart;
             let start = |x: OnRow<'_>| x.clip.start;
-            if self.paired && (apart || change.was.map(start) != change.now.map(start)) {
+            let shifted = apart || change.was.map(start) != change.now.map(start);
+            if self.paired && shifted {
                 let ends = [change.was, change.now].into_iter().flatten();
                 links.extend(ends.filter_map(|x| x.clip.link));
-                self.facts[at].sound = None;
-                self.facts[at].pictured = false;
             }
             let Changed { now: Some(now), .. } = change else {
                 continue;
             };
+            if shifted {
+                self.facts[at] = NO_FACT;
+            }
             self.facts[at].span = (frame(now.clip.start), frame(now.clip.end()));
             self.facts[at].muted = self.on.get(&now.row).is_some_and(|on| on.muted);
-            if self.looks[at].path != NONE && self.looks[at].length > 0 {
-                self.unused += self.looks[at].length as usize + 1;
-            }
             self.looks[at] = self.look(p, now.clip);
             range = range.start.min(at)..range.end.max(at + 1);
         }
@@ -589,7 +594,7 @@ impl Scene {
 
     pub fn row(&mut self, gpu: &Gpu, t: TrackView<'_>, order: &Order, kind: Kind) -> &mut Row {
         let row = self.rows.entry((order.row(), kind)).or_insert_with(|| Row {
-            order: None,
+            orders: Vec::new(),
             version: 0,
             places: Vec::new(),
             longest: 0,
@@ -600,7 +605,11 @@ impl Scene {
         });
         row.used = self.used;
         let same = match kind {
-            Kind::Clips => row.order.as_ref().is_some_and(|o| o.same(order)),
+            Kind::Clips => row.orders.iter().any(|o| o.same(order)),
+            Kind::Parts => {
+                row.orders.len() == t.layers.len() + 1
+                    && (t.rows().zip(&row.orders)).all(|(r, o)| o.same(r.order()))
+            }
             _ => row.version == self.version,
         };
         if same {
@@ -608,7 +617,10 @@ impl Scene {
         }
         profiling::scope!("timeline_row");
         row.version = self.version;
-        row.order = Some(order.clone());
+        row.orders = match kind {
+            Kind::Parts => t.rows().map(|r| r.order().clone()).collect(),
+            _ => vec![order.clone()],
+        };
         row.heard = None;
         row.places.clear();
         let place = |(start, end): (i32, i32), no: u32| Place { start, end, no };
@@ -636,7 +648,15 @@ impl Scene {
                 let alone = alone.filter(|no| !facts[no.index()].pictured);
                 row.places.extend(alone.map(sound));
             }
-            Kind::Parts => {}
+            Kind::Parts => {
+                let mut parts = ops::layers::raised(t, i64::MIN, i64::MAX);
+                parts.sort_by_key(|&(_, a, _)| a);
+                row.places.extend(parts.into_iter().flat_map(|(c, a, b)| {
+                    let no = c.no().index() as u32;
+                    let whole = place((frame(c.start), frame(c.end())), no);
+                    [whole, place((frame(a), frame(b)), no)]
+                }));
+            }
         }
         row.longest = row
             .places
@@ -646,38 +666,6 @@ impl Scene {
             .unwrap_or(0);
         row.send(gpu);
         row
-    }
-
-    pub fn set_parts(
-        &mut self,
-        gpu: &Gpu,
-        t: TrackView<'_>,
-        p: &Project,
-        parts: &[(&Clip, i64, i64)],
-    ) {
-        let of = |c: &Clip| {
-            let mut same = p.tracks.nos(&c.id);
-            same.find(|no| std::ptr::eq(p.tracks.by_no(*no), c))
-        };
-        let parts: Vec<Place> = (parts.iter())
-            .filter_map(|&(c, a, b)| {
-                let no = of(c)?.index() as u32;
-                let place = |start, end| Place {
-                    start: frame(start),
-                    end: frame(end),
-                    no,
-                };
-                Some([place(c.start, c.end()), place(a, b)])
-            })
-            .flatten()
-            .collect();
-        let order = t.clips.order();
-        let row = self.row(gpu, t, order, Kind::Parts);
-        if row.places != parts {
-            row.places = parts;
-            row.heard = None;
-            row.send(gpu);
-        }
     }
 
     pub fn hear(
