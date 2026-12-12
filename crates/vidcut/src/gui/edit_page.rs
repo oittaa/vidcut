@@ -562,11 +562,13 @@ impl Workspace {
         panel: egui::Panel,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
+        let index = !self.edit_page.dual && self.edit_page.shows(EditLeft::Index);
         let rect = panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| match id {
                     "edit-mixer" => add(self, ui),
-                    "edit-media" | "edit-library" => self.kept(ui, id, (), add),
+                    "edit-library" => self.kept(ui, id, (), add),
+                    "edit-media" if !index => self.kept(ui, id, (), add),
                     _ => self.kept(ui, id, self.positions(), add),
                 })
             })
