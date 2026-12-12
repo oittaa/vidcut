@@ -60,6 +60,12 @@ struct Part {
     now: Spent,
 }
 
+impl Part {
+    fn waits(&self) -> bool {
+        WAITS.contains(&self.name.as_str())
+    }
+}
+
 struct Frame {
     spent: Vec<Spent>,
     waited: Duration,
@@ -118,6 +124,9 @@ impl Flame {
         }
         let from = span.metadata().callsite();
         let above = self.open.last().map(|(at, _)| *at);
+        if above.is_some_and(|at| self.parts[at].waits()) {
+            return None;
+        }
         let known = match above {
             Some(at) => {
                 let mut inside = self.parts[at].inside.iter().copied();
@@ -155,7 +164,7 @@ impl Flame {
         };
         let time = end - start;
         let part = &mut self.parts[at];
-        if WAITS.contains(&part.name.as_str()) {
+        if part.waits() {
             self.waited += time;
             for (_, start) in &mut self.open {
                 *start += time;

@@ -103,7 +103,7 @@ pub struct Bands {
 
 impl Bands {
     pub fn of(p: &Project) -> Self {
-        profiling::function_scope!();
+        profiling::scope!("Bands::of");
         let videos: Vec<&Track> = p
             .tracks_of(TrackKind::Video)
             .into_iter()
