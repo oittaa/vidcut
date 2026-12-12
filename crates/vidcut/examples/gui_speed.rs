@@ -13,10 +13,14 @@ use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
 use vidcut_core::request::Page;
 use vidcut_core::{Envelope, Store};
 
+#[path = "gui_speed/flame.rs"]
+mod flame;
+
 const OPENING: Duration = Duration::from_secs(3);
 const SETTLE: Duration = Duration::from_millis(700);
 const PATIENCE: Duration = Duration::from_secs(60);
 const LEAST_FRAMES: usize = 5;
+const SELECT: &str = "Ctrl+A, until it shows";
 const LOOKS: [f64; 2] = [0.15, 0.5];
 const CLIPS: usize = 30_000;
 const FILES: [(&str, &str); 4] = [
@@ -362,10 +366,8 @@ impl Driven {
             } => {
                 let_go(raw);
                 let waited = pressed.elapsed().as_secs_f64() * 1000.0;
-                say(&format!(
-                    "{:<39}{waited:>10.0} ms",
-                    "Ctrl+A, until it shows"
-                ));
+                flame::finish(SELECT, flame::Sum::AllFrames);
+                say(&format!("{:<39}{waited:>10.0} ms", SELECT));
                 self.start()
             }
             Stage::Selecting { pressed, .. } => {
@@ -377,6 +379,10 @@ impl Driven {
             Stage::Running { began, last } => self.turn(ctx, raw, began, last),
             Stage::Done => Stage::Done,
         };
+        flame::keep(matches!(
+            self.stage,
+            Stage::Selecting { .. } | Stage::Running { last: Some(_), .. }
+        ));
     }
 
     fn start(&mut self) -> Stage {
@@ -474,10 +480,11 @@ impl Driven {
             self.clips, size.x, size.y, self.scale
         ));
         say(&format!(
-            "{:<32}{:>7}{:>13}{:>13}{:>10}{:>15}",
+            "{:<32}{:>7}{:>13}{:>13}{:>13}{:>10}{:>15}",
             "goal: CPU under 1 ms a frame",
             "frames",
             "CPU usual",
+            "CPU p99",
             "CPU slowest",
             "frames/s",
             "slowest frame"
@@ -551,10 +558,11 @@ impl Driven {
         let whole: f64 = self.frames.iter().sum();
         let slowest = self.frames.iter().copied().fold(0.0, f64::max);
         say(&format!(
-            "{:<32}{:>7}{:>10.2} ms{:>10.2} ms{:>10.1}{:>12.0} ms",
+            "{:<32}{:>7}{:>10.2} ms{:>10.2} ms{:>10.2} ms{:>10.1}{:>12.0} ms",
             STEPS[self.at].name,
             self.frames.len(),
             self.cpu.get(self.cpu.len() / 2).unwrap_or(&0.0),
+            self.cpu.get(flame::p99(self.cpu.len())).unwrap_or(&0.0),
             self.cpu.last().unwrap_or(&0.0),
             self.frames.len() as f64 * 1000.0 / whole,
             slowest,
@@ -564,6 +572,7 @@ impl Driven {
     fn finish(&mut self, ctx: &egui::Context) {
         if self.counts {
             self.tell();
+            flame::finish(STEPS[self.at].name, flame::Sum::EachFrame);
         }
         self.cpu.clear();
         self.frames.clear();
@@ -580,6 +589,13 @@ impl Driven {
             }
             if self.counts {
                 say(&format!("pictures of the steps: {}", own().display()));
+                if cfg!(feature = "profile") {
+                    let page = own().join("flame.html");
+                    match flame::save(&page) {
+                        Ok(()) => say(&format!("flame graphs: {}", page.display())),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                }
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -720,6 +736,9 @@ fn all() -> Result<()> {
 }
 
 fn run(counts: bool) -> Result<()> {
+    if cfg!(feature = "profile") && counts {
+        flame::start()?;
+    }
     let panels = ["edit-timeline", "timeline"].map(|p| (p.to_string(), TIMELINE));
     let layout = LayoutPreset {
         page: Page::Edit,

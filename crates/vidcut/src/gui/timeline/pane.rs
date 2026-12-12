@@ -236,6 +236,7 @@ impl Workspace {
     }
 
     pub(crate) fn timeline_panel(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -286,6 +287,7 @@ impl Workspace {
         p: &Arc<Project>,
         full: Rect,
     ) {
+        profiling::function_scope!();
         let p = p.clone();
         let trimmed = self.trim_drawn(&p);
         let before = match trimmed {
@@ -446,7 +448,10 @@ impl Workspace {
             lower,
             lower_scale,
         };
-        self.timeline.layout = Some(layout.clone());
+        {
+            profiling::scope!("layout_copy");
+            self.timeline.layout = Some(layout.clone());
+        }
 
         let dragged = match (&trimmed, &before) {
             (None, None) => self.timeline.drag_moved(&p),
@@ -525,11 +530,15 @@ impl Workspace {
             .filter(|i| i.on_timeline())
             .map(|i| i.frame());
         let smart = (end > 0).then(|| {
+            profiling::scope!("nearest_edit");
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
         let chosen = match self.linked_selection() {
-            true => ops::linked::with_ties(drawn, &self.snap.selection.clips),
+            true => {
+                profiling::scope!("linked_selection");
+                ops::linked::with_ties(drawn, &self.snap.selection.clips)
+            }
             false => self.snap.selection.clips.clone(),
         };
         let selected: HashSet<&str> = chosen.iter().map(String::as_str).collect();
@@ -553,6 +562,7 @@ impl Workspace {
             )
             .collect();
         if !one {
+            profiling::scope!("overview");
             let painter = ui.painter_at(upper_rect);
             paint::ruler(
                 &painter,
@@ -629,6 +639,7 @@ impl Workspace {
             );
         }
         {
+            profiling::scope!("lower_timeline");
             let painter = ui.painter_at(lower_rect);
             painter.rect_filled(
                 Rect::from_min_max(

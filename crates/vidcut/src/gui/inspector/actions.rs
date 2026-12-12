@@ -572,6 +572,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn watch_inspector(&mut self) {
+        profiling::function_scope!();
         let Some(p) = self.project_shared() else {
             return;
         };

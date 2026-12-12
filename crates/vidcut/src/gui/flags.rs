@@ -30,6 +30,7 @@ impl Workspace {
     }
 
     pub(super) fn flag_tool(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        profiling::function_scope!();
         let current = self.timeline.options.flag_color.clone();
         let target = self.flagged_clips();
         let tip = self.snap.bindings.named("Flag", Action::AddFlag);

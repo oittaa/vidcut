@@ -320,6 +320,7 @@ impl Workspace {
     }
 
     pub(super) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         let ctx = ui.ctx().clone();
         let page = self.edit_page;
         let (first, second) = page.screens();

@@ -300,6 +300,7 @@ impl Workspace {
     }
 
     pub(super) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         if self.effects_page.page != Page::Edit {
             self.source_viewer_area = None;
         }

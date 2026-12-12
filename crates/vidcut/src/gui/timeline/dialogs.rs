@@ -768,6 +768,7 @@ impl Workspace {
         (p, drawn): (&Project, &Project),
         reach: f32,
     ) {
+        profiling::function_scope!();
         let edits = self.timeline.selected_edits();
         if edits.is_empty() {
             return;

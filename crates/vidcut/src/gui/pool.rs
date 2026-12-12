@@ -655,6 +655,7 @@ impl Workspace {
     }
 
     pub(super) fn pool_panel(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         if self.pool_focus {
             let top = ui.max_rect();
             let line = egui::Rect::from_min_size(top.min, egui::vec2(top.width(), 2.0));

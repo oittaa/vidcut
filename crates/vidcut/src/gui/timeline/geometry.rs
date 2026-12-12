@@ -103,6 +103,7 @@ pub struct Bands {
 
 impl Bands {
     pub fn of(p: &Project) -> Self {
+        profiling::scope!("Bands::of");
         let videos: Vec<&Track> = p
             .tracks_of(TrackKind::Video)
             .into_iter()
@@ -144,6 +145,7 @@ pub struct Banded<'a> {
 }
 
 pub fn band<'a>(p: &'a Project, t: &'a Track) -> Vec<Banded<'a>> {
+    profiling::function_scope!();
     if t.kind != TrackKind::Video {
         return Vec::new();
     }
@@ -197,6 +199,7 @@ pub fn heard_on(p: &Project, t: &Track) -> Vec<String> {
 }
 
 pub fn over(p: &Project, t: &Track) -> Option<String> {
+    profiling::function_scope!();
     let lowest = heard_on(p, t)
         .into_iter()
         .min_by_key(|id| p.track(id).map_or(usize::MAX, Track::number));
@@ -295,6 +298,7 @@ impl Rows {
         lift: f32,
         linked: bool,
     ) -> Self {
+        profiling::function_scope!();
         let mut order: Vec<(&str, f32, f32)> = match heights.subtitle {
             Some(h) => p
                 .subtitles

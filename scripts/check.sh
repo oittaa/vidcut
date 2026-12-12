@@ -373,6 +373,7 @@ case "$mode" in
     cargo test --workspace --lib --bins --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "dev-tools"
     cargo clippy -p vidcut-av --all-targets --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
+    cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
     cargo test -p vidcut-av --lib --examples --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "doc tests"
     cargo test --workspace --doc ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
