@@ -839,7 +839,7 @@ fn stepped(r: f64, up: bool) -> f64 {
 
 pub(super) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
     let shows = |ti: usize, c: &Clip| {
-        let t = &p.tracks[ti];
+        let t = p.tracks.at(ti);
         t.kind == TrackKind::Video
             && t.video_enabled
             && c.enabled
@@ -849,7 +849,7 @@ pub(super) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option
     };
     selected.iter().find_map(|id| {
         let (ti, ci) = p.find_clip(id)?;
-        let c = &p.tracks[ti].clips[ci];
+        let c = p.tracks.at(ti).clips.at(ci);
         shows(ti, c).then_some(c)
     })
 }
@@ -863,8 +863,8 @@ pub(super) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Optio
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(|t| t.clips.iter())
-        .find(|c| c.enabled && c.start <= at && at < c.end() && keep(c))
+        .filter_map(|t| t.clips.under(at))
+        .find(|c| c.enabled && keep(c))
         .map(|c| c.id.clone())
 }
 

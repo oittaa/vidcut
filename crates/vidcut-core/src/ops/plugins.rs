@@ -87,7 +87,7 @@ pub fn add(
     let mut out = Vec::new();
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let Some(audio) = p.tracks[ti].clips[ci].audio.as_mut() else {
+        let Some(audio) = p.tracks.content_mut(ti, ci).audio.as_mut() else {
             return Err(Error::invalid(format!("{id} has no sound")));
         };
         if audio.plugins.len() >= CLIP_PLUGINS_MOST {
@@ -113,7 +113,7 @@ pub fn add(
 
 fn plugins_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<AudioPlugin>> {
     let (ti, ci) = locate(p, id)?;
-    let Some(audio) = p.tracks[ti].clips[ci].audio.as_mut() else {
+    let Some(audio) = p.tracks.content_mut(ti, ci).audio.as_mut() else {
         return Err(Error::invalid(format!("{id} has no sound")));
     };
     if n >= audio.plugins.len() {

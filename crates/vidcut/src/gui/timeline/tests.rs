@@ -101,7 +101,8 @@ mod suite {
             .into(),
             ..Track::new("A1", TrackKind::Audio)
         };
-        assert_eq!(nearest_edit(&t, 110, Side::Audio), Some(68));
+        let tracks = vidcut_core::model::Tracks::from(vec![t]);
+        assert_eq!(nearest_edit(tracks.at(0), 110, Side::Audio), Some(68));
     }
 
     fn project_with_audio_clip() -> Arc<Project> {
@@ -185,20 +186,6 @@ mod suite {
     }
 
     #[test]
-    fn drawn_cache_reuses_derived_maps_for_the_same_project_arc() {
-        let p = project_with_audio_clip();
-        let q = Arc::new((*p).clone());
-        let mut view = TimelineView::default();
-        let placed_a = view.placed_for(&p);
-        let pool_a = view.pool_for(&p);
-        let sync_a = view.sync_for(&p);
-        assert!(Arc::ptr_eq(&placed_a, &view.placed_for(&p)));
-        assert!(Arc::ptr_eq(&pool_a, &view.pool_for(&p)));
-        assert!(Arc::ptr_eq(&sync_a, &view.sync_for(&p)));
-        assert!(!Arc::ptr_eq(&pool_a, &view.pool_for(&q)));
-    }
-
-    #[test]
     fn auto_select_filters_nearest_edit_and_edit_points() {
         let mut p = Project::new(vidcut_core::model::Settings::default());
         let mut v1 = Track::new("V1", TrackKind::Video);
@@ -220,7 +207,7 @@ mod suite {
                 },
             ))
         );
-        p.tracks[1].auto_select = false;
+        p.tracks.head_mut(1).auto_select = false;
         assert_eq!(nearest_edit_on(&p, 5, true), None);
     }
 
@@ -249,7 +236,7 @@ mod suite {
                 "Auto Select Off for Video".into(),
             )
         );
-        p.tracks[0].auto_select = false;
+        p.tracks.head_mut(0).auto_select = false;
         let (c, label) = track_toggle_plan(&p, TrackKind::Video, None, true);
         assert_eq!(
             (c, label),
@@ -263,8 +250,8 @@ mod suite {
                 "Lock All Audio Tracks".into(),
             )
         );
-        p.tracks[2].locked = true;
-        p.tracks[3].locked = true;
+        p.tracks.head_mut(2).locked = true;
+        p.tracks.head_mut(3).locked = true;
         let (c, label) = track_toggle_plan(&p, TrackKind::Audio, None, false);
         assert_eq!(
             (c, label),

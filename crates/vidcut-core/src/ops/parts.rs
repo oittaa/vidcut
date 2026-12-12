@@ -93,7 +93,7 @@ pub fn trim(
         let Some((ti, ci)) = p.find_clip(&id) else {
             continue;
         };
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let part = match c.video {
             true => MarkPart::Video,
             false => MarkPart::Audio,
@@ -113,11 +113,12 @@ pub fn trim(
             continue;
         }
         if lo >= hi {
-            p.tracks[ti].clips.remove(ci);
+            p.tracks.clips_mut(ti).remove(ci);
             continue;
         }
-        let c = &mut p.tracks[ti].clips[ci];
-        c.move_head(lo - c.start);
+        let mut c = p.tracks.clip_mut(ti, ci);
+        let by = lo - c.start;
+        c.move_head(by);
         c.duration = hi - c.start;
         kept.push(id);
     }

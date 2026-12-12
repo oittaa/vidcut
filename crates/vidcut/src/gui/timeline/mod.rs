@@ -62,7 +62,7 @@ use vidcut_core::request::ClipView;
 use vidcut_core::request::EditTool;
 use vidcut_core::shortcuts::Action;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrackRef {
     pub audio: bool,
     pub n: u16,
@@ -85,7 +85,7 @@ impl TrackRef {
 
     pub fn of_clip(p: &Project, id: &str) -> Option<Self> {
         let (t, _) = p.find_clip(id)?;
-        Self::of(&p.tracks[t].id)
+        Self::of(&p.tracks.at(t).id)
     }
 
     pub fn id(self) -> String {
@@ -184,14 +184,6 @@ pub(super) struct DragPreviewCache {
     moved: Option<Arc<Project>>,
 }
 
-#[derive(Debug)]
-pub(super) struct DrawnCache {
-    project: Arc<Project>,
-    placed: Option<Arc<paint::Placed>>,
-    pool: Option<Arc<HashMap<String, usize>>>,
-    sync: Option<Arc<HashMap<String, i64>>>,
-}
-
 fn drag_moved_with(
     cache: &mut Option<DragPreviewCache>,
     p: &Arc<Project>,
@@ -275,7 +267,7 @@ pub struct TimelineView {
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
     pub gap: Option<(TrackRef, i64, i64)>,
-    pub chosen: (Vec<String>, Vec<String>),
+    pub chosen: (crate::live::Picked, crate::live::Picked),
     pub trim_open: bool,
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
@@ -331,7 +323,6 @@ pub struct TimelineView {
     pub rev: u64,
     pub sent_trim: Option<SentTrim>,
     pub enlarged: Option<String>,
-    pub(super) drawn: Option<DrawnCache>,
     pub(super) drag_cache: Option<DragPreviewCache>,
     pub cue_menu: Option<cues::CueMenu>,
     pub(super) adding: Option<crate::gui::export::Ask>,
@@ -425,7 +416,6 @@ impl Default for TimelineView {
             tracks: 0,
             rev: 0,
             sent_trim: None,
-            drawn: None,
             drag_cache: None,
             cue_menu: None,
             adding: None,
@@ -491,46 +481,6 @@ impl TimelineView {
 
     pub fn lead_edit(&self) -> Option<EditSel> {
         self.edit.or_else(|| self.edits.last().copied())
-    }
-
-    fn drawn_cache(&mut self, p: &Arc<Project>) -> &mut DrawnCache {
-        let same = self
-            .drawn
-            .as_ref()
-            .is_some_and(|c| Arc::ptr_eq(&c.project, p));
-        if !same {
-            self.drawn = Some(DrawnCache {
-                project: p.clone(),
-                placed: None,
-                pool: None,
-                sync: None,
-            });
-        }
-        self.drawn.as_mut().expect("set above")
-    }
-
-    fn placed_for(&mut self, p: &Arc<Project>) -> Arc<paint::Placed> {
-        let cache = self.drawn_cache(p);
-        cache
-            .placed
-            .get_or_insert_with(|| Arc::new(paint::placed(p)))
-            .clone()
-    }
-
-    fn pool_for(&mut self, p: &Arc<Project>) -> Arc<HashMap<String, usize>> {
-        let cache = self.drawn_cache(p);
-        cache
-            .pool
-            .get_or_insert_with(|| Arc::new(paint::pool_index(p)))
-            .clone()
-    }
-
-    fn sync_for(&mut self, p: &Arc<Project>) -> Arc<HashMap<String, i64>> {
-        let cache = self.drawn_cache(p);
-        cache
-            .sync
-            .get_or_insert_with(|| Arc::new(ops::linked::offsets(p)))
-            .clone()
     }
 
     fn drag_moved(&mut self, p: &Arc<Project>) -> Option<Arc<Project>> {

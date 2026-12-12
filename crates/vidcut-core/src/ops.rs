@@ -45,6 +45,7 @@ pub mod smart_switch;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+mod tails;
 pub mod takes;
 pub mod timelines;
 pub mod titles;
@@ -54,7 +55,7 @@ pub(crate) use tracks::insert_at as insert_track_at;
 mod transition;
 pub mod vcas;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 pub use close_up::close_up;
@@ -74,13 +75,17 @@ pub use transition::{
 };
 
 use crate::error::{Error, Result};
+use crate::model::TrackMut;
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
     AlphaMode, Clip, ClipAudio, ColorSpace, Generator, MarkPart, Marker, Media, MediaUpscaler,
-    Project, Sharpness, Speed, Subclip, Title, Track, TrackClip, TrackFormat, TrackKind, Upscaler,
+    Project, Sharpness, Speed, Subclip, Title, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
 use crate::otio::effects::{self, cut};
 use crate::request::KeyTiming;
 use follow::{Before, Edit};
+use tails::{Later, gaps_across, tails_across, trim_tails};
 
 pub const MAIN: &str = "V1";
 
@@ -129,10 +134,10 @@ fn main_index(p: &Project) -> usize {
 }
 
 fn unlocked(p: &Project, ti: usize) -> Result<()> {
-    if p.tracks[ti].locked {
+    if p.tracks.at(ti).locked {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks[ti].id
+            p.tracks.at(ti).id
         )));
     }
     Ok(())
@@ -146,15 +151,12 @@ fn locate(p: &Project, id: &str) -> Result<(usize, usize)> {
     Ok((ti, ci))
 }
 
-fn clip_index(t: &Track, id: &str) -> usize {
-    t.clips
-        .iter()
-        .position(|c| c.id == id)
-        .expect("clip present")
+fn clip_index(t: TrackView<'_>, id: &str) -> usize {
+    t.index_of(id).expect("clip present")
 }
 
 fn main_empty_from(p: &Project, t: i64) -> bool {
-    p.tracks[main_index(p)].clips.iter().all(|c| c.end() <= t)
+    p.tracks.at(main_index(p)).end() <= t
 }
 
 fn ripples(p: &Project, ti: usize, from: i64, ripple: Option<bool>) -> bool {
@@ -162,33 +164,32 @@ fn ripples(p: &Project, ti: usize, from: i64, ripple: Option<bool>) -> bool {
 }
 
 fn right_link(p: &Project, ti: usize, link: u32, t: i64) -> u32 {
-    let continues = |x: &Clip, y: &Clip| {
-        x.link == Some(link)
-            && x.end() == t
-            && y.start == t
+    let next = |at: crate::model::ClipAt| {
+        let clips = p.tracks.at(at.track).clips;
+        let (x, y) = (clips.at(at.clip), clips.get(at.clip + 1)?);
+        let continues = (x.end() == t && y.start == t)
             && y.link.is_some_and(|l| l != link)
             && (&x.media, &x.compound) == (&y.media, &y.compound)
-            && y.source_in == x.source_at(t)
+            && y.source_in == x.source_at(t);
+        Some((at.track, y.link.filter(|_| continues)?))
     };
-    p.tracks
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| i != ti)
-        .flat_map(|(_, o)| o.clips.windows(2))
-        .find(|w| continues(&w[0], &w[1]))
-        .and_then(|w| w[1].link)
-        .unwrap_or_else(|| p.free_link())
+    (p.tracks.linked_at(link))
+        .filter(|at| at.layer == 0 && at.track != ti)
+        .filter_map(next)
+        .min()
+        .map_or_else(|| p.free_link(), |(_, link)| link)
 }
 
 fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
-    let ci = p.tracks[ti]
-        .clips
-        .iter()
-        .position(|c| c.start < t && t < c.end())?;
+    let clips = p.tracks.at(ti).clips;
+    let ci = clips.covering(t).filter(|&ci| clips[ci].start < t)?;
+    Some(split_one(p, (ti, ci), t))
+}
+
+fn split_one(p: &mut Project, (ti, ci): (usize, usize), t: i64) -> String {
     let new_id = p.alloc_clip_id();
-    let link = (p.tracks[ti].clips[ci].link).map(|l| right_link(p, ti, l, t));
-    let track = &mut p.tracks[ti];
-    let left = &mut track.clips[ci];
+    let link = (p.tracks.at(ti).clips[ci].link).map(|l| right_link(p, ti, l, t));
+    let mut left = p.tracks.clip_mut(ti, ci);
     let offset = t - left.start;
     let mut right = left.clone();
     right.id = new_id.clone();
@@ -215,82 +216,65 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
     cut(&mut left.effects, false, true);
     cut(&mut right.effects, true, false);
     let left_id = left.id.clone();
-    track.clips.insert(ci + 1, right);
-    for x in &mut track.transitions {
-        if x.from.as_deref() == Some(left_id.as_str()) {
-            x.from = Some(new_id.clone());
-        }
-    }
+    drop(left);
+    p.tracks.clips_mut(ti).insert(ci + 1, right);
+    let transitions = &mut p.tracks.head_mut(ti).transitions;
+    transitions.hand_over(&left_id, &new_id, false);
     if !dup_indices.is_empty() {
         let fresh: Vec<String> = (0..dup_indices.len())
             .map(|_| p.alloc_marker_id())
             .collect();
-        let markers = &mut p.tracks[ti].clips[ci + 1].markers;
+        let mut right = p.tracks.clip_mut(ti, ci + 1);
         for (idx, id) in dup_indices.into_iter().zip(fresh) {
-            markers[idx].id = id;
+            right.markers[idx].id = id;
         }
     }
     motion::retarget_split(p, &left_id, &new_id, t);
-    Some(new_id)
+    new_id
 }
 
 fn clear_range(p: &mut Project, ti: usize, a: i64, b: i64) {
     if a >= b {
         return;
     }
-    let cut: Vec<(i64, u32)> = p.tracks[ti]
-        .clips
-        .iter()
-        .filter(|c| c.start < b && b < c.end())
-        .filter_map(|c| Some((c.start, c.link?)))
-        .collect();
-    let headed = p.tracks[ti]
-        .clips
-        .iter()
-        .find(|c| a <= c.start && c.start < b && b < c.end())
-        .map(|c| c.id.clone());
+    let clips = p.tracks.at(ti).clips;
+    let over = clips.under(b).filter(|c| c.start < b);
+    let cut = over.and_then(|c| Some((c.start, c.link?)));
+    let headed = over.filter(|c| a <= c.start).map(|c| c.id.clone());
     split_at(p, ti, a);
     let rest = split_at(p, ti, b);
-    p.tracks[ti].clips.retain(|c| c.end() <= a || c.start >= b);
+    let mut row = p.tracks.clips_mut(ti);
+    let gone = row.view().range(a, b);
+    row.drain(gone);
     if let (Some(id), Some(rest)) = (headed, rest) {
-        rename_clip(&mut p.tracks[ti], &rest, &id);
+        rename_clip(p.tracks.track_mut(ti), &rest, &id);
     }
-    for (start, link) in cut {
-        let Some(ci) = p.tracks[ti].clips.iter().position(|c| c.start == b) else {
-            continue;
-        };
+    if let Some((start, link)) = cut
+        && let Some(ci) = p.tracks.at(ti).clip_at(b)
+        && p.tracks.at(ti).clips[ci].start == b
+    {
         let l = if start >= a {
             link
         } else {
-            piece_link(p, ti, &p.tracks[ti].clips[ci])
+            piece_link(p, ti, &p.tracks.at(ti).clips[ci])
         };
-        p.tracks[ti].clips[ci].link = Some(l);
+        p.tracks.clip_mut(ti, ci).link = Some(l);
     }
 }
 
-fn rename_clip(track: &mut Track, from: &str, to: &str) {
-    for c in track.clips.iter_mut().filter(|c| c.id == from) {
-        c.id = to.to_string();
+fn rename_clip(mut track: TrackMut<'_>, from: &str, to: &str) {
+    if let Some(at) = track.view().index_of(from) {
+        track.clips().edit(at).id = to.to_string();
     }
-    for x in &mut track.transitions {
-        if x.from.as_deref() == Some(from) {
-            x.from = Some(to.to_string());
-        }
-        if x.to.as_deref() == Some(from) {
-            x.to = Some(to.to_string());
-        }
-    }
+    track.transitions.hand_over(from, to, true);
 }
 
 fn piece_link(p: &Project, ti: usize, piece: &Clip) -> u32 {
-    p.tracks
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| i != ti)
-        .flat_map(|(_, t)| &t.clips)
+    let others = p.tracks.iter().enumerate().filter(|&(i, _)| i != ti);
+    others
+        .filter_map(|(_, t)| t.clips.starting(piece.start))
         .find(|y| {
-            y.start == piece.start
-                && y.link.is_some()
+            y.link.is_some()
                 && (&y.media, &y.compound) == (&piece.media, &piece.compound)
                 && y.source_in == piece.source_in
         })
@@ -300,10 +284,8 @@ fn piece_link(p: &Project, ti: usize, piece: &Clip) -> u32 {
 }
 
 fn clear_tied(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
-    let hit: Vec<(String, i64, i64)> = p.tracks[ti]
-        .clips
-        .iter()
-        .filter(|c| c.start < b && a < c.end())
+    let hit = p.tracks.at(ti).clips.within(a, b);
+    let hit: Vec<(String, i64, i64)> = (hit.iter())
         .map(|c| (c.id.clone(), c.start, c.end()))
         .collect();
     for (id, start, end) in hit {
@@ -317,27 +299,18 @@ fn clear_tied(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
 }
 
 fn shift_from(p: &mut Project, ti: usize, from: i64, d: i64) {
-    for c in &mut p.tracks[ti].clips {
-        if c.start >= from {
-            c.start += d;
-        }
-    }
+    p.tracks.clips_mut(ti).shift_from(from, d);
     layers::shift(p, ti, from, d);
 }
 
-fn close_span(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
-    for c in &mut p.tracks[ti].clips {
-        if c.start >= b {
-            c.start -= b - a;
-        }
-    }
-    layers::close(p, ti, a, b)
+fn close_spans(p: &mut Project, ti: usize, spans: &[(i64, i64)]) -> Result<()> {
+    let moves: Vec<(i64, i64)> = spans.iter().map(|&(a, b)| (b, a - b)).collect();
+    p.tracks.clips_mut(ti).shift_after(&moves);
+    layers::close(p, ti, spans)
 }
 
 fn place(p: &mut Project, ti: usize, clip: Clip) {
-    let track = &mut p.tracks[ti];
-    let at = track.clips.partition_point(|c| c.start < clip.start);
-    track.clips.insert(at, clip);
+    p.tracks.clips_mut(ti).place(clip);
 }
 
 pub(crate) fn block_clip(
@@ -551,22 +524,22 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
         None if picture => main_index(p),
         None => tracks::nth(p, TrackKind::Audio, 0),
     };
-    let ti = match p.tracks[ti].kind {
+    let ti = match p.tracks.at(ti).kind {
         TrackKind::Video if !picture => tracks::nth(p, TrackKind::Audio, 0),
         _ => ti,
     };
-    if p.tracks[ti].kind == TrackKind::Audio {
+    if p.tracks.at(ti).kind == TrackKind::Audio {
         for clip in clips.iter_mut().filter(|c| c.video) {
             if clip.adjustment {
                 return Err(Error::invalid(format!(
                     "an adjustment clip goes on a video track, not {}",
-                    p.tracks[ti].id
+                    p.tracks.at(ti).id
                 )));
             }
             if clip.generator.is_some() {
                 return Err(Error::invalid(format!(
                     "a generator goes on a video track, not {}",
-                    p.tracks[ti].id
+                    p.tracks.at(ti).id
                 )));
             }
             let (what, sound) = match p.clip_compound(clip) {
@@ -585,7 +558,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
             if !sound {
                 return Err(Error::invalid(format!(
                     "{what} has no audio for audio track {}",
-                    p.tracks[ti].id
+                    p.tracks.at(ti).id
                 )));
             }
             clip.video = false;
@@ -644,7 +617,7 @@ fn put(
 ) -> Result<Vec<String>> {
     if src.decompose {
         let mut at = start;
-        let id = p.tracks[ti].id.clone();
+        let id = p.tracks.at(ti).id.clone();
         let blocks = clips
             .into_iter()
             .map(|mut clip| {
@@ -687,8 +660,8 @@ pub fn ensure_sound_track(p: &mut Project, id: &str, format: TrackFormat) -> Res
 }
 
 fn type_new(p: &mut Project, ti: usize, had: usize, format: TrackFormat) {
-    if p.tracks[ti].kind == TrackKind::Audio && p.tracks[ti].number() > had.max(1) {
-        p.tracks[ti].format = format;
+    if p.tracks.at(ti).kind == TrackKind::Audio && p.tracks.at(ti).number() > had.max(1) {
+        p.tracks.head_mut(ti).format = format;
     }
 }
 
@@ -734,7 +707,7 @@ pub fn ensure_track(p: &mut Project, id: &str) -> Result<usize> {
 }
 
 fn is_main(p: &Project, ti: usize) -> bool {
-    p.tracks[ti].id == MAIN
+    p.tracks.at(ti).id == MAIN
 }
 
 pub fn append(p: &mut Project, src: &Source) -> Result<String> {
@@ -742,17 +715,9 @@ pub fn append(p: &mut Project, src: &Source) -> Result<String> {
 }
 
 fn above_main_row(p: &mut Project) -> usize {
-    let links: HashSet<u32> = p.tracks[main_index(p)]
-        .clips
-        .iter()
-        .filter_map(|c| c.link)
-        .collect();
-    let row = p.tracks_of(TrackKind::Audio).into_iter().rposition(|ti| {
-        p.tracks[ti]
-            .clips
-            .iter()
-            .any(|c| c.link.is_some_and(|l| links.contains(&l)))
-    });
+    let main = main_index(p);
+    let row = (p.tracks_of(TrackKind::Audio).into_iter())
+        .rposition(|ti| p.tracks.at(main).linked_with(&p.tracks.at(ti)));
     tracks::nth(p, TrackKind::Audio, row.map_or(1, |k| k + 1))
 }
 
@@ -774,7 +739,7 @@ pub fn append_block(
         let ti = home(p, &mut clips, &srcs[0])?;
         let end = match across {
             true => p.end(),
-            false => p.tracks[ti].end(),
+            false => p.tracks.at(ti).end(),
         };
         (ti, end)
     };
@@ -787,11 +752,9 @@ pub fn append_block(
 }
 
 pub fn nearest_edit(p: &Project, playhead: i64) -> i64 {
-    let points = p
-        .track(MAIN)
-        .map(Track::edit_points)
-        .unwrap_or_else(|| vec![0]);
-    let end = points.last().copied().unwrap_or(0);
+    let main = p.track(MAIN);
+    let end = main.and_then(|t| t.clips.last()).map_or(0, Clip::end);
+    let points = main.map_or(vec![0], |t| t.edits_beside(playhead));
     points
         .into_iter()
         .min_by_key(|&e| ((e - playhead).abs(), e == end, std::cmp::Reverse(e)))
@@ -802,13 +765,12 @@ pub fn edit_has_handles(p: &Project, e: i64) -> bool {
     let Some(t) = p.track(MAIN) else {
         return true;
     };
-    !t.clips.iter().filter(|c| !c.is_generator()).any(|c| {
-        let room = |tail| {
-            p.source_range(c)
-                .is_some_and(|have| c.room(tail, have) == 0)
-        };
-        (c.end() == e && room(true)) || (c.start == e && room(false))
-    })
+    let stuck = |c: Option<&Clip>, tail| {
+        c.filter(|c| !c.is_generator())
+            .and_then(|c| Some(c.room(tail, p.source_range(c)?) == 0))
+            .unwrap_or(false)
+    };
+    !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
 }
 
 pub fn smart_insert(p: &mut Project, src: &Source, playhead: i64) -> Result<String> {
@@ -849,7 +811,7 @@ pub fn insert_at_block(
     linked::split_main(p, at, &[]);
     let before = Before::of(p);
     let at = if p.settings.ripple_on && !gap {
-        at.min(p.tracks[ti].end())
+        at.min(p.tracks.at(ti).end())
     } else {
         at
     };
@@ -877,7 +839,7 @@ pub fn insert_across(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<St
     let takes: Vec<String> = put(&mut probe, ti, clips.clone(), at, &srcs[0])?
         .iter()
         .filter_map(|id| probe.find_clip(id))
-        .map(|(t, _)| probe.tracks[t].id.clone())
+        .map(|(t, _)| probe.tracks.at(t).id.clone())
         .collect();
     open_all(p, at, block_len(&clips), |t| {
         takes.contains(&t.id) || t.sync_lock || t.auto_select
@@ -885,12 +847,14 @@ pub fn insert_across(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<St
     put(p, ti, clips, at, &srcs[0])
 }
 
-fn open_all(p: &mut Project, at: i64, len: i64, joins: impl Fn(&Track) -> bool) {
-    for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
-            continue;
-        }
+fn open_all(p: &mut Project, at: i64, len: i64, joins: impl Fn(TrackView<'_>) -> bool) {
+    let joined: Vec<usize> = (0..p.tracks.len())
+        .filter(|&ti| !p.tracks.at(ti).locked && joins(p.tracks.at(ti)))
+        .collect();
+    for &ti in &joined {
         split_at(p, ti, at);
+    }
+    for ti in joined {
         shift_from(p, ti, at, len);
     }
     subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
@@ -962,7 +926,7 @@ pub fn fit_to_fill_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Ve
     let ti = home(p, &mut clips, &srcs[0])?;
     let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), Some(o)) if i < o => (i, o),
-        _ => fill_range(&p.tracks[ti], at)?,
+        _ => fill_range(p.tracks.at(ti), at)?,
     };
     let total = block_len(&clips);
     let speed = total as f64 / (b - a) as f64;
@@ -987,22 +951,15 @@ pub fn fit_to_fill_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Ve
     put_over(p, ti, clips, a, &srcs[0])
 }
 
-fn fill_range(t: &Track, at: i64) -> Result<(i64, i64)> {
+fn fill_range(t: TrackView<'_>, at: i64) -> Result<(i64, i64)> {
     if at < 0 {
         return Err(Error::invalid("the playhead is before 0"));
     }
     if let Some(ci) = t.clip_at(at) {
         return Ok((t.clips[ci].start, t.clips[ci].end()));
     }
-    let a = t
-        .clips
-        .iter()
-        .map(Clip::end)
-        .filter(|&e| e <= at)
-        .max()
-        .unwrap_or(0);
-    let b = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
-    b.map(|b| (a, b)).ok_or_else(|| {
+    let (a, b) = gap_around(t, at);
+    a.zip(b).ok_or_else(|| {
         Error::invalid(format!(
             "no clip or gap on {} under the playhead to fill",
             t.id
@@ -1028,12 +985,12 @@ pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Res
     let (lo, hi) = src.range;
     let mut probe = make_clips(p, std::slice::from_ref(src))?;
     let ti = home(p, &mut probe, src)?;
-    let t = &p.tracks[ti];
+    let t = &p.tracks.at(ti);
     let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), Some(o)) => (Some(i), Some(o)),
         _ => match t.clip_at(at) {
             Some(ci) => (Some(t.clips[ci].start), Some(t.clips[ci].end())),
-            None => gap_around(t, at),
+            None => gap_around(*t, at),
         },
     };
     let first = a.map_or(lo, |a| (aligned - (at - a)).max(lo));
@@ -1060,9 +1017,11 @@ pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Res
     overwrite_block(p, &kept, at - (aligned - first))
 }
 
-fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {
-    let before = t.clips.iter().map(Clip::end).filter(|&e| e <= at).max();
-    let after = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
+fn gap_around(t: TrackView<'_>, at: i64) -> (Option<i64>, Option<i64>) {
+    let ended = t.clips.partition_point(|c| c.end() <= at);
+    let before = (ended.checked_sub(1)).and_then(|i| Some(t.clips.placed_at(i)?.end()));
+    let after = t.clips.partition_point(|c| c.start <= at);
+    let after = t.clips.placed_at(after).map(|c| c.start);
     (before.or(after.map(|_| 0)), after)
 }
 
@@ -1082,7 +1041,7 @@ pub fn ripple_overwrite_block(
     let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), Some(o)) => (i, o),
         _ => {
-            let t = &p.tracks[ti];
+            let t = &p.tracks.at(ti);
             let ci = t.clip_at(at).ok_or_else(|| {
                 Error::invalid(format!("no clip on {} under the playhead to replace", t.id))
             })?;
@@ -1117,13 +1076,15 @@ pub fn ripple_overwrite_block(
     compound::landed(p, ids, &srcs[0])
 }
 
-fn busy(t: &Track, start: i64, end: i64) -> bool {
-    t.clips.iter().any(|c| c.start < end && start < c.end())
+fn busy(t: TrackView<'_>, start: i64, end: i64) -> bool {
+    t.clips.any_within(start, end)
 }
 
 fn track_above(p: &mut Project, start: i64, end: i64) -> usize {
     let video = p.tracks_of(TrackKind::Video);
-    let top = video.iter().rposition(|&i| busy(&p.tracks[i], start, end));
+    let top = video
+        .iter()
+        .rposition(|&i| busy(p.tracks.at(i), start, end));
     tracks::nth(p, TrackKind::Video, top.map_or(0, |k| k + 1))
 }
 
@@ -1159,7 +1120,7 @@ pub fn place_on_top_block(
     let end = start + block_len(&clips);
     let ti = if clips.iter().any(|c| c.video) {
         let ti = track_above(p, start, end);
-        match is_main(p, ti) && !p.tracks[ti].clips.is_empty() {
+        match is_main(p, ti) && !p.tracks.at(ti).clips.is_empty() {
             true => tracks::nth(p, TrackKind::Video, 1),
             false => ti,
         }
@@ -1167,13 +1128,13 @@ pub fn place_on_top_block(
         new_sound_track(p, &clips[0])
     };
     unlocked(p, ti)?;
-    let track = p.tracks[ti].id.clone();
+    let track = p.tracks.at(ti).id.clone();
     Ok((put_over(p, ti, clips, start, &srcs[0])?, track))
 }
 
 pub fn split(p: &mut Project, at: &[i64], selected: &[String]) -> Result<Vec<String>> {
-    let selected = &linked::with_ties(p, selected);
-    for id in selected {
+    let selected: HashSet<String> = linked::with_ties(p, selected).into_iter().collect();
+    for id in &selected {
         locate(p, id)?;
     }
     let mut created = Vec::new();
@@ -1182,14 +1143,10 @@ pub fn split(p: &mut Project, at: &[i64], selected: &[String]) -> Result<Vec<Str
     points.dedup();
     for t in points {
         let covering: Vec<(usize, String)> = (0..p.tracks.len())
-            .filter(|&ti| !p.tracks[ti].locked)
+            .filter(|&ti| !p.tracks.at(ti).locked)
             .filter_map(|ti| {
-                let track = &p.tracks[ti];
-                track
-                    .clips
-                    .iter()
-                    .find(|c| c.start < t && t < c.end())
-                    .map(|c| (ti, c.id.clone()))
+                let c = p.tracks.at(ti).clips.under(t).filter(|c| c.start < t)?;
+                Some((ti, c.id.clone()))
             })
             .collect();
         let chosen: Vec<&(usize, String)> = covering
@@ -1215,11 +1172,11 @@ pub fn split(p: &mut Project, at: &[i64], selected: &[String]) -> Result<Vec<Str
     Ok(created)
 }
 
-pub(crate) fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
+pub(crate) fn joined(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
     let between = |x: &crate::model::Transition| {
         x.from.as_deref() == Some(a.id.as_str()) && x.to.as_deref() == Some(b.id.as_str())
     };
-    if a.end() != b.start || t.transitions.iter().any(between) {
+    if a.end() != b.start || t.transitions.on(&a.id).any(between) {
         return None;
     }
     let effects = effects::join(&a.effects, &b.effects)?;
@@ -1258,31 +1215,36 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
     for id in selected {
         locate(p, id)?;
     }
-    let mut pairs = Vec::new();
-    for (ti, t) in p.tracks.iter().enumerate().filter(|(_, t)| !t.locked) {
-        for w in t.clips.windows(2) {
-            if joined(t, &w[0], &w[1]).is_some() {
-                pairs.push((ti, w[0].id.clone(), w[1].id.clone(), w[1].start));
-            }
-        }
-    }
-    let has = |id: &String| selected.contains(id);
-    let mut chosen: Vec<_> = pairs
-        .iter()
-        .filter(|(_, a, b, _)| has(a) && has(b))
-        .cloned()
+    let joins = |ti: usize, ci: usize| {
+        let t = p.tracks.at(ti);
+        let (a, b) = (t.clips.get(ci)?, t.clips.get(ci + 1)?);
+        joined(t, a, b)?;
+        Some((ti, a.id.clone(), b.id.clone(), b.start))
+    };
+    let open = |ti: &usize| !p.tracks.at(*ti).locked;
+    let named: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let has = |id: &str| named.contains(id);
+    let mut places: Vec<(usize, usize)> =
+        selected.iter().filter_map(|id| p.find_clip(id)).collect();
+    places.sort_unstable();
+    places.dedup();
+    let mut chosen: Vec<_> = (places.windows(2))
+        .filter(|w| open(&w[0].0) && (w[0].0, w[0].1 + 1) == w[1])
+        .filter_map(|w| joins(w[0].0, w[0].1))
         .collect();
     if chosen.is_empty() {
         let at = at.ok_or_else(|| Error::usage("edit.join needs `at` or two clips"))?;
-        let there: Vec<_> = pairs.iter().filter(|x| x.3 == at).cloned().collect();
+        chosen = (0..p.tracks.len())
+            .filter(open)
+            .filter_map(|ti| {
+                let next = p.tracks.at(ti).clips.partition_point(|c| c.start < at);
+                joins(ti, next.checked_sub(1)?).filter(|x| x.3 == at)
+            })
+            .collect();
         let meets = |id: &String| p.clip(id).is_some_and(|c| c.start == at || c.end() == at);
-        chosen = match selected.iter().any(meets) {
-            true => there
-                .into_iter()
-                .filter(|(_, a, b, _)| has(a) || has(b))
-                .collect(),
-            false => there,
-        };
+        if selected.iter().any(meets) {
+            chosen.retain(|(_, a, b, _)| has(a) || has(b));
+        }
     }
     if chosen.is_empty() {
         return Err(Error::invalid(
@@ -1291,10 +1253,11 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
     }
     let beside = |x: &String, y: &String| match (p.find_clip(x), p.find_clip(y)) {
         (Some((tx, cx)), Some((ty, cy))) => {
-            tx == ty && p.tracks[tx].clips[cx].end() == p.tracks[ty].clips[cy].start
+            tx == ty && p.tracks.at(tx).clips[cx].end() == p.tracks.at(ty).clips[cy].start
         }
         _ => false,
     };
+    let mut seen: HashSet<(usize, i64)> = chosen.iter().map(|x| (x.0, x.3)).collect();
     for (_, a, b, _) in chosen.clone() {
         let (tx, ty) = (p.tied(&a), p.tied(&b));
         for x in tx.iter().filter(|x| **x != b && !ty.contains(x)) {
@@ -1302,35 +1265,34 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
                 if !beside(x, y) {
                     continue;
                 }
-                let Some(q) = pairs.iter().find(|q| &q.1 == x && &q.2 == y) else {
+                let at = p.find_clip(x).filter(|(ti, _)| open(ti));
+                let Some(q) = at.and_then(|(ti, ci)| joins(ti, ci)) else {
                     return Err(Error::invalid(format!(
                         "{x} and {y}, linked to {a} and {b}, do not join: nothing was joined"
                     )));
                 };
-                if !chosen.contains(q) {
-                    chosen.push(q.clone());
+                if seen.insert((q.0, q.3)) {
+                    chosen.push(q);
                 }
             }
         }
     }
     chosen.sort_by_key(|x| (x.0, x.3));
-    let (mut kept, mut gone) = (Vec::new(), Vec::new());
+    let (mut kept, mut gone) = (Vec::new(), HashSet::new());
     for (ti, a, b, _) in chosen.iter().rev() {
-        let t = &mut p.tracks[*ti];
+        let t = p.tracks.at(*ti);
         let (ia, ib) = (clip_index(t, a), clip_index(t, b));
         let Some(whole) = joined(t, &t.clips[ia], &t.clips[ib]) else {
             continue;
         };
-        t.clips[ia] = whole;
-        t.clips.remove(ib);
-        for x in &mut t.transitions {
-            if x.from.as_ref() == Some(b) {
-                x.from = Some(a.clone());
-            }
-        }
-        kept.insert(0, a.clone());
-        gone.push(b.clone());
+        *p.tracks.clip_mut(*ti, ia) = whole;
+        p.tracks.clips_mut(*ti).remove(ib);
+        let transitions = &mut p.tracks.head_mut(*ti).transitions;
+        transitions.hand_over(b, a, false);
+        kept.push(a.clone());
+        gone.insert(b.clone());
     }
+    kept.reverse();
     kept.retain(|a| !gone.contains(a));
     Ok(kept)
 }
@@ -1343,14 +1305,16 @@ pub fn delete(
 ) -> Result<Vec<(i64, i64)>> {
     let ripple = !lift && (across || p.settings.ripple_on) && !(across && position_held(p));
     let lower = |p: &Project, id: &str| {
-        (p.find_clip(id).is_none())
-            .then(|| p.tracks.iter().position(|t| t.layer_of(id).is_some()))?
+        let at = p.tracks.find(id)?;
+        (at.layer > 0).then_some(at.track)
     };
     let (under, ids): (Vec<String>, Vec<String>) =
         ids.iter().cloned().partition(|id| lower(p, id).is_some());
     for id in &under {
-        unlocked(p, lower(p, id).expect("on a layer"))?;
-        layers::take(p, id);
+        if let Some(ti) = lower(p, id) {
+            unlocked(p, ti)?;
+            layers::take(p, id);
+        }
     }
     if ids.is_empty() && !under.is_empty() {
         return Ok(Vec::new());
@@ -1362,7 +1326,7 @@ pub fn delete(
         on.push(found.ok_or_else(|| Error::not_found(format!("no clip {id}")))?);
     }
     if let Some(&(ti, _)) = on.first()
-        && on.iter().all(|&(ti, _)| p.tracks[ti].locked)
+        && on.iter().all(|&(ti, _)| p.tracks.at(ti).locked)
     {
         unlocked(p, ti)?;
     }
@@ -1375,17 +1339,17 @@ pub fn delete(
         let ids: Vec<String> = ids
             .iter()
             .zip(&on)
-            .filter(|&(_, &(ti, _))| !across || !p.tracks[ti].locked)
+            .filter(|&(_, &(ti, _))| !across || !p.tracks.at(ti).locked)
             .map(|(id, _)| id.clone())
             .collect();
         return delete_clips(p, &ids, ripple);
     }
     let on: Vec<(usize, usize)> = (on.into_iter())
-        .filter(|&(ti, _)| !p.tracks[ti].locked)
+        .filter(|&(ti, _)| !p.tracks.at(ti).locked)
         .collect();
     let spans: Vec<(i64, i64)> = (on.iter())
         .map(|&(ti, ci)| {
-            let c = &p.tracks[ti].clips[ci];
+            let c = &p.tracks.at(ti).clips[ci];
             (c.start, c.end())
         })
         .collect();
@@ -1393,12 +1357,13 @@ pub fn delete(
         return Err(Error::usage("no clips to delete"));
     }
     let spans = merged(spans);
-    let homes: Vec<String> = on.iter().map(|&(ti, _)| p.tracks[ti].id.clone()).collect();
-    for &(a, b) in spans.iter().rev() {
-        take_out(p, a, b, true, |t| {
-            homes.contains(&t.id) || t.sync_lock || t.auto_select
-        })?;
-    }
+    let homes: BTreeSet<usize> = on.iter().map(|&(ti, _)| ti).collect();
+    let homes: Vec<String> = (homes.into_iter())
+        .map(|ti| p.tracks.at(ti).id.clone())
+        .collect();
+    take_out(p, &spans, true, |t| {
+        homes.contains(&t.id) || t.sync_lock || t.auto_select
+    })?;
     Ok(spans)
 }
 
@@ -1436,7 +1401,7 @@ pub fn first_start(p: &Project, ids: &[String], alone: bool) -> i64 {
     };
     gone.iter()
         .filter_map(|id| p.find_clip(id))
-        .map(|(ti, ci)| p.tracks[ti].clips[ci].start)
+        .map(|(ti, ci)| p.tracks.at(ti).clips[ci].start)
         .min()
         .unwrap_or(0)
 }
@@ -1447,8 +1412,7 @@ fn empty_run(p: &Project, main: usize, a: i64, b: i64) -> (i64, i64) {
             .iter()
             .enumerate()
             .filter(|&(ti, _)| ti != main)
-            .flat_map(|(_, t)| &t.clips)
-            .filter(|c| c.start < b && c.end() > a)
+            .flat_map(|(_, t)| t.clips.within(a, b).placed())
             .map(|c| (c.start.max(a), c.end().min(b)))
             .collect(),
     );
@@ -1470,7 +1434,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
         let (ti, ci) = p
             .find_clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let span = (c.start, c.end(), c.id.clone());
         if ti == main {
             main_spans.push(span);
@@ -1482,51 +1446,54 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
     for (ti, mut spans) in others {
         spans.sort();
         spans.dedup();
-        for (start, end, id) in spans.into_iter().rev() {
-            p.tracks[ti].clips.retain(|c| c.id != id);
-            if ripple && !p.tracks[ti].locked && main_empty_from(p, start) {
-                close_span(p, ti, start, end)?;
-                taken.push((start, end));
-            }
-        }
+        let gone = spans.iter().map(|(_, _, id)| id.as_str());
+        p.tracks.clips_mut(ti).take_ids(gone);
+        let closes = ripple && !p.tracks.at(ti).locked;
+        let closed: Vec<(i64, i64)> = (spans.iter().map(|&(start, end, _)| (start, end)))
+            .filter(|&(start, _)| closes && main_empty_from(p, start))
+            .collect();
+        close_spans(p, ti, &closed)?;
+        taken.extend(closed.into_iter().rev());
     }
     if main_spans.is_empty() {
         return Ok(taken);
     }
     let before = Before::of(p);
-    let gone: HashSet<&str> = main_spans.iter().map(|(_, _, id)| id.as_str()).collect();
-    p.tracks[main]
-        .clips
-        .retain(|c| !gone.contains(c.id.as_str()));
-    if !ripple || p.tracks[main].locked {
+    let gone = main_spans.iter().map(|(_, _, id)| id.as_str());
+    p.tracks.clips_mut(main).take_ids(gone);
+    if !ripple || p.tracks.at(main).locked {
         return Ok(taken);
     }
     let kept = merged(main_spans.iter().map(|&(a, b, _)| (a, b)).collect());
+    let empty: Vec<(i64, i64, i64)> = (kept.iter())
+        .map(|&(start, end)| {
+            let (from, to) = empty_run(p, main, start, end);
+            (from, to, end)
+        })
+        .filter(|(from, to, _)| from < to)
+        .collect();
+    let closed: Vec<(i64, i64)> = empty.iter().map(|&(from, to, _)| (from, to)).collect();
+    close_spans(p, main, &closed)?;
     let mut placed: Vec<String> = Vec::new();
-    for &(start, end) in kept.iter().rev() {
-        let (from, to) = empty_run(p, main, start, end);
-        if from == to {
+    for ti in 0..p.tracks.len() {
+        if ti == main || p.tracks.at(ti).locked {
             continue;
         }
-        close_span(p, main, from, to)?;
-        for (_, t) in p
-            .tracks
-            .iter_mut()
-            .enumerate()
-            .filter(|(ti, t)| *ti != main && !t.locked)
-        {
-            for c in &mut t.clips {
-                let over = (to..end).contains(&c.start);
-                if over || (c.start >= end && placed.contains(&c.id)) {
-                    c.start -= to - from;
-                    if over {
-                        placed.push(c.id.clone());
-                    }
-                }
-            }
+        let mut row = p.tracks.clips_mut(ti);
+        let mut runs = Vec::new();
+        let mut back = 0;
+        for &(from, to, end) in &empty {
+            back += to - from;
+            let first = row.view().partition_point(|c| c.start < to);
+            let last = row.view().partition_point(|c| c.start < end);
+            runs.push((first..last, -back));
         }
-        taken.push((from, to));
+        for (run, by) in runs {
+            placed.extend(row.view().part(run.clone()).iter().map(|c| c.id.clone()));
+            row.shift(run, by);
+        }
     }
+    taken.extend(closed.into_iter().rev());
     follow::follow(
         p,
         &before,
@@ -1542,7 +1509,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
 pub fn split_clip(p: &mut Project, id: &str, at: &[i64]) -> Result<Vec<String>> {
     let (ti, ci) = locate(p, id)?;
     let (start, end) = {
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         (c.start, c.end())
     };
     let mut points: Vec<i64> = at
@@ -1580,26 +1547,26 @@ pub fn remove_parts(p: &mut Project, parts: &[ClipSpans]) -> Result<Vec<(usize, 
         unlocked(p, ti)?;
         for x in std::iter::once(id.clone()).chain(p.tied(id)) {
             let (ti, ci) = locate(p, &x)?;
-            let c = &p.tracks[ti].clips[ci];
+            let c = &p.tracks.at(ti).clips[ci];
             owned.extend(spans.iter().map(|&span| (ti, c.start, c.end(), span)));
         }
     }
     let gone = merged(owned.iter().map(|o| o.3).filter(|(a, b)| a < b).collect());
-    for &(a, b) in gone.iter().rev() {
-        take_out(p, a, b, true, |_| true)?;
-    }
-    let after = |x: i64| {
-        x - gone
-            .iter()
-            .filter(|&&(_, b)| b <= x)
-            .map(|(a, b)| b - a)
-            .sum::<i64>()
-    };
+    take_out(p, &gone, true, |_| true)?;
+    let mut removed = 0;
+    let gone: Vec<(i64, i64, i64)> = (gone.iter())
+        .map(|&(a, b)| {
+            let after = a - removed;
+            removed += b - a;
+            (a, b, after)
+        })
+        .collect();
     let mut joins: Vec<(usize, i64)> = owned
         .iter()
         .filter_map(|&(ti, start, end, (a, _))| {
-            let &(x, y) = gone.iter().find(|&&(x, y)| x <= a && a < y)?;
-            (start < x && y < end).then(|| (ti, after(x)))
+            let k = gone.partition_point(|&(x, ..)| x <= a).checked_sub(1)?;
+            let (x, y, after) = gone[k];
+            (a < y && start < x && y < end).then_some((ti, after))
         })
         .collect();
     joins.sort_unstable();
@@ -1617,35 +1584,88 @@ pub fn removed_time(parts: &[ClipSpans]) -> Vec<(i64, i64)> {
     )
 }
 
+#[derive(Clone, Copy)]
+enum Slid {
+    Tail,
+    Whole,
+    Head,
+}
+
+impl Slid {
+    fn by(self, c: &mut Clip, by: i64) {
+        match self {
+            Slid::Tail => c.duration += by,
+            Slid::Whole => c.start += by,
+            Slid::Head => c.move_head(by),
+        }
+    }
+}
+
 pub fn slide(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
     let blocks = slide_blocks(p, ids)?;
     let (least, most) = (blocks.iter()).fold((i64::MIN, i64::MAX), |(lo, hi), &(ti, i0, i1)| {
-        let (l, m) = slide_gaps(&p.tracks[ti], i0, i1);
+        let (l, m) = slide_gaps(p.tracks.at(ti), i0, i1);
         (lo.max(l), hi.min(m))
     });
     let by = by.clamp(least, most.max(least));
     if by == 0 {
         return Ok(());
     }
-    let firsts: Vec<(String, usize)> = (blocks.iter())
-        .map(|&(ti, i0, i1)| (p.tracks[ti].clips[i0].id.clone(), i1 - i0))
-        .collect();
-    for (first, n) in firsts {
-        let (ti, i0) = locate(p, &first)?;
-        slide_block(p, ti, (i0, i0 + n), by, attached)?;
+    let mut run: Vec<(String, Slid)> = Vec::new();
+    for &(ti, i0, i1) in &blocks {
+        let t = p.tracks.at(ti);
+        let (left, right) = slide_sides(t, i0, i1);
+        let left = left.map(|i| (i, Slid::Tail));
+        let right = right.map(|i| (i, Slid::Head));
+        let all = (left.into_iter().chain((i0..=i1).map(|i| (i, Slid::Whole)))).chain(right);
+        run.extend(all.map(|(i, how)| (t.clips[i].id.clone(), how)));
+    }
+    let mut slid: HashMap<&str, Vec<Slid>> = HashMap::new();
+    let mut leads = Vec::new();
+    for (id, how) in &run {
+        let all = slid.entry(id).or_default();
+        if all.is_empty() {
+            leads.push(id.clone());
+        }
+        all.push(*how);
+    }
+    let taken = linked::take(p, &linked::tied_to_run(p, &leads))?;
+    let places: Vec<(usize, usize)> = (run.iter())
+        .map(|(id, _)| locate(p, id))
+        .collect::<Result<_>>()?;
+    let main = main_index(p);
+    let follows = attached && places.iter().any(|&(ti, _)| ti == main);
+    let before = follows.then(|| Before::of(p));
+    for (&(ti, ci), (_, how)) in places.iter().zip(&run) {
+        let mut c = p.tracks.at(ti).clips[ci].clone();
+        how.by(&mut c, by);
+        if !matches!(how, Slid::Whole) {
+            check_source(p, &c)?;
+        }
+        *p.tracks.clip_mut(ti, ci) = c;
+    }
+    if let Some(before) = before {
+        follow::follow(p, &before, &Edit::default());
+    }
+    for mut part in taken {
+        for how in &slid[part.lead.as_str()] {
+            how.by(&mut part.clip, by);
+        }
+        check_source(p, &part.clip)?;
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
 
 fn slide_blocks(p: &Project, ids: &[String]) -> Result<Vec<(usize, usize, usize)>> {
-    let mut at: Vec<(usize, usize)> = (linked::leads(p, ids).iter())
+    let mut at: Vec<(usize, usize)> = (linked::anchors(p, ids).iter())
         .map(|id| locate(p, id))
         .collect::<Result<_>>()?;
     at.sort_unstable();
     at.dedup();
     let mut blocks: Vec<(usize, usize, usize)> = Vec::new();
     for (ti, ci) in at {
-        let clips = &p.tracks[ti].clips;
+        let clips = &p.tracks.at(ti).clips;
         match blocks.last_mut() {
             Some(b) if b.0 == ti && b.2 + 1 == ci && clips[b.2].end() == clips[ci].start => {
                 b.2 = ci;
@@ -1656,71 +1676,14 @@ fn slide_blocks(p: &Project, ids: &[String]) -> Result<Vec<(usize, usize, usize)
     Ok(blocks)
 }
 
-fn slide_block(
-    p: &mut Project,
-    ti: usize,
-    (i0, i1): (usize, usize),
-    by: i64,
-    attached: bool,
-) -> Result<()> {
-    let t = &p.tracks[ti];
-    let (left, right) = slide_sides(t, i0, i1);
-    let mut moved: Vec<Clip> = t.clips[i0..=i1].to_vec();
-    let mut before_c = left.map(|i| t.clips[i].clone());
-    let mut after_c = right.map(|i| t.clips[i].clone());
-    let parts: Vec<_> = (before_c.iter())
-        .chain(&moved)
-        .chain(&after_c)
-        .flat_map(|x| linked::tied_to(p, &x.id))
-        .collect();
-    let left_id = before_c.as_ref().map(|c| c.id.clone());
-    let right_id = after_c.as_ref().map(|c| c.id.clone());
-    let taken = linked::take(p, &parts)?;
-    for c in &mut moved {
-        c.start += by;
-    }
-    if let Some(c) = &mut before_c {
-        c.duration += by;
-        check_source(p, c)?;
-    }
-    if let Some(c) = &mut after_c {
-        c.move_head(by);
-        check_source(p, c)?;
-    }
-    let before = (attached && ti == main_index(p)).then(|| Before::of(p));
-    let track = &mut p.tracks[ti];
-    if let (Some(l), Some(c)) = (left, before_c) {
-        track.clips[l] = c;
-    }
-    track.clips.splice(i0..=i1, moved);
-    if let (Some(r), Some(c)) = (right, after_c) {
-        track.clips[r] = c;
-    }
-    if let Some(before) = before {
-        follow::follow(p, &before, &Edit::default());
-    }
-    for mut part in taken {
-        if left_id.as_ref() == Some(&part.lead) {
-            part.clip.duration += by;
-        } else if right_id.as_ref() == Some(&part.lead) {
-            part.clip.move_head(by);
-        } else {
-            part.clip.start += by;
-        }
-        check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
-    }
-    Ok(())
-}
-
-fn slide_sides(t: &Track, i0: usize, i1: usize) -> (Option<usize>, Option<usize>) {
+fn slide_sides(t: TrackView<'_>, i0: usize, i1: usize) -> (Option<usize>, Option<usize>) {
     let (a, b) = (&t.clips[i0], &t.clips[i1]);
     let left = i0.checked_sub(1).filter(|&i| t.clips[i].end() == a.start);
     let right = Some(i1 + 1).filter(|&i| t.clips.get(i).is_some_and(|x| x.start == b.end()));
     (left, right)
 }
 
-fn slide_gaps(t: &Track, i0: usize, i1: usize) -> (i64, i64) {
+fn slide_gaps(t: TrackView<'_>, i0: usize, i1: usize) -> (i64, i64) {
     let (a, b) = (&t.clips[i0], &t.clips[i1]);
     let least = match i0.checked_sub(1).map(|i| &t.clips[i]) {
         Some(e) if e.end() == a.start => i64::MIN,
@@ -1743,11 +1706,11 @@ pub fn slide_room(p: &Project, ids: &[String]) -> Option<(i64, i64)> {
     };
     let (mut least, mut most) = (i64::MIN, i64::MAX);
     for &(ti, i0, i1) in &blocks {
-        let t = &p.tracks[ti];
-        let (l, m) = slide_gaps(t, i0, i1);
+        let t = &p.tracks.at(ti);
+        let (l, m) = slide_gaps(*t, i0, i1);
         least = least.max(l);
         most = most.min(m);
-        let (left, right) = slide_sides(t, i0, i1);
+        let (left, right) = slide_sides(*t, i0, i1);
         if let Some(l) = left.map(|i| &t.clips[i]) {
             most = most.min(l.room(true, have(l)));
             least = least.max(1 - l.duration);
@@ -1779,10 +1742,7 @@ pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<V
             merged.push((s, e));
         }
     }
-    merged
-        .iter()
-        .rev()
-        .try_for_each(|&(s, e)| delete_range(p, s, e, !lift))?;
+    delete_spans(p, &merged, !lift, (false, false), None)?;
     Ok(merged)
 }
 
@@ -1810,7 +1770,17 @@ pub fn delete_range_tracks(
     auto_select: bool,
     track: Option<&str>,
 ) -> Result<bool> {
-    if a >= b {
+    delete_spans(p, &[(a, b)], ripple, (across, auto_select), track)
+}
+
+fn delete_spans(
+    p: &mut Project,
+    spans: &[(i64, i64)],
+    ripple: bool,
+    (across, auto_select): (bool, bool),
+    track: Option<&str>,
+) -> Result<bool> {
+    if let Some((a, b)) = spans.iter().find(|(a, b)| a >= b) {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
     if let Some(id) = track {
@@ -1824,7 +1794,7 @@ pub fn delete_range_tracks(
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, ripple, |t| {
+    take_out(p, spans, ripple, |t| {
         let home = track == Some(t.id.as_str());
         if auto_select {
             home || t.auto_select || (ripple && t.sync_lock)
@@ -1847,49 +1817,56 @@ pub fn delete_ranges_tracks(
     if merged.is_empty() {
         return Err(Error::usage("give at least one non-empty range"));
     }
-    let mut moved = false;
-    for r in merged.iter().rev() {
-        moved |= delete_range_tracks(p, r.start, r.end, ripple, across, auto_select, None)?;
-    }
-    let pairs = merged.into_iter().map(|r| (r.start, r.end)).collect();
-    Ok((moved, pairs))
+    let spans: Vec<(i64, i64)> = merged.into_iter().map(|r| (r.start, r.end)).collect();
+    let moved = delete_spans(p, &spans, ripple, (across, auto_select), None)?;
+    Ok((moved, spans))
 }
 
 fn take_out(
     p: &mut Project,
-    a: i64,
-    b: i64,
+    spans: &[(i64, i64)],
     ripple: bool,
-    joins: impl Fn(&Track) -> bool,
+    joins: impl Fn(TrackView<'_>) -> bool,
 ) -> Result<bool> {
-    let mut any = false;
-    for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
-            continue;
+    let joined: Vec<usize> = (0..p.tracks.len())
+        .filter(|&ti| !p.tracks.at(ti).locked && joins(p.tracks.at(ti)))
+        .collect();
+    if joined.is_empty() {
+        return Ok(false);
+    }
+    let mut cuts = subtitles::Cuts::default();
+    for &(a, b) in spans.iter().rev() {
+        for &ti in &joined {
+            clear_range(p, ti, a, b);
         }
-        any = true;
-        clear_range(p, ti, a, b);
-        if ripple {
-            close_span(p, ti, a, b)?;
+        cuts.cut(p, (a, b));
+    }
+    cuts.settle(p);
+    if ripple {
+        for &ti in &joined {
+            close_spans(p, ti, spans)?;
         }
     }
-    if any {
-        subtitles::remap(p, |x| match x {
-            x if a <= x && x < b => None,
-            x if ripple && x >= b => Some(x - (b - a)),
-            x => Some(x),
+    let mut closed = 0;
+    let ends: Vec<(i64, i64)> = (spans.iter().filter(|_| ripple))
+        .map(|&(a, b)| {
+            closed += b - a;
+            (b, closed)
+        })
+        .collect();
+    if ripple {
+        subtitles::shifted(p, |x| {
+            let before = ends.partition_point(|&(b, _)| b <= x).checked_sub(1);
+            x - before.map_or(0, |k| ends[k].1)
         });
     }
-    Ok(any)
+    Ok(true)
 }
 
-pub fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
-    if t.clips.iter().any(|c| c.start <= f && f < c.end()) {
-        return None;
-    }
-    let next = t.clips.iter().map(|c| c.start).filter(|&s| s > f).min()?;
-    let prev = t.clips.iter().map(Clip::end).filter(|&e| e <= f).max();
-    Some((prev.unwrap_or(0), next))
+pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
+    let next = t.clips.partition_point(|c| c.start <= f);
+    let prev = next.checked_sub(1).map_or(0, |i| t.clips[i].end());
+    (prev <= f.max(0)).then_some((prev, t.clips.get(next)?.start))
 }
 
 pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
@@ -1910,8 +1887,8 @@ pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
     gaps
 }
 
-pub fn mark_clip_span_on(tracks: &[Track], at: i64, auto_select: bool) -> Option<(i64, i64)> {
-    let mut tracks: Vec<&Track> = tracks
+pub fn mark_clip_span_on(tracks: &Tracks, at: i64, auto_select: bool) -> Option<(i64, i64)> {
+    let mut tracks: Vec<TrackView<'_>> = tracks
         .iter()
         .filter(|t| !auto_select || t.auto_select)
         .collect();
@@ -1922,7 +1899,7 @@ pub fn mark_clip_span_on(tracks: &[Track], at: i64, auto_select: bool) -> Option
     tracks
         .iter()
         .find_map(|t| t.clip_at(at).map(|i| (t.clips[i].start, t.clips[i].end())))
-        .or_else(|| tracks.iter().find_map(|t| gap_at(t, at)))
+        .or_else(|| tracks.iter().find_map(|t| gap_at(*t, at)))
 }
 
 pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
@@ -1970,34 +1947,24 @@ pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
     }
     let first = gaps[0].1;
     let moves = (p.tracks.iter())
-        .any(|t| !t.locked && t.sync_lock && t.clips.iter().any(|c| c.end() > first));
+        .any(|t| !t.locked && t.sync_lock && t.clips.last().is_some_and(|c| c.end() > first));
     if !moves {
         return Err(Error::invalid(
             "no unlocked track with Sync Lock on has clips after a gap",
         ));
     }
-    for &(a, b) in gaps.iter().rev() {
-        take_out(p, a, b, true, |t| t.sync_lock)?;
-    }
+    take_out(p, &gaps, true, |t| t.sync_lock)?;
     Ok(gaps)
 }
 
 pub fn close_gap(p: &mut Project, at: i64) -> Result<(i64, i64)> {
     let ti = main_index(p);
     unlocked(p, ti)?;
-    let t = &p.tracks[ti];
-    let mut gap_start = 0;
-    let mut gap = None;
-    for c in &t.clips {
-        if gap_start <= at && at < c.start {
-            gap = Some((gap_start, c.start));
-            break;
-        }
-        gap_start = c.end();
-    }
+    let t = &p.tracks.at(ti);
+    let gap = gap_at(*t, at).filter(|_| at >= 0);
     let (a, b) = gap.ok_or_else(|| Error::invalid(format!("no gap at frame {at}")))?;
     let before = Before::of(p);
-    close_span(p, ti, a, b)?;
+    close_spans(p, ti, &[(a, b)])?;
     follow::follow(
         p,
         &before,
@@ -2013,19 +1980,25 @@ fn extract(p: &mut Project, ti: usize, clips: &[Clip], to: i64) -> Result<i64> {
     if let Some(c) = clips.iter().find(|c| c.start < to && to < c.end()) {
         return Err(Error::invalid(format!("cannot move {} into itself", c.id)));
     }
-    let mut mapped = to;
-    for c in clips.iter().rev() {
-        p.tracks[ti].clips.retain(|x| x.id != c.id);
-        shift_from(p, ti, c.end(), -c.duration);
-        if c.end() <= to {
-            mapped -= c.duration;
-        }
+    take_clips(p, clips.iter().map(|c| (ti, c.id.as_str())));
+    let spans: Vec<(i64, i64)> = clips.iter().map(|c| (c.start, c.end())).collect();
+    close_spans(p, ti, &spans)?;
+    let before = clips.iter().filter(|c| c.end() <= to);
+    Ok(to - before.map(|c| c.duration).sum::<i64>())
+}
+
+fn take_clips<'a>(p: &mut Project, clips: impl Iterator<Item = (usize, &'a str)>) {
+    let mut gone: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for (ti, id) in clips {
+        gone.entry(ti).or_default().push(id);
     }
-    Ok(mapped)
+    for (ti, gone) in gone {
+        p.tracks.clips_mut(ti).take_ids(gone);
+    }
 }
 
 fn fits_track(p: &Project, ti: usize, c: &Clip) -> Result<()> {
-    let t = &p.tracks[ti];
+    let t = &p.tracks.at(ti);
     if t.kind == TrackKind::Audio && c.video {
         return Err(Error::invalid(format!(
             "{} is an audio track: only audio clips go there",
@@ -2046,13 +2019,13 @@ fn track_shift(p: &mut Project, ids: &[String], track: &str) -> Result<isize> {
     let named = ids
         .iter()
         .filter_map(|id| p.find_clip(id))
-        .find(|&(ti, ci)| fits_track(p, dest, &p.tracks[ti].clips[ci]).is_ok());
+        .find(|&(ti, ci)| fits_track(p, dest, &p.tracks.at(ti).clips[ci]).is_ok());
     let Some((ti, _)) = named else {
         let (ti, ci) = locate(p, &ids[0])?;
-        return fits_track(p, dest, &p.tracks[ti].clips[ci]).map(|()| 0);
+        return fits_track(p, dest, &p.tracks.at(ti).clips[ci]).map(|()| 0);
     };
     let at = |t: usize| {
-        let of = p.tracks_of(p.tracks[t].kind);
+        let of = p.tracks_of(p.tracks.at(t).kind);
         of.iter().position(|&x| x == t).unwrap_or(0) as isize
     };
     Ok(at(dest) - at(ti))
@@ -2060,10 +2033,10 @@ fn track_shift(p: &mut Project, ids: &[String], track: &str) -> Result<isize> {
 
 fn shifted(p: &mut Project, id: &str, shift: Option<isize>) -> Option<String> {
     let (ti, _) = p.find_clip(id)?;
-    let kind = p.tracks[ti].kind;
+    let kind = p.tracks.at(ti).kind;
     let at = p.tracks_of(kind).iter().position(|&t| t == ti)? as isize;
     let to = tracks::nth(p, kind, usize::try_from(at + shift?).unwrap_or(0));
-    Some(p.tracks[to].id.clone())
+    Some(p.tracks.at(to).id.clone())
 }
 
 fn onto_main(p: &Project, track: Option<&str>, leads: &[String]) -> bool {
@@ -2102,7 +2075,7 @@ pub fn move_clips(
     if mode == MoveMode::Insert && onto_main(p, lead_track.as_deref(), &parts.leads) {
         linked::split_main(p, to, &parts.leads);
     }
-    let locked = |p: &Project, t: Option<usize>| t.is_some_and(|ti| p.tracks[ti].locked);
+    let locked = |p: &Project, t: Option<usize>| t.is_some_and(|ti| p.tracks.at(ti).locked);
     let mut rest = Vec::new();
     let mut goes = Vec::new();
     for (id, lead) in parts.rest {
@@ -2131,7 +2104,7 @@ pub fn move_clips(
         if let (Some(l), Some(was)) = (p.clip(&part.lead), from.get(&part.lead)) {
             c.start += l.start - was;
         }
-        linked::put(p, target.as_deref().unwrap_or(&part.track), c);
+        linked::put(p, target.as_deref().unwrap_or(&part.track), c)?;
     }
     Ok(())
 }
@@ -2156,7 +2129,7 @@ fn move_leads(
     let mut clips: Vec<(usize, Clip)> = Vec::new();
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        clips.push((ti, p.tracks[ti].clips[ci].clone()));
+        clips.push((ti, p.tracks.at(ti).clips[ci].clone()));
     }
     clips.sort_by_key(|(_, c)| c.start);
     clips.dedup_by(|a, b| a.1.id == b.1.id);
@@ -2180,7 +2153,7 @@ fn move_leads(
         let before = Before::of(p);
         match mode {
             MoveMode::Insert => move_insert(p, main, &on_main, to)?,
-            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic),
+            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic)?,
         }
         follow::follow(p, &before, &Edit::default());
         return Ok(());
@@ -2190,16 +2163,14 @@ fn move_leads(
         let to = to + (on_main[0].start - clips[0].1.start);
         match mode {
             MoveMode::Insert => move_insert(p, main, &on_main, to)?,
-            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic),
+            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic)?,
         }
         follow::follow(p, &before, &Edit::default());
         return Ok(());
     }
     let before = Before::of(p);
     let delta = to - clips[0].1.start;
-    for (ti, c) in &clips {
-        p.tracks[*ti].clips.retain(|x| x.id != c.id);
-    }
+    take_clips(p, clips.iter().map(|(ti, c)| (*ti, c.id.as_str())));
     let moved: Vec<Clip> = clips
         .iter()
         .map(|(_, c)| Clip {
@@ -2212,7 +2183,7 @@ fn move_leads(
             MoveMode::Insert => {
                 let total: i64 = moved.iter().map(|c| c.duration).sum();
                 let at = if magnetic {
-                    to.min(p.tracks[main].end())
+                    to.min(p.tracks.at(main).end())
                 } else {
                     to
                 };
@@ -2227,7 +2198,7 @@ fn move_leads(
             }
             MoveMode::Overwrite => {
                 let first = if magnetic {
-                    to.min(p.tracks[main].end())
+                    to.min(p.tracks.at(main).end())
                 } else {
                     to
                 };
@@ -2250,9 +2221,7 @@ fn move_leads(
     if from == main && magnetic {
         let mut spans: Vec<(i64, i64)> = clips.iter().map(|(_, c)| (c.start, c.end())).collect();
         spans.sort_unstable();
-        for (a, b) in spans.into_iter().rev() {
-            shift_from(p, main, b, -(b - a));
-        }
+        close_spans(p, main, &spans)?;
         follow::follow(
             p,
             &before,
@@ -2269,7 +2238,7 @@ fn move_leads(
 fn move_insert(p: &mut Project, ti: usize, clips: &[Clip], to: i64) -> Result<()> {
     let to = extract(p, ti, clips, to)?;
     let total: i64 = clips.iter().map(|c| c.duration).sum();
-    let to = to.min(p.tracks[ti].end());
+    let to = to.min(p.tracks.at(ti).end());
     split_at(p, ti, to);
     shift_from(p, ti, to, total);
     let mut at = to;
@@ -2282,13 +2251,17 @@ fn move_insert(p: &mut Project, ti: usize, clips: &[Clip], to: i64) -> Result<()
     Ok(())
 }
 
-fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64, magnetic: bool) {
-    p.tracks[ti]
-        .clips
-        .retain(|c| !clips.iter().any(|m| m.id == c.id));
+fn move_overwrite(
+    p: &mut Project,
+    ti: usize,
+    clips: &[Clip],
+    to: i64,
+    magnetic: bool,
+) -> Result<()> {
+    take_clips(p, clips.iter().map(|c| (ti, c.id.as_str())));
     let total: i64 = clips.iter().map(|c| c.duration).sum();
     let to = if magnetic {
-        to.min(p.tracks[ti].end())
+        to.min(p.tracks.at(ti).end())
     } else {
         to
     };
@@ -2314,16 +2287,10 @@ fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64, magnetic:
         }
         gaps.sort_unstable();
         gaps.dedup();
-        for (a, b) in gaps.into_iter().rev() {
-            let occupied = p.tracks[ti]
-                .clips
-                .iter()
-                .any(|c| c.start < b && a < c.end());
-            if !occupied {
-                shift_from(p, ti, b, -(b - a));
-            }
-        }
+        gaps.retain(|&(a, b)| !p.tracks.at(ti).clips.any_within(a, b));
+        close_spans(p, ti, &gaps)?;
     }
+    Ok(())
 }
 
 pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
@@ -2335,7 +2302,7 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
     let mut moving = Vec::new();
     for id in &ids {
         let (ti, ci) = locate(p, id)?;
-        moving.push((ti, p.tracks[ti].clips[ci].clone()));
+        moving.push((ti, p.tracks.at(ti).clips[ci].clone()));
     }
     let first = moving.iter().map(|(_, c)| c.start).min();
     let first = first.ok_or_else(|| Error::usage("no clips to nudge"))?;
@@ -2343,9 +2310,7 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
     if by == 0 {
         return Ok(());
     }
-    for (ti, c) in &moving {
-        p.tracks[*ti].clips.retain(|x| x.id != c.id);
-    }
+    take_clips(p, moving.iter().map(|(ti, c)| (*ti, c.id.as_str())));
     for (ti, c) in &moving {
         let mut c = c.clone();
         c.start += by;
@@ -2357,30 +2322,26 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
 
 fn riders(p: &Project, ids: &[String]) -> Vec<String> {
     let main = main_index(p);
-    let spans: Vec<(i64, i64)> = p.tracks[main]
-        .clips
-        .iter()
-        .filter(|c| ids.contains(&c.id))
-        .map(|c| (c.start, c.end()))
-        .collect();
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let carried = |t: i64| {
+        let under = p.tracks.at(main).clips.under(t);
+        under.is_some_and(|c| ids.contains(c.id.as_str()))
+    };
     let free = |id: &String| {
         p.find_clip(id)
-            .is_some_and(|(ti, _)| ti != main && !p.tracks[ti].locked)
+            .is_some_and(|(ti, _)| ti != main && !p.tracks.at(ti).locked)
     };
-    let mut out: Vec<String> = Vec::new();
-    for c in p.tracks.iter().flat_map(|t| &t.clips) {
-        let over = spans.iter().any(|&(a, b)| a <= c.start && c.start < b);
-        if !over || ids.contains(&c.id) || out.contains(&c.id) {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for c in p.tracks.iter().flat_map(|t| t.clips) {
+        if !carried(c.start) || ids.contains(c.id.as_str()) || out.contains(&c.id) {
             continue;
         }
         let group: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
         if group.iter().all(free) {
-            out.extend(group.into_iter().filter(|x| !ids.contains(x)));
+            out.extend(group.into_iter().filter(|x| !ids.contains(x.as_str())));
         }
     }
-    out.sort();
-    out.dedup();
-    out
+    out.into_iter().collect()
 }
 
 pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
@@ -2395,12 +2356,12 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
             "Replace works on Track 1; on other tracks a dropped clip overwrites",
         ));
     }
-    let clip = p.tracks[main].clips[ci].clone();
-    let taken = linked::take(p, &linked::tied_to(p, id))?;
-    linked::take(p, &linked::tied_to(p, onto))?;
+    let clip = p.tracks.at(main).clips[ci].clone();
+    let parts = linked::tied_to_run(p, &[id.to_string(), onto.to_string()]);
+    let taken = linked::take(p, &parts)?;
     let before = Before::of(p);
     extract(p, main, std::slice::from_ref(&clip), 0)?;
-    let target = &p.tracks[main].clips[clip_index(&p.tracks[main], onto)];
+    let target = &p.tracks.at(main).clips[clip_index(p.tracks.at(main), onto)];
     let (a, b) = (target.start, target.end());
     let (ka, kb) = {
         let t = before.main_clip(onto).expect("on Track 1");
@@ -2417,10 +2378,10 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
             ..Edit::default()
         },
     );
-    for part in taken {
+    for part in taken.into_iter().filter(|part| part.lead == id) {
         let mut c = part.clip;
         c.start += a - clip.start;
-        linked::put(p, &part.track, c);
+        linked::put(p, &part.track, c)?;
     }
     Ok(())
 }
@@ -2491,7 +2452,7 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         return trim_one(p, id, edge, delta, ripple);
     }
     let (ti, ci) = locate(p, lead)?;
-    let was = p.tracks[ti].clips[ci].start;
+    let was = p.tracks.at(ti).clips[ci].start;
     let taken = linked::take(p, &parts.rest)?;
     trim_one(p, lead, edge, delta, ripple)?;
     let main = ti == main_index(p);
@@ -2514,7 +2475,7 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
             layers::spanning(p, own, at, old_end, c.end() - old_end)?;
             shift_from(p, own, old_end, c.end() - old_end);
         }
-        linked::put(p, &part.track, c);
+        linked::put(p, &part.track, c)?;
     }
     Ok(())
 }
@@ -2522,7 +2483,7 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bool>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let main = ti == main_index(p);
-    let c = p.tracks[ti].clips[ci].clone();
+    let c = p.tracks.at(ti).clips[ci].clone();
     let ripple = ripples(p, ti, c.start, ripple);
     let old_end = c.end();
     let mut new = c.clone();
@@ -2551,15 +2512,15 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
             _ => {}
         }
     }
-    let ci = clip_index(&p.tracks[ti], id);
-    p.tracks[ti].clips[ci] = new;
-    p.tracks[ti].sort();
+    let ci = clip_index(p.tracks.at(ti), id);
+    *p.tracks.clip_mut(ti, ci) = new;
+    p.tracks.clips_mut(ti).resettle(ci);
     if let Some(before) = before {
         follow::follow(
             p,
             &before,
             &Edit {
-                trimmed: Some(id),
+                trimmed: &[id.to_string()],
                 ..Edit::default()
             },
         );
@@ -2571,17 +2532,22 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
     ripple_across(p, edges, by, &[])
 }
 
-fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
-    let fps = p.fps();
-    let edits = || {
-        let start = t.clips.first().map(|_| 0);
-        let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
-        start
-            .into_iter()
-            .chain(cuts)
-            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
+fn edit_near(p: &Project, ti: usize, at: i64, least: i64, later: &Later) -> Option<i64> {
+    let (fps, t) = (p.fps(), p.tracks.at(ti));
+    let moved = |c: &crate::model::Placed| {
+        let by = later.shift(ti, c.start);
+        [c.start + by, c.end() + by]
     };
-    (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
+    let reach = fps.num() / fps.den();
+    let near = t.clips.part(
+        t.clips.partition_point(|c| moved(c)[1] < at - reach)
+            ..t.clips.partition_point(|c| moved(c)[0] <= at + reach),
+    );
+    let start = t.clips.first().map(|_| 0);
+    let cuts = near.placed().flat_map(|c| moved(&c));
+    let edits = start.into_iter().chain(cuts);
+    let edits = edits.filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least);
+    (edits.clone().filter(|&x| x <= at).max()).or_else(|| edits.filter(|&x| x > at).min())
 }
 
 fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[String]) -> Result<()> {
@@ -2589,16 +2555,19 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
         return Ok(());
     }
     let mut taken: Vec<(String, Clip, Edge)> = Vec::new();
+    let mut seen = HashSet::new();
     for (id, edge) in edges {
-        if taken.iter().any(|(_, c, _)| c.id == *id) {
+        if !seen.insert(id.clone()) {
             continue;
         }
         let parts = linked::parts(p, std::slice::from_ref(id));
         let lead = parts.leads.first().unwrap_or(id).clone();
         let (ti, ci) = locate(p, &lead)?;
-        let c = p.tracks[ti].clips.remove(ci);
-        taken.push((p.tracks[ti].id.clone(), c, *edge));
+        let c = p.tracks.clips_mut(ti).remove(ci);
+        seen.insert(lead);
+        taken.push((p.tracks.at(ti).id.clone(), c, *edge));
         for t in linked::take(p, &parts.rest)? {
+            seen.insert(t.clip.id.clone());
             taken.push((t.track, t.clip, *edge));
         }
     }
@@ -2621,13 +2590,14 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
         Edge::Tail => (-by).max(0),
         Edge::Head => 0,
     };
+    let mut moves = Vec::new();
     for ti in 0..p.tracks.len() {
-        let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
-        if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
+        let home = taken.iter().find(|(t, ..)| *t == p.tracks.at(ti).id);
+        if p.tracks.at(ti).locked || (home.is_none() && !p.tracks.at(ti).sync_lock) {
             continue;
         }
-        let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
-            .then(|| edit_near(p, &p.tracks[ti], was, least))
+        let edit = (home.is_none() && !cut.contains(&p.tracks.at(ti).id))
+            .then(|| edit_near(p, ti, was, least, &Later::default()))
             .flatten()
             .map(|x| match edge {
                 Edge::Tail => x,
@@ -2639,7 +2609,10 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
         } else {
             split_at(p, ti, at);
         }
-        if home.is_some() {
+        moves.push((ti, at, home.is_some()));
+    }
+    for (ti, at, home) in moves {
+        if home {
             layers::spanning(p, ti, at, at, by)?;
         }
         shift_from(p, ti, at, by);
@@ -2657,12 +2630,12 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
         }
         x.start = start;
         check_source(p, &x)?;
-        linked::put(p, &track, x);
+        linked::put(p, &track, x)?;
     }
     Ok(())
 }
 
-fn edit_pair(t: &Track, ci: usize, edge: Edge) -> Option<(usize, usize)> {
+fn edit_pair(t: TrackView<'_>, ci: usize, edge: Edge) -> Option<(usize, usize)> {
     let (a, b) = match edge {
         Edge::Tail => (ci, ci + 1),
         Edge::Head => (ci.wrapping_sub(1), ci),
@@ -2671,7 +2644,7 @@ fn edit_pair(t: &Track, ci: usize, edge: Edge) -> Option<(usize, usize)> {
         .then_some((a, b))
 }
 
-fn gap_room(t: &Track, ci: usize, edge: Edge, delta: i64, stop: bool) -> i64 {
+fn gap_room(t: TrackView<'_>, ci: usize, edge: Edge, delta: i64, stop: bool) -> i64 {
     let c = &t.clips[ci];
     let near = |i: Option<usize>| i.filter(|_| stop).and_then(|i| t.clips.get(i));
     match edge {
@@ -2686,21 +2659,25 @@ fn gap_room(t: &Track, ci: usize, edge: Edge, delta: i64, stop: bool) -> i64 {
     }
 }
 
-fn movable(p: &Project, id: &str, free: bool) -> Vec<(String, String)> {
-    let open = |x: &String| p.find_clip(x).is_some_and(|(ti, _)| !p.tracks[ti].locked);
-    linked::tied_to(p, id)
+fn movable(p: &Project, run: &[String], free: bool) -> Vec<(String, String)> {
+    let open = |x: &String| {
+        p.find_clip(x)
+            .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+    };
+    linked::tied_to_run(p, run)
         .into_iter()
         .filter(|(x, _)| !free || open(x))
         .collect()
 }
 
 fn gap_delta(p: &Project, ti: usize, ci: usize, edge: Edge, delta: i64, free: bool) -> i64 {
-    movable(p, &p.tracks[ti].clips[ci].id, free)
+    let id = &p.tracks.at(ti).clips[ci].id;
+    movable(p, std::slice::from_ref(id), free)
         .iter()
         .filter_map(|(id, _)| p.find_clip(id))
         .fold(
-            gap_room(&p.tracks[ti], ci, edge, delta, !free),
-            |d, (pt, pc)| gap_room(&p.tracks[pt], pc, edge, d, !free),
+            gap_room(p.tracks.at(ti), ci, edge, delta, !free),
+            |d, (pt, pc)| gap_room(p.tracks.at(pt), pc, edge, d, !free),
         )
 }
 
@@ -2711,8 +2688,8 @@ fn roll_next_to_gap(
     delta: i64,
     free: bool,
 ) -> Result<()> {
-    let mut c = p.tracks[ti].clips[ci].clone();
-    let parts = movable(p, &c.id, free);
+    let mut c = p.tracks.at(ti).clips[ci].clone();
+    let parts = movable(p, std::slice::from_ref(&c.id), free);
     let delta = gap_delta(p, ti, ci, edge, delta, free);
     let moved = |c: &mut Clip| match edge {
         Edge::Head => c.move_head(delta),
@@ -2720,39 +2697,38 @@ fn roll_next_to_gap(
     };
     moved(&mut c);
     check_source(p, &c)?;
-    p.tracks[ti].clips.remove(ci);
+    p.tracks.clips_mut(ti).remove(ci);
     clear_range(p, ti, c.start, c.end());
     place(p, ti, c);
     for mut part in linked::take(p, &parts)? {
         moved(&mut part.clip);
         check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
 
 pub fn roll(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<()> {
-    let lead = linked::leads(p, &[id.to_string()]);
-    let id = lead.first().map_or(id, String::as_str);
+    let anchor = linked::anchors(p, &[id.to_string()]);
+    let id = anchor.first().map_or(id, String::as_str);
     roll_with(p, id, edge, delta, false)
 }
 
 fn roll_with(p: &mut Project, id: &str, edge: Edge, delta: i64, free: bool) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let Some((a, b)) = edit_pair(&p.tracks[ti], ci, edge) else {
+    let Some((a, b)) = edit_pair(p.tracks.at(ti), ci, edge) else {
         return roll_next_to_gap(p, (ti, ci), edge, delta, free);
     };
-    let mut out = p.tracks[ti].clips[a].clone();
-    let mut inc = p.tracks[ti].clips[b].clone();
+    let mut out = p.tracks.at(ti).clips[a].clone();
+    let mut inc = p.tracks.at(ti).clips[b].clone();
     let outgoing = out.id.clone();
-    let mut parts = movable(p, &out.id, free);
-    parts.extend(movable(p, &inc.id, free));
+    let parts = movable(p, &[out.id.clone(), inc.id.clone()], free);
     out.duration += delta;
     inc.move_head(delta);
     check_source(p, &out)?;
     check_source(p, &inc)?;
-    p.tracks[ti].clips[a] = out;
-    p.tracks[ti].clips[b] = inc;
+    *p.tracks.clip_mut(ti, a) = out;
+    *p.tracks.clip_mut(ti, b) = inc;
     let taken = linked::take(p, &parts)?;
     for mut part in taken {
         if part.lead == outgoing {
@@ -2761,7 +2737,7 @@ fn roll_with(p: &mut Project, id: &str, edge: Edge, delta: i64, free: bool) -> R
             part.clip.move_head(delta);
         }
         check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
@@ -2769,10 +2745,10 @@ fn roll_with(p: &mut Project, id: &str, edge: Edge, delta: i64, free: bool) -> R
 pub fn slip(p: &mut Project, id: &str, delta: i64) -> Result<()> {
     for id in linked::with_ties(p, &[id.to_string()]) {
         let (ti, ci) = locate(p, &id)?;
-        let mut c = p.tracks[ti].clips[ci].clone();
+        let mut c = p.tracks.at(ti).clips[ci].clone();
         c.walk(delta);
         check_source(p, &c)?;
-        p.tracks[ti].clips[ci] = c;
+        *p.tracks.clip_mut(ti, ci) = c;
     }
     Ok(())
 }
@@ -2787,12 +2763,12 @@ struct AudioEdit {
 
 fn sound_clips(p: &Project, id: &str) -> Result<Vec<String>> {
     let (ti, _) = locate(p, id)?;
-    if p.tracks[ti].kind == TrackKind::Audio {
+    if p.tracks.at(ti).kind == TrackKind::Audio {
         return Ok(vec![id.to_string()]);
     }
     let on_audio = |x: &String| {
         p.find_clip(x)
-            .is_some_and(|(t, _)| p.tracks[t].kind == TrackKind::Audio)
+            .is_some_and(|(t, _)| p.tracks.at(t).kind == TrackKind::Audio)
     };
     let sounds: Vec<String> = p.tied(id).into_iter().filter(on_audio).collect();
     if sounds.is_empty() {
@@ -2803,8 +2779,8 @@ fn sound_clips(p: &Project, id: &str) -> Result<Vec<String>> {
 
 fn audio_edit(p: &Project, id: &str, edge: Edge) -> Result<AudioEdit> {
     let (ti, ci) = locate(p, id)?;
-    let t = &p.tracks[ti];
-    let (out, inc) = match (edit_pair(t, ci, edge), edge) {
+    let t = &p.tracks.at(ti);
+    let (out, inc) = match (edit_pair(*t, ci, edge), edge) {
         (Some((a, b)), _) => (Some(a), Some(b)),
         (None, Edge::Tail) => (Some(ci), None),
         (None, Edge::Head) => (None, Some(ci)),
@@ -2819,7 +2795,7 @@ fn audio_edit(p: &Project, id: &str, edge: Edge) -> Result<AudioEdit> {
                 .map_or(i64::MAX, |n| n.start - c(i).end()),
         ),
         (_, Some(i)) => (
-            t.clips[..i].last().map_or(0, Clip::end) - c(i).start,
+            i.checked_sub(1).map_or(0, |k| t.clips[k].end()) - c(i).start,
             c(i).duration - 1,
         ),
         (None, None) => (0, 0),
@@ -2839,7 +2815,7 @@ fn audio_moved(p: &Project, e: &AudioEdit, by: i64) -> Result<Vec<(usize, Clip)>
         let Some(i) = i else {
             continue;
         };
-        let mut c = p.tracks[e.ti].clips[i].clone();
+        let mut c = p.tracks.at(e.ti).clips[i].clone();
         if tail {
             c.duration += by;
         } else {
@@ -2885,16 +2861,16 @@ pub fn audio_roll(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<(
     for s in sound_clips(p, id)? {
         let e = audio_edit(p, &s, edge)?;
         for (i, c) in audio_moved(p, &e, delta.clamp(least, most))? {
-            p.tracks[e.ti].clips[i] = c;
+            *p.tracks.clip_mut(e.ti, i) = c;
         }
     }
     Ok(())
 }
 
-fn under_playhead(t: &Track, edge: Edge, at: i64) -> Option<usize> {
+fn under_playhead(t: TrackView<'_>, edge: Edge, at: i64) -> Option<usize> {
     match edge {
         Edge::Head => t.clip_at(at),
-        Edge::Tail => t.clips.iter().position(|c| c.start < at && at <= c.end()),
+        Edge::Tail => t.clip_at(at - 1),
     }
 }
 
@@ -2902,9 +2878,9 @@ fn playhead_targets(p: &Project, edge: Edge, at: i64, ids: &[String]) -> Result<
     if !ids.is_empty() {
         return Ok(ids.to_vec());
     }
-    let t = &p.tracks[main_index(p)];
+    let t = &p.tracks.at(main_index(p));
     let ci =
-        under_playhead(t, edge, at).ok_or_else(|| Error::invalid("no clip under the playhead"))?;
+        under_playhead(*t, edge, at).ok_or_else(|| Error::invalid("no clip under the playhead"))?;
     Ok(vec![t.clips[ci].id.clone()])
 }
 
@@ -2927,22 +2903,19 @@ fn short_of_source(p: &Project, id: &str, edge: Edge, delta: i64) -> bool {
     let Some((ti, ci)) = p.find_clip(id) else {
         return false;
     };
-    let t = &p.tracks[ti];
-    let (ends, delta) = match edit_pair(t, ci, edge) {
+    let t = &p.tracks.at(ti);
+    let (ends, delta) = match edit_pair(*t, ci, edge) {
         Some((a, b)) => (vec![(a, false), (b, true)], delta),
         None => (
             vec![(ci, edge == Edge::Head)],
             gap_delta(p, ti, ci, edge, delta, true),
         ),
     };
-    ends.into_iter()
-        .flat_map(|(k, head)| {
-            let id = &t.clips[k].id;
-            std::iter::once(id.clone())
-                .chain(movable(p, id, true).into_iter().map(|(x, _)| x))
-                .map(move |x| (x, head))
-        })
-        .filter_map(|(x, head)| p.clip(&x).map(|c| (c.clone(), head)))
+    let run: Vec<String> = ends.iter().map(|&(k, _)| t.clips[k].id.clone()).collect();
+    let heads = |id: &String| ends.iter().any(|&(k, head)| head && t.clips[k].id == *id);
+    (run.iter().map(|id| (id.clone(), id.clone())))
+        .chain(movable(p, &run, true))
+        .filter_map(|(x, lead)| Some((p.clip(&x)?.clone(), heads(&lead))))
         .any(|(mut c, head)| {
             match head {
                 true => c.move_head(delta),
@@ -2998,9 +2971,9 @@ pub fn trim_to_across(
     let mut moves = Vec::new();
     for id in &found {
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks[ti].clips[ci];
+        let c = &p.tracks.at(ti).clips[ci];
         let frame = if edge == Edge::Head { c.start } else { c.end() };
-        let rank = (p.tracks[ti].kind == TrackKind::Audio, ti);
+        let rank = (p.tracks.at(ti).kind == TrackKind::Audio, ti);
         let delta = frames_to_playhead(p, id, edge, at)?;
         moves.push((rank, frame, id.clone(), delta));
     }
@@ -3018,7 +2991,7 @@ pub fn trim_to_across(
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
         let mut cut = Vec::with_capacity(rest.len());
         for (.., id, delta) in rest {
-            cut.push(p.tracks[locate(p, &id)?.0].id.clone());
+            cut.push(p.tracks.at(locate(p, &id)?.0).id.clone());
             if delta != 0 {
                 trim(p, &id, edge, delta, Some(false))?;
             }
@@ -3038,14 +3011,14 @@ fn unlinked<T>(
     let mut kept = Vec::new();
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        if let Some(l) = p.tracks[ti].clips[ci].link.take() {
+        if let Some(l) = p.tracks.clip_mut(ti, ci).link.take() {
             kept.push((id.clone(), l));
         }
     }
     let out = edit(p);
     for (id, l) in kept {
         if let Some((ti, ci)) = p.find_clip(&id) {
-            p.tracks[ti].clips[ci].link = Some(l);
+            p.tracks.clip_mut(ti, ci).link = Some(l);
         }
     }
     out
@@ -3056,31 +3029,27 @@ pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) ->
         .position(|t| t.id == track)
         .ok_or_else(|| Error::not_found(format!("there is no {track}")))?;
     unlocked(p, ti)?;
-    let t = &p.tracks[ti];
-    let inside = t.clips.iter().any(|c| c.start <= at && at < c.end());
-    let next = (t.clips.iter()).map(|c| c.start).find(|&s| s > at);
+    let t = &p.tracks.at(ti);
+    let inside = t.clip_at(at).is_some();
+    let (a, next) = gap_around(*t, at);
     let (Some(b), false) = (next, inside) else {
         return Err(Error::invalid(format!(
             "{track} has no gap with a clip after it at frame {at}"
         )));
     };
-    let a = (t.clips.iter())
-        .map(Clip::end)
-        .filter(|&e| e <= at)
-        .max()
-        .unwrap_or(0);
+    let a = a.unwrap_or(0);
     let grow = if edge == Edge::Head { -by } else { by };
     if b - a + grow < 0 {
         return Err(Error::invalid(format!("the gap is {} frames long", b - a)));
     }
-    let joins = |t: &Track| t.id == track || t.sync_lock;
+    let joins = |t: TrackView<'_>| t.id == track || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
         (true, Edge::Head) => {
-            take_out(p, a, a - grow, true, joins)?;
+            take_out(p, &[(a, a - grow)], true, joins)?;
         }
         (true, Edge::Tail) => {
-            take_out(p, b + grow, b, true, joins)?;
+            take_out(p, &[(b + grow, b)], true, joins)?;
         }
         (false, Edge::Head) => open_all(p, a, grow, joins),
         (false, Edge::Tail) => open_all(p, b, grow, joins),
@@ -3091,7 +3060,8 @@ pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) ->
 pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<()> {
     let targets = roll_targets(p, edge, at, ids)?;
     let main = main_index(p);
-    let open = |p: &Project, x: &String| p.find_clip(x).map(|(ti, _)| (ti, !p.tracks[ti].locked));
+    let open =
+        |p: &Project, x: &String| p.find_clip(x).map(|(ti, _)| (ti, !p.tracks.at(ti).locked));
     let mut seen = HashSet::new();
     let mut leads = Vec::new();
     for id in &targets {
@@ -3139,160 +3109,13 @@ pub(super) fn grouped_by_end(p: &Project, ids: &[String]) -> Result<Vec<Vec<Stri
 }
 
 pub(super) fn group_with_links(p: &Project, leads: &[String]) -> Vec<(String, bool)> {
+    let named: HashSet<&str> = leads.iter().map(String::as_str).collect();
     let mut items: Vec<(bool, String)> = linked::with_ties(p, leads)
         .into_iter()
-        .map(|id| (leads.contains(&id), id))
+        .map(|id| (named.contains(id.as_str()), id))
         .collect();
     items.sort_by_key(|(lead, _)| *lead);
     items.into_iter().map(|(lead, id)| (id, lead)).collect()
-}
-
-pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)]) -> Result<()> {
-    let mut active: Vec<(usize, String, i64)> = moves
-        .iter()
-        .filter(|(_, by)| *by != 0)
-        .map(|(id, by)| Ok((locate(p, id)?.0, id.clone(), *by)))
-        .collect::<Result<_>>()?;
-    if active.is_empty() {
-        return Ok(());
-    }
-    active.sort_by_key(|(ti, _, _)| *ti);
-    let sync_by = active[0].2;
-    if moves.iter().all(|(_, by)| *by == sync_by) {
-        let edges: Vec<(String, Edge)> = active
-            .into_iter()
-            .map(|(_, id, _)| (id, Edge::Tail))
-            .collect();
-        return trim_across(p, &edges, sync_by);
-    }
-    let mut taken: Vec<(String, Clip, i64)> = Vec::new();
-    for (_, id, by) in &active {
-        if taken.iter().any(|(_, c, _)| c.id == *id) {
-            continue;
-        }
-        let parts = linked::parts(p, std::slice::from_ref(id));
-        let lead = parts.leads.first().unwrap_or(id).clone();
-        let (ti, ci) = locate(p, &lead)?;
-        let c = p.tracks[ti].clips.remove(ci);
-        let lead_by = moves
-            .iter()
-            .find(|(mid, _)| *mid == lead)
-            .map_or(*by, |(_, b)| *b);
-        taken.push((p.tracks[ti].id.clone(), c, lead_by));
-        for t in linked::take(p, &parts.rest)? {
-            let own_by = moves
-                .iter()
-                .find(|(mid, _)| *mid == t.clip.id)
-                .map_or(*by, |(_, b)| *b);
-            taken.push((t.track, t.clip, own_by));
-        }
-    }
-    let Some(first) = taken
-        .iter()
-        .find(|(_, c, _)| c.id == active[0].1)
-        .map(|(_, c, _)| c.end())
-    else {
-        return Ok(());
-    };
-    let least = (-sync_by).max(0);
-    for ti in 0..p.tracks.len() {
-        let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
-        if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
-            continue;
-        }
-        let (at, by) = match home {
-            Some((_, c, by)) => (c.end(), *by),
-            None => (
-                edit_near(p, &p.tracks[ti], first, least).unwrap_or(first),
-                sync_by,
-            ),
-        };
-        if by < 0 {
-            clear_range(p, ti, at + by, at);
-        } else if by > 0 {
-            split_at(p, ti, at);
-        }
-        if by != 0 {
-            if home.is_some() {
-                layers::spanning(p, ti, at, at, by)?;
-            }
-            shift_from(p, ti, at, by);
-        }
-    }
-    subtitles::remap(p, |x| match x {
-        x if x >= first => Some(x + sync_by),
-        x if x >= first + sync_by => None,
-        x => Some(x),
-    });
-    for (track, mut x, by) in taken {
-        x.duration += by;
-        check_source(p, &x)?;
-        linked::put(p, &track, x);
-    }
-    Ok(())
-}
-
-fn gap_after_group_across(p: &mut Project, gaps: &[(String, i64)]) -> Result<()> {
-    let mut active: Vec<(usize, String, i64)> = gaps
-        .iter()
-        .filter(|(_, frames)| *frames > 0)
-        .map(|(id, frames)| Ok((locate(p, id)?.0, id.clone(), *frames)))
-        .collect::<Result<_>>()?;
-    if active.is_empty() {
-        return Ok(());
-    }
-    active.sort_by_key(|(ti, _, _)| *ti);
-    let sync_frames = active[0].2;
-    let mut first = None;
-    let mut homes: Vec<(String, i64, i64)> = Vec::new();
-    for (_, id, frames) in &active {
-        let parts = linked::parts(p, std::slice::from_ref(id));
-        let lead = parts.leads.first().map_or(id.as_str(), String::as_str);
-        let (ti, ci) = locate(p, lead)?;
-        let end = p.tracks[ti].clips[ci].end();
-        first.get_or_insert(end);
-        let tid = p.tracks[ti].id.clone();
-        if !homes.iter().any(|(t, ..)| *t == tid) {
-            homes.push((tid, end, *frames));
-        }
-        for (other, _) in &parts.rest {
-            let (oti, oci) = locate(p, other)?;
-            let otid = p.tracks[oti].id.clone();
-            if !homes.iter().any(|(t, ..)| *t == otid) {
-                homes.push((otid, p.tracks[oti].clips[oci].end(), *frames));
-            }
-        }
-    }
-    let Some(first) = first else {
-        return Ok(());
-    };
-    for ti in 0..p.tracks.len() {
-        let home = homes.iter().find(|(t, ..)| *t == p.tracks[ti].id);
-        if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
-            continue;
-        }
-        let (at, frames) = match home {
-            Some(&(_, end, frames)) => (end, frames),
-            None => (
-                edit_near(p, &p.tracks[ti], first, 0).unwrap_or(first),
-                sync_frames,
-            ),
-        };
-        if home.is_some() {
-            layers::spanning(p, ti, at, at, frames)?;
-        } else {
-            split_at(p, ti, at);
-        }
-        shift_from(p, ti, at, frames);
-    }
-    subtitles::remap(p, |x| {
-        if x >= first {
-            Some(x + sync_frames)
-        } else {
-            Some(x)
-        }
-    });
-    Ok(())
 }
 
 pub fn change_duration(
@@ -3306,56 +3129,46 @@ pub fn change_duration(
     if frames < 1 {
         return Err(Error::invalid("duration must be at least one frame"));
     }
+    let size = |p: &Project, id: &str| {
+        let c = p.clip(id)?;
+        let have = p.source_range(c);
+        let room = have.map_or(i64::MAX / 4, |have| c.room(true, have));
+        let by = (frames - c.duration).min(room);
+        let gap = match extend {
+            true => (frames - c.duration - by).max(0),
+            false => 0,
+        };
+        Some((by, gap))
+    };
     let groups = grouped_by_end(p, ids)?;
-    let ripple_across = across && ripple == Some(true);
+    if !(across && ripple == Some(true)) {
+        let ids = groups.into_iter().flatten().collect();
+        return trim_tails(p, ids, ripple, |p, id| Ok(size(p, id)));
+    }
+    let mut later = Later::default();
     for group in groups {
-        if ripple_across {
-            let mut trims = Vec::new();
-            let mut gaps = Vec::new();
-            for id in &group {
-                let Some(c) = p.clip(id) else {
-                    continue;
-                };
-                let room = p
-                    .source_range(c)
-                    .map_or(i64::MAX / 4, |have| c.room(true, have));
-                let by = (frames - c.duration).min(room);
-                if by != 0 {
-                    trims.push((id.clone(), by));
-                }
-                let rest = frames - c.duration - by;
-                if extend && rest > 0 {
-                    gaps.push((id.clone(), rest));
-                }
+        let (mut trims, mut gaps) = (Vec::new(), Vec::new());
+        for id in group {
+            let Some((by, gap)) = size(p, &id) else {
+                continue;
+            };
+            if by != 0 {
+                trims.push((id.clone(), by));
             }
-            ripple_tail_group_across(p, &trims)?;
-            gap_after_group_across(p, &gaps)?;
-        } else {
-            for id in group {
-                let Some(c) = p.clip(&id) else {
-                    continue;
-                };
-                let duration = c.duration;
-                let room = p
-                    .source_range(c)
-                    .map_or(i64::MAX / 4, |have| c.room(true, have));
-                let by = (frames - duration).min(room);
-                if by != 0 {
-                    trim(p, &id, Edge::Tail, by, ripple)?;
-                }
-                let rest = frames - duration - by;
-                if extend && rest > 0 {
-                    gap_after(p, &id, rest, ripple)?;
-                }
+            if gap != 0 {
+                gaps.push((id, gap));
             }
         }
+        tails_across(p, &trims, &mut later)?;
+        gaps_across(p, &gaps, &mut later)?;
     }
+    later.settle(p);
     Ok(())
 }
 
 fn gap_after(p: &mut Project, id: &str, frames: i64, ripple: Option<bool>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let end = c.end();
     if !ripples(p, ti, c.start, ripple) {
         return Ok(());
@@ -3453,6 +3266,7 @@ pub fn change_speed(
         }
     }
     if fit == Refit::RippleAcross {
+        let mut later = Later::default();
         for group in grouped_by_end(p, ids)? {
             let mut trims = Vec::new();
             let mut to_stretch = Vec::new();
@@ -3470,32 +3284,38 @@ pub fn change_speed(
                     to_stretch.push((c, steady));
                 }
             }
-            ripple_tail_group_across(p, &trims)?;
+            tails_across(p, &trims, &mut later)?;
             for (old, steady) in to_stretch {
                 stretched(p, &old, speed, steady)?;
             }
         }
+        later.settle(p);
         return Ok(());
     }
-    for (id, lead) in speed::latest_first(p, ids) {
-        let c = p.clip(&id).expect("found").clone();
+    let pace = |p: &mut Project, id: &str| -> Result<Option<i64>> {
+        let Some(c) = p.clip(id).cloned() else {
+            return Ok(None);
+        };
         let (n, want, at_speed) = plain_speed_edit(&c, speed, fit, at);
-        if lead {
-            retimed(p, &c, n, want, fit, &at_speed)?;
-        } else {
-            repaced(p, &c, n, want, &at_speed)?;
-        }
+        let by = repaced(p, &c, n, want, &at_speed)? - c.duration;
         let steady = c.constant_speed();
         if timing == KeyTiming::Stretch && speed != 0.0 && steady != Some(0.0) {
             stretched(p, &c, speed, steady)?;
         }
-    }
-    Ok(())
+        Ok(Some(by))
+    };
+    let (leads, mut rest) = speed::latest(p, ids);
+    trim_tails(p, leads, Some(fit == Refit::Ripple), |p, id| {
+        for id in rest.remove(id).unwrap_or_default() {
+            pace(p, &id)?;
+        }
+        Ok(pace(p, id)?.map(|by| (by, 0)))
+    })
 }
 
 fn stretched(p: &mut Project, old: &Clip, speed: f64, steady: Option<f64>) -> Result<()> {
     let (ti, ci) = locate(p, &old.id)?;
-    let new = p.tracks[ti].clips[ci].clone();
+    let new = p.tracks.at(ti).clips[ci].clone();
     let Some(mut pic) = new.picture.clone().filter(|pic| pic.is_keyed()) else {
         return Ok(());
     };
@@ -3514,13 +3334,13 @@ fn stretched(p: &mut Project, old: &Clip, speed: f64, steady: Option<f64>) -> Re
     };
     let ratio = |k: i64| old.speed_at(new.key_time(k).round() as i64) / speed;
     pic.scale_value_times(&conv, &ratio);
-    p.tracks[ti].clips[ci].picture = Some(pic);
+    p.tracks.clip_mut(ti, ci).picture = Some(pic);
     Ok(())
 }
 
 pub(super) fn stretch_clip_keys(p: &mut Project, old: &Clip, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let cur = &p.tracks[ti].clips[ci];
+    let cur = &p.tracks.at(ti).clips[ci];
     if cur.duration == old.duration && cur.start == old.start {
         return Ok(());
     }
@@ -3553,7 +3373,7 @@ pub(super) fn stretch_clip_keys(p: &mut Project, old: &Clip, id: &str) -> Result
         }
         new.versions = Some(v);
     }
-    p.tracks[ti].clips[ci] = new;
+    *p.tracks.clip_mut(ti, ci) = new;
     Ok(())
 }
 
@@ -3623,7 +3443,7 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
         n.versions = Some(v);
     }
     let (ti, ci) = locate(p, &c.id)?;
-    p.tracks[ti].clips[ci] = n;
+    *p.tracks.clip_mut(ti, ci) = n;
     Ok(lo)
 }
 
@@ -3716,7 +3536,7 @@ fn set_channel(p: &mut Project, ids: &[String], n: u32) -> Result<()> {
     }
     for (id, stream, channels) in targets {
         let (ti, ci) = locate(p, &id)?;
-        if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+        if let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut() {
             a.stream = stream;
             a.channels = channels;
         }
@@ -3817,7 +3637,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     }
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &mut p.tracks[ti].clips[ci];
+        let mut c = p.tracks.clip_mut(ti, ci);
         if let Some(e) = props.enabled {
             c.enabled = e;
         }
@@ -3843,8 +3663,8 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     let mut flips = Vec::new();
     for id in &heard {
         let (ti, ci) = locate(p, id)?;
-        let channels = p.tracks[ti].format.channels();
-        let c = &mut p.tracks[ti].clips[ci];
+        let channels = p.tracks.at(ti).format.channels();
+        let mut c = p.tracks.clip_mut(ti, ci);
         let at = props.at.map(|t| c.content_at(t));
         let duration = c.duration;
         {
@@ -3942,7 +3762,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         let mut raised = false;
         for id in linked::sounds(p, ids) {
             let (ti, ci) = locate(p, &id)?;
-            if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+            if let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut() {
                 a.raise(by);
                 raised = true;
             }
@@ -3971,33 +3791,31 @@ pub fn extend_to_media_end(
             return Err(Error::not_found(format!("no media {}", c.media)));
         }
     }
+    let room = |p: &Project, id: &str| -> Result<Option<i64>> {
+        let Some(c) = (p.clip(id)).filter(|c| !c.is_generator() && !c.is_frozen()) else {
+            return Ok(None);
+        };
+        let have = p
+            .source_range(c)
+            .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
+        Ok(Some(c.room(true, have)).filter(|room| *room != 0))
+    };
     let groups = grouped_by_end(p, ids)?;
-    let ripple_across = across && ripple == Some(true);
+    if !(across && ripple == Some(true)) {
+        let ids = groups.into_iter().flatten().collect();
+        return trim_tails(p, ids, ripple, |p, id| Ok(room(p, id)?.map(|by| (by, 0))));
+    }
+    let mut later = Later::default();
     for group in groups {
         let mut trims = Vec::new();
         for id in group {
-            let Some(c) = p.clip(&id) else {
-                continue;
-            };
-            if c.is_generator() || c.is_frozen() {
-                continue;
-            }
-            let have = p
-                .source_range(c)
-                .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
-            let room = c.room(true, have);
-            if room != 0 {
-                trims.push((id, room));
+            if let Some(by) = room(p, &id)? {
+                trims.push((id, by));
             }
         }
-        if ripple_across {
-            ripple_tail_group_across(p, &trims)?;
-        } else {
-            for (id, room) in trims {
-                trim(p, &id, Edge::Tail, room, ripple)?;
-            }
-        }
+        tails_across(p, &trims, &mut later)?;
     }
+    later.settle(p);
     Ok(())
 }
 
@@ -4047,8 +3865,8 @@ pub fn track_colors() -> &'static [(&'static str, [u8; 3])] {
     &CLIP_COLORS[..14]
 }
 
-pub fn track_color(t: &Track) -> &str {
-    t.color.as_deref().unwrap_or(usual_track_color(t.kind))
+pub fn track_color(t: TrackView<'_>) -> &str {
+    t.head.color.as_deref().unwrap_or(usual_track_color(t.kind))
 }
 
 pub fn usual_track_color(kind: TrackKind) -> &'static str {
@@ -4103,11 +3921,7 @@ pub fn leave_out(
             )));
         }
     }
-    let m = p
-        .media
-        .iter_mut()
-        .find(|m| m.id == media)
-        .expect("found above");
+    let m = p.media.get_mut(media).expect("found above");
     let mut all: Vec<(i64, i64)> = match back {
         true => m
             .left_out
@@ -4204,7 +4018,7 @@ pub fn ai_retimes(p: &Project, ids: &[String]) -> Vec<crate::model::Retime> {
 
 pub fn smooth_retimes(p: &Project) -> Vec<crate::model::Retime> {
     let mut out = Vec::new();
-    for t in p.tracks.iter().flat_map(|t| &t.transitions) {
+    for t in p.tracks.iter().flat_map(|t| &t.head.transitions) {
         if let Some(crate::model::PictureTransition::SmoothCut { process, .. }) =
             crate::otio::transitions::kind_of(t)
         {
@@ -4295,8 +4109,8 @@ pub(super) fn check_flag(color: &str) -> Result<()> {
 }
 
 fn flagged<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Media> {
-    (p.media.iter_mut())
-        .find(|m| m.id == id && !m.removed)
+    (p.media.get_mut(id))
+        .filter(|m| !m.removed)
         .ok_or_else(|| Error::not_found(format!("no media {id}")))
 }
 
@@ -4445,8 +4259,7 @@ pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<S
     let id = marker.id.clone();
     let m = p
         .media
-        .iter_mut()
-        .find(|m| m.id == media)
+        .get_mut(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     m.markers.push(marker);
     m.markers.sort_by_key(|k| k.at);
@@ -4454,22 +4267,9 @@ pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<S
 }
 
 pub fn add_clip_marker(p: &mut Project, clip_id: &str, mut k: NewMarker) -> Result<String> {
-    let place = p.tracks.iter().enumerate().find_map(|(ti, t)| {
-        if let Some(ci) = t.clips.iter().position(|c| c.id == clip_id) {
-            return Some((ti, None, ci));
-        }
-        t.layers.iter().enumerate().find_map(|(li, layer)| {
-            layer
-                .iter()
-                .position(|c| c.id == clip_id)
-                .map(|ci| (ti, Some(li), ci))
-        })
-    });
-    let (ti, li, ci) = place.ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-    let c = match li {
-        None => &p.tracks[ti].clips[ci],
-        Some(li) => &p.tracks[ti].layers[li][ci],
-    };
+    let found = p.tracks.find(clip_id);
+    let at = found.ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
+    let c = p.tracks.clip(clip_id).expect("found above");
     if k.at < c.start || k.at >= c.end() {
         return Err(Error::invalid(format!(
             "marker at frame {} is outside clip {clip_id} ({}..{})",
@@ -4481,10 +4281,7 @@ pub fn add_clip_marker(p: &mut Project, clip_id: &str, mut k: NewMarker) -> Resu
     k.at = c.source_at(k.at);
     let marker = new_marker(p, k, &HashSet::new())?;
     let id = marker.id.clone();
-    let c = match li {
-        None => &mut p.tracks[ti].clips[ci],
-        Some(li) => &mut p.tracks[ti].layers[li][ci],
-    };
+    let mut c = p.tracks.edit(at);
     c.markers.push(marker);
     c.markers.sort_by_key(|k| k.at);
     Ok(id)
@@ -4501,24 +4298,8 @@ fn markers_with<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Vec<Marker>>
     {
         return Ok(&mut m.markers);
     }
-    for t in p.tracks.iter_mut() {
-        if let Some(c) = t
-            .clips
-            .iter_mut()
-            .find(|c| c.markers.iter().any(|k| k.id == id))
-        {
-            return Ok(&mut c.markers);
-        }
-        for layer in &mut t.layers {
-            if let Some(c) = layer
-                .iter_mut()
-                .find(|c| c.markers.iter().any(|k| k.id == id))
-            {
-                return Ok(&mut c.markers);
-            }
-        }
-    }
-    Err(Error::not_found(format!("no marker {id}")))
+    let found = p.tracks.markers_with(id);
+    found.ok_or_else(|| Error::not_found(format!("no marker {id}")))
 }
 
 pub fn move_marker(p: &mut Project, id: &str, to: i64) -> Result<()> {
@@ -4646,8 +4427,8 @@ pub fn is_date(text: &str) -> bool {
     (1..=last).contains(&day)
 }
 
-fn clip_outside(tracks: &[Track], media: &str, part: (f64, f64)) -> Option<String> {
-    for c in tracks.iter().flat_map(|t| &t.clips) {
+fn clip_outside(tracks: &Tracks, media: &str, part: (f64, f64)) -> Option<String> {
+    for c in tracks.iter().flat_map(|t| t.clips) {
         if c.media == media {
             let (lo, hi) = c.shown();
             let (lo, hi) = (lo as f64 + c.phase, hi as f64 + c.phase);
@@ -4704,12 +4485,15 @@ fn keys_by(c: &mut Clip, by: i64) {
     }
 }
 
-fn shift_clips(tracks: &mut [Track], media: &str, by: (crate::time::Rational, i64)) {
-    for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
-        if c.media == media {
-            shift_source(c, by);
-        }
-    }
+fn shift_clips(tracks: &mut Tracks, media: &str, by: (crate::time::Rational, i64)) {
+    tracks.each_clip(
+        |c| c.media == media,
+        |c| {
+            if c.media == media {
+                shift_source(c, by);
+            }
+        },
+    );
 }
 
 pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> Result<()> {
@@ -4782,8 +4566,7 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     }
     let m = p
         .media
-        .iter_mut()
-        .find(|m| m.id == media)
+        .get_mut(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     m.marks.mark_in = m
         .marks
@@ -4837,7 +4620,7 @@ pub fn set_media_marks(
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     let marks = merged_marks(&m.marks, part, mark_in, mark_out, p.clip_limit(m), media)?;
-    let m = p.media.iter_mut().find(|m| m.id == media).expect("found");
+    let m = p.media.get_mut(media).expect("found");
     m.marks = marks;
     Ok(())
 }
@@ -4898,7 +4681,7 @@ fn clear_owned_mirror(
         return;
     };
     let (a, b) = clip_span(p, &piece);
-    let Some(m) = p.media.iter_mut().find(|m| m.id == piece.media) else {
+    let Some(m) = p.media.get_mut(&piece.media) else {
         return;
     };
     if marks.mark_in.is_some() && m.marks.mark_in == Some(a) {
@@ -5006,9 +4789,9 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
         .map(|id| {
             p.find_clip(id)
                 .map(|(ti, ci)| TrackClip {
-                    track: p.tracks[ti].id.clone(),
-                    clip: p.tracks[ti].clips[ci].clone(),
-                    automation: automation::of_clip(&p.tracks[ti], &p.tracks[ti].clips[ci]),
+                    track: p.tracks.at(ti).id.clone(),
+                    clip: p.tracks.at(ti).clips[ci].clone(),
+                    automation: automation::of_clip(p.tracks.at(ti), &p.tracks.at(ti).clips[ci]),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })
@@ -5029,12 +4812,12 @@ pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<V
     let mut q = p.clone();
     let mut out = Vec::new();
     for ti in 0..q.tracks.len() {
-        if q.tracks[ti].locked || (auto_select && !q.tracks[ti].auto_select) {
+        if q.tracks.at(ti).locked || (auto_select && !q.tracks.at(ti).auto_select) {
             continue;
         }
         split_at(&mut q, ti, a);
         split_at(&mut q, ti, b);
-        let t = &q.tracks[ti];
+        let t = &q.tracks.at(ti);
         out.extend(
             t.clips
                 .iter()
@@ -5042,7 +4825,7 @@ pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<V
                 .map(|c| TrackClip {
                     track: t.id.clone(),
                     clip: c.clone(),
-                    automation: automation::of_clip(t, c),
+                    automation: automation::of_clip(*t, c),
                 }),
         );
     }
@@ -5065,14 +4848,14 @@ pub fn copy_ranges_on(
     let mut q = p.clone();
     let mut out = Vec::new();
     for ti in 0..q.tracks.len() {
-        if q.tracks[ti].locked || (auto_select && !q.tracks[ti].auto_select) {
+        if q.tracks.at(ti).locked || (auto_select && !q.tracks.at(ti).auto_select) {
             continue;
         }
         for r in &merged {
             split_at(&mut q, ti, r.start);
             split_at(&mut q, ti, r.end);
         }
-        let t = &q.tracks[ti];
+        let t = &q.tracks.at(ti);
         out.extend(
             t.clips
                 .iter()
@@ -5084,7 +4867,7 @@ pub fn copy_ranges_on(
                 .map(|c| TrackClip {
                     track: t.id.clone(),
                     clip: c.clone(),
-                    automation: automation::of_clip(t, c),
+                    automation: automation::of_clip(*t, c),
                 }),
         );
     }
@@ -5141,7 +4924,7 @@ pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<V
 pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let all = p.tracks_of(kind);
-        if all.iter().all(|&ti| p.tracks[ti].auto_select) {
+        if all.iter().all(|&ti| p.tracks.at(ti).auto_select) {
             continue;
         }
         let mark = tracks::prefix(kind);
@@ -5149,9 +4932,9 @@ pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
         let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
             continue;
         };
-        let base = (all.iter().map(|&ti| &p.tracks[ti]))
+        let base = (all.iter().map(|&ti| p.tracks.at(ti)))
             .filter(|t| t.auto_select)
-            .map(Track::number)
+            .map(|t| t.number())
             .min()
             .unwrap_or(all.len() + 1);
         for c in clips.iter_mut() {
@@ -5190,7 +4973,7 @@ pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
         return paste(p, clips, at);
     };
     let main = main_index(p);
-    let main_end = p.tracks[main].end();
+    let main_end = p.tracks.at(main).end();
     if at >= main_end {
         return paste(p, clips, (main_end - (start - first)).max(0));
     }
@@ -5273,7 +5056,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         if (clip.color_group.as_deref()).is_some_and(|g| p.color_group(g).is_none()) {
             clip.color_group = None;
         }
-        let on_video = p.tracks[ti].kind == TrackKind::Video;
+        let on_video = p.tracks.at(ti).kind == TrackKind::Video;
         let sound_block = clip.is_sound_block();
         clip.video = clip.video && has_video && on_video;
         if !clip.video {
@@ -5290,7 +5073,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         if (!clip.video && clip.audio.is_none() && !sound_block) || (sound_block && on_video) {
             return Err(Error::invalid(format!(
                 "pasted clip has nothing for track {}",
-                p.tracks[ti].id
+                p.tracks.at(ti).id
             )));
         }
         clear_range(p, ti, start, start + clip.duration);
@@ -5386,11 +5169,8 @@ pub fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
             *b = rebase(b);
         }
     }
-    for m in &mut p.media {
-        if within(&m.bin, path) {
-            m.bin = rebase(&m.bin);
-        }
-    }
+    p.media
+        .each(|m| within(&m.bin, path), |m| m.bin = rebase(&m.bin));
     for g in &mut p.groups {
         if within(&g.bin, path) {
             g.bin = rebase(&g.bin);
@@ -5423,10 +5203,11 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
             "no bin {bin:?}; add it with bins.add"
         )));
     }
+    let moving: HashSet<&String> = ids.iter().collect();
     for id in ids {
-        if let Some(m) = p.media.iter_mut().find(|m| &m.id == id && !m.removed) {
+        if let Some(m) = p.media.get_mut(id).filter(|m| !m.removed) {
             match m.matte.as_ref().and_then(|x| x.of.as_ref()) {
-                Some(of) if ids.contains(of) => {}
+                Some(of) if moving.contains(of) => {}
                 Some(of) => {
                     return Err(Error::invalid(format!(
                         "{id} is a clip matte of {of}: it moves with {of}"

@@ -6,25 +6,28 @@ use eframe::egui::{
     vec2,
 };
 use vidcut_av::waveform::Waveform;
-use vidcut_core::model::{Clip, Media, Project, Speed, Track, Transition};
+use vidcut_core::model::{
+    Clip, Media, MediaPool, Project, Speed, TrackKind, TrackView, Transition,
+};
 use vidcut_core::ops;
-use vidcut_core::otio::transitions;
+use vidcut_core::otio::transitions::placed_in;
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::ClipView;
 use vidcut_core::time::Rational;
 
 use super::geometry::{
-    Banded, Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on,
-    clips_in, covered, curve_y, elastic_close, elastic_strip, fade_handle, fade_point, fade_span,
-    fade_y, handle_point, key_point, layer_row, over, sound_band, speed_keyframes, speed_labels,
-    speed_strip, volume_y,
+    Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on, covered,
+    curve_y, elastic_close, elastic_strip, fade_handle, fade_point, fade_span, fade_y,
+    handle_point, key_point, layer_row, sound_band, sound_of, sound_only, speed_keyframes,
+    speed_labels, speed_strip, volume_y,
 };
 use super::gesture::{Preview, Target};
 use crate::gui::pool::elide;
 use crate::gui::theme;
 use crate::gui::tiles::{self, TileKey, Tiles};
+use crate::live::Picked;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub names: bool,
     pub durations: bool,
@@ -68,74 +71,33 @@ impl Default for Wave {
 
 const NAME_BAND: f32 = 15.0;
 
-#[derive(Clone, Copy)]
-pub struct Pool<'a> {
-    media: &'a [Media],
-    index: &'a HashMap<String, usize>,
-}
-
-impl<'a> Pool<'a> {
-    pub fn new(p: &'a Project, index: &'a HashMap<String, usize>) -> Self {
-        Self {
-            media: &p.media,
-            index,
-        }
-    }
-
-    pub fn get(&self, id: &str) -> Option<&'a Media> {
-        self.index.get(id).and_then(|&i| self.media.get(i))
-    }
-}
-
-pub fn pool_index(p: &Project) -> HashMap<String, usize> {
-    p.media
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.id.clone(), i))
-        .collect()
-}
-
 pub struct Assets<'a> {
     pub waveforms: &'a HashMap<String, Arc<Waveform>>,
     pub tiles: Option<&'a Tiles>,
     pub missing: &'a HashSet<String>,
     pub transcribed: &'a HashSet<String>,
-    pub pool: Pool<'a>,
+    pub pool: &'a MediaPool,
     pub titles: &'a HashMap<String, egui::TextureId>,
     pub keys: &'a [(String, i64)],
-    pub audio_trim: &'a [String],
-    pub sync: &'a HashMap<String, i64>,
+    pub audio_trim: Option<&'a HashSet<String>>,
+    pub sync: bool,
     pub pointer: Option<Pos2>,
     pub fading: Option<&'a str>,
     pub elastic_view: Option<&'a str>,
     pub hovered_media: Option<&'a str>,
 }
 
-pub type Placed = HashMap<String, Vec<(i64, usize)>>;
+impl Assets<'_> {
+    fn trims_sound(&self, c: &Clip) -> bool {
+        self.audio_trim.is_some_and(|ids| ids.contains(&c.id))
+    }
+}
 
 pub const PULSE: f64 = 1.0;
 pub const PULSE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
 
 pub fn pulse(time: f64) -> f32 {
     (0.66 + 0.06 * (time * std::f64::consts::TAU / PULSE).cos()) as f32
-}
-
-pub fn placed(p: &Project) -> Placed {
-    p.tracks
-        .iter()
-        .filter(|t| !t.transitions.is_empty())
-        .map(|t| {
-            let cuts = transitions::Cuts::of(p, t);
-            let mut placed: Vec<(i64, usize)> = t
-                .transitions
-                .iter()
-                .enumerate()
-                .filter_map(|(i, x)| Some((cuts.place(p, x)?, i)))
-                .collect();
-            placed.sort_by_key(|&(at, _)| at);
-            (t.id.clone(), placed)
-        })
-        .collect()
 }
 
 pub fn marker_color(name: &str) -> Color32 {
@@ -435,17 +397,31 @@ pub fn ruler(
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Chosen<'a> {
+    pub clips: &'a Picked,
+    pub linked: bool,
+}
+
+impl Chosen<'_> {
+    fn has(&self, p: &Project, c: &Clip) -> bool {
+        self.clips.contains(&c.id)
+            || (self.linked && !self.clips.is_empty())
+                && (c.link.into_iter().flat_map(|link| p.tracks.linked(link)))
+                    .any(|(at, o)| at.layer == 0 && self.clips.contains(&o.id))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn track(
     painter: &Painter,
     tr: &TrackRect,
     scale: &Scale,
     p: &Project,
-    t: &Track,
-    selected: &HashSet<&str>,
+    t: TrackView<'_>,
+    chosen: Chosen<'_>,
     assets: &Assets,
     look: Look,
-    placed: &[(i64, usize)],
     bands: &Bands,
 ) {
     profiling::function_scope!();
@@ -455,18 +431,19 @@ pub fn track(
     } else {
         theme::colors().track
     };
+    let painter = &painter.with_clip_rect(rect);
     painter.rect_filled(rect, CornerRadius::ZERO, fill);
-    let (a, b) = scale.visible(rect.left(), rect.right());
+    let seen = painter.clip_rect();
+    let (a, b) = scale.visible(seen.left(), seen.right());
     let fps = p.fps();
     let span = |c: &Clip| (c.start, c.end());
-    let picked = |c: &Clip| selected.contains(c.id.as_str());
-    if look.layers && t.kind == vidcut_core::model::TrackKind::Audio {
+    let picked = |c: &Clip| chosen.has(p, c);
+    if look.layers && t.kind == TrackKind::Audio {
         let drop = layer_row(t, tr, 0).rect;
         painter.rect_filled(drop, CornerRadius::ZERO, darker(fill, 0.85));
-        let rows = std::iter::once(&t.clips).chain(&t.layers);
-        for (k, list) in rows.enumerate() {
+        for (k, list) in t.rows().enumerate() {
             let row = layer_row(t, tr, t.layers.len() + 1 - k);
-            for c in list.iter().filter(|c| c.end() >= a && c.start <= b) {
+            for c in list.within(a - 1, b + 1) {
                 clip(
                     painter,
                     &row,
@@ -474,7 +451,14 @@ pub fn track(
                     p,
                     t,
                     c,
-                    (picked(c), false),
+                    (
+                        if k == 0 {
+                            picked(c)
+                        } else {
+                            chosen.clips.contains(&c.id)
+                        },
+                        false,
+                    ),
                     assets,
                     look,
                     fps,
@@ -483,65 +467,47 @@ pub fn track(
         }
         return;
     }
-    let shown: Vec<&Clip> = t.clips[clips_in(t, a - 1, b + 1)].iter().collect();
-    let banded: Vec<Banded> = band(p, t)
-        .into_iter()
-        .filter(|x| bands.has(&x.sound.id))
-        .collect();
-    let heard: HashSet<&str> = banded.iter().map(|x| x.picture.id.as_str()).collect();
-    if tr.audio_top > rect.top() {
-        let mut sounds: Vec<(&Track, &Clip, Option<&Clip>)> = banded
-            .iter()
+    let shown = t.clips.within(a - 1, b + 1);
+    if tr.audio_top > rect.top() && bands.paired {
+        let mut sounds: Vec<(TrackView<'_>, &Clip, Option<&Clip>)> = band(p, t, (a - 1, b + 1))
+            .into_iter()
             .map(|x| (x.track, x.sound, Some(x.picture)))
             .collect();
-        if let Some(under) = over(p, t).and_then(|id| p.track(&id)) {
-            sounds.extend(
-                under.clips[clips_in(under, a - 1, b + 1)]
-                    .iter()
-                    .filter(|c| bands.row(&c.id) == Some(t.id.as_str()))
-                    .filter(|c| !banded.iter().any(|x| x.sound.id == c.id))
-                    .map(|c| (under, c, None)),
-            );
+        if let Some(under) = bands.alone_under(&t.id).and_then(|id| p.track(id)) {
+            let alone = under.clips.within(a - 1, b + 1).iter();
+            sounds.extend(alone.filter(|c| sound_only(p, c)).map(|c| (under, c, None)));
         }
         sound_band_of(painter, tr, scale, p, &sounds, assets, look, (a, b));
     }
-    for (i, &c) in shown.iter().enumerate() {
-        let next = shown.get(i + 1).copied();
+    for (i, c) in shown.iter().enumerate() {
+        let next = shown.get(i + 1);
         if covered(scale, span(c), next.map(span)) && (!picked(c) || next.is_some_and(picked)) {
             continue;
         }
-        let looks = (picked(c), heard.contains(c.id.as_str()));
+        let opened = assets.trims_sound(c);
+        let heard = opened && bands.paired && t.kind == TrackKind::Video;
+        let looks = (picked(c), heard && sound_of(p, c).is_some());
         clip(painter, tr, scale, p, t, c, looks, assets, look, fps);
     }
-    let reach = |&(at, i): &(i64, usize)| {
-        let x = &t.transitions[i];
-        (at - x.before, at + x.after)
-    };
-    for (k, &(at, i)) in placed.iter().enumerate() {
-        let x = &t.transitions[i];
-        let next = placed.get(k + 1);
-        if at + x.after >= a
-            && at - x.before <= b
-            && !covered(scale, reach(&(at, i)), next.map(reach))
-        {
-            transition(painter, tr, scale, at, x);
+    let mut cuts = placed_in(p, t, (a, b));
+    cuts.sort_by_key(|&(at, _)| at);
+    let reach = |&(at, x): &(i64, &Transition)| (at - x.before, at + x.after);
+    for (k, cut) in cuts.iter().enumerate() {
+        if !covered(scale, reach(cut), cuts.get(k + 1).map(reach)) {
+            transition(painter, tr, scale, cut.0, cut.1);
         }
     }
-    for (k, ci, x0, x1) in ops::layers::showing(t) {
-        if k == 0 || x1 < a || x0 > b {
-            continue;
-        }
-        let c = &t.layers[k - 1][ci];
+    for (c, x0, x1) in ops::layers::raised(t, a - 1, b + 1) {
         let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
-        let painter = painter.with_clip_rect(part);
+        let painter = &painter.with_clip_rect(part);
         clip(
-            &painter,
+            painter,
             tr,
             scale,
             p,
             t,
             c,
-            (picked(c), false),
+            (chosen.clips.contains(&c.id), false),
             assets,
             look,
             fps,
@@ -565,7 +531,7 @@ fn sound_band_of(
     tr: &TrackRect,
     scale: &Scale,
     p: &Project,
-    sounds: &[(&Track, &Clip, Option<&Clip>)],
+    sounds: &[(TrackView<'_>, &Clip, Option<&Clip>)],
     assets: &Assets,
     look: Look,
     (a, b): (i64, i64),
@@ -577,7 +543,7 @@ fn sound_band_of(
         let opened = picture
             .into_iter()
             .chain([s])
-            .any(|c| assets.audio_trim.contains(&c.id));
+            .any(|c| assets.trims_sound(c));
         let tr = &TrackRect {
             rect,
             audio_top: if opened { rect.top() } else { tr.audio_top },
@@ -590,23 +556,14 @@ fn sound_band_of(
         Rect::from_min_max(pos2(rect.left(), tr.audio_top), rect.max),
         1.0,
     );
-    let mut tracks: Vec<&Track> = sounds.iter().map(|x| x.0).collect();
+    let mut tracks: Vec<TrackView<'_>> = sounds.iter().map(|x| x.0).collect();
     tracks.sort_by(|x, y| x.id.cmp(&y.id));
     tracks.dedup_by(|x, y| x.id == y.id);
     for at in tracks {
-        let cuts = transitions::Cuts::of(p, at);
-        for x in at.transitions.iter().filter(|x| {
-            [&x.from, &x.to]
-                .into_iter()
-                .flatten()
-                .any(|id| ids.contains(id.as_str()))
-        }) {
-            if let Some(cut) = cuts
-                .place(p, x)
-                .filter(|&c| c + x.after >= a && c - x.before <= b)
-            {
-                transition(painter, &strip, scale, cut, x);
-            }
+        let shown = |id: &Option<String>| id.as_deref().is_some_and(|id| ids.contains(id));
+        let near = placed_in(p, at, (a, b)).into_iter();
+        for (cut, x) in near.filter(|(_, x)| shown(&x.from) || shown(&x.to)) {
+            transition(painter, &strip, scale, cut, x);
         }
     }
 }
@@ -617,13 +574,14 @@ fn sound(
     tr: &TrackRect,
     scale: &Scale,
     p: &Project,
-    t: &Track,
+    t: TrackView<'_>,
     c: &Clip,
     assets: &Assets,
     look: Look,
     fps: Rational,
     (line, sound_only): (bool, bool),
 ) {
+    profiling::function_scope!();
     let media = assets.pool.get(c.media.as_str());
     let offline =
         assets.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
@@ -751,15 +709,16 @@ fn clip(
     tr: &TrackRect,
     scale: &Scale,
     p: &Project,
-    t: &Track,
+    t: TrackView<'_>,
     c: &Clip,
     (selected, heard): (bool, bool),
     assets: &Assets,
     look: Look,
     fps: Rational,
 ) {
+    profiling::function_scope!();
     let rect = tr.rect;
-    let sound_only = (c.audio.is_some() || heard) && assets.audio_trim.contains(&c.id);
+    let sound_only = (c.audio.is_some() || heard) && assets.trims_sound(c);
     let tr = &TrackRect {
         rect,
         audio_top: if sound_only { rect.top() } else { tr.audio_top },
@@ -876,10 +835,10 @@ fn clip(
     let top = strip.map_or(video.top().min(tr.audio_top), |s| s.bottom());
     if look.status
         && width > 30.0
-        && let Some(d) = assets.sync.get(c.id.as_str())
+        && let Some(d) = (assets.sync).then(|| ops::linked::offset(p, c)).flatten()
     {
         let galley = painter.layout_no_wrap(
-            sync_text(*d, fps),
+            sync_text(d, fps),
             FontId::proportional(10.0),
             Color32::WHITE,
         );
@@ -902,6 +861,7 @@ fn clip(
         n => FLAG * n as f32 + 4.0,
     };
     if look.names && width > 30.0 {
+        profiling::scope!("clip_name");
         let name = p
             .clip_name(c)
             .or_else(|| c.title.as_ref().map(vidcut_core::model::Title::label))
@@ -1020,6 +980,7 @@ fn parted(r: Rect) -> Rect {
 }
 
 fn transition(painter: &Painter, tr: &TrackRect, scale: &Scale, at: i64, x: &Transition) {
+    profiling::function_scope!();
     let rect = tr.rect;
     let band = rect.top()..=rect.bottom();
     let (x0, x1) = (scale.xf(at - x.before), scale.xf(at + x.after));
@@ -1045,6 +1006,7 @@ fn transition(painter: &Painter, tr: &TrackRect, scale: &Scale, at: i64, x: &Tra
 }
 
 fn volume_line(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(String, i64)]) {
+    profiling::function_scope!();
     let Some(a) = c.audio.as_ref() else {
         return;
     };
@@ -1147,6 +1109,7 @@ fn sync_text(d: i64, fps: Rational) -> String {
 }
 
 fn fade_ramps(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
+    profiling::function_scope!();
     let Some(a) = c.audio.as_ref() else {
         return;
     };
@@ -1341,6 +1304,7 @@ impl<'a> Strip<'a> {
 }
 
 fn thumbnails(painter: &Painter, rect: Rect, p: &Project, c: &Clip, assets: &Assets) {
+    profiling::function_scope!();
     let Some(s) = Strip::of(painter, rect, c, assets) else {
         return;
     };
@@ -1371,6 +1335,7 @@ fn color_strip(
     c: &Clip,
     assets: &Assets,
 ) {
+    profiling::function_scope!();
     if let Some(tiles) = assets.tiles
         && let Some(media) = assets.pool.get(c.media.as_str())
         && let Some(strip) = tiles.color_strip(p, media)
@@ -1411,6 +1376,7 @@ fn color_strip(
 }
 
 fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip, assets: &Assets) {
+    profiling::function_scope!();
     let Some(s) = Strip::of(painter, rect, c, assets) else {
         return;
     };
@@ -1454,7 +1420,7 @@ fn lanes(
     painter: &Painter,
     rect: Rect,
     scale: &Scale,
-    (p, t, c): (&Project, &Track, &Clip),
+    (p, t, c): (&Project, TrackView<'_>, &Clip),
     assets: &Assets,
     fps: (Rational, Wave),
     held: &[u32],
@@ -1492,6 +1458,7 @@ fn waveform(
     (fps, wave): (Rational, Wave),
     held: &[u32],
 ) {
+    profiling::function_scope!();
     let Some(w) = assets.waveforms.get(&c.media) else {
         return;
     };
@@ -1867,7 +1834,9 @@ pub(crate) fn marks(
         let Some(t) = p.track(&row.track) else {
             continue;
         };
-        for c in t.clips.iter().filter(|c| m.clips.contains(&c.id)) {
+        let (a, b) = scale.visible(r.left(), r.right());
+        let shown = t.clips.within(a - 1, b + 1);
+        for c in shown.iter().filter(|c| m.clips.contains(&c.id)) {
             let clip = Rect::from_x_y_ranges(scale.xf(c.start)..=scale.xf(c.end()), r.y_range());
             painter.rect_stroke(
                 clip.shrink(1.0),

@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use vidcut_core::model::Clip;
 use vidcut_core::model::Project;
-use vidcut_core::model::Track;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops::Edge;
 use vidcut_core::ops::MAIN;
 
@@ -31,7 +31,7 @@ pub(crate) fn edit_points_on(p: &Project, auto_select: bool) -> Vec<i64> {
         .tracks
         .iter()
         .filter(|t| !auto_select || t.auto_select)
-        .flat_map(Track::edit_points)
+        .flat_map(|t| t.edit_points())
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -43,19 +43,17 @@ pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<Edit
         .into_iter()
         .find_map(|kind| {
             let mut rows = p.tracks_of(kind);
-            rows.sort_by_key(|&i| p.tracks[i].number());
+            rows.sort_by_key(|&i| p.tracks.at(i).number());
             rows.into_iter().find_map(|i| {
-                let t = &p.tracks[i];
+                let t = p.tracks.at(i);
                 if auto_select && !t.auto_select {
                     return None;
                 }
-                let ends = t.clips.iter().any(|c| c.end() == at);
-                let starts = t.clips.iter().any(|c| c.start == at);
-                let side = match (ends, starts) {
-                    (true, true) => Side::Both,
-                    (false, true) => Side::In,
-                    (true, false) => Side::Out,
-                    (false, false) => return None,
+                let side = match (t.clips.ending(at), t.clips.starting(at)) {
+                    (Some(_), Some(_)) => Side::Both,
+                    (None, Some(_)) => Side::In,
+                    (Some(_), None) => Side::Out,
+                    (None, None) => return None,
                 };
                 Some(EditSel {
                     at,
@@ -101,7 +99,7 @@ impl EditSel {
     }
 }
 
-pub(crate) fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
+pub(crate) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     vidcut_core::ops::gap_at(t, f)
 }
 
@@ -126,10 +124,11 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
 
 pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks[ti].clips[ci].start;
-        p.tracks[ti].id == MAIN
+        let start = p.tracks.at(ti).clips[ci].start;
+        p.tracks.at(ti).id == MAIN
             || p.track(MAIN)
-                .is_none_or(|v1| v1.clips.iter().all(|x| x.end() <= start))
+                .and_then(|v1| v1.clips.last())
+                .is_none_or(|x| x.end() <= start)
     })
 }
 
@@ -155,9 +154,7 @@ pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
         let Some(t) = p.track(&e.track.id()) else {
             continue;
         };
-        for c in t
-            .clips
-            .iter()
+        for c in (t.clips.within(e.at - 1, e.at + 1).iter())
             .filter(|c| c.start == e.at || c.end() == e.at)
         {
             let head = c.start == e.at;
@@ -201,31 +198,19 @@ pub(crate) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
     let s = if geometry::sounds(c) {
         c
     } else {
-        let link = c.link?;
-        p.tracks_of(TrackKind::Audio)
-            .into_iter()
-            .map(|i| &p.tracks[i])
-            .flat_map(|t| {
-                t.clips
-                    .iter()
-                    .filter(move |x| x.link == Some(link))
-                    .map(move |x| (t.number(), x))
-            })
-            .min_by_key(|&(n, _)| std::cmp::Reverse(n))?
-            .1
+        geometry::sound_of(p, c)?.1
     };
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(crate) fn audio_edit_at(p: &Project, t: &Track, at: i64) -> Option<(String, Edge)> {
+pub(crate) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(String, Edge)> {
     let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
-        geometry::band(p, t)
+        geometry::band(p, t, (at - 1, at + 1))
             .into_iter()
             .map(|b| (b.picture, b.sound.start, b.sound.end()))
             .collect()
     } else {
-        t.clips
-            .iter()
+        (t.clips.within(at - 1, at + 1).iter())
             .filter(|c| geometry::sounds(c))
             .map(|c| (c, c.start, c.end()))
             .collect()
@@ -251,20 +236,20 @@ pub(crate) fn edit_exists(p: &Project, e: &EditSel) -> bool {
     };
     match e.side {
         Side::Audio => audio_edit_at(p, t, e.at).is_some(),
-        _ => t.clips.iter().any(|c| c.start == e.at || c.end() == e.at),
+        _ => t.clips.starting(e.at).is_some() || t.clips.ending(e.at).is_some(),
     }
 }
 
-pub(crate) fn audio_at_cut(p: &Project, t: &Track, picture: i64) -> i64 {
+pub(crate) fn audio_at_cut(p: &Project, t: TrackView<'_>, picture: i64) -> i64 {
     audio_points(p, t)
         .into_iter()
         .find(|&(cut, _)| cut == picture)
         .map_or(picture, |(_, at)| at)
 }
 
-pub(crate) fn audio_points(p: &Project, t: &Track) -> Vec<(i64, i64)> {
+pub(crate) fn audio_points(p: &Project, t: TrackView<'_>) -> Vec<(i64, i64)> {
     if t.kind == TrackKind::Video {
-        return geometry::band(p, t)
+        return geometry::band(p, t, geometry::ALL)
             .iter()
             .flat_map(|b| {
                 [
@@ -277,14 +262,14 @@ pub(crate) fn audio_points(p: &Project, t: &Track) -> Vec<(i64, i64)> {
     audio_edits(t).collect()
 }
 
-pub(super) fn audio_edits(t: &Track) -> impl Iterator<Item = (i64, i64)> + '_ {
+pub(super) fn audio_edits(t: TrackView<'_>) -> impl Iterator<Item = (i64, i64)> + '_ {
     t.clips
         .iter()
         .filter(|c| geometry::sounds(c))
         .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
 }
 
-pub(crate) fn nearest_edit(t: &Track, near: i64, side: Side) -> Option<i64> {
+pub(crate) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
     let points: Vec<(i64, i64)> = match side {
         Side::Out => t.clips.iter().map(|c| (c.end(), c.end())).collect(),
         Side::In => t.clips.iter().map(|c| (c.start, c.start)).collect(),

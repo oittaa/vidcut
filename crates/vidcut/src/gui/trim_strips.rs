@@ -98,10 +98,7 @@ pub(super) type Held = Option<(Side, i64, bool)>;
 
 pub(super) fn ends(p: &Project, e: EditSel) -> Ends<'_> {
     p.track(&e.track.id()).map_or((None, None), |t| {
-        (
-            t.clips.iter().find(|c| c.end() == e.at),
-            t.clips.iter().find(|c| c.start == e.at),
-        )
+        (t.clips.ending(e.at), t.clips.starting(e.at))
     })
 }
 

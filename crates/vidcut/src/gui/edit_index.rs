@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Project, Track, TrackFormat, TrackKind};
+use vidcut_core::model::{Project, TrackFormat, TrackKind, TrackView};
 use vidcut_core::ops::index::{IndexColumn, IndexFilter, IndexRow, MarkerRow};
 use vidcut_core::preferences::IndexColumnLayout;
 
@@ -473,7 +473,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         if !kinds[kind] {
             continue;
         }
-        let mut tracks: Vec<&Track> = p.tracks.iter().filter(|t| t.kind == want).collect();
+        let mut tracks: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.kind == want).collect();
         if want == TrackKind::Video {
             tracks.sort_by_key(|t| std::cmp::Reverse(t.number()));
         } else {
@@ -496,7 +496,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
                 format: audio.then_some(t.format),
                 monitor: audio.then_some(t.monitor),
                 adc: audio.then_some(t.adc),
-                adc_latency: vidcut_core::ops::track_latency_samples(t, sample_rate),
+                adc_latency: vidcut_core::ops::track_latency_samples(t.head, sample_rate),
                 vca: audio.then(|| t.vca.clone()).flatten(),
             });
         }

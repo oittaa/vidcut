@@ -282,7 +282,7 @@ impl Live {
 
     pub(super) fn refresh_transcribed(&mut self, job_ended: bool) {
         let Some(open) = &self.project else { return };
-        let now = crate::env::transcribed(&open.project().media);
+        let now = crate::env::transcribed(open.project().media.iter());
         if job_ended || *self.transcribed != now {
             self.transcribed = Arc::new(now);
             self.dirty = true;
@@ -840,15 +840,15 @@ impl Live {
         self.make_masks(&mut p);
         for (id, picture) in &self.free_pictures {
             if let Some((t, c)) = p.find_clip(id) {
-                p.tracks[t].clips[c].picture =
+                p.tracks.clip_mut(t, c).picture =
                     (!picture.is_usual()).then(|| picture.clone().into());
             }
         }
         if let Some((id, title)) = &self.title_preview
             && let Some((t, c)) = p.find_clip(id)
-            && p.tracks[t].clips[c].title.is_some()
+            && p.tracks.at(t).clips[c].title.is_some()
         {
-            p.tracks[t].clips[c].title = Some(title.clone());
+            p.tracks.clip_mut(t, c).title = Some(title.clone());
         }
         let mut scrolled: Option<(Title, (i64, i64), i64)> = None;
         if let Some(FreeTitle {

@@ -310,7 +310,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
     let id = pasted.result["clips"][0].as_str().unwrap();
     let (ti, _) = f.editor.project().find_clip(id).unwrap();
-    assert_eq!(f.editor.project().tracks[ti].id, "V2");
+    assert_eq!(f.editor.project().tracks.at(ti).id, "V2");
 }
 
 #[test]
@@ -562,14 +562,14 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
     );
 
     let hour = p.start_tc();
-    p.media[0].info.timecode = Some(StartTimecode {
+    p.media.get_mut("m1").unwrap().info.timecode = Some(StartTimecode {
         count: hour,
         rate: p.fps(),
         drop_frame: false,
     });
     assert_eq!(p.offline_ref_frame(50).map(|(_, at)| at), Some(62));
 
-    p.media[0].info.timecode = Some(StartTimecode {
+    p.media.get_mut("m1").unwrap().info.timecode = Some(StartTimecode {
         count: hour - 300,
         rate: p.fps(),
         drop_frame: false,
@@ -749,7 +749,7 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
     let mut matte = p.media("m2").unwrap().clone();
     matte.id = "m0".into();
     matte.matte = Some(Matte { of: None });
-    p.media.insert(0, matte);
+    p.media.push(matte);
     dest.editor = Editor::new(p, History::default());
 
     send_req(

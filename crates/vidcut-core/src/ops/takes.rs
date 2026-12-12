@@ -6,7 +6,7 @@ use crate::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let takes =
         (c.takes.clone()).ok_or_else(|| Error::invalid(format!("{id} is not a take selector")))?;
     if c.speed.is_some() {
@@ -61,8 +61,8 @@ pub fn able(p: &Project, c: &Clip) -> Result<()> {
 
 pub fn create(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    able(p, &p.tracks[ti].clips[ci])?;
-    let c = &mut p.tracks[ti].clips[ci];
+    able(p, &p.tracks.at(ti).clips[ci])?;
+    let mut c = p.tracks.clip_mut(ti, ci);
     if c.takes.is_some() {
         return Err(Error::invalid(format!("{id} is a take selector already")));
     }
@@ -224,10 +224,10 @@ pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
         adjustment: false,
         angle: multicam.then_some(1),
     };
-    fits_all(p, &p.tracks[ti].clips[ci], &new)?;
+    fits_all(p, &p.tracks.at(ti).clips[ci], &new)?;
     takes.list.push(Take { source: Some(new) });
     let n = takes.list.len();
-    p.tracks[ti].clips[ci].takes = Some(takes);
+    p.tracks.clip_mut(ti, ci).takes = Some(takes);
     select(p, id, n)?;
     Ok(n)
 }
@@ -251,10 +251,10 @@ fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     for (s, offset) in offsets {
         let (ti, ci) = locate(p, s)?;
-        let mut x = heard(p, &p.tracks[ti].clips[ci], &c);
+        let mut x = heard(p, &p.tracks.at(ti).clips[ci], &c);
         x.source_in += offset;
-        x.duration = p.tracks[ti].clips[ci].duration;
-        p.tracks[ti].clips[ci] = x;
+        x.duration = p.tracks.at(ti).clips[ci].duration;
+        *p.tracks.clip_mut(ti, ci) = x;
     }
     Ok(())
 }
@@ -281,16 +281,17 @@ fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
         }
     }
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
+    let shown = c.duration;
     if let Some(t) = c.takes.as_mut() {
-        t.shown = c.duration;
+        t.shown = shown;
     }
     Ok(())
 }
 
 fn store(p: &mut Project, id: &str, takes: Takes) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    p.tracks[ti].clips[ci].takes = Some(takes);
+    p.tracks.clip_mut(ti, ci).takes = Some(takes);
     Ok(())
 }
 
@@ -300,7 +301,7 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     if n == takes.current {
         return Ok(());
     }
-    let mut c = p.tracks[ti].clips[ci].clone();
+    let mut c = p.tracks.at(ti).clips[ci].clone();
     let mut takes = settled(&c, takes);
     let new = takes.list[n - 1]
         .source
@@ -322,11 +323,11 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     }
     keys_by(&mut c, by);
     c.takes = Some(takes);
-    p.tracks[ti].clips[ci] = c;
+    *p.tracks.clip_mut(ti, ci) = c;
     follow(p, id, &offsets)?;
     for (s, _) in &offsets {
         let (ti, ci) = locate(p, s)?;
-        keys_by(&mut p.tracks[ti].clips[ci], by);
+        keys_by(&mut p.tracks.clip_mut(ti, ci), by);
     }
     resize(p, id, len, ripple)
 }
@@ -351,7 +352,7 @@ pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
 pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
     numbered(&takes, n)?;
-    let mut c = p.tracks[ti].clips[ci].clone();
+    let mut c = p.tracks.at(ti).clips[ci].clone();
     let mut takes = settled(&c, takes);
     if n == takes.current {
         let offsets = offsets(p, id);
@@ -363,7 +364,7 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
         check_source(p, &whole)?;
         c.takes = Some(takes);
         check_source(p, &c)?;
-        p.tracks[ti].clips[ci] = c;
+        *p.tracks.clip_mut(ti, ci) = c;
         follow(p, id, &offsets)?;
         return resize(p, id, p.clip(id).map_or(0, |c| c.duration), false);
     }
@@ -380,7 +381,7 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
 
 pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
-    let c = p.tracks[ti].clips[ci].clone();
+    let c = p.tracks.at(ti).clips[ci].clone();
     let mut takes = settled(&c, takes);
     if takes.ripple == on {
         return store(p, id, takes);
@@ -394,7 +395,7 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     resize(p, id, len, true)?;
     let room = closed(p, id, gap)?;
     let (ti, ci) = locate(p, id)?;
-    if let Some(t) = p.tracks[ti].clips[ci].takes.as_mut() {
+    if let Some(t) = p.tracks.clip_mut(ti, ci).takes.as_mut() {
         t.length -= room;
     }
     Ok(())
@@ -406,16 +407,18 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
     }
     let end = p.clip(id).map_or(0, Clip::end);
     let homes: Vec<String> = (std::iter::once(id.to_string()).chain(sounds(p, id)))
-        .filter_map(|x| p.find_clip(&x).map(|(ti, _)| p.tracks[ti].id.clone()))
+        .filter_map(|x| p.find_clip(&x).map(|(ti, _)| p.tracks.at(ti).id.clone()))
         .collect();
     let room = (p.tracks.iter())
         .filter(|t| homes.contains(&t.id))
-        .flat_map(|t| &t.clips)
-        .filter(|x| x.end() > end)
+        .filter_map(|t| {
+            let after = t.clips.partition_point(|c| c.end() <= end);
+            t.clips.placed_at(after)
+        })
         .map(|x| (x.start - end).max(0))
         .fold(gap, i64::min);
     if room > 0 {
-        take_out(p, end, end + room, true, |t| {
+        take_out(p, &[(end, end + room)], true, |t| {
             homes.contains(&t.id) || t.sync_lock
         })?;
     }
@@ -424,7 +427,7 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
 
 pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     match c.takes.as_ref().map(|t| t.list.len()) {
         None => Err(Error::invalid(format!("{id} is not a take selector"))),
         Some(1) => Err(Error::invalid(format!(
@@ -467,12 +470,12 @@ pub fn problem(p: &Project, c: &Clip) -> Option<String> {
 }
 
 pub fn kept(p: &mut Project, warnings: &mut Vec<String>) {
-    let bad: Vec<(String, String)> = (p.tracks.iter().flat_map(|t| &t.clips))
+    let bad: Vec<(String, String)> = (p.tracks.iter().flat_map(|t| t.clips))
         .filter_map(|c| problem(p, c).map(|e| (c.id.clone(), e)))
         .collect();
     for (id, e) in bad {
         if let Ok((ti, ci)) = locate(p, &id) {
-            p.tracks[ti].clips[ci].takes = None;
+            p.tracks.clip_mut(ti, ci).takes = None;
             warnings.push(format!("{id}: its other takes were dropped: {e}"));
         }
     }

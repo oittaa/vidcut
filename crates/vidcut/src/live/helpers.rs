@@ -18,6 +18,7 @@ use vidcut_core::duck::Unmeasured;
 use vidcut_core::lru::Uncapped;
 use vidcut_core::model::Format;
 use vidcut_core::model::Title;
+use vidcut_core::model::TrackView;
 use vidcut_core::render;
 use vidcut_core::render::RenderPlan;
 use vidcut_core::time::Keyword;
@@ -336,14 +337,8 @@ pub(super) fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
     }
 }
 
-pub(super) fn transition_cut(
-    t: &vidcut_core::model::Track,
-    tr: &vidcut_core::model::Transition,
-) -> Option<i64> {
-    let find = |id: &Option<String>| {
-        id.as_deref()
-            .and_then(|id| t.clips.iter().find(|c| c.id == id))
-    };
+pub(super) fn transition_cut(t: TrackView<'_>, tr: &vidcut_core::model::Transition) -> Option<i64> {
+    let find = |id: &Option<String>| id.as_deref().and_then(|id| t.clip(id));
     match (find(&tr.from), find(&tr.to)) {
         (Some(f), Some(g)) => (g.start == f.end()).then_some(f.end()),
         (Some(f), None) => Some(f.end()),
@@ -353,7 +348,7 @@ pub(super) fn transition_cut(
 }
 
 pub(super) fn expand_free_title_span(
-    t: &vidcut_core::model::Track,
+    t: TrackView<'_>,
     (cs, ce): (i64, i64),
     span: &mut Option<(i64, i64)>,
 ) {
@@ -382,7 +377,7 @@ pub(super) fn expand_free_title_span(
 }
 
 pub(super) fn expand_clip_span(
-    t: &vidcut_core::model::Track,
+    t: TrackView<'_>,
     c: &vidcut_core::model::Clip,
     span: &mut Option<(i64, i64)>,
 ) {
@@ -496,7 +491,7 @@ pub(super) fn patch_preview_plan(
         }
         for id in &targets {
             if let Some((ti, ci)) = base.prepared.find_clip(id) {
-                let t = &base.prepared.tracks[ti];
+                let t = base.prepared.tracks.at(ti);
                 expand_clip_span(t, &t.clips[ci], &mut span);
             }
         }
@@ -523,16 +518,16 @@ pub(super) fn patch_preview_plan(
                 sanitize_picture_masks(&mut pic);
                 pic.into()
             });
-            let prev = std::mem::replace(&mut base.prepared.tracks[ti].clips[ci].picture, next);
+            let prev = std::mem::replace(&mut base.prepared.tracks.clip_mut(ti, ci).picture, next);
             saved_pictures.push((ti, ci, prev));
         }
     }
     let mut saved_title = None;
     if let Some((id, title)) = title_preview
         && let Some((ti, ci)) = base.prepared.find_clip(id)
-        && base.prepared.tracks[ti].clips[ci].title.is_some()
+        && base.prepared.tracks.at(ti).clips[ci].title.is_some()
     {
-        let prev = base.prepared.tracks[ti].clips[ci]
+        let prev = (base.prepared.tracks.clip_mut(ti, ci))
             .title
             .replace(title.clone());
         saved_title = Some((ti, ci, prev));
@@ -559,7 +554,7 @@ pub(super) fn patch_preview_plan(
                     exceeds_end = true;
                 } else {
                     if let Some(ti) = base.prepared.track_index(&track) {
-                        expand_free_title_span(&base.prepared.tracks[ti], (cs, ce), &mut span);
+                        expand_free_title_span(base.prepared.tracks.at(ti), (cs, ce), &mut span);
                     } else {
                         span = Some(match span {
                             Some((a, b)) => (a.min(cs), b.max(ce)),
@@ -607,15 +602,15 @@ pub(super) fn patch_preview_plan(
                 .tracks
                 .retain(|t| prev_tracks.iter().any(|id| id == &t.id));
         } else if let Some(ti) = base.prepared.track_index(&track_id) {
-            base.prepared.tracks[ti].clips.retain(|c| c.id != clip_id);
+            (base.prepared.tracks.clips_mut(ti)).retain(|c| c.id != clip_id);
         }
         base.prepared.next_id = prev_next_id;
     }
     if let Some((ti, ci, prev)) = saved_title {
-        base.prepared.tracks[ti].clips[ci].title = prev;
+        base.prepared.tracks.clip_mut(ti, ci).title = prev;
     }
     for (ti, ci, prev) in saved_pictures.into_iter().rev() {
-        base.prepared.tracks[ti].clips[ci].picture = prev;
+        base.prepared.tracks.clip_mut(ti, ci).picture = prev;
     }
     result
 }

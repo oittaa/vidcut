@@ -1,6 +1,6 @@
 use eframe::egui::{self, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{Bus, Project, Track};
+use vidcut_core::model::{Bus, Project, TrackView};
 use vidcut_core::validate::PAN;
 
 use super::dialog;
@@ -29,7 +29,7 @@ pub(super) struct PanOf {
 }
 
 impl PanOf {
-    pub(super) fn track(t: &Track) -> Self {
+    pub(super) fn track(t: TrackView<'_>) -> Self {
         Self {
             id: t.id.clone(),
             name: t.name.clone().unwrap_or_else(|| t.id.clone()),

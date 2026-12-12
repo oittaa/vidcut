@@ -790,8 +790,8 @@ impl Workspace {
             return false;
         };
         let found = p.find_clip(&d.clip).and_then(|(t, c)| {
-            let clip = &p.tracks[t].clips[c];
-            Some((&p.tracks[t], clip, clip.title.as_ref()?))
+            let clip = p.tracks.at(t).clips.at(c);
+            Some((p.tracks.at(t), clip, clip.title.as_ref()?))
         });
         let position = self.snap.timeline.position;
         if !d.dirty {

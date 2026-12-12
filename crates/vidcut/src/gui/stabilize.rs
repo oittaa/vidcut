@@ -25,7 +25,7 @@ fn of(p: &Project, id: &str) -> Stabilization {
 
 fn takes(p: &Project, id: &str) -> bool {
     p.find_clip(id).is_some_and(|(ti, ci)| {
-        let c = &p.tracks[ti].clips[ci];
+        let c = p.tracks.at(ti).clips.at(ci);
         vidcut_core::ops::picture::steadies(p, ti, c).is_ok()
     })
 }

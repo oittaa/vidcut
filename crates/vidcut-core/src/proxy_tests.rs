@@ -53,7 +53,7 @@ fn dry_run_reports_the_path_without_saving_it() {
     assert!(r.dry_run);
     assert_eq!(r.result["proxies"][0]["path"], json!(proxy_path("m1")));
     assert_eq!(f.editor.project().rev, rev);
-    assert!(f.editor.project().media[0].proxy.is_none());
+    assert!(f.editor.project().media("m1").unwrap().proxy.is_none());
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn use_proxies_skips_stale_proxy() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
     let mut p = f.editor.project().clone();
-    p.media[0].size += 1;
+    p.media.get_mut("m1").unwrap().size += 1;
     let mut plan = flatten(&p, 0, 25).unwrap();
     let used =
         crate::preview::use_proxies(&mut plan, &p, Path::new("/proxies"), |_| true, |_, _| false);

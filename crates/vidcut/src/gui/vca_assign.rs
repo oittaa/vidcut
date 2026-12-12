@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{Bus, Project, Track, VCAS_MOST, Vca};
+use vidcut_core::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
 
 use super::dialog;
 use super::theme;
@@ -162,7 +162,7 @@ fn available_strips(p: &Project) -> Vec<StripRow> {
     rows
 }
 
-fn track_label(t: &Track) -> String {
+fn track_label(t: TrackView<'_>) -> String {
     match t.name.as_deref().filter(|n| !n.is_empty()) {
         Some(name) => format!("{} {name}", t.id),
         None => t.id.clone(),
@@ -342,7 +342,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, TrackFormat, TrackKind};
+    use vidcut_core::model::{Settings, Track, TrackFormat, TrackKind};
     use vidcut_core::ops::{buses, vcas};
 
     fn project() -> Project {

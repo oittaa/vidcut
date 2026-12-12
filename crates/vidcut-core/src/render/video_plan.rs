@@ -1,8 +1,7 @@
-use std::collections::HashMap;
-
 use crate::error::Result;
+use crate::model::TrackView;
 use crate::model::{
-    Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, Track, TrackKind,
+    Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, TrackKind,
 };
 use crate::otio::transitions;
 
@@ -73,7 +72,7 @@ pub(super) fn middle((start, end): (i64, i64)) -> i64 {
 }
 
 pub(super) struct VideoLane<'a> {
-    pub(super) track: &'a Track,
+    pub(super) track: TrackView<'a>,
     pub(super) inner: Option<&'a Inner>,
     pub(super) played: Vec<transitions::Playing<'a>>,
 }
@@ -109,7 +108,7 @@ pub(super) fn planned_video(
             played: transitions::playing(p, t, transitions::mixes),
         })
         .collect();
-    let plan = VideoPlan { p, pool: p.pool() };
+    let plan = VideoPlan { p };
     let mut video = Vec::new();
     for w in cuts_of(p, &lanes, (a, b)).windows(2) {
         let (x, y) = (w[0], w[1]);
@@ -204,13 +203,12 @@ fn piece_of(stack: Vec<Layer>, frames: i64) -> VideoPiece {
 
 struct VideoPlan<'a> {
     p: &'a Project,
-    pool: HashMap<&'a str, &'a Media>,
 }
 
 impl VideoPlan<'_> {
     fn fills(&self, c: &Clip) -> bool {
-        let (pool, s) = (&self.pool, &self.p.flat_settings());
-        let media = pool.get(c.media.as_str());
+        let s = &self.p.flat_settings();
+        let media = self.p.media(&c.media);
         c.picture.as_deref().is_none_or(Picture::is_usual)
             && media.is_none_or(|m| self.mapped(c, m).is_none())
             && (c.draws() || media.is_some_and(|m| crate::place::fills(m, (s.width, s.height))))
@@ -264,7 +262,7 @@ impl VideoPlan<'_> {
                 excluded: false,
             });
         }
-        let (pool, s) = (&self.pool, &self.p.flat_settings());
+        let s = &self.p.flat_settings();
         let fills = self.fills(c);
         if let Some(title) = &c.title {
             let keyed = title.is_keyed() || title.moves();
@@ -303,7 +301,7 @@ impl VideoPlan<'_> {
                 excluded: false,
             });
         }
-        let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
+        let m = found(self.p.media(&c.media), &c.media)?;
         if m.removed {
             return Ok(VideoPiece::Generated {
                 frames: y - x,
@@ -648,7 +646,7 @@ impl<'a> Span<'a> {
 
     fn plain(&self) -> Result<Drawn> {
         let (p, t, now) = (self.plan.p, self.lane.track, self.now);
-        let covering = t.clip_covering(now).map(|ci| &t.clips[ci]);
+        let covering = t.clip_at(now).map(|ci| &t.clips[ci]);
         let Some(c) = covering.filter(|c| visible(p, t, c)) else {
             return Ok(Drawn::default());
         };

@@ -105,7 +105,7 @@ fn edited<T>(
     edit: impl FnOnce(&Clip, &mut InputSizing) -> Result<T>,
 ) -> Result<T> {
     let (ti, ci) = locate(p, id)?;
-    let c = p.tracks[ti].clips[ci].clone();
+    let c = p.tracks.at(ti).clips[ci].clone();
     super::picture::takes(p, ti, &c)?;
     let mut picture = c
         .picture
@@ -115,7 +115,7 @@ fn edited<T>(
     let mut s = picture.input_sizing.take().unwrap_or_default();
     let out = edit(&c, &mut s)?;
     picture.input_sizing = checked(&s)?;
-    p.tracks[ti].clips[ci].picture = super::picture::checked(&picture)?;
+    p.tracks.clip_mut(ti, ci).picture = super::picture::checked(&picture)?;
     Ok(out)
 }
 

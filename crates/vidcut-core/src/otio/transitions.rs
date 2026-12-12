@@ -1,13 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use serde_json::{Value, json};
 
 use super::{EDITOR, VIDCUT, gap, rt, schema};
+use crate::model::TrackView;
 use crate::model::{
     AudioTransition, Clip, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    Media, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
-    SmoothProcess, Track, TrackKind, Transition, WHITE,
+    Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
+    SmoothProcess, TrackKind, Transition, WHITE,
 };
 use crate::render::Curve;
 
@@ -766,26 +767,71 @@ pub struct Playing<'a> {
 
 pub fn playing<'a>(
     p: &'a Project,
-    track: &'a Track,
+    track: TrackView<'a>,
     plays: impl Fn(&Transition) -> bool,
 ) -> Vec<Playing<'a>> {
-    let cuts = Cuts::of(p, track);
-    let find = |id: &Option<String>| {
-        id.as_ref()
-            .and_then(|id| cuts.clips.get(id.as_str()).copied())
-    };
+    let all = track.head.transitions.iter().filter(|t| plays(t));
+    first_come(&fitting(p, track, all))
+}
+
+pub fn playing_in<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    (a, b): (i64, i64),
+    plays: impl Fn(usize) -> bool,
+) -> Vec<Playing<'a>> {
+    let list = &track.head.transitions;
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let reach = list.reach();
+    let mut wider = reach.max(1);
+    loop {
+        let from = a.saturating_sub(wider);
+        let near = track.clips.within(
+            from.saturating_sub(1),
+            b.saturating_add(reach).saturating_add(1),
+        );
+        let on: BTreeSet<usize> = (near.iter())
+            .flat_map(|c| list.places(&c.id))
+            .copied()
+            .filter(|&at| plays(at))
+            .collect();
+        let found = fitting(p, track, on.into_iter().map(|at| &list[at]));
+        let mut end = i64::MIN;
+        let apart = found.iter().position(|x| {
+            let clear = end <= x.frames.0 && (from <= 0 || x.frames.0 - reach >= from);
+            end = end.max(x.frames.1);
+            clear
+        });
+        let seen = apart.unwrap_or(found.len());
+        if from <= 0 || found[..seen].iter().all(|x| x.frames.1 <= a) {
+            let mut out = first_come(&found[seen..]);
+            out.retain(|x| x.frames.1 > a && x.frames.0 < b);
+            return out;
+        }
+        wider = wider.saturating_mul(2);
+    }
+}
+
+fn fitting<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    list: impl Iterator<Item = &'a Transition>,
+) -> Vec<Playing<'a>> {
+    let find = |id: &Option<String>| track.clip(id.as_ref()?);
     let mut found: Vec<Playing<'a>> = Vec::new();
-    for t in track.transitions.iter().filter(|t| plays(t)) {
-        let Some(cut) = cuts.place(p, t) else {
+    for t in list {
+        let Some(cut) = place(p, track, t) else {
             continue;
         };
         let (a, b) = (cut - t.before, cut + t.after);
         let (before, after) = (find(&t.from), find(&t.to));
         let covers =
             |c: Option<&Clip>, x: i64, y: i64| c.is_none_or(|c| c.start <= x && c.end() >= y);
-        let others_clear = track.clips.iter().all(|c| {
+        let others_clear = track.clips.within(a, b).iter().all(|c| {
             let side = |o: Option<&Clip>| o.is_some_and(|o| std::ptr::eq(o, c));
-            side(before) || side(after) || c.end() <= a || c.start >= b
+            side(before) || side(after)
         });
         if b > a && covers(before, a, cut) && covers(after, cut, b) && others_clear {
             found.push(Playing {
@@ -797,16 +843,54 @@ pub fn playing<'a>(
         }
     }
     found.sort_by_key(|x| x.frames.0);
+    found
+}
+
+fn first_come<'a>(found: &[Playing<'a>]) -> Vec<Playing<'a>> {
     let mut out: Vec<Playing<'a>> = Vec::new();
     for x in found {
         if out.last().is_none_or(|l| l.frames.1 <= x.frames.0) {
-            out.push(x);
+            out.push(*x);
         }
     }
     out
 }
 
-pub fn cross_fades<'a>(p: &'a Project, track: &'a Track) -> Vec<Playing<'a>> {
+pub fn placed_in<'a>(
+    p: &Project,
+    track: TrackView<'a>,
+    (a, b): (i64, i64),
+) -> Vec<(i64, &'a Transition)> {
+    let list = &track.head.transitions;
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let reach = list.reach();
+    let from = a.saturating_sub(reach).saturating_sub(1);
+    let near = (track.clips).within(from, b.saturating_add(reach).saturating_add(1));
+    let placed = |x: &'a Transition| {
+        let at = place(p, track, x)?;
+        (at + x.after >= a && at - x.before <= b).then_some((at, x))
+    };
+    if near.len() >= list.len() {
+        return list.iter().filter_map(placed).collect();
+    }
+    let on: BTreeSet<usize> = (near.iter())
+        .flat_map(|c| list.places(&c.id))
+        .copied()
+        .collect();
+    on.into_iter().filter_map(|k| placed(&list[k])).collect()
+}
+
+pub fn cross_fades_at<'a>(p: &'a Project, track: TrackView<'a>, at: i64) -> Vec<Playing<'a>> {
+    if track.kind != TrackKind::Audio {
+        return Vec::new();
+    }
+    let list = &track.head.transitions;
+    playing_in(p, track, (at, at + 1), |k| cross_fade(&list[k]).is_some())
+}
+
+pub fn cross_fades<'a>(p: &'a Project, track: TrackView<'a>) -> Vec<Playing<'a>> {
     if track.kind != TrackKind::Audio || track.transitions.is_empty() {
         return Vec::new();
     }
@@ -843,47 +927,17 @@ pub fn heard_at(fades: &[Playing], c: &Clip, at: i64) -> Option<f64> {
     })
 }
 
-pub struct Cuts<'a> {
-    clips: HashMap<&'a str, &'a Clip>,
-    starts: HashSet<i64>,
-    ends: HashSet<i64>,
-    pool: HashMap<&'a str, &'a Media>,
-}
-
-impl<'a> Cuts<'a> {
-    pub fn of(p: &'a Project, track: &'a Track) -> Self {
-        let mut cuts = Self {
-            clips: HashMap::new(),
-            starts: HashSet::new(),
-            ends: HashSet::new(),
-            pool: p.pool(),
-        };
-        for c in &track.clips {
-            cuts.clips.entry(c.id.as_str()).or_insert(c);
-            cuts.starts.insert(c.start);
-            cuts.ends.insert(c.end());
-        }
-        cuts
-    }
-
-    pub fn place(&self, p: &Project, t: &Transition) -> Option<i64> {
-        place(p, self, t)
-    }
-}
-
-fn source_range(p: &Project, cuts: &Cuts, c: &Clip) -> Option<Range<i64>> {
+fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
     if c.is_block() {
         return p.source_range(c);
     }
-    cuts.pool.get(c.media.as_str()).map(|m| p.media_range(m, c))
+    p.media(&c.media).map(|m| p.media_range(m, c))
 }
 
-fn place(p: &Project, cuts: &Cuts, t: &Transition) -> Option<i64> {
-    let clip = |id: &Option<String>| -> Option<Option<&Clip>> {
-        match id {
-            None => Some(None),
-            Some(id) => cuts.clips.get(id.as_str()).copied().map(Some),
-        }
+pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
+    let clip = |id: &Option<String>| match id {
+        None => Some(None),
+        Some(id) => track.clip(id).map(Some),
     };
     let (from, to) = (clip(&t.from)?, clip(&t.to)?);
     let cut = match (from, to) {
@@ -892,25 +946,20 @@ fn place(p: &Project, cuts: &Cuts, t: &Transition) -> Option<i64> {
         (None, Some(g)) => g.start,
         (None, None) => return None,
     };
-    let meets = |end: bool| {
-        if end {
-            cuts.ends.contains(&cut)
-        } else {
-            cuts.starts.contains(&cut)
-        }
-    };
-    if (from.is_none() && meets(true)) || (to.is_none() && meets(false)) {
+    if (from.is_none() && track.clips.ending(cut).is_some())
+        || (to.is_none() && track.clips.starting(cut).is_some())
+    {
         return None;
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
         && t.before > 0
-        && !shows_media(g, source_range(p, cuts, g)?, cut - t.before, cut)
+        && !shows_media(g, source_range(p, g)?, cut - t.before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
         && t.after > 0
-        && !shows_media(f, source_range(p, cuts, f)?, cut, cut + t.after)
+        && !shows_media(f, source_range(p, f)?, cut, cut + t.after)
     {
         return None;
     }
@@ -926,19 +975,17 @@ fn shows_media(c: &Clip, have: Range<i64>, a: i64, b: i64) -> bool {
 pub fn prune(p: &mut Project) -> usize {
     let mut dropped = 0;
     for ti in 0..p.tracks.len() {
-        let track = &p.tracks[ti];
-        let cuts = Cuts::of(p, track);
-        let fits: Vec<bool> = track
-            .transitions
-            .iter()
-            .map(|t| cuts.place(p, t).is_some())
+        let track = p.tracks.at(ti);
+        let fits: Vec<bool> = (track.transitions.iter())
+            .map(|t| place(p, track, t).is_some())
             .collect();
         let mut keep = fits.into_iter();
-        let before = p.tracks[ti].transitions.len();
-        p.tracks[ti]
+        let before = p.tracks.at(ti).transitions.len();
+        p.tracks
+            .head_mut(ti)
             .transitions
             .retain(|_| keep.next().unwrap_or(false));
-        dropped += before - p.tracks[ti].transitions.len();
+        dropped += before - p.tracks.at(ti).transitions.len();
     }
     dropped
 }
@@ -956,19 +1003,19 @@ fn written(t: &Transition, rate: f64) -> Value {
 }
 
 pub(super) struct Edits<'a> {
-    cuts: Cuts<'a>,
+    track: TrackView<'a>,
     into: HashMap<&'a str, &'a Transition>,
     out_of: HashMap<&'a str, &'a Transition>,
 }
 
 impl<'a> Edits<'a> {
-    pub(super) fn of(p: &'a Project, track: &'a Track) -> Self {
+    pub(super) fn of(track: TrackView<'a>) -> Self {
         let mut edits = Self {
-            cuts: Cuts::of(p, track),
+            track,
             into: HashMap::new(),
             out_of: HashMap::new(),
         };
-        for t in &track.transitions {
+        for t in &track.head.transitions {
             match (&t.from, &t.to) {
                 (_, Some(to)) => {
                     edits.into.entry(to.as_str()).or_insert(t);
@@ -992,7 +1039,7 @@ pub(super) fn head(
     rate: f64,
 ) -> Option<Value> {
     let t = *edits.into.get(c.id.as_str())?;
-    if edits.cuts.place(p, t)? != s {
+    if place(p, edits.track, t)? != s {
         return None;
     }
     let follows = match (&t.from, items.last()) {
@@ -1006,7 +1053,7 @@ pub(super) fn head(
 
 pub(super) fn tail(p: &Project, edits: &Edits, c: &Clip, e: i64, rate: f64) -> Option<Value> {
     let t = *edits.out_of.get(c.id.as_str())?;
-    (edits.cuts.place(p, t)? == e).then(|| written(t, rate))
+    (place(p, edits.track, t)? == e).then(|| written(t, rate))
 }
 
 fn is_clip_of(item: &Value, id: &str) -> bool {

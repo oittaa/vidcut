@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::analysis::{Listen, SoundMatch};
 use crate::editor::Env;
 use crate::error::{Error, Result};
+use crate::model::TrackView;
 use crate::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
     GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
@@ -763,7 +764,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
     [picture, sound]
 }
 
-fn angle_source_tracks(p: &Project, track: &Track) -> Vec<(TrackFormat, Vec<u32>)> {
+fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, Vec<u32>)> {
     let mut layouts: Vec<Vec<(TrackFormat, Vec<u32>)>> = Vec::new();
     for c in &track.clips {
         let one = match p.media(&c.media) {
@@ -952,7 +953,7 @@ pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
             .iter()
             .rev()
             .filter(move |t| t.kind == kind)
-            .filter_map(move |t| t.clip_at(at).map(|i| &t.clips[i]))
+            .filter_map(move |t| t.clips.get(t.clip_at(at)?))
             .find(|c| angle_count(p, c).is_some())
     };
     under(TrackKind::Video).or_else(|| under(TrackKind::Audio))
@@ -1007,12 +1008,7 @@ pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<String> {
     p.tracks
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
-        .filter_map(|t| {
-            t.clips
-                .iter()
-                .find(|c| c.start <= at && at < c.end())
-                .filter(|c| switches_part(p, c, t.kind, tracks))
-        })
+        .filter_map(|t| (t.clips.under(at)).filter(|c| switches_part(p, c, t.kind, tracks)))
         .map(|c| c.id.clone())
         .collect()
 }
@@ -1028,13 +1024,8 @@ fn checked(p: &Project, id: &str, angle: u32) -> Result<()> {
 }
 
 fn set_angle(p: &mut Project, id: &str, angle: u32) {
-    let found = p
-        .tracks
-        .iter_mut()
-        .flat_map(|t| t.clips.iter_mut())
-        .find(|c| c.id == id);
-    if let Some(c) = found {
-        c.angle = Some(angle);
+    if let Some((ti, ci)) = p.find_clip(id) {
+        p.tracks.clip_mut(ti, ci).angle = Some(angle);
     }
 }
 
@@ -1064,7 +1055,7 @@ pub fn switch(
     let open = |p: &Project, c: &Clip, id: &str| {
         p.tracks
             .iter()
-            .find(|t| t.clips.iter().any(|x| x.id == id))
+            .find(|t| t.clip(id).is_some())
             .is_some_and(|t| !t.locked && switches_part(p, c, t.kind, tracks))
     };
     let mut to = Vec::new();
@@ -1921,12 +1912,20 @@ mod tests {
         );
         let k = ed.project().compound(&cid).unwrap();
         assert!(k.markers.is_empty());
-        let v_marks: Vec<(&str, i64)> = k.tracks[0].clips[0]
+        let v_marks: Vec<(&str, i64)> = k
+            .tracks
+            .at(0)
+            .clips
+            .at(0)
             .markers
             .iter()
             .map(|m| (m.name.as_str(), m.at))
             .collect();
-        let a_marks: Vec<(&str, i64)> = k.tracks[1].clips[0]
+        let a_marks: Vec<(&str, i64)> = k
+            .tracks
+            .at(1)
+            .clips
+            .at(0)
             .markers
             .iter()
             .map(|m| (m.name.as_str(), m.at))
@@ -2229,11 +2228,11 @@ mod tests {
         ok(&mut ed2, &env, "timeline.import", json!({ "otio": doc }));
         let k2 = &ed2.project().compounds[0];
         assert!(k2.markers.is_empty());
-        assert_eq!(k2.tracks[0].clips[0].markers.len(), 1);
-        assert_eq!(k2.tracks[0].clips[0].markers[0].at, 15);
-        assert_eq!(k2.tracks[0].clips[0].markers[0].name, "Cue");
-        assert_eq!(k2.tracks[2].clips[0].markers.len(), 1);
-        assert_eq!(k2.tracks[2].clips[0].markers[0].at, 15);
+        assert_eq!(k2.tracks.at(0).clips[0].markers.len(), 1);
+        assert_eq!(k2.tracks.at(0).clips[0].markers[0].at, 15);
+        assert_eq!(k2.tracks.at(0).clips[0].markers[0].name, "Cue");
+        assert_eq!(k2.tracks.at(2).clips[0].markers.len(), 1);
+        assert_eq!(k2.tracks.at(2).clips[0].markers[0].at, 15);
         let v1_id = ed.project().track("V1").unwrap().clips[0].id.clone();
         ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
         assert_eq!(
@@ -2371,7 +2370,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let mut clip = ed.project().compound(&cid).unwrap().tracks[0].clips[0].clone();
+        let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
         assert_eq!((clip.markers[0].at, clip.markers[0].duration), (1, 2));
         let r = crate::ops::conform::Rates::new(
             Rational::new(24, 1).unwrap(),

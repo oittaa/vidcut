@@ -300,7 +300,7 @@ impl Thumbs {
             as u32)
             .max(1);
         let mut shown = HashMap::new();
-        for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        for c in p.tracks.iter().flat_map(|t| t.clips) {
             let Some(t) = &c.title else {
                 continue;
             };
@@ -550,7 +550,7 @@ mod tests {
         let ctx = egui::Context::default();
         let p1 = Arc::new(Project::new(Settings::default()));
         let mut raw = Project::new(Settings::default());
-        raw.tracks[0].clips.push(vidcut_core::model::Clip {
+        raw.tracks.clips_mut(0).push(vidcut_core::model::Clip {
             id: "t1".into(),
             media: String::new(),
             start: 0,

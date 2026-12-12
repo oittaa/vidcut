@@ -18,39 +18,47 @@ impl Workspace {
             let (media, _) = self.snap.source_at()?;
             return p.pooled(media).map(|_| json!({ "media": media }));
         }
-        self.flagged_clips()
+        let clips = self.clips_to_flag();
+        (clips.clone().next().is_some()).then(|| json!({ "clips": clips.collect::<Vec<_>>() }))
     }
 
-    fn flagged_clips(&self) -> Option<Value> {
-        let p = self.project()?;
-        let clips: Vec<&String> = (self.snap.selection.clips.iter())
-            .filter(|id| p.clip(id).is_some_and(|c| p.pooled(&c.media).is_some()))
-            .collect();
-        (!clips.is_empty()).then(|| json!({ "clips": clips }))
+    fn clips_to_flag(&self) -> impl Iterator<Item = &String> + Clone {
+        let p = self.project();
+        let pooled = move |id: &&String| {
+            p.is_some_and(|p| p.clip(id).is_some_and(|c| p.pooled(&c.media).is_some()))
+        };
+        self.snap.selection.clips.iter().filter(pooled)
+    }
+
+    fn flag_clips(&self, method: &str, color: Option<&str>) {
+        let clips: Vec<&String> = self.clips_to_flag().collect();
+        if clips.is_empty() {
+            return;
+        }
+        let mut params = json!({ "clips": clips });
+        if let Some(color) = color {
+            params["color"] = json!(color);
+        }
+        self.send(method, params);
     }
 
     pub(super) fn flag_tool(&mut self, ui: &mut egui::Ui) -> egui::Response {
         profiling::function_scope!();
         let current = self.timeline.options.flag_color.clone();
-        let target = self.flagged_clips();
+        let any = self.clips_to_flag().next().is_some();
         let tip = self.snap.bindings.named("Flag", Action::AddFlag);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let text = RichText::new(FLAG).size(15.0).color(marker_color(&current));
             let r = ui.add(egui::Button::selectable(false, text));
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Flag"));
-            if r.on_hover_text(tip).clicked()
-                && let Some(mut params) = target.clone()
-            {
-                params["color"] = json!(current);
-                self.send("media.flags.add", params);
+            if r.on_hover_text(tip).clicked() {
+                self.flag_clips("media.flags.add", Some(&current));
             }
             ui.menu_button(CARET_DOWN, |ui| {
-                let clear = ui.add_enabled(target.is_some(), egui::Button::new("Clear All"));
-                if clear.clicked()
-                    && let Some(params) = target.clone()
-                {
-                    self.send("media.flags.clear", params);
+                let clear = ui.add_enabled(any, egui::Button::new("Clear All"));
+                if clear.clicked() {
+                    self.flag_clips("media.flags.clear", None);
                     ui.close();
                 }
                 ui.separator();
@@ -130,7 +138,7 @@ impl Workspace {
     pub(super) fn select_by_flag_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         for c in MARKER_COLORS {
             if ui.button(theme::color_title(c)).clicked() {
-                let clips: Vec<&str> = (p.tracks.iter().flat_map(|t| &t.clips))
+                let clips: Vec<&str> = (p.tracks.iter().flat_map(|t| t.clips))
                     .filter(|k| {
                         (p.pooled(&k.media)).is_some_and(|m| m.flags.iter().any(|f| f == c))
                     })

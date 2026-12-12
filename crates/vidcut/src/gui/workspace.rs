@@ -872,7 +872,7 @@ impl Workspace {
             && not_export
             && !self.snap.selection.clips.is_empty()
         {
-            self.open_paste_attributes(self.snap.selection.clips.clone());
+            self.open_paste_attributes(self.snap.selection.clips.to_vec());
         }
         if fired.pressed(Action::SaveToRegister)
             && not_export
@@ -2020,7 +2020,7 @@ impl Workspace {
                         .unwrap_or_default(),
                 );
                 if ui.add_enabled(pasted && !export, paste).clicked() {
-                    self.open_paste_attributes(clips.clone());
+                    self.open_paste_attributes(clips.to_vec());
                 }
                 let save_reg = egui::Button::new("Save to Register…").shortcut_text(
                     (self.snap.bindings)
@@ -2054,7 +2054,7 @@ impl Workspace {
                     .add_enabled(!clips.is_empty() && !export, remove)
                     .clicked()
                 {
-                    self.open_remove_attributes(clips);
+                    self.open_remove_attributes(clips.to_vec());
                 }
                 let edit = self.effects_page.page == Page::Edit;
                 if ui
@@ -3155,7 +3155,7 @@ impl Workspace {
             self.open_new_subclip();
         }
         if fired.pressed(Action::EditSubtitle)
-            && let [cue] = self.snap.selection.cues.as_slice()
+            && let [cue] = &self.snap.selection.cues[..]
         {
             let cue = cue.clone();
             self.open_cue(&cue);
@@ -3202,7 +3202,7 @@ impl Workspace {
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = self.snap.selection.clips.first()?;
-                p.find_clip(id).map(|(t, _)| p.tracks[t].id.clone())
+                p.find_clip(id).map(|(t, _)| p.tracks.at(t).id.clone())
             })
         {
             self.toggle_duck(&track);
@@ -3246,7 +3246,7 @@ impl Workspace {
                 .and_then(|p| clips.iter().find_map(|id| super::isolation::heard(p, id)));
             if let Some(current) = current {
                 self.isolate(
-                    super::isolation::Isolate::Clips(clips),
+                    super::isolation::Isolate::Clips(clips.to_vec()),
                     super::isolation::Change::Switch(current.is_none()),
                 );
             }
@@ -3274,7 +3274,7 @@ impl Workspace {
                 Some(p) if all => (
                     p.tracks
                         .iter()
-                        .flat_map(|t| &t.clips)
+                        .flat_map(|t| t.clips)
                         .map(|c| c.id.clone())
                         .collect(),
                     p.subtitles
@@ -3330,7 +3330,7 @@ impl Workspace {
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
-                    false => picked.clone(),
+                    false => picked.to_vec(),
                 };
                 clip_beside(p, &chosen, at, toward, across, linked)
             });
@@ -3828,7 +3828,7 @@ impl Workspace {
         let (next, clips) = follow_selection(self.timeline.follow_key.as_ref(), key, trimming);
         self.timeline.follow_key = next;
         if let Some(clips) = clips
-            && clips != self.snap.selection.clips
+            && clips != *self.snap.selection.clips
         {
             self.send("selection.set", json!({ "clips": clips, "cues": [] }));
         }

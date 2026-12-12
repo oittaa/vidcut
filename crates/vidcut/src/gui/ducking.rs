@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 use serde_json::{Value, json};
 use vidcut_core::duck;
-use vidcut_core::model::{Duck, DuckDetect, Project, Track};
+use vidcut_core::model::{Duck, DuckDetect, Project, TrackView};
 use vidcut_core::request::DuckSet;
 
 use super::dialog;
@@ -152,7 +152,7 @@ struct Advanced {
 }
 
 impl Advanced {
-    fn of(t: &Track, d: &Duck) -> Self {
+    fn of(t: TrackView<'_>, d: &Duck) -> Self {
         Self {
             track: t.id.clone(),
             name: t.name.clone().unwrap_or_else(|| t.id.clone()),
@@ -250,7 +250,7 @@ impl Workspace {
         self.duck(track, set);
     }
 
-    pub(super) fn ducking_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    pub(super) fn ducking_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: TrackView<'_>) {
         let mut on = t.duck.as_ref().is_some_and(|d| d.on);
         if ui.checkbox(&mut on, "Ducking").clicked() {
             let set = match &t.duck {
@@ -277,7 +277,7 @@ impl Workspace {
                     let sources: Vec<&str> = p
                         .tracks
                         .iter()
-                        .map(|y| y.id.as_str())
+                        .map(|y| y.head.id.as_str())
                         .filter(|id| match *id == x.id {
                             true => under,
                             false => d.sources.iter().any(|s| s == id),

@@ -65,7 +65,7 @@ fn origin(p: &Project, c: &Clip) -> f64 {
 
 fn source_of(p: &Project, clip: &str, frame: Option<i64>) -> Result<StillSource> {
     let (ti, ci) = locate(p, clip)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let (a, b) = (c.content_at(c.start), c.content_at(c.end() - 1));
     Ok(StillSource {
         first: a.min(b),
@@ -262,7 +262,7 @@ pub fn memory_slot(slot: char) -> Result<char> {
 
 fn place(p: &Project, clip: &str) -> Result<(usize, usize)> {
     let (ti, ci) = super::locate(p, clip)?;
-    let t = &p.tracks[ti];
+    let t = &p.tracks.at(ti);
     let c = &t.clips[ci];
     let before = (t.clips.iter())
         .filter(|o| !o.is_generator() && o.start < c.start)
@@ -688,7 +688,7 @@ fn target(p: &Project, clip: &str, keys: ApplyKeys, at: Option<i64>) -> Result<S
     }
     let at = at.ok_or_else(|| Error::usage("give `at`: the frame for the grabbed frame"))?;
     let (ti, ci) = locate(p, clip)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     if !(c.start <= at && at < c.end()) {
         return Err(Error::invalid(format!(
             "clip {clip} is not at frame {at}: the keyframes align on a frame of the clip"

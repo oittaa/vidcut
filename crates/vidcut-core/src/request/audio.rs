@@ -326,7 +326,7 @@ patch_struct! {
 }
 
 /// Which end of a clip's sound fades.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FadeEnd {
     /// The fade in at the start.

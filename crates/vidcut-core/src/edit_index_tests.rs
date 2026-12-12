@@ -616,12 +616,24 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
     assert_eq!(rows[0]["timeline_duration"], 5);
     assert_eq!(rows[1]["timeline_duration"], 5);
     f.ok(req("edit.split", json!({ "at": "50f" })));
-    let left_names: Vec<&str> = f.editor.project().tracks[0].clips[0]
+    let left_names: Vec<&str> = f
+        .editor
+        .project()
+        .tracks
+        .at(0)
+        .clips
+        .at(0)
         .markers
         .iter()
         .map(|k| k.name.as_str())
         .collect();
-    let right_names: Vec<&str> = f.editor.project().tracks[0].clips[1]
+    let right_names: Vec<&str> = f
+        .editor
+        .project()
+        .tracks
+        .at(0)
+        .clips
+        .at(1)
         .markers
         .iter()
         .map(|k| k.name.as_str())
@@ -699,7 +711,7 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
     ));
     assert_eq!(f.editor.project().markers.len(), 1);
     assert_eq!(f.editor.project().markers[0].name, "Timeline");
-    let vclip = &f.editor.project().tracks[0].clips[0];
+    let vclip = &f.editor.project().tracks.at(0).clips[0];
     assert_eq!(vclip.markers.len(), 1);
     let cm = &vclip.markers[0];
     assert_eq!(cm.at, 30);
@@ -718,9 +730,9 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         json!({ "media": "m1", "range": "0f..40f" }),
     ));
     let mut p = f.editor.project().clone();
-    let mut layered = p.tracks[1].clips[0].clone();
+    let mut layered = p.tracks.at(1).clips[0].clone();
     layered.id = "c99".into();
-    p.tracks[1].layers.push(vec![layered].into());
+    p.tracks.track_mut(1).insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
     let run = |ed: &mut crate::Editor, r: Value| {
         ed.apply(crate::Envelope::from_json(r).unwrap(), &f.env, None)
@@ -742,7 +754,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(crate::validate::violations(ed.project()).is_empty());
     let mut bad = ed.project().clone();
-    let dup = bad.tracks[1].layers[0][0].markers[0].clone();
+    let dup = bad.tracks.at(1).row(1).unwrap()[0].markers[0].clone();
     bad.markers.push(dup);
     assert!(
         crate::validate::violations(&bad)

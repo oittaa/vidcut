@@ -131,7 +131,7 @@ pub fn add(
 pub fn set(p: &mut Project, id: &str, s: &GeneratorSettings, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     unlocked(p, ti)?;
-    let c = &mut p.tracks[ti].clips[ci];
+    let mut c = p.tracks.clip_mut(ti, ci);
     let frame = at.map(|t| c.content_at(t));
     match &mut c.generator {
         Some(Generator::SolidColor { color }) => {

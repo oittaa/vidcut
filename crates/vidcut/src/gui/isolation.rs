@@ -26,11 +26,9 @@ impl Change {
 }
 
 pub(super) fn heard(p: &Project, clip: &str) -> Option<Option<f64>> {
-    let t = p
-        .tracks
-        .iter()
-        .find(|t| t.clips.iter().any(|c| c.id == clip))?;
-    let audio = t.clips.iter().find(|c| c.id == clip)?.audio.as_ref()?;
+    let (ti, ci) = p.find_clip(clip)?;
+    let t = p.tracks.at(ti);
+    let audio = t.clips.at(ci).audio.as_ref()?;
     Some(
         audio
             .voice_isolation

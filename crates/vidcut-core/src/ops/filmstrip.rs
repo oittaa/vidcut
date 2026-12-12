@@ -1,4 +1,5 @@
-use crate::model::{Clip, Project, Track};
+use crate::model::TrackView;
+use crate::model::{Clip, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripFrame {
@@ -37,7 +38,7 @@ fn room(p: &Project, c: &Clip, tail: bool) -> i64 {
         .map_or(i64::MAX / 4, |have| c.room(tail, have))
 }
 
-pub fn extends(p: &Project, t: &Track, at: i64) -> (bool, bool) {
+pub fn extends(p: &Project, t: TrackView<'_>, at: i64) -> (bool, bool) {
     let side = |tail: bool| {
         t.clips
             .iter()

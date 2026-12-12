@@ -23,8 +23,8 @@ fn moved(o: &Clip, track: &str, before: &Project, after: &Project) -> bool {
     let Some((ti, ci)) = after.find_clip(&o.id) else {
         return false;
     };
-    let n = &after.tracks[ti].clips[ci];
-    if after.tracks[ti].id != track || (n.start != o.start && n.end() != o.end()) {
+    let n = &after.tracks.at(ti).clips[ci];
+    if after.tracks.at(ti).id != track || (n.start != o.start && n.end() != o.end()) {
         return true;
     }
     if n.start != o.start || n.end() >= o.end() {

@@ -133,14 +133,9 @@ fn showing(p: &Project, at: i64) -> Vec<(&Clip, Title)> {
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(|t| {
-            t.clips
-                .iter()
-                .filter(|c| c.enabled && c.start <= at && at < c.end())
-                .filter_map(|c| {
-                    let t = c.title.as_ref()?.sampled(c.content_at(at) as f64);
-                    Some((c, t))
-                })
+        .filter_map(|t| {
+            let c = t.clips.under(at).filter(|c| c.enabled)?;
+            Some((c, c.title.as_ref()?.sampled(c.content_at(at) as f64)))
         })
         .collect()
 }

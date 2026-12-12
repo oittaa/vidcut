@@ -97,9 +97,9 @@ fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
         .map(|(i, name)| {
             let n = i + 1;
             let under = track(n, TrackKind::Video)
-                .and_then(|t| t.clip_at(inner).map(|j| &t.clips[j]))
+                .and_then(|t| t.clip_at(inner).map(|j| t.clips.at(j)))
                 .or_else(|| {
-                    track(n, TrackKind::Audio).and_then(|t| t.clip_at(inner).map(|j| &t.clips[j]))
+                    track(n, TrackKind::Audio).and_then(|t| t.clip_at(inner).map(|j| t.clips.at(j)))
                 });
             GridCell {
                 number: Some(n),

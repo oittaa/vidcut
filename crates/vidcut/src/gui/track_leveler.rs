@@ -2,7 +2,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec
 use serde_json::{Map, Value, json};
 use vidcut_core::automation::Param;
 use vidcut_core::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
-use vidcut_core::model::{DialogueLeveler, Project, Track};
+use vidcut_core::model::{DialogueLeveler, Project, TrackView};
 use vidcut_core::validate::{FADER, PAN};
 
 use super::dialog;
@@ -59,7 +59,7 @@ struct TrackRects {
     eq: Option<egui::Rect>,
 }
 
-fn shown(t: &Track) -> DialogueLeveler {
+fn shown(t: TrackView<'_>) -> DialogueLeveler {
     t.dialogue_leveler.unwrap_or(DialogueLeveler {
         on: false,
         ..switched_on()
@@ -177,7 +177,7 @@ fn track_leveler_rows(
 
 fn audio_track_controls(
     ui: &mut egui::Ui,
-    t: &Track,
+    t: TrackView<'_>,
     auto: &TrackAuto,
     state: &mut TrackLevelerUi,
     recording: &mut super::recording::Recorder,
@@ -487,7 +487,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn leveler_controls(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn leveler_controls(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         if !fits(t.format) {
             return;
         }
@@ -525,7 +525,12 @@ impl Workspace {
         });
     }
 
-    pub(super) fn audio_track_inspector(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    pub(super) fn audio_track_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        t: TrackView<'_>,
+    ) {
         if t.locked {
             ui.label(dim("Track is locked"));
         }
@@ -533,7 +538,7 @@ impl Workspace {
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_core::ops::automation::value_at(t, param, now))
+                .then(|| vidcut_core::ops::automation::value_at(t.head, param, now))
         };
         let auto = TrackAuto {
             fader: auto_at(Param::Fader),
@@ -597,7 +602,7 @@ impl Workspace {
         }
     }
 
-    fn track_leveler_section(&mut self, ui: &mut egui::Ui, t: &Track) {
+    fn track_leveler_section(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         let active = t.dialogue_leveler.filter(|l| l.on);
         let changed = t.dialogue_leveler.is_some();
         let (cleared, put) = match active {
@@ -740,13 +745,13 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{TrackFormat, TrackKind};
+    use vidcut_core::model::{Track, TrackFormat, TrackKind, Tracks};
 
     #[test]
     fn track_leveler_shown_defaults_to_off_with_switched_on_values() {
         let mut t = Track::new("A1", TrackKind::Audio);
         assert!(fits(t.format));
-        let s = shown(&t);
+        let s = shown(Tracks::from(vec![t.clone()]).at(0));
         assert!(!s.on);
         assert_eq!(s.output_gain_db, RESET_GAIN_DB);
         assert!(s.reduce_loud && s.lift_soft && s.background_reduction);
@@ -778,7 +783,7 @@ mod tests {
     fn run_controls(
         ctx: &egui::Context,
         input: egui::RawInput,
-        t: &Track,
+        t: TrackView<'_>,
         auto: &TrackAuto,
         state: &mut TrackLevelerUi,
         rec: &mut super::super::recording::Recorder,
@@ -808,51 +813,54 @@ mod tests {
         let ctx = egui::Context::default();
         let mut t = Track::new("A1", TrackKind::Audio);
         t.pan = 10.0;
+        let tracks = Tracks::from(vec![t]);
+        let t = tracks.at(0);
         let auto = TrackAuto::default();
         let mut state = TrackLevelerUi::default();
         let mut rec = super::super::recording::Recorder::default();
-        let (_, rects) = run_controls(&ctx, Default::default(), &t, &auto, &mut state, &mut rec);
+        let (_, rects) = run_controls(&ctx, Default::default(), t, &auto, &mut state, &mut rec);
         let (vol_p, mute_p) = (rects.vol.unwrap().center(), rects.mute.unwrap().center());
         let (pan_p, pan_r, eq_p) = (
             rects.pan.unwrap().center(),
             rects.pan_reset.unwrap().center(),
             rects.eq.unwrap().center(),
         );
-        let _ = run_controls(&ctx, tap_input(vol_p), &t, &auto, &mut state, &mut rec);
+        let _ = run_controls(&ctx, tap_input(vol_p), t, &auto, &mut state, &mut rec);
         let type_vol = egui::RawInput {
             events: vec![egui::Event::Text("-6".into())],
             ..Default::default()
         };
-        let (pending, _) = run_controls(&ctx, type_vol, &t, &auto, &mut state, &mut rec);
+        let (pending, _) = run_controls(&ctx, type_vol, t, &auto, &mut state, &mut rec);
         assert!(pending.is_empty());
-        let (both, _) = run_controls(&ctx, tap_input(mute_p), &t, &auto, &mut state, &mut rec);
+        let (both, _) = run_controls(&ctx, tap_input(mute_p), t, &auto, &mut state, &mut rec);
         assert_eq!(both.get("volume_db"), Some(&json!(-6.0)));
         assert_eq!(both.get("muted"), Some(&json!(true)));
 
-        let _ = run_controls(&ctx, tap_input(pan_p), &t, &auto, &mut state, &mut rec);
+        let _ = run_controls(&ctx, tap_input(pan_p), t, &auto, &mut state, &mut rec);
         let type_pan = egui::RawInput {
             events: vec![egui::Event::Text("25R".into())],
             ..Default::default()
         };
-        let _ = run_controls(&ctx, type_pan, &t, &auto, &mut state, &mut rec);
-        let (both_pan, _) = run_controls(&ctx, tap_input(eq_p), &t, &auto, &mut state, &mut rec);
+        let _ = run_controls(&ctx, type_pan, t, &auto, &mut state, &mut rec);
+        let (both_pan, _) = run_controls(&ctx, tap_input(eq_p), t, &auto, &mut state, &mut rec);
         assert_eq!(both_pan.get("pan"), Some(&json!(25.0)));
         assert_eq!(both_pan.get("equalizer"), Some(&json!({ "on": true })));
 
-        let _ = run_controls(&ctx, tap_input(pan_p), &t, &auto, &mut state, &mut rec);
+        let _ = run_controls(&ctx, tap_input(pan_p), t, &auto, &mut state, &mut rec);
         let type_pan2 = egui::RawInput {
             events: vec![egui::Event::Text("40R".into())],
             ..Default::default()
         };
-        let _ = run_controls(&ctx, type_pan2, &t, &auto, &mut state, &mut rec);
-        let (reset_wins, _) = run_controls(&ctx, tap_input(pan_r), &t, &auto, &mut state, &mut rec);
+        let _ = run_controls(&ctx, type_pan2, t, &auto, &mut state, &mut rec);
+        let (reset_wins, _) = run_controls(&ctx, tap_input(pan_r), t, &auto, &mut state, &mut rec);
         assert_eq!(reset_wins.get("pan"), Some(&json!(0.0)));
     }
 
     #[test]
     fn audio_track_controls_follow_automation_and_record_passes() {
         let ctx = egui::Context::default();
-        let t = Track::new("A1", TrackKind::Audio);
+        let tracks = Tracks::from(vec![Track::new("A1", TrackKind::Audio)]);
+        let t = tracks.at(0);
         let mut state = TrackLevelerUi::default();
         let mut rec = super::super::recording::Recorder::default();
         let locked = TrackAuto {
@@ -861,12 +869,12 @@ mod tests {
             pan: Some(30.0),
             ..Default::default()
         };
-        let (_, rects) = run_controls(&ctx, Default::default(), &t, &locked, &mut state, &mut rec);
+        let (_, rects) = run_controls(&ctx, Default::default(), t, &locked, &mut state, &mut rec);
         let (mute_p, vol_r) = (
             rects.mute.unwrap().center(),
             rects.vol_reset.unwrap().center(),
         );
-        let (c_mute, _) = run_controls(&ctx, tap_input(mute_p), &t, &locked, &mut state, &mut rec);
+        let (c_mute, _) = run_controls(&ctx, tap_input(mute_p), t, &locked, &mut state, &mut rec);
         assert!(c_mute.is_empty());
         assert!(rec.moves().is_empty());
 
@@ -887,9 +895,9 @@ mod tests {
             }),
             rec_pan: None,
         };
-        let _ = run_controls(&ctx, Default::default(), &t, &pass, &mut state, &mut rec);
-        let (c1, _) = run_controls(&ctx, tap_input(mute_p), &t, &pass, &mut state, &mut rec);
-        let (c2, _) = run_controls(&ctx, tap_input(vol_r), &t, &pass, &mut state, &mut rec);
+        let _ = run_controls(&ctx, Default::default(), t, &pass, &mut state, &mut rec);
+        let (c1, _) = run_controls(&ctx, tap_input(mute_p), t, &pass, &mut state, &mut rec);
+        let (c2, _) = run_controls(&ctx, tap_input(vol_r), t, &pass, &mut state, &mut rec);
         assert!(c1.is_empty() && c2.is_empty());
         assert_eq!(rec.moves().len(), 2);
         assert_eq!(

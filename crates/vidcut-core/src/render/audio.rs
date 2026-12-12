@@ -5,7 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::model::{BusSend, Clip, DuckDetect, Keyframe, Media, Project, Track, TrackFormat};
+use crate::model::Clips;
+use crate::model::TrackView;
+use crate::model::{BusSend, Clip, DuckDetect, Keyframe, Media, Project, TrackFormat};
 use crate::otio::transitions;
 use crate::time::Rational;
 
@@ -985,12 +987,17 @@ pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
     }
 }
 
-fn under_fades(over: &[Clip], c: &Clip, fps: Rational, rate: u32) -> Vec<(i64, i64, bool, Curve)> {
+fn under_fades(
+    over: Option<Clips<'_>>,
+    c: &Clip,
+    fps: Rational,
+    rate: u32,
+) -> Vec<(i64, i64, bool, Curve)> {
     let (x, y) = (
         fps.frame_to_sample(c.start, rate),
         fps.frame_to_sample(c.end(), rate),
     );
-    (over.iter().enumerate())
+    (over.into_iter().flatten().enumerate())
         .filter(|(_, h)| h.start < c.end() && c.start < h.end())
         .flat_map(|(i, h)| (clip_fades(h, fps, rate).into_iter()).map(move |f| (i, f)))
         .filter(|&(_, (from, of, ..))| from < y && x < from + of)
@@ -1009,7 +1016,7 @@ fn track_lanes(
     span: (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
     let mut out = row_lanes(p, within, ti, None, faders, span)?;
-    for k in 0..p.tracks[ti].layers.len() {
+    for k in 0..p.tracks.at(ti).layers.len() {
         out.extend(row_lanes(p, within, ti, Some(k), faders, span)?);
     }
     Ok(out)
@@ -1023,16 +1030,15 @@ fn row_lanes(
     faders: &[usize],
     (a, b): (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
-    let pool = p.pool();
     let s = &p.flat_settings();
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
-    let track = &p.tracks[ti];
-    let (clips, over): (&[Clip], &[Clip]) = match layer {
-        None => (&track.clips, &[]),
-        Some(k) => (&track.layers[k], &track.clips),
+    let track = p.tracks.at(ti);
+    let (clips, over) = match layer {
+        None => (track.clips, None),
+        Some(k) => (track.row(k + 1).expect("a layer"), Some(track.clips)),
     };
     let held = within.and_then(|w| w.get(ti));
-    let silent_fader = faders.iter().any(|&i| p.fader_silent(&p.tracks[i]));
+    let silent_fader = faders.iter().any(|&i| p.fader_silent(p.tracks.at(i)));
     let window = held.map_or(EVERY_FRAME, |i| i.shown);
     let around = held.map_or(&[][..], |i| i.fades.as_slice());
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
@@ -1256,7 +1262,7 @@ fn row_lanes(
                     },
                 );
             } else {
-                let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
+                let m = found(p.media(&c.media), &c.media)?;
                 let heard = c.heard();
                 let dry = match &heard {
                     std::borrow::Cow::Owned(h) => h.start + p.media_limit(m) - h.source_in,
@@ -1358,7 +1364,7 @@ pub(super) fn lead_for(p: &Project, within: Option<&Within>, a: i64, fps: Ration
         }
         let chain = hosts(within, ti);
         let (below, top) = chain.split_at(chain.len() - 1);
-        let root = &p.tracks[top[0]];
+        let root = &p.tracks.at(top[0]);
         let cued = routed && root.sends.iter().any(|s| s.pre && s.heard());
         if !p.in_mix(track, any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
             continue;
@@ -1410,7 +1416,7 @@ pub(super) fn lead_for(p: &Project, within: Option<&Within>, a: i64, fps: Ration
         }
         if let Some(max_end) = track_latest {
             for &h in &chain {
-                let host = &p.tracks[h];
+                let host = &p.tracks.at(h);
                 if !host.effects_in {
                     continue;
                 }
@@ -1461,7 +1467,7 @@ pub(super) fn planned_audio(
         }
         let chain = hosts(within, ti);
         let (below, top) = chain.split_at(chain.len() - 1);
-        let root = &p.tracks[top[0]];
+        let root = &p.tracks.at(top[0]);
         let cued = routed && root.sends.iter().any(|s| s.pre && s.heard());
         if !p.in_mix(track, any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
             continue;
@@ -1477,7 +1483,7 @@ pub(super) fn planned_audio(
             audio.push(lane);
             lanes.push(LaneTrack {
                 track: root.id.clone(),
-                volume_db: p.fader_db(root),
+                volume_db: p.fader_db(*root),
             });
         }
         if audio.len() > first_lane {
@@ -1503,10 +1509,10 @@ pub(super) fn planned_audio(
         if let Some(b) = *b
             && strips[b].into.is_none()
         {
-            let t = &p.tracks[ti];
-            let live = p.in_mix(t, any_solo);
+            let t = &p.tracks.at(ti);
+            let live = p.in_mix(*t, any_solo);
             strips[b].muted = !live;
-            automated(p, t, &mut strips[b], span.0);
+            automated(p, *t, &mut strips[b], span.0);
             let monitored = routed && p.monitor_track() == Some(t.id.as_str());
             strips[b].outputs = match routed {
                 true => {
@@ -1577,7 +1583,7 @@ fn vca_curves(
     (faders, mutes)
 }
 
-pub(super) fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
+pub(super) fn automated(p: &Project, t: TrackView<'_>, strip: &mut Strip, from: i64) {
     let s = p.flat_settings();
     let sample = |f: i64| s.fps.frame_to_sample(f - from, s.sample_rate);
     use crate::automation::{Curve, Param};
@@ -1739,7 +1745,7 @@ pub(super) fn strip_for(
         .and_then(|w| w.get(ti))
         .and_then(|i| i.host)
         .map(|h| strip_for(p, within, (h, own), strips, strip_of));
-    let t = &p.tracks[ti];
+    let t = &p.tracks.at(ti);
     strips.push(Strip {
         track: own.then(|| t.id.clone()),
         lanes: Vec::new(),
@@ -1763,7 +1769,7 @@ pub(super) fn strip_for(
         polarity: t.polarity,
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
-        gain_db: p.fader_db(t),
+        gain_db: p.fader_db(*t),
         format: own.then_some(t.format),
         outputs: Vec::new(),
         sends: Vec::new(),

@@ -1160,10 +1160,6 @@ impl Clip {
         self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
-    pub fn tied_with(&self, o: &Clip) -> bool {
-        self.link.is_some() && self.link == o.link
-    }
-
     pub const ADJUSTMENT_CLIP: &str = "Adjustment Clip";
 
     pub fn shown_color<'a>(&'a self, media: Option<&'a Media>) -> Option<&'a str> {
@@ -1197,6 +1193,33 @@ impl Clip {
 
     pub fn takes_speed(&self) -> bool {
         !self.is_generator() || self.is_offline()
+    }
+
+    pub fn compound_ends(&self) -> Vec<(&str, i64)> {
+        let own = self.compound.iter().map(|id| (id.as_str(), self.shown().1));
+        let takes = self.take_sources().filter_map(|s| {
+            let id = s.compound.as_deref()?;
+            Some((id, s.source_in + s.duration))
+        });
+        own.chain(takes).collect()
+    }
+
+    pub fn followed(&self) -> Vec<&str> {
+        let Some(x) = &self.picture else {
+            return Vec::new();
+        };
+        let masks = x.effects.iter().filter_map(|e| e.mask.as_ref());
+        let own = x
+            .follow
+            .iter()
+            .chain(masks.filter_map(|m| m.follow.as_ref()));
+        let mut all: Vec<&str> = own.map(|f| f.clip.as_str()).collect();
+        for g in x.grade.iter().chain(&x.pre_clip_grade) {
+            g.each_follow(&mut |f| all.push(&f.clip));
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     pub fn generates(&self) -> bool {

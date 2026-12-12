@@ -160,6 +160,21 @@ impl Grade {
         }
     }
 
+    pub fn each_follow<'a>(&'a self, f: &mut impl FnMut(&'a PathFollow)) {
+        for d in &self.nodes {
+            d.windows
+                .iter()
+                .filter_map(|w| w.follow.as_ref())
+                .for_each(&mut *f);
+            if let Some(inner) = d.tool.compound() {
+                inner.each_follow(f);
+            }
+        }
+        for layer in self.layers.iter().chain(&self.kept_layers) {
+            layer.each_follow(f);
+        }
+    }
+
     pub fn unshared(&mut self) {
         self.visit_nodes_mut(&mut |d| d.shared = None);
     }

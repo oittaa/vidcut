@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_core::equalizer::track::{
     self, GAIN, Q, SLOPES, TYPES, kinds, label_of, takes_q, takes_slope,
 };
-use vidcut_core::model::{EqKind, Project, Track, TrackEqualizer};
+use vidcut_core::model::{EqKind, Project, TrackEqualizer, TrackView};
 
 use super::compressor::value_row_if;
 use super::dialog;
@@ -120,7 +120,7 @@ impl Workspace {
         self.track_equalizer.open.is_some()
     }
 
-    pub(super) fn equalizer_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    pub(super) fn equalizer_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: TrackView<'_>) {
         let eq = t.equalizer.clone().unwrap_or_else(track::usual);
         ui.horizontal(|ui| {
             ui.label("EQ");

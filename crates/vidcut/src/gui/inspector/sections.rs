@@ -1097,7 +1097,10 @@ impl Workspace {
                 .map(|s| s.id.as_str())
                 .or_else(|| first.map(|c| c.id.as_str()))?;
             let (ti, _) = p.find_clip(id)?;
-            p.tracks[ti].has_sound().then(|| p.tracks[ti].id.clone())
+            p.tracks
+                .at(ti)
+                .has_sound()
+                .then(|| p.tracks.at(ti).id.clone())
         });
         let audio_tracks: Vec<(String, String)> = shared
             .as_ref()
@@ -1110,7 +1113,7 @@ impl Workspace {
             })
             .unwrap_or_default();
         if let (Some(p), Some(tid)) = (&shared, self.inspector.audio_track.clone())
-            && let Some(track) = p.track(&tid).cloned()
+            && let Some(track) = p.track(&tid)
         {
             let mut next_track: Option<Option<String>> = None;
             ui.horizontal(|ui| {
@@ -1142,7 +1145,7 @@ impl Workspace {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
-                    self.audio_track_inspector(ui, p, &track);
+                    self.audio_track_inspector(ui, p, track);
                 });
             return;
         }

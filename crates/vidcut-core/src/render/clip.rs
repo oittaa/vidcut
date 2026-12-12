@@ -98,43 +98,42 @@ fn alone(
     let length = frames.last - frames.first + 1;
     let owner = c
         .adjustment
-        .then(|| {
-            alone
-                .tracks
-                .iter()
-                .position(|t| t.clips.iter().any(|x| x.id == c.id))
-        })
+        .then(|| alone.tracks.iter().position(|t| t.clip(&c.id).is_some()))
         .flatten();
-    for (ti, t) in alone.tracks.iter_mut().enumerate() {
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
         if owner.is_some_and(|at| ti < at && t.kind == TrackKind::Video) {
             continue;
         }
-        t.clips.retain(|x| x.id == c.id);
+        t.clips().retain(|x| x.id == c.id);
         t.transitions.clear();
         t.video_enabled = true;
-        for x in &mut t.clips {
-            x.enabled = true;
-            if !c.adjustment {
-                x.start = 0;
-                x.duration = length;
-                x.source_in = frames.zero + frames.first;
-                x.speed = None;
-            }
-            x.audio = None;
-            x.picture = keep_composition
-                .then(|| x.picture.take())
-                .flatten()
-                .and_then(|p| p.into_inner().composition)
-                .map(|mut composition| {
-                    if let Some(input) = &input {
-                        composition.cut_at(input);
-                    }
-                    Shared::new(Picture {
-                        composition: Some(composition),
-                        ..Picture::default()
-                    })
-                });
-        }
+        t.clips().each(
+            |_| true,
+            |x| {
+                x.enabled = true;
+                if !c.adjustment {
+                    x.start = 0;
+                    x.duration = length;
+                    x.source_in = frames.zero + frames.first;
+                    x.speed = None;
+                }
+                x.audio = None;
+                x.picture = keep_composition
+                    .then(|| x.picture.take())
+                    .flatten()
+                    .and_then(|p| p.into_inner().composition)
+                    .map(|mut composition| {
+                        if let Some(input) = &input {
+                            composition.cut_at(input);
+                        }
+                        Shared::new(Picture {
+                            composition: Some(composition),
+                            ..Picture::default()
+                        })
+                    });
+            },
+        );
     }
     let (from, to) = match c.adjustment {
         true => (c.start, c.end()),
@@ -167,7 +166,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
-    let parts: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+    let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
     let owner = p
         .tracks
         .iter()
@@ -178,12 +177,13 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     {
         alone.set_open_size(v.display_size());
     }
-    for (ti, t) in alone.tracks.iter_mut().enumerate() {
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
         let upper_video = opts.timeline_effects
             && t.kind == TrackKind::Video
             && t.video_enabled
             && owner.is_some_and(|at| ti > at);
-        t.clips.retain(|x| {
+        t.clips().retain(|x| {
             parts.contains(&x.id)
                 || (upper_video
                     && (x.adjustment || x.title.is_some() || x.generates())
@@ -191,7 +191,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
                     && x.end() > c.start)
         });
         if upper_video {
-            let kept: HashSet<&str> = t.clips.iter().map(|x| x.id.as_str()).collect();
+            let kept: HashSet<String> = (t.view().clips.iter()).map(|x| x.id.clone()).collect();
             let has = |id: &Option<String>| id.as_deref().is_some_and(|id| kept.contains(id));
             t.transitions.retain(|tr| {
                 (tr.from.is_none() || has(&tr.from))
@@ -242,21 +242,26 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::confor
     let x = c.source_in as f64 + c.phase;
     let lead = x - shown_frame(per, x) as f64 / per.as_f64();
     alone.set_open_fps(r.to);
-    for t in &mut alone.tracks {
-        for q in &mut t.clips {
-            if !q.is_block() {
-                let at = (q.source_in as f64 + q.phase - lead).max(0.0);
-                (q.source_in, q.phase) = (at.floor() as i64, at - at.floor());
-            }
-        }
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
+        t.clips().each(
+            |_| true,
+            |q| {
+                if !q.is_block() {
+                    let at = (q.source_in as f64 + q.phase - lead).max(0.0);
+                    (q.source_in, q.phase) = (at.floor() as i64, at - at.floor());
+                }
+            },
+        );
         crate::ops::conform::track(p, t, r);
     }
 }
 
 pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Result<RenderPlan> {
     let mut alone = p.clone();
-    for t in &mut alone.tracks {
-        t.clips.clear();
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
+        t.clips().take();
         t.transitions.clear();
         t.video_enabled = true;
     }
@@ -268,9 +273,9 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         false,
     );
     alone
-        .track_mut(crate::ops::MAIN)
+        .rows_mut(crate::ops::MAIN)
         .expect("every project has V1")
-        .clips
+        .clips()
         .push(clip);
     let mut plan = flatten(&alone, a, b)?;
     plan.colors = timeline_colors(p);
@@ -325,10 +330,11 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     }
     let from = parts.iter().map(|x| x.start).min().unwrap_or(0).max(0);
     let to = parts.iter().map(|x| x.end()).max().unwrap_or(0);
-    let ids: Vec<String> = parts.iter().map(|x| x.id.clone()).collect();
+    let ids: HashSet<String> = parts.iter().map(|x| x.id.clone()).collect();
     let mut alone = p.clone();
-    for t in &mut alone.tracks {
-        t.clips.retain(|x| ids.contains(&x.id));
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
+        t.clips().retain(|x| ids.contains(&x.id));
         t.transitions.clear();
         t.muted = false;
         t.solo = false;
@@ -350,23 +356,26 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.sends.clear();
         t.vca = None;
         t.automation = Default::default();
-        for x in &mut t.clips {
-            x.enabled = true;
-            if let Some(s) = x.audio.as_mut() {
-                s.gain_db = 0.0;
-                s.gain_keys.clear();
-                s.muted = false;
-                s.pan = 0.0;
-                s.pan_on = true;
-                s.pan_keys.clear();
-                s.equalizer = None;
-                s.dialogue_leveler = None;
-                s.compressor = None;
-                s.noise_reduction = None;
-                s.reverb = None;
-                s.voice_isolation = None;
-            }
-        }
+        t.clips().each(
+            |_| true,
+            |x| {
+                x.enabled = true;
+                if let Some(s) = x.audio.as_mut() {
+                    s.gain_db = 0.0;
+                    s.gain_keys.clear();
+                    s.muted = false;
+                    s.pan = 0.0;
+                    s.pan_on = true;
+                    s.pan_keys.clear();
+                    s.equalizer = None;
+                    s.dialogue_leveler = None;
+                    s.compressor = None;
+                    s.noise_reduction = None;
+                    s.reverb = None;
+                    s.voice_isolation = None;
+                }
+            },
+        );
     }
     let mut plan = flatten(&alone, from, to)?;
     plan.buses.clear();
@@ -394,12 +403,16 @@ fn frame_alone(
     kept: fn(Option<Shared<Picture>>) -> Option<Shared<Picture>>,
 ) -> Result<VideoPiece> {
     let mut alone = p.clone();
-    for t in &mut alone.tracks {
-        t.clips.retain(|x| x.id == clip);
+    for ti in 0..alone.tracks.len() {
+        let mut t = alone.tracks.track_mut(ti);
+        t.clips().retain(|x| x.id == clip);
         t.transitions.clear();
-        for x in &mut t.clips {
-            x.picture = kept(x.picture.take());
-        }
+        t.clips().each(
+            |_| true,
+            |x| {
+                x.picture = kept(x.picture.take());
+            },
+        );
     }
     flatten(&alone, at, at + 1)?
         .video
@@ -494,7 +507,6 @@ pub fn camera_tape(
     cuts.extend(entries.iter().flat_map(|e| [e.start, e.start + e.frames]));
     cuts.sort_unstable();
     cuts.dedup();
-    let pool = p.pool();
     let (mut video, mut lane) = (Vec::new(), Vec::new());
     for cut in cuts.windows(2) {
         let (a, b) = (cut[0], cut[1]);
@@ -507,7 +519,7 @@ pub fn camera_tape(
             push_audio(&mut lane, AudioPiece::Silence { samples });
             continue;
         };
-        let m = found(pool.get(e.media.as_str()).copied(), &e.media)?;
+        let m = found(p.media(&e.media), &e.media)?;
         let from = a - e.start;
         let (path, origin) = origin_of(m);
         push_video(
@@ -671,10 +683,9 @@ fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan,
     let s = &p.settings;
     let sample = |t: i64| fps.frame_to_sample(t, s.sample_rate);
     let (mut video, mut lane, mut entries) = (Vec::new(), Vec::new(), Vec::new());
-    let pool = p.pool();
     let mut t = 0;
     for id in media {
-        let m = found(pool.get(id.as_str()).copied(), id)?;
+        let m = found(p.media(id), id)?;
         let frames = p.frames_of(m, fps);
         if frames <= 0 {
             continue;

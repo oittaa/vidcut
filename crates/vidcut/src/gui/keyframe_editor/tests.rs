@@ -579,10 +579,9 @@ mod suite {
         use vidcut_core::model::{Media, Settings};
 
         let mut p = Project::new(Settings::default());
-        for (id, path, codec, still) in [
-            ("m_vid", "a.mp4", "h264", false),
-            ("m_still", "b.png", "png", true),
-        ] {
+        for (id, path, codec, still) in
+            [("m1", "a.mp4", "h264", false), ("m2", "b.png", "png", true)]
+        {
             let m: Media = serde_json::from_value(json!({
                 "id": id,
                 "path": path,
@@ -615,7 +614,7 @@ mod suite {
             p.media.push(m);
         }
         let vid: Clip = serde_json::from_value(json!({
-            "id": "c1", "media": "m_vid", "start": 0, "duration": 60,
+            "id": "c1", "media": "m1", "start": 0, "duration": 60,
             "source_in": 10, "video": true, "enabled": true,
             "speed": {
                 "sections": [
@@ -626,7 +625,7 @@ mod suite {
         }))
         .unwrap();
         let still: Clip = serde_json::from_value(json!({
-            "id": "c2", "media": "m_still", "start": 0, "duration": 60,
+            "id": "c2", "media": "m2", "start": 0, "duration": 60,
             "source_in": 0, "video": true, "enabled": true
         }))
         .unwrap();
@@ -689,7 +688,7 @@ mod suite {
             vec![KeyParam::Speed, KeyParam::ZoomX]
         );
         let rev: Clip = serde_json::from_value(json!({
-            "id": "c_rev", "media": "m1", "start": 10, "duration": 20,
+            "id": "c1", "media": "m1", "start": 10, "duration": 20,
             "source_in": 100, "video": true, "enabled": true,
             "speed": { "sections": [{ "at": 0, "from": 0.0, "speed": -2.0 }] }
         }))

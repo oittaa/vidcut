@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,18 +8,20 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
-use vidcut_core::model::{Project, Track, TrackClip};
+use vidcut_core::model::{Project, TrackClip, TrackView};
 use vidcut_core::ops;
 use vidcut_core::request::{GuiPanel, Page, StackedTimelineAction};
 
 use super::cues;
 use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
 use super::gesture::HELD_FRAME;
-use super::paint::{self, Assets, Look};
+use super::paint::{self, Assets, Chosen, Look};
 use super::{HEADER, LEAST_ROW, LOWER_RULER, TrackRef, ZOOM, repaint_in};
 use crate::gui::theme;
 use crate::gui::workspace::{Workspace, dim};
-use crate::live::{PlayerId, StackedPaneState, StackedTimelinesChange, StackedTimelinesState};
+use crate::live::{
+    Picked, PlayerId, StackedPaneState, StackedTimelinesChange, StackedTimelinesState,
+};
 
 pub const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
 pub const SOURCE_BLUE: Color32 = theme::SOLO_SAFE;
@@ -115,7 +117,7 @@ pub struct StackedTimelines {
     pub source_scroll: f64,
     pub source_ppf: f64,
     pub source_rows_lift: f32,
-    pub source_selection: Vec<String>,
+    pub source_selection: Picked,
     pub source_focused: bool,
     pub tab_drag: Option<(usize, usize)>,
     pub cross_drag: Option<CrossDrag>,
@@ -1646,13 +1648,7 @@ impl Workspace {
             .source_ppf
             .clamp(*ZOOM.start(), *ZOOM.end());
         let lift = self.timeline.stacked.source_rows_lift;
-        let selected: HashSet<String> = self
-            .timeline
-            .stacked
-            .source_selection
-            .iter()
-            .cloned()
-            .collect();
+        let selected = self.timeline.stacked.source_selection.clone();
         let (geo, out) = self.draw_secondary_pane(
             ui,
             p,
@@ -1676,22 +1672,16 @@ impl Workspace {
         }
         if let Some((clip, add)) = out.clicked_clip {
             self.timeline.stacked.source_focused = true;
-            let mut next = if add {
-                self.timeline.stacked.source_selection.clone()
-            } else {
-                Vec::new()
+            let held = match add {
+                true => self.timeline.stacked.source_selection.clone(),
+                false => Picked::default(),
             };
             let group = if self.linked_selection() {
                 ops::linked::with_ties(&view, &[clip])
             } else {
                 vec![clip]
             };
-            for cid in group {
-                if !next.contains(&cid) {
-                    next.push(cid);
-                }
-            }
-            self.timeline.stacked.source_selection = next;
+            self.timeline.stacked.source_selection = held.iter().cloned().chain(group).collect();
         } else if out.clicked_empty {
             self.timeline.stacked.source_focused = true;
             self.timeline.stacked.source_selection.clear();
@@ -1714,7 +1704,7 @@ impl Workspace {
         let view = project_for_timeline(p, id)?;
         let playhead = self.snap.playheads.get(id).copied().unwrap_or(0);
         let pane = self.timeline.stacked.panes.get(pi)?.clone();
-        let empty = HashSet::new();
+        let empty = Picked::default();
         let (geo, out) = self.draw_secondary_pane(
             ui,
             p,
@@ -1762,7 +1752,7 @@ impl Workspace {
         (mut scroll, mut ppf, mut lift): (f64, f64, f32),
         playhead: i64,
         playhead_color: Color32,
-        selected_ids: &HashSet<String>,
+        selected_ids: &Picked,
         salt: impl std::hash::Hash + std::fmt::Debug,
         read_only: bool,
         pane_idx: Option<usize>,
@@ -1772,7 +1762,7 @@ impl Workspace {
         let ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
         let rows_area = Rect::from_min_max(pos2(content.left(), ruler.bottom() + 2.0), content.max);
         let scale = Scale::anchored(content.left(), scroll, ppf);
-        let edit_height = |t: &Track| self.row_height_for(Some(timeline_id), t);
+        let edit_height = |t: TrackView<'_>| self.row_height_for(Some(timeline_id), t);
         let rows = Rows::layout(
             view,
             rows_area,
@@ -1807,7 +1797,7 @@ impl Workspace {
             rows_painter.rect_filled(band, 2.0, c.panel);
             let label = view
                 .track(&row.track)
-                .map(|t| t.id.as_str())
+                .map(|t| t.head.id.as_str())
                 .unwrap_or(&row.track);
             rows_painter.text(
                 pos2(band.left() + 8.0, band.center().y),
@@ -1819,15 +1809,6 @@ impl Workspace {
         }
         paint::ruler(&painter, ruler, &scale, view, None, None, false);
 
-        let placed = paint::placed(view);
-        let none = Vec::new();
-        let pool_index: HashMap<String, usize> = view
-            .media
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id.clone(), i))
-            .collect();
-        let pool = paint::Pool::new(view, &pool_index);
         let tiles = self.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
@@ -1835,25 +1816,27 @@ impl Workspace {
             .title_thumbs
             .prepare_view(ui.ctx(), timeline_id, view, base);
         let empty_keys = Vec::new();
-        let empty_sync = HashMap::new();
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
             missing: &missing,
             transcribed: &transcribed,
-            pool,
+            pool: &view.media,
             titles: &title_thumbs,
             keys: &empty_keys,
-            audio_trim: &[],
-            sync: &empty_sync,
+            audio_trim: None,
+            sync: false,
             pointer: None,
             fading: None,
             elastic_view: None,
             hovered_media: None,
         };
         let look = self.look();
-        let selected: HashSet<&str> = selected_ids.iter().map(String::as_str).collect();
-        let empty_cues: HashSet<&str> = HashSet::new();
+        let chosen = Chosen {
+            clips: selected_ids,
+            linked: false,
+        };
+        let empty_cues = Picked::default();
         for row in &rows.rows {
             if let Some(s) = view.subtitle_track(&row.track) {
                 cues::paint_track(
@@ -1877,13 +1860,12 @@ impl Workspace {
                 &scale,
                 view,
                 t,
-                &selected,
+                chosen,
                 &assets,
                 Look {
                     target: false,
                     ..look
                 },
-                placed.get(&t.id).unwrap_or(&none),
                 &rows.bands,
             );
         }
@@ -1963,7 +1945,7 @@ impl Workspace {
                     && let Some(c) = view.clip(&cid)
                 {
                     let mut clips = if read_only && selected_ids.contains(&cid) {
-                        self.timeline.stacked.source_selection.clone()
+                        self.timeline.stacked.source_selection.to_vec()
                     } else if self.linked_selection() {
                         ops::linked::with_ties(view, std::slice::from_ref(&cid))
                     } else {

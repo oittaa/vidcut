@@ -3,9 +3,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::model::{
-    Clip, ClipFilter, Marker, Media, PictureTool, Project, Track, TrackKind, Transition,
-};
+use crate::model::TrackView;
+use crate::model::{Clip, ClipFilter, Marker, Media, PictureTool, Project, TrackKind, Transition};
 pub use crate::request::{IndexColumn, IndexFilter};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -113,18 +112,18 @@ pub fn rows(
             .collect(),
         _ => Vec::new(),
     };
-    let mut events: Vec<(&Track, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
+    let mut events: Vec<(TrackView<'_>, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
     for t in &p.tracks {
         for c in t.every_clip() {
             events.push((t, Some(c), None, c.start));
         }
-        for x in &t.transitions {
+        for x in &t.head.transitions {
             if let Some((a, _)) = transition_span(t, x) {
                 events.push((t, None, Some(x), a));
             }
         }
     }
-    let rank = |t: &Track| (u8::from(t.kind != TrackKind::Video), t.number());
+    let rank = |t: TrackView<'_>| (u8::from(t.kind != TrackKind::Video), t.number());
     events.sort_by_key(|&(t, c, x, start)| {
         (
             start,
@@ -290,7 +289,7 @@ fn clip_timeline_frame(c: &Clip, source: i64) -> i64 {
         .unwrap_or(c.start)
 }
 
-fn keeps_transitions(t: &Track, f: &IndexFilter) -> bool {
+fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
     match f {
         IndexFilter::All => true,
         IndexFilter::Video => t.kind == TrackKind::Video,
@@ -299,7 +298,7 @@ fn keeps_transitions(t: &Track, f: &IndexFilter) -> bool {
     }
 }
 
-fn admits(p: &Project, t: &Track, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
+fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
     let picture = c.picture.as_ref();
     let media = p.media(&c.media);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
@@ -334,8 +333,8 @@ fn admits(p: &Project, t: &Track, c: &Clip, f: &IndexFilter, gone: &[&str]) -> b
     }
 }
 
-fn through(t: &Track, c: &Clip) -> bool {
-    let Some(i) = t.clips.iter().position(|x| x.id == c.id) else {
+fn through(t: TrackView<'_>, c: &Clip) -> bool {
+    let Some(i) = t.index_of(&c.id) else {
         return false;
     };
     let before = i
@@ -345,9 +344,9 @@ fn through(t: &Track, c: &Clip) -> bool {
     before || after
 }
 
-fn transition_span(t: &Track, x: &Transition) -> Option<(i64, i64)> {
-    let end_of = |id: &String| t.clips.iter().find(|c| c.id == *id).map(Clip::end);
-    let start_of = |id: &String| t.clips.iter().find(|c| c.id == *id).map(|c| c.start);
+fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
+    let end_of = |id: &String| t.clip(id).map(Clip::end);
+    let start_of = |id: &String| t.clip(id).map(|c| c.start);
     let cut = (x.from.as_ref().and_then(end_of)).or_else(|| x.to.as_ref().and_then(start_of))?;
     Some((cut - x.before, cut + x.after))
 }
@@ -365,7 +364,7 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     crate::time::format_timecode(first, rate, start, drop)
 }
 
-fn clip_row(p: &Project, t: &Track, c: &Clip) -> IndexRow {
+fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
     let m = p.media(&c.media);
     let record_in = p.timecode(c.start);
     let record_out = p.timecode(c.end());
@@ -504,7 +503,7 @@ fn keywords(p: &Project, c: &Clip) -> String {
     out.join(", ")
 }
 
-fn transition_row(p: &Project, t: &Track, x: &Transition) -> IndexRow {
+fn transition_row(p: &Project, t: TrackView<'_>, x: &Transition) -> IndexRow {
     let (a, b) = transition_span(t, x).unwrap_or_default();
     let record_in = p.timecode(a);
     let record_out = p.timecode(b);

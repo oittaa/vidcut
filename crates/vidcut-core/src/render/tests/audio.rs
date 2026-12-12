@@ -451,7 +451,10 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
     p.settings.fps = crate::time::Rational::new(24, 1).unwrap();
     let plug =
         crate::model::AudioPlugin::new(crate::model::PluginFormat::Clap, "test.echo", "Echo");
-    p.track_mut("A1").unwrap().clips[0]
+    p.rows_mut("A1")
+        .unwrap()
+        .clips()
+        .edit(0)
         .audio
         .as_mut()
         .unwrap()
@@ -463,7 +466,7 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
     let short_head = flatten_led(&p, 10, 80).unwrap();
     assert_eq!(short_head.lead, 10);
 
-    p.track_mut("A1").unwrap().clips[0].duration = 25;
+    p.rows_mut("A1").unwrap().clips().edit(0).duration = 25;
     let ended = flatten_led(&p, 40, 80).unwrap();
     assert_eq!(ended.lead, 0);
 }

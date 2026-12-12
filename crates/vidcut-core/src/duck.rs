@@ -231,7 +231,7 @@ pub fn checked(p: &Project, target: &str, d: &Duck) -> Result<()> {
 }
 
 pub(crate) fn renamed(p: &mut Project, names: &HashMap<String, String>) {
-    for t in &mut p.tracks {
+    for t in p.tracks.heads_mut() {
         if let Some(d) = t.duck.as_mut() {
             d.sources = d
                 .sources
@@ -244,7 +244,7 @@ pub(crate) fn renamed(p: &mut Project, names: &HashMap<String, String>) {
 
 pub(crate) fn tidy(p: &mut Project) {
     let ids: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
-    for t in &mut p.tracks {
+    for t in p.tracks.heads_mut() {
         let id = t.id.clone();
         if let Some(d) = t.duck.as_mut() {
             let mut kept: Vec<String> = Vec::new();
@@ -257,12 +257,14 @@ pub(crate) fn tidy(p: &mut Project) {
         }
     }
     for i in 0..p.tracks.len() {
-        let bad = p.tracks[i]
+        let bad = p
+            .tracks
+            .at(i)
             .duck
             .as_ref()
-            .is_some_and(|d| checked(p, &p.tracks[i].id, d).is_err());
+            .is_some_and(|d| checked(p, &p.tracks.at(i).id, d).is_err());
         if bad {
-            p.tracks[i].duck = None;
+            p.tracks.head_mut(i).duck = None;
         }
     }
 }
@@ -315,7 +317,7 @@ pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], a: i64, b: i64) -> Vec<D
         if seen.contains(&t.id.as_str()) {
             continue;
         }
-        seen.push(&t.id);
+        seen.push(&t.head.id);
         let ducked: Vec<usize> = lanes
             .iter()
             .enumerate()
@@ -524,7 +526,7 @@ fn ducking_of(
     for x in p
         .tracks
         .iter()
-        .filter(|x| x.id != target && d.sources.contains(&x.id) && p.audible(x, any_solo))
+        .filter(|x| x.id != target && d.sources.contains(&x.id) && p.audible(*x, any_solo))
     {
         for c in &x.clips {
             let Some(au) = c.audio.as_ref().filter(|au| !au.muted) else {
@@ -825,7 +827,7 @@ mod tests {
             }}
         }));
         let mut p = f.editor.project().clone();
-        let a1 = p.tracks.iter_mut().find(|t| t.id == "A1").unwrap();
+        let a1 = p.track_mut("A1").unwrap();
         a1.duck = Some(Duck::new(vec!["A2".into()]));
         a1.muted = true;
         let mut plan = flatten(&p, 0, 48).unwrap();

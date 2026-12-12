@@ -263,7 +263,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    vidcut_core::ops::picture::takes_effects(&p.tracks[ti].clips[ci])
+                    vidcut_core::ops::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
                 })
             })
             .cloned()
@@ -280,7 +280,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id)
-                    .is_some_and(|(ti, ci)| p.tracks[ti].clips[ci].audio.is_some())
+                    .is_some_and(|(ti, ci)| p.tracks.at(ti).clips[ci].audio.is_some())
             })
             .cloned()
             .collect()

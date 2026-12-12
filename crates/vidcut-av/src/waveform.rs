@@ -9,6 +9,7 @@ use vidcut_core::render::Heard;
 
 const LOW_HZ: f64 = 250.0;
 const HIGH_HZ: f64 = 2_500.0;
+const STEP: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Column {
@@ -31,53 +32,102 @@ impl Column {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bucket {
+    lo: i8,
+    hi: i8,
+    bands: [u8; 3],
+}
+
+impl Bucket {
+    const SILENT: Self = Self {
+        lo: 0,
+        hi: 0,
+        bands: [0; 3],
+    };
+
+    fn of(lo: f32, hi: f32, bands: [f32; 3]) -> Self {
+        let q = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+        Self {
+            lo: q(lo),
+            hi: q(hi),
+            bands: quantize_bands(bands),
+        }
+    }
+
+    fn merge(self, other: Self) -> Self {
+        Self {
+            lo: self.lo.min(other.lo),
+            hi: self.hi.max(other.hi),
+            bands: std::array::from_fn(|i| self.bands[i].max(other.bands[i])),
+        }
+    }
+
+    fn column(self) -> Column {
+        Column {
+            lo: f32::from(self.lo) / 127.0,
+            hi: f32::from(self.hi) / 127.0,
+            bands: self.bands.map(|b| f32::from(b) / 255.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Lane {
+    levels: Vec<Vec<Bucket>>,
+}
+
+impl Lane {
+    fn new(buckets: Vec<Bucket>) -> Self {
+        let mut levels = vec![buckets];
+        while let Some(last) = levels.last().filter(|l| l.len() >= STEP) {
+            let wider = (last.as_chunks::<STEP>().0.iter())
+                .map(|part| part.iter().copied().fold(part[0], Bucket::merge))
+                .collect();
+            levels.push(wider);
+        }
+        Self { levels }
+    }
+
+    fn buckets(&self) -> &[Bucket] {
+        &self.levels[0]
+    }
+
+    fn over(&self, mut a: usize, mut b: usize) -> Option<Bucket> {
+        let mut sum: Option<Bucket> = None;
+        let mut add = |part: &[Bucket]| {
+            sum = (part.iter().copied()).fold(sum, |sum, b| Some(sum.map_or(b, |s| s.merge(b))));
+        };
+        for level in &self.levels {
+            let (x, y) = (a.next_multiple_of(STEP), b / STEP * STEP);
+            if x >= y {
+                add(level.get(a..b)?);
+                break;
+            }
+            add(&level[a..x]);
+            add(&level[y..b]);
+            (a, b) = (x / STEP, y / STEP);
+        }
+        sum
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waveform {
-    pub per_second: u32,
-    pub start: f64,
-    pub peaks: Vec<(i8, i8)>,
-    pub bands: Vec<[u8; 3]>,
-    pub channels: u16,
-    pub channel_peaks: Vec<(i8, i8)>,
-    pub channel_bands: Vec<[u8; 3]>,
+    per_second: u32,
+    start: f64,
+    mixed: Lane,
+    channels: Vec<Lane>,
     pub sources: Vec<Waveform>,
 }
 
 impl Waveform {
-    pub fn range(&self, a: f64, b: f64) -> Option<(f32, f32)> {
-        let c = self.column(a, b)?;
-        Some((c.lo, c.hi))
+    pub fn channels(&self) -> usize {
+        self.channels.len()
     }
 
     pub fn column(&self, a: f64, b: f64) -> Option<Column> {
-        let (i, j) = self.buckets(a, b, self.peaks.len());
-        if i >= j {
-            return None;
-        }
-        let (lo, hi) = self.peaks[i..j]
-            .iter()
-            .fold((i8::MAX, i8::MIN), |(lo, hi), &(a, b)| {
-                (lo.min(a), hi.max(b))
-            });
-        let bands = self
-            .bands
-            .get(i..j)
-            .map(|slice| {
-                let peak = slice.iter().fold([0u8; 3], |acc, b| {
-                    [acc[0].max(b[0]), acc[1].max(b[1]), acc[2].max(b[2])]
-                });
-                [
-                    f32::from(peak[0]) / 255.0,
-                    f32::from(peak[1]) / 255.0,
-                    f32::from(peak[2]) / 255.0,
-                ]
-            })
-            .unwrap_or([0.0; 3]);
-        Some(Column {
-            lo: f32::from(lo) / 127.0,
-            hi: f32::from(hi) / 127.0,
-            bands,
-        })
+        self.read(&self.mixed, a, b)
     }
 
     pub fn channel_range(&self, channel: usize, a: f64, b: f64) -> Option<(f32, f32)> {
@@ -86,37 +136,7 @@ impl Waveform {
     }
 
     pub fn channel_column(&self, channel: usize, a: f64, b: f64) -> Option<Column> {
-        let ch = usize::from(self.channels);
-        if ch == 0 || channel >= ch {
-            return None;
-        }
-        let buckets = self.channel_peaks.len() / ch;
-        let (i, j) = self.buckets(a, b, buckets);
-        if i >= j {
-            return None;
-        }
-        let (lo, hi) = (i..j).fold((i8::MAX, i8::MIN), |(lo, hi), bucket| {
-            let (a, b) = self.channel_peaks[bucket * ch + channel];
-            (lo.min(a), hi.max(b))
-        });
-        let bands = if self.channel_bands.len() >= j * ch {
-            let peak = (i..j).fold([0u8; 3], |acc, bucket| {
-                let b = self.channel_bands[bucket * ch + channel];
-                [acc[0].max(b[0]), acc[1].max(b[1]), acc[2].max(b[2])]
-            });
-            [
-                f32::from(peak[0]) / 255.0,
-                f32::from(peak[1]) / 255.0,
-                f32::from(peak[2]) / 255.0,
-            ]
-        } else {
-            [0.0; 3]
-        };
-        Some(Column {
-            lo: f32::from(lo) / 127.0,
-            hi: f32::from(hi) / 127.0,
-            bands,
-        })
+        self.read(self.channels.get(channel)?, a, b)
     }
 
     pub fn channel_peak(&self, channel: usize, a: f64, b: f64) -> f32 {
@@ -125,11 +145,15 @@ impl Waveform {
             .unwrap_or(0.0)
     }
 
-    fn buckets(&self, a: f64, b: f64, len: usize) -> (usize, usize) {
+    fn read(&self, lane: &Lane, a: f64, b: f64) -> Option<Column> {
         let rate = f64::from(self.per_second);
         let i = ((a - self.start) * rate).floor().max(0.0) as usize;
-        let j = (((b - self.start) * rate).ceil().max(0.0) as usize).min(len);
-        (i, j)
+        let j = ((b - self.start) * rate).ceil().max(0.0) as usize;
+        let j = j.min(lane.buckets().len());
+        (i < j)
+            .then(|| lane.over(i, j))
+            .flatten()
+            .map(Bucket::column)
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -157,20 +181,17 @@ impl Waveform {
     }
 
     fn own_bytes(&self) -> Vec<u8> {
-        let pairs = self.peaks.len() + self.channel_peaks.len();
-        let bands = self.bands.len() + self.channel_bands.len();
-        let mut out = Vec::with_capacity(16 + pairs * 2 + bands * 3);
+        let mixed = self.mixed.buckets();
+        let parts: Vec<Bucket> = (mixed.iter().copied())
+            .chain((0..mixed.len()).flat_map(|k| self.channels.iter().map(move |c| c.buckets()[k])))
+            .collect();
+        let mut out = Vec::with_capacity(16 + parts.len() * 5);
         out.extend_from_slice(&self.per_second.to_le_bytes());
-        out.extend_from_slice(&self.channels.to_le_bytes());
+        out.extend_from_slice(&(self.channels.len() as u16).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&self.start.to_le_bytes());
-        for &(lo, hi) in self.peaks.iter().chain(&self.channel_peaks) {
-            out.push(lo as u8);
-            out.push(hi as u8);
-        }
-        for b in self.bands.iter().chain(&self.channel_bands) {
-            out.extend_from_slice(b);
-        }
+        out.extend(parts.iter().flat_map(|b| [b.lo as u8, b.hi as u8]));
+        out.extend(parts.iter().flat_map(|b| b.bands));
         out
     }
 
@@ -178,33 +199,30 @@ impl Waveform {
         if b.len() < 16 {
             return None;
         }
-        let channels = u16::from_le_bytes(b[4..6].try_into().ok()?);
-        let ch = usize::from(channels);
+        let ch = usize::from(u16::from_le_bytes(b[4..6].try_into().ok()?));
         let stride = 5 * (1 + ch);
         let body = &b[16..];
         if ch == 0 || !body.len().is_multiple_of(stride) {
             return None;
         }
         let buckets = body.len() / stride;
-        let peak_bytes = buckets * (1 + ch) * 2;
-        let (peak_raw, band_raw) = body.split_at(peak_bytes);
-        let pairs: Vec<(i8, i8)> = peak_raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&[lo, hi]| (lo as i8, hi as i8))
+        let (peaks, bands) = body.split_at(buckets * (1 + ch) * 2);
+        let parts: Vec<Bucket> = (peaks.as_chunks::<2>().0.iter())
+            .zip(bands.as_chunks::<3>().0)
+            .map(|(&[lo, hi], &bands)| Bucket {
+                lo: lo as i8,
+                hi: hi as i8,
+                bands,
+            })
             .collect();
-        let band_all: Vec<[u8; 3]> = band_raw.as_chunks::<3>().0.to_vec();
-        let (peaks, channel_peaks) = pairs.split_at(buckets);
-        let (bands, channel_bands) = band_all.split_at(buckets);
+        let (mixed, each) = parts.split_at(buckets);
         Some(Self {
             per_second: u32::from_le_bytes(b[0..4].try_into().ok()?),
             start: f64::from_le_bytes(b[8..16].try_into().ok()?),
-            peaks: peaks.to_vec(),
-            bands: bands.to_vec(),
-            channels,
-            channel_peaks: channel_peaks.to_vec(),
-            channel_bands: channel_bands.to_vec(),
+            mixed: Lane::new(mixed.to_vec()),
+            channels: (0..ch)
+                .map(|c| Lane::new(each.iter().skip(c).step_by(ch).copied().collect()))
+                .collect(),
             sources: Vec::new(),
         })
     }
@@ -218,11 +236,8 @@ pub fn sources(path: &Path, streams: usize, per_second: u32) -> Vec<Waveform> {
     let silent = Waveform {
         per_second,
         start: 0.0,
-        peaks: Vec::new(),
-        bands: Vec::new(),
-        channels: 1,
-        channel_peaks: Vec::new(),
-        channel_bands: Vec::new(),
+        mixed: Lane::new(Vec::new()),
+        channels: vec![Lane::new(Vec::new())],
         sources: Vec::new(),
     };
     (0..streams as u32)
@@ -308,20 +323,17 @@ fn build(path: &Path, ordinal: u32, per_second: u32, want: Option<u16>) -> Resul
         &mut frame::Audio::empty(),
         handle,
     )?;
-    let channels = held.unwrap_or(1);
-    let (peaks, bands) = acc.finish();
-    let (mut channel_peaks, mut channel_bands) = ch_acc.map(|c| c.finish()).unwrap_or_default();
-    let need = peaks.len() * usize::from(channels);
-    channel_peaks.resize(need, (0, 0));
-    channel_bands.resize(need, [0; 3]);
+    let mixed = acc.finish();
+    let mut channels = ch_acc.map(|c| c.finish()).unwrap_or_default();
+    channels.resize(usize::from(held.unwrap_or(1)), Vec::new());
+    for c in &mut channels {
+        c.resize(mixed.len(), Bucket::SILENT);
+    }
     Ok(Waveform {
         per_second,
         start: start.unwrap_or(0.0),
-        peaks,
-        bands,
-        channels,
-        channel_peaks,
-        channel_bands,
+        mixed: Lane::new(mixed),
+        channels: channels.into_iter().map(Lane::new).collect(),
         sources: Vec::new(),
     })
 }
@@ -404,8 +416,7 @@ struct Accumulator {
     hi: f32,
     band: [f32; 3],
     filter: Crossover,
-    peaks: Vec<(i8, i8)>,
-    bands: Vec<[u8; 3]>,
+    buckets: Vec<Bucket>,
 }
 
 impl Accumulator {
@@ -418,8 +429,7 @@ impl Accumulator {
             hi: 0.0,
             band: [0.0; 3],
             filter: Crossover::new(48_000),
-            peaks: Vec::new(),
-            bands: Vec::new(),
+            buckets: Vec::new(),
         }
     }
 
@@ -440,7 +450,7 @@ impl Accumulator {
     fn push(&mut self, samples: &[f32]) {
         for &s in samples {
             let b = self.bucket(self.n);
-            while self.peaks.len() < b {
+            while self.buckets.len() < b {
                 self.flush();
             }
             self.lo = self.lo.min(s);
@@ -454,24 +464,21 @@ impl Accumulator {
     }
 
     fn flush(&mut self) {
-        let q = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
-        self.peaks.push((q(self.lo), q(self.hi)));
-        self.bands.push(quantize_bands(self.band));
+        self.buckets.push(Bucket::of(self.lo, self.hi, self.band));
         self.lo = 0.0;
         self.hi = 0.0;
         self.band = [0.0; 3];
     }
 
-    fn finish(mut self) -> (Vec<(i8, i8)>, Vec<[u8; 3]>) {
-        if self.n > 0 && self.peaks.len() <= self.bucket(self.n - 1) {
+    fn finish(mut self) -> Vec<Bucket> {
+        if self.n > 0 && self.buckets.len() <= self.bucket(self.n - 1) {
             self.flush();
         }
-        (self.peaks, self.bands)
+        self.buckets
     }
 }
 
 struct ChannelAccum {
-    channels: usize,
     per_second: u32,
     rate: u32,
     n: u64,
@@ -479,15 +486,13 @@ struct ChannelAccum {
     hi: Vec<f32>,
     band: Vec<[f32; 3]>,
     filters: Vec<Crossover>,
-    peaks: Vec<(i8, i8)>,
-    bands: Vec<[u8; 3]>,
+    buckets: Vec<Vec<Bucket>>,
 }
 
 impl ChannelAccum {
     fn new(per_second: u32, channels: usize) -> Self {
         let channels = channels.max(1);
         Self {
-            channels,
             per_second: per_second.max(1),
             rate: 48_000,
             n: 0,
@@ -495,8 +500,7 @@ impl ChannelAccum {
             hi: vec![0.0; channels],
             band: vec![[0.0; 3]; channels],
             filters: vec![Crossover::new(48_000); channels],
-            peaks: Vec::new(),
-            bands: Vec::new(),
+            buckets: vec![Vec::new(); channels],
         }
     }
 
@@ -519,10 +523,9 @@ impl ChannelAccum {
     }
 
     fn push(&mut self, samples: &[f32]) {
-        let ch = self.channels;
-        for frame in samples.chunks_exact(ch) {
+        for frame in samples.chunks_exact(self.buckets.len()) {
             let b = self.bucket(self.n);
-            while self.peaks.len() < b * ch {
+            while self.buckets[0].len() < b {
                 self.flush();
             }
             for (c, &s) in frame.iter().enumerate() {
@@ -538,21 +541,19 @@ impl ChannelAccum {
     }
 
     fn flush(&mut self) {
-        let q = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
-        for c in 0..self.channels {
-            self.peaks.push((q(self.lo[c]), q(self.hi[c])));
-            self.bands.push(quantize_bands(self.band[c]));
+        for (c, buckets) in self.buckets.iter_mut().enumerate() {
+            buckets.push(Bucket::of(self.lo[c], self.hi[c], self.band[c]));
             self.lo[c] = 0.0;
             self.hi[c] = 0.0;
             self.band[c] = [0.0; 3];
         }
     }
 
-    fn finish(mut self) -> (Vec<(i8, i8)>, Vec<[u8; 3]>) {
-        if self.n > 0 && self.peaks.len() <= self.bucket(self.n - 1) * self.channels {
+    fn finish(mut self) -> Vec<Vec<Bucket>> {
+        if self.n > 0 && self.buckets[0].len() <= self.bucket(self.n - 1) {
             self.flush();
         }
-        (self.peaks, self.bands)
+        self.buckets
     }
 }
 
@@ -611,16 +612,26 @@ mod tests {
         assert!(bass > 0.85, "bass={bass}");
     }
 
+    fn lane(buckets: &[(i8, i8, [u8; 3])]) -> Lane {
+        Lane::new(
+            (buckets
+                .iter()
+                .copied()
+                .map(|(lo, hi, bands)| Bucket { lo, hi, bands }))
+            .collect(),
+        )
+    }
+
     #[test]
     fn vcw4_roundtrips_peaks_bands_and_sources() {
         let child = Waveform {
             per_second: 100,
             start: 0.25,
-            peaks: vec![(-50, 80), (-120, 127)],
-            bands: vec![[10, 40, 200], [240, 80, 15]],
-            channels: 2,
-            channel_peaks: vec![(-50, 80), (-10, 20), (-120, 127), (-60, 60)],
-            channel_bands: vec![[10, 40, 200], [5, 10, 30], [240, 80, 15], [100, 90, 80]],
+            mixed: lane(&[(-50, 80, [10, 40, 200]), (-120, 127, [240, 80, 15])]),
+            channels: vec![
+                lane(&[(-50, 80, [10, 40, 200]), (-120, 127, [240, 80, 15])]),
+                lane(&[(-10, 20, [5, 10, 30]), (-60, 60, [100, 90, 80])]),
+            ],
             sources: Vec::new(),
         };
         let parent = Waveform {
@@ -640,11 +651,11 @@ mod tests {
         let w = Waveform {
             per_second: 10,
             start: 0.0,
-            peaks: vec![(-64, 32), (-16, 127)],
-            bands: vec![[255, 0, 51], [0, 204, 102]],
-            channels: 2,
-            channel_peaks: vec![(-64, 32), (-10, 10), (-16, 127), (-20, 40)],
-            channel_bands: vec![[255, 0, 51], [10, 20, 30], [0, 204, 102], [40, 50, 60]],
+            mixed: lane(&[(-64, 32, [255, 0, 51]), (-16, 127, [0, 204, 102])]),
+            channels: vec![
+                lane(&[(-64, 32, [255, 0, 51]), (-16, 127, [0, 204, 102])]),
+                lane(&[(-10, 10, [10, 20, 30]), (-20, 40, [40, 50, 60])]),
+            ],
             sources: Vec::new(),
         };
         let mono = w.column(0.0, 0.2).unwrap();

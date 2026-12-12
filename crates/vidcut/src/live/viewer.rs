@@ -469,7 +469,10 @@ impl Live {
             .collect();
         let free: Vec<String> = parts
             .iter()
-            .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
+            .filter(|id| {
+                p.find_clip(id)
+                    .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+            })
             .cloned()
             .collect();
         let floor = free
@@ -1462,13 +1465,11 @@ impl Live {
             })
             .transpose()?;
         let clear_ranges = ranges.is_none() && (clips.is_some() || cues.is_some());
-        if let Some(mut c) = clips {
-            c.dedup();
-            self.selection.clips = c;
+        if let Some(c) = clips {
+            self.selection.clips = c.into();
         }
-        if let Some(mut c) = cues {
-            c.dedup();
-            self.selection.cues = c;
+        if let Some(c) = cues {
+            self.selection.cues = c.into();
         }
         if let Some(m) = media {
             self.selection.media = m.to_vec();

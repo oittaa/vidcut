@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{
@@ -6,6 +6,7 @@ use crate::model::{
     SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::request::SubtitleTimeBase;
+use crate::shared::SharedVec;
 use crate::subtitles::{self, Read, Timed};
 
 pub const DEFAULT_SECS: f64 = 3.0;
@@ -56,6 +57,24 @@ fn find(p: &Project, id: &str) -> Result<(usize, usize)> {
         .ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
+pub(crate) fn places<'a>(p: &Project, ids: &'a [String]) -> HashMap<&'a str, (usize, usize)> {
+    let wanted: HashSet<&'a str> = ids.iter().map(String::as_str).collect();
+    let mut at = HashMap::new();
+    for (ti, t) in p.subtitles.iter().enumerate() {
+        for (ci, c) in t.cues.iter().enumerate() {
+            if let Some(&id) = wanted.get(c.id.as_str()) {
+                at.entry(id).or_insert((ti, ci));
+            }
+        }
+    }
+    at
+}
+
+fn find_in(places: &HashMap<&str, (usize, usize)>, id: &str) -> Result<(usize, usize)> {
+    let at = places.get(id).copied();
+    at.ok_or_else(|| Error::not_found(format!("no cue {id}")))
+}
+
 pub(crate) fn insert_track_at(p: &mut Project, at: usize, track: SubtitleTrack) -> usize {
     let at = at.min(p.subtitles.len());
     p.subtitles.insert(at, track);
@@ -67,6 +86,80 @@ pub(crate) fn place_cue(t: &mut SubtitleTrack, cue: Cue) {
     let key = (cue.start, cue.end());
     let at = t.cues.partition_point(|c| (c.start, c.end()) <= key);
     t.cues.insert(at, cue);
+}
+
+pub(crate) fn place_cues(t: &mut SubtitleTrack, cues: Vec<Cue>) {
+    if !cues.is_empty() {
+        t.cues.extend(cues);
+        t.sort();
+    }
+}
+
+struct Row {
+    cues: BTreeMap<(i64, i64, i64), Cue>,
+    longest: i64,
+    before: i64,
+    after: i64,
+}
+
+impl Row {
+    fn take(t: &mut SubtitleTrack) -> Self {
+        let mut row = Self {
+            cues: BTreeMap::new(),
+            longest: 0,
+            before: 0,
+            after: 0,
+        };
+        for c in std::mem::take(&mut t.cues) {
+            row.put(c);
+        }
+        row
+    }
+
+    fn back(self, t: &mut SubtitleTrack) {
+        t.cues = self.cues.into_values().collect::<Vec<_>>().into();
+    }
+
+    fn put(&mut self, c: Cue) {
+        self.after += 1;
+        self.longest = self.longest.max(c.duration);
+        self.cues.insert((c.start, c.end(), self.after), c);
+    }
+
+    fn put_first(&mut self, c: Cue) {
+        self.before -= 1;
+        self.cues.insert((c.start, c.end(), self.before), c);
+    }
+
+    fn clear(&mut self, p: &mut Project, from: i64, to: i64) {
+        let least = (from - self.longest).min(to);
+        let near = self
+            .cues
+            .range((least, i64::MIN, i64::MIN)..(to, i64::MIN, i64::MIN));
+        let hit: Vec<_> = near.map(|(&at, _)| at).filter(|at| at.1 > from).collect();
+        for at in hit {
+            let Some(mut c) = self.cues.remove(&at) else {
+                continue;
+            };
+            match (at.0 < from, at.1 > to) {
+                (false, false) => {}
+                (false, true) => {
+                    let end = c.end();
+                    retime(&mut c, to, end);
+                    self.put_first(c);
+                }
+                (true, on) => {
+                    if on {
+                        let right = halve(p, &mut c, to);
+                        self.put(right);
+                    }
+                    let start = c.start;
+                    retime(&mut c, start, from);
+                    self.put(c);
+                }
+            }
+        }
+    }
 }
 
 pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
@@ -611,16 +704,9 @@ pub fn set_cue(
                 c.words.clear();
             }
         }
-        None if c.has_times() => {
-            let previous = c.words.clone();
-            let shifted = clamped(&c.times(), s - c.start, e - s);
-            c.words = store_times(&shifted, &previous);
-        }
-        None => {}
+        None => retime_words(c, s, e),
     }
-    c.move_keys(c.start - s);
-    c.start = s;
-    c.duration = e - s;
+    moved(c, s, e);
     if let Some(pl) = place {
         c.place = pl;
     }
@@ -628,18 +714,30 @@ pub fn set_cue(
     Ok(how)
 }
 
-fn take(p: &mut Project, ids: &[String]) -> Result<Vec<(usize, Cue)>> {
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    for id in ids {
-        if !seen.insert(id.as_str()) {
-            continue;
-        }
-        let (ti, _) = find(p, id)?;
-        unlocked(p, ti)?;
-        found.push((ti, id.clone()));
+fn retime_words(c: &mut Cue, s: i64, e: i64) {
+    if c.has_times() {
+        let shifted = clamped(&c.times(), s - c.start, e - s);
+        c.words = store_times(&shifted, &c.words);
     }
-    let doomed: HashSet<&str> = found.iter().map(|(_, id)| id.as_str()).collect();
+}
+
+fn moved(c: &mut Cue, s: i64, e: i64) {
+    c.move_keys(c.start - s);
+    c.start = s;
+    c.duration = e - s;
+}
+
+fn retime(c: &mut Cue, s: i64, e: i64) {
+    retime_words(c, s, e);
+    moved(c, s, e);
+}
+
+fn take(p: &mut Project, ids: &[String]) -> Result<Vec<(usize, Cue)>> {
+    let at = places(p, ids);
+    for id in ids {
+        unlocked(p, find_in(&at, id)?.0)?;
+    }
+    let doomed: HashSet<&str> = at.into_keys().collect();
     let mut taken = Vec::new();
     for (ti, t) in p.subtitles.iter_mut().enumerate() {
         let (out, keep): (Vec<Cue>, Vec<Cue>) = std::mem::take(&mut t.cues)
@@ -670,8 +768,9 @@ pub fn move_cues(
         None => None,
     };
     let mut first = i64::MAX;
+    let at = places(p, ids);
     for id in ids {
-        let (ti, ci) = find(p, id)?;
+        let (ti, ci) = find_in(&at, id)?;
         first = first.min(p.subtitles[ti].cues[ci].start);
     }
     let delta = match (by, to) {
@@ -683,9 +782,13 @@ pub fn move_cues(
     if first + delta < 0 {
         return Err(Error::invalid("the cues would start before 0"));
     }
+    let mut landing: BTreeMap<usize, Vec<Cue>> = BTreeMap::new();
     for (ti, mut c) in take(p, ids)? {
         c.start += delta;
-        place_cue(&mut p.subtitles[dest.unwrap_or(ti)], c);
+        landing.entry(dest.unwrap_or(ti)).or_default().push(c);
+    }
+    for (ti, cues) in landing {
+        place_cues(&mut p.subtitles[ti], cues);
     }
     Ok(())
 }
@@ -694,9 +797,10 @@ pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Vec<TrackCue>> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to copy"));
     }
+    let at = places(p, ids);
     ids.iter()
         .map(|id| {
-            let (ti, ci) = find(p, id)?;
+            let (ti, ci) = find_in(&at, id)?;
             let t = &p.subtitles[ti];
             Ok(TrackCue {
                 track: t.id.clone(),
@@ -719,33 +823,12 @@ fn paste_track(p: &mut Project, from: &str) -> usize {
     add_shown_track(p, None)
 }
 
-pub(crate) fn overwrite(p: &mut Project, ti: usize, from: i64, to: i64) -> Result<()> {
-    let hit: Vec<(String, i64, i64)> = p.subtitles[ti]
-        .cues
-        .iter()
-        .filter(|c| c.start < to && c.end() > from)
-        .map(|c| (c.id.clone(), c.start, c.end()))
-        .collect();
-    let mut gone = Vec::new();
-    for (id, start, end) in hit {
-        match (start < from, end > to) {
-            (false, false) => gone.push(id),
-            (true, false) => {
-                set_cue(p, &id, None, None, Some(from), None, None)?;
-            }
-            (false, true) => {
-                set_cue(p, &id, None, Some(to), None, None, None)?;
-            }
-            (true, true) => {
-                split_cue(p, &id, to)?;
-                set_cue(p, &id, None, None, Some(from), None, None)?;
-            }
-        }
+pub(crate) fn overwrite(p: &mut Project, ti: usize, parts: impl IntoIterator<Item = (i64, i64)>) {
+    let mut row = Row::take(&mut p.subtitles[ti]);
+    for (from, to) in parts {
+        row.clear(p, from, to);
     }
-    if !gone.is_empty() {
-        remove_cues(p, &gone)?;
-    }
-    Ok(())
+    row.back(&mut p.subtitles[ti]);
 }
 
 pub fn paste_cues(p: &mut Project, cues: &[TrackCue], at: i64) -> Result<Vec<String>> {
@@ -756,17 +839,22 @@ pub fn paste_cues(p: &mut Project, cues: &[TrackCue], at: i64) -> Result<Vec<Str
         return Err(Error::invalid("a cue can't start before 0"));
     }
     let mut ids = Vec::new();
+    let mut rows: HashMap<usize, Row> = HashMap::new();
     for c in cues {
         let ti = paste_track(p, &c.track);
         unlocked(p, ti)?;
         let start = at + c.cue.start - first;
-        overwrite(p, ti, start, start + c.cue.duration)?;
+        let row = (rows.entry(ti)).or_insert_with(|| Row::take(&mut p.subtitles[ti]));
+        row.clear(p, start, start + c.cue.duration);
         let id = p.alloc_cue_id();
         let mut cue = c.cue.clone();
         cue.id = id.clone();
         cue.start = start;
-        place_cue(&mut p.subtitles[ti], cue);
+        row.put(cue);
         ids.push(id);
+    }
+    for (ti, row) in rows {
+        row.back(&mut p.subtitles[ti]);
     }
     Ok(ids)
 }
@@ -775,26 +863,26 @@ pub fn remove_cues(p: &mut Project, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to remove"));
     }
-    for id in ids {
-        let (ti, _) = find(p, id)?;
-        unlocked(p, ti)?;
-    }
     take(p, ids).map(drop)
 }
 
 pub fn cut_all(p: &mut Project, at: i64) {
-    let across: Vec<String> = p
-        .subtitles
-        .iter()
-        .filter(|t| !t.locked)
-        .flat_map(|t| &t.cues)
-        .filter(|c| c.start < at && at < c.end())
-        .map(|c| c.id.clone())
-        .collect();
-    for id in across {
-        if let Some((ti, ci)) = p.find_cue(&id) {
-            split(p, ti, ci, at);
+    for ti in 0..p.subtitles.len() {
+        let t = &p.subtitles[ti];
+        if t.locked {
+            continue;
         }
+        let across: Vec<usize> = (t.cues.iter().enumerate())
+            .filter(|(_, c)| c.start < at && at < c.end())
+            .map(|(ci, _)| ci)
+            .collect();
+        let mut rights = Vec::new();
+        for ci in across {
+            let mut left = p.subtitles[ti].cues[ci].clone();
+            rights.push(halve(p, &mut left, at));
+            p.subtitles[ti].cues[ci] = left;
+        }
+        place_cues(&mut p.subtitles[ti], rights);
     }
 }
 
@@ -809,33 +897,35 @@ pub fn split_cue(p: &mut Project, id: &str, at: i64) -> Result<String> {
             c.end()
         )));
     }
-    Ok(split(p, ti, ci, at))
+    let mut left = c.clone();
+    let right = halve(p, &mut left, at);
+    let id = right.id.clone();
+    let t = &mut p.subtitles[ti];
+    t.cues[ci] = left;
+    place_cue(t, right);
+    Ok(id)
 }
 
-fn split(p: &mut Project, ti: usize, ci: usize, at: i64) -> String {
-    let c = &p.subtitles[ti].cues[ci];
-    let mut right = c.clone();
+fn halve(p: &mut Project, left: &mut Cue, at: i64) -> Cue {
+    let mut right = left.clone();
+    right.id = p.alloc_cue_id();
     right.duration = right.end() - at;
-    right.words = store_times(&clamped(&c.times(), at - c.start, right.duration), &c.words);
-    right.move_keys(c.start - at);
+    let times = clamped(&left.times(), at - left.start, right.duration);
+    right.words = store_times(&times, &left.words);
+    right.move_keys(left.start - at);
     right.start = at;
-    let new_id = p.alloc_cue_id();
-    right.id = new_id.clone();
-    let t = &mut p.subtitles[ti];
-    let left = &mut t.cues[ci];
     left.duration = at - left.start;
-    let previous = left.words.clone();
     let shifted = clamped(&left.times(), 0, left.duration);
-    left.words = store_times(&shifted, &previous);
-    place_cue(t, right);
-    new_id
+    left.words = store_times(&shifted, &left.words);
+    right
 }
 
 pub fn join_cues(p: &mut Project, ids: &[String]) -> Result<String> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
+    let all = places(p, ids);
     for id in ids {
-        let at = find(p, id)?;
+        let at = find_in(&all, id)?;
         if seen.insert(at) {
             found.push(at);
         }
@@ -1017,9 +1107,11 @@ pub fn import(
     let ti = match existing {
         Some(ti) => {
             unlocked(p, ti)?;
-            for &(_, (s, duration)) in &kept {
-                overwrite(p, ti, s, s + duration)?;
-            }
+            overwrite(
+                p,
+                ti,
+                kept.iter().map(|&(_, (s, duration))| (s, s + duration)),
+            );
             ti
         }
         None => {
@@ -1035,6 +1127,7 @@ pub fn import(
             ti
         }
     };
+    let mut cues = Vec::new();
     for (c, (s, duration)) in kept {
         let text = subtitles::normalize(&c.text);
         let words = c
@@ -1045,22 +1138,20 @@ pub fn import(
         let id = p.alloc_cue_id();
         let speaker = c.speaker.as_deref().map(|n| p.speakers.key_for(n));
         let style = read_style(&p.subtitles[ti].style, c.place, c.style);
-        place_cue(
-            &mut p.subtitles[ti],
-            Cue {
-                id,
-                start: s,
-                duration,
-                words: store_times(&fitted(&text, duration, words), &[]),
-                text,
-                place: c.place,
-                speaker,
-                color: None,
-                style,
-                picture: None,
-            },
-        );
+        cues.push(Cue {
+            id,
+            start: s,
+            duration,
+            words: store_times(&fitted(&text, duration, words), &[]),
+            text,
+            place: c.place,
+            speaker,
+            color: None,
+            style,
+            picture: None,
+        });
     }
+    place_cues(&mut p.subtitles[ti], cues);
     imported.track = Some(p.subtitles[ti].id.clone());
     Ok(imported)
 }
@@ -1111,53 +1202,187 @@ pub fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
         }
         let mut kept = Vec::with_capacity(t.cues.len());
         for c in std::mem::take(&mut t.cues) {
-            let images: Vec<Option<i64>> = (c.start..=c.end()).map(&map).collect();
-            let mut runs: Vec<(i64, i64)> = Vec::new();
-            let mut frames: Vec<i64> = Vec::new();
-            for w in images.windows(2) {
-                match (w[0], w[1]) {
-                    (None, _) => runs.extend(runs_of(std::mem::take(&mut frames))),
-                    (Some(x), next) if next != Some(x) => frames.push(x),
-                    _ => {}
-                }
-            }
-            runs.extend(runs_of(frames));
-            let landed: Vec<Option<i64>> = c
-                .times()
-                .iter()
-                .map(|w| {
-                    let from = (*w as usize).min(images.len() - 1);
-                    images[from..images.len() - 1].iter().find_map(|x| *x)
-                })
-                .collect();
-            for (k, (s, e)) in runs.into_iter().enumerate() {
-                let mut piece = c.clone();
-                piece.start = s.max(0);
-                piece.duration = e - piece.start;
-                if piece.duration < 1 {
-                    continue;
-                }
-                let at: Vec<i64> = landed
-                    .iter()
-                    .map(|l| l.map_or(piece.duration - 1, |x| x - piece.start))
-                    .collect();
-                piece.words = store_times(&clamped(&at, 0, piece.duration), &c.words);
-                let from = images.iter().position(|x| *x == Some(s)).unwrap_or(0) as i64;
-                piece.move_keys(s - piece.start - from);
-                if k == 0 {
-                    kept.push(piece);
-                } else {
-                    extra.push((ti, piece));
-                }
-            }
+            let (first, rest) = mapped(&c, &map);
+            kept.extend(first);
+            extra.extend(rest.into_iter().map(|c| (ti, c)));
         }
         t.cues = kept.into();
         t.sort();
     }
+    placed_extra(p, extra);
+}
+
+pub fn shifted(p: &mut Project, map: impl Fn(i64) -> i64) {
+    for t in p.subtitles.iter_mut().filter(|t| !t.locked) {
+        t.cues.iter_mut().for_each(|c| c.start = map(c.start));
+        t.sort();
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Cuts(Vec<Open>);
+
+#[derive(Debug)]
+struct Open {
+    ends: Vec<usize>,
+    over: BTreeSet<usize>,
+    gone: BTreeSet<usize>,
+    made: Vec<Cue>,
+    cut: bool,
+}
+
+impl Cuts {
+    pub fn cut(&mut self, p: &mut Project, (a, b): (i64, i64)) {
+        if a < b {
+            self.part(p, (a, b));
+        }
+    }
+
+    pub fn split(&mut self, p: &mut Project, at: i64) {
+        self.part(p, (at, at));
+    }
+
+    fn part(&mut self, p: &mut Project, span: (i64, i64)) {
+        if self.0.is_empty() {
+            self.0 = p.subtitles.iter().map(Open::of).collect();
+        }
+        for (ti, open) in self.0.iter_mut().enumerate() {
+            if p.subtitles[ti].locked {
+                continue;
+            }
+            for mut c in open.part(&mut p.subtitles[ti].cues, span) {
+                c.id = p.alloc_cue_id();
+                open.made.push(c);
+            }
+        }
+    }
+
+    pub fn settle(self, p: &mut Project) {
+        for (t, open) in p.subtitles.iter_mut().zip(self.0) {
+            if !open.cut {
+                continue;
+            }
+            let mut at = 0..;
+            (t.cues).retain(|_| at.next().is_none_or(|k| !open.gone.contains(&k)));
+            t.cues.extend(open.made);
+            t.sort();
+        }
+    }
+}
+
+impl Open {
+    fn of(t: &SubtitleTrack) -> Self {
+        let mut ends: Vec<usize> = (0..t.cues.len()).collect();
+        ends.sort_by_key(|&k| t.cues[k].end());
+        Self {
+            ends,
+            over: BTreeSet::new(),
+            gone: BTreeSet::new(),
+            made: Vec::new(),
+            cut: false,
+        }
+    }
+
+    fn part(&mut self, cues: &mut SharedVec<Cue>, (a, b): (i64, i64)) -> Vec<Cue> {
+        while let Some(k) = self.ends.pop_if(|k| cues[*k].end() > a) {
+            self.over.insert(k);
+        }
+        self.over.retain(|&k| cues[k].start < b);
+        let ends_after = |k: &usize| cues[*k].end() > a;
+        let mut hit: Vec<usize> = self.over.iter().copied().filter(ends_after).collect();
+        hit.sort_by_key(|&k| (cues[k].start, cues[k].end()));
+        self.cut |= !hit.is_empty();
+        let mut made = Vec::new();
+        for k in hit {
+            let (first, rest) = sliced(&cues[k], (a, b));
+            match first {
+                Some(c) => cues[k] = c,
+                None => {
+                    self.over.remove(&k);
+                    self.gone.insert(k);
+                }
+            }
+            made.extend(rest);
+        }
+        made
+    }
+}
+
+fn sliced(c: &Cue, (a, b): (i64, i64)) -> (Option<Cue>, Option<Cue>) {
+    let times = c.times();
+    let piece = |s: i64, e: i64| {
+        let landed = |w: &i64| {
+            let t = match c.start + w {
+                t if (a..b).contains(&t) => b,
+                t => t,
+            };
+            if t < c.end() { t - s } else { e - s - 1 }
+        };
+        (s < e).then(|| {
+            let mut piece = c.clone();
+            piece.start = s;
+            piece.duration = e - s;
+            let landed: Vec<i64> = times.iter().map(landed).collect();
+            piece.words = store_times(&clamped(&landed, 0, e - s), &c.words);
+            piece.move_keys(c.start - s);
+            piece
+        })
+    };
+    let (left, right) = (piece(c.start, a), piece(b, c.end()));
+    match left {
+        Some(_) => (left, right),
+        None => (right, None),
+    }
+}
+
+fn placed_extra(p: &mut Project, extra: Vec<(usize, Cue)>) {
     for (ti, mut c) in extra {
         c.id = p.alloc_cue_id();
         place_cue(&mut p.subtitles[ti], c);
     }
+}
+
+fn mapped(c: &Cue, map: impl Fn(i64) -> Option<i64>) -> (Option<Cue>, Vec<Cue>) {
+    let images: Vec<Option<i64>> = (c.start..=c.end()).map(map).collect();
+    let mut runs: Vec<(i64, i64)> = Vec::new();
+    let mut frames: Vec<i64> = Vec::new();
+    for w in images.windows(2) {
+        match (w[0], w[1]) {
+            (None, _) => runs.extend(runs_of(std::mem::take(&mut frames))),
+            (Some(x), next) if next != Some(x) => frames.push(x),
+            _ => {}
+        }
+    }
+    runs.extend(runs_of(frames));
+    let landed: Vec<Option<i64>> = c
+        .times()
+        .iter()
+        .map(|w| {
+            let from = (*w as usize).min(images.len() - 1);
+            images[from..images.len() - 1].iter().find_map(|x| *x)
+        })
+        .collect();
+    let (mut first, mut rest) = (None, Vec::new());
+    for (k, (s, e)) in runs.into_iter().enumerate() {
+        let mut piece = c.clone();
+        piece.start = s.max(0);
+        piece.duration = e - piece.start;
+        if piece.duration < 1 {
+            continue;
+        }
+        let at: Vec<i64> = landed
+            .iter()
+            .map(|l| l.map_or(piece.duration - 1, |x| x - piece.start))
+            .collect();
+        piece.words = store_times(&clamped(&at, 0, piece.duration), &c.words);
+        let from = images.iter().position(|x| *x == Some(s)).unwrap_or(0) as i64;
+        piece.move_keys(s - piece.start - from);
+        match k {
+            0 => first = Some(piece),
+            _ => rest.push(piece),
+        }
+    }
+    (first, rest)
 }
 
 #[cfg(test)]

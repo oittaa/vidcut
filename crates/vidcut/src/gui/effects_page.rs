@@ -2061,7 +2061,7 @@ impl Workspace {
             Some(comp) => {
                 let mut q = p.clone();
                 if let Some((ti, ci)) = q.find_clip(&c.id) {
-                    let x = &mut q.tracks[ti].clips[ci];
+                    let mut x = q.tracks.clip_mut(ti, ci);
                     x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
                 }
                 vidcut_core::render::node_output(&q, &c.id, node)

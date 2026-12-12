@@ -2556,7 +2556,7 @@ impl Live {
                         && let Ok(clips) =
                             serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
                     {
-                        self.selection.clips = clips;
+                        self.selection.clips = clips.into();
                     }
                 }
                 Request::EditDeleteRanges { .. } if !r.dry_run => {

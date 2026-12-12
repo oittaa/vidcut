@@ -302,7 +302,8 @@ mod tests {
         assert!(matches!(e3.kind, EffectKind::Vignette(_)));
         let before_swap = grade::copy(&p, &g1, 1).unwrap();
         let (ti, ci) = p.find_clip(&c2).unwrap();
-        p.tracks[ti].clips[ci]
+        p.tracks
+            .content_mut(ti, ci)
             .picture
             .as_mut()
             .unwrap()

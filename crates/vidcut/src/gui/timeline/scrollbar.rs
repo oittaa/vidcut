@@ -161,7 +161,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
     );
     let tile_h = inner.height();
     for ti in p.tracks_of(TrackKind::Video) {
-        let track = &p.tracks[ti];
+        let track = p.tracks.at(ti);
         for c in &track.clips {
             if !c.video {
                 continue;
@@ -202,12 +202,10 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
 
 fn topmost_video_at(p: &Project, frame: i64) -> Option<&Clip> {
     for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
-        let track = &p.tracks[ti];
-        if let Some(ci) = track.clip_at(frame) {
-            let c = &track.clips[ci];
-            if c.video && c.enabled {
-                return Some(c);
-            }
+        let track = p.tracks.at(ti);
+        let c = track.clips.under(frame).filter(|c| c.video && c.enabled);
+        if c.is_some() {
+            return c;
         }
     }
     None

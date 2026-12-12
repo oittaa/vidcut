@@ -400,7 +400,7 @@ pub fn timeline(
     let clips = p
         .tracks
         .iter()
-        .flat_map(|t| &t.clips)
+        .flat_map(|t| t.clips)
         .filter(|c| otio::exported(c, a, b))
         .count();
     let mut summary = json!({
@@ -1905,7 +1905,7 @@ pub fn prepare(
         let from = a - plan.lead;
         let heard =
             |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
-        offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
+        offline = p.offline_in(p.tracks.iter().flat_map(|t| t.clips).filter(heard));
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
             None => p.start_tc(),
@@ -2045,7 +2045,10 @@ fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
 
 pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
     let mut decoder = None;
-    for m in &mut p.media {
+    for id in ids {
+        let Some(m) = p.media.get_mut(id) else {
+            continue;
+        };
         let Some(v) = m.info.video.as_mut() else {
             continue;
         };
@@ -2054,7 +2057,7 @@ pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
             && v.light.is_none()
             && !v.hdr10plus
             && v.dolby_vision.is_none();
-        if !bare || !ids.contains(&m.id) || m.sequence.is_some() || !m.color_space.is_tagged() {
+        if !bare || m.sequence.is_some() || !m.color_space.is_tagged() {
             continue;
         }
         let decoder =
@@ -3348,7 +3351,7 @@ mod tests {
         }))
         .unwrap();
         p.media.push(media);
-        p.tracks[0].clips.push(clip);
+        p.tracks.clips_mut(0).push(clip);
         p
     }
 
@@ -3494,10 +3497,10 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
-        let mut c2 = p.tracks[0].clips[0].clone();
+        let mut c2 = p.tracks.at(0).clips[0].clone();
         c2.id = "c2".into();
         c2.start = 24;
-        p.tracks[0].clips.push(c2);
+        p.tracks.clips_mut(0).push(c2);
         let single = prepare(
             &p,
             &export_params(&dir.0.join("out.mov"), &[], false),
@@ -3582,7 +3585,7 @@ mod tests {
     fn single_clip_start_tc_adds_in_out_offset_for_movie_and_exr() {
         let dir = TempDir::new("start-tc");
         let mut p = named_24fps_project("Show");
-        p.tracks[0].clips[0].duration = 300;
+        p.tracks.clip_mut(0, 0).duration = 300;
         let mov_params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("out.mov"),
             "preset": "h264-master",
@@ -3634,7 +3637,7 @@ mod tests {
     fn per_clip_exr_source_names_uses_dot_separator_and_ignores_suffix() {
         let dir = TempDir::new("exr-source-names");
         let mut p = proxy_project(false, false, false);
-        p.media[0].path = PathBuf::from("/media/clip_o0.mov");
+        p.media.iter_mut().next().unwrap().path = PathBuf::from("/media/clip_o0.mov");
         let params: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
             "preset": "openexr",
@@ -3655,7 +3658,7 @@ mod tests {
     fn per_clip_exr_suffix_unique_and_no_frame_count_match_rules() {
         let dir = TempDir::new("exr-per-clip-rules");
         let mut p = proxy_project(false, false, false);
-        p.media[0].path = PathBuf::from("/media/Untitled.mov");
+        p.media.iter_mut().next().unwrap().path = PathBuf::from("/media/Untitled.mov");
         let suffixed: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
             "preset": "openexr",
@@ -3702,7 +3705,8 @@ mod tests {
     fn per_clip_source_resolution_ignores_preset_dimensions() {
         let dir = TempDir::new("source-res");
         let mut p = proxy_project(false, false, false);
-        let v = p.media[0].info.video.as_mut().unwrap();
+        let v = p.media.iter_mut().next().unwrap();
+        let v = v.info.video.as_mut().unwrap();
         v.width = 640;
         v.height = 360;
         let params: ExportParams = serde_json::from_value(json!({
@@ -3748,7 +3752,7 @@ mod tests {
     fn per_clip_commercial_reel_folders_uses_sanitized_media_reel() {
         let dir = TempDir::new("reel-folders-named");
         let mut p = named_24fps_project("Show");
-        p.media[0].reel = Some("A001/B:02".into());
+        p.media.iter_mut().next().unwrap().reel = Some("A001/B:02".into());
         let params: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
             "preset": "h264-master",
@@ -3767,7 +3771,7 @@ mod tests {
                 .join("00000000_00000023")
                 .join("orig00000000.mov")
         );
-        p.media[0].reel = Some("...".into());
+        p.media.iter_mut().next().unwrap().reel = Some("...".into());
         let fallback = prepare(&p, &params, None, &dir.0).unwrap();
         assert_eq!(
             fallback.outputs[0].path,
@@ -3885,7 +3889,8 @@ mod tests {
     fn per_clip_template_expands_braces_and_percent_tags_in_one_pass() {
         let dir = TempDir::new("single-pass-tags");
         let mut p = named_24fps_project("Show");
-        p.media[0].path = PathBuf::from("/media/shot_%Resolution_{name}.mov");
+        p.media.iter_mut().next().unwrap().path =
+            PathBuf::from("/media/shot_%Resolution_{name}.mov");
         let params: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
             "preset": "h264-master",
@@ -3906,7 +3911,7 @@ mod tests {
         let mut p = proxy_project(false, false, false);
         p.settings.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
         if !with_clip {
-            p.tracks[0].clips.clear();
+            p.tracks.clips_mut(0).retain(|_| false);
         }
         vidcut_core::ops::subtitles::add_track(&mut p, None);
         vidcut_core::ops::subtitles::add_cue(
@@ -4188,8 +4193,8 @@ mod tests {
     #[test]
     fn primary_shots_splits_by_video_cuts_and_ignores_titles() {
         let mut p = named_24fps_project("Shots");
-        let base = p.tracks[0].clips[0].clone();
-        p.tracks[0].clips.clear();
+        let base = p.tracks.at(0).clips[0].clone();
+        p.tracks.clips_mut(0).retain(|_| false);
         let clip_a = Clip {
             id: "c1".into(),
             start: 0,
@@ -4202,8 +4207,8 @@ mod tests {
             duration: 48,
             ..base.clone()
         };
-        p.tracks[0].clips.push(clip_a);
-        p.tracks[0].clips.push(clip_b);
+        p.tracks.clips_mut(0).push(clip_a);
+        p.tracks.clips_mut(0).push(clip_b);
         let mut title = Clip {
             id: "t1".into(),
             start: 10,
@@ -4246,7 +4251,7 @@ mod tests {
             "enabled": true,
         }))
         .unwrap();
-        host.tracks[0].clips.push(nested);
+        host.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
         vidcut_core::ops::nested::synced(&mut p);
         assert!(p.subtitles.is_empty());

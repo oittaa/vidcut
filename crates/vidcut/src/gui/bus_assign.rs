@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, Track};
+use vidcut_core::model::{Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView};
 use vidcut_core::ops::buses::send_count;
 
 use super::dialog;
@@ -94,7 +94,7 @@ pub(super) fn can_assign_bus_send(buses: &[Bus], from_id: &str, to_id: &str) -> 
     vidcut_core::ops::buses::order(&next).is_some()
 }
 
-pub(super) fn can_assign_track(t: &Track, bus: &str, mode: AssignMode) -> bool {
+pub(super) fn can_assign_track(t: TrackView<'_>, bus: &str, mode: AssignMode) -> bool {
     match mode {
         AssignMode::Out => {
             t.outputs.iter().any(|o| o == bus)
@@ -115,7 +115,11 @@ fn remove_send_params(strip: &str, sends: &[BusSend], bus: &str) -> Value {
     }
 }
 
-fn toggle_track_command(t: &Track, bus: &str, mode: AssignMode) -> Option<(&'static str, Value)> {
+fn toggle_track_command(
+    t: TrackView<'_>,
+    bus: &str,
+    mode: AssignMode,
+) -> Option<(&'static str, Value)> {
     if !can_assign_track(t, bus, mode) {
         return None;
     }
@@ -378,7 +382,7 @@ impl Workspace {
                 });
             ui.separator();
             ui.strong("Available Tracks");
-            let tracks: Vec<&Track> = p.tracks.iter().filter(|t| t.has_sound()).collect();
+            let tracks: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.has_sound()).collect();
             egui::ScrollArea::vertical()
                 .id_salt("bus-assign-tracks")
                 .max_height(TRACKS_HEIGHT)
@@ -399,14 +403,14 @@ impl Workspace {
                                             t.sends.iter().any(|s| s.targets(&d.bus))
                                         }
                                     };
-                                    let can = can_assign_track(t, &d.bus, d.mode);
+                                    let can = can_assign_track(*t, &d.bus, d.mode);
                                     let name = match &t.name {
                                         Some(n) => format!("{} {n}", t.id),
                                         None => t.id.clone(),
                                     };
                                     let btn = egui::Button::selectable(on, name);
                                     if ui.add_enabled(can, btn).clicked() {
-                                        asked = toggle_track_command(t, &d.bus, d.mode);
+                                        asked = toggle_track_command(*t, &d.bus, d.mode);
                                     }
                                     ui.label(dim(list_badges(&t.outputs)));
                                     let send_ids = send_badge_ids(&t.sends);
@@ -448,14 +452,14 @@ impl Workspace {
                                     AssignMode::Out => t.outputs.iter().any(|o| o == &d.bus),
                                     AssignMode::Send => t.sends.iter().any(|s| s.targets(&d.bus)),
                                 };
-                                let can = can_assign_track(t, &d.bus, d.mode);
+                                let can = can_assign_track(*t, &d.bus, d.mode);
                                 let name = t.name.as_deref().unwrap_or(&t.id);
                                 let badge = icon_badges(&t.outputs, &t.sends);
                                 let text = format!("{name}\n{badge}");
                                 let btn = egui::Button::selectable(on, text)
                                     .min_size(vec2(TILE_WIDTH, 36.0));
                                 if ui.add_enabled(can, btn).clicked() {
-                                    asked = toggle_track_command(t, &d.bus, d.mode);
+                                    asked = toggle_track_command(*t, &d.bus, d.mode);
                                 }
                             }
                             for b in &buses {
@@ -518,7 +522,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         at: Rect,
         p: &Project,
-        t: &Track,
+        t: TrackView<'_>,
     ) {
         if !p.compound_path.is_empty() {
             return;
@@ -541,7 +545,12 @@ impl Workspace {
         r.response.on_hover_text(hover);
     }
 
-    pub(super) fn audio_header_bus_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
+    pub(super) fn audio_header_bus_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        t: TrackView<'_>,
+    ) {
         if !p.compound_path.is_empty() {
             return;
         }
@@ -551,7 +560,7 @@ impl Workspace {
         });
     }
 
-    fn track_outputs_menu_items(&mut self, ui: &mut egui::Ui, buses: &[Bus], t: &Track) {
+    fn track_outputs_menu_items(&mut self, ui: &mut egui::Ui, buses: &[Bus], t: TrackView<'_>) {
         let mut chosen = None;
         for b in buses {
             let id = b.id();
@@ -581,7 +590,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, TrackFormat, TrackKind};
+    use vidcut_core::model::{Settings, Track, TrackFormat, TrackKind};
 
     fn project_with_buses() -> Project {
         let mut p = Project::new(Settings::default());

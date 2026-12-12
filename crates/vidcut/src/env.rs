@@ -397,7 +397,7 @@ fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
     kept.into_iter().map(|(_, k)| k).collect()
 }
 
-pub fn transcribed(media: &[Media]) -> HashSet<String> {
+pub fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<String> {
     let Ok(dir) = std::fs::read_dir(Kind::Analysis.dir()) else {
         return HashSet::new();
     };
@@ -411,7 +411,6 @@ pub fn transcribed(media: &[Media]) -> HashSet<String> {
         })
         .collect();
     media
-        .iter()
         .filter(|m| names.contains(&*paths::media_origin(m).name))
         .map(|m| m.id.clone())
         .collect()

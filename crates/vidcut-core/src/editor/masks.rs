@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -198,7 +200,7 @@ pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
             continue;
         }
         found.push(k);
-        for x in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+        for x in p.compound_tracks(k).iter().flat_map(|t| t.clips) {
             next.extend(p.clip_compound(x));
             if let Some(m) = p
                 .media(&x.media)
@@ -250,14 +252,14 @@ pub(super) fn graded(c: &crate::model::Clip) -> Option<&crate::model::Grade> {
     c.picture.as_ref().and_then(|v| v.grade.as_ref())
 }
 
-pub(super) fn mask_count(tracks: &[crate::model::Track]) -> usize {
-    let clips = tracks.iter().flat_map(|t| &t.clips);
+pub(super) fn mask_count(tracks: &crate::model::Tracks) -> usize {
+    let clips = tracks.iter().flat_map(|t| t.clips);
     let nodes = clips.filter_map(graded).flat_map(|g| g.every_node());
     nodes.filter(|d| d.magic_mask.is_some()).count()
 }
 
 pub fn masked(p: &Project) -> bool {
-    let sheets = std::iter::once(&p.tracks[..]).chain(p.compounds.iter().map(|k| &k.tracks[..]));
+    let sheets = std::iter::once(&p.tracks).chain(p.compounds.iter().map(|k| &k.tracks));
     sheets.map(mask_count).sum::<usize>() > 0
 }
 
@@ -274,15 +276,20 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             {
                 continue;
             }
-            let fresh: Vec<&crate::model::Clip> =
-                inside.tracks.iter().flat_map(|t| &t.clips).collect();
+            let fresh: HashMap<&str, &crate::model::Clip> = (inside.tracks.iter())
+                .flat_map(|t| t.clips)
+                .map(|f| (f.id.as_str(), f))
+                .collect();
             if let Some(k) = p.compound_mut(&id) {
                 for i in 0..k.tracks.len() {
-                    for c in k.tracks[i].clips.iter_mut() {
-                        if let Some(f) = fresh.iter().find(|f| f.id == c.id) {
-                            c.picture = f.picture.clone();
-                        }
-                    }
+                    k.tracks.clips_mut(i).each(
+                        |c| fresh.contains_key(c.id.as_str()),
+                        |c| {
+                            if let Some(f) = fresh.get(c.id.as_str()) {
+                                c.picture = f.picture.clone();
+                            }
+                        },
+                    );
                 }
             }
             renamed = true;
@@ -322,7 +329,7 @@ pub(super) type StaleMask = (
 );
 
 pub(super) fn stale_mask(p: &Project, failed: &[(ops::grade::GradeOf, u32)]) -> Option<StaleMask> {
-    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+    for c in p.tracks.iter().flat_map(|t| t.clips) {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -842,7 +849,7 @@ pub(super) fn mask_track(
 
 pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
     let mut found = Vec::new();
-    for c in p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled) {
+    for c in p.tracks.iter().flat_map(|t| t.clips).filter(|c| c.enabled) {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -944,9 +951,9 @@ pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
 
 pub(super) fn played_compounds(p: &Project) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut sheets: Vec<&[crate::model::Track]> = vec![&p.tracks];
+    let mut sheets: Vec<&crate::model::Tracks> = vec![&p.tracks];
     while let Some(tracks) = sheets.pop() {
-        let clips = tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
+        let clips = tracks.iter().flat_map(|t| t.clips).filter(|c| c.enabled);
         for k in clips.filter_map(|c| p.clip_compound(c)) {
             if !found.contains(&k.id) {
                 found.push(k.id.clone());
@@ -1030,18 +1037,19 @@ pub(super) fn track_remake(
 
 pub(super) fn widened(p: &Project, id: &str, (lo, hi): (i64, i64)) -> Option<Project> {
     let mut wide = p.clone();
-    let c = (wide.tracks.iter_mut())
-        .flat_map(|t| t.clips.iter_mut())
-        .find(|c| c.id == id)?;
-    c.walk(lo - c.content_at(c.start));
+    let (ti, ci) = wide.find_clip(id)?;
+    let mut c = wide.tracks.clip_mut(ti, ci);
+    let by = lo - c.content_at(c.start);
+    c.walk(by);
     c.duration = hi - lo + 1;
+    drop(c);
     Some(wide)
 }
 
 pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
-    let clips = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
+    let clips = p.tracks.iter().flat_map(|t| t.clips).filter(|c| c.enabled);
     for c in clips {
         let Some(whole) = c.picture.as_ref().and_then(|v| v.grade.as_ref()) else {
             continue;

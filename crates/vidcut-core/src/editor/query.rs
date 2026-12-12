@@ -39,7 +39,7 @@ pub fn query(
             "settings": p.settings,
             "media": p.pool_media().count(),
             "clips": p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
-            "tracks": p.tracks.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            "tracks": p.tracks.iter().map(|t| &t.head.id).collect::<Vec<_>>(),
             "duration": p.end(),
             "duration_tc": tc(p.end()),
             "marks": p.marks,
@@ -140,7 +140,7 @@ pub fn query(
             let items: Vec<Value> = p
                 .tracks
                 .iter()
-                .filter_map(|t| t.clip_at(at).map(|ci| (t, &t.clips[ci])))
+                .filter_map(|t| Some((t, t.clips.get(t.clip_at(at)?)?)))
                 .map(|(t, c)| {
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
@@ -219,8 +219,10 @@ pub fn query(
                         v["automation_armed"] = json!(t.automation_armed);
                         v["monitor"] = json!(t.monitor);
                         v["adc"] = json!(t.adc);
-                        v["adc_latency"] =
-                            json!(ops::track_latency_samples(t, p.flat_settings().sample_rate));
+                        v["adc_latency"] = json!(ops::track_latency_samples(
+                            t.head,
+                            p.flat_settings().sample_rate
+                        ));
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -1589,7 +1591,6 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
 
 pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
     let fps = p.fps();
-    let pool = p.pool();
     let tracks: Vec<Value> = p
         .tracks
         .iter()
@@ -1603,7 +1604,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, c, pool.get(c.media.as_str()).copied(), &t.id));
+                    items.push(clip_json(p, c, p.media(&c.media), &t.id));
                 }
                 at = c.end();
             }
@@ -1651,12 +1652,11 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             if let Some(n) = &t.name {
                 v["name"] = json!(n);
             }
-            let cuts = otio::transitions::Cuts::of(p, t);
             let transitions: Vec<Value> = t
                 .transitions
                 .iter()
                 .filter_map(|x| {
-                    let at = cuts.place(p, x)?;
+                    let at = otio::transitions::place(p, t, x)?;
                     (at >= a && at <= b).then(|| {
                         json!({ "id": x.id, "name": otio::transitions::name(x), "at": at, "before": x.before,
                             "after": x.after, "from": x.from, "to": x.to })

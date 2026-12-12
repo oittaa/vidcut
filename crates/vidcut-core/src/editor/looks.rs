@@ -349,22 +349,22 @@ pub(super) fn solo_render(
 ) -> Result<RenderPlan> {
     let mut solo = p.clone();
     solo.subtitles.clear();
-    for track in &mut solo.tracks {
-        track.clips.retain(|k| k.id == id);
+    for track in 0..solo.tracks.len() {
+        let mut track = solo.tracks.track_mut(track);
+        track.clips().retain(|k| k.id == id);
         track.transitions.clear();
         track.video_enabled = true;
-        for k in &mut track.clips {
-            k.enabled = true;
-            k.color_group = None;
-        }
+        track.clips().each(
+            |_| true,
+            |k| {
+                k.enabled = true;
+                k.color_group = None;
+            },
+        );
     }
-    let picture = solo
-        .tracks
-        .iter_mut()
-        .flat_map(|track| track.clips.iter_mut())
-        .map(|k| k.picture.get_or_insert_with(Default::default))
-        .next()
-        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let (ti, ci) = (solo.find_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let mut clip = solo.tracks.clip_mut(ti, ci);
+    let picture = clip.picture.get_or_insert_with(Default::default);
     picture.opacity = None;
     picture.opacity_keys.clear();
     picture.composite_mode = None;
@@ -373,6 +373,7 @@ pub(super) fn solo_render(
     if first {
         picture.effects.clear();
     }
+    drop(clip);
     let mut plan = crate::render::flatten(&solo, t0, t1)?;
     plan.timeline_grade = None;
     Ok(plan)

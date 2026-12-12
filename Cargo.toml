@@ -16,6 +16,10 @@ vidcut-av = { path = "crates/vidcut-av" }
 
 anyhow = "1"
 thiserror = "2"
+# The index of clips and media by id: a table of numbers that looks the id
+# up where it is stored. The standard library's table is this crate, without
+# that call. MIT or Apache-2.0.
+hashbrown = "0.17"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 schemars = "1"

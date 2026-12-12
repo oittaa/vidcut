@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, anyhow};
 use eframe::egui::{self, Event, Modifiers, vec2};
 use serde_json::{Value, json};
 use vidcut::live::{self, Handle, Origin};
+use vidcut::system;
 use vidcut_core::layouts::{self, LayoutPreset};
 use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
 use vidcut_core::request::Page;
@@ -195,7 +196,8 @@ fn make(project: &Path) -> Result<()> {
                 .filter_map(|l| l.audio)
                 .map(|a| Track::new(a, TrackKind::Audio)),
         )
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     fill(&mut p, &sources)?;
     for side in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
@@ -244,7 +246,7 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
             made += 1;
             let clip: Clip = serde_json::from_value(clip)?;
             let at = (p.tracks.iter().position(|t| t.id == track)).context("no track")?;
-            p.tracks[at].clips.push(clip);
+            p.tracks.clips_mut(at).push(clip);
         }
         ends[k] += length;
     }
@@ -475,6 +477,7 @@ impl Driven {
 
     fn headings(&self) {
         let size = self.screen.size() * self.scale;
+        say(&format!("{}, {}", system::BUILD, system::version()));
         say(&format!(
             "{} clips, screen {} x {} pixels, scale {}",
             self.clips, size.x, size.y, self.scale
@@ -590,6 +593,10 @@ impl Driven {
             if self.counts {
                 say(&format!("pictures of the steps: {}", own().display()));
                 if cfg!(feature = "profile") {
+                    say(
+                        "\nWhere the CPU time of a frame goes, each part without the parts inside it:",
+                    );
+                    say(&flame::list());
                     let page = own().join("flame.html");
                     match flame::save(&page) {
                         Ok(()) => say(&format!("flame graphs: {}", page.display())),

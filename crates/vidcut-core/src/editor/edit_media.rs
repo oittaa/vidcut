@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -56,7 +58,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 matte_target(p, matte.as_ref(), bin.is_some())?;
-                let mut ids = Vec::new();
+                let (mut ids, mut named) = (Vec::new(), HashSet::new());
                 let mut files = PoolFiles::of(p);
                 for path in paths {
                     let probed = match sequence {
@@ -72,7 +74,7 @@ pub(super) fn try_edit(
                     let still = still_secs(p, env)?;
                     let (id, subclips) = add_media(p, &mut files, (probed, matte.as_ref()), still);
                     for id in std::iter::once(id).chain(subclips) {
-                        if !ids.contains(&id) {
+                        if named.insert(id.clone()) {
                             ids.push(id);
                         }
                     }
@@ -203,9 +205,7 @@ pub(super) fn try_edit(
                 }
                 let inside = p.pool_media().filter(|m| ops::within(&m.bin, path));
                 let media: Vec<String> = inside.map(|m| m.id.clone()).collect();
-                for m in &media {
-                    remove_media(p, m);
-                }
+                remove_media(p, &media);
                 ops::remove_bin(p, path)?;
                 Value::Null
             }
@@ -347,9 +347,12 @@ pub(super) fn try_edit(
                 json!(crate::multicam::pick(p, media, need(at, "at")?)?)
             }
             Request::MediaRemove { media } => {
-                p.pooled(media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-                remove_media(p, media);
+                let media = media.to_vec();
+                for m in &media {
+                    p.pooled(m)
+                        .ok_or_else(|| Error::not_found(format!("no media {m}")))?;
+                }
+                remove_media(p, &media);
                 Value::Null
             }
             Request::MediaRelink {
@@ -499,8 +502,8 @@ pub(super) fn try_edit(
             Request::MediaRename { media, name } => {
                 let m = p
                     .media
-                    .iter_mut()
-                    .find(|m| &m.id == media && !m.removed)
+                    .get_mut(media)
+                    .filter(|m| !m.removed)
                     .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
                 m.name = name.clone();
                 Value::Null

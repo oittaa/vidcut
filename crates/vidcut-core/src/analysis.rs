@@ -1027,7 +1027,7 @@ pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Video)
-        .flat_map(|t| &t.clips);
+        .flat_map(|t| t.clips);
     let (mut long, mut short) = (Vec::new(), Vec::new());
     for c in clips {
         if c.duration > boring {

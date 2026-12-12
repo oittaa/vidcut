@@ -46,7 +46,7 @@ impl Sound {
         };
         streams
             .into_iter()
-            .flat_map(|w| (0..usize::from(w.channels.max(1))).map(move |ch| (w, ch)))
+            .flat_map(|w| (0..w.channels()).map(move |ch| (w, ch)))
             .collect()
     }
 }

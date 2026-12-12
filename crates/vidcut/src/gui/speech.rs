@@ -545,7 +545,7 @@ impl Hear {
         p.tracks
             .iter()
             .filter(|t| t.clips.iter().any(|c| c.audio.is_some()))
-            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo)))
+            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
             .map(|t| t.id.clone())
             .collect()
     }
