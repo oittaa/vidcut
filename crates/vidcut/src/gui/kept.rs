@@ -19,6 +19,7 @@ use crate::live::Snapshot;
 
 const REFRESH: f64 = 0.25;
 const SPEAK: f64 = 0.1;
+const UNTOLD: f64 = 5.0;
 const STIRRED: u8 = 2;
 const NEVER: u64 = u64::MAX;
 
@@ -30,7 +31,7 @@ struct Panel {
     textures: Vec<TextureId>,
     widgets: Vec<WidgetRect>,
     tiles: Vec<TileKey>,
-    spoken: bool,
+    told: f64,
     drawn: f64,
     wake: f64,
 }
@@ -53,7 +54,6 @@ pub struct Kept {
     now: f64,
     moved: f64,
     refreshed: bool,
-    resting: bool,
     next: f64,
     off: bool,
 }
@@ -295,12 +295,10 @@ impl Kept {
         self.used.clear();
         self.next = f64::INFINITY;
         self.off = egui::Popup::is_any_open(ctx) || egui::DragAndDrop::has_any_payload(ctx);
-        let resting = ctx.with_plugin(|nodes: &mut Nodes| {
+        ctx.with_plugin(|nodes: &mut Nodes| {
             nodes.drawn.clear();
             nodes.back.clear();
-            nodes.resting
         });
-        self.resting = resting == Some(true);
     }
 
     pub fn end(&mut self, ctx: &Context) {
@@ -327,13 +325,15 @@ impl Kept {
             true => panel.drawn + REFRESH,
             false => f64::INFINITY,
         };
-        let late = due <= self.now || spoken && !panel.spoken;
-        if !self.resting {
-            if late && !std::mem::replace(&mut self.refreshed, true) {
-                return None;
-            }
-            self.next = self.next.min(if late { self.now } else { due });
+        let untold = spoken && panel.told < panel.drawn;
+        let late = match spoken {
+            true => untold && (self.moved < self.now || panel.told + UNTOLD <= self.now),
+            false => due <= self.now,
+        };
+        if late && !std::mem::replace(&mut self.refreshed, true) {
+            return None;
         }
+        self.next = self.next.min(if late || untold { self.now } else { due });
         self.next = self.next.min(panel.wake);
         Some(panel)
     }
@@ -395,9 +395,13 @@ impl Workspace {
                     }
                 }
                 None => {
-                    self.kept.panels.remove(&id);
+                    let was = self.kept.panels.remove(&id);
                     if let Some(panel) = self.draw_kept(ui, key, draw) {
-                        self.kept.panels.insert(id, Panel { spoken, ..panel });
+                        let told = match spoken {
+                            true => panel.drawn,
+                            false => was.map_or(f64::NEG_INFINITY, |p| p.told),
+                        };
+                        self.kept.panels.insert(id, Panel { told, ..panel });
                         if spoken {
                             ctx.with_plugin(|nodes: &mut Nodes| nodes.drawn.push(node));
                         }
@@ -458,7 +462,7 @@ impl Workspace {
             textures: Vec::new(),
             widgets,
             tiles: (self.tiles.as_ref()).map_or_else(Vec::new, |t| t.shown_after(pictures.1)),
-            spoken: false,
+            told: f64::NEG_INFINITY,
             drawn: self.kept.now,
             wake: after(self.kept.now, delay),
         };
