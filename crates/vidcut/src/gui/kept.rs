@@ -12,6 +12,7 @@ use eframe::egui::{
     self, Context, Event, Id, LayerId, Mesh, Pos2, Rect, Sense, Shape, TextureId, ViewportId,
     WidgetRect,
 };
+use vidcut_core::lru::Lru;
 
 use super::tiles::TileKey;
 use super::workspace::Workspace;
@@ -21,6 +22,7 @@ const REFRESH: f64 = 0.25;
 const SPEAK: f64 = 0.1;
 const UNTOLD: f64 = 5.0;
 const STIRRED: u8 = 2;
+const MOST: usize = 32;
 const NEVER: u64 = u64::MAX;
 
 struct Panel {
@@ -45,7 +47,7 @@ struct Asked {
 #[derive(Default)]
 pub struct Kept {
     asked: Option<Arc<Asked>>,
-    panels: HashMap<Id, Panel>,
+    panels: Lru<Id, Panel, MOST>,
     used: Vec<Id>,
     snap: Option<Arc<Snapshot>>,
     edition: u64,
@@ -67,7 +69,7 @@ struct Nodes {
     resting: bool,
     drawn: Vec<NodeId>,
     back: Vec<NodeId>,
-    held: HashMap<NodeId, Vec<(NodeId, Node)>>,
+    held: Lru<NodeId, Vec<(NodeId, Node)>, MOST>,
 }
 
 impl std::fmt::Debug for Kept {
@@ -139,7 +141,7 @@ impl Nodes {
             resting: false,
             drawn: Vec::new(),
             back: Vec::new(),
-            held: HashMap::new(),
+            held: Lru::new(),
         }
     }
 
@@ -395,7 +397,7 @@ impl Workspace {
                     }
                 }
                 None => {
-                    let was = self.kept.panels.remove(&id);
+                    let was = self.kept.panels.remove(&id).map(|(_, p)| p);
                     if let Some(panel) = self.draw_kept(ui, key, draw) {
                         let told = match spoken {
                             true => panel.drawn,
