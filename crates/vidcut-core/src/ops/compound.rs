@@ -482,13 +482,44 @@ fn build(
 pub fn leads(p: &Project, ids: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for id in ids {
-        let compound = p.clip(id).is_some_and(|c| c.compound.is_some());
-        if compound && p.tied(id).iter().any(|x| kept.contains(x)) {
-            continue;
+        if !block_of(p, id).iter().any(|x| kept.contains(x)) {
+            kept.push(id.clone());
         }
-        kept.push(id.clone());
     }
     kept
+}
+
+pub(crate) fn block_of(p: &Project, id: &str) -> Vec<String> {
+    let mut block = vec![id.to_string()];
+    let Some(c) = p.clip(id).filter(|c| c.compound.is_some()) else {
+        return block;
+    };
+    let mut kin: Vec<(usize, &Clip)> = (p.tied(id).iter().chain(&block))
+        .filter_map(|x| Some((p.find_clip(x)?.0, p.clip(x)?)))
+        .filter(|(_, x)| x.compound == c.compound)
+        .collect();
+    kin.sort_by_key(|(ti, x)| (*ti, x.start));
+    let pictured = kin.iter().any(|(_, x)| x.video);
+    let first = kin[0].0;
+    let leads: Vec<Vec<&Clip>> = kin
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|t| {
+            let leads = t.iter().filter(|(ti, x)| match pictured {
+                true => x.video,
+                false => *ti == first,
+            });
+            leads.map(|(_, x)| *x).collect()
+        })
+        .filter(|t: &Vec<&Clip>| !t.is_empty())
+        .collect();
+    let lead = |x: &Clip| match leads.iter().flatten().find(|l| l.id == x.id) {
+        Some(own) => Some(&own.id),
+        None => linked::lead_of(x, &leads).map(|l| &l.id),
+    };
+    let own = lead(c);
+    let same = |x: &&Clip| x.id != id && own.is_some() && lead(x) == own;
+    block.extend((kin.iter().map(|(_, x)| *x).filter(same)).map(|x| x.id.clone()));
+    block
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -613,7 +644,7 @@ pub(crate) fn unnest(
     lay: Lay,
     warnings: &mut Vec<String>,
 ) -> Result<(Clip, Vec<String>)> {
-    let parts: Vec<String> = std::iter::once(id.to_string()).chain(p.tied(id)).collect();
+    let parts = block_of(p, id);
     for x in &parts {
         locate(p, x)?;
     }
@@ -1374,18 +1405,13 @@ pub fn open_clip(p: &mut Project, id: &str) -> Result<Value> {
         super::timelines::open(p, &held)?;
         return Ok(path_json(p));
     }
-    let mut all_ids = vec![id.to_string()];
-    all_ids.extend(p.tied(id));
-    let lead_id = all_ids
-        .iter()
-        .find(|cid| p.clip(cid).is_some_and(|c| c.video))
-        .cloned()
+    let lead_id = block_of(p, id)
+        .into_iter()
+        .find(|x| p.clip(x).is_some_and(|c| c.video))
         .unwrap_or_else(|| id.to_string());
-    let lead = p.clip(&lead_id).expect("located");
-    let cid = lead.compound.clone().expect("checked");
     push_open(
         p,
-        cid,
+        held,
         CompoundTarget::Clip {
             clip: lead_id.clone(),
         },

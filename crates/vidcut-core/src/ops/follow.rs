@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::{Clip, Project, TrackKind};
 
-use super::{MAIN, tracks};
+use super::{MAIN, linked, tracks};
 
 pub(crate) struct Before {
     main: Vec<Clip>,
@@ -156,11 +156,16 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
         all,
         edit,
     };
-    let shift: HashMap<u32, i64> = before
-        .main
-        .iter()
-        .filter_map(|b| Some((b.link?, mapper.main.get(b.id.as_str())?.start - b.start)))
-        .collect();
+    let mut leads: HashMap<u32, Vec<&Clip>> = HashMap::new();
+    for b in &before.main {
+        if let Some(l) = b.link {
+            leads.entry(l).or_default().push(b);
+        }
+    }
+    let shift = |c: &Clip| {
+        let lead = linked::lead_of(c, std::slice::from_ref(leads.get(&c.link?)?))?;
+        Some(mapper.main.get(lead.id.as_str())?.start - lead.start)
+    };
     let mut moved = HashSet::new();
     let mut landings = Vec::new();
     for ti in 0..p.tracks.len() {
@@ -180,7 +185,7 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
             if edit.placed.contains(&c.id) {
                 continue;
             }
-            if let Some(&d) = c.link.and_then(|l| shift.get(&l)) {
+            if let Some(d) = shift(c) {
                 if d != 0 {
                     starts.push((ci, (c.start + d).max(0)));
                     moved.insert(c.id.clone());

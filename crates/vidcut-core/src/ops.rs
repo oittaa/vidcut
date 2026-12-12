@@ -1362,8 +1362,10 @@ pub fn delete(
     let (under, ids): (Vec<String>, Vec<String>) =
         ids.iter().cloned().partition(|id| lower(p, id).is_some());
     for id in &under {
-        unlocked(p, lower(p, id).expect("on a layer"))?;
-        layers::take(p, id);
+        if let Some(ti) = lower(p, id) {
+            unlocked(p, ti)?;
+            layers::take(p, id);
+        }
     }
     if ids.is_empty() && !under.is_empty() {
         return Ok(Vec::new());
@@ -1645,15 +1647,28 @@ pub fn slide(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
     let firsts: Vec<(String, usize)> = (blocks.iter())
         .map(|&(ti, i0, i1)| (p.tracks.at(ti).clips[i0].id.clone(), i1 - i0))
         .collect();
+    let run: Vec<String> = (blocks.iter())
+        .flat_map(|&(ti, i0, i1)| {
+            let t = p.tracks.at(ti);
+            let (left, right) = slide_sides(t, i0, i1);
+            (left.unwrap_or(i0)..=right.unwrap_or(i1)).map(move |i| t.clips[i].id.clone())
+        })
+        .collect();
+    let parts = linked::tied_to_run(p, &run);
+    let mut taken = linked::take(p, &parts)?;
     for (first, n) in firsts {
         let (ti, i0) = locate(p, &first)?;
-        slide_block(p, ti, (i0, i0 + n), by, attached)?;
+        slide_block(p, ti, (i0, i0 + n), by, &mut taken, attached)?;
+    }
+    for part in taken {
+        check_source(p, &part.clip)?;
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
 
 fn slide_blocks(p: &Project, ids: &[String]) -> Result<Vec<(usize, usize, usize)>> {
-    let mut at: Vec<(usize, usize)> = (linked::leads(p, ids).iter())
+    let mut at: Vec<(usize, usize)> = (linked::anchors(p, ids).iter())
         .map(|id| locate(p, id))
         .collect::<Result<_>>()?;
     at.sort_unstable();
@@ -1676,6 +1691,7 @@ fn slide_block(
     ti: usize,
     (i0, i1): (usize, usize),
     by: i64,
+    taken: &mut [linked::Taken],
     attached: bool,
 ) -> Result<()> {
     let t = p.tracks.at(ti);
@@ -1686,19 +1702,14 @@ fn slide_block(
     let mut after_c = right.map(|i| t.clips[i].clone());
     let run = left.unwrap_or(i0)..=right.unwrap_or(i1);
     let first = t.clips[*run.start()].id.clone();
-    let outside = |id: &str| {
-        p.find_clip(id)
-            .is_none_or(|(i, ci)| i != ti || !run.contains(&ci))
-    };
-    let parts: Vec<_> = (before_c.iter())
-        .chain(&moved)
-        .chain(&after_c)
-        .flat_map(|x| linked::tied_to(p, &x.id))
-        .filter(|(id, _)| outside(id))
-        .collect();
-    let left_id = before_c.as_ref().map(|c| c.id.clone());
-    let right_id = after_c.as_ref().map(|c| c.id.clone());
-    let taken = linked::take(p, &parts)?;
+    for part in taken {
+        match t.index_of(&part.lead).filter(|ci| run.contains(ci)) {
+            None => {}
+            Some(ci) if ci < i0 => part.clip.duration += by,
+            Some(ci) if ci > i1 => part.clip.move_head(by),
+            Some(_) => part.clip.start += by,
+        }
+    }
     for c in &mut moved {
         c.start += by;
     }
@@ -1717,17 +1728,6 @@ fn slide_block(
     }
     if let Some(before) = before {
         follow::follow(p, &before, &Edit::default());
-    }
-    for mut part in taken {
-        if left_id.as_ref() == Some(&part.lead) {
-            part.clip.duration += by;
-        } else if right_id.as_ref() == Some(&part.lead) {
-            part.clip.move_head(by);
-        } else {
-            part.clip.start += by;
-        }
-        check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
     }
     Ok(())
 }
@@ -2147,7 +2147,7 @@ pub fn move_clips(
         if let (Some(l), Some(was)) = (p.clip(&part.lead), from.get(&part.lead)) {
             c.start += l.start - was;
         }
-        linked::put(p, target.as_deref().unwrap_or(&part.track), c);
+        linked::put(p, target.as_deref().unwrap_or(&part.track), c)?;
     }
     Ok(())
 }
@@ -2416,8 +2416,8 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
         ));
     }
     let clip = p.tracks.at(main).clips[ci].clone();
-    let taken = linked::take(p, &linked::tied_to(p, id))?;
-    linked::take(p, &linked::tied_to(p, onto))?;
+    let parts = linked::tied_to_run(p, &[id.to_string(), onto.to_string()]);
+    let taken = linked::take(p, &parts)?;
     let before = Before::of(p);
     extract(p, main, std::slice::from_ref(&clip), 0)?;
     let target = &p.tracks.at(main).clips[clip_index(p.tracks.at(main), onto)];
@@ -2437,10 +2437,10 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
             ..Edit::default()
         },
     );
-    for part in taken {
+    for part in taken.into_iter().filter(|part| part.lead == id) {
         let mut c = part.clip;
         c.start += a - clip.start;
-        linked::put(p, &part.track, c);
+        linked::put(p, &part.track, c)?;
     }
     Ok(())
 }
@@ -2525,16 +2525,13 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         }
         c.start = from + moved;
         check_source(p, &c)?;
-        if c.start < 0 {
-            return Err(Error::invalid(format!("{} would start before 0", c.id)));
-        }
         let own = p.track_index(&part.track).expect("tracks stay");
         if !main && ripples(p, own, from, ripple) {
             let at = if edge == Edge::Head { from } else { old_end };
             layers::spanning(p, own, at, old_end, c.end() - old_end)?;
             shift_from(p, own, old_end, c.end() - old_end);
         }
-        linked::put(p, &part.track, c);
+        linked::put(p, &part.track, c)?;
     }
     Ok(())
 }
@@ -2677,7 +2674,7 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
         }
         x.start = start;
         check_source(p, &x)?;
-        linked::put(p, &track, x);
+        linked::put(p, &track, x)?;
     }
     Ok(())
 }
@@ -2706,19 +2703,20 @@ fn gap_room(t: TrackView<'_>, ci: usize, edge: Edge, delta: i64, stop: bool) -> 
     }
 }
 
-fn movable(p: &Project, id: &str, free: bool) -> Vec<(String, String)> {
+fn movable(p: &Project, run: &[String], free: bool) -> Vec<(String, String)> {
     let open = |x: &String| {
         p.find_clip(x)
             .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
     };
-    linked::tied_to(p, id)
+    linked::tied_to_run(p, run)
         .into_iter()
         .filter(|(x, _)| !free || open(x))
         .collect()
 }
 
 fn gap_delta(p: &Project, ti: usize, ci: usize, edge: Edge, delta: i64, free: bool) -> i64 {
-    movable(p, &p.tracks.at(ti).clips[ci].id, free)
+    let id = &p.tracks.at(ti).clips[ci].id;
+    movable(p, std::slice::from_ref(id), free)
         .iter()
         .filter_map(|(id, _)| p.find_clip(id))
         .fold(
@@ -2735,7 +2733,7 @@ fn roll_next_to_gap(
     free: bool,
 ) -> Result<()> {
     let mut c = p.tracks.at(ti).clips[ci].clone();
-    let parts = movable(p, &c.id, free);
+    let parts = movable(p, std::slice::from_ref(&c.id), free);
     let delta = gap_delta(p, ti, ci, edge, delta, free);
     let moved = |c: &mut Clip| match edge {
         Edge::Head => c.move_head(delta),
@@ -2749,14 +2747,14 @@ fn roll_next_to_gap(
     for mut part in linked::take(p, &parts)? {
         moved(&mut part.clip);
         check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
 
 pub fn roll(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<()> {
-    let lead = linked::leads(p, &[id.to_string()]);
-    let id = lead.first().map_or(id, String::as_str);
+    let anchor = linked::anchors(p, &[id.to_string()]);
+    let id = anchor.first().map_or(id, String::as_str);
     roll_with(p, id, edge, delta, false)
 }
 
@@ -2768,8 +2766,7 @@ fn roll_with(p: &mut Project, id: &str, edge: Edge, delta: i64, free: bool) -> R
     let mut out = p.tracks.at(ti).clips[a].clone();
     let mut inc = p.tracks.at(ti).clips[b].clone();
     let outgoing = out.id.clone();
-    let mut parts = movable(p, &out.id, free);
-    parts.extend(movable(p, &inc.id, free));
+    let parts = movable(p, &[out.id.clone(), inc.id.clone()], free);
     out.duration += delta;
     inc.move_head(delta);
     check_source(p, &out)?;
@@ -2784,7 +2781,7 @@ fn roll_with(p: &mut Project, id: &str, edge: Edge, delta: i64, free: bool) -> R
             part.clip.move_head(delta);
         }
         check_source(p, &part.clip)?;
-        linked::put(p, &part.track, part.clip);
+        linked::put(p, &part.track, part.clip)?;
     }
     Ok(())
 }
@@ -2958,14 +2955,11 @@ fn short_of_source(p: &Project, id: &str, edge: Edge, delta: i64) -> bool {
             gap_delta(p, ti, ci, edge, delta, true),
         ),
     };
-    ends.into_iter()
-        .flat_map(|(k, head)| {
-            let id = &t.clips[k].id;
-            std::iter::once(id.clone())
-                .chain(movable(p, id, true).into_iter().map(|(x, _)| x))
-                .map(move |x| (x, head))
-        })
-        .filter_map(|(x, head)| p.clip(&x).map(|c| (c.clone(), head)))
+    let run: Vec<String> = ends.iter().map(|&(k, _)| t.clips[k].id.clone()).collect();
+    let heads = |id: &String| ends.iter().any(|&(k, head)| head && t.clips[k].id == *id);
+    (run.iter().map(|id| (id.clone(), id.clone())))
+        .chain(movable(p, &run, true))
+        .filter_map(|(x, lead)| Some((p.clip(&x)?.clone(), heads(&lead))))
         .any(|(mut c, head)| {
             match head {
                 true => c.move_head(delta),
@@ -3251,7 +3245,7 @@ pub(super) fn ripple_tail_group_across(p: &mut Project, moves: &[(String, i64)])
     for (track, mut x, by) in taken {
         x.duration += by;
         check_source(p, &x)?;
-        linked::put(p, &track, x);
+        linked::put(p, &track, x)?;
     }
     Ok(())
 }

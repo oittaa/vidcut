@@ -984,9 +984,6 @@ pub fn rate_stretch(
             c.duration += delta;
             c.start = from + moved_start;
             super::check_source(&q, &c)?;
-            if c.start < 0 {
-                return Err(Error::invalid(format!("{} would start before 0", c.id)));
-            }
             let own = q.track_index(&part.track).expect("tracks stay");
             if main {
                 let first_after = q
@@ -1009,7 +1006,7 @@ pub fn rate_stretch(
                 super::layers::spanning(&mut q, own, old_end, old_end, c.end() - old_end)?;
                 super::shift_from(&mut q, own, old_end, c.end() - old_end);
             }
-            linked::put(&mut q, &part.track, c);
+            linked::put(&mut q, &part.track, c)?;
         }
     } else {
         for (cid, is_lead) in latest_first(&q, &targets) {

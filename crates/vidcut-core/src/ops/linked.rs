@@ -159,6 +159,101 @@ pub(super) fn tied_to(p: &Project, id: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn linked_on(p: &Project, link: u32, ti: usize) -> Vec<&Clip> {
+    let mut there: Vec<&Clip> = (p.tracks.linked(link))
+        .filter(|(at, _)| at.layer == 0 && at.track == ti)
+        .map(|(_, c)| c)
+        .collect();
+    there.sort_by_key(|c| c.start);
+    there
+}
+
+fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
+    let from = there.partition_point(|x| x.end() <= c.start);
+    let to = there.partition_point(|x| x.start < c.end());
+    &there[from..to.max(from)]
+}
+
+fn most_under<'a>(c: &Clip, near: &[&'a Clip]) -> Option<&'a Clip> {
+    let shared = |x: &&Clip| c.end().min(x.end()) - c.start.max(x.start);
+    near.iter().copied().max_by_key(shared)
+}
+
+pub(super) fn anchors(p: &Project, ids: &[String]) -> Vec<String> {
+    let main = main_index(p);
+    let mut homes: HashMap<u32, (usize, Vec<&Clip>)> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        let mut anchor = id;
+        if let (Some((ti, _)), Some(c)) = (p.find_clip(id), p.clip(id))
+            && let Some(link) = c.link.filter(|_| ti != main)
+        {
+            let (home, there) =
+                homes
+                    .entry(link)
+                    .or_insert_with(|| match linked_on(p, link, main) {
+                        none if none.is_empty() => (ti, linked_on(p, link, ti)),
+                        there => (main, there),
+                    });
+            if ti != *home {
+                anchor = &most_under(c, beside(c, there)).unwrap_or(there[0]).id;
+            }
+        }
+        if seen.insert(anchor) {
+            out.push(anchor.clone());
+        }
+    }
+    out
+}
+
+pub(super) fn tied_to_run(p: &Project, run: &[String]) -> Vec<(String, String)> {
+    let link_of = |id: &String| p.clip(id).and_then(|c| c.link);
+    let mut homes: HashMap<u32, Vec<usize>> = HashMap::new();
+    for id in run {
+        if let (Some((ti, _)), Some(link)) = (p.find_clip(id), link_of(id)) {
+            let tracks = homes.entry(link).or_default();
+            if !tracks.contains(&ti) {
+                tracks.push(ti);
+            }
+        }
+    }
+    let inside: HashSet<&String> = run.iter().collect();
+    let mut parts = Vec::new();
+    for id in run {
+        let Some((link, tracks)) = link_of(id).and_then(|l| homes.remove_entry(&l)) else {
+            continue;
+        };
+        let leads: Vec<Vec<&Clip>> = tracks.iter().map(|&ti| linked_on(p, link, ti)).collect();
+        for x in p.tied(id) {
+            let (Some((ti, _)), Some(c)) = (p.find_clip(&x), p.clip(&x)) else {
+                continue;
+            };
+            if tracks.contains(&ti) {
+                continue;
+            }
+            if let Some(lead) = lead_of(c, &leads).filter(|l| inside.contains(&l.id)) {
+                parts.push((x, lead.id.clone()));
+            }
+        }
+    }
+    parts
+}
+
+pub(super) fn lead_of<'a>(c: &Clip, leads: &[Vec<&'a Clip>]) -> Option<&'a Clip> {
+    if let [one] = leads
+        && let [one] = one.as_slice()
+    {
+        return Some(one);
+    }
+    let near: Vec<&Clip> = (leads.iter()).flat_map(|t| beside(c, t)).copied().collect();
+    let covers = |x: &&&Clip| (c.start..c.end()).contains(&(x.start + x.duration / 2));
+    match near.iter().filter(covers).count() {
+        0 | 1 => most_under(c, &near),
+        _ => None,
+    }
+}
+
 pub(super) fn take(p: &mut Project, rest: &[(String, String)]) -> Result<Vec<Taken>> {
     let mut taken = Vec::new();
     for (id, lead) in rest {
@@ -197,10 +292,14 @@ pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
     split_at(p, main, t);
 }
 
-pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
+pub(super) fn put(p: &mut Project, track: &str, c: Clip) -> Result<()> {
+    if c.start < 0 {
+        return Err(Error::invalid(format!("{} would start before 0", c.id)));
+    }
     let ti = p.track_index(track).expect("tracks stay");
     clear_range(p, ti, c.start, c.end());
     place(p, ti, c);
+    Ok(())
 }
 
 fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {

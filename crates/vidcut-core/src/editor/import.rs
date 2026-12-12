@@ -1133,7 +1133,7 @@ pub(super) fn decompose(
         .clone()
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
     if !import {
-        for pid in p.tied(id) {
+        for pid in ops::compound::block_of(p, id) {
             if let Some((pi, _)) = p.find_clip(&pid)
                 && p.tracks.at(pi).locked
             {
