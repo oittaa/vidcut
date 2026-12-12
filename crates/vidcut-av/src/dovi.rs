@@ -31,8 +31,91 @@ const AV_DOVI_MAPPING_POLYNOMIAL: c_int = 0;
 const AV_DOVI_MAPPING_MMR: c_int = 1;
 const AV_DOVI_NLQ_NONE: c_int = -1;
 const AV_DOVI_MAX_PIECES: usize = 8;
+const COEF_LOG2_DENOM: u8 = 23;
 const DOVI_T35_PREFIX: [u8; 7] = [0xB5, 0x00, 0x3B, 0x00, 0x00, 0x08, 0x00];
 const EMDF_HEADER: u32 = 0x01BE_6841;
+
+const YCC_TO_RGB: [c_int; 9] = [9574, 0, 13802, 9574, -1540, -5348, 9574, 17610, 0];
+const YCC_TO_RGB_OFFSET: [c_int; 3] = [1, 8, 8];
+const RGB_TO_LMS: [c_int; 9] = [7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962];
+
+const HLG_TO_PQ_PIVOTS: [u16; AV_DOVI_MAX_PIECES + 1] = [64, 76, 100, 160, 240, 355, 512, 720, 940];
+const HLG_TO_PQ_LUMA: [[i64; 3]; AV_DOVI_MAX_PIECES] = [
+    [1_408_319, -36_545_562, 358_289_201],
+    [-645_474, 19_958_131, -30_162_293],
+    [-645_871, 20_291_097, -33_526_954],
+    [-253_159, 15_255_060, -17_381_857],
+    [211_855, 11_285_301, -8_909_561],
+    [733_113, 8_273_891, -4_560_207],
+    [2_623_211, 447_282, 3_532_091],
+    [1_600_988, 3_353_062, 1_467_093],
+];
+const HLG_TO_PQ_CHROMA: [(i64, [[i64; 7]; 3]); 2] = [
+    (
+        -3_135_796,
+        [
+            [
+                10_949_759,
+                22_369_004,
+                -884_649,
+                -21_877_566,
+                4_071_375,
+                2_398_889,
+                -8_135_928,
+            ],
+            [
+                -7_531_141,
+                -20_122_125,
+                158_244,
+                32_711_328,
+                -6_427_761,
+                -3_561_343,
+                15_099_213,
+            ],
+            [
+                1_804_085,
+                8_891_301,
+                312_568,
+                -19_138_011,
+                4_456_556,
+                2_981_110,
+                2_321_345,
+            ],
+        ],
+    ),
+    (
+        -5_458_929,
+        [
+            [
+                17_168_848,
+                -4_506_686,
+                33_542_407,
+                11_084_067,
+                -35_788_673,
+                9_491_709,
+                -19_180_365,
+            ],
+            [
+                -14_636_347,
+                866_838,
+                -37_943_252,
+                -10_289_914,
+                63_308_601,
+                -7_041_580,
+                21_607_372,
+            ],
+            [
+                4_451_574,
+                457_133,
+                18_937_083,
+                5_246_177,
+                -40_927_900,
+                2_626_156,
+                1_382_831,
+            ],
+        ],
+    ),
+];
 
 #[repr(C)]
 struct AvDoviConfig {
@@ -359,7 +442,7 @@ fn pq_eotf(v: f64) -> f64 {
     }
 }
 
-fn pq_oetf(l: f64) -> f64 {
+pub(crate) fn pq_oetf(l: f64) -> f64 {
     if l <= 0.0 {
         return 0.0;
     }
@@ -368,9 +451,11 @@ fn pq_oetf(l: f64) -> f64 {
 }
 
 fn nits_to_pq12(nits: f64) -> u16 {
-    (pq_oetf((nits / 10_000.0).clamp(0.0, 1.0)) * 4095.0)
-        .round()
-        .clamp(0.0, 4095.0) as u16
+    pq12(pq_oetf((nits / 10_000.0).clamp(0.0, 1.0)))
+}
+
+fn pq12(pq: f64) -> u16 {
+    (pq * 4095.0).round().clamp(0.0, 4095.0) as u16
 }
 
 fn dv_level(width: u32, height: u32, fps: f64) -> u8 {
@@ -403,48 +488,6 @@ pub fn has_dolby_vision(f: &frame::Video) -> bool {
     unsafe { !ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA).is_null() }
 }
 
-pub fn matches_output(f: &frame::Video, hdr: Hdr) -> bool {
-    // SAFETY: reading FFmpeg-allocated AVDOVIMetadata side data on a valid AVFrame.
-    unsafe {
-        let sd = ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);
-        if sd.is_null() || (*sd).size < std::mem::size_of::<AvDoviMetadata>() {
-            return false;
-        }
-        let meta = (*sd).data as *const AvDoviMetadata;
-        let header = &*dovi_header(meta);
-        let mapping = &*dovi_mapping(meta);
-        let color = &*dovi_color(meta);
-        if header.vdr_rpu_profile != 1
-            || header.disable_residual_flag == 0
-            || mapping.mapping_color_space != 0
-        {
-            return false;
-        }
-        let _ = hdr;
-        color.signal_eotf == 65535
-    }
-}
-
-pub fn from_codec_context(ctx: &codec::context::Context) -> Option<DolbyVision> {
-    // SAFETY: reading coded_side_data on a valid AVCodecContext.
-    unsafe {
-        let p = &*ctx.as_ptr();
-        let sd = ffi::av_packet_side_data_get(
-            p.coded_side_data,
-            p.nb_coded_side_data,
-            ffi::AVPacketSideDataType::AV_PKT_DATA_DOVI_CONF,
-        );
-        if sd.is_null() || (*sd).size < 8 {
-            return None;
-        }
-        let c = &*((*sd).data as *const AvDoviConfig);
-        (c.rpu_present_flag != 0).then_some(DolbyVision {
-            profile: c.dv_profile,
-            compatibility: c.dv_bl_signal_compatibility_id,
-        })
-    }
-}
-
 /// # Safety
 /// `stream` is a valid output stream whose codecpar has been initialized before `write_header`.
 pub unsafe fn attach_stream_config(
@@ -454,11 +497,12 @@ pub unsafe fn attach_stream_config(
     size: (u32, u32),
     fps: f64,
 ) -> Result<()> {
-    let dv_profile = match id {
-        codec::Id::HEVC => 8,
-        codec::Id::AV1 => 10,
+    let av1 = match id {
+        codec::Id::HEVC => false,
+        codec::Id::AV1 => true,
         _ => return Ok(()),
     };
+    let dv = DolbyVision::of_output(av1, hdr);
     // SAFETY: caller guarantees `stream` and its `codecpar` are valid before `write_header`.
     unsafe {
         let par = (*stream).codecpar;
@@ -482,15 +526,12 @@ pub unsafe fn attach_stream_config(
         }
         (*cfg).dv_version_major = 1;
         (*cfg).dv_version_minor = 0;
-        (*cfg).dv_profile = dv_profile;
+        (*cfg).dv_profile = dv.profile;
         (*cfg).dv_level = dv_level(size.0, size.1, fps);
         (*cfg).rpu_present_flag = 1;
         (*cfg).el_present_flag = 0;
         (*cfg).bl_present_flag = 1;
-        (*cfg).dv_bl_signal_compatibility_id = match hdr {
-            Hdr::Pq => 1,
-            Hdr::Hlg => 4,
-        };
+        (*cfg).dv_bl_signal_compatibility_id = dv.compatibility;
         if cfg_size >= std::mem::size_of::<AvDoviConfig>() {
             (*cfg).dv_md_compression = 0;
         }
@@ -512,12 +553,31 @@ pub unsafe fn attach_stream_config(
     Ok(())
 }
 
-fn fill_identity_profile8(
+fn output_metadata(hdr: Hdr) -> Result<(*mut AvDoviMetadata, usize)> {
+    let mut size = 0usize;
+    // SAFETY: fills a fresh AVDOVIMetadata through the offsets that FFmpeg set in it.
+    unsafe {
+        let meta = av_dovi_metadata_alloc(&mut size);
+        if meta.is_null() {
+            return Err(Error::Invalid(
+                "out of memory for Dolby Vision metadata".into(),
+            ));
+        }
+        describe_output(
+            &mut *dovi_header_mut(meta),
+            &mut *dovi_mapping_mut(meta),
+            &mut *dovi_color_mut(meta),
+            hdr,
+        );
+        Ok((meta, size))
+    }
+}
+
+fn describe_output(
     header: &mut AvDoviRpuDataHeader,
     mapping: &mut AvDoviDataMapping,
     color: &mut AvDoviColorMetadata,
     hdr: Hdr,
-    mastering: Option<MasteringDisplay>,
 ) {
     header.rpu_type = 2;
     header.rpu_format = 18;
@@ -525,7 +585,7 @@ fn fill_identity_profile8(
     header.vdr_rpu_level = 0;
     header.chroma_resampling_explicit_filter_flag = 0;
     header.coef_data_type = 0;
-    header.coef_log2_denom = 23;
+    header.coef_log2_denom = COEF_LOG2_DENOM;
     header.vdr_rpu_normalized_idc = 1;
     header.bl_video_full_range_flag = 0;
     header.bl_bit_depth = 10;
@@ -548,7 +608,20 @@ fn fill_identity_profile8(
         curve.poly_order = [0; AV_DOVI_MAX_PIECES];
         curve.poly_order[0] = 1;
         curve.poly_coef = [[0; 3]; AV_DOVI_MAX_PIECES];
-        curve.poly_coef[0][1] = 1i64 << 23;
+        curve.poly_coef[0][1] = 1i64 << COEF_LOG2_DENOM;
+    }
+    if hdr == Hdr::Hlg {
+        let [luma, chroma @ ..] = &mut mapping.curves;
+        luma.num_pivots = HLG_TO_PQ_PIVOTS.len() as u8;
+        luma.pivots = HLG_TO_PQ_PIVOTS;
+        luma.poly_order = [2; AV_DOVI_MAX_PIECES];
+        luma.poly_coef = HLG_TO_PQ_LUMA;
+        for (curve, (constant, coef)) in chroma.iter_mut().zip(HLG_TO_PQ_CHROMA) {
+            curve.mapping_idc[0] = AV_DOVI_MAPPING_MMR;
+            curve.mmr_order[0] = coef.len() as u8;
+            curve.mmr_constant[0] = constant;
+            curve.mmr_coef[0] = coef;
+        }
     }
     mapping.nlq_method_idc = AV_DOVI_NLQ_NONE;
     mapping.num_x_partitions = 1;
@@ -556,21 +629,10 @@ fn fill_identity_profile8(
 
     color.dm_metadata_id = 0;
     color.scene_refresh_flag = 0;
-    color.ycc_to_rgb_matrix = [
-        ffi::AVRational { num: 1, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 1, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 0, den: 1 },
-        ffi::AVRational { num: 1, den: 1 },
-    ];
-    color.ycc_to_rgb_offset = [ffi::AVRational { num: 0, den: 1 }; 3];
-    color.rgb_to_lms_matrix = color.ycc_to_rgb_matrix;
+    color.ycc_to_rgb_matrix = YCC_TO_RGB.map(|num| ffi::AVRational { num, den: 1 << 13 });
+    color.ycc_to_rgb_offset = YCC_TO_RGB_OFFSET.map(|num| ffi::AVRational { num, den: 16 });
+    color.rgb_to_lms_matrix = RGB_TO_LMS.map(|num| ffi::AVRational { num, den: 1 << 14 });
     color.signal_eotf = 65535;
-    let _ = hdr;
     color.signal_eotf_param0 = 0;
     color.signal_eotf_param1 = 0;
     color.signal_eotf_param2 = 0;
@@ -578,8 +640,8 @@ fn fill_identity_profile8(
     color.signal_color_space = 0;
     color.signal_chroma_format = 0;
     color.signal_full_range_flag = 1;
-    color.source_min_pq = mastering.map_or(7, |m| nits_to_pq12(m.min_nits));
-    color.source_max_pq = mastering.map_or(nits_to_pq12(1000.0), |m| nits_to_pq12(m.max_nits));
+    color.source_min_pq = 7;
+    color.source_max_pq = nits_to_pq12(1000.0);
     color.source_diagonal = 42;
 }
 
@@ -627,25 +689,17 @@ pub fn synthesize(
     hdr: Hdr,
     mastering: Option<MasteringDisplay>,
 ) -> Result<()> {
-    // SAFETY: allocates and fills FFmpeg's AVDOVIMetadata before attaching to `f`.
+    let (meta, size) = output_metadata(hdr)?;
+    // SAFETY: fills FFmpeg's AVDOVIMetadata before attaching it to `f`.
     unsafe {
-        let mut size = 0usize;
-        let meta = av_dovi_metadata_alloc(&mut size);
-        if meta.is_null() {
-            return Err(Error::Invalid(
-                "out of memory for Dolby Vision metadata".into(),
-            ));
+        if let Some(m) = mastering {
+            let color = &mut *dovi_color_mut(meta);
+            color.source_min_pq = nits_to_pq12(m.min_nits);
+            color.source_max_pq = nits_to_pq12(m.max_nits);
         }
-        fill_identity_profile8(
-            &mut *dovi_header_mut(meta),
-            &mut *dovi_mapping_mut(meta),
-            &mut *dovi_color_mut(meta),
-            hdr,
-            mastering,
-        );
         let min_pq = nits_to_pq12(f64::from(light.min));
         let max_pq = nits_to_pq12(f64::from(light.max)).max(min_pq);
-        let avg_pq = nits_to_pq12(f64::from(light.average)).clamp(min_pq, max_pq);
+        let avg_pq = pq12(f64::from(light.average_pq)).clamp(min_pq, max_pq);
         let ext = &mut *dovi_ext_mut(meta, 0);
         ext.level = 1;
         ext.u.l1 = AvDoviDmLevel1 {
@@ -658,47 +712,35 @@ pub fn synthesize(
     }
 }
 
-fn clone_metadata_as_profile81(
-    src: *const u8,
-    size: usize,
-) -> Result<(*mut AvDoviMetadata, usize)> {
-    // SAFETY: copies an existing AVDOVIMetadata buffer into a fresh av_malloc allocation and updates header/mapping/color.
+pub fn carry(f: &mut frame::Video, hdr: Hdr) -> Result<bool> {
+    // SAFETY: reads the AVDOVIMetadata of `f` and copies its light and display data into a fresh one of the same layout.
     unsafe {
-        let copy = ffi::av_malloc(size).cast::<u8>();
-        if copy.is_null() {
-            return Err(Error::Invalid(
-                "out of memory for Dolby Vision metadata".into(),
-            ));
+        let sd = ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);
+        if sd.is_null() || (*sd).size < std::mem::size_of::<AvDoviMetadata>() {
+            return Ok(false);
         }
-        ptr::copy_nonoverlapping(src, copy, size);
-        let meta = copy.cast::<AvDoviMetadata>();
-        let old_color = &*dovi_color(meta);
-        let (dm_id, refresh, min_pq, max_pq, diag) = (
-            old_color.dm_metadata_id,
-            old_color.scene_refresh_flag,
-            old_color.source_min_pq,
-            old_color.source_max_pq,
-            old_color.source_diagonal,
-        );
-        fill_identity_profile8(
-            &mut *dovi_header_mut(meta),
-            &mut *dovi_mapping_mut(meta),
-            &mut *dovi_color_mut(meta),
-            Hdr::Pq,
-            None,
-        );
+        let from = (*sd).data as *const AvDoviMetadata;
+        let (meta, size) = output_metadata(hdr)?;
+        let source = &*dovi_color(from);
         let color = &mut *dovi_color_mut(meta);
-        color.dm_metadata_id = dm_id;
-        color.scene_refresh_flag = refresh;
-        if max_pq > 0 {
-            color.source_min_pq = min_pq;
-            color.source_max_pq = max_pq;
+        color.dm_metadata_id = source.dm_metadata_id;
+        color.scene_refresh_flag = source.scene_refresh_flag;
+        if source.source_max_pq > 0 {
+            color.source_min_pq = source.source_min_pq;
+            color.source_max_pq = source.source_max_pq;
         }
-        if diag > 0 {
-            color.source_diagonal = diag;
+        if source.source_diagonal > 0 {
+            color.source_diagonal = source.source_diagonal;
         }
-        Ok((meta, size))
+        ptr::copy_nonoverlapping(
+            dovi_ext(from, 0).cast::<u8>(),
+            dovi_ext_mut(meta, 0).cast::<u8>(),
+            (*from).num_ext_blocks.max(0) as usize * (*from).ext_block_size,
+        );
+        (*meta).num_ext_blocks = (*from).num_ext_blocks;
+        attach_dovi_metadata(f, meta, size)?;
     }
+    Ok(true)
 }
 
 fn eval_curve_poly(curve: &AvDoviReshapingCurve, scale: f64, coef_scale: f64, x: f64) -> f64 {
@@ -894,7 +936,7 @@ fn sample_yuv_norm(f: &frame::Video) -> Option<YuvNorm> {
     })
 }
 
-fn reshape_profile5(
+fn reshaped(
     src: &frame::Video,
     header: &AvDoviRpuDataHeader,
     mapping: &AvDoviDataMapping,
@@ -926,7 +968,7 @@ fn reshape_profile5(
     }) = sample_yuv_norm(&cpu)
     else {
         return Err(Error::Invalid(format!(
-            "unsupported pixel format {:?} for Dolby Vision Profile 5 reshaping",
+            "unsupported pixel format {:?} for Dolby Vision reshaping",
             cpu.format()
         )));
     };
@@ -991,36 +1033,20 @@ fn reshape_profile5(
     Ok(out)
 }
 
-pub fn adapt_decoded_frame(f: &mut frame::Video, stream_dv: Option<DolbyVision>) -> Result<()> {
-    // SAFETY: reads AVDOVIMetadata side data from `f` and adapts Profile 5 or Profile 7 frames to Profile 8.1.
+pub fn reshape(f: &mut frame::Video) -> Result<()> {
+    // SAFETY: reads the AVDOVIMetadata of `f`, which lives until `f` takes the reshaped picture.
     unsafe {
         let sd = ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);
         if sd.is_null() || (*sd).size < std::mem::size_of::<AvDoviMetadata>() {
             return Ok(());
         }
         let meta = (*sd).data as *const AvDoviMetadata;
-        let header = &*dovi_header(meta);
-        let mapping = &*dovi_mapping(meta);
-        let color = &*dovi_color(meta);
-        let is_profile5 = header.vdr_rpu_profile == 2
-            || mapping.mapping_color_space == 1
-            || stream_dv.is_some_and(|d| d.profile == 5);
-        let is_profile7 = !is_profile5
-            && (header.disable_residual_flag == 0
-                || mapping.nlq_method_idc != AV_DOVI_NLQ_NONE
-                || stream_dv.is_some_and(|d| d.profile == 7));
-        if !is_profile5 && !is_profile7 {
-            return Ok(());
-        }
-        if is_profile5 {
-            let mut rgb = reshape_profile5(f, header, mapping, color)?;
-            let (adapted, size) = clone_metadata_as_profile81((*sd).data as *const u8, (*sd).size)?;
-            attach_dovi_metadata(&mut rgb, adapted, size)?;
-            *f = rgb;
-        } else {
-            let (adapted, size) = clone_metadata_as_profile81((*sd).data as *const u8, (*sd).size)?;
-            attach_dovi_metadata(f, adapted, size)?;
-        }
+        *f = reshaped(
+            f,
+            &*dovi_header(meta),
+            &*dovi_mapping(meta),
+            &*dovi_color(meta),
+        )?;
     }
     Ok(())
 }
@@ -1577,14 +1603,13 @@ mod tests {
         let light = FrameLight {
             min: 0.005,
             max: 1000.0,
-            average: 100.0,
+            average_pq: 0.5,
             ..Default::default()
         };
         synthesize(&mut src, light, Hdr::Pq, None).unwrap();
         let rpu = rpu_from_frame(&src).unwrap();
         let decoded = encode_one("libx265", codec::Id::HEVC, &rpu).unwrap();
-        assert_eq!(read_l1(&decoded), Some((62, 3079, 2081)));
-        assert!(matches_output(&decoded, Hdr::Pq));
+        assert_eq!(read_l1(&decoded), Some((62, 3079, 2048)));
     }
 
     #[test]
@@ -1593,14 +1618,13 @@ mod tests {
         let light = FrameLight {
             min: 0.005,
             max: 1000.0,
-            average: 100.0,
+            average_pq: 0.5,
             ..Default::default()
         };
         synthesize(&mut src, light, Hdr::Pq, None).unwrap();
         let rpu = rpu_from_frame(&src).unwrap();
         let decoded = encode_one("libsvtav1", codec::Id::AV1, &rpu).unwrap();
-        assert_eq!(read_l1(&decoded), Some((62, 3079, 2081)));
-        assert!(matches_output(&decoded, Hdr::Pq));
+        assert_eq!(read_l1(&decoded), Some((62, 3079, 2048)));
     }
 
     #[test]
@@ -1621,18 +1645,9 @@ mod tests {
         }
         // SAFETY: constructs a Profile 5 AVDOVIMetadata for unit test verification.
         unsafe {
-            let mut size = 0usize;
-            let meta = av_dovi_metadata_alloc(&mut size);
-            fill_identity_profile8(
-                &mut *dovi_header_mut(meta),
-                &mut *dovi_mapping_mut(meta),
-                &mut *dovi_color_mut(meta),
-                Hdr::Pq,
-                None,
-            );
-            (*dovi_header_mut(meta)).vdr_rpu_profile = 2;
+            let (meta, size) = output_metadata(Hdr::Pq).unwrap();
+            (*dovi_header_mut(meta)).vdr_rpu_profile = 0;
             (*dovi_header_mut(meta)).bl_video_full_range_flag = 1;
-            (*dovi_mapping_mut(meta)).mapping_color_space = 1;
             let c = &mut *dovi_color_mut(meta);
             c.ycc_to_rgb_matrix = [
                 ffi::AVRational { num: 1, den: 1 },
@@ -1660,16 +1675,9 @@ mod tests {
             (*meta).num_ext_blocks = 1;
             attach_dovi_metadata(&mut f, meta, size).unwrap();
         }
-        adapt_decoded_frame(
-            &mut f,
-            Some(DolbyVision {
-                profile: 5,
-                compatibility: 0,
-            }),
-        )
-        .unwrap();
+        reshape(&mut f).unwrap();
         assert_eq!(f.format(), format::Pixel::GBRPF32LE);
-        assert!(matches_output(&f, Hdr::Pq));
+        assert!(carry(&mut f, Hdr::Pq).unwrap());
         assert_eq!(read_l1(&f), Some((0, 3079, 2048)));
         let r = f32::from_ne_bytes(f.data(2)[0..4].try_into().unwrap());
         let g = f32::from_ne_bytes(f.data(0)[0..4].try_into().unwrap());
@@ -1684,15 +1692,7 @@ mod tests {
         let mut f = frame::Video::new(format::Pixel::YUV420P10LE, 64, 64);
         // SAFETY: builds Profile 7 AVDOVIMetadata with DMv1 and DMv2 extension blocks.
         unsafe {
-            let mut size = 0usize;
-            let meta = av_dovi_metadata_alloc(&mut size);
-            fill_identity_profile8(
-                &mut *dovi_header_mut(meta),
-                &mut *dovi_mapping_mut(meta),
-                &mut *dovi_color_mut(meta),
-                Hdr::Pq,
-                None,
-            );
+            let (meta, size) = output_metadata(Hdr::Pq).unwrap();
             (*dovi_header_mut(meta)).vdr_rpu_profile = 0;
             (*dovi_header_mut(meta)).disable_residual_flag = 0;
             (*dovi_mapping_mut(meta)).nlq_method_idc = 0;
@@ -1729,16 +1729,7 @@ mod tests {
             (*meta).num_ext_blocks = 4;
             attach_dovi_metadata(&mut f, meta, size).unwrap();
         }
-        assert!(!matches_output(&f, Hdr::Pq));
-        adapt_decoded_frame(
-            &mut f,
-            Some(DolbyVision {
-                profile: 7,
-                compatibility: 6,
-            }),
-        )
-        .unwrap();
-        assert!(matches_output(&f, Hdr::Pq));
+        assert!(carry(&mut f, Hdr::Pq).unwrap());
         let rpu = rpu_from_frame(&f).unwrap();
         let decoded = encode_one("libx265", codec::Id::HEVC, &rpu).unwrap();
         assert_eq!(read_l1(&decoded), Some((12, 3200, 1500)));
@@ -1771,21 +1762,12 @@ mod tests {
         }
         // SAFETY: constructs a Profile 5 AVDOVIMetadata with denom 32 and IPTPQc2 matrices.
         unsafe {
-            let mut size = 0usize;
-            let meta = av_dovi_metadata_alloc(&mut size);
-            fill_identity_profile8(
-                &mut *dovi_header_mut(meta),
-                &mut *dovi_mapping_mut(meta),
-                &mut *dovi_color_mut(meta),
-                Hdr::Pq,
-                None,
-            );
+            let (meta, size) = output_metadata(Hdr::Pq).unwrap();
             let h = &mut *dovi_header_mut(meta);
-            h.vdr_rpu_profile = 2;
+            h.vdr_rpu_profile = 0;
             h.bl_video_full_range_flag = 1;
             h.coef_log2_denom = 32;
             let m = &mut *dovi_mapping_mut(meta);
-            m.mapping_color_space = 1;
             for curve in &mut m.curves {
                 curve.poly_coef[0][1] = 1i64 << 32;
             }
@@ -1802,14 +1784,7 @@ mod tests {
             (*meta).num_ext_blocks = 0;
             attach_dovi_metadata(&mut f, meta, size).unwrap();
         }
-        adapt_decoded_frame(
-            &mut f,
-            Some(DolbyVision {
-                profile: 5,
-                compatibility: 0,
-            }),
-        )
-        .unwrap();
+        reshape(&mut f).unwrap();
         assert_eq!(f.format(), format::Pixel::GBRPF32LE);
         let g = f32::from_ne_bytes(f.data(0)[0..4].try_into().unwrap());
         let b = f32::from_ne_bytes(f.data(1)[0..4].try_into().unwrap());
@@ -1824,29 +1799,11 @@ mod tests {
         let mut f = frame::Video::new(format::Pixel::RGB24, 4, 4);
         // SAFETY: constructs minimal Profile 5 AVDOVIMetadata for error propagation test.
         unsafe {
-            let mut size = 0usize;
-            let meta = av_dovi_metadata_alloc(&mut size);
-            fill_identity_profile8(
-                &mut *dovi_header_mut(meta),
-                &mut *dovi_mapping_mut(meta),
-                &mut *dovi_color_mut(meta),
-                Hdr::Pq,
-                None,
-            );
-            (*dovi_header_mut(meta)).vdr_rpu_profile = 2;
-            (*dovi_mapping_mut(meta)).mapping_color_space = 1;
+            let (meta, size) = output_metadata(Hdr::Pq).unwrap();
             attach_dovi_metadata(&mut f, meta, size).unwrap();
         }
-        let err = adapt_decoded_frame(
-            &mut f,
-            Some(DolbyVision {
-                profile: 5,
-                compatibility: 0,
-            }),
-        );
-        assert!(err.is_err());
+        assert!(reshape(&mut f).is_err());
         assert_eq!(f.format(), format::Pixel::RGB24);
-        assert!(!matches_output(&f, Hdr::Pq));
     }
 
     #[test]
@@ -1854,15 +1811,7 @@ mod tests {
         let mut f = frame::Video::new(format::Pixel::YUV420P10LE, 64, 64);
         // SAFETY: builds Profile 8.1 AVDOVIMetadata with denom 32, explicit filter flags, and DMv2 L11.
         unsafe {
-            let mut size = 0usize;
-            let meta = av_dovi_metadata_alloc(&mut size);
-            fill_identity_profile8(
-                &mut *dovi_header_mut(meta),
-                &mut *dovi_mapping_mut(meta),
-                &mut *dovi_color_mut(meta),
-                Hdr::Pq,
-                None,
-            );
+            let (meta, size) = output_metadata(Hdr::Pq).unwrap();
             let h = &mut *dovi_header_mut(meta);
             h.coef_log2_denom = 32;
             h.chroma_resampling_explicit_filter_flag = 1;

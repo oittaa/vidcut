@@ -8,7 +8,7 @@ use vidcut_core::export::AlphaOut;
 use vidcut_core::generators::Pattern;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    AlphaMode, ColorSpace, Grade, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
+    AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
 };
 use vidcut_core::place::Placing;
 use vidcut_core::render::{
@@ -250,9 +250,6 @@ struct Source {
     retimer: Option<crate::interpolate::User>,
     rgb: Drawn,
     matte: Option<Matte>,
-    dynamic: frame::Video,
-    meter: Option<crate::light::Meter>,
-    light: Option<crate::light::FrameLight>,
     normalized: Option<frame::Video>,
     pictures: Pictures,
     fitting: Fitting,
@@ -350,7 +347,6 @@ impl Source {
         pictures: Pictures,
         decoder: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
-        measure: bool,
         (color_space, upscale): (ColorSpace, Upscale),
         wide_timeline: bool,
     ) -> Result<Source> {
@@ -381,9 +377,6 @@ impl Source {
             retimer: None,
             rgb: Lru::new(),
             matte: None,
-            dynamic: frame::Video::empty(),
-            meter: measure.then(crate::light::Meter::new),
-            light: None,
             normalized: None,
             pictures,
             fitting,
@@ -430,7 +423,6 @@ impl Source {
         pictures: Pictures,
         decoder: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
-        measure: bool,
         (color_space, wide_timeline): (ColorSpace, bool),
     ) -> Result<Source> {
         let mut reader = VideoReader::open_as(input, decoder, pictures.reading(reading))?;
@@ -457,9 +449,6 @@ impl Source {
             retimer: None,
             rgb: Lru::new(),
             matte: None,
-            dynamic: frame::Video::empty(),
-            meter: measure.then(crate::light::Meter::new),
-            light: None,
             normalized: None,
             pictures,
             fitting: Fitting::none(),
@@ -528,7 +517,6 @@ impl Source {
         self.current = None;
         self.prev = None;
         self.prev2 = None;
-        self.light = None;
         self.normalized = None;
         self.before = None;
         self.woven = None;
@@ -566,12 +554,6 @@ impl Source {
                 Some(f) => {
                     self.miss(&f)?;
                     let t = f.pts().unwrap_or(0) as f64 * self.tick;
-                    self.dynamic = frame::Video::empty();
-                    let all = crate::hdr::Dynamic {
-                        hdr10plus: true,
-                        dolby_vision: true,
-                    };
-                    crate::hdr::copy_dynamic(&f, &mut self.dynamic, all)?;
                     self.before = match &self.current {
                         Some((f, _)) => Some(frame_ref(f)?),
                         None => self.reader.take_skipped(),
@@ -581,7 +563,6 @@ impl Source {
                         self.prev = self.current.take();
                     }
                     self.current = Some((f, t));
-                    self.light = None;
                     changed = true;
                 }
                 None => {
@@ -607,13 +588,6 @@ impl Source {
                     )));
                 }
             }
-        }
-        if changed
-            && let Some(meter) = self.meter.as_mut()
-            && !crate::hdr::has_hdr10plus(&self.dynamic)
-        {
-            let (f, _) = self.current.as_ref().expect("have a frame");
-            self.light = meter.measure(f).ok();
         }
         Ok(changed)
     }
@@ -896,6 +870,7 @@ pub(crate) struct Layer {
     pub(crate) matte: Option<frame::Video>,
     pub(crate) lut: Option<crate::screen::Lut>,
     pub(crate) mattes: Vec<MatteFrame>,
+    pub(crate) source_hdr: Option<Hdr>,
 }
 
 pub(crate) struct MatteFrame {
@@ -1895,8 +1870,6 @@ pub struct VideoFrames {
     last_went: Option<crate::route::Went>,
     gpu_decoded: i64,
     dynamic: crate::hdr::Dynamic,
-    light:
-        std::collections::HashMap<std::path::PathBuf, std::sync::Arc<crate::light::LightAnalysis>>,
     sources: Vec<super::SourceNote>,
     out: (format::Pixel, TimelineSpace),
     timeline: TimelineSpace,
@@ -1934,8 +1907,7 @@ const INPUT_LUTS_KEPT: usize = 4;
 
 pub(crate) struct Ready {
     picture: std::sync::Arc<crate::player::Picture>,
-    dolby_vision: Option<frame::Video>,
-    light: Option<crate::hdr::Hdr10Plus>,
+    data: Option<(Hdr, frame::Video)>,
     j: i64,
     placed: Vec<Vec<Placed>>,
     kernels: Vec<u32>,
@@ -2028,10 +2000,9 @@ fn draw_with(
         }
     }
     let mut more: Vec<frame::Video> = more.into_iter().map(|f| f.expect("drawn")).collect();
-    let (like, light) = (ready.dolby_vision.as_ref(), ready.light.as_ref());
-    dress(&mut out, config.kept, like, light)?;
+    dress(&mut out, config.kept, ready.data.as_ref())?;
     for (f, &dynamic) in more.iter_mut().zip(&config.more_kept) {
-        dress(f, dynamic, like, light)?;
+        dress(f, dynamic, ready.data.as_ref())?;
     }
     Ok((out, more))
 }
@@ -2039,27 +2010,14 @@ fn draw_with(
 fn dress(
     out: &mut frame::Video,
     dynamic: crate::hdr::Dynamic,
-    like: Option<&frame::Video>,
-    light: Option<&crate::hdr::Hdr10Plus>,
+    data: Option<&(Hdr, frame::Video)>,
 ) -> Result<()> {
-    if dynamic.dolby_vision
-        && let Some(from) = like
-    {
-        let dv = crate::hdr::Dynamic {
-            hdr10plus: false,
-            dolby_vision: true,
-        };
-        crate::hdr::copy_dynamic(from, out, dv)?;
-    }
-    if dynamic.hdr10plus {
-        match light {
-            Some(light) => light.attach(out)?,
-            None => crate::light::FrameLight::default()
-                .hdr10plus()
-                .attach(out)?,
+    match data {
+        Some((hdr, from)) if crate::color::hdr_of(out) == Some(*hdr) => {
+            crate::hdr::copy_dynamic(from, out, dynamic)
         }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub(crate) struct MoreOut {
@@ -2513,7 +2471,6 @@ impl VideoFrames {
             last_went: None,
             gpu_decoded: 0,
             dynamic: Default::default(),
-            light: Default::default(),
             sources: Vec::new(),
             out: (pixel, target),
             timeline: TimelineSpace::Sdr,
@@ -2774,17 +2731,6 @@ impl VideoFrames {
         self
     }
 
-    pub fn with_light(
-        mut self,
-        light: std::collections::HashMap<
-            std::path::PathBuf,
-            std::sync::Arc<crate::light::LightAnalysis>,
-        >,
-    ) -> Self {
-        self.light = light;
-        self
-    }
-
     pub fn gpu_frames(&self) -> i64 {
         self.gpu_made
     }
@@ -2879,7 +2825,7 @@ impl VideoFrames {
             .map(|p| p.origin().cloned())
             .collect();
         let clock = Instant::now();
-        let ready = self.ready_picture(picture.clone(), None, None);
+        let ready = self.ready_picture(picture.clone(), None);
         let out = self.draw_ready(ready);
         self.spent.1 += clock.elapsed();
         Ok(Some((out?, origins)))
@@ -2902,27 +2848,15 @@ impl VideoFrames {
     }
 
     fn prepare_ready(&mut self, layers: Vec<Layer>) -> Result<Ready> {
-        let dv = shown_dolby_vision(&layers, self.dynamic)?;
-        let light = self
-            .dynamic
-            .hdr10plus
-            .then(|| {
-                layers
-                    .iter()
-                    .filter_map(|l| l.frame.as_ref())
-                    .filter_map(crate::hdr::Hdr10Plus::of_frame)
-                    .reduce(|a, b| a.brightest(&b))
-            })
-            .flatten();
+        let data = shown_data(&layers, self.dynamic)?;
         let picture = std::sync::Arc::new(crate::player::picture(layers));
-        Ok(self.ready_picture(picture, dv, light))
+        Ok(self.ready_picture(picture, data))
     }
 
     fn ready_picture(
         &mut self,
         picture: std::sync::Arc<crate::player::Picture>,
-        dolby_vision: Option<frame::Video>,
-        light: Option<crate::hdr::Hdr10Plus>,
+        data: Option<(Hdr, frame::Video)>,
     ) -> Ready {
         let k = (self.k - 1).max(0);
         let piece = self.pieces.get(self.piece);
@@ -2948,8 +2882,7 @@ impl VideoFrames {
             .collect();
         Ready {
             picture,
-            dolby_vision,
-            light,
+            data,
             j,
             placed,
             kernels,
@@ -3101,14 +3034,17 @@ impl VideoFrames {
                                 let grade = timeline_grade
                                     .as_deref()
                                     .map(|g| (g, *grade_from, grade_pace));
-                                let mut made =
-                                    self.flat_picture(pieces, grade, layer.position(k))?;
-                                self.black_metadata(&mut made)?;
+                                let made = self.flat_picture(pieces, grade, layer.position(k))?;
                                 (made, Made::Generated)
                             }
                             _ => {
                                 let black = vidcut_core::render::BLACK;
-                                (self.solid_frame(black)?, Made::Solid(black))
+                                let mut made = self.solid_frame(black)?;
+                                if self.dynamic.hdr10plus {
+                                    let none = crate::light::FrameLight::default();
+                                    none.hdr10plus().attach(&mut made)?;
+                                }
+                                (made, Made::Solid(black))
                             }
                         };
                         made.push(Layer {
@@ -3141,6 +3077,7 @@ impl VideoFrames {
                             alpha_use: AlphaUse::Shown,
                             matte: None,
                             mattes: Vec::new(),
+                            source_hdr: None,
                         });
                         if let Some(smooth) = smooth {
                             self.smoothed(&mut made, &piece, i, smooth, started)?;
@@ -3239,6 +3176,10 @@ impl VideoFrames {
                     alpha_use,
                     matte,
                     mattes,
+                    source_hdr: self.open[s]
+                        .current
+                        .as_ref()
+                        .and_then(|(f, _)| crate::color::hdr_of(f)),
                 });
                 if let Some(smooth) = smooth
                     && !backward
@@ -3307,13 +3248,11 @@ impl VideoFrames {
 
     fn solid_frame(&mut self, color: [u8; 3]) -> Result<frame::Video> {
         let black = color == vidcut_core::render::BLACK;
-        let mut out = match black {
-            true if self.written_alpha.is_some() || self.clear_gaps => frame_ref(self.clear()?)?,
-            true => frame_ref(self.black()?)?,
-            false => frame_ref(self.colored(color))?,
-        };
-        self.black_metadata(&mut out)?;
-        Ok(out)
+        match black {
+            true if self.written_alpha.is_some() || self.clear_gaps => frame_ref(self.clear()?),
+            true => frame_ref(self.black()?),
+            false => frame_ref(self.colored(color)),
+        }
     }
 
     fn colored(&mut self, color: [u8; 3]) -> &frame::Video {
@@ -3326,19 +3265,17 @@ impl VideoFrames {
 
     fn generated_frame(&mut self, pattern: Pattern) -> Result<frame::Video> {
         let colors = self.timeline;
-        let mut out = match (pattern, colors) {
-            (Pattern::SolidColor(color), TimelineSpace::Sdr) => frame_ref(self.colored(color))?,
+        match (pattern, colors) {
+            (Pattern::SolidColor(color), TimelineSpace::Sdr) => frame_ref(self.colored(color)),
             _ => {
                 let key = (pattern, self.made_size());
                 if !self.generated.contains(&key) {
                     let made = filled_generator(pattern, key.1, colors);
                     self.generated.insert(key, made);
                 }
-                frame_ref(self.generated.get(&key).expect("just set"))?
+                frame_ref(self.generated.get(&key).expect("just set"))
             }
-        };
-        self.black_metadata(&mut out)?;
-        Ok(out)
+        }
     }
 
     fn title_frame(&mut self, shown: &ShownTitle) -> Result<(frame::Video, Placed)> {
@@ -3357,18 +3294,7 @@ impl VideoFrames {
         let (made, origin) = self.titled.get(&placing).expect("just set");
         let size = (made.width(), made.height());
         let placed = crate::player::titles::placed(*origin, size, (w, h), moved);
-        let mut out = frame_ref(made)?;
-        self.black_metadata(&mut out)?;
-        Ok((out, placed))
-    }
-
-    fn black_metadata(&self, out: &mut frame::Video) -> Result<()> {
-        if self.dynamic.hdr10plus {
-            crate::light::FrameLight::default()
-                .hdr10plus()
-                .attach(out)?;
-        }
-        Ok(())
+        Ok((frame_ref(made)?, placed))
     }
 
     pub fn forget_position(&mut self) {
@@ -3410,7 +3336,6 @@ impl VideoFrames {
                     Pictures::Video,
                     self.decoder.as_ref(),
                     self.maker.reading(),
-                    self.measures(&input),
                     (*color_space, self.timeline.is_wide()),
                 )?;
                 self.open.push(bare);
@@ -3457,10 +3382,6 @@ impl VideoFrames {
             self.black = Some(f);
         }
         Ok(self.black.as_ref().expect("just set"))
-    }
-
-    fn measures(&self, input: &Input) -> bool {
-        self.dynamic.hdr10plus && !self.light.contains_key(input.path())
     }
 
     fn input_lut(&mut self, path: &Path) -> Result<crate::screen::Lut> {
@@ -3550,7 +3471,6 @@ impl VideoFrames {
                                 pictures,
                                 self.decoder.as_ref(),
                                 self.maker.reading(),
-                                self.measures(&input),
                                 (*color_space, *upscale),
                                 self.timeline.is_wide(),
                             )?,
@@ -3672,7 +3592,6 @@ impl VideoFrames {
             };
             let target = clock.target(from);
             let decoder = self.decoder.clone();
-            let measure = self.measures(&input);
             let reading = self.maker.reading();
             let key = (input.clone(), clock.origin.to_bits(), from);
             if let Some(s) = left {
@@ -3693,7 +3612,6 @@ impl VideoFrames {
                     pictures,
                     decoder.as_ref(),
                     reading,
-                    measure,
                     (color_space, upscale),
                     wide,
                 )
@@ -3883,14 +3801,15 @@ impl VideoFrames {
             src.advance(at)?;
             changed = true;
         }
-        let weight = match (&src.prev, &src.current) {
-            (Some((_, tp)), Some((_, tc))) if *tc > at + 1e-6 && *tp <= at && tc > tp => {
-                Some((at - tp) / (tc - tp))
+        let between = match (&src.prev, &src.current) {
+            (Some((p, tp)), Some((c, tc))) if *tc > at + 1e-6 && *tp <= at && tc > tp => {
+                let weight = (at - tp) / (tc - tp);
+                Some((weight, frame_ref(if weight < 0.5 { p } else { c })?))
             }
             _ => None,
         };
         let colors = self.colors && !placed.is_empty();
-        let Some(weight) = weight.filter(|w| *w > 1e-6) else {
+        let Some((weight, nearer)) = between.filter(|(w, _)| *w > 1e-6) else {
             return match colors {
                 true => self.colors_frame(i, s, layer, placed),
                 false => self.shown(i, s, layer, changed),
@@ -4055,7 +3974,7 @@ impl VideoFrames {
                 }
             }
         };
-        let out = self.finished_layer(s, made)?;
+        let out = self.finished_layer(&nearer, made)?;
         crate::debug!(
             "interpolate",
             "steps: to RGB in {:.1} ms, made in {:.1} ms, handed on in {:.1} ms",
@@ -4121,7 +4040,10 @@ impl VideoFrames {
         if big.is_some() {
             src.note_upscaled(upscale);
         }
-        self.finished_layer(s, made)
+        self.finished_layer(
+            &self.open[s].current.as_ref().expect("have a frame").0,
+            made,
+        )
     }
 
     fn side_of(&self, piece: &VideoPiece, i: usize) -> Option<Side> {
@@ -4349,30 +4271,24 @@ impl VideoFrames {
             crate::interpolate::name(retime),
             took.as_secs_f64() * 1e3
         );
-        let finished = match sb {
+        let mut made = match sb {
             Side::File(s) => {
                 let src = &mut self.open[s];
                 let reading = src.pictures.reading(made_reading);
-                let made =
-                    self.maker
-                        .make_layer(i, &mut src.fitting, &big, src.reader.path(), reading)?;
                 src.normalized = None;
-                self.finished_layer(s, made)?
+                self.maker
+                    .make_layer(i, &mut src.fitting, &big, src.reader.path(), reading)?
             }
-            Side::Made(_) | Side::Flat(..) => {
-                let mut made = self.maker.make_layer(
-                    i,
-                    &mut self.color_sides.fitting,
-                    &big,
-                    Path::new(""),
-                    Reading::Frames,
-                )?;
-                crate::hdr::strip(&mut made);
-                self.black_metadata(&mut made)?;
-                made
-            }
+            Side::Made(_) | Side::Flat(..) => self.maker.make_layer(
+                i,
+                &mut self.color_sides.fitting,
+                &big,
+                Path::new(""),
+                Reading::Frames,
+            )?,
         };
-        Ok(Some((finished, matte, took)))
+        crate::hdr::strip(&mut made);
+        Ok(Some((made, matte, took)))
     }
 
     fn shown(
@@ -4470,7 +4386,10 @@ impl VideoFrames {
         }
         src.how = src.shown_as_is();
         let picture = frame_ref(src.normalized.as_ref().expect("normalized"))?;
-        self.finished_layer(s, picture)
+        self.finished_layer(
+            &self.open[s].current.as_ref().expect("have a frame").0,
+            picture,
+        )
     }
 
     fn note_classic(&mut self, s: usize, placed: &[Placed], upscale: Upscale) {
@@ -4531,63 +4450,38 @@ impl VideoFrames {
         Ok(Some((a, b, aim)))
     }
 
-    fn finished_layer(&mut self, s: usize, mut out: frame::Video) -> Result<frame::Video> {
-        let src = &mut self.open[s];
+    fn finished_layer(&self, shown: &frame::Video, mut out: frame::Video) -> Result<frame::Video> {
         crate::hdr::strip(&mut out);
-        let mut dynamic = self.dynamic;
-        if dynamic.dolby_vision
-            && src
-                .current
-                .as_ref()
-                .and_then(|(f, _)| crate::color::hdr_of(f))
-                != self.out.1.hdr()
-        {
-            dynamic.dolby_vision = false;
-        }
-        if dynamic != crate::hdr::Dynamic::default() {
-            crate::hdr::copy_dynamic(&src.dynamic, &mut out, dynamic)?;
-        }
-        if self.dynamic.hdr10plus
-            && !crate::hdr::has_hdr10plus(&out)
-            && let Some(l) = src.light.or_else(|| {
-                self.light
-                    .get(src.reader.path())
-                    .and_then(|a| a.at(src.current.as_ref().expect("have a frame").1))
-                    .copied()
-            })
-        {
-            l.hdr10plus().attach(&mut out)?;
-        }
+        crate::hdr::copy_dynamic(shown, &mut out, self.dynamic)?;
         Ok(out)
     }
 }
 
-fn shown_dolby_vision(
+fn shown_data(
     layers: &[Layer],
     dynamic: crate::hdr::Dynamic,
-) -> Result<Option<frame::Video>> {
-    let shown = heaviest(layers);
-    dynamic
-        .dolby_vision
-        .then(|| {
-            layers[shown]
-                .frame
-                .as_ref()
-                .filter(|f| crate::dovi::has_dolby_vision(f))
-                .map(dolby_vision)
-        })
-        .flatten()
-        .transpose()
-}
-
-fn dolby_vision(f: &frame::Video) -> Result<frame::Video> {
-    let mut dv = frame::Video::empty();
-    let only = crate::hdr::Dynamic {
-        hdr10plus: false,
-        dolby_vision: true,
+) -> Result<Option<(Hdr, frame::Video)>> {
+    let shown = &layers[heaviest(layers)];
+    let (Some(hdr), Some(f)) = (shown.source_hdr, &shown.frame) else {
+        return Ok(None);
     };
-    crate::hdr::copy_dynamic(f, &mut dv, only)?;
-    Ok(dv)
+    let mut data = frame::Video::empty();
+    let dolby_vision = crate::hdr::Dynamic {
+        hdr10plus: false,
+        ..dynamic
+    };
+    crate::hdr::copy_dynamic(f, &mut data, dolby_vision)?;
+    let light = layers
+        .iter()
+        .map(|l| l.frame.as_ref().and_then(crate::hdr::Hdr10Plus::of_frame))
+        .reduce(|a, b| Some(a?.brightest(&b?)))
+        .flatten();
+    if dynamic.hdr10plus
+        && let Some(light) = light
+    {
+        light.attach(&mut data)?;
+    }
+    Ok(Some((hdr, data)))
 }
 
 fn filled(color: [u8; 3], (w, h): (u32, u32)) -> frame::Video {
@@ -4890,7 +4784,7 @@ mod tests {
             .grading_pace(pace);
             (0..4)
                 .map(|_| {
-                    let ready = vf.ready_picture(dummy.clone(), None, None);
+                    let ready = vf.ready_picture(dummy.clone(), None);
                     let g = ready.timeline_grade.unwrap().corrector(1).unwrap().gain[0];
                     (g * 100.0).round() / 100.0
                 })
@@ -4905,8 +4799,8 @@ mod tests {
     }
 
     #[test]
-    fn shown_dolby_vision_ignores_covered_layer_when_top_has_no_dv() {
-        use super::{Layer, Sampling, frame_ref, shown_dolby_vision};
+    fn shown_data_ignores_covered_layer_when_top_has_no_dv() {
+        use super::{Layer, Sampling, frame_ref, shown_data};
         use crate::player::AlphaUse;
         use vidcut_core::model::{AlphaMode, Hdr};
 
@@ -4927,6 +4821,7 @@ mod tests {
             alpha_use: AlphaUse::Shown,
             matte: None,
             mattes: Vec::new(),
+            source_hdr: Some(Hdr::Pq),
         };
         let mut under = frame::Video::new(Pixel::YUV420P10LE, 8, 8);
         crate::dovi::synthesize(
@@ -4940,23 +4835,24 @@ mod tests {
             hdr10plus: false,
             dolby_vision: true,
         };
+        let has_dv = |layers: &[Layer]| {
+            let data = shown_data(layers, dv_on).unwrap();
+            data.is_some_and(|(_, f)| crate::dovi::has_dolby_vision(&f))
+        };
         let with_none_top = vec![
             make_layer(Some(frame_ref(&under).unwrap()), None),
             make_layer(None, None),
         ];
-        assert!(shown_dolby_vision(&with_none_top, dv_on).unwrap().is_none());
+        assert!(!has_dv(&with_none_top));
 
         let gen_top = frame::Video::new(Pixel::RGBAF32LE, 8, 8);
         let with_gen_top = vec![
             make_layer(Some(frame_ref(&under).unwrap()), None),
             make_layer(Some(gen_top), None),
         ];
-        assert!(shown_dolby_vision(&with_gen_top, dv_on).unwrap().is_none());
+        assert!(!has_dv(&with_gen_top));
 
         let with_hidden_top = vec![make_layer(Some(under), None), make_layer(None, Some(0))];
-        let kept = shown_dolby_vision(&with_hidden_top, dv_on)
-            .unwrap()
-            .expect("dv from visible source");
-        assert!(crate::dovi::has_dolby_vision(&kept));
+        assert!(has_dv(&with_hidden_top));
     }
 }

@@ -83,7 +83,7 @@ pub(crate) struct VideoDecoder {
     exr: Option<openexr::Planes>,
     dng: Option<DngDecodeState>,
     hevc_hdr10plus: Option<HevcHdr10PlusState>,
-    stream_dv: Option<vidcut_core::model::DolbyVision>,
+    reshapes: bool,
 }
 
 impl VideoDecoder {
@@ -120,11 +120,12 @@ impl VideoDecoder {
                 packets: vidcut_core::lru::Lru::new(),
             }
         });
-        let stream_dv = crate::dovi::from_codec_context(&ctx);
         let decoder = match codec {
             Some(codec) => ctx.decoder().open_as(codec)?.video()?,
             None => ctx.decoder().video()?,
         };
+        let reshapes = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
+            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
             last_meta: None,
@@ -136,7 +137,7 @@ impl VideoDecoder {
             exr,
             dng,
             hevc_hdr10plus,
-            stream_dv,
+            reshapes,
         })
     }
 
@@ -314,29 +315,32 @@ impl Decoder for VideoDecoder {
                 }
             }
         }
-        // SAFETY: checks for Dolby Vision metadata side data on the decoded frame.
-        let has_dovi = unsafe {
-            !ffmpeg::ffi::av_frame_get_side_data(
-                frame.as_ptr(),
-                ffmpeg::ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
-            )
-            .is_null()
-        };
-        if has_dovi {
+        if self.reshapes {
             let mut video = frame::Video::empty();
-            // SAFETY: moves decoded frame into temporary Video wrapper for Profile 5/7 adaptation.
+            // SAFETY: moves the decoded frame into a Video for the reshaping.
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(video.as_mut_ptr(), frame.as_mut_ptr());
             }
-            if let Err(err) = crate::dovi::adapt_decoded_frame(&mut video, self.stream_dv) {
+            if let Err(err) = crate::dovi::reshape(&mut video) {
                 return Err(match err {
                     Error::Ffmpeg { source, .. } => source,
                     _ => ffmpeg::Error::InvalidData,
                 });
             }
-            // SAFETY: moves adapted frame back into caller's frame.
+            // SAFETY: moves the reshaped frame back into the caller's frame.
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), video.as_mut_ptr());
+            }
+        }
+        if self.id() == codec::Id::HEVC {
+            use ffmpeg::ffi::AVFrameSideDataType as Sd;
+            // SAFETY: removes the Dolby Vision data that the HEVC decoder repeats on a frame without an RPU of its own.
+            unsafe {
+                let raw = frame.as_mut_ptr();
+                let own = Sd::AV_FRAME_DATA_DOVI_RPU_BUFFER;
+                if ffmpeg::ffi::av_frame_get_side_data(raw, own).is_null() {
+                    ffmpeg::ffi::av_frame_remove_side_data(raw, Sd::AV_FRAME_DATA_DOVI_METADATA);
+                }
             }
         }
         Ok(())

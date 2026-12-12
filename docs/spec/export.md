@@ -641,6 +641,17 @@
     - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
       - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
       - Dolby Vision when any picture has it (profiles 5, 7, 8 or 10 in PQ; 8 or 10 in HLG). Other pictures get Level 1 metadata from measured light.
+        - Level 1 has the lowest, the highest and the average maxRGB of a picture. The average is of PQ values (SMPTE ST 2094-10). That of HDR10+ is of cd/m².
+        - Profiles 5 and 10.0 hold an IPT picture. vidcut turns it into BT.2020 PQ as it decodes.
+        - PQ output is profile 8.1, and HLG output is profile 8.4. With AV1, they are 10.1 and 10.4.
+        - The curves and matrices always describe the picture in the file, whatever the source has.
+        - A source gives its light and display data: the measured levels, the trims and the source display.
+        - Profile 8.4 has curves that turn the HLG picture into PQ at a peak of 1000 cd/m² and a system gamma of 1.2 (BT.2100).
+        - The luma curve is fitted to grays, and gray stays gray. The chroma curves are fitted to BT.709 and BT.2020 colors for the least color difference (ΔE ITP).
+      - The light is measured on the finished picture.
+      - A Smooth Cut gets measured HDR10+ and Dolby Vision.
+      - Between two frames of a slowed clip, HDR10+ and Dolby Vision come from the nearer frame.
+      - Where layers mix, Dolby Vision comes from the layer that shows most. HDR10+ has the highest of each value when all layers have it. If not, it is measured.
     - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
       - A mastering display and light levels that the user gives stay as given.
       - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.

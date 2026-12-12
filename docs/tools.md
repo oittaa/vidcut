@@ -111,6 +111,13 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - It prints the median, the mean and the largest distance, and the keyframe counts of the two moves. `--json FILE` also writes the result of each clip.
 - The project goes to a temporary folder. The analysis stays in the cache of vidcut. Thus a second run measures no frame again.
 
+**Dolby Vision 8.4 curves:** `python3 scripts/dolby-vision-hlg-fit.py [--samples N] [--seed N]`.
+
+- It makes the curves that turn the HLG picture of an export into PQ, and prints the tables for `crates/vidcut-av/src/dovi.rs`.
+- The goal is BT.2100: a peak of 1000 cd/m² and a system gamma of 1.2.
+- The same samples and seed give the same tables.
+- Then it prints the largest error on grays, and the ΔE ITP (BT.2124) of colors that are not used in the fit.
+
 **Cost of a program:** `python3 scripts/usage.py -- COMMAND…`
 
 - It runs the command and prints the wall time, the CPU time, the CPU use, the peak memory and the use of each GPU engine.
