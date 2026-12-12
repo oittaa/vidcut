@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use vidcut_av::decode::VideoReader;
@@ -122,7 +121,7 @@ fn main() {
         &settings,
         &out,
         &available,
-        &AtomicBool::new(false),
+        &export::RenderControl::default(),
         &mut |_| {},
     )
     .expect("export");

@@ -751,8 +751,7 @@ impl Live {
                     })));
                 }
             };
-            let meta = std::cell::Cell::new((None::<(i64, i64)>, false));
-            let sent_planned = std::cell::Cell::new(false);
+            let _guard = vidcut_av::cancel::Guard::set(cancel.clone());
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
@@ -763,27 +762,12 @@ impl Live {
                     control: Some(export_ctrl.render.clone()),
                     latest_project: Some(export_ctrl.latest_project.clone()),
                     progress: &mut report,
-                    planned: Some(&mut |range, rewindable| {
-                        meta.set((range, rewindable));
-                        if sent_planned.get()
-                            && let Some(range) = range
-                        {
-                            let _ = tx.send(Msg::JobRange {
-                                id: id.clone(),
-                                range,
-                            });
-                        }
-                    }),
                 },
                 &mut rendered_clips,
-                &mut |outputs| {
-                    let (range, rewindable) = meta.get();
-                    sent_planned.set(true);
+                &mut |plan| {
                     let _ = tx.send(Msg::JobPlanned {
                         id: id.clone(),
-                        outputs,
-                        range,
-                        rewindable,
+                        plan,
                     });
                     let _ = gate.recv();
                     if cancel.load(Ordering::Relaxed) {
@@ -958,18 +942,13 @@ impl Live {
         }
     }
 
-    pub(super) fn job_planned(
-        &mut self,
-        id: String,
-        outputs: Vec<JobOutput>,
-        range: Option<(i64, i64)>,
-        rewindable: bool,
-    ) {
+    pub(super) fn job_planned(&mut self, id: String, plan: JobPlan) {
         if let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)
         {
-            j.planned(outputs, range, rewindable);
+            j.planned(plan);
+            self.dirty = true;
         }
         if self.job_replies.get(&id).is_some_and(|(_, bg)| *bg)
             && let Some((job, _)) = self.job_replies.remove(&id)

@@ -63,6 +63,13 @@ pub struct JobOutput {
     pub more: Vec<PathBuf>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct JobPlan {
+    pub outputs: Vec<JobOutput>,
+    pub range: Option<(i64, i64)>,
+    pub rewindable: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct JobInfo {
     pub id: String,
@@ -130,6 +137,8 @@ pub struct JobDetails {
     pub speech: Option<SpeechNote>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plugins: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_rewound: Option<String>,
     pub gpu_frames: i64,
     pub gpu_decoded: i64,
     pub copied: Copied,
@@ -165,6 +174,7 @@ impl JobDetails {
             },
             Note::Downloading { name } => self.downloading = Some(name),
             Note::Speech(s) => self.speech = Some(s),
+            Note::NotRewound { why } => self.not_rewound = Some(why),
             Note::Plugin { message } => {
                 if !self.plugins.contains(&message) {
                     self.plugins.push(message);
@@ -313,16 +323,12 @@ impl JobInfo {
         }
     }
 
-    pub(crate) fn planned(
-        &mut self,
-        outputs: Vec<JobOutput>,
-        range: Option<(i64, i64)>,
-        rewindable: bool,
-    ) {
-        self.total = outputs.iter().map(|o| o.frames).sum();
-        self.outputs = outputs;
-        self.range = range;
-        self.rewindable = rewindable;
+    pub(crate) fn planned(&mut self, plan: JobPlan) {
+        self.total = plan.outputs.iter().map(|o| o.frames).sum();
+        self.outputs = plan.outputs;
+        self.range = plan.range;
+        self.rewindable = plan.rewindable;
+        self.details.not_rewound = None;
     }
 
     pub(crate) fn progressed(&mut self, output: usize, p: Progress) {
@@ -337,16 +343,6 @@ impl JobInfo {
         let before: i64 = self.outputs.iter().take(output).map(|o| o.frames).sum();
         if self.outputs.is_empty() {
             self.total = p.total;
-        } else if self.outputs.len() == 1
-            && output == 0
-            && p.total > 0
-            && p.total != self.outputs[0].frames
-        {
-            self.outputs[0].frames = p.total;
-            self.total = p.total;
-            if let Some((a, _)) = self.range {
-                self.range = Some((a, a + p.total));
-            }
         }
         self.output = output;
         (self.pass, self.passes) = (p.pass, p.passes);

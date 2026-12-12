@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
@@ -9,6 +8,7 @@ use vidcut_core::render::RenderPlan;
 
 use crate::decode::{Decoder, decode_stream};
 use crate::error::{Context, Error, Result};
+use crate::export::RenderControl;
 use crate::export::audio::{AudioMix, Resampler, discard_others, loudness_weights};
 use crate::ffmpeg::{self, codec, format, frame, media, software::scaling};
 
@@ -571,19 +571,18 @@ pub fn loudness(plan: &RenderPlan) -> Result<Loudness> {
     Ok(each.swap_remove(0))
 }
 
-fn stopped(cancel: Option<&AtomicBool>) -> bool {
-    crate::cancel::cancelled() || cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+fn go_on(control: Option<&RenderControl>) -> Result<()> {
+    crate::cancel::stop()?;
+    control.map_or(Ok(()), RenderControl::wait_if_paused)
 }
 
 pub fn tracks_loudness(
     plan: &RenderPlan,
     tracks: &[(usize, u16)],
     declick_ms: u32,
-    cancel: Option<&AtomicBool>,
+    control: Option<&RenderControl>,
 ) -> Result<Vec<Loudness>> {
-    if stopped(cancel) {
-        return Err(Error::Invalid(crate::export::CANCELLED.into()));
-    }
+    go_on(control)?;
     crate::init();
     let rate = plan.sample_rate;
     let total = plan.samples();
@@ -600,9 +599,7 @@ pub fn tracks_loudness(
         .collect();
     let mut done = 0i64;
     while done < total {
-        if stopped(cancel) {
-            return Err(Error::Invalid(crate::export::CANCELLED.into()));
-        }
+        go_on(control)?;
         let n = (total - done).min(4096) as usize;
         let sounds = mix.read_tracks(n)?;
         for ((meter, sound), &c) in meters.iter_mut().zip(&sounds).zip(&channels) {
