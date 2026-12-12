@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::TrackView;
-use crate::model::{Clip, Clips, Order, Project, Track, TrackKind, Tracks, Transitions};
+use crate::model::{Clip, Clips, Order, Placed, Project, Track, TrackKind, Tracks, Transitions};
 use crate::request::Request;
 
 fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
@@ -303,9 +303,9 @@ pub fn showing(t: TrackView<'_>) -> Vec<(usize, usize, i64, i64)> {
     parts(t, 0..t.layers.len() + 1, (i64::MIN, i64::MAX))
 }
 
-pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(&Clip, i64, i64)> {
+pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(Placed, i64, i64)> {
     (parts(t, 1..t.layers.len() + 1, (a, b)).into_iter())
-        .map(|(k, ci, x, y)| (row(t, k).at(ci), x, y))
+        .filter_map(|(k, ci, x, y)| Some((row(t, k).placed_at(ci)?, x, y)))
         .collect()
 }
 

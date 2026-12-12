@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use eframe::egui::{self, Color32, Painter, Rect};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
-use vidcut_core::model::{Clip, Clips, Project, RowNo, TrackKind, TrackView};
+use vidcut_core::model::{Clips, RowNo, TrackKind, TrackView};
 use vidcut_core::ops::CLIP_COLORS;
 use vidcut_core::request::WaveformStyle;
 
@@ -422,8 +422,6 @@ pub struct Spread<'a> {
     pub hovered: Option<&'a str>,
 }
 
-pub type Part<'a> = (&'a Clip, i64, i64);
-
 #[derive(Debug, Clone, Copy, Default)]
 pub struct How {
     pub merged: bool,
@@ -453,10 +451,14 @@ impl Stage<'_> {
         self.draw(at, t, (order.row(), kind), How::default(), false);
     }
 
-    pub fn parts(&mut self, at: Spread<'_>, t: TrackView<'_>, p: &Project, parts: &[Part<'_>]) {
-        self.scene.set_parts(&self.shared.gpu, t, p, parts);
-        let key = (t.clips.order().row(), Kind::Parts);
-        self.draw(at, t, key, How::default(), false);
+    pub fn parts(&mut self, at: Spread<'_>, t: TrackView<'_>) {
+        let order = t.clips.order();
+        self.scene.row(&self.shared.gpu, t, order, Kind::Parts);
+        self.draw(at, t, (order.row(), Kind::Parts), How::default(), false);
+    }
+
+    pub fn parts_in(&self, t: TrackView<'_>, span: (i64, i64)) -> &[[Place; 2]] {
+        self.places(t.clips, Kind::Parts, span).as_chunks().0
     }
 
     pub fn part_outlines(&mut self, at: Spread<'_>, t: TrackView<'_>) {
@@ -600,7 +602,10 @@ impl Stage<'_> {
 fn range(row: &scene::Row, kind: Kind, (a, b): (i64, i64)) -> Range<usize> {
     let places = &row.places;
     if kind == Kind::Parts {
-        return 0..places.len();
+        let parts = places.as_chunks::<2>().0;
+        let first = parts.partition_point(|[_, part]| i64::from(part.end) <= a);
+        let last = parts.partition_point(|[_, part]| i64::from(part.start) < b);
+        return first * 2..last.max(first) * 2;
     }
     let reach = match kind {
         Kind::Sounds => i64::from(row.longest),

@@ -492,19 +492,18 @@ pub fn track(
             transition(painter, tr, scale, cut.0, cut.1);
         }
     }
-    let raised = ops::layers::raised(t, a - 1, b + 1);
-    if !raised.is_empty() {
-        stage.parts(spread, t, p, &raised);
-        for (c, x0, x1) in raised {
-            let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
-            if f64::from(part.width()) >= LEAST_DETAIL {
-                let part = Drawn {
-                    painter: &painter.with_clip_rect(part),
-                    heard: false,
-                    ..drawn
-                };
-                part.clips(std::iter::once(c));
-            }
+    if !t.layers.is_empty() {
+        stage.parts(spread, t);
+        let parts = stage.parts_in(t, (a, b)).iter().map(|[_, part]| part);
+        for part in parts.filter(|x| x.end - x.start >= least) {
+            let ends = [part.start, part.end].map(|at| scale.xf(i64::from(at)));
+            let seen = Rect::from_x_y_ranges(ends[0]..=ends[1], rect.y_range());
+            let shown = Drawn {
+                painter: &painter.with_clip_rect(seen),
+                heard: false,
+                ..drawn
+            };
+            shown.clips(p.tracks.numbered(part.clip()).into_iter());
         }
         stage.part_outlines(spread, t);
     }
