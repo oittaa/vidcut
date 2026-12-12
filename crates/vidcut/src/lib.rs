@@ -25,3 +25,6 @@ pub mod themes;
 pub mod threads;
 pub mod thumbcache;
 pub mod when;
+
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;

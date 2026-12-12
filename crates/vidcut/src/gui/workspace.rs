@@ -110,6 +110,7 @@ pub struct Workspace {
     pub(super) second_drawn: bool,
     pub(super) primary_display: Option<String>,
     pub(super) timecode: Option<TimecodeEntry>,
+    pub(super) timecode_at: [Option<egui::Rect>; 2],
     pub(super) paste_timecode: PasteWatch,
     pub(super) duration_text: Option<String>,
     pub(super) new_subclip: Option<super::subclip::NewSubclip>,
@@ -153,6 +154,7 @@ pub struct Workspace {
     pub(super) offline_ref: super::offline_ref::OfflineRefUi,
     pub(super) viewer_background: vidcut_core::request::ViewerBackground,
     pub(super) checker_tex: Option<egui::TextureHandle>,
+    pub(super) kept: super::kept::Kept,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
     pub(super) cells: Option<super::cells::Cells>,
     pub(super) screens: Option<super::cells::Screens>,
@@ -325,6 +327,7 @@ impl Workspace {
             second_drawn: false,
             primary_display: None,
             timecode: None,
+            timecode_at: [None; 2],
             paste_timecode: PasteWatch::Off,
             duration_text: None,
             new_subclip: None,
@@ -374,6 +377,7 @@ impl Workspace {
             },
             viewer_background: load_viewer_background(),
             checker_tex: None,
+            kept: Default::default(),
             trim_anchor: None,
             cells: None,
             screens: None,
@@ -3835,13 +3839,27 @@ impl Workspace {
         }
     }
 
+    pub(super) fn dress(&mut self, ctx: &egui::Context) {
+        let theme = &self.snap.theme;
+        if (self.theme.as_ref()).is_none_or(|t| !Arc::ptr_eq(t, theme)) {
+            theme::apply(ctx, theme);
+            self.theme = Some(theme.clone());
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.sync_snapshot();
+        self.kept.begin(ui.ctx(), &self.snap);
+        self.draw(ui);
+        self.kept.end(ui.ctx());
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let ctx = ui.ctx().clone();
         if !std::mem::take(&mut self.second_drawn) {
             self.second_window.close();
         }
-        self.sync_snapshot();
         super::subtitles::show_fonts(&ctx, self.fonts());
         self.shots_want = None;
         self.curve_hist_want = None;
@@ -3849,14 +3867,7 @@ impl Workspace {
         if let Some(t) = &mut self.tiles {
             t.proxies = self.snap.proxy_dir.clone();
         }
-        if !self
-            .theme
-            .as_ref()
-            .is_some_and(|t| Arc::ptr_eq(t, &self.snap.theme))
-        {
-            theme::apply(&ctx, &self.snap.theme);
-            self.theme = Some(self.snap.theme.clone());
-        }
+        self.dress(&ctx);
         let sel = &self.snap.selection;
         if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {
@@ -3951,12 +3962,17 @@ impl Workspace {
         self.palette_window(&ctx);
         let panel = theme::colors().panel;
         egui::Panel::top("top").frame(theme::bar()).show(ui, |ui| {
-            theme::decorated(ui, Deco::Bar, |ui| self.top_bar(ui))
+            theme::decorated(ui, Deco::Bar, |ui| {
+                self.kept(ui, "top-bar", (), Self::top_bar)
+            })
         });
         egui::Panel::bottom("status")
             .frame(theme::bar())
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Status, |ui| self.status_bar(ui))
+                theme::decorated(ui, Deco::Status, |ui| {
+                    let dragging = self.timeline.drag.is_some();
+                    self.kept(ui, "status-bar", dragging, Self::status_bar)
+                })
             });
         if self.history.open && self.snap.project.is_some() {
             let owner = self.main_window;
@@ -4148,7 +4164,15 @@ impl Workspace {
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| {
                         self.left_tick(ui);
-                        self.left_content(ui);
+                        let moves = !matches!(
+                            self.left,
+                            LeftTab::Pool
+                                | LeftTab::Transitions
+                                | LeftTab::Titles
+                                | LeftTab::Effects
+                        );
+                        let at = moves.then(|| self.positions());
+                        self.kept(ui, "left-content", at, Self::left_content);
                     })
                 })
                 .response
@@ -4201,8 +4225,12 @@ impl Workspace {
         self.drop_hint(&ctx, left.unwrap_or(viewer));
     }
 
+    pub(super) fn positions(&self) -> [i64; 2] {
+        PlayerId::ALL.map(|id| self.snap.player(id).position)
+    }
+
     fn left_tick(&mut self, ui: &mut egui::Ui) {
-        self.left_tabs(ui);
+        self.kept(ui, "left-tabs", (), Self::left_tabs);
         if self.left != LeftTab::Pool {
             self.pool_gone(ui.ctx());
         }
