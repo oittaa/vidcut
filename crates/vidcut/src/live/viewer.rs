@@ -19,6 +19,8 @@ use vidcut_core::editor::source_context;
 use vidcut_core::model::Generator;
 use vidcut_core::model::GeneratorKind;
 use vidcut_core::model::Marks;
+use vidcut_core::ops::Edge;
+use vidcut_core::ops::filmstrip;
 use vidcut_core::ops::match_frame;
 use vidcut_core::render;
 use vidcut_core::request::GeneratorSettings;
@@ -475,25 +477,22 @@ impl Live {
             })
             .cloned()
             .collect();
-        let floor = free
-            .iter()
-            .filter_map(|id| p.clip(id))
-            .map(|x| -x.start)
-            .max();
-        let head = match (ripple || slip, floor) {
-            (false, Some(f)) => head.map(|n| n.max(f)),
-            _ => head,
-        }
-        .filter(|&n| n != 0);
         let (targets, alone) = if free.len() == parts.len() {
             (vec![t.clip.clone()], alone)
         } else {
             (free, true)
         };
-        let edges = [
-            (vidcut_core::ops::Edge::Head, head),
-            (vidcut_core::ops::Edge::Tail, tail),
-        ];
+        let reach = |edge| filmstrip::trim_reach(p, &targets, edge, alone, ripple);
+        let stop = |by: Option<i64>, (least, most): (i64, i64)| {
+            by.map(|n| n.clamp(least, most)).filter(|&n| n != 0)
+        };
+        let tail = stop(tail, reach(Edge::Tail));
+        let (least, most) = match slip {
+            true => filmstrip::slip_reach(p, &targets, alone),
+            false => reach(Edge::Head),
+        };
+        let head = stop(head, (least, most + tail.unwrap_or(0)));
+        let edges = [(Edge::Tail, tail), (Edge::Head, head)];
         let trim = |clip: &String, edge, n, with| Request::EditTrim {
             clip: clip.clone(),
             edge,

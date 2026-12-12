@@ -69,6 +69,7 @@ pub(super) struct ClipTable {
     hasher: DefaultHashBuilder,
     rows: u32,
     links: Pages<Group>,
+    last_link: u32,
     shared: Shared<BTreeMap<(RowNo, RowNo), u32>>,
     lone: Shared<BTreeSet<u32>>,
     follows: Shared<BTreeSet<(String, u32)>>,
@@ -176,8 +177,8 @@ impl ClipTable {
         self.links.get(link).map_or(&[], |g| &g.clips)
     }
 
-    pub fn last_link(&self) -> Option<u32> {
-        self.links.last()
+    pub fn last_link(&self) -> u32 {
+        self.last_link
     }
 
     pub fn share_links(&self, a: RowNo, b: RowNo) -> bool {
@@ -373,6 +374,7 @@ impl ClipTable {
         };
         if self.links.get(link).is_none() {
             self.links.set(link, Group::default());
+            self.last_link = self.last_link.max(link);
         }
         let group = self.links.get_mut(link).expect("set above");
         let at = group.clips.len() as u32;

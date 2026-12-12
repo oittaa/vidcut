@@ -124,6 +124,7 @@
     - Shift with a drag of the In or the Out slips the clip.
     - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
     - With a linked clip that starts before the clip, the In stops where that linked clip starts at 0.
+    - A new In or Out also stops where the media of a linked clip runs out, as a drag in the timeline does (D19).
     - A still clip that is longer than the viewer of the still takes no trim from the viewer ([todo](../todo/edit-page.md)).
     - The marks follow the clip after each change, also after an undo.
     - The marks of the file do not change.
@@ -181,6 +182,7 @@
   - A Track 1 clip dragged to Track 2 leaves a gap on Track 1. Its sound goes to A2.
   - A clip dragged past the end of Track 1 goes to the drop point. The gaps stay.
   - vidcut: the drag sends `edit.move` with the `overwrite` mode and `gap`. It has no insert at an edit and no replace.
+  - vidcut: only the selected clips and their linked clips move. The other clips and the cues stay, also over the moved clip and over the clip that it covers.
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
@@ -366,6 +368,8 @@
   - vidcut: holding A, T, or B (at least 180 ms, or while acting) returns to the previous tool on release. A short tap keeps the chosen tool.
   - vidcut: holding R while dragging a clip edge invokes Rate Stretch to scale speed cleanly. Releasing R returns, while tapping R still opens Change Clip Speed.
   - vidcut: pressing T during a Trim or Rate Stretch drag flips Ripple on or off live.
+  - vidcut: a Rate Stretch that ripples moves the later clips of all tracks by one amount: the change in length of the picture.
+    - The linked sound of a J/L cut follows the rule of D48.
   - vidcut: dragging with Ctrl+Alt (or Shift+Ctrl+Alt to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
@@ -531,6 +535,7 @@
   - It takes frames or a timecode, or 1, 5 or 15 seconds, for each selected clip.
   - End runs to the end of the media.
   - A duration longer than the media stops at the end of the media. No error shows.
+    - vidcut: the media of the picture decides. A linked sound with less media left stops at the end of its media.
   - On Track 1 it ripples, also with Ripple On off.
   - On the Edit page, the tool decides. The Trim tool ripples. Selection writes over the next clip or leaves a gap (p. 946).
   - vidcut: on the Edit page, the Trim tool sends `across`, and ripples each unlocked track with Sync Lock on as a Trim drag does. Blade does not ripple.
@@ -727,6 +732,7 @@
 - **D19. Trimming with the pointer.**
   - Edges follow the movement of the pointer from the press, snapped (§8.8).
   - A trim, roll, slip or J/L cut stops where the media runs out. It does not fail.
+    - vidcut: the linked clips that move with it count too. The first clip that runs out of media, comes to frame 0 or is one frame long stops all of them.
   - Safe Edit (p. 732) holds an edge at the neighbor for 0.6 s. Continue to push to override it.
   - A drag on empty space scrubs in the upper timeline, and draws a marquee in the lower timeline.
 - **D20. Keyboard trimming.**
@@ -817,6 +823,11 @@
   - It also takes 0, which freezes the frame under the playhead.
   - It gives the whole clip one speed. The speed keyframes of the clip go.
   - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
+  - vidcut: each edit of the speed works on the picture and its linked clips as one piece.
+    - The linked clips take the speed of the picture. Thus the sound of a J/L cut stays in sync.
+    - With ripple, an edge of the sound keeps its distance in source frames to the edge of the picture.
+    - With ripple, the sound is cut at the clips next to it on its track. With no room between them, it goes whole to the next free track.
+    - The sound is also cut at frame 0 and at the ends of its media.
   - Each frame shows the source frame in which its stretch of the source starts.
   - Backward, it shows the bottom of the stretch, as Resolve shows it.
   - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X15).

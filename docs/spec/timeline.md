@@ -320,11 +320,18 @@
     - A timeline marker in the replaced part stays where it is, also past the new end.
     - A timeline marker from the old end on moves by the change in length. It replaces a marker on the frame where it lands.
   - Over a gap, the clip keeps its distance to the Track 1 clips around it.
+    - vidcut: an insert at the end of the gap does not move it.
+    - vidcut: with Ripple On, a clip past the end of Track 1 keeps its distance to that end after a move or a trim.
+    - vidcut: with Ripple Off, a drag on Track 1 moves only the attached clips.
   - Clips on locked tracks do not follow.
   - In other edits, a clip that would land on another clip moves to the next free track of its kind.
 - **D22. Rippling other tracks** (p. 721).
   - With Ripple On, a delete or a trim of a clip on another track can ripple that track.
   - It ripples only when Track 1 has no clips from the start of that clip on. Otherwise it leaves a gap.
+  - vidcut: a picture decides this for its linked sound. The tracks of both move by one amount, also with a J/L cut.
+    - Each later clip moves with its linked clips, also when the edited clip has no picture or no sound.
+    - A delete closes the last part of the gap that is empty on all tracks that move.
+    - A clip that would then start before frame 0 is cut there, and stays in sync.
   - A delete of a timeline In–Out range takes the range out of every unlocked track, and closes them together (p. 725).
 - **D27. Track numbers are positions.**
   - V1, V2, … count from the bottom. A1, A2, … count from the top.

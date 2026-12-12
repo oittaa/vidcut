@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
@@ -10,7 +9,7 @@ use vidcut_core::model::{
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
-use vidcut_core::ops::{Edge, MAIN};
+use vidcut_core::ops::{Edge, MAIN, filmstrip};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
@@ -400,12 +399,6 @@ impl Ctx<'_> {
             .map(|(ti, _)| self.project.tracks.at(ti))
     }
 
-    fn source_range(&self, c: &Clip) -> Range<i64> {
-        self.project
-            .media(&c.media)
-            .map_or(0..i64::MAX / 4, |m| self.project.media_range(m, c))
-    }
-
     fn snapped(&self, frame: i64) -> (i64, Option<i64>) {
         match self.snap.and_then(|s| s.snap(frame, &self.scale, SNAP_PX)) {
             Some(t) => (t, Some(t)),
@@ -786,16 +779,9 @@ impl Drag {
         let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
-        let mut delta = target - from;
-        let have = ctx.source_range(c);
-        let (lo, hi) = match edge {
-            Edge::Head => (-c.room(false, have), c.duration - 1),
-            Edge::Tail => (1 - c.duration, c.room(true, have)),
-        };
-        delta = delta.clamp(lo, hi);
-        if edge == Edge::Head && !ripple {
-            delta = delta.max(-c.start);
-        }
+        let one = [id.to_string()];
+        let (lo, hi) = filmstrip::trim_reach(ctx.project, &one, edge, ctx.alone, ripple);
+        let mut delta = (target - from).clamp(lo, hi);
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
             let i = t.index_of(&c.id).unwrap_or(0);
@@ -2282,13 +2268,12 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
     let (Some(t), Some(a)) = (ctx.track_of(outgoing), ctx.clip(outgoing)) else {
         return Preview::default();
     };
-    let Some(b) = t.clips.starting(a.end()) else {
+    if t.clips.starting(a.end()).is_none() {
         return Preview::default();
-    };
+    }
     let (target, snapped) = ctx.snapped(target);
-    let lo = (1 - a.duration).max(-b.room(false, ctx.source_range(b)));
-    let hi = (b.duration - 1).min(a.room(true, ctx.source_range(a)));
-    let delta = (target - from).clamp(lo.min(0), hi.max(0));
+    let (lo, hi) = filmstrip::roll_reach(ctx.project, outgoing, ctx.alone);
+    let delta = (target - from).clamp(lo, hi);
     Preview {
         request: (delta != 0)
             .then(|| {
@@ -2347,18 +2332,12 @@ fn edits_preview(
 
 fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview {
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
-    let mut by = -moved;
     let clips = match ctx.alone {
         true => clips.to_vec(),
         false => vidcut_core::ops::linked::leads(ctx.project, clips),
     };
-    for id in &clips {
-        if let Some(c) = ctx.clip(id) {
-            let have = ctx.source_range(c);
-            let lo = -c.room(false, have.clone());
-            by = by.clamp(lo, c.room(true, have).max(lo));
-        }
-    }
+    let (lo, hi) = filmstrip::slip_reach(ctx.project, &clips, ctx.alone);
+    let by = (-moved).clamp(lo, hi);
     let req = match clips.as_slice() {
         [] => None,
         _ if by == 0 => None,

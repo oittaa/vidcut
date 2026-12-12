@@ -1632,7 +1632,8 @@ pub enum Request {
         alone: bool,
         /// Only with the `overwrite` mode. Keep the gaps whatever Ripple On is,
         /// as on the Edit page: V1 does not close where the clips were, and
-        /// they go to `to` also past the end of V1.
+        /// they go to `to` also past the end of V1. Only these clips and
+        /// their linked clips move: cues and the clips of other tracks stay.
         #[serde(default)]
         gap: bool,
     },

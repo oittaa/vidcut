@@ -525,7 +525,7 @@ impl Tracks {
         self.at(at.track).clips.get(at.clip)
     }
 
-    pub fn last_link(&self) -> Option<u32> {
+    pub fn last_link(&self) -> u32 {
         self.table.last_link()
     }
 
@@ -758,16 +758,10 @@ impl RowMut<'_> {
         }
     }
 
-    pub fn shift(&mut self, range: Range<usize>, by: i64) {
-        if by != 0 {
-            let (table, clips) = (&mut *self.table, &mut self.order.clips);
-            clips.change(range, |c| table.slide(c, by));
-        }
-    }
-
     pub fn shift_from(&mut self, start: i64, by: i64) {
-        let from = self.view().partition_point(|c| c.start < start);
-        self.shift(from..self.len(), by);
+        if by != 0 {
+            self.shift_after(&[(start, by)]);
+        }
     }
 
     pub fn shift_after(&mut self, edits: &[(i64, i64)]) {
@@ -783,6 +777,11 @@ impl RowMut<'_> {
             }
             table.slide(c, moved);
         });
+        while self.view().first().is_some_and(|c| c.start < 0) {
+            if let Some(c) = self.remove(0).from_zero() {
+                self.insert(0, c);
+            }
+        }
     }
 
     pub fn resettle(&mut self, at: usize) {
