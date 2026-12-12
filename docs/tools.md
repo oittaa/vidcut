@@ -45,7 +45,8 @@ cargo run --release -p vidcut --example gui_speed
 - The second command has no options. It makes the same project of 30,000 clips on 17 tracks each time.
 - It opens vidcut on the full screen of the main monitor and zooms and moves the timeline with mouse wheel events. This takes about 40 seconds, longer if vidcut freezes.
 - The first time, vidcut opens two times. The first window fills the cache with the thumbnails, for about a minute. Only the second window gives numbers.
-- For each step, it prints the number of frames and the CPU time of a frame, usual and slowest.
+- For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
+- 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
 - It counts only frames that a wheel event moved or zoomed, at least five for each step.
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
@@ -62,8 +63,8 @@ To see which part of a frame is slow, add `--features profile`:
 cargo run --release -p vidcut --features profile --example gui_speed
 ```
 
-- This does the same test and also writes `flame.html`, with a flame graph for each step and for Ctrl+A.
-- A graph shows the mean of the frames that the table counts. The graph for Ctrl+A shows the sum of its frames.
+- This does the same test and also writes `flame.html`, with flame graphs for each step and for Ctrl+A.
+- The graphs show the mean, the p99 frame and the slowest frame. For Ctrl+A, the sum of its frames replaces the mean.
 - The names are the names in the code.
 - `profiling::function_scope!()` at the start of a function adds it to the graphs.
 - The recording takes some time itself. Use the numbers of the command without `profile` as the result.

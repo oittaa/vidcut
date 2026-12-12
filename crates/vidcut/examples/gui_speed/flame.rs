@@ -21,7 +21,7 @@ const HEAD: &str = r#"<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 :root{color-scheme:light;--page:#f7f7f7;--box:#fff;--ink:#191919;--faint:#666;--timeline:#257de0;--window:#f47230;--library:#00b894}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#111;--box:#191919;--ink:#efefef;--faint:#9c9c9c;--timeline:#338ced;--window:#e76624;--library:#00a888}}
 body{margin:0;padding:24px;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
-h1{font-size:22px;margin:0}h2{font-size:16px;margin:0}p{margin:4px 0 12px;color:var(--faint)}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0}p{margin:4px 0 12px;color:var(--faint)}h3{font-size:14px;font-weight:400;margin:14px 0 4px}
 section{background:var(--box);border-radius:10px;padding:16px;margin:16px 0}
 i{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 6px 0 16px;vertical-align:-1px}
 .flame{position:relative;overflow:hidden}
@@ -58,7 +58,17 @@ struct Part {
     side: &'static str,
     inside: Vec<usize>,
     now: Spent,
-    kept: Spent,
+}
+
+struct Frame {
+    spent: Vec<Spent>,
+    waited: Duration,
+}
+
+struct View {
+    title: String,
+    spent: Vec<Spent>,
+    frames: f64,
 }
 
 #[derive(Default)]
@@ -67,7 +77,8 @@ struct Flame {
     keep: bool,
     parts: Vec<Part>,
     open: Vec<(usize, Instant)>,
-    waited: Spent,
+    waited: Duration,
+    frames: Vec<Frame>,
     page: String,
 }
 
@@ -131,7 +142,6 @@ impl Flame {
             },
             inside: Vec::new(),
             now: Spent::default(),
-            kept: Spent::default(),
         });
         if let Some(at) = above {
             self.parts[at].inside.push(new);
@@ -146,9 +156,7 @@ impl Flame {
         let time = end - start;
         let part = &mut self.parts[at];
         if WAITS.contains(&part.name.as_str()) {
-            if self.keep {
-                self.waited.add(Spent { time, times: 1 });
-            }
+            self.waited += time;
             for (_, start) in &mut self.open {
                 *start += time;
             }
@@ -156,89 +164,140 @@ impl Flame {
             part.now.add(Spent { time, times: 1 });
         }
         if self.open.is_empty() {
-            for part in &mut self.parts {
-                let now = std::mem::take(&mut part.now);
-                if self.keep {
-                    part.kept.add(now);
-                }
+            let spent = (self.parts.iter_mut())
+                .map(|part| std::mem::take(&mut part.now))
+                .collect();
+            let waited = std::mem::take(&mut self.waited);
+            if self.keep {
+                self.frames.push(Frame { spent, waited });
             }
         }
     }
 
-    fn own(&self, part: &Part) -> Duration {
-        let inside = part.inside.iter().map(|&at| self.parts[at].kept.time);
-        part.kept.time.saturating_sub(inside.sum())
+    fn own(&self, at: usize, spent: &[Spent]) -> Duration {
+        let inside = self.parts[at].inside.iter().map(|&at| spent[at].time);
+        spent[at].time.saturating_sub(inside.sum())
     }
 
-    fn draw(&self, at: usize, left: f64, row: usize, frames: f64, out: &mut String) -> usize {
+    fn draw(&self, at: usize, left: f64, row: usize, view: &View, out: &mut String) -> usize {
         let part = &self.parts[at];
-        let whole = self.parts[0].kept.time.as_secs_f64();
+        let spent = view.spent[at];
+        let whole = view.spent[0].time.as_secs_f64();
         let share = |time: Duration| time.as_secs_f64() / whole * 100.0;
-        let width = share(part.kept.time);
+        let width = share(spent.time);
         if width < THINNEST {
             return row;
         }
         let _ = write!(
             out,
             "<div class=\"{}\" style=\"left:{left:.3}%;width:{width:.3}%;top:{}px\" \
-             title=\"{name}: {ms:.3} ms, {width:.1}% of the time, {:.1} times\">{name} {ms:.2} ms</div>",
+             title=\"{name}: {ms:.3} ms, {width:.1}% of the time, {:.2} times\">{name} {ms:.2} ms</div>",
             part.side,
             row * ROW,
-            f64::from(part.kept.times) / frames,
+            f64::from(spent.times) / view.frames,
             name = plain(&part.name),
-            ms = part.kept.time.as_secs_f64() * 1000.0 / frames,
+            ms = view.ms(spent.time),
         );
         let mut left = left;
         let mut rows = row + 1;
         for &below in &part.inside {
-            rows = rows.max(self.draw(below, left, row + 1, frames, out));
-            left += share(self.parts[below].kept.time);
+            rows = rows.max(self.draw(below, left, row + 1, view, out));
+            left += share(view.spent[below].time);
         }
         rows
     }
 
-    fn section(&self, title: &str, sum: Sum) -> String {
-        let whole = self.parts[0].kept;
-        let (frames, per) = match sum {
-            Sum::EachFrame => (f64::from(whole.times), "each frame"),
-            Sum::AllFrames => (1.0, "all frames"),
+    fn views(&self, sum: Sum) -> Vec<View> {
+        let all = |frame: &Frame| {
+            let mut spent = frame.spent.clone();
+            spent.resize(self.parts.len(), Spent::default());
+            spent
         };
-        let ms = |time: Duration| time.as_secs_f64() * 1000.0 / frames;
-        let mut bars = String::new();
-        let rows = self.draw(0, 0.0, 0, frames, &mut bars);
-        let mut slowest: HashMap<&str, Spent> = HashMap::new();
-        for part in self.parts.iter().filter(|p| p.kept.times > 0) {
-            slowest.entry(&part.name).or_default().add(Spent {
-                time: self.own(part),
-                times: part.kept.times,
-            });
+        let one = |title: &str, frame: &Frame| View {
+            title: title.to_string(),
+            spent: all(frame),
+            frames: 1.0,
+        };
+        let mut order: Vec<&Frame> = self.frames.iter().collect();
+        order.sort_by_key(|frame| frame.spent[0].time);
+        let mut total = vec![Spent::default(); self.parts.len()];
+        for frame in &order {
+            for (sum, more) in total.iter_mut().zip(&frame.spent) {
+                sum.add(*more);
+            }
         }
-        let mut slowest: Vec<(&str, Spent)> = slowest.into_iter().collect();
-        slowest.sort_by_key(|(_, spent)| std::cmp::Reverse(spent.time));
-        let lines: String = slowest[..slowest.len().min(SLOWEST)]
-            .iter()
-            .map(|(name, spent)| {
-                format!(
-                    "<tr><td>{}<td>{:.2} ms<td>{:.0}%<td>{:.1}",
-                    plain(name),
-                    ms(spent.time),
-                    spent.time.as_secs_f64() / whole.time.as_secs_f64() * 100.0,
-                    f64::from(spent.times) / frames,
-                )
-            })
-            .collect();
-        format!(
-            "<section><h2>{title}</h2><p>{:.2} ms of CPU time for {per} (frames: {}). \
-             Not in it: {:.2} ms to hand over to the graphics card and to wait for the screen.</p>\
-             <div class=\"flame\" style=\"height:{}px\">{bars}</div>\
-             <table><tr><th>slowest parts, without the parts inside them<th>{per}<th>share<th>times\
-             {lines}</table></section>\n",
-            ms(whole.time),
-            whole.times,
-            ms(self.waited.time),
-            rows * ROW,
-        )
+        let (title, frames) = match sum {
+            Sum::EachFrame => ("Mean", order.len() as f64),
+            Sum::AllFrames => ("All frames together", 1.0),
+        };
+        let mut views = vec![View {
+            title: title.to_string(),
+            spent: total,
+            frames,
+        }];
+        let (p99, last) = (p99(order.len()), order.len() - 1);
+        if p99 < last {
+            views.push(one("p99", order[p99]));
+        }
+        views.push(one("Slowest frame", order[last]));
+        views
     }
+
+    fn section(&self, title: &str, sum: Sum) -> String {
+        let views = self.views(sum);
+        let waited: Duration = self.frames.iter().map(|frame| frame.waited).sum();
+        let mut out = format!(
+            "<section><h2>{title}</h2><p>Frames: {}. Not in the times: {:.2} ms for each frame \
+             to hand over to the graphics card and to wait for the screen.</p>",
+            self.frames.len(),
+            waited.as_secs_f64() * 1000.0 / self.frames.len() as f64,
+        );
+        for view in &views {
+            let mut bars = String::new();
+            let rows = self.draw(0, 0.0, 0, view, &mut bars);
+            let _ = write!(
+                out,
+                "<h3>{}: {:.2} ms</h3><div class=\"flame\" style=\"height:{}px\">{bars}</div>",
+                view.title,
+                view.ms(view.spent[0].time),
+                rows * ROW,
+            );
+        }
+        let mut lines: HashMap<&str, (Vec<Duration>, u32)> = HashMap::new();
+        for (at, part) in self.parts.iter().enumerate() {
+            let line = (lines.entry(&part.name)).or_insert((vec![Duration::ZERO; views.len()], 0));
+            for (time, view) in line.0.iter_mut().zip(&views) {
+                *time += self.own(at, &view.spent);
+            }
+            line.1 += views[0].spent[at].times;
+        }
+        lines.retain(|_, (_, count)| *count > 0);
+        let mut lines: Vec<(&str, (Vec<Duration>, u32))> = lines.into_iter().collect();
+        lines.sort_by_key(|(_, (times, _))| std::cmp::Reverse(times[0]));
+        out += "<table><tr><th>slowest parts, without the parts inside them";
+        for view in &views {
+            let _ = write!(out, "<th>{}", view.title);
+        }
+        out += "<th>times";
+        for (name, (times, count)) in &lines[..lines.len().min(SLOWEST)] {
+            let _ = write!(out, "<tr><td>{}", plain(name));
+            for (time, view) in times.iter().zip(&views) {
+                let _ = write!(out, "<td>{:.2} ms", view.ms(*time));
+            }
+            let _ = write!(out, "<td>{:.2}", f64::from(*count) / views[0].frames);
+        }
+        out + "</table></section>\n"
+    }
+}
+
+impl View {
+    fn ms(&self, time: Duration) -> f64 {
+        time.as_secs_f64() * 1000.0 / self.frames
+    }
+}
+
+pub fn p99(count: usize) -> usize {
+    (count * 99).div_ceil(100).saturating_sub(1)
 }
 
 struct Recorder;
@@ -289,13 +348,10 @@ pub fn keep(this_frame: bool) {
 
 pub fn finish(title: &str, sum: Sum) {
     FLAME.with_borrow_mut(|f| {
-        if f.parts.first().is_some_and(|whole| whole.kept.times > 0) {
+        if !f.frames.is_empty() {
             let section = f.section(title, sum);
             f.page.push_str(&section);
-        }
-        f.waited = Spent::default();
-        for part in &mut f.parts {
-            part.kept = Spent::default();
+            f.frames.clear();
         }
     });
 }

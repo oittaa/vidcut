@@ -480,10 +480,11 @@ impl Driven {
             self.clips, size.x, size.y, self.scale
         ));
         say(&format!(
-            "{:<32}{:>7}{:>13}{:>13}{:>10}{:>15}",
+            "{:<32}{:>7}{:>13}{:>13}{:>13}{:>10}{:>15}",
             "goal: CPU under 1 ms a frame",
             "frames",
             "CPU usual",
+            "CPU p99",
             "CPU slowest",
             "frames/s",
             "slowest frame"
@@ -557,10 +558,11 @@ impl Driven {
         let whole: f64 = self.frames.iter().sum();
         let slowest = self.frames.iter().copied().fold(0.0, f64::max);
         say(&format!(
-            "{:<32}{:>7}{:>10.2} ms{:>10.2} ms{:>10.1}{:>12.0} ms",
+            "{:<32}{:>7}{:>10.2} ms{:>10.2} ms{:>10.2} ms{:>10.1}{:>12.0} ms",
             STEPS[self.at].name,
             self.frames.len(),
             self.cpu.get(self.cpu.len() / 2).unwrap_or(&0.0),
+            self.cpu.get(flame::p99(self.cpu.len())).unwrap_or(&0.0),
             self.cpu.last().unwrap_or(&0.0),
             self.frames.len() as f64 * 1000.0 / whole,
             slowest,
