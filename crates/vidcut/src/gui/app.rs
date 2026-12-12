@@ -216,6 +216,7 @@ impl App {
         }
         let mut ws = Workspace::new(handle);
         ws.screens = Some(super::cells::Screens::new(&render, viewer.gpu()));
+        ws.timeline.board = super::timeline::Board::on(&render);
         let info = render.adapter.get_info();
         ws.display = Some(format!("{} ({:?})", info.name, info.backend));
         Ok(Self {
@@ -348,6 +349,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.window.watch(&ctx, frame);
+        self.ws.timeline.settle_zoom(&ctx);
         self.ws.main_window = frame.window_handle().ok().map(|h| h.as_raw());
         self.ws.ui(ui);
         *self.port.two_up.lock().unwrap_or_else(|e| e.into_inner()) = self.ws.two_up_stats();
@@ -361,7 +363,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.window.flush();
-        self.ws.flush_windows();
+        self.ws.flush();
         crate::threads::end_within(EXIT_PATIENCE);
         crate::threads::ending("the session");
         self.gate.open();

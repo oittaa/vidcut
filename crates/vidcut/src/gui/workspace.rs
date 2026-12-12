@@ -3798,7 +3798,8 @@ impl Workspace {
         }
     }
 
-    pub fn flush_windows(&mut self) {
+    pub fn flush(&mut self) {
+        self.timeline.flush_zoom();
         self.transcription.window.flush();
         self.export.jobs_window.flush();
     }

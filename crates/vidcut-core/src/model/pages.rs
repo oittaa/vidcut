@@ -81,10 +81,71 @@ impl<T> Pages<T> {
     }
 
     pub fn same(&self, other: &Self) -> bool {
-        match (&self.top, &other.top) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (a, b) => a.is_none() && b.is_none(),
+        same(self.top.as_ref(), other.top.as_ref())
+    }
+
+    pub fn each_apart<'a>(
+        &'a self,
+        other: &'a Self,
+        mut each: impl FnMut(u32, Option<&'a T>, Option<&'a T>),
+    ) {
+        let levels = self.levels.max(other.levels);
+        let (a, b) = (self.top.as_ref(), other.top.as_ref());
+        apart((a, self.levels), (b, other.levels), levels, 0, &mut each);
+    }
+}
+
+fn same<T>(a: Option<&Arc<Page<T>>>, b: Option<&Arc<Page<T>>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+type Tree<'a, T> = (Option<&'a Arc<Page<T>>>, u32);
+
+fn below<T>((page, levels): Tree<'_, T>, level: u32, at: usize) -> Tree<'_, T> {
+    if levels < level {
+        return (page.filter(|_| at == 0), levels);
+    }
+    match page.map(Arc::as_ref) {
+        Some(Page::Over(pages)) => (pages[at].as_ref(), level - 1),
+        _ => (None, level - 1),
+    }
+}
+
+fn item<T>(tree: Tree<'_, T>, at: usize) -> Option<&T> {
+    match tree.0.map(Arc::as_ref) {
+        Some(Page::Held(items)) => items[at].as_ref(),
+        _ => None,
+    }
+}
+
+fn apart<'a, T>(
+    a: Tree<'a, T>,
+    b: Tree<'a, T>,
+    level: u32,
+    first: u32,
+    each: &mut impl FnMut(u32, Option<&'a T>, Option<&'a T>),
+) {
+    if same(a.0, b.0) {
+        return;
+    }
+    let at = |k: usize| first | (k as u32) << (BITS * level);
+    if level > 0 {
+        for k in 0..WIDE {
+            apart(
+                below(a, level, k),
+                below(b, level, k),
+                level - 1,
+                at(k),
+                each,
+            );
         }
+        return;
+    }
+    for k in 0..WIDE {
+        each(at(k), item(a, k), item(b, k));
     }
 }
 

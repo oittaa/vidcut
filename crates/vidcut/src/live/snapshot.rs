@@ -185,6 +185,10 @@ struct PickedIds {
 }
 
 impl Picked {
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.0.held.contains(id)
     }

@@ -10,6 +10,7 @@ use vidcut_core::render::Heard;
 const LOW_HZ: f64 = 250.0;
 const HIGH_HZ: f64 = 2_500.0;
 const STEP: usize = 8;
+const BUCKET: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Column {
@@ -93,6 +94,18 @@ impl Lane {
         &self.levels[0]
     }
 
+    fn joined(lanes: &[&Self]) -> Vec<Bucket> {
+        let len = lanes.iter().map(|l| l.buckets().len()).max().unwrap_or(0);
+        let at = |k: usize| {
+            lanes
+                .iter()
+                .filter_map(move |l| l.buckets().get(k).copied())
+        };
+        (0..len)
+            .filter_map(|k| at(k).reduce(Bucket::merge))
+            .collect()
+    }
+
     fn over(&self, mut a: usize, mut b: usize) -> Option<Bucket> {
         let mut sum: Option<Bucket> = None;
         let mut add = |part: &[Bucket]| {
@@ -110,6 +123,13 @@ impl Lane {
         }
         sum
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Packed {
+    pub len: u32,
+    pub coarse: u32,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +163,46 @@ impl Waveform {
         self.channel_range(channel, a, b)
             .map(|(lo, hi)| lo.abs().max(hi.abs()))
             .unwrap_or(0.0)
+    }
+
+    pub fn start(&self) -> f64 {
+        self.start
+    }
+
+    pub fn per_second(&self) -> u32 {
+        self.per_second
+    }
+
+    pub fn packed_size(&self, coarse: u32) -> usize {
+        let levels = &self.mixed.levels;
+        let first = (coarse as usize).min(levels.len() - 1);
+        levels[first..].iter().map(Vec::len).sum::<usize>() * BUCKET
+    }
+
+    pub fn packed(&self, channels: &[u32], coarse: u32) -> Packed {
+        let held = channels.iter();
+        let held: Vec<&Lane> = held
+            .filter_map(|&k| self.channels.get(k as usize))
+            .collect();
+        let joined;
+        let lane = match held[..] {
+            [only] => only,
+            _ => {
+                joined = Lane::new(Lane::joined(&held));
+                &joined
+            }
+        };
+        let coarse = coarse.min(lane.levels.len() as u32 - 1);
+        let levels = &lane.levels[coarse as usize..];
+        let mut bytes = Vec::with_capacity(self.packed_size(coarse));
+        for b in levels.iter().flatten() {
+            bytes.extend([b.lo as u8, b.hi as u8, b.bands[0], b.bands[1], b.bands[2]]);
+        }
+        Packed {
+            len: levels[0].len() as u32,
+            coarse,
+            bytes,
+        }
     }
 
     fn read(&self, lane: &Lane, a: f64, b: f64) -> Option<Column> {

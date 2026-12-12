@@ -569,7 +569,7 @@ pub(super) const DUCK_KEPT: usize = 512;
 pub(super) const LOG_CAP: usize = 500;
 pub(super) const NOTICE_CAP: usize = 20;
 
-pub(super) const WAVEFORM_RATE: u32 = 100;
+pub(crate) const WAVEFORM_RATE: u32 = 100;
 
 pub(super) fn media_version(m: &vidcut_core::model::Media) -> String {
     format!(

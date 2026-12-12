@@ -5,7 +5,7 @@ use eframe::egui;
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 
-const SETTLE: Duration = Duration::from_millis(500);
+pub(super) const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Kept {

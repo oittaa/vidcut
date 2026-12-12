@@ -6,7 +6,6 @@ use super::geometry::Scale;
 use super::geometry::hit_rows;
 use super::gesture::Gesture;
 use super::paint::Assets;
-use super::paint::Chosen;
 use super::paint::Look;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
@@ -34,6 +33,7 @@ use vidcut_core::request::ClipView;
 use vidcut_core::request::EditTool;
 use vidcut_core::request::Page;
 
+use super::board::Shown;
 use super::cues;
 use super::edit_points::{SentTrim, Side, audio_edge, blade_at};
 use super::edits;
@@ -494,7 +494,6 @@ impl Workspace {
                 _ => None,
             });
         let assets = Assets {
-            waveforms: &waveforms,
             tiles: tiles.as_ref(),
             missing: &missing,
             transcribed: &transcribed,
@@ -525,10 +524,17 @@ impl Workspace {
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
         let selection = self.snap.selection.clone();
-        let chosen = Chosen {
-            clips: &selection.clips,
-            linked: self.linked_selection(),
+        let mut board = std::mem::take(&mut self.timeline.board);
+        let shown = Shown {
+            project: drawn,
+            missing: &missing,
+            waveforms: &waveforms,
+            picked: &selection.clips,
+            trims: Some(&audio_trim),
+            paired: self.paired_rows(),
         };
+        let linked = self.linked_selection();
+        let mut stage = board.stage(ui.ctx(), 0, &shown, linked, look.wave.style);
         let typing: Vec<(&str, &str)> = self
             .timeline
             .cue_landings
@@ -581,17 +587,19 @@ impl Workspace {
                     target: self.is_target(&row.track),
                     ..look
                 };
-                paint::track(
-                    &painter,
-                    &row.rect,
-                    &upper_scale,
-                    drawn,
-                    t,
-                    chosen,
-                    &overview,
-                    compact,
-                    &layout.upper.bands,
-                );
+                if let Some(stage) = &mut stage {
+                    paint::track(
+                        &painter,
+                        &row.rect,
+                        &upper_scale,
+                        drawn,
+                        t,
+                        &overview,
+                        compact,
+                        &layout.upper.bands,
+                        stage,
+                    );
+                }
             }
             self.paint_boring(&painter, &layout.upper, &upper_scale, drawn);
             self.paint_silence(&painter, &layout.upper, &upper_scale, drawn);
@@ -709,17 +717,19 @@ impl Workspace {
                     target: self.is_target(&row.track),
                     ..look
                 };
-                paint::track(
-                    &painter,
-                    &row.rect,
-                    &lower_scale,
-                    drawn,
-                    t,
-                    chosen,
-                    &assets,
-                    look,
-                    &layout.lower.bands,
-                );
+                if let Some(stage) = &mut stage {
+                    paint::track(
+                        &painter,
+                        &row.rect,
+                        &lower_scale,
+                        drawn,
+                        t,
+                        &assets,
+                        look,
+                        &layout.lower.bands,
+                        stage,
+                    );
+                }
             }
             if audio_page {
                 self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
@@ -808,6 +818,7 @@ impl Workspace {
             ui.advance_cursor_after_rect(strip);
         }
         self.tiles = tiles;
+        self.timeline.board = board;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
         headers.set_clip_rect(rows_clip.intersect(ui.clip_rect()));
         match audio_page {

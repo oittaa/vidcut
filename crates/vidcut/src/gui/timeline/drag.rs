@@ -819,7 +819,7 @@ impl Workspace {
         if !upper && zoom != 1.0 {
             let o = &mut self.timeline.options;
             o.ppf = (o.ppf * f64::from(zoom)).clamp(*ZOOM.start(), *ZOOM.end());
-            o.save();
+            self.timeline.zoomed = Some(now);
             return;
         }
         if scroll.x == 0.0 {

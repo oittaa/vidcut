@@ -29,6 +29,7 @@ shadcn-egui-font-space-grotesk.workspace = true
 skrifa.workspace = true
 winit.workspace = true
 wgpu.workspace = true
+bytemuck.workspace = true
 ash.workspace = true
 pollster.workspace = true
 profiling.workspace = true

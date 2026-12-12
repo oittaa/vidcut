@@ -12,10 +12,11 @@ use vidcut_core::model::{Project, TrackClip, TrackView};
 use vidcut_core::ops;
 use vidcut_core::request::{GuiPanel, Page, StackedTimelineAction};
 
+use super::board::Shown;
 use super::cues;
 use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
 use super::gesture::HELD_FRAME;
-use super::paint::{self, Assets, Chosen, Look};
+use super::paint::{self, Assets, Look};
 use super::{HEADER, LEAST_ROW, LOWER_RULER, TrackRef, ZOOM, repaint_in};
 use crate::gui::theme;
 use crate::gui::workspace::{Workspace, dim};
@@ -1817,7 +1818,6 @@ impl Workspace {
             .prepare_view(ui.ctx(), timeline_id, view, base);
         let empty_keys = Vec::new();
         let assets = Assets {
-            waveforms: &waveforms,
             tiles: tiles.as_ref(),
             missing: &missing,
             transcribed: &transcribed,
@@ -1832,10 +1832,17 @@ impl Workspace {
             hovered_media: None,
         };
         let look = self.look();
-        let chosen = Chosen {
-            clips: selected_ids,
-            linked: false,
+        let mut board = std::mem::take(&mut self.timeline.board);
+        let shown = Shown {
+            project: view,
+            missing: &missing,
+            waveforms: &waveforms,
+            picked: selected_ids,
+            trims: None,
+            paired: false,
         };
+        let key = 1 + pane_idx.map_or(0, |pane| pane + 1);
+        let mut stage = board.stage(ui.ctx(), key, &shown, false, look.wave.style);
         let empty_cues = Picked::default();
         for row in &rows.rows {
             if let Some(s) = view.subtitle_track(&row.track) {
@@ -1854,22 +1861,25 @@ impl Workspace {
             let Some(t) = view.track(&row.track) else {
                 continue;
             };
-            paint::track(
-                &rows_painter,
-                &row.rect,
-                &scale,
-                view,
-                t,
-                chosen,
-                &assets,
-                Look {
-                    target: false,
-                    ..look
-                },
-                &rows.bands,
-            );
+            if let Some(stage) = &mut stage {
+                paint::track(
+                    &rows_painter,
+                    &row.rect,
+                    &scale,
+                    view,
+                    t,
+                    &assets,
+                    Look {
+                        target: false,
+                        ..look
+                    },
+                    &rows.bands,
+                    stage,
+                );
+            }
         }
         self.tiles = tiles;
+        self.timeline.board = board;
         let bottom = rows.span().1.min(rows.area.bottom());
         if self.snap.show_playhead_shadow
             && let Some((a, b)) = paint::playhead_shadow_span(

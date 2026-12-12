@@ -118,7 +118,6 @@ impl Workspace {
                 borders: o.waveform_borders,
                 zoom: o.waveform_zoom,
                 style: o.waveform_style,
-                bg: None,
             },
             false => Wave {
                 style: o.waveform_style,

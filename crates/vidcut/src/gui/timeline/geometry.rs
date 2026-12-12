@@ -163,12 +163,21 @@ fn is_top(p: &Project, sound: &Clip) -> bool {
     sound_of(p, sound).is_some_and(|(_, s)| s.id == sound.id)
 }
 
-pub fn sound_only(p: &Project, c: &Clip) -> bool {
-    kin(p, c, TrackKind::Video).next().is_none()
+pub fn in_band(
+    p: &Project,
+    t: TrackView<'_>,
+    under: Option<&str>,
+    on: TrackView<'_>,
+    sound: &Clip,
+) -> bool {
+    let mut pictures = kin(p, sound, TrackKind::Video).peekable();
+    match pictures.peek() {
+        None => under == Some(on.id.as_str()),
+        Some(_) => is_top(p, sound) && pictures.any(|(at, _)| p.tracks.at(at.track).id == t.id),
+    }
 }
 
 pub struct Banded<'a> {
-    pub track: TrackView<'a>,
     pub sound: &'a Clip,
     pub picture: &'a Clip,
 }
@@ -182,11 +191,7 @@ pub fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Ban
         for sound in track.clips.within(a, b).iter().filter(|s| is_top(p, s)) {
             let on_t = kin(p, sound, TrackKind::Video)
                 .filter(|(at, _)| p.tracks.at(at.track).id == t.id)
-                .map(|(_, picture)| Banded {
-                    track,
-                    sound,
-                    picture,
-                });
+                .map(|(_, picture)| Banded { sound, picture });
             out.extend(on_t);
         }
     }
