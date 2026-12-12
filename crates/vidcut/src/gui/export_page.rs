@@ -175,9 +175,7 @@ impl Workspace {
         let video = (p.tracks.iter().rev()).filter(|t| t.kind == TrackKind::Video);
         let audio = (p.tracks.iter()).filter(|t| t.kind == TrackKind::Audio);
         video.chain(audio).find_map(|t| {
-            (t.clips.iter())
-                .find(|c| !c.is_block() && c.start <= frame && frame < c.end())
-                .map(|c| (c.start, c.end()))
+            (t.clips.under(frame).filter(|c| !c.is_block())).map(|c| (c.start, c.end()))
         })
     }
 
@@ -281,11 +279,10 @@ impl Workspace {
         d.sample_source = self.project().and_then(|p| {
             p.tracks
                 .iter()
-                .flat_map(|t| &t.clips)
-                .filter(|c| !c.is_block() && c.start < span_b && c.end() > span_a)
-                .filter_map(|c| p.media(&c.media).map(|m| m.path.clone()))
-                .next()
-                .or_else(|| p.media.first().map(|m| m.path.clone()))
+                .flat_map(|t| t.clips.within(span_a, span_b))
+                .filter(|c| !c.is_block())
+                .find_map(|c| p.media(&c.media).map(|m| m.path.clone()))
+                .or_else(|| p.media.iter().next().map(|m| m.path.clone()))
         });
         d.output_tab = d.output_tab.min(d.more.len());
         if self.queue_rendering() {

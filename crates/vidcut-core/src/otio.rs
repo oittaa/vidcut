@@ -6,9 +6,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
     Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
-    Project, Section, Settings, Speed, Title, Track, TrackKind,
+    Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
@@ -280,7 +282,7 @@ fn played<'a>(
             if !visiting.insert(k.id.as_str()) {
                 return;
             }
-            for c in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
+            for c in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
                 played(p, c, used, seen, visiting);
             }
             visiting.remove(k.id.as_str());
@@ -293,7 +295,7 @@ fn played<'a>(
 pub fn played_by(p: &Project, k: &Compound) -> Vec<String> {
     let (mut used, mut seen, mut visiting) = (Vec::new(), HashSet::new(), HashSet::new());
     if visiting.insert(k.id.as_str()) {
-        for c in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
+        for c in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
             played(p, c, &mut used, &mut seen, &mut visiting);
         }
     }
@@ -426,7 +428,7 @@ fn collect_clip_fonts<'a>(
     if let Some(k) = p.clip_compound(c)
         && visiting.insert(k.id.as_str())
     {
-        for child in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
+        for child in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
             collect_clip_fonts(p, child, out, visiting);
         }
         visiting.remove(k.id.as_str());
@@ -438,7 +440,7 @@ pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
     let (mut seen, mut visiting) = (HashSet::new(), HashSet::new());
     let mut font_families = HashSet::new();
-    for c in p.tracks.iter().flat_map(Track::every_clip) {
+    for c in p.tracks.iter().flat_map(TrackView::every_clip) {
         if exported(c, a, b) {
             played(p, c, &mut used, &mut seen, &mut visiting);
             collect_clip_fonts(p, c, &mut font_families, &mut HashSet::new());
@@ -987,30 +989,27 @@ fn export_with(
         }
         Ok(it)
     };
-    let media = p.pool();
     let shown_color = |c: &Clip| {
         c.color
             .as_deref()
-            .or_else(|| media.get(c.media.as_str()).and_then(|m| m.color.as_deref()))
+            .or_else(|| p.media(&c.media).and_then(|m| m.color.as_deref()))
             .and_then(otio_clip_color)
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let ties = ties(p, a, b);
-    let rows: Vec<(Option<&str>, std::borrow::Cow<crate::model::Track>)> = (p.tracks.iter())
-        .map(|t| (None, std::borrow::Cow::Borrowed(t)))
-        .chain((whole.tracks.iter()).flat_map(|t| {
-            (crate::ops::layers::rows(t).into_iter())
-                .map(move |r| (Some(t.id.as_str()), std::borrow::Cow::Owned(r)))
-        }))
+    let over: Vec<(&str, Tracks)> = (whole.tracks.iter())
+        .map(|t| (t.head.id.as_str(), crate::ops::layers::rows(t)))
+        .collect();
+    let rows: Vec<(Option<&str>, TrackView<'_>)> = (p.tracks.iter().map(|t| (None, t)))
+        .chain((over.iter()).flat_map(|(id, rows)| rows.iter().map(|r| (Some(*id), r))))
         .collect();
     let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
-    for (under, t) in &rows {
-        let t: &crate::model::Track = t;
+    for &(under, t) in &rows {
         let (mut video, mut audio) = (Vec::new(), Vec::new());
         let (mut tv, mut ta) = (a, a);
-        let edits = transitions::Edits::of(p, t);
+        let edits = transitions::Edits::of(t);
         for c in &t.clips {
-            let m = media.get(c.media.as_str()).copied();
+            let m = p.media(&c.media);
             if m.is_none() && !c.is_block() {
                 return Err(Error::internal(format!("no media {}", c.media)));
             }
@@ -1688,7 +1687,7 @@ fn stack_for(
         drop_frame: k.counts_drop_frame(),
         ..p.flat_settings()
     });
-    inner.tracks = tracks.into();
+    inner.tracks = tracks.clone();
     inner.marks = k.marks.clone();
     inner.media = p.media.clone();
     inner.compounds = p
@@ -1858,7 +1857,7 @@ fn ties(p: &Project, a: i64, b: i64) -> HashMap<&str, i64> {
     for c in p
         .tracks
         .iter()
-        .flat_map(|t| &t.clips)
+        .flat_map(|t| t.clips)
         .filter(|c| exported(c, a, b))
     {
         if let Some(l) = c.link {
@@ -3321,10 +3320,16 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 .any(|t| t.id == *m && t.id.starts_with('A') && t.monitor);
             is_track
                 || match &buses {
-                    Some(all) => crate::ops::buses::monitor_problem(all, &[], Some(m)).is_none(),
-                    None => {
-                        crate::ops::buses::monitor_problem(&[Bus::first()], &[], Some(m)).is_none()
+                    Some(all) => {
+                        crate::ops::buses::monitor_problem(all, &Tracks::default(), Some(m))
+                            .is_none()
                     }
+                    None => crate::ops::buses::monitor_problem(
+                        &[Bus::first()],
+                        &Tracks::default(),
+                        Some(m),
+                    )
+                    .is_none(),
                 }
         })
         .map(str::to_string);
@@ -3400,7 +3405,7 @@ fn metadata_note(what: &str, named: &[&str]) -> Option<String> {
 }
 
 pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, String)> {
-    use crate::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert, Track};
+    use crate::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut notes = Vec::new();
     let mut isolated: Vec<&str> = Vec::new();
@@ -3410,7 +3415,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b));
         if track_heard {
-            isolated.push(t.id.as_str());
+            isolated.push(t.head.id.as_str());
         } else {
             isolated.extend(
                 t.clips
@@ -3428,7 +3433,11 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         notes.push(("voice_isolation_kept", message));
     }
     type ClipCheck = (&'static str, &'static str, fn(&ClipAudio) -> bool);
-    type TrackCheck = (&'static str, &'static str, fn(&Project, &Track) -> bool);
+    type TrackCheck = (
+        &'static str,
+        &'static str,
+        fn(&Project, TrackView<'_>) -> bool,
+    );
     let clips: &[ClipCheck] = &[
         ("dialogue_leveler_kept", "The Dialogue Leveler", |au| {
             au.dialogue_leveler.is_some_and(|l| l.heard())
@@ -3450,7 +3459,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         let named: Vec<&str> = p
             .tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.clips)
             .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
             .map(|c| c.id.as_str())
             .collect();
@@ -3463,13 +3472,13 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             let named: Vec<&str> = p
                 .tracks
                 .iter()
-                .filter(|t| heard(p, t))
+                .filter(|t| heard(p, *t))
                 .filter(|t| {
                     t.clips
                         .iter()
                         .any(|c| c.audio.is_some() && exported(c, a, b))
                 })
-                .map(|t| t.id.as_str())
+                .map(|t| t.head.id.as_str())
                 .collect();
             if let Some(message) = metadata_note(what, &named) {
                 notes.push((code, message));
@@ -3562,7 +3571,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     let mut auto_named: Vec<String> = p
         .tracks
         .iter()
-        .filter(|t| !p.followed(t).is_empty())
+        .filter(|t| !p.followed(*t).is_empty())
         .filter(|t| {
             t.clips
                 .iter()
@@ -3584,8 +3593,8 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     let layered: Vec<&str> = p
         .tracks
         .iter()
-        .filter(|t| t.layers.iter().flatten().any(|c| exported(c, a, b)))
-        .map(|t| t.id.as_str())
+        .filter(|t| t.over().flatten().any(|c| exported(c, a, b)))
+        .map(|t| t.head.id.as_str())
         .collect();
     if !layered.is_empty() {
         notes.push((
@@ -3647,12 +3656,12 @@ mod unheard_tests {
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
         let a1 = p.track_index("A1").unwrap();
-        p.tracks[a1].volume_db = -3.0;
-        p.tracks[a1].solo_safe = true;
-        p.tracks[a1].clips[0].audio.as_mut().unwrap().reverb = Some(crate::reverb::first());
+        p.tracks.head_mut(a1).volume_db = -3.0;
+        p.tracks.head_mut(a1).solo_safe = true;
+        p.tracks.clip_mut(a1, 0).audio.as_mut().unwrap().reverb = Some(crate::reverb::first());
         let a2_id = crate::ops::add_track(&mut p, crate::model::TrackKind::Audio);
         let a2 = p.track_index(&a2_id).unwrap();
-        p.tracks[a2].solo = true;
+        p.tracks.head_mut(a2).solo = true;
         assert_eq!(
             unheard(&p, None),
             vec![
@@ -3679,7 +3688,7 @@ mod unheard_tests {
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
         let a1 = p.track_index("A1").unwrap();
-        p.tracks[a1].volume_db = -6.0;
+        p.tracks.head_mut(a1).volume_db = -6.0;
         assert!(unheard(&p, Some((48, 96))).is_empty());
     }
 }

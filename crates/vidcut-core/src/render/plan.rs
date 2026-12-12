@@ -132,7 +132,6 @@ pub fn auto_colors(p: &Project) -> TimelineSpace {
 }
 
 pub(super) fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
-    let pool = p.pool();
     let share = crate::export::color::picture_share(video, |piece| {
         let hdr = match piece {
             VideoPiece::Source {
@@ -142,7 +141,7 @@ pub(super) fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
                 ..
             } if color_space.is_tagged() => {
                 camera_raw.as_ref().and_then(|r| r.hdr()).or_else(|| {
-                    pool.get(media.as_str())
+                    p.media(media)
                         .and_then(|m| m.info.video.as_ref())
                         .and_then(|v| v.hdr)
                 })

@@ -1,5 +1,7 @@
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Marks, Media, Project, Track, TrackKind};
+use crate::model::TrackView;
+use crate::model::Tracks;
+use crate::model::{Clip, Compound, Marks, Media, Project, TrackKind};
 use crate::render::{per_frame, shown_frame};
 use crate::time::{Rational, rescale};
 
@@ -19,8 +21,8 @@ fn matchable(p: &Project, c: &Clip) -> bool {
     }
 }
 
-fn ordered<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
-    let mut out: Vec<&Track> = tracks.into_iter().collect();
+fn ordered<'a>(tracks: impl IntoIterator<Item = TrackView<'a>>) -> Vec<TrackView<'a>> {
+    let mut out: Vec<TrackView<'_>> = tracks.into_iter().collect();
     out.sort_by_key(|t| match t.kind {
         TrackKind::Video => (0, usize::MAX - t.number()),
         _ => (1, t.number()),
@@ -28,22 +30,26 @@ fn ordered<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
     out
 }
 
-fn ranked<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
+fn ranked<'a>(tracks: impl IntoIterator<Item = TrackView<'a>>) -> Vec<TrackView<'a>> {
     ordered(tracks.into_iter().filter(|t| t.auto_select))
 }
 
 fn under<'a>(
     p: &Project,
-    tracks: Vec<&'a Track>,
+    tracks: Vec<TrackView<'a>>,
     at: i64,
     take: impl Fn(&Clip) -> bool,
 ) -> Option<&'a Clip> {
-    tracks.into_iter().find_map(|t| {
-        (t.clips.iter()).find(|c| c.start <= at && at < c.end() && matchable(p, c) && take(c))
-    })
+    tracks
+        .into_iter()
+        .find_map(|t| (t.clips.under(at)).filter(|c| matchable(p, c) && take(c)))
 }
 
-fn pick<'a>(p: &Project, tracks: impl IntoIterator<Item = &'a Track>, at: i64) -> Option<&'a Clip> {
+fn pick<'a>(
+    p: &Project,
+    tracks: impl IntoIterator<Item = TrackView<'a>>,
+    at: i64,
+) -> Option<&'a Clip> {
     under(p, ranked(tracks), at, |_| true)
 }
 
@@ -109,7 +115,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
     let inner = rescale(c.source_at(at), fps, k.fps);
-    let tracks = (p.compound_tracks(k).iter()).filter(|t| super::compound::plays_track(k, c, t));
+    let tracks = (p.compound_tracks(k).iter()).filter(|t| super::compound::plays_track(k, c, *t));
     let under = pick(p, tracks, inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
     source_in(p, under, k.fps, inner, depth + 1)
@@ -144,7 +150,7 @@ fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
     })
 }
 
-fn showing(p: &Project, tracks: &[Track], fps: Rational, s: &Source) -> Vec<i64> {
+fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> {
     if let Some(cid) = s.compound.as_deref().or(s.timeline.as_deref()) {
         let Some(k) = p.compound(cid) else {
             return Vec::new();

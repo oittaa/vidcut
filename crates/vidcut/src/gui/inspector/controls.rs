@@ -3,6 +3,7 @@ use crate::gui::placing::ease_label;
 use crate::gui::placing::mode_label;
 use crate::gui::theme;
 use crate::gui::viewer::timecode_input;
+use crate::live::Picked;
 use eframe::egui;
 use eframe::egui::Align;
 use eframe::egui::Layout;
@@ -247,7 +248,7 @@ pub struct Inspector {
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(in crate::gui) seen: Option<(Vec<String>, Vec<String>)>,
+    pub(in crate::gui) seen: Option<(Picked, Picked)>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,
@@ -264,7 +265,7 @@ pub struct Inspector {
     pub(super) effect_shut: bool,
     pub(super) effects_seen: Option<(String, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
-    pub(super) watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
+    pub(super) watched: Option<(std::sync::Weak<Project>, Picked)>,
     pub(super) timeline: vidcut_core::model::TimelineSpace,
     pub(in crate::gui) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,

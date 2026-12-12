@@ -77,7 +77,10 @@ fn the_folder_bin_goes_into_the_bin_given() {
         json!({"path": "/shoot", "bin": "Projects"}),
     ));
     assert_eq!(r.result["bin"], "Projects/shoot");
-    assert_eq!(f.editor.project().media[0].bin, "Projects/shoot");
+    assert_eq!(
+        f.editor.project().media("m1").unwrap().bin,
+        "Projects/shoot"
+    );
 }
 
 #[test]
@@ -149,7 +152,7 @@ fn numbered_images_come_in_as_one_clip_with_sequence() {
         json!({"path": "/shoot", "sequence": true, "fps": "24"}),
     ));
     assert_eq!(r.result["media"], json!(["m1", "m2"]));
-    let m = &f.editor.project().media[1];
+    let m = f.editor.project().media("m2").unwrap();
     assert_eq!(m.name, "img_[0001-0012].png");
     assert_eq!(m.info.video.as_ref().unwrap().fps, fps(24));
 }

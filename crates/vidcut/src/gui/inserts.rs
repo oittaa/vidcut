@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use vidcut_core::equalizer::track as equalizer;
 use vidcut_core::model::{
     AudioPlugin, Bus, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
-    Sidechain, Track, TrackDynamics, TrackEqualizer,
+    Sidechain, TrackDynamics, TrackEqualizer, TrackView,
 };
 use vidcut_core::ops::inserts::INSERTS_MOST;
 
@@ -144,7 +144,7 @@ fn dynamics_request(
 }
 
 impl Copied {
-    fn of_track(t: &Track) -> Self {
+    fn of_track(t: TrackView<'_>) -> Self {
         Self::Track(Box::new(CopiedTrack {
             inserts: t.inserts.clone(),
             effects_order: t.effects_order,
@@ -168,7 +168,7 @@ impl Copied {
         }))
     }
 
-    fn track_request(&self, p: Option<&Project>, t: &Track) -> Option<Value> {
+    fn track_request(&self, p: Option<&Project>, t: TrackView<'_>) -> Option<Value> {
         let Self::Track(c) = self else {
             return None;
         };
@@ -274,13 +274,13 @@ struct StripInserts<'a> {
 }
 
 impl<'a> StripInserts<'a> {
-    fn track(t: &'a Track) -> Self {
+    fn track(t: TrackView<'a>) -> Self {
         Self {
             id: t.id.clone(),
             bus: false,
             channels: t.format.channels(),
             effects_in: t.effects_in,
-            inserts: &t.inserts,
+            inserts: &t.head.inserts,
         }
     }
 
@@ -355,7 +355,7 @@ fn dropped(
 }
 
 impl Workspace {
-    pub(super) fn inserts_row(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn inserts_row(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         self.strip_inserts_row(ui, &StripInserts::track(t));
     }
 
@@ -581,7 +581,7 @@ impl Workspace {
             || self.timeline.plugin.as_ref().is_some_and(|d| d.on_insert())
     }
 
-    pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         if ui.button("Inspect Track").clicked() {
             let _ = self.inspect_audio_track(Some(&t.id), ui.ctx());
             ui.close();
@@ -679,7 +679,7 @@ mod tests {
     use super::Copied;
     use serde_json::json;
     use vidcut_core::model::{
-        Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind,
+        Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind, Tracks,
     };
 
     #[test]
@@ -697,8 +697,8 @@ mod tests {
             },
             ..vidcut_core::dynamics::first()
         });
-        let req = Copied::of_track(&src)
-            .track_request(Some(&p), &dst)
+        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
+            .track_request(Some(&p), Tracks::from(vec![dst]).at(0))
             .unwrap();
         assert_eq!(
             req["dynamics"]["sidechain"],
@@ -720,8 +720,8 @@ mod tests {
             ..vidcut_core::dynamics::first()
         });
         let dst = Track::new("A2", TrackKind::Audio);
-        let req = Copied::of_track(&src)
-            .track_request(Some(&p), &dst)
+        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
+            .track_request(Some(&p), Tracks::from(vec![dst]).at(0))
             .unwrap();
         assert_eq!(
             req["dynamics"]["sidechain"],
@@ -765,7 +765,7 @@ mod tests {
         p.tracks.push(Track::new("A3", TrackKind::Audio));
         let mut src = Track::new("A1", TrackKind::Audio);
         src.volume_db = -6.0;
-        let copied = Copied::of_track(&src);
+        let copied = Copied::of_track(Tracks::from(vec![src]).at(0));
         let one = copied
             .paste_selected_request(&p, &["A2".into(), "B1".into()])
             .unwrap();

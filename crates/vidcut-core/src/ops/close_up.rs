@@ -19,15 +19,15 @@ pub fn target(p: &Project, playhead: i64) -> Result<Option<Clip>> {
     let (mark_in, mark_out) = (p.marks.mark_in, p.marks.mark_out);
     let at = mark_in.or(mark_out.map(|o| o - 1)).unwrap_or(playhead);
     let found = (p.tracks_of(TrackKind::Video).into_iter().rev()).find_map(|i| {
-        let ci = p.tracks[i].clip_at(at)?;
-        let c = &p.tracks[i].clips[ci];
+        let ci = p.tracks.at(i).clip_at(at)?;
+        let c = &p.tracks.at(i).clips[ci];
         let made = c.generator.is_some() || c.title.is_some() || c.adjustment;
         (c.enabled && c.video && !made).then_some((i, ci))
     });
     let Some((ti, ci)) = found else {
         return Ok(None);
     };
-    let mut clip = p.tracks[ti].clips[ci].clone();
+    let mut clip = p.tracks.at(ti).clips[ci].clone();
     let (start, end) = match (mark_in, mark_out) {
         (Some(a), Some(b)) => (a, b.min(clip.end() + p.handles(&clip).1)),
         (Some(a), None) => (a, clip.end()),
@@ -110,7 +110,7 @@ pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Pla
         tracks::add_track(p, TrackKind::Audio);
     }
     unlocked(p, to)?;
-    let (id, track) = (clip.id.clone(), p.tracks[to].id.clone());
+    let (id, track) = (clip.id.clone(), p.tracks.at(to).id.clone());
     place(p, to, clip);
     p.marks = Default::default();
     Ok(Placed {

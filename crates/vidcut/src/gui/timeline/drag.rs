@@ -236,7 +236,7 @@ impl Workspace {
                 },
                 Hit::Slip(clip) => Gesture::Slip {
                     clips: if self.snap.selection.clips.contains(&clip) {
-                        self.snap.selection.clips.clone()
+                        self.snap.selection.clips.to_vec()
                     } else {
                         vec![clip]
                     },
@@ -252,7 +252,7 @@ impl Workspace {
                         if !self.snap.selection.ranges.is_empty() {
                             self.send("selection.set", json!({ "ranges": [] }));
                         }
-                        self.snap.selection.clips.clone()
+                        self.snap.selection.clips.to_vec()
                     } else {
                         vec![clip.clone()]
                     },
@@ -263,7 +263,7 @@ impl Workspace {
                         if !self.snap.selection.ranges.is_empty() {
                             self.send("selection.set", json!({ "ranges": [] }));
                         }
-                        self.snap.selection.clips.clone()
+                        self.snap.selection.clips.to_vec()
                     } else {
                         self.send(
                             "selection.set",
@@ -318,8 +318,8 @@ impl Workspace {
                 .iter()
                 .filter(|(id, f)| {
                     p.find_clip(id).is_some_and(|(ti, ci)| {
-                        let c = &p.tracks[ti].clips[ci];
-                        !p.tracks[ti].locked
+                        let c = p.tracks.at(ti).clips.at(ci);
+                        !p.tracks.at(ti).locked
                             && c.audio
                                 .as_ref()
                                 .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == *f))
@@ -348,7 +348,7 @@ impl Workspace {
     ) -> Gesture {
         let sounding = |id: &String| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks[ti].locked && p.tracks[ti].clips[ci].audio.is_some()
+                !p.tracks.at(ti).locked && p.tracks.at(ti).clips[ci].audio.is_some()
             })
         };
         let clips = if self.snap.selection.clips.contains(&clip) {

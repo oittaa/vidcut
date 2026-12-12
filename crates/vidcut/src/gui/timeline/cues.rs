@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rangef, Rect, RichText, Stroke,
     StrokeKind, pos2, vec2,
@@ -17,6 +15,7 @@ use crate::gui::pool::elide;
 use crate::gui::subtitles::new_cue;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
+use crate::live::Picked;
 use vidcut_core::shortcuts::Action;
 
 const DESTINATION: f32 = 26.0;
@@ -139,8 +138,8 @@ fn unlocked_clips(p: &Project, clips: &[String], at: Option<i64>) -> Vec<String>
         .iter()
         .filter(|id| {
             p.find_clip(id).is_some_and(|(t, c)| {
-                let clip = &p.tracks[t].clips[c];
-                !p.tracks[t].locked && at.is_none_or(|at| clip.start < at && at < clip.end())
+                let clip = p.tracks.at(t).clips.at(c);
+                !p.tracks.at(t).locked && at.is_none_or(|at| clip.start < at && at < clip.end())
             })
         })
         .cloned()
@@ -172,7 +171,7 @@ pub fn paint_track(
     scale: &Scale,
     t: &SubtitleTrack,
     speakers: &vidcut_core::speakers::Speakers,
-    selected: &HashSet<&str>,
+    selected: &Picked,
     compact: bool,
     typing: &[(&str, &str)],
 ) {
@@ -205,7 +204,7 @@ pub fn paint_track(
             let stripe = r.with_min_y(r.bottom() - (r.height() / 5.0).clamp(2.0, 4.0));
             painter.rect_filled(stripe, 0.0, Color32::from_rgb(red, green, blue));
         }
-        if selected.contains(c.id.as_str()) {
+        if selected.contains(&c.id) {
             painter.rect_stroke(
                 r,
                 CornerRadius::same(2),
@@ -260,7 +259,7 @@ impl Workspace {
             }
             Some(CueHit::Body(id)) => {
                 let mut cues = if self.snap.selection.cues.contains(&id) {
-                    self.snap.selection.cues.clone()
+                    self.snap.selection.cues.to_vec()
                 } else {
                     self.send("selection.set", json!({ "cues": [id], "clips": [] }));
                     vec![id]
@@ -417,7 +416,7 @@ impl Workspace {
     }
 
     fn click_cue(&mut self, id: &str, mods: egui::Modifiers, p: &Project) {
-        let mut sel = self.snap.selection.cues.clone();
+        let mut sel = self.snap.selection.cues.to_vec();
         if mods.command {
             match sel.iter().position(|c| c == id) {
                 Some(i) => {
@@ -449,7 +448,7 @@ impl Workspace {
             && let Some(c) = p.cue(id)
         {
             let cues = if self.snap.selection.cues.contains(id) {
-                self.snap.selection.cues.clone()
+                self.snap.selection.cues.to_vec()
             } else {
                 vec![id.clone()]
             };
@@ -600,9 +599,9 @@ impl Workspace {
         let selection = &self.snap.selection;
         let cues = unlocked(p, &selection.cues);
         let (cues, clips) = if selection.clips.is_empty() {
-            (selection.cues.clone(), Vec::new())
+            (selection.cues.to_vec(), Vec::new())
         } else if cues.is_empty() {
-            (Vec::new(), selection.clips.clone())
+            (Vec::new(), selection.clips.to_vec())
         } else {
             (cues, unlocked_clips(p, &selection.clips, None))
         };

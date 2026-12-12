@@ -87,7 +87,7 @@ struct SplitKey {
     active_clip: Option<String>,
     active_node: u32,
     open_album: Option<String>,
-    selected_clips: Vec<String>,
+    selected_clips: crate::live::Picked,
     selected_stills: Vec<String>,
 }
 
@@ -1932,7 +1932,7 @@ fn ungraded_original(p: &Project, cur: &str) -> Project {
     let size = orig.frame_size();
     let _ = vidcut_core::ops::grade::put_whole(&mut orig, cur, Grade::usual(size));
     if let Some((ti, ci)) = orig.find_clip(cur) {
-        let c = &mut orig.tracks[ti].clips[ci];
+        let mut c = orig.tracks.clip_mut(ti, ci);
         c.color_group = None;
         if let Some(pic) = c.picture.as_deref_mut() {
             pic.pre_clip_grade = None;
@@ -2219,7 +2219,7 @@ mod tests {
                 },
             ],
         });
-        p.tracks[0].clips.push(c);
+        p.tracks.clips_mut(0).push(c);
         let _ = vidcut_core::ops::grade::store(&mut p, &GradeOf::Timeline, &g);
         (p, clip_id)
     }
@@ -2251,7 +2251,8 @@ mod tests {
     #[test]
     fn versions_split_caps_at_sixteen_or_fifteen_plus_original() {
         let (mut p, c) = test_project_with_clip();
-        let list = &mut p.tracks[0].clips[0].versions.as_mut().unwrap().local;
+        let mut clip = p.tracks.clip_mut(0, 0);
+        let list = &mut clip.versions.as_mut().unwrap().local;
         list.clear();
         for i in 1..=18 {
             list.push(GradeVersion {
@@ -2261,7 +2262,8 @@ mod tests {
                 flat_pass: false,
             });
         }
-        p.tracks[0].clips[0].versions.as_mut().unwrap().current = 1;
+        clip.versions.as_mut().unwrap().current = 1;
+        drop(clip);
         let plain = version_split_projects(&p, SplitScreenMode::Versions, &c);
         assert_eq!(plain.len(), 16);
         assert_eq!(plain[0].0, "V1");

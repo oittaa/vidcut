@@ -1,6 +1,8 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat};
+use vidcut_core::model::{
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat, TrackView,
+};
 
 use super::dialog;
 use super::theme;
@@ -212,7 +214,7 @@ impl Workspace {
     ) -> egui::Response {
         let buses = p.buses();
         let mon_track = p.monitor_track();
-        let tracks: Vec<&vidcut_core::model::Track> = if p.compound_path.is_empty() {
+        let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
             p.tracks
                 .iter()
                 .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio && t.monitor)

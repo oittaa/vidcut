@@ -401,7 +401,8 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<String> {
 
 fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
     let mut clips = std::collections::HashMap::new();
-    for c in t.tracks.iter_mut().flat_map(|t| &mut t.clips) {
+    let mut tracks = std::mem::take(&mut t.tracks).into_vec();
+    for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
         c.rendered = false;
@@ -409,6 +410,7 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
             m.id = p.alloc_marker_id();
         }
     }
+    t.tracks = tracks.into();
     let renamed = |id: &mut String| {
         if let Some(new) = clips.get(id) {
             id.clone_from(new);
@@ -417,11 +419,13 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
     if let crate::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {
         picked.iter_mut().for_each(renamed);
     }
-    for track in &mut t.tracks {
-        for x in &mut track.transitions {
-            x.id = p.alloc_transition_id();
-            x.from.iter_mut().chain(x.to.iter_mut()).for_each(renamed);
-        }
+    for track in t.tracks.heads_mut() {
+        track.transitions.change(|list| {
+            for x in list {
+                x.id = p.alloc_transition_id();
+                x.from.iter_mut().chain(x.to.iter_mut()).for_each(renamed);
+            }
+        });
     }
     super::motion::remap_follows_in_tracks(&mut t.tracks, t.grade.as_mut(), &clips);
     for m in &mut t.markers {

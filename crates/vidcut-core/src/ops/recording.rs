@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::error::{Error, Result};
 use crate::fader::fader_px;
-use crate::model::{Project, Track, Vca};
+use crate::model::TrackView;
+use crate::model::{Project, Vca};
 
 const FIT_ERROR: f64 = 1e-4;
 
@@ -34,7 +35,7 @@ pub fn glide_frames(p: &Project, ms: u32) -> i64 {
     ((f64::from(ms) * p.fps().as_f64() / 1000.0).round() as i64).max(1)
 }
 
-pub fn latched(p: &Project, t: &Track, param: Param) -> Result<bool> {
+pub fn latched(p: &Project, t: TrackView<'_>, param: Param) -> Result<bool> {
     latched_strip(p, &t.id, t.automation_armed, false, param)
 }
 
@@ -125,7 +126,7 @@ struct Run {
 }
 
 pub fn written(
-    t: &Track,
+    t: TrackView<'_>,
     param: Param,
     moves: &[&Move],
     pass: &Pass,
@@ -134,7 +135,7 @@ pub fn written(
 ) -> Result<(Vec<Point>, Span)> {
     let line = (
         t.automation.points(param),
-        super::automation::own_value(t, param),
+        super::automation::own_value(t.head, param),
     );
     lines(&t.id, line, param, moves, pass, latch, stop)
 }

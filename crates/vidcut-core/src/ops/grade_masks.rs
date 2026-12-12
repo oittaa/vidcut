@@ -150,7 +150,7 @@ pub fn time_at(p: &Project, of: &GradeOf, frame: i64) -> Result<i64> {
         return Ok(frame);
     };
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     let t = c.start + frame - c.content_at(c.start);
     match t >= c.start && t < c.end() {
         true => Ok(t),

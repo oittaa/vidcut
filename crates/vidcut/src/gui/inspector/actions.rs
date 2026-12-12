@@ -2,7 +2,7 @@ use crate::gui::placing::changed;
 use crate::gui::timeline::SpeedDialog;
 use crate::gui::timeline::tools::landing;
 use crate::gui::workspace::Workspace;
-use crate::live::PlayerId;
+use crate::live::{Picked, PlayerId};
 use eframe::egui;
 use eframe::egui::vec2;
 use serde_json::Value;
@@ -22,6 +22,7 @@ use vidcut_core::model::Project;
 use vidcut_core::model::Retime;
 use vidcut_core::model::Speed;
 use vidcut_core::model::TrackKind;
+use vidcut_core::ops;
 use vidcut_core::ops::picture::cleared;
 use vidcut_core::ops::picture::has_picture;
 use vidcut_core::validate::GAIN;
@@ -44,20 +45,20 @@ pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
 }
 
 impl Workspace {
-    pub(in crate::gui) fn inspector_clip_ids(&self) -> Vec<String> {
+    pub(in crate::gui) fn inspector_clip_ids(&self) -> Picked {
         if let Some(id) = &self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
-            return vec![id.clone()];
+            return vec![id.clone()].into();
         }
         self.snap.selection.clips.clone()
     }
 
-    pub(in crate::gui) fn inspector_selection(&self) -> (Vec<String>, Vec<String>) {
+    pub(in crate::gui) fn inspector_selection(&self) -> (Picked, Picked) {
         if let Some(id) = &self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
-            return (vec![id.clone()], Vec::new());
+            return (vec![id.clone()].into(), Picked::default());
         }
         (
             self.snap.selection.clips.clone(),
@@ -70,6 +71,10 @@ impl Workspace {
     }
 
     pub(super) fn chosen_of(&self, ids: &[String]) -> Vec<Chosen> {
+        self.first_chosen(ids, usize::MAX)
+    }
+
+    fn first_chosen(&self, ids: &[String], most: usize) -> Vec<Chosen> {
         let Some(p) = self.project_shared() else {
             return Vec::new();
         };
@@ -77,8 +82,8 @@ impl Workspace {
         ids.iter()
             .filter_map(|id| {
                 let (ti, ci) = p.find_clip(id)?;
-                let c = &p.tracks[ti].clips[ci];
-                (p.tracks[ti].kind == TrackKind::Video && has_picture(c)).then(|| {
+                let c = p.tracks.at(ti).clips.at(ci);
+                (p.tracks.at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
                     let stored = c.picture.as_deref().cloned().unwrap_or_default();
                     let shown = wanted
                         .iter()
@@ -94,6 +99,7 @@ impl Workspace {
                     }
                 })
             })
+            .take(most)
             .collect()
     }
 
@@ -114,11 +120,16 @@ impl Workspace {
         let Some(p) = self.project() else {
             return Vec::new();
         };
+        self.sounds_among(&ops::linked::sounds(p, &self.inspector_clip_ids()))
+    }
+
+    fn sounds_among(&self, ids: &[String]) -> Vec<Sound> {
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
         let gained = self.inspector.gained.as_ref();
         let at = self.snap.timeline.position as f64;
-        let clips = self.inspector_clip_ids();
-        vidcut_core::ops::linked::sounds(p, &clips)
-            .iter()
+        ids.iter()
             .filter_map(|id| {
                 let c = p.clip(id)?;
                 let a = c.audio.as_ref()?;
@@ -584,7 +595,11 @@ impl Workspace {
             return;
         }
         self.inspector.watched = Some((std::sync::Arc::downgrade(&p), clips.clone()));
-        let (chosen, sounds) = (self.chosen(), self.sounds());
+        let clips = self.inspector_clip_ids();
+        let chosen = self.first_chosen(&clips, 2);
+        let sound = (clips.iter().flat_map(|id| ops::linked::sounds_of(&p, id)))
+            .find(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
+        let sounds = self.sounds_among(sound.as_slice());
         self.settle_tabs(&chosen, &sounds);
     }
 

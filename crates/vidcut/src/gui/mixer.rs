@@ -8,7 +8,7 @@ use vidcut_core::automation::Param;
 pub(crate) use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, Track, TrackFormat, VCAS_MOST,
+    Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, TrackFormat, TrackView, VCAS_MOST,
     Vca, VcaLevel,
 };
 use vidcut_core::ops::buses::send_count;
@@ -188,24 +188,20 @@ fn map_channels(src: &[f32], n: usize) -> Vec<f32> {
 type Waves = HashMap<String, std::sync::Arc<vidcut_av::waveform::Waveform>>;
 
 fn source_peaks(w: &vidcut_av::waveform::Waveform, a: f64, b: f64) -> Vec<f32> {
-    if w.channels == 0 {
-        let peak = w
-            .range(a, b)
-            .map(|(lo, hi)| lo.abs().max(hi.abs()))
-            .unwrap_or(0.0);
-        return vec![peak];
-    }
-    (0..usize::from(w.channels))
+    (0..w.channels())
         .map(|ch| w.channel_peak(ch, a, b))
         .collect()
 }
 
-fn track_channels(p: &Project, t: &Track, at: i64, waveforms: &Waves) -> Vec<f32> {
+fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> Vec<f32> {
     let n = project_channels(p);
     let fps = p.fps().as_f64();
     let mut level = vec![0.0; n];
-    let fades = vidcut_core::otio::transitions::cross_fades(p, t);
-    for c in &t.clips {
+    let fades = vidcut_core::otio::transitions::cross_fades_at(p, t, at);
+    let (from, to) = (fades.iter().map(|f| f.frames))
+        .filter(|f| f.0 <= at && at < f.1)
+        .fold((at, at + 1), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    for c in t.clips.within(from - 1, to + 1) {
         let Some(audio) = c.audio.as_ref().filter(|a| !a.muted) else {
             continue;
         };
@@ -310,7 +306,7 @@ fn heard_meters(
     }
 }
 
-pub(super) fn solo_look(t: &Track, vca: VcaLevel, text: RichText) -> egui::Button<'static> {
+pub(super) fn solo_look(t: TrackView<'_>, vca: VcaLevel, text: RichText) -> egui::Button<'static> {
     if !(t.solo || vca.solo || t.solo_safe) {
         return egui::Button::selectable(false, text);
     }
@@ -323,7 +319,7 @@ pub(super) fn solo_look(t: &Track, vca: VcaLevel, text: RichText) -> egui::Butto
 }
 
 impl Workspace {
-    pub(super) fn solo_clicked(&mut self, r: &egui::Response, t: &Track) {
+    pub(super) fn solo_clicked(&mut self, r: &egui::Response, t: TrackView<'_>) {
         if !r.clicked() {
             return;
         }
@@ -375,7 +371,7 @@ impl Workspace {
         }
         let mut p = p.clone();
         let at = self.snap.timeline.position as f64;
-        for t in &mut p.tracks {
+        for t in p.tracks.heads_mut() {
             if let Some(v) = self.mixer.dragging.get(&t.id) {
                 t.volume_db = *v;
             }
@@ -485,7 +481,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
-        t: &Track,
+        t: TrackView<'_>,
         above: f64,
     ) -> egui::Response {
         let shown = shown_fader(t.volume_db, above);
@@ -723,7 +719,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        t: &Track,
+        t: TrackView<'_>,
         level: &[f32],
         line: f32,
         order: &[String],
@@ -733,7 +729,7 @@ impl Workspace {
         let vca = p.vca_level_at(t.vca.as_deref(), now);
         let auto = |param: vidcut_core::automation::Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_core::ops::automation::value_at(t, param, now))
+                .then(|| vidcut_core::ops::automation::value_at(t.head, param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1893,8 +1889,8 @@ fn paint_meters(painter: &egui::Painter, rect: Rect, levels: &[f32], held: &[f32
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use vidcut_core::model::Track;
 
     #[test]
     fn channels_map_onto_the_project() {

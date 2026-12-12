@@ -628,7 +628,7 @@ impl PluginDialog {
                 .and_then(|a| a.plugins.get(*index)),
             PluginTarget::Insert { track, n } => p
                 .track(track)
-                .map(|t| t.inserts.as_slice())
+                .map(|t| t.head.inserts.as_slice())
                 .or_else(|| p.stored_bus(track).map(|b| b.inserts.as_slice()))
                 .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
                 .and_then(|i| match i {
@@ -769,11 +769,8 @@ impl Workspace {
             return Ok(());
         }
         let rate = p.flat_settings().sample_rate.max(8_000);
-        let ch = p
-            .tracks
-            .iter()
-            .find(|t| t.clips.iter().any(|item| item.id == clip))
-            .map_or(2, |t| t.format.channels() as u16)
+        let ch = (p.find_clip(clip))
+            .map_or(2, |(ti, _)| p.tracks.at(ti).format.channels() as u16)
             .max(1);
         self.timeline.plugin = Some(PluginDialog::open(
             target,

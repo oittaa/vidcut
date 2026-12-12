@@ -6,6 +6,7 @@ use super::geometry::Scale;
 use super::geometry::hit_rows;
 use super::gesture::Gesture;
 use super::paint::Assets;
+use super::paint::Chosen;
 use super::paint::Look;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
@@ -20,12 +21,11 @@ use eframe::egui::Sense;
 use eframe::egui::pos2;
 use eframe::egui::vec2;
 use serde_json::json;
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_core::model::Project;
-use vidcut_core::model::Track;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops;
 use vidcut_core::ops::Edge;
 use vidcut_core::ops::MAIN;
@@ -108,24 +108,25 @@ impl Workspace {
         }
     }
 
-    pub(super) fn audio_trim(&self, p: &Project) -> Vec<String> {
+    pub(super) fn audio_trim(&self, p: &Project) -> HashSet<String> {
         if !self.timeline.options.trim_to_audio {
-            return Vec::new();
+            return HashSet::new();
         }
         match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
-            Some(Gesture::Trim { clip, .. }) => vec![clip.clone()],
-            Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => clips.clone(),
+            Some(Gesture::Trim { clip, .. }) => HashSet::from([clip.clone()]),
+            Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => {
+                clips.iter().cloned().collect()
+            }
             Some(Gesture::Roll { outgoing, .. }) => {
                 let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
-                    let t = &p.tracks[ti];
-                    let end = t.clips[ci].end();
-                    t.clips.iter().find(|c| c.start == end)
+                    let t = p.tracks.at(ti);
+                    t.clips.starting(t.clips[ci].end())
                 });
                 std::iter::once(outgoing.clone())
                     .chain(incoming.map(|c| c.id.clone()))
                     .collect()
             }
-            _ => Vec::new(),
+            _ => HashSet::new(),
         }
     }
 
@@ -401,12 +402,12 @@ impl Workspace {
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
         let edit_rows = self.effects_page.page == Page::Edit;
-        let cut_rows = |t: &Track| match t.kind {
+        let cut_rows = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => LOWER_ROWS[2],
             _ if t.id == MAIN => LOWER_ROWS[0],
             _ => LOWER_ROWS[1],
         };
-        let edit_height = |t: &Track| self.row_height(t);
+        let edit_height = |t: TrackView<'_>| self.row_height(t);
         let rows_area = Rect::from_min_max(
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
@@ -471,23 +472,12 @@ impl Workspace {
         } else {
             &[]
         };
-        let placed = self.timeline.placed_for(&drawn_arc);
-        let none = Vec::new();
-        let placed_on = |t: &Track| placed.get(&t.id).unwrap_or(&none);
-        let pool_index = self.timeline.pool_for(&drawn_arc);
-        let pool = paint::Pool::new(drawn, &pool_index);
         let tiles = self.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
         let title_thumbs = self.title_thumbs.prepare(ui.ctx(), &drawn_arc);
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.audio_trim(drawn);
-        let empty_sync = HashMap::new();
-        let sync_arc = match self.effects_page.page {
-            Page::Cut => None,
-            _ => Some(self.timeline.sync_for(&drawn_arc)),
-        };
-        let sync: &HashMap<String, i64> = sync_arc.as_deref().unwrap_or(&empty_sync);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
             Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
@@ -508,18 +498,18 @@ impl Workspace {
             tiles: tiles.as_ref(),
             missing: &missing,
             transcribed: &transcribed,
-            pool,
+            pool: &drawn.media,
             titles: &title_thumbs,
             keys: &chosen_keys,
-            audio_trim: &audio_trim,
-            sync,
+            audio_trim: Some(&audio_trim),
+            sync: self.effects_page.page != Page::Cut,
             pointer,
             fading: fading.as_deref(),
             elastic_view: elastic_view.as_deref(),
             hovered_media: hovered_media.as_deref(),
         };
         let overview = Assets {
-            audio_trim: &[],
+            audio_trim: None,
             pointer: None,
             fading: None,
             ..assets
@@ -534,21 +524,11 @@ impl Workspace {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
-        let chosen = match self.linked_selection() {
-            true => {
-                profiling::scope!("linked_selection");
-                ops::linked::with_ties(drawn, &self.snap.selection.clips)
-            }
-            false => self.snap.selection.clips.clone(),
+        let selection = self.snap.selection.clone();
+        let chosen = Chosen {
+            clips: &selection.clips,
+            linked: self.linked_selection(),
         };
-        let selected: HashSet<&str> = chosen.iter().map(String::as_str).collect();
-        let picked_cues: HashSet<&str> = self
-            .snap
-            .selection
-            .cues
-            .iter()
-            .map(String::as_str)
-            .collect();
         let typing: Vec<(&str, &str)> = self
             .timeline
             .cue_landings
@@ -582,7 +562,7 @@ impl Workspace {
                         &upper_scale,
                         s,
                         &drawn.speakers,
-                        &picked_cues,
+                        &selection.cues,
                         true,
                         &typing,
                     );
@@ -607,10 +587,9 @@ impl Workspace {
                     &upper_scale,
                     drawn,
                     t,
-                    &selected,
+                    chosen,
                     &overview,
                     compact,
-                    placed_on(t),
                     &layout.upper.bands,
                 );
             }
@@ -710,7 +689,7 @@ impl Workspace {
                         &lower_scale,
                         s,
                         &drawn.speakers,
-                        &picked_cues,
+                        &selection.cues,
                         false,
                         &typing,
                     );
@@ -736,10 +715,9 @@ impl Workspace {
                     &lower_scale,
                     drawn,
                     t,
-                    &selected,
+                    chosen,
                     &assets,
                     look,
-                    placed_on(t),
                     &layout.lower.bands,
                 );
             }

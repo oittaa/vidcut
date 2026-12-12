@@ -13,7 +13,7 @@ use vidcut_core::dynamics::{
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
 use vidcut_core::model::{
-    Bus, DynamicsUserPreset, Project, Sidechain, Track, TrackDynamics, TrackFormat,
+    Bus, DynamicsUserPreset, Project, Sidechain, TrackDynamics, TrackFormat, TrackView,
 };
 
 use super::compressor::{compressor_rows, value_row, value_row_if};
@@ -536,7 +536,7 @@ impl Workspace {
         self.track_dynamics.open.is_some()
     }
 
-    pub(super) fn dynamics_controls(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(super) fn dynamics_controls(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         let d = t.dynamics.clone().unwrap_or_else(dynamics::first);
         ui.horizontal(|ui| {
             ui.label("DY");

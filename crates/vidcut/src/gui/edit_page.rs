@@ -11,6 +11,7 @@ use super::theme::{self, Deco};
 use super::timeline::gesture::{Gesture, split_whole};
 use super::title_browser::LeftTab;
 use super::workspace::{BOTTOM_SHARE, Workspace};
+use crate::live::Picked;
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
@@ -257,12 +258,12 @@ impl EditPage {
 #[derive(Debug, Default)]
 pub struct PageClips {
     path: std::path::PathBuf,
-    cut: Vec<String>,
-    edit: Vec<String>,
+    cut: Picked,
+    edit: Picked,
 }
 
 impl PageClips {
-    fn slot(&mut self, page: Page) -> Option<&mut Vec<String>> {
+    fn slot(&mut self, page: Page) -> Option<&mut Picked> {
         match page {
             Page::Cut => Some(&mut self.cut),
             Page::Edit => Some(&mut self.edit),
@@ -290,10 +291,8 @@ impl Workspace {
         let Some(slot) = kept.slot(to) else {
             return;
         };
-        let clips: Vec<String> = std::mem::take(slot)
-            .into_iter()
-            .filter(|id| p.clip(id).is_some())
-            .collect();
+        let mut clips = std::mem::take(slot);
+        clips.retain(|id| p.clip(id).is_some());
         if clips != self.snap.selection.clips {
             self.send("selection.set", json!({ "clips": clips }));
         }

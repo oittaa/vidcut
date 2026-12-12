@@ -1706,7 +1706,11 @@ mod tests {
             serde_json::json!({ "clip": clip, "action": "save" }),
         ));
         assert!(sidecar_path(&clip_path).is_file());
-        let saved_raw = f.editor.project().media[0]
+        let saved_raw = f
+            .editor
+            .project()
+            .media("m1")
+            .unwrap()
             .info
             .video
             .as_ref()

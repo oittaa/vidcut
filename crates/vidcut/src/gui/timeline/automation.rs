@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_core::automation::{Param, Point};
-use vidcut_core::model::{Project, Track};
+use vidcut_core::model::{Project, TrackView};
 use vidcut_core::ops::automation::{Lift, nudged, shift_range, trimmed, value_at, with_drawn};
 use vidcut_core::request::{AutomationRow, Page};
 use vidcut_core::shortcuts::Action;
@@ -107,7 +107,7 @@ struct Moving {
 }
 
 impl Moving {
-    fn new(t: &Track, param: Param, how: How) -> Self {
+    fn new(t: TrackView<'_>, param: Param, how: How) -> Self {
         Self {
             track: t.id.clone(),
             param,
@@ -159,7 +159,7 @@ fn level_at(band: Rect, y: f32) -> f64 {
     f64::from((band.bottom() - y) / band.height().max(1.0))
 }
 
-fn points_of(t: &Track, param: Param, moving: Option<&Moving>) -> Vec<Point> {
+fn points_of(t: TrackView<'_>, param: Param, moving: Option<&Moving>) -> Vec<Point> {
     let mut points = t.automation.points(param).to_vec();
     if let Some(m) = moving.filter(|m| m.track == t.id && m.param == param) {
         if let Some(shown) = &m.shown {
@@ -181,11 +181,11 @@ fn change_text(param: Param, d: f64) -> String {
     }
 }
 
-fn shown_at(t: &Track, param: Param, points: &[Point], frame: f64) -> f64 {
+fn shown_at(t: TrackView<'_>, param: Param, points: &[Point], frame: f64) -> f64 {
     let mut a = vidcut_core::automation::Automation::default();
     *a.points_mut(param) = points.to_vec();
     a.at(param, frame)
-        .unwrap_or_else(|| value_at(t, param, frame))
+        .unwrap_or_else(|| value_at(t.head, param, frame))
 }
 
 fn edge_at(scale: &Scale, x: f32) -> i64 {
@@ -313,7 +313,7 @@ impl Workspace {
         self.automation.rows.clone()
     }
 
-    pub(crate) fn automation_menu(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track) {
+    pub(crate) fn automation_menu(&mut self, ui: &mut egui::Ui, at: Rect, t: TrackView<'_>) {
         let current = self.automation.rows.get(&t.id).copied();
         let mut chosen = current;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
@@ -335,7 +335,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn clear_automation_item(&mut self, ui: &mut egui::Ui, t: &Track) {
+    pub(crate) fn clear_automation_item(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
         let any = !t.automation.is_empty();
         if ui
             .add_enabled(any, egui::Button::new("Clear Track Automation"))
@@ -710,7 +710,7 @@ impl Workspace {
             return;
         };
         self.automation.picked = (p.track(&s.track).into_iter())
-            .flat_map(|t| t.automation.points(s.param))
+            .flat_map(|t| t.head.automation.points(s.param))
             .filter(|k| (s.from..=s.to).contains(&k.frame))
             .map(|k| (s.track.clone(), s.param, k.frame))
             .collect();
@@ -777,7 +777,7 @@ impl Workspace {
         }
     }
 
-    fn whole_picked(&self, t: &Track, param: Param) -> bool {
+    fn whole_picked(&self, t: TrackView<'_>, param: Param) -> bool {
         let points = t.automation.points(param);
         let picked = self.automation.picked_on(&t.id, param);
         !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
@@ -1299,7 +1299,7 @@ impl Workspace {
 
 fn target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Point]> {
     if let Some(t) = p.track(id) {
-        return Some(t.automation.points(param));
+        return Some(t.head.automation.points(param));
     }
     (param != Param::Pan)
         .then(|| p.vca(id).map(|v| v.automation.points(param)))
@@ -1352,7 +1352,7 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, TrackKind, Vca};
+    use vidcut_core::model::{Settings, Track, TrackKind, Vca};
 
     #[test]
     fn target_points_and_paste_target_cover_audio_tracks_and_vcas() {

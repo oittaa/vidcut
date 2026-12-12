@@ -103,7 +103,7 @@ fn items<'a>(mattes: impl Iterator<Item = &'a Media>) -> Vec<Item> {
 
 pub fn choices(p: &Project, clip: &str) -> Option<Choices> {
     let (ti, ci) = locate(p, clip).ok()?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     if c.compound.is_some() || c.generator.is_some() {
         return None;
     }
@@ -128,7 +128,7 @@ pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, Str
         return Err(Error::invalid("only a clip grade has a matte node"));
     };
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks[ti].clips[ci];
+    let c = &p.tracks.at(ti).clips[ci];
     if c.compound.is_some() || c.generator.is_some() {
         return Err(Error::invalid("only a clip of a file has a matte node"));
     }

@@ -2,27 +2,35 @@ use crate::time::Rational;
 
 mod audio;
 mod clip;
+mod clip_table;
 mod comp;
 mod effects;
 mod gallery;
 mod grade;
 mod media;
+mod media_pool;
+mod pages;
 mod picture;
 mod project;
 mod qualifier;
+mod sequence;
 mod subtitles;
 mod text_modifiers;
 mod titles;
 mod track;
+mod track_transitions;
+mod tracks;
 mod transitions;
 
 pub use audio::*;
 pub use clip::*;
+pub use clip_table::{ClipMut, Inside, Placed};
 pub use comp::*;
 pub use effects::*;
 pub use gallery::*;
 pub use grade::*;
 pub use media::*;
+pub use media_pool::{MediaNo, MediaPool};
 pub use picture::*;
 pub use project::*;
 pub use qualifier::*;
@@ -30,6 +38,10 @@ pub use subtitles::*;
 pub use text_modifiers::*;
 pub use titles::*;
 pub use track::*;
+pub use track_transitions::Transitions;
+pub use tracks::{
+    ClipAt, ClipIter, Clips, Head, Order, RowAt, RowMut, TrackMut, TrackView, Tracks,
+};
 pub use transitions::*;
 
 fn is_zero(v: &f64) -> bool {

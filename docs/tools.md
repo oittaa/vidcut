@@ -63,7 +63,9 @@ To see which part of a frame is slow, add `--features profile`:
 cargo run --release -p vidcut --features profile --example gui_speed
 ```
 
-- This does the same test and also writes `flame.html`, with flame graphs for each step and for Ctrl+A.
+- This does the same test. At the end, it prints where the CPU time of a frame goes, for each step and for Ctrl+A.
+- The time of a part does not include the parts inside it.
+- It also writes `flame.html`, with flame graphs of the same parts.
 - The graphs show the mean, the p99 frame and the slowest frame. For Ctrl+A, the sum of its frames replaces the mean.
 - The names are the names in the code.
 - `profiling::function_scope!()` at the start of a function adds it to the graphs.

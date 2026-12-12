@@ -2,12 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::error::Result;
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
     Clip, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track, TrackKind,
-    Transition, VcaLevel,
+    Transition, Transitions, VcaLevel,
 };
 use crate::otio::transitions;
-use crate::shared::{Shared, SharedVec};
+use crate::shared::Shared;
 
 use super::audio::{AudioPiece, Curve, Strip};
 use super::follow::attach_follows;
@@ -164,7 +166,7 @@ pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
             .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
 }
 
-pub(super) fn visible(p: &Project, t: &Track, c: &Clip) -> bool {
+pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
     t.video_enabled
         && c.enabled
         && c.video
@@ -180,17 +182,17 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
         .flat_map(|k| {
             p.compound_tracks(k)
                 .iter()
-                .filter(move |n| crate::ops::compound::plays_track(k, c, n))
+                .filter(move |n| crate::ops::compound::plays_track(k, c, *n))
         })
         .filter(|n| n.kind == TrackKind::Video)
         .filter_map(|n| {
-            let x = &n.clips[n.clip_covering(t)?];
+            let x = n.clips.get(n.clip_at(t)?)?;
             shown_inside(p, n, x, t, depth).then_some(x)
         })
         .collect()
 }
 
-pub(super) fn shown_inside(p: &Project, n: &Track, x: &Clip, t: i64, depth: usize) -> bool {
+pub(super) fn shown_inside(p: &Project, n: TrackView<'_>, x: &Clip, t: i64, depth: usize) -> bool {
     let holds =
         n.video_enabled && x.enabled && !pictures_at(p, x, x.source_at(t), depth - 1).is_empty();
     visible(p, n, x) || holds
@@ -202,7 +204,7 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
         .flat_map(|k| {
             p.compound_tracks(k)
                 .iter()
-                .filter(move |n| crate::ops::compound::plays_track(k, c, n))
+                .filter(move |n| crate::ops::compound::plays_track(k, c, *n))
         })
         .filter(|n| n.kind == TrackKind::Video && !n.transitions.is_empty())
         .any(|n| {
@@ -297,7 +299,7 @@ pub(super) fn sides_at<'a>(
         .collect()
 }
 
-pub(super) fn edges_on(p: &Project, t: &Track) -> HashMap<String, Vec<Edge>> {
+pub(super) fn edges_on(p: &Project, t: TrackView<'_>) -> HashMap<String, Vec<Edge>> {
     let mut edges: HashMap<String, Vec<Edge>> = HashMap::new();
     if !t.clips.iter().any(|c| plays_inside(p, c)) {
         return edges;
@@ -358,17 +360,19 @@ pub(super) fn joins_compound(t: &Transition) -> bool {
     transitions::kind_of(t).is_some()
 }
 
-pub(super) fn touches_compound(p: &Project, t: &Track, x: &Transition) -> bool {
+pub(super) fn touches_compound(p: &Project, t: TrackView<'_>, x: &Transition) -> bool {
     [&x.from, &x.to]
         .into_iter()
         .flatten()
         .any(|id| t.clips.iter().any(|c| &c.id == id && plays_inside(p, c)))
 }
 
-pub(super) fn nest_in<'a>(inner: Option<&'a Inner>, t: &Track, c: &Clip) -> Option<&'a Nest> {
-    inner?
-        .nests
-        .get(t.clips.iter().position(|x| std::ptr::eq(x, c))?)
+pub(super) fn nest_in<'a>(
+    inner: Option<&'a Inner>,
+    t: TrackView<'_>,
+    c: &Clip,
+) -> Option<&'a Nest> {
+    inner?.nests.get(t.clips.position_of(c)?)
 }
 
 pub(super) fn whole<'a>(nest: Option<&'a Nest>, c: &'a Clip) -> &'a Clip {
@@ -427,13 +431,9 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    for t in &mut out.tracks {
-        slated(&mut t.clips, &gone);
-    }
+    slated(&mut out.tracks, &gone);
     for k in &mut out.compounds {
-        for t in &mut k.tracks {
-            slated(&mut t.clips, &gone);
-        }
+        slated(&mut k.tracks, &gone);
     }
     Some(out)
 }
@@ -449,33 +449,34 @@ pub(super) fn grouped(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    for t in out.tracks.iter_mut() {
-        joined(p, &mut t.clips);
-    }
+    joined(p, &mut out.tracks);
     for k in out.compounds.iter_mut() {
-        for t in k.tracks.iter_mut() {
-            joined(p, &mut t.clips);
-        }
+        joined(p, &mut k.tracks);
     }
     Some(out)
 }
 
-pub(super) fn joined(p: &Project, clips: &mut [Clip]) {
-    for c in clips {
-        let Some((pre, grade)) = crate::ops::color_groups::graded(p, c) else {
-            continue;
-        };
-        c.color_group = None;
-        let mut picture = c.picture.take().map(Shared::into_inner).unwrap_or_default();
-        picture.pre_clip_grade = pre;
-        picture.grade = grade;
-        c.picture = Some(picture.into());
-    }
+pub(super) fn joined(p: &Project, tracks: &mut Tracks) {
+    let graded = |c: &Clip| crate::ops::color_groups::graded(p, c);
+    tracks.each_clip(
+        |c| graded(c).is_some(),
+        |c| {
+            let Some((pre, grade)) = graded(c) else {
+                return;
+            };
+            c.color_group = None;
+            let mut picture = c.picture.take().map(Shared::into_inner).unwrap_or_default();
+            picture.pre_clip_grade = pre;
+            picture.grade = grade;
+            c.picture = Some(picture.into());
+        },
+    );
 }
 
-pub(super) fn slated(clips: &mut [Clip], gone: &HashSet<&str>) {
-    for c in clips {
-        if gone.contains(c.media.as_str()) {
+pub(super) fn slated(tracks: &mut Tracks, gone: &HashSet<&str>) {
+    tracks.each_clip(
+        |c| gone.contains(c.media.as_str()),
+        |c| {
             c.audio = None;
             c.picture = (c.picture.take())
                 .map(|p| Picture {
@@ -486,8 +487,8 @@ pub(super) fn slated(clips: &mut [Clip], gone: &HashSet<&str>) {
                 })
                 .filter(|p| !p.is_usual())
                 .map(Into::into);
-        }
-    }
+        },
+    );
 }
 
 fn push_sound_channels(
@@ -563,8 +564,8 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let mut compounds = std::mem::take(&mut out.compounds);
     for k in &mut compounds {
         if let Some(r) = crate::ops::conform::Rates::new(k.fps, host_fps) {
-            for t in &mut k.tracks {
-                crate::ops::conform::track(p, t, r);
+            for ti in 0..k.tracks.len() {
+                crate::ops::conform::track(p, k.tracks.track_mut(ti), r);
             }
             k.frames = r.frame(k.frames);
             k.fps = host_fps;
@@ -590,7 +591,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             drop_frame,
             start_tc,
             frames,
-            tracks: SharedVec::new(),
+            tracks: Tracks::default(),
             marks: Default::default(),
             markers: Vec::new(),
             kept_otio: None,
@@ -622,22 +623,22 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             let at = tracks.len();
             moved.push(at);
             let edges = edges_on(&out, t);
-            let (mut host, mut host_within) = (t.clone(), Vec::new());
-            host.clips.clear();
+            let (mut host, mut host_within) = (t.without_clips(), Vec::new());
+            let mut kept = Vec::new();
             host.transitions.retain(|x| {
                 t.kind == TrackKind::Audio || joins_compound(x) || !touches_compound(&out, t, x)
             });
             let mut inner = Vec::new();
             for (c, nest) in t.clips.iter().zip(&w.nests) {
                 if !plays_inside(&out, c) {
-                    host.clips.push(c.clone());
+                    kept.push(c.clone());
                     host_within.push(nest.clone());
                     continue;
                 }
                 if !c.enabled {
                     continue;
                 }
-                host.clips.push(hollow(&out, c, &hollows));
+                kept.push(hollow(&out, c, &hollows));
                 opened += 1;
                 let own = c.picture.as_deref().cloned().unwrap_or_default();
                 let edges = edges.get(&c.id).cloned().unwrap_or_default();
@@ -690,7 +691,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                     .iter()
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
                 for (part, n) in playing {
-                    let mut v = n.clone();
+                    let mut v = n.without_clips();
                     v.id = t.id.clone();
                     v.duck = None;
                     if let Some(d) = v.dynamics.as_mut() {
@@ -754,8 +755,8 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                         let mut track_pass = v.clone();
                         track_pass.transitions = laid.transitions.clone();
                         clips.sort_by_key(|(y, _)| y.start);
-                        let (clips, nests) = clips.into_iter().unzip();
-                        track_pass.clips = clips;
+                        let (clips, nests): (Vec<Clip>, _) = clips.into_iter().unzip();
+                        track_pass.clips = clips.into();
                         inner.push((
                             track_pass,
                             Inner {
@@ -769,6 +770,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                     }
                 }
             }
+            host.clips = kept.into();
             tracks.push(host);
             placed.push(Inner {
                 nests: host_within,
@@ -800,7 +802,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                     .iter()
                     .any(|c| c.audio.is_some() && !c.sound_channels.is_empty())
             {
-                tracks.push(t.clone());
+                tracks.push(t.to_track());
                 placed.push(Inner {
                     host: w.host.map(|h| moved[h]),
                     ..w.clone()
@@ -813,14 +815,13 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 let chs = y.sound_channels.clone();
                 push_sound_channels(&out, y.clone(), nest, &chs, &mut passes);
             }
-            let mut host = t.clone();
-            host.clips.clear();
+            let mut host = t.without_clips();
             let mut iter = passes.into_iter();
             let mut host_nests = Vec::new();
             if let Some(mut first) = iter.next() {
                 first.sort_by_key(|(y, _)| y.start);
-                let (clips, nests) = first.into_iter().unzip();
-                host.clips = clips;
+                let (clips, nests): (Vec<Clip>, _) = first.into_iter().unzip();
+                host.clips = clips.into();
                 host_nests = nests;
             }
             tracks.push(host);
@@ -831,9 +832,9 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             });
             for mut extra in iter {
                 extra.sort_by_key(|(y, _)| y.start);
-                let (clips, nests) = extra.into_iter().unzip();
-                let mut tr = t.clone();
-                tr.clips = clips;
+                let (clips, nests): (Vec<Clip>, _) = extra.into_iter().unzip();
+                let mut tr = t.without_clips();
+                tr.clips = clips.into();
                 tracks.push(tr);
                 placed.push(Inner {
                     nests,
@@ -883,17 +884,16 @@ pub(crate) fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
 
 struct Laid {
     clips: Vec<(Clip, Run)>,
-    transitions: Vec<Transition>,
+    transitions: Transitions,
     held: bool,
 }
 
-fn inner_layout(p: &Project, n: &Track, c: &Clip) -> Laid {
-    let cuts = transitions::Cuts::of(p, n);
+fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Laid {
     let (first, last) = c.shown();
     let reached: Vec<(&Transition, i64)> = n
         .transitions
         .iter()
-        .filter_map(|t| Some((t, cuts.place(p, t)?)))
+        .filter_map(|t| Some((t, transitions::place(p, n, t)?)))
         .filter(|(t, cut)| cut - t.before < last && cut + t.after > first)
         .collect();
     let pace = c.pace();
@@ -908,7 +908,7 @@ fn inner_layout(p: &Project, n: &Track, c: &Clip) -> Laid {
             Some(&(t, cut)) => held_on(n, c, t, cut),
             None => Laid {
                 clips: n.clips.iter().filter_map(|x| inside(x, c)).collect(),
-                transitions: Vec::new(),
+                transitions: Transitions::default(),
                 held: false,
             },
         };
@@ -1007,12 +1007,12 @@ fn at_own_speed(c: &mut Clip, back: bool, on: bool, reach: i64) {
     s.sections = sections.into();
 }
 
-fn held_on(n: &Track, c: &Clip, t: &Transition, cut: i64) -> Laid {
+fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Laid {
     let on = c.source_at(c.start);
     let a = c.start - (on - (cut - t.before));
     let m = a + t.before;
     let side = |id: &Option<String>, (s, e): (i64, i64)| {
-        let x = n.clips.iter().find(|x| Some(&x.id) == id.as_ref())?;
+        let x = n.clip(id.as_ref()?)?;
         let mut at = c.clone();
         (at.start, at.duration) = (s, e - s);
         if let Some(speed) = at.speed.as_mut() {
@@ -1026,7 +1026,7 @@ fn held_on(n: &Track, c: &Clip, t: &Transition, cut: i64) -> Laid {
     ];
     Laid {
         clips: clips.into_iter().flatten().collect(),
-        transitions: vec![t.clone()],
+        transitions: vec![t.clone()].into(),
         held: true,
     }
 }
@@ -1072,14 +1072,14 @@ pub(super) fn nested_flat_pieces(
         let mut inner_p = p.clone();
         let (mut inner_tracks, tracks_fps) = p
             .clip_compound(&clip)
-            .map(|k| (p.compound_tracks(k).to_vec(), k.fps))
-            .unwrap_or_else(|| (Vec::new(), p.fps()));
+            .map(|k| (p.compound_tracks(k).clone(), k.fps))
+            .unwrap_or_else(|| (Tracks::default(), p.fps()));
         if let Some(r) = crate::ops::conform::Rates::new(tracks_fps, p.fps()) {
-            for t in &mut inner_tracks {
-                crate::ops::conform::track(p, t, r);
+            for ti in 0..inner_tracks.len() {
+                crate::ops::conform::track(p, inner_tracks.track_mut(ti), r);
             }
         }
-        inner_p.tracks = inner_tracks.into();
+        inner_p.tracks = inner_tracks;
         let flat = crate::ops::layers::flattened(&inner_p);
         let target = flat.as_ref().unwrap_or(&inner_p);
         super::follow::resolve_grade_follows(target, &mut grade, (lo, hi + 1), lo, None);
@@ -1089,13 +1089,13 @@ pub(super) fn nested_flat_pieces(
 
 pub(super) fn flat_pieces(
     p: &Project,
-    t: &Track,
+    t: TrackView<'_>,
     whole: &Clip,
     frames: (i64, i64),
 ) -> Result<Arc<[VideoPiece]>> {
     let mut clip = whole.clone();
     clip.audio = None;
-    let mut track = t.clone();
+    let mut track = t.bare();
     track.clips = vec![clip].into();
     track.transitions.clear();
     let mut alone = p.clone();

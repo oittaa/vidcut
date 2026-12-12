@@ -1,9 +1,12 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::model::Head;
+use crate::model::TrackView;
+use crate::model::Tracks;
 use crate::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST,
-    Track, TrackFormat, TrackKind,
+    TrackFormat, TrackKind,
 };
 
 pub fn list(p: &Project) -> Value {
@@ -11,10 +14,10 @@ pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (buses.iter())
         .map(|b| {
             let id = b.id();
-            let audio = |of: &dyn Fn(&Track) -> bool| -> Vec<String> {
+            let audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<String> {
                 match p.compound_path.is_empty() {
                     true => (p.tracks.iter())
-                        .filter(|t| t.kind == TrackKind::Audio && of(t))
+                        .filter(|t| t.kind == TrackKind::Audio && of(*t))
                         .map(|t| t.id.clone())
                         .collect(),
                     false => Vec::new(),
@@ -194,7 +197,7 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     {
         t.monitor = None;
     }
-    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+    for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
         t.outputs.retain(|o| *o != id);
         drop_send_target(&mut t.sends, &id);
     }
@@ -378,7 +381,7 @@ fn send_problem(s: &BusSend) -> Option<String> {
     None
 }
 
-pub fn sends_problem(buses: &[Bus], t: &Track) -> Option<String> {
+pub fn sends_problem(buses: &[Bus], t: &Head) -> Option<String> {
     sends_problem_of(buses, &t.outputs, &t.sends, None)
 }
 
@@ -419,7 +422,7 @@ pub fn sends_problem_of(
     None
 }
 
-fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
+fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Head> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
@@ -486,7 +489,7 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
     None
 }
 
-pub fn monitor_problem(buses: &[Bus], tracks: &[Track], monitor: Option<&str>) -> Option<String> {
+pub fn monitor_problem(buses: &[Bus], tracks: &Tracks, monitor: Option<&str>) -> Option<String> {
     match monitor {
         Some(FIRST_BUS) => Some(format!("the monitor {FIRST_BUS} is left out")),
         Some(id)

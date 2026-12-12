@@ -373,10 +373,9 @@ pub(super) fn try_edit(
                         let ti = p
                             .subtitle_index(id)
                             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
-                        if let Some(other) = ids
-                            .iter()
-                            .find(|cid| p.find_cue(cid).map(|(t, _)| t) != Some(ti))
-                        {
+                        let at = ops::subtitles::places(p, ids);
+                        let on = |id: &&String| at.get(id.as_str()).is_some_and(|x| x.0 == ti);
+                        if let Some(other) = ids.iter().find(|id| !on(id)) {
                             return Err(Error::invalid(format!("{other} is not on {id}")));
                         }
                         ti
@@ -385,14 +384,11 @@ pub(super) fn try_edit(
                         .subtitle_index(id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                     (None, Some(ids)) => {
-                        let first = p
-                            .find_cue(&ids[0])
-                            .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?
-                            .0;
-                        if ids
-                            .iter()
-                            .any(|id| p.find_cue(id).map(|(t, _)| t) != Some(first))
-                        {
+                        let at = ops::subtitles::places(p, ids);
+                        let on = |id: &String| at.get(id.as_str()).map(|x| x.0);
+                        let first = on(&ids[0])
+                            .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?;
+                        if ids.iter().any(|id| on(id) != Some(first)) {
                             return Err(Error::invalid("the cues to time are on different tracks"));
                         }
                         first

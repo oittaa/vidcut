@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, scaled};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
@@ -53,11 +55,10 @@ fn heard(from: &[Clip]) -> Option<&Clip> {
 
 fn with_sounds(p: &Project, ids: &[String]) -> Vec<String> {
     let mut all = ids.to_vec();
-    for id in linked::sounds(p, ids) {
-        if !all.contains(&id) {
-            all.push(id);
-        }
-    }
+    let held: HashSet<&String> = ids.iter().collect();
+    let mut seen = HashSet::new();
+    let sounds = linked::sounds(p, ids).into_iter();
+    all.extend(sounds.filter(|id| !held.contains(id) && seen.insert(id.clone())));
     all
 }
 
@@ -256,7 +257,7 @@ fn put(
                     A::AudioEffects => {
                         sound.compressor.clone_from(&had.compressor);
                         sound.noise_reduction.clone_from(&had.noise_reduction);
-                        if p.tracks[ti].format.channels() <= crate::reverb::MOST_CHANNELS {
+                        if p.tracks.at(ti).format.channels() <= crate::reverb::MOST_CHANNELS {
                             sound.reverb = had.reverb;
                         }
                         sound.plugins.clone_from(&had.plugins);
@@ -338,21 +339,20 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
         Some(x) => super::picture::checked(x)?,
         None => None,
     };
-    p.tracks[ti].clips[ci] = c;
+    *p.tracks.clip_mut(ti, ci) = c;
     Ok(())
 }
 
 fn set_flags(p: &mut Project, ids: &[String], flags: &[String]) {
-    let media_ids: Vec<String> = ids
+    let media_ids: HashSet<String> = ids
         .iter()
         .filter_map(|id| p.clip(id).map(|c| c.media.clone()))
         .filter(|m| !m.is_empty())
         .collect();
-    for m in &mut p.media {
-        if !m.removed && media_ids.iter().any(|id| id == &m.id) {
-            m.flags = flags.to_vec();
-        }
-    }
+    p.media.each(
+        |m| !m.removed && media_ids.contains(&m.id),
+        |m| m.flags = flags.to_vec(),
+    );
 }
 
 fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
@@ -411,7 +411,7 @@ pub fn paste_with_flags(
     let targets = with_sounds(p, ids);
     for id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks[ti].clips[ci].clone();
+        let mut c = p.tracks.at(ti).clips[ci].clone();
         put(p, ti, from, &mut c, attributes, timing);
         save(p, ti, ci, c)?;
     }
@@ -433,7 +433,7 @@ pub fn remove(
     let targets = with_sounds(p, ids);
     for id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks[ti].clips[ci].clone();
+        let mut c = p.tracks.at(ti).clips[ci].clone();
         cleared(p, ti, &mut c, attributes);
         save(p, ti, ci, c)?;
     }
@@ -755,7 +755,7 @@ mod tests {
         let pic = gb.picture.as_ref().unwrap();
         assert_eq!(pic.opacity, Some(0.4));
         assert!(pic.opacity_keys.is_empty());
-        let aud = p.track("A1").unwrap().clips[1].audio.as_ref().unwrap();
+        let aud = p.track("A1").unwrap().clips.at(1).audio.as_ref().unwrap();
         assert_eq!(aud.gain_db, -6.0);
         assert!(aud.gain_keys.is_empty());
         assert_eq!(gb.constant_speed(), Some(1.5));

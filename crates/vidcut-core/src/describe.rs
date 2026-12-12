@@ -1557,19 +1557,19 @@ impl Words<'_> {
         let Some((t, c)) = p.find_clip(id) else {
             return String::new();
         };
-        let clip = &p.tracks[t].clips[c];
+        let clip = &p.tracks.at(t).clips[c];
         let at = match edge {
             Some("tail") => clip.end(),
             _ => clip.start,
         };
-        format!(" at {} on {}", p.timecode(at), p.tracks[t].id)
+        format!(" at {} on {}", p.timecode(at), p.tracks.at(t).id)
     }
 
     fn track_of(&self, key: &str) -> Option<String> {
         let p = self.project?;
         let ids = self.ids(key);
         let (t, _) = p.find_clip(ids.first()?)?;
-        Some(format!(" on {}", p.tracks[t].id))
+        Some(format!(" on {}", p.tracks.at(t).id))
     }
 
     fn track_or_v1(&self) -> String {
@@ -1643,7 +1643,7 @@ impl Words<'_> {
             .tracks
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
-            .flat_map(|t| t.clips.iter().map(move |c| (c, t.id.as_str())))
+            .flat_map(|t| t.clips.iter().map(move |c| (c, t.head.id.as_str())))
             .filter(|(c, _)| only.is_empty() || only.contains(&c.id))
             .filter(|(c, _)| frames.iter().any(|&f| c.start < f && f < c.end()))
             .filter(|(c, _)| c.link.is_none_or(|l| groups.insert(l)))

@@ -1,8 +1,8 @@
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Grade, GradeNode, GradeVersion, Project, SharedNode, Track};
+use crate::model::Tracks;
+use crate::model::{Clip, Grade, GradeNode, GradeVersion, Project, SharedNode};
 use crate::request::GradeAdd;
-use crate::shared::SharedVec;
 
 use super::grade::{self, GradeOf};
 
@@ -189,23 +189,26 @@ fn has(c: &Clip, pick: &impl Fn(&GradeNode) -> bool) -> bool {
 }
 
 fn fixed(
-    tracks: &mut SharedVec<Track>,
+    tracks: &mut Tracks,
     pick: &impl Fn(&GradeNode) -> bool,
     fix: &mut impl FnMut(&mut GradeNode),
 ) {
     for i in 0..tracks.len() {
-        if !tracks[i].clips.iter().any(|c| has(c, pick)) {
+        if !tracks.at(i).clips.iter().any(|c| has(c, pick)) {
             continue;
         }
-        for c in tracks[i].clips.iter_mut().filter(|c| has(c, pick)) {
-            for g in c.grades_mut() {
-                g.visit_nodes_mut(&mut |d| {
-                    if pick(d) {
-                        fix(d);
-                    }
-                });
-            }
-        }
+        tracks.clips_mut(i).each(
+            |c| has(c, pick),
+            |c| {
+                for g in c.grades_mut() {
+                    g.visit_nodes_mut(&mut |d| {
+                        if pick(d) {
+                            fix(d);
+                        }
+                    });
+                }
+            },
+        );
     }
 }
 
@@ -214,7 +217,7 @@ pub(crate) fn each_node(
     pick: impl Fn(&GradeNode) -> bool,
     mut fix: impl FnMut(&mut GradeNode),
 ) {
-    let any = |tracks: &[Track]| {
+    let any = |tracks: &Tracks| {
         (tracks.iter())
             .flat_map(|t| t.clips.iter())
             .any(|c| has(c, &pick))
@@ -253,9 +256,10 @@ pub(crate) fn each_node(
         }
     }
     let holds = |v: &GradeVersion| v.grade.as_ref().is_some_and(|g| g.every_node().any(&pick));
-    for i in 0..p.media.len() {
-        if p.media[i].remote_versions.iter().any(holds) {
-            let stored = p.media[i].remote_versions.iter_mut();
+    p.media.each(
+        |m| m.remote_versions.iter().any(holds),
+        |m| {
+            let stored = m.remote_versions.iter_mut();
             for grade in stored.filter_map(|v| v.grade.as_mut()) {
                 grade.visit_nodes_mut(&mut |d| {
                     if pick(d) {
@@ -263,6 +267,6 @@ pub(crate) fn each_node(
                     }
                 });
             }
-        }
-    }
+        },
+    );
 }

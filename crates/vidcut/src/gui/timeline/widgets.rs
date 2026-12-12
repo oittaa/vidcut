@@ -15,8 +15,8 @@ use serde_json::json;
 use vidcut_core::model::Clip;
 use vidcut_core::model::MarkPart;
 use vidcut_core::model::Project;
-use vidcut_core::model::Track;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::TrackView;
 use vidcut_core::ops;
 use vidcut_core::ops::implied::Implied;
 
@@ -94,7 +94,7 @@ pub(in crate::gui) fn label_line(ui: &egui::Ui, label: Rect) {
     );
 }
 
-pub(super) fn format_label(ui: &egui::Ui, at: Rect, t: &Track) {
+pub(super) fn format_label(ui: &egui::Ui, at: Rect, t: TrackView<'_>) {
     ui.painter()
         .with_clip_rect(at.intersect(ui.clip_rect()))
         .text(
@@ -132,7 +132,7 @@ pub(in crate::gui) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>)
     picked
 }
 
-pub(super) fn track_title(t: &Track) -> String {
+pub(super) fn track_title(t: TrackView<'_>) -> String {
     t.name.clone().unwrap_or_else(|| match t.kind {
         TrackKind::Video => format!("Video {}", t.number()),
         TrackKind::Audio => format!("Audio {}", t.number()),

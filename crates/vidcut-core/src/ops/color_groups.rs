@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, ColorGroup, Grade, Project, Track};
+use crate::model::Tracks;
+use crate::model::{Clip, ColorGroup, Grade, Project};
 use crate::request::GroupGrade;
 
 use super::grade::{self, GradeOf};
@@ -11,7 +12,7 @@ use super::locate;
 
 pub fn of_clip<'a>(p: &'a Project, clip: &str) -> Result<&'a ColorGroup> {
     let (ti, ci) = locate(p, clip)?;
-    (p.tracks[ti].clips[ci].color_group.as_deref())
+    (p.tracks.at(ti).clips[ci].color_group.as_deref())
         .and_then(|g| p.color_group(g))
         .ok_or_else(|| Error::invalid(format!("{clip} is in no color group")))
 }
@@ -120,11 +121,11 @@ fn joined(p: &mut Project, clips: &[String], group: &str) -> Result<()> {
     for id in clips {
         grade::whole(p, id)?;
     }
-    for t in p.tracks.iter_mut() {
-        for c in t.clips.iter_mut().filter(|c| clips.contains(&c.id)) {
-            c.color_group = Some(group.to_string());
-        }
-    }
+    let clips: HashSet<&String> = clips.iter().collect();
+    p.tracks.each_clip(
+        |c| clips.contains(&c.id),
+        |c| c.color_group = Some(group.to_string()),
+    );
     Ok(())
 }
 
@@ -163,11 +164,9 @@ pub fn unassign(p: &mut Project, clips: &[String]) -> Result<()> {
     for id in clips {
         of_clip(p, id)?;
     }
-    for t in p.tracks.iter_mut() {
-        for c in t.clips.iter_mut().filter(|c| clips.contains(&c.id)) {
-            c.color_group = None;
-        }
-    }
+    let clips: HashSet<&String> = clips.iter().collect();
+    p.tracks
+        .each_clip(|c| clips.contains(&c.id), |c| c.color_group = None);
     Ok(())
 }
 
@@ -180,11 +179,11 @@ pub fn rename(p: &mut Project, group: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn left(tracks: &mut [Track], group: &str) {
-    let clips = tracks.iter_mut().flat_map(|t| t.clips.iter_mut());
-    for c in clips.filter(|c| c.color_group.as_deref() == Some(group)) {
-        c.color_group = None;
-    }
+fn left(tracks: &mut Tracks, group: &str) {
+    tracks.each_clip(
+        |c| c.color_group.as_deref() == Some(group),
+        |c| c.color_group = None,
+    );
 }
 
 pub fn remove(p: &mut Project, group: &str) -> Result<()> {
@@ -227,11 +226,8 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
     for (id, flat) in clips.iter().zip(&flats) {
         grade::store(p, &GradeOf::Clip((*id).clone(), 1), flat)?;
     }
-    for t in p.tracks.iter_mut() {
-        for c in t.clips.iter_mut().filter(|c| seen.contains(c.id.as_str())) {
-            c.color_group = None;
-        }
-    }
+    p.tracks
+        .each_clip(|c| seen.contains(c.id.as_str()), |c| c.color_group = None);
     Ok(())
 }
 

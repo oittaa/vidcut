@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::folder::Folder;
+use crate::model::MediaNo;
 use crate::model::{Clip, ImageSequence, Media, MediaInfo, Project, Proxy, VideoInfo};
 use crate::ops::{self};
 use crate::request::{ClipRef, OneOrMany, ProjectSet};
@@ -31,12 +32,12 @@ pub(super) fn first_video_sets_format(p: &mut Project, info: &MediaInfo) {
     }
 }
 
-pub(super) struct PoolFiles(HashMap<PathBuf, Vec<usize>>);
+pub(super) struct PoolFiles(HashMap<PathBuf, Vec<MediaNo>>);
 
 impl PoolFiles {
     pub(super) fn of(p: &Project) -> Self {
         let mut files = Self(HashMap::new());
-        for i in 0..p.media.len() {
+        for i in p.media.numbers() {
             files.note(p, i);
         }
         files
@@ -56,7 +57,7 @@ impl PoolFiles {
             .min_by_key(|m| m.removed)
     }
 
-    pub(super) fn note(&mut self, p: &Project, i: usize) {
+    pub(super) fn note(&mut self, p: &Project, i: MediaNo) {
         if p.media[i].subclip.is_none() {
             self.0.entry(p.media[i].path.clone()).or_default().push(i);
         }
@@ -101,7 +102,7 @@ pub(super) fn add_media(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| id.clone()),
     };
-    p.media.push(Media {
+    let no = p.media.push(Media {
         id: id.clone(),
         path: probed.path,
         name,
@@ -137,13 +138,13 @@ pub(super) fn add_media(
         matte: matte.cloned(),
         remote_versions: Vec::new(),
     });
-    files.note(p, p.media.len() - 1);
+    files.note(p, no);
     (id, subclips)
 }
 
 pub(super) fn bring_back(p: &mut Project, id: &str, probed: &ProbedMedia) -> bool {
     let mut back = p.clone();
-    let Some(m) = back.media.iter_mut().find(|m| m.id == id) else {
+    let Some(m) = back.media.get_mut(id) else {
         return false;
     };
     m.removed = false;
@@ -182,6 +183,7 @@ pub(super) struct FolderImport {
     pub(super) sequence: bool,
     pub(super) fps: Option<Rational>,
     pub(super) media: Vec<String>,
+    pub(super) named: HashSet<String>,
     pub(super) skipped: Vec<Value>,
 }
 
@@ -250,7 +252,7 @@ pub(super) fn add_folder(
         let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &added, bin)?;
         for id in added {
-            if !out.media.contains(&id) {
+            if out.named.insert(id.clone()) {
                 out.media.push(id);
             }
         }
@@ -461,11 +463,7 @@ pub(super) fn replace_file(
         .media(id)
         .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
     let frames = p.media_frames(old);
-    let m = p
-        .media
-        .iter_mut()
-        .find(|m| m.id == id)
-        .expect("found above");
+    let m = p.media.get_mut(id).expect("found above");
     match m.proxy.as_mut() {
         Some(proxy) if same => {
             (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
@@ -801,7 +799,7 @@ pub(super) fn raw_set_clip(
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks[ti].clips[ci].camera_raw = (!raw.is_default()).then(|| raw.clone());
+    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then(|| raw.clone());
     Ok(())
 }
 
@@ -810,7 +808,7 @@ pub(super) fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks[ti].clips[ci].camera_raw = None;
+    p.tracks.clip_mut(ti, ci).camera_raw = None;
     Ok(())
 }
 
@@ -853,7 +851,7 @@ pub(super) fn raw_sidecar(
             if !dry_run {
                 env.write_file(&path, &bytes)?;
             }
-            if let Some(m) = p.media.iter_mut().find(|m| m.id == media_id)
+            if let Some(m) = p.media.get_mut(&media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {
                 raw.sidecar = true;
@@ -870,7 +868,7 @@ pub(super) fn raw_sidecar(
         crate::request::SidecarAction::Reload => {
             let bytes = env.read_file(&path)?;
             let parsed = crate::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
-            if let Some(m) = p.media.iter_mut().find(|m| m.id == media_id)
+            if let Some(m) = p.media.get_mut(&media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {
                 raw.sidecar = true;
@@ -987,7 +985,7 @@ pub(super) fn proxy_generate(
             codec: made.codec,
             color_space: item.color_space,
         };
-        let m = p.media.iter_mut().find(|m| m.id == id).expect("checked");
+        let m = p.media.get_mut(&id).expect("checked");
         if let Some(old) = m.proxy.take()
             && old.file != entry.file
             && !dry_run
@@ -1042,7 +1040,7 @@ pub(super) fn proxy_remove(
     let mut cleared = Vec::new();
     let dir = env.proxy_dir();
     for id in ids {
-        let m = p.media.iter_mut().find(|m| m.id == id).expect("checked");
+        let m = p.media.get_mut(&id).expect("checked");
         let Some(old) = m.proxy.take() else {
             continue;
         };
