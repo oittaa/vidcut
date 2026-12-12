@@ -491,15 +491,9 @@ pub fn choose(
     }
     let mut dolby_vision = false;
     if auto || asked.dolby_vision() {
-        let usable = |d: DolbyVision| {
-            matches!(
-                (d.profile, d.compatibility, out),
-                (5, 0, Hdr::Pq) | (7, 6, Hdr::Pq) | (8 | 10, 1, Hdr::Pq) | (8 | 10, 4, Hdr::Hlg)
-            )
-        };
         let has_usable = |m: &PieceMeta| {
             m.dolby_vision
-                .is_some_and(|d| usable(d) && (d.profile == 5 || kept_as_is(m)))
+                .is_some_and(|d| d.transfer() == Some(out) && kept_as_is(m))
         };
         let with: i64 = shown
             .iter()
@@ -508,8 +502,10 @@ pub fn choose(
             .sum();
         let any_dv = metas.iter().find_map(|m| m.dolby_vision);
         let all = total + black;
-        let out_profile = if v.codec == VideoCodec::Av1 { 10 } else { 8 };
-        let out_compat = if out == Hdr::Hlg { 4 } else { 1 };
+        let DolbyVision {
+            profile,
+            compatibility,
+        } = DolbyVision::of_output(v.codec == VideoCodec::Av1, out);
         let why = if !matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1) {
             (asked.dolby_vision() || any_dv.is_some()).then(|| "it needs HEVC or AV1".to_string())
         } else if !dv_writer {
@@ -518,18 +514,18 @@ pub fn choose(
             dolby_vision = true;
             choice.why.push(if with == 0 {
                 format!(
-                    "Dolby Vision: made (profile {out_profile}.{out_compat}) from each frame's \
+                    "Dolby Vision: made (profile {profile}.{compatibility}) from each frame's \
                      measured light"
                 )
             } else if with < all {
                 format!(
-                    "Dolby Vision: kept (profile {out_profile}.{out_compat}), and made from the \
+                    "Dolby Vision: kept (profile {profile}.{compatibility}), and made from the \
                      measured light of the {} without it",
                     percent(all - with, all)
                 )
             } else {
                 format!(
-                    "Dolby Vision: kept (profile {out_profile}.{out_compat}), every picture has it"
+                    "Dolby Vision: kept (profile {profile}.{compatibility}), every picture has it"
                 )
             });
             None

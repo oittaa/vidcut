@@ -23,6 +23,7 @@ pub struct FrameLight {
     pub min: f32,
     pub max: f32,
     pub average: f32,
+    pub average_pq: f32,
     pub maxscl: [f32; 3],
     pub percentiles: [f32; 9],
 }
@@ -64,11 +65,6 @@ impl LightAnalysis {
             i += self.frames[i..].partition_point(|(f, _)| *f < t - EPS);
             &self.frames[i.min(last)].1
         }))
-    }
-
-    pub fn at(&self, t: f64) -> Option<&FrameLight> {
-        let i = self.frames.partition_point(|(f, _)| *f <= t + EPS);
-        self.frames.get(i.saturating_sub(1)).map(|(_, l)| l)
     }
 
     fn add(&mut self, from: f64, to: f64, frames: Vec<(f64, FrameLight)>) {
@@ -213,6 +209,16 @@ const LUT: usize = 4096;
 
 fn lut(t: &[f32], c: f64) -> f32 {
     t[(c.clamp(0.0, 1.0) * (LUT - 1) as f64 + 0.5) as usize]
+}
+
+fn pq(nits: f32) -> f32 {
+    static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
+    let by_fourth_root = TABLE.get_or_init(|| {
+        (0..LUT)
+            .map(|i| crate::dovi::pq_oetf((i as f64 / (LUT - 1) as f64).powi(4)) as f32)
+            .collect()
+    });
+    lut(by_fourth_root, f64::from((nits / 10_000.0).sqrt().sqrt()))
 }
 
 fn lowest(mut lo: usize, mut hi: usize, f: impl Fn(usize) -> bool) -> usize {
@@ -559,6 +565,7 @@ struct Spread {
     hist: Vec<u32>,
     min: f32,
     sum: f64,
+    sum_pq: f64,
     n: u64,
 }
 
@@ -568,6 +575,7 @@ impl Spread {
             hist: vec![0u32; bin(10_000.0) + 1],
             min: f32::INFINITY,
             sum: 0.0,
+            sum_pq: 0.0,
             n: 0,
         }
     }
@@ -580,6 +588,7 @@ impl Spread {
         let m = rgb[0].max(rgb[1]).max(rgb[2]);
         self.min = self.min.min(m);
         self.sum += f64::from(m);
+        self.sum_pq += f64::from(pq(m));
         self.n += 1;
         self.hist[bin(m)] += 1;
     }
@@ -590,6 +599,7 @@ impl Spread {
         }
         self.min = self.min.min(other.min);
         self.sum += other.sum;
+        self.sum_pq += other.sum_pq;
         self.n += other.n;
         for (a, &b) in self.hist.iter_mut().zip(&other.hist) {
             *a = a.saturating_add(b);
@@ -613,6 +623,7 @@ impl Spread {
             min: if self.n == 0 { 0.0 } else { self.min },
             max: maxscl[0].max(maxscl[1]).max(maxscl[2]),
             average: (self.sum / self.n.max(1) as f64) as f32,
+            average_pq: (self.sum_pq / self.n.max(1) as f64) as f32,
             maxscl,
             percentiles,
         }
@@ -1026,8 +1037,8 @@ fn origin(input: &Input, space: ColorSpace) -> Origin {
 }
 
 fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12 + a.spans.len() * 16 + a.frames.len() * 68);
-    out.extend_from_slice(b"VCLIGHT3");
+    let mut out = Vec::with_capacity(12 + a.spans.len() * 16 + a.frames.len() * 72);
+    out.extend_from_slice(b"VCLIGHT4");
     out.extend_from_slice(&(a.spans.len() as u32).to_le_bytes());
     for (from, to) in &a.spans {
         out.extend_from_slice(&from.to_le_bytes());
@@ -1035,7 +1046,7 @@ fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
     }
     for (t, l) in &a.frames {
         out.extend_from_slice(&t.to_le_bytes());
-        for v in [l.min, l.max, l.average]
+        for v in [l.min, l.max, l.average, l.average_pq]
             .iter()
             .chain(&l.maxscl)
             .chain(&l.percentiles)
@@ -1047,7 +1058,7 @@ fn to_bytes(a: &LightAnalysis) -> Vec<u8> {
 }
 
 fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
-    let rest = b.strip_prefix(b"VCLIGHT3")?;
+    let rest = b.strip_prefix(b"VCLIGHT4")?;
     let f64_at = |b: &[u8], i: usize| -> Option<f64> {
         Some(f64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?))
     };
@@ -1056,7 +1067,7 @@ fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
         .map(|i| Some((f64_at(rest, 4 + i * 16)?, f64_at(rest, 12 + i * 16)?)))
         .collect::<Option<Vec<_>>>()?;
     let rest = rest.get(4 + count * 16..)?;
-    const ENTRY: usize = 8 + 15 * 4;
+    const ENTRY: usize = 8 + 16 * 4;
     let (entries, []) = rest.as_chunks::<ENTRY>() else {
         return None;
     };
@@ -1076,8 +1087,9 @@ fn from_bytes(b: &[u8]) -> Option<LightAnalysis> {
                     min: v[0],
                     max: v[1],
                     average: v[2],
-                    maxscl: [v[3], v[4], v[5]],
-                    percentiles: v[6..15].try_into().expect("9"),
+                    average_pq: v[3],
+                    maxscl: [v[4], v[5], v[6]],
+                    percentiles: v[7..16].try_into().expect("9"),
                 },
             )
         })

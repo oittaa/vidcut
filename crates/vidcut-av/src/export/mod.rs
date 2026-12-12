@@ -409,69 +409,6 @@ fn shot_t35(shots: &[ShotHdr10Plus], j: i64) -> Option<Vec<u8>> {
         .map(|s| s.t35.clone())
 }
 
-fn in_ranges(ranges: &[(i64, i64)], j: i64) -> bool {
-    let idx = ranges.partition_point(|&(_, end)| end <= j);
-    ranges
-        .get(idx)
-        .is_some_and(|&(start, end)| j >= start && j < end)
-}
-
-fn usable_dv_for_hdr(dv: vidcut_core::model::DolbyVision, hdr: Hdr) -> bool {
-    match hdr {
-        Hdr::Pq => matches!(
-            (dv.profile, dv.compatibility),
-            (8, 1) | (10, 1) | (5, 0) | (7, 6)
-        ),
-        Hdr::Hlg => matches!((dv.profile, dv.compatibility), (8, 4) | (10, 4)),
-    }
-}
-
-fn piece_has_usable_dv(piece: &VideoPiece, usable: &std::collections::HashSet<PathBuf>) -> bool {
-    piece
-        .with_flat_pieces()
-        .into_iter()
-        .flat_map(VideoPiece::layers)
-        .any(|(layer, _)| matches!(layer, VideoPiece::Source { path, .. } if usable.contains(path)))
-}
-
-fn dv_source_ranges(
-    plan: &RenderPlan,
-    hdr: Hdr,
-    decoder: Option<&crate::hw::GpuDecoder>,
-) -> Vec<(i64, i64)> {
-    let mut probe = probed_files(decoder);
-    let mut usable = std::collections::HashSet::new();
-    for piece in plan.video.iter().flat_map(VideoPiece::with_flat_pieces) {
-        for (layer, _) in piece.layers() {
-            if let VideoPiece::Source { path, .. } = layer
-                && !usable.contains(path)
-                && probe(layer)
-                    .dolby_vision
-                    .is_some_and(|d| usable_dv_for_hdr(d, hdr))
-            {
-                usable.insert(path.clone());
-            }
-        }
-    }
-    if usable.is_empty() {
-        return Vec::new();
-    }
-    let mut ranges: Vec<(i64, i64)> = Vec::new();
-    let mut at = 0i64;
-    for piece in &plan.video {
-        let n = piece.frames();
-        if n > 0 && piece_has_usable_dv(piece, &usable) {
-            if let Some(last) = ranges.last_mut().filter(|r| r.1 == at) {
-                last.1 = at + n;
-            } else {
-                ranges.push((at, at + n));
-            }
-        }
-        at += n;
-    }
-    ranges
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn output_hdr10plus_shots(
     plan: &RenderPlan,
@@ -1286,36 +1223,6 @@ impl PassFiles {
     }
 }
 
-fn made_hdr10plus_light(
-    plan: &RenderPlan,
-    hdr10plus: bool,
-    decoder: Option<&crate::hw::GpuDecoder>,
-    cancel: &AtomicBool,
-) -> Result<std::collections::HashMap<PathBuf, std::sync::Arc<crate::light::LightAnalysis>>> {
-    let mut out = std::collections::HashMap::new();
-    if !hdr10plus {
-        return Ok(out);
-    }
-    let mut probe = probed_files(decoder);
-    let lights = crate::light::Lights::default();
-    for (piece, _) in plan.video.iter().flat_map(VideoPiece::layers) {
-        let Some(span) = crate::light::Span::of(piece, plan.fps) else {
-            continue;
-        };
-        if probe(piece).hdr10plus {
-            continue;
-        }
-        match lights.analysis(&span, true, decoder, Some(cancel), &mut |_| {}) {
-            Ok(Some(a)) => {
-                out.insert(span.input.path().to_path_buf(), a);
-            }
-            Err(e) if is_cancelled(&e) => return Err(e),
-            _ => {}
-        }
-    }
-    Ok(out)
-}
-
 struct Checkpoint {
     _temp: vidcut_core::temp::Temp,
     k: i64,
@@ -1596,7 +1503,6 @@ struct DvFeed {
     hdr: Hdr,
     mastering: Option<vidcut_core::model::MasteringDisplay>,
     extract_rpu: bool,
-    source_ranges: Vec<(i64, i64)>,
 }
 
 struct Feed {
@@ -1612,29 +1518,34 @@ impl Feed {
     fn fed(&mut self, mut f: frame::Video, j: i64) -> Result<Fed> {
         f.set_pts(Some(j));
         f.set_kind(ffmpeg::picture::Type::None);
-        let t35 = if let Some(shots) = &self.hdr10plus_shots {
-            shot_t35(shots, j)
-        } else if self.hdr10plus {
-            crate::hdr::hdr10plus_t35(&f)
-        } else {
-            None
+        let lit =
+            !self.hdr10plus || self.hdr10plus_shots.is_some() || crate::hdr::has_hdr10plus(&f);
+        let carried = match &self.dolby_vision {
+            Some(dv) => crate::dovi::carry(&mut f, dv.hdr)?,
+            None => true,
         };
-        let mut rpu = None;
-        if let Some(dv) = &self.dolby_vision {
-            let expects_source = in_ranges(&dv.source_ranges, j);
-            if !expects_source || !crate::dovi::matches_output(&f, dv.hdr) {
-                crate::screen::filled(&mut f)?;
-                crate::cuda::share::wait_for(&f)?;
-                let light = self
-                    .meter
-                    .get_or_insert_with(crate::light::Meter::new)
-                    .measure(&f)?;
+        if !lit || !carried {
+            crate::screen::filled(&mut f)?;
+            crate::cuda::share::wait_for(&f)?;
+            let light = self
+                .meter
+                .get_or_insert_with(crate::light::Meter::new)
+                .measure(&f)?;
+            if !lit {
+                light.hdr10plus().attach(&mut f)?;
+            }
+            if !carried && let Some(dv) = &self.dolby_vision {
                 crate::dovi::synthesize(&mut f, light, dv.hdr, dv.mastering)?;
             }
-            if dv.extract_rpu {
-                rpu = crate::dovi::rpu_from_frame(&f);
-            }
         }
+        let t35 = match &self.hdr10plus_shots {
+            Some(shots) => shot_t35(shots, j),
+            None if self.hdr10plus => crate::hdr::hdr10plus_t35(&f),
+            None => None,
+        };
+        let rpu = (self.dolby_vision.as_ref())
+            .filter(|dv| dv.extract_rpu)
+            .and_then(|_| crate::dovi::rpu_from_frame(&f));
         let mut f = match &self.vaapi {
             Some(hw) if !crate::hw::on_gpu(&f) => {
                 crate::screen::filled(&mut f)?;
@@ -2351,10 +2262,6 @@ fn encode(
                 let made = open_more(plan, t, available, decoder, subs, drawn);
                 opened_more.push(made.map_err(|e| about(t.output, e))?);
             }
-            let first_source_hdr10plus = enc.dynamic.hdr10plus && hdr10plus_shots.is_none();
-            let hdr10plus =
-                first_source_hdr10plus || opened_more.iter().any(|(_, _, o)| o.dynamic.hdr10plus);
-            let light = made_hdr10plus_light(plan, hdr10plus, decoder, cancel)?;
             let (encoder, vaapi) = match &pass_files {
                 Some(files) if enc.passes.runs() == 2 => {
                     let buffer = match first_run(
@@ -2473,7 +2380,6 @@ fn encode(
             }
             let frames = frames_of(plan, &frames_enc, pixel, (drawn, (w, h)), burn, decoder)?
                 .encode_on(handoff)
-                .with_light(light)
                 .writing_alpha(v.alpha.then_some(v.alpha_mode))
                 .also(outs);
             let hdr10plus = (enc.dynamic.hdr10plus
@@ -2487,7 +2393,6 @@ fn encode(
                     hdr,
                     mastering: enc.metadata.mastering,
                     extract_rpu: inject_dv,
-                    source_ranges: dv_source_ranges(plan, hdr, decoder),
                 })
             })
             .flatten();
@@ -3256,7 +3161,6 @@ fn open_more(
             hdr,
             mastering: enc.metadata.mastering,
             extract_rpu: inject_dv,
-            source_ranges: dv_source_ranges(plan, hdr, decoder),
         })
     })
     .flatten();
@@ -3715,7 +3619,7 @@ mod tests {
     }
 
     #[test]
-    fn feed_synthesizes_non_source_dv_and_keeps_source_rpu() {
+    fn feed_makes_missing_dolby_vision_and_keeps_the_light_of_a_source() {
         let mut feed = Feed {
             vaapi: None,
             metadata: Default::default(),
@@ -3725,27 +3629,12 @@ mod tests {
                 hdr: Hdr::Pq,
                 mastering: None,
                 extract_rpu: true,
-                source_ranges: vec![(2, 4)],
             }),
             meter: None,
         };
-        let mut stale = pq_rgb(0.0);
-        crate::dovi::synthesize(
-            &mut stale,
-            crate::light::FrameLight {
-                min: 10.0,
-                max: 4000.0,
-                average: 500.0,
-                ..Default::default()
-            },
-            Hdr::Pq,
-            None,
-        )
-        .unwrap();
-        let stale_rpu = crate::dovi::rpu_from_frame(&stale).unwrap();
-        let (f0, _, rpu0) = feed.fed(stale, 0).unwrap();
-        assert!(crate::dovi::matches_output(&f0, Hdr::Pq));
-        assert_ne!(rpu0.as_deref(), Some(stale_rpu.as_slice()));
+        let (made, _, rpu) = feed.fed(pq_rgb(0.0), 0).unwrap();
+        assert!(crate::dovi::has_dolby_vision(&made));
+        assert!(rpu.is_some());
 
         let mut kept = pq_rgb(0.75);
         crate::dovi::synthesize(
@@ -3753,7 +3642,7 @@ mod tests {
             crate::light::FrameLight {
                 min: 0.005,
                 max: 1000.0,
-                average: 100.0,
+                average_pq: 0.5,
                 ..Default::default()
             },
             Hdr::Pq,
@@ -3761,9 +3650,8 @@ mod tests {
         )
         .unwrap();
         let kept_rpu = crate::dovi::rpu_from_frame(&kept).unwrap();
-        let (f2, _, rpu2) = feed.fed(kept, 2).unwrap();
-        assert!(crate::dovi::matches_output(&f2, Hdr::Pq));
-        assert_eq!(rpu2.as_deref(), Some(kept_rpu.as_slice()));
+        let (_, _, rpu) = feed.fed(kept, 2).unwrap();
+        assert_eq!(rpu.as_deref(), Some(kept_rpu.as_slice()));
     }
 
     #[test]
@@ -3910,7 +3798,7 @@ mod tests {
         let mut reader = crate::decode::VideoReader::open(&out).unwrap();
         let mut count = 0;
         while let Some(f) = reader.next_frame().unwrap() {
-            assert!(crate::dovi::matches_output(&f, Hdr::Pq));
+            assert!(crate::dovi::has_dolby_vision(&f));
             count += 1;
         }
         assert_eq!(count, 4);
