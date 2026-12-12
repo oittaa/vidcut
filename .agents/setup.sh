@@ -120,6 +120,6 @@ ensure_bashrc_line 'export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 
 pkg-config --atleast-version=62 libavcodec
-rustup show active-toolchain
+rustup show active-toolchain || rustup toolchain install
 cargo fetch --locked
 git config core.hooksPath .githooks
