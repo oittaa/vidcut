@@ -78,7 +78,8 @@ pub struct Waves {
     most: u64,
     pass: u64,
     sent: usize,
-    rough: usize,
+    full: bool,
+    marking: Option<u64>,
     pub moved: u64,
     pub late: bool,
 }
@@ -98,7 +99,8 @@ impl Waves {
             most,
             pass: 1,
             sent: 0,
-            rough: 0,
+            full: false,
+            marking: None,
             moved: 0,
             late: false,
         }
@@ -106,12 +108,27 @@ impl Waves {
 
     pub fn begin(&mut self) {
         self.pass += 1;
+        let more = self.sent >= PER_FRAME;
         self.sent = 0;
         self.late = false;
+        let full = std::mem::take(&mut self.full);
+        if let Some(marked) = self.marking.take() {
+            let old = self.lanes.iter().take_while(|(_, x)| x.seen < marked);
+            let old: Vec<Key> = old.map(|(key, _)| key.clone()).collect();
+            old.iter().for_each(|key| self.drop_lane(key));
+            self.moved += u64::from(more || !old.is_empty());
+        } else if full {
+            self.marking = Some(self.pass);
+            self.moved += 1;
+        }
     }
 
-    pub fn coarse(&self) -> bool {
-        self.rough > 0
+    pub fn unsettled(&self) -> bool {
+        self.late || self.full
+    }
+
+    pub fn coarse(&self, spot: u32) -> bool {
+        self.table[spot as usize].coarse > 0
     }
 
     pub fn want(
@@ -130,7 +147,11 @@ impl Waves {
         if let Some(lane) = self.lanes.get_mut(&key) {
             lane.seen = pass;
             let (spot, coarse) = (lane.spot, lane.coarse);
-            if coarse == 0 || self.sent >= PER_FRAME {
+            if coarse == 0 {
+                return Some(spot);
+            }
+            if self.sent >= PER_FRAME {
+                self.full = true;
                 return Some(spot);
             }
             let source = wave.sources.get(stream as usize)?;
@@ -194,35 +215,28 @@ impl Waves {
             coarse,
             seen: self.pass,
         };
-        self.rough += usize::from(lane.coarse > 0);
         self.lanes.insert(key, lane);
         spot
     }
 
     fn space(&mut self, gpu: &Gpu, words: u32) -> Option<Range<u32>> {
-        loop {
-            if let Some(at) = self.room.take(words) {
-                return Some(at);
-            }
-            let had = self.words.capacity();
-            let least = (had + u64::from(words) * 4).max(FIRST);
-            if least <= self.most {
-                let size = (had * 2).clamp(least, self.most);
-                self.words.grow(gpu, size);
-                self.room.give((had / 4) as u32..(size / 4) as u32);
-                continue;
-            }
-            let old = self.lanes.iter().next().map(|(k, l)| (k.clone(), l.seen));
-            let (key, _) = old.filter(|(_, seen)| seen + 1 < self.pass)?;
-            self.drop_lane(&key);
-            self.moved += 1;
-            self.late = true;
+        if let Some(at) = self.room.take(words) {
+            return Some(at);
         }
+        let had = self.words.capacity();
+        let more = had.max(u64::from(words) * 4).max(FIRST);
+        let size = (had + more).min(self.most);
+        if had < size {
+            self.words.grow(gpu, size);
+            self.room.give((had / 4) as u32..(size / 4) as u32);
+        }
+        let at = self.room.take(words);
+        self.full |= at.is_none();
+        at
     }
 
     fn drop_lane(&mut self, key: &Key) {
         if let Some((_, lane)) = self.lanes.remove(key) {
-            self.rough -= usize::from(lane.coarse > 0);
             self.room.give(lane.words);
             self.unused.push(lane.spot);
         }
