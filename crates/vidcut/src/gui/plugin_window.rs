@@ -14,6 +14,7 @@ use vidcut_core::preferences::AudioPluginPrefs;
 use super::inserts::CopiedEffect;
 use super::theme;
 use super::workspace::{Workspace, dim};
+use crate::live::Answer;
 
 const NATIVE_POLL: Duration = Duration::from_millis(50);
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -377,6 +378,7 @@ pub struct PluginDialog {
     dirty_params: BTreeMap<u32, f64>,
     dirty_state: Option<String>,
     last_edit: Option<Instant>,
+    sent: Vec<Answer>,
 }
 
 impl std::fmt::Debug for PluginDialog {
@@ -444,6 +446,7 @@ impl PluginDialog {
             dirty_params: BTreeMap::new(),
             dirty_state: None,
             last_edit: None,
+            sent: Vec::new(),
         }
     }
 
@@ -664,6 +667,12 @@ impl PluginDialog {
         Some(self.commit_request(None, &self.spec.params, self.spec.state.as_deref(), true))
     }
 
+    fn sends(&mut self) -> bool {
+        let sends = !self.sent.is_empty();
+        self.sent.retain(|answer| answer.take().is_none());
+        sends
+    }
+
     fn sync_from_project(&mut self, latest: &AudioPlugin) {
         if self.dragging
             || self.pending_commit.is_some()
@@ -830,10 +839,13 @@ impl Workspace {
         }
         d.ensure_started(ctx);
         let mut commits: Vec<(&'static str, serde_json::Value)> = Vec::new();
+        let sends = d.sends();
+        if !sends {
+            d.sync_from_project(&latest);
+        }
         d.drain_events(&mut commits);
-        d.sync_from_project(&latest);
 
-        if d.loading || d.pending_commit.is_some() || d.last_edit.is_some() {
+        if d.loading || d.pending_commit.is_some() || d.last_edit.is_some() || sends {
             ctx.request_repaint_after(NATIVE_POLL);
         }
         let native_ready =
@@ -1100,7 +1112,8 @@ impl Workspace {
             }
         }
         for (method, params) in commits {
-            self.send(method, params);
+            let params = self.linked(method, params);
+            d.sent.push(self.live.request_answered(method, params));
         }
         if open {
             self.timeline.plugin = Some(d);

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -3175,6 +3176,8 @@ impl AudioMix {
                 out.extend(p.take_warning());
             }
         }
+        let mut told = HashSet::new();
+        out.retain(|why| told.insert(why.clone()));
         out
     }
 
