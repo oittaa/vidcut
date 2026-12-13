@@ -2,18 +2,11 @@ use serde_json::{Value, json};
 
 use vidcut_commands::{TimelineFormat, TimelineNew, TimelineSet};
 use vidcut_project::error::{Error, Result};
+use vidcut_project::lookup;
+use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
     Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
 };
-
-pub const RECENT_SHOWN: usize = 10;
-
-pub fn find(p: &Project, timeline: &str) -> Result<String> {
-    let t = (p.timelines.iter().find(|t| t.id == timeline))
-        .or_else(|| p.timelines.iter().find(|t| t.name == timeline))
-        .ok_or_else(|| Error::not_found(format!("no timeline {timeline:?}")))?;
-    Ok(t.id.clone())
-}
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<String> {
     match timeline {
@@ -135,16 +128,16 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     }
     let video = n.video_tracks.unwrap_or(1);
     let audio = n.audio_tracks.unwrap_or(1);
-    if !(1..=super::VIDEO_TRACKS).contains(&video) {
+    if !(1..=lookup::VIDEO_TRACKS).contains(&video) {
         return Err(Error::usage(format!(
             "video_tracks must be 1..{}",
-            super::VIDEO_TRACKS
+            lookup::VIDEO_TRACKS
         )));
     }
-    if audio > super::AUDIO_TRACKS {
+    if audio > lookup::AUDIO_TRACKS {
         return Err(Error::usage(format!(
             "audio_tracks must be 0..{}",
-            super::AUDIO_TRACKS
+            lookup::AUDIO_TRACKS
         )));
     }
     let own = match &n.own {
@@ -204,10 +197,10 @@ fn source_for_new(
         let k = p
             .compound(&tid)
             .ok_or_else(|| Error::not_found(format!("no timeline {query}")))?;
-        let open = super::compound::open_ids(p);
-        let seq = super::compound::open_sequence_ids(p);
+        let open = lookup::compound::open_ids(p);
+        let seq = lookup::compound::open_sequence_ids(p);
         if p.open_id() == Some(tid.as_str())
-            || super::compound::holds_compound(p, &tid, &open, &seq)
+            || lookup::compound::holds_compound(p, &tid, &open, &seq)
         {
             return Err(Error::invalid(format!(
                 "{} cannot go into this timeline",
@@ -219,7 +212,7 @@ fn source_for_new(
             return Err(Error::invalid(format!("{} is empty", k.name)));
         }
         let span = match use_marks {
-            true => super::nested::span(p, k),
+            true => lookup::nested::span(p, k),
             false => (0, end),
         };
         if span.0 >= span.1 {
@@ -228,7 +221,7 @@ fn source_for_new(
                 k.name
             )));
         }
-        let range = super::compound::host_span(p, k, span);
+        let range = lookup::compound::host_span(p, k, span);
         if range.1 <= range.0 {
             return Err(Error::invalid(format!(
                 "{} is shorter than one timeline frame",
@@ -259,7 +252,7 @@ fn source_for_new(
         super::compound::placeable(p, &cid)?;
         let k = p.pooled_compound(&cid).expect("placeable finds it");
         let span = match use_marks {
-            true => super::compound::marked(p, k),
+            true => lookup::compound::marked(p, k),
             false => (0, vidcut_project::nesting::length(p, k)),
         };
         if span.0 >= span.1 {
@@ -268,7 +261,7 @@ fn source_for_new(
                 k.name
             )));
         }
-        let range = super::compound::host_span(p, k, span);
+        let range = lookup::compound::host_span(p, k, span);
         if range.1 <= range.0 {
             return Err(Error::invalid(format!(
                 "{} is shorter than one timeline frame",
@@ -486,7 +479,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     }
     let resolved = match &s.clip_filter {
         Some(f) => {
-            let mut q = super::render::top(p);
+            let mut q = lookup::render::top(p);
             q.open_timeline(&id)?;
             let r = super::clip_filter::resolve(&q, f, playhead);
             super::clip_filter::check(&q, &r)?;
@@ -514,7 +507,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     let span = match s.render {
         Some(RenderRange::Filtered) => {
             let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
-            let mut q = super::render::top(p);
+            let mut q = lookup::render::top(p);
             q.open_timeline(&id)?;
             Some(super::clip_filter::span(&q, filter)?)
         }

@@ -1,26 +1,26 @@
 use eframe::egui;
 use serde_json::json;
 use vidcut_commands::Page;
-use vidcut_edit::ops::grade::GradeOf;
 use vidcut_project::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat,
     TrackKind,
 };
 use vidcut_project::plugins::PluginInfo;
 
-use super::dialog;
 use super::effect_browser::GROUPS as EFFECT_GROUPS;
 use super::generator_browser::CARDS as GENERATOR_CARDS;
 use super::library::{
     ADJUSTMENT_KEY, AUDIO_NR_KEY, AUDIO_REVERB_KEY, audio_transition_key, effect_key,
     generator_key, plugin_key, transition_key,
 };
-use super::theme;
 use super::timeline::Side;
 use super::transition_browser::{
     AUDIO_GROUPS as AUDIO_TRANSITION_GROUPS, GROUPS as TRANSITION_GROUPS,
 };
 use super::workspace::Workspace;
+use super::{dialog, theme};
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 
 #[derive(Clone, Debug, PartialEq)]
 enum SearchHit {
@@ -205,7 +205,7 @@ impl Workspace {
     fn effects_search_clips(&self) -> Vec<String> {
         let under = || {
             let p = self.project()?;
-            vidcut_edit::ops::gallery::color_clip(p, self.snap.timeline.position)
+            lookup::gallery::color_clip(p, self.snap.timeline.position)
         };
         match self.effects_page.page {
             Page::Color => self.color_clip().into_iter().collect(),

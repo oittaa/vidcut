@@ -16,6 +16,7 @@ use vidcut_project::transcript::{self, Speech};
 
 use super::speech::{clip_speech, hearing, pool_item, reuse};
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn ctx(p: &Project, playhead: Option<i64>) -> TimeContext {
     p.time_context(playhead)
@@ -300,7 +301,7 @@ pub(super) fn target_of(
     p: &Project,
     target: &impl GradeRef,
     playhead: Option<i64>,
-) -> Result<ops::grade::GradeOf> {
+) -> Result<lookup::grade::GradeOf> {
     let (clip, spec) = target.grade_ref();
     grade_of(p, clip, spec, playhead)
 }
@@ -309,7 +310,7 @@ pub(super) fn targets_of(
     p: &mut Project,
     target: &vidcut_commands::GradeTargets,
     playhead: Option<i64>,
-) -> Result<Vec<ops::grade::GradeOf>> {
+) -> Result<Vec<lookup::grade::GradeOf>> {
     grades_of(
         p,
         &target.clips,
@@ -386,7 +387,7 @@ pub(super) fn grades_of(
     clips: &Option<OneOrMany<ClipRef>>,
     (timeline, layer, group): GradeTarget,
     playhead: Option<i64>,
-) -> Result<Vec<ops::grade::GradeOf>> {
+) -> Result<Vec<lookup::grade::GradeOf>> {
     let group = group_of((timeline, layer, group))?;
     let layer = layer_of(timeline, layer)?;
     match (clips, timeline) {
@@ -396,7 +397,7 @@ pub(super) fn grades_of(
         )),
         (None, true) => {
             need_timeline(p)?;
-            Ok(vec![ops::grade::GradeOf::Timeline])
+            Ok(vec![lookup::grade::GradeOf::Timeline])
         }
         (Some(refs), false) => {
             let ids = resolve_clips(p, &refs.to_vec(), playhead)?;
@@ -404,7 +405,7 @@ pub(super) fn grades_of(
                 Some(side) => ops::color_groups::grades_of(p, &ids, side),
                 None => Ok(ids
                     .into_iter()
-                    .map(|id| ops::grade::GradeOf::Clip(id, layer))
+                    .map(|id| lookup::grade::GradeOf::Clip(id, layer))
                     .collect()),
             }
         }
@@ -427,7 +428,7 @@ pub(super) fn grade_of(
     clip: &Option<ClipRef>,
     (timeline, layer, group): GradeTarget,
     playhead: Option<i64>,
-) -> Result<ops::grade::GradeOf> {
+) -> Result<lookup::grade::GradeOf> {
     let group = group_of((timeline, layer, group))?;
     let layer = layer_of(timeline, layer)?;
     match (clip, timeline) {
@@ -435,12 +436,12 @@ pub(super) fn grade_of(
         (None, false) => Err(Error::usage(
             "give `clip`, or `timeline` for the timeline grade",
         )),
-        (None, true) => Ok(ops::grade::GradeOf::Timeline),
+        (None, true) => Ok(lookup::grade::GradeOf::Timeline),
         (Some(r), false) => {
             let id = resolve_clip(p, r, playhead)?;
             match group {
                 Some(side) => ops::color_groups::grade_of(p, &id, side),
-                None => Ok(ops::grade::GradeOf::Clip(id, layer)),
+                None => Ok(lookup::grade::GradeOf::Clip(id, layer)),
             }
         }
     }
@@ -476,7 +477,7 @@ pub(super) fn shaped_keys(
     }
     let mut picks = ops::keyframes::chosen(p, &id, keys)?;
     if keys.is_none() {
-        picks.retain(|(param, _)| ops::keyframes::takes_shape(*param));
+        picks.retain(|(param, _)| lookup::keyframes::takes_shape(*param));
     }
     ops::keyframes::shape(p, &id, &picks, shape)?;
     ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
@@ -501,7 +502,7 @@ pub(super) fn key_holders(
     let ids = resolve_holders(p, refs, playhead)?;
     Ok(match param {
         vidcut_project::model::KeyParam::Volume | vidcut_project::model::KeyParam::Pan => {
-            ops::linked::sounds(p, &ids)
+            lookup::linked::sounds(p, &ids)
         }
         _ => ids,
     })
@@ -579,7 +580,7 @@ pub(super) fn resolve_cues(
     refs: &[String],
     playhead: Option<i64>,
 ) -> Result<Vec<String>> {
-    let places = ops::subtitles::places(p, refs);
+    let places = lookup::subtitles::places(p, refs);
     let one = |r: &String| match places.contains_key(r.as_str()) {
         true => Ok(r.clone()),
         false => resolve_cue(p, r, playhead),
@@ -721,7 +722,7 @@ pub(super) fn audio_number(track: &str) -> Option<usize> {
         .strip_prefix('A')?
         .parse()
         .ok()
-        .filter(|&n| (1..=ops::AUDIO_TRACKS as usize).contains(&n))
+        .filter(|&n| (1..=lookup::AUDIO_TRACKS as usize).contains(&n))
 }
 
 pub(super) fn source_rows(
@@ -1069,7 +1070,7 @@ pub(super) fn tape_marks_json(p: &Project, entries: &[vidcut_project::tape::Tape
 }
 
 pub(super) fn block_range(p: &Project, params: &SourceParams, what: &str) -> Result<(i64, i64)> {
-    let frames = ops::titles::default_length(p);
+    let frames = lookup::titles::default_length(p);
     let range = match &params.range {
         None => (0, frames),
         Some(r) => source_context(p, frames, &Marks::default(), None).range(r)?,
@@ -1152,10 +1153,10 @@ pub(super) fn marked_parts(
     p: &Project,
     media: &Media,
     params: &SourceParams,
-) -> Result<((i64, i64), Option<ops::parts::Split>)> {
+) -> Result<((i64, i64), Option<lookup::parts::Split>)> {
     match &params.range {
         Some(r) => Ok((media_context(p, media, None).range(r)?, None)),
-        None => Ok(ops::parts::marked(
+        None => Ok(lookup::parts::marked(
             p,
             media,
             params.video_only,
@@ -1188,7 +1189,7 @@ pub(super) fn mark_target(
         return ops::compound::pooled_id(p, q).map(MarkTarget::Compound);
     }
     if let Some(q) = timeline {
-        return ops::timelines::find(p, q).map(MarkTarget::Timeline);
+        return lookup::timelines::find(p, q).map(MarkTarget::Timeline);
     }
     Ok(MarkTarget::Media)
 }
@@ -1197,14 +1198,14 @@ pub(super) fn compound_source(p: &Project, params: &SourceParams, query: &str) -
     let id = ops::compound::pooled_id(p, query)?;
     ops::compound::placeable(p, &id)?;
     let k = p.pooled_compound(&id).expect("placeable finds it");
-    block_source(p, params, k, ops::compound::marked(p, k))
+    block_source(p, params, k, lookup::compound::marked(p, k))
 }
 
 pub(super) fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
     let id = ops::nested::id_of(p, query)?;
-    ops::nested::placeable(p, &id)?;
+    lookup::nested::placeable(p, &id)?;
     let k = p.compound(&id).expect("placeable finds it");
-    block_source(p, params, k, ops::nested::span(p, k))
+    block_source(p, params, k, lookup::nested::span(p, k))
 }
 
 pub(super) fn block_source(
@@ -1238,7 +1239,7 @@ pub(super) fn block_source(
         },
         Some(r) => compound_context(p, k, None).range(r)?,
     };
-    let range = ops::compound::host_span(p, k, (a, b));
+    let range = lookup::compound::host_span(p, k, (a, b));
     if b > a && range.1 <= range.0 {
         return Err(Error::invalid(
             "the marked range is shorter than one timeline frame",

@@ -7,6 +7,7 @@ use vidcut_project::time::Rational;
 
 use super::{dissolve, fixture, req, shown};
 use vidcut_plan::render::*;
+use vidcut_project::lookup;
 use vidcut_project::pace::composed_over;
 
 #[test]
@@ -762,7 +763,7 @@ fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
         }
         other => panic!("expected Flat with inner timeline grade, got {other:?}"),
     }
-    let (_, cues) = vidcut_edit::ops::nested::shown_subtitles(p).unwrap();
+    let (_, cues) = lookup::nested::shown_subtitles(p).unwrap();
     assert_eq!(cues.len(), 1);
     assert_eq!(
         (cues[0].text.as_str(), cues[0].start, cues[0].duration),

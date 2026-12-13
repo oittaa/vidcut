@@ -5,14 +5,14 @@ use vidcut_project::fader::{FADER, PAN};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
 use vidcut_project::model::{DialogueLeveler, Project, TrackView};
 
-use super::dialog;
 use super::inspector::{group, label as row_label, reset as reset_arrow, switched_group};
 use super::isolation::Isolate;
 use super::mixer::fader_text;
 use super::recording::Recorded;
-use super::theme;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
 use crate::gui::number::{Number, slider};
+use vidcut_project::lookup;
 
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
@@ -539,7 +539,7 @@ impl Workspace {
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_edit::ops::automation::value_at(t.head, param, now))
+                .then(|| lookup::automation::value_at(t.head, param, now))
         };
         let auto = TrackAuto {
             fader: auto_at(Param::Fader),

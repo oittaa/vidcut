@@ -4,6 +4,8 @@ use vidcut_commands::Page;
 use vidcut_project::shortcuts::Action;
 
 use super::workspace::Workspace;
+use crate::bridge;
+use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clipping {
@@ -46,8 +48,7 @@ impl Workspace {
                 .collect();
             let auto_select = self.effects_page.page == Page::Edit;
             if let Some(p) = self.project()
-                && let Ok(data) =
-                    vidcut_edit::ops::copy_ranges_on(p, &self.snap.selection.ranges, auto_select)
+                && let Ok(data) = bridge::copied_ranges(p, &self.snap.selection.ranges, auto_select)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -74,7 +75,7 @@ impl Workspace {
         }
         if let Some((a, b)) = self.in_out_range() {
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_edit::ops::copy_range_on(p, a, b, true)
+                && let Ok(data) = bridge::copied_range(p, (a, b))
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -93,7 +94,7 @@ impl Workspace {
         if !self.snap.selection.clips.is_empty() {
             let clips = self.snap.selection.clips.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_edit::ops::copy_clips(p, &clips)
+                && let Ok(data) = lookup::copy_clips(p, &clips)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -107,7 +108,7 @@ impl Workspace {
         } else if !self.snap.selection.cues.is_empty() {
             let cues = self.snap.selection.cues.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_edit::ops::subtitles::copy_cues(p, &cues)
+                && let Ok(data) = lookup::subtitles::copy_cues(p, &cues)
             {
                 ctx.copy_text(json!(data).to_string());
             }

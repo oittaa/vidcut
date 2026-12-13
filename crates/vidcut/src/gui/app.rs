@@ -10,6 +10,7 @@ use eframe::wgpu::rwh::HasWindowHandle;
 use super::theme;
 use super::video::{Viewer, ViewerHandle};
 use super::workspace::{Picture, Workspace};
+use crate::bridge;
 use crate::live::{self, Capture, Image, Presented};
 use vidcut_av::screen::Gate;
 
@@ -26,7 +27,7 @@ pub struct Port {
     ctx: egui::Context,
     viewer: ViewerHandle,
     tasks: Mutex<Vec<UiTask>>,
-    session: std::sync::OnceLock<live::Handle>,
+    session: std::sync::OnceLock<bridge::Bridge>,
     two_up: Mutex<live::stats::TwoUpStats>,
     gui: Mutex<Option<live::GuiState>>,
     hidden: AtomicBool,
@@ -232,7 +233,7 @@ impl App {
         })
     }
 
-    pub fn live(&self) -> live::Handle {
+    pub fn live(&self) -> bridge::Bridge {
         self.ws.live.clone()
     }
 

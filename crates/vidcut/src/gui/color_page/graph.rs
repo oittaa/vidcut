@@ -1,39 +1,22 @@
-use crate::gui::node_editor::Edge;
-use crate::gui::node_editor::End;
-use crate::gui::node_editor::Inlet;
-use crate::gui::node_editor::Link;
-use crate::gui::node_editor::MASK_KNOT;
-use crate::gui::node_editor::Outlet;
-use crate::gui::node_editor::RGB_KNOT;
-use crate::gui::node_editor::Shot;
-use crate::gui::node_editor::Side;
-use crate::gui::node_editor::Spot;
-use crate::gui::node_editor::Tile;
-use crate::gui::node_editor::Wire;
+use crate::gui::node_editor::{
+    Edge, End, Inlet, Link, MASK_KNOT, Outlet, RGB_KNOT, Shot, Side, Spot, Tile, Wire,
+};
 use crate::gui::theme;
 use crate::gui::workspace::NodeShots;
-use egui::Stroke;
-use egui::Ui;
-use serde_json::Value;
-use serde_json::json;
+use egui::{Stroke, Ui};
+use serde_json::{Value, json};
 use vidcut_commands::{GradeAdd, GradeMixer, NodeZoom};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::grade_mattes;
-use vidcut_edit::ops::grade_mattes::Choices;
-use vidcut_project::model::BlendMode;
-use vidcut_project::model::Grade;
-use vidcut_project::model::GradeLink;
-use vidcut_project::model::GradeNode;
-use vidcut_project::model::GradeTool;
-use vidcut_project::model::SharedNode;
-use vidcut_project::shortcuts::Action;
-use vidcut_project::shortcuts::Bindings;
+use vidcut_project::model::{BlendMode, Grade, GradeLink, GradeNode, GradeTool, SharedNode};
+use vidcut_project::shortcuts::{Action, Bindings};
 
 use super::model::{
     ADD_MENU, ADDS, FieldAct, KEY_PORT, MATTE_NAMES, MATTE_SLOT, MIXER_ADD_MENU, NodeAct, Port,
     SPLIT_NAMES, badges, key_out, key_slot, outlet_slot, output_of,
 };
 use super::qualifiers::{command, from_number, kind, params, port, to_number};
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::grade_mattes;
+use vidcut_project::lookup::grade_mattes::Choices;
 
 #[derive(Clone, Copy)]
 pub(super) struct ShotPlace {

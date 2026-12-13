@@ -1,61 +1,24 @@
-use crate::gui::dialog;
+use crate::bridge;
 use crate::gui::number::Number;
-use crate::gui::placing::ease_label;
-use crate::gui::placing::mode_label;
-use crate::gui::theme;
+use crate::gui::placing::{ease_label, mode_label};
 use crate::gui::timeline::SpeedDialog;
 use crate::gui::timeline::tools::landing;
 use crate::gui::workspace::dim;
+use crate::gui::{dialog, theme};
 use eframe::egui;
-use eframe::egui::Align;
-use eframe::egui::Layout;
-use eframe::egui::RichText;
-use egui_phosphor::regular::ARROW_DOWN;
-use egui_phosphor::regular::ARROW_UP;
-use egui_phosphor::regular::CARET_LEFT;
-use egui_phosphor::regular::CARET_RIGHT;
-use egui_phosphor::regular::TRASH;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align, Layout, RichText};
+use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, CARET_LEFT, CARET_RIGHT, TRASH};
+use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_edit::ops::motion::available_paths;
 use vidcut_project::color_spaces::auto_ootf;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::BlendMode;
-use vidcut_project::model::Border;
-use vidcut_project::model::CellShape;
-use vidcut_project::model::Clip;
-use vidcut_project::model::ClipRetime;
-use vidcut_project::model::ColorSpaceTransform;
-use vidcut_project::model::Composition;
-use vidcut_project::model::Ease;
-use vidcut_project::model::Effect;
-use vidcut_project::model::EffectKind;
-use vidcut_project::model::EffectMask;
-use vidcut_project::model::EffectMaskShape;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::FilmGrain;
-use vidcut_project::model::FindValues;
-use vidcut_project::model::GaussianBlur;
-use vidcut_project::model::Glow;
-use vidcut_project::model::GlowAlpha;
-use vidcut_project::model::GlowFraming;
-use vidcut_project::model::GlowOutput;
-use vidcut_project::model::GrainComposite;
-use vidcut_project::model::GrainPreset;
-use vidcut_project::model::MosaicBlur;
-use vidcut_project::model::Node;
-use vidcut_project::model::Project;
-use vidcut_project::model::Speed;
-use vidcut_project::model::Subject;
-use vidcut_project::model::ToolType;
-use vidcut_project::model::TransformGamma;
-use vidcut_project::model::TransformGamutMapping;
-use vidcut_project::model::TransformSpace;
-use vidcut_project::model::TransformToneMapping;
-use vidcut_project::model::Vignette;
-use vidcut_project::model::VignetteMode;
-use vidcut_project::model::VignetteShape;
+use vidcut_project::model::{
+    BlendMode, Border, CellShape, Clip, ClipRetime, ColorSpaceTransform, Composition, Ease, Effect,
+    EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain, FindValues, GaussianBlur,
+    Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite, GrainPreset, MosaicBlur, Node,
+    Project, Speed, Subject, ToolType, TransformGamma, TransformGamutMapping, TransformSpace,
+    TransformToneMapping, Vignette, VignetteMode, VignetteShape,
+};
 
 use super::controls::{
     Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, Wanted, drag,
@@ -67,6 +30,8 @@ use super::fields::{
     effect_read, effect_usual, preview_effect_value, preview_vignette_color,
 };
 use super::nodes::{numbered, slot_node};
+use vidcut_project::lookup;
+use vidcut_project::lookup::motion::available_paths;
 
 pub(super) fn rows(ui: &mut egui::Ui, salt: (usize, &str), rows: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(("inspector-effect-rows", salt))
@@ -1741,7 +1706,7 @@ pub(super) fn speed_section(
     let rate = paced[0].rate;
     let frozen = speed == 0.0;
     let ids: Vec<String> = paced.iter().map(|c| c.id.clone()).collect();
-    let count = vidcut_edit::ops::linked::leads(p, &ids).len();
+    let count = lookup::linked::leads(p, &ids).len();
     let turned = paced.iter().any(|c| c.shown.0 <= 0.0);
     let sped = paced
         .iter()
@@ -1789,7 +1754,7 @@ pub(super) fn speed_section(
         ui.end_row();
         let eases = p
             .clip(&paced[0].id)
-            .and_then(|c| vidcut_edit::ops::speed::section_eases(c, paced[0].at));
+            .and_then(|c| bridge::section_eases(c, paced[0].at));
         if let Some((now, options)) = eases {
             label(ui, "Ease", !now.is_linear());
             ui.add_enabled_ui(options.len() > 1, |ui| {

@@ -4,9 +4,9 @@ use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
 use vidcut_project::model::{Generator, GeneratorKind, Gradient, Project};
 
-use super::subtitles::checked_color;
 use super::titles::add_block;
-use super::{locate, unlocked};
+use vidcut_project::lookup::subtitles::checked_color;
+use vidcut_project::lookup::{locate, unlocked};
 
 const GRADIENT_TAKES: [&str; 6] = [
     "center_x",

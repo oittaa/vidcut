@@ -13,6 +13,7 @@ use vidcut_project::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 use super::export::Ask;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels, vidcut_command};
+use crate::bridge;
 
 const MRU_CAP: usize = 20;
 
@@ -329,7 +330,7 @@ impl Workspace {
         self.palette.picker = None;
         self.palette.capturing = None;
         self.palette.capture_error = None;
-        self.saved_layouts = vidcut_edit::layouts::list();
+        self.saved_layouts = bridge::saved_layouts();
         self.palette.themes_cache = crate::themes::list()
             .into_iter()
             .filter(|t| t.error.is_none())
@@ -1319,7 +1320,7 @@ impl Workspace {
             }
             EntryKind::Picker { picker } => {
                 if *picker == SubPicker::Layouts {
-                    self.saved_layouts = vidcut_edit::layouts::list();
+                    self.saved_layouts = bridge::saved_layouts();
                 } else if *picker == SubPicker::Themes {
                     self.palette.themes_cache = crate::themes::list()
                         .into_iter()

@@ -1,9 +1,10 @@
 use eframe::egui::{self, Color32, CornerRadius, RichText};
-use vidcut_edit::ops::{self, clip_filter::MODIFIED_HOURS};
 use vidcut_project::model::{Clip, ClipFilter, Project};
 
 use super::theme;
 use super::timeline::paint;
+use vidcut_project::lookup;
+use vidcut_project::lookup::clip_filter::MODIFIED_HOURS;
 
 pub(super) struct Context<'a> {
     pub(super) project: &'a Project,
@@ -44,7 +45,7 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
     });
     item(ui, now, ClipFilter::Unrendered, "Unrendered Clips", p);
     ui.separator();
-    let clip: Vec<_> = (ops::CLIP_COLORS.iter())
+    let clip: Vec<_> = (lookup::CLIP_COLORS.iter())
         .map(|(name, [r, g, b])| (*name, Color32::from_rgb(*r, *g, *b)))
         .collect();
     ui.menu_button("Clip Color", |ui| {
@@ -52,7 +53,7 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
         let of = |color| ClipFilter::ClipColor { color };
         colors(ui, now, p, (none, "Any Clip Color"), &clip, false, of);
     });
-    let marker: Vec<_> = (ops::MARKER_COLORS.iter())
+    let marker: Vec<_> = (lookup::MARKER_COLORS.iter())
         .map(|name| (*name, paint::marker_color(name)))
         .collect();
     ui.menu_button("Flagged Clips", |ui| {
@@ -92,7 +93,7 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
     ui.separator();
     item(ui, now, ClipFilter::Sizing, "Edit Sizing", p);
     item(ui, now, ClipFilter::InputSizing, "Input Sizing", p);
-    let common = ops::clip_filter::source_of(ctx.current);
+    let common = lookup::clip_filter::source_of(ctx.current);
     let common_on = matches!(now, ClipFilter::CommonSource { .. });
     ui.add_enabled_ui(common.is_some(), |ui| {
         if ui.radio(common_on, "Common Media Pool Source").clicked()

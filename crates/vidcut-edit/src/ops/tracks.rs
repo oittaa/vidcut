@@ -1,6 +1,6 @@
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::TrackView;
-use vidcut_project::model::{Project, Track, TrackKind};
+use vidcut_project::lookup::tracks::last_of_kind;
+use vidcut_project::model::{Project, Track, TrackKind, TrackView};
 
 pub(super) fn prefix(kind: TrackKind) -> char {
     match kind {
@@ -87,10 +87,6 @@ pub fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     vidcut_project::duck::renamed(p, &names);
     vidcut_project::dynamics::renamed(p, &names);
     p.tracks.at(at).id.clone()
-}
-
-pub fn last_of_kind(p: &Project, t: TrackView<'_>) -> bool {
-    p.tracks_of(t.kind).len() < 2
 }
 
 pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
@@ -182,26 +178,6 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
     vidcut_project::duck::renamed(p, &names);
     vidcut_project::dynamics::renamed(p, &names);
     Ok(())
-}
-
-pub fn denoise_latency_samples(sample_rate: u32) -> u32 {
-    let wanted = (1024.0 * f64::from(sample_rate) / 48000.0).round() as u32;
-    wanted.max(256).next_power_of_two() / 2
-}
-
-pub fn track_latency_samples<C>(t: &Track<C>, sample_rate: u32) -> u32 {
-    if t.kind != TrackKind::Audio || !t.effects_in {
-        return 0;
-    }
-    let mut total = 0u32;
-    for ins in &t.inserts {
-        if let vidcut_project::model::Insert::NoiseReduction(nr) = ins
-            && nr.on
-        {
-            total = total.saturating_add(denoise_latency_samples(sample_rate));
-        }
-    }
-    total
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

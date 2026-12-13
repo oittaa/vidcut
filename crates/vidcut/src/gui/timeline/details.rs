@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
-use vidcut_edit::ops;
 use vidcut_project::model::{Clip, Media, Project, Speed, Title};
 use vidcut_project::time::Rational;
 
@@ -11,7 +10,9 @@ use super::geometry::{
     fade_handle, fade_point, sound_band, speed_keyframes, speed_labels, speed_strip,
 };
 use super::paint::{Assets, Look, ink_on, marker_color};
+use crate::bridge;
 use crate::gui::theme;
+use vidcut_project::lookup;
 
 const NAME: Font = Font::plain(11.0);
 const BADGE: Font = Font::plain(10.0);
@@ -56,7 +57,7 @@ impl Detail {
         let name = (p.clip_name(c))
             .or_else(|| c.title.as_ref().map(Title::label))
             .or_else(generator)
-            .or_else(|| compound.map(|k| vidcut_core::otio::compound_kind(p, k)));
+            .or_else(|| compound.map(|k| bridge::compound_kind(p, k)));
         let nested = |id: &str| vidcut_project::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
@@ -74,7 +75,7 @@ impl Detail {
         let lead: String = badges.clone().map(|b| format!("{b} ")).collect();
         let second = p.fps().as_f64().round().max(1.0) as i64;
         let length = format!("{}:{:02}", c.duration / second, c.duration % second);
-        let late = ops::linked::offset(p, c).map(|d| late_text(d, p.fps()));
+        let late = lookup::linked::offset(p, c).map(|d| late_text(d, p.fps()));
         let mut effects = |names: Vec<String>| {
             let listed = format!("fx {}", names.join(", "));
             (!names.is_empty()).then(|| texts.of(SMALL, &listed))
@@ -259,7 +260,7 @@ pub fn is_keyed(c: &Clip) -> bool {
 
 fn flags_of(media: Option<&Media>) -> u16 {
     let held = |color: &str| media.is_some_and(|m| m.flags.iter().any(|f| f == color));
-    let colors = ops::MARKER_COLORS.iter().enumerate();
+    let colors = lookup::MARKER_COLORS.iter().enumerate();
     colors
         .filter(|(_, c)| held(c))
         .fold(0, |all, (i, _)| all | 1 << i)
@@ -279,7 +280,7 @@ fn flags(
     }
     let back = Rect::from_min_size(at, vec2(FLAG * count as f32 + 2.0, 13.0));
     pen.fill(own, back, 2.0, Color32::from_black_alpha(110));
-    let colors = ops::MARKER_COLORS.iter().enumerate();
+    let colors = lookup::MARKER_COLORS.iter().enumerate();
     let colors = colors
         .filter(|(i, _)| shown & (1 << i) != 0)
         .map(|(_, c)| c);

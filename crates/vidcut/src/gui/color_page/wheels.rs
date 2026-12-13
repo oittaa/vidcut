@@ -1,29 +1,18 @@
 use crate::gui::number::Number;
 use crate::gui::theme;
-use egui::Color32;
-use egui::CursorIcon;
-use egui::Label;
-use egui::Rect;
-use egui::Response;
-use egui::Sense;
-use egui::Stroke;
-use egui::Ui;
-use egui::Vec2;
+use egui::{Color32, CursorIcon, Label, Rect, Response, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
-use vidcut_commands::{GradePalette, PrinterColor};
+use vidcut_commands::GradePalette;
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::Corrector;
-use vidcut_project::model::KeyInput;
-use vidcut_project::model::KeyMix;
-use vidcut_project::model::KeyOutput;
-use vidcut_project::model::Qualifier;
-use vidcut_project::model::Settings;
+use vidcut_project::model::{Corrector, KeyInput, KeyMix, KeyOutput, Qualifier, Settings};
 
 use super::model::{
     BLUE_AXIS, Change, ChangeValue, DIAL, INNER, LUMA, OUTER, PRINTED, RED_AXIS, RING, TICK, WHEEL,
     Wheel,
 };
 use super::qualifiers::BAR;
+use vidcut_project::lookup;
+use vidcut_project::model::PrinterColor;
 
 pub(in crate::gui) struct GradeChoice {
     pub(super) level: GradeLevel,
@@ -79,7 +68,7 @@ pub(super) fn layer_menu(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLeve
         };
         let (state, to) = group(GradeLevel::PreClip);
         item(ui, state, PRE_CLIP.into(), to);
-        for n in 1..=vidcut_edit::ops::grade::NODE_STACK_LAYERS {
+        for n in 1..=lookup::grade::NODE_STACK_LAYERS {
             let name =
                 (choice.names.get(n - 1).cloned()).unwrap_or_else(|| Settings::layer_name(n));
             let on = choice.level == GradeLevel::Clip && choice.layer == n;

@@ -2,7 +2,6 @@ use std::f64::consts::TAU;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
 use vidcut_commands::{GradePalette, Page};
-use vidcut_edit::ops::grade::GradeOf;
 use vidcut_plan::place::{ahead, apply};
 use vidcut_project::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
 use vidcut_project::motion::{POLYGON_LEAST, POLYGON_MOST};
@@ -14,6 +13,7 @@ use vidcut_project::window_key::{
 
 use super::grade_windows::{PERCENT, TURN};
 use super::workspace::Workspace;
+use vidcut_project::lookup::grade::GradeOf;
 
 const GRIP: f32 = 9.0;
 const HANDLE: f32 = 4.0;

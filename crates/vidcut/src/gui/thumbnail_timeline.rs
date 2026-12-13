@@ -4,16 +4,16 @@ use std::sync::Arc;
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_edit::ops::clip_filter;
 use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Clip, Media, Project, RenderRange};
 
 use super::color_groups::group_items;
-use super::theme;
-use super::tiles;
 use super::versions::{remote_in_use, version_items, version_label};
 use super::workspace::{Workspace, dim};
+use super::{theme, tiles};
 use crate::live::PlayerId;
+use vidcut_project::lookup;
+use vidcut_project::lookup::clip_filter;
 
 pub(super) const CLIPS_HEIGHT: f32 = 118.0;
 const PICTURE: egui::Vec2 = vec2(96.0, 54.0);
@@ -167,7 +167,7 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
 }
 
 pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    vidcut_edit::ops::index::source_timecode(p, c, frame)
+    lookup::index::source_timecode(p, c, frame)
 }
 
 fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {

@@ -4,7 +4,7 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
-use crate::ops::index::MarkerRow;
+use vidcut_project::lookup::index::MarkerRow;
 use vidcut_project::model::Project;
 
 pub struct ThumbRgb {

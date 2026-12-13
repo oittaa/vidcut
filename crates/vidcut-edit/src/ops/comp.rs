@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 
 use vidcut_commands::{NodeChange, PatternTrim};
-use vidcut_project::composition::NodeInput;
-use vidcut_project::composition::{Corner, Frames, cleaned, gradient_stops_at};
+use vidcut_project::composition::{Corner, Frames, NodeInput, cleaned, gradient_stops_at};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
@@ -14,8 +13,10 @@ use vidcut_project::model::{
 };
 
 use super::effect::{given, kind_applied, take_fields, taken};
-use super::locate;
-use super::picture::{node_checked, takes};
+use super::picture::node_checked;
+use vidcut_project::lookup;
+use vidcut_project::lookup::locate;
+use vidcut_project::lookup::picture::takes;
 
 fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, id)?;
@@ -260,7 +261,7 @@ fn replaced(c: &mut Composition, mut node: Node, name: &str) {
 
 pub fn paste(p: &mut Project, id: &str, nodes: Vec<Node>, to: Landing) -> Result<Value> {
     let nodes = nodes.iter().map(node_checked).collect::<Result<Vec<_>>>()?;
-    let takes = p.clip(id).is_some_and(super::motion::takes);
+    let takes = p.clip(id).is_some_and(lookup::motion::takes);
     let c = comp_of(p, id)?;
     let spot = match to {
         Landing::After(a) => {

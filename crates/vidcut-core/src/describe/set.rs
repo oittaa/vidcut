@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::{Words, db};
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
+use vidcut_project::lookup;
 use vidcut_project::model::{
     Clip, DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
 };
@@ -809,7 +810,7 @@ impl Words<'_> {
                     "outputs": t.outputs,
                     "sync_lock": t.sync_lock,
                     "auto_select": t.auto_select,
-                    "color": vidcut_edit::ops::track_color(t),
+                    "color": lookup::track_color(t),
                     "position_lock": t.position_lock,
                     "effects_in": t.effects_in,
                     "effects_order": t.effects_order,
@@ -839,9 +840,8 @@ impl Words<'_> {
         s.put("auto_select", "Auto Select", &raw, |t| {
             t["auto_select"].clone()
         });
-        let usual = (self.project.and_then(|pr| pr.track(&id))).map_or(Value::Null, |t| {
-            json!(vidcut_edit::ops::usual_track_color(t.kind))
-        });
+        let usual = (self.project.and_then(|pr| pr.track(&id)))
+            .map_or(Value::Null, |t| json!(lookup::usual_track_color(t.kind)));
         s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());
         s.put("solo", "Solo", &raw, |t| t["solo"].clone());
@@ -1089,7 +1089,7 @@ impl Words<'_> {
         let media = self.marker_media(&id);
         let clip_at = self.project.and_then(|pr| {
             pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
-                vidcut_edit::ops::clip_markers::placed(pr, c)
+                lookup::clip_markers::placed(pr, c)
                     .find(|(k, _)| k.id == id)
                     .map(|(_, on)| on.start)
             })

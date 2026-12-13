@@ -1,31 +1,17 @@
-use super::geometry::MARK_BAND;
-use super::geometry::Scale;
+use super::geometry::{MARK_BAND, Scale};
 use super::gesture::Gesture;
 use crate::gui::theme;
 use eframe::egui;
-use eframe::egui::Align2;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::RichText;
-use eframe::egui::Sense;
-use eframe::egui::pos2;
-use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
-use vidcut_edit::ops;
-use vidcut_edit::ops::implied::Implied;
-use vidcut_project::model::Clip;
-use vidcut_project::model::MarkPart;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::TrackView;
+use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
+use serde_json::{Value, json};
+use vidcut_project::model::{Clip, MarkPart, Project, TrackKind, TrackView};
 
-use super::geometry;
-use super::paint;
 use super::{
     BADGE, BOX_CONTROL, LOWER_ROWS, LOWER_RULER, RING, SWATCH, SWATCH_GAP, UPPER_OTHER,
-    UPPER_RULER, UPPER_TRACK,
+    UPPER_RULER, UPPER_TRACK, geometry, paint,
 };
+use vidcut_project::lookup;
+use vidcut_project::lookup::implied::Implied;
 
 pub(super) mod icon {
     pub use egui_phosphor::regular::{
@@ -114,7 +100,7 @@ pub(in crate::gui) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>)
     {
         picked = Some(String::new());
     }
-    for (name, [r, g, b]) in ops::track_colors() {
+    for (name, [r, g, b]) in lookup::track_colors() {
         let title = theme::color_title(name);
         let clicked = ui
             .horizontal(|ui| {
@@ -203,14 +189,14 @@ pub(super) fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: 
 }
 
 pub(super) fn marker_field() -> f32 {
-    let n = ops::MARKER_COLORS.len() as f32;
+    let n = lookup::MARKER_COLORS.len() as f32;
     n * SWATCH + (n - 1.0) * SWATCH_GAP
 }
 
 pub(super) fn marker_colors(ui: &mut egui::Ui, color: &mut String) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SWATCH_GAP;
-        for name in ops::MARKER_COLORS {
+        for name in lookup::MARKER_COLORS {
             if color_button(ui, name, color == name).clicked() {
                 *color = name.to_string();
             }

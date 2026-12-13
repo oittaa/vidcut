@@ -7,6 +7,7 @@ use vidcut_project::model::{Clip, Project, TakeSource, Takes};
 use super::Layout;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
+use vidcut_project::lookup;
 
 const ROW: f32 = 22.0;
 const BAR: f32 = 24.0;
@@ -81,9 +82,8 @@ impl Workspace {
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = (one.as_ref()).is_some_and(|c| {
-            (self.project()).is_some_and(|p| vidcut_edit::ops::takes::able(p, c).is_ok())
-        });
+        let able = (one.as_ref())
+            .is_some_and(|c| (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok()));
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()

@@ -7,19 +7,15 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_commands::{GradePalette, Page, PathTool, PrimariesView, Viewers};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::picture::takes_effects;
 use vidcut_plan::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_plan::render::RenderPlan;
-use vidcut_project::composition::Frames;
-use vidcut_project::composition::NodeInput;
+use vidcut_project::composition::{Frames, NodeInput};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::CopiedNode;
 use vidcut_project::model::{
-    Background, BackgroundFill, Clip, Composition, Copied, EffectValue, Mask, Merge, Node, Pattern,
-    PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
+    Background, BackgroundFill, Clip, Composition, Copied, CopiedNode, EffectValue, Mask, Merge,
+    Node, Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_project::motion::Area;
 use vidcut_project::shortcuts::{Action, Panel};
@@ -35,6 +31,8 @@ use super::theme::{self, Deco};
 use super::workspace::{Workspace, dim, fit};
 use crate::gui::number::Number;
 use crate::live::{Answer, PageClock, PageTime, PlayerId};
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::picture::takes_effects;
 
 const GRIP: f32 = 9.0;
 const GRADE_PITCH: Vec2 = vec2(1.5, 1.25);

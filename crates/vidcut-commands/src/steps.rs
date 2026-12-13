@@ -3,12 +3,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use vidcut_commands::{Client, ClientKind};
-use vidcut_project::model::TrackView;
-use vidcut_project::model::Tracks;
+use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, Transition,
-    Transitions,
+    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
+    Tracks, Transition, Transitions,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -54,7 +52,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn of(request: &vidcut_commands::Request) -> Option<Self> {
+    pub fn of(request: &crate::Request) -> Option<Self> {
         let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
             return None;
         };
@@ -351,14 +349,6 @@ pub fn category(kind: &str) -> &'static str {
         "file" => "Outside changes",
         _ => "Other",
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StepsCache {
-    pub(crate) path: std::path::PathBuf,
-    pub(crate) generation: u64,
-    pub(crate) last_seq: i64,
-    pub(crate) steps: Steps,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

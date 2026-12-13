@@ -1,0 +1,205 @@
+use serde::Serialize;
+
+use crate::lookup::clip_markers;
+use crate::model::{Clip, Marker, Project, TrackKind};
+use crate::preferences::IndexColumn;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct IndexRow {
+    pub number: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transition: Option<String>,
+    pub start: i64,
+    pub end: i64,
+    pub track: String,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<i64>,
+    pub source_in: String,
+    pub source_out: String,
+    pub record_duration: String,
+    pub record_in: String,
+    pub record_out: String,
+    pub name: String,
+    pub source_start: String,
+    pub source_end: String,
+    pub source_duration: String,
+    pub codec: String,
+    pub source_fps: String,
+    pub resolution: String,
+    pub color: String,
+    pub notes: String,
+    pub keywords: String,
+}
+
+impl IndexRow {
+    pub fn cell(&self, c: IndexColumn) -> String {
+        match c {
+            IndexColumn::Number => format!("{:03}", self.number),
+            IndexColumn::Track => self.track.clone(),
+            IndexColumn::Kind => self.kind.to_string(),
+            IndexColumn::Frames => self.frames.map(|f| f.to_string()).unwrap_or_default(),
+            IndexColumn::SourceIn => self.source_in.clone(),
+            IndexColumn::SourceOut => self.source_out.clone(),
+            IndexColumn::RecordDuration => self.record_duration.clone(),
+            IndexColumn::RecordIn => self.record_in.clone(),
+            IndexColumn::RecordOut => self.record_out.clone(),
+            IndexColumn::Name => self.name.clone(),
+            IndexColumn::SourceStart => self.source_start.clone(),
+            IndexColumn::SourceEnd => self.source_end.clone(),
+            IndexColumn::SourceDuration => self.source_duration.clone(),
+            IndexColumn::Codec => self.codec.clone(),
+            IndexColumn::SourceFps => self.source_fps.clone(),
+            IndexColumn::Resolution => self.resolution.clone(),
+            IndexColumn::Color => self.color.clone(),
+            IndexColumn::Notes => self.notes.clone(),
+            IndexColumn::MarkerKeywords => self.keywords.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MarkerRow {
+    pub number: usize,
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub note: String,
+    pub keywords: Vec<String>,
+    pub at: i64,
+    pub end: i64,
+    pub duration: i64,
+    pub start_tc: String,
+    pub end_tc: String,
+    pub duration_tc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_frame: Option<i64>,
+}
+
+pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec<MarkerRow> {
+    let mut out: Vec<(i64, u8, usize, MarkerRow)> = Vec::new();
+    for k in &p.markers {
+        if color.is_some_and(|c| k.color != c) {
+            continue;
+        }
+        let dur = k.duration.max(1);
+        let end = k.at + dur;
+        let media_at = p
+            .shown_clip(k.at)
+            .and_then(|c| clip_markers::media_frame(p, c, k.at).map(|f| (c.media.clone(), f)));
+        out.push((
+            k.at,
+            0,
+            0,
+            MarkerRow {
+                number: 0,
+                id: k.id.clone(),
+                name: k.name.clone(),
+                color: k.color.clone(),
+                note: k.note.clone(),
+                keywords: k.keywords.clone(),
+                at: k.at,
+                end,
+                duration: dur,
+                start_tc: p.timecode(k.at),
+                end_tc: p.timecode(end),
+                duration_tc: p.length_timecode(dur),
+                track: None,
+                clip: None,
+                media: media_at.as_ref().map(|(m, _)| m.clone()),
+                source_frame: media_at.as_ref().map(|(_, f)| *f),
+            },
+        ));
+    }
+    if include_clips {
+        for t in &p.tracks {
+            let group = if t.kind == TrackKind::Video { 1 } else { 2 };
+            let tnum = t.number();
+            for c in t.every_clip() {
+                for (k, on) in clip_markers::placed(p, c) {
+                    if color.is_some_and(|want| k.color != want) {
+                        continue;
+                    }
+                    let media_frame = clip_markers::media_frame(p, c, on.start);
+                    let duration = on.end - on.start;
+                    out.push((
+                        on.start,
+                        group,
+                        tnum,
+                        MarkerRow {
+                            number: 0,
+                            id: k.id.clone(),
+                            name: k.name.clone(),
+                            color: k.color.clone(),
+                            note: k.note.clone(),
+                            keywords: k.keywords.clone(),
+                            at: on.start,
+                            end: on.end,
+                            duration,
+                            start_tc: p.timecode(on.start),
+                            end_tc: p.timecode(on.end),
+                            duration_tc: p.length_timecode(duration),
+                            track: Some(t.id.clone()),
+                            clip: Some(c.id.clone()),
+                            media: media_frame.map(|_| c.media.clone()),
+                            source_frame: media_frame,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| (a.0, a.1, a.2, &a.3.id).cmp(&(b.0, b.1, b.2, &b.3.id)));
+    out.into_iter()
+        .enumerate()
+        .map(|(i, (_, _, _, mut r))| {
+            r.number = i + 1;
+            r
+        })
+        .collect()
+}
+
+pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
+    let Some(m) = p.media(&c.media) else {
+        return crate::time::format_timecode(frame, p.fps(), 0, false);
+    };
+    let source_rate = p.settings.fps;
+    let rate = m.rate(source_rate);
+    let per = crate::pace::per_frame(m, source_rate, p.fps());
+    let start = m.timecode_at(rate).round() as i64;
+    let first = crate::pace::shown_frame(per, frame as f64 + c.phase);
+    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
+    crate::time::format_timecode(first, rate, start, drop)
+}
+
+fn markers_over<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
+    let of_timeline =
+        (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
+    clip_markers::shown(p, c).chain(of_timeline)
+}
+
+pub fn notes(p: &Project, c: &Clip) -> String {
+    markers_over(p, c)
+        .map(|k| k.note.trim())
+        .filter(|n| !n.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+pub fn keywords(p: &Project, c: &Clip) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for kw in markers_over(p, c).flat_map(|k| k.keywords.iter()) {
+        if !out.contains(&kw.as_str()) {
+            out.push(kw);
+        }
+    }
+    out.join(", ")
+}

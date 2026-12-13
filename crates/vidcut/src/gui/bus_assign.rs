@@ -1,13 +1,13 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
 use serde_json::{Value, json};
-use vidcut_edit::ops::buses::send_count;
 use vidcut_project::model::{
     Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView,
 };
 
-use super::dialog;
-use super::theme;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
+use vidcut_project::lookup;
+use vidcut_project::lookup::buses::send_count;
 
 const WIDTH: f32 = 540.0;
 const BUSES_HEIGHT: f32 = 140.0;
@@ -72,7 +72,7 @@ pub(super) fn can_assign_bus_output(buses: &[Bus], from_id: &str, to_id: &str) -
     }
     let mut next = buses.to_vec();
     next[i].outputs = toggled_outputs(&next[i].outputs, to_id, true);
-    vidcut_edit::ops::buses::order(&next).is_some()
+    lookup::buses::order(&next).is_some()
 }
 
 pub(super) fn can_assign_bus_send(buses: &[Bus], from_id: &str, to_id: &str) -> bool {
@@ -93,7 +93,7 @@ pub(super) fn can_assign_bus_send(buses: &[Bus], from_id: &str, to_id: &str) -> 
     }
     let mut next = buses.to_vec();
     next[i].sends.push(BusSend::new(to_id));
-    vidcut_edit::ops::buses::order(&next).is_some()
+    lookup::buses::order(&next).is_some()
 }
 
 pub(super) fn can_assign_track(t: TrackView<'_>, bus: &str, mode: AssignMode) -> bool {
@@ -357,7 +357,7 @@ impl Workspace {
                             for b in &buses {
                                 let id = b.id();
                                 ui.horizontal(|ui| {
-                                    let shown = vidcut_edit::ops::bus_color(b);
+                                    let shown = lookup::bus_color(b);
                                     let rgb =
                                         theme::clip_color(shown).unwrap_or(theme::colors().accent);
                                     let (dot, _) = ui.allocate_exact_size(
@@ -592,41 +592,47 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::{Settings, Track, TrackFormat, TrackKind};
+    use crate::bridge;
+    use vidcut_project::model::{Settings, Track, TrackKind};
 
     fn project_with_buses() -> Project {
         let mut p = Project::new(Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
         p.tracks.push(Track::new("A2", TrackKind::Audio));
-        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music"), None)
-            .unwrap();
-        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX"), None).unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "bus.add", "params": { "format": "stereo", "name": "Music" } },
+                { "method": "bus.add", "params": { "format": "mono", "name": "FX" } },
+            ]),
+        );
         p
     }
 
     #[test]
     fn bus_assign_prevents_cycles_and_send_output_overlap() {
         let mut p = project_with_buses();
-        vidcut_edit::ops::buses::set(
+        bridge::given(
             &mut p,
-            "B2",
-            &vidcut_edit::ops::buses::BusProps {
-                outputs: Some(vec!["B1".into()]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+            json!([
+                { "method": "bus.set", "params": { "bus": "B2", "outputs": ["B1"] } },
+            ]),
+        );
         let buses = p.buses();
         assert!(!can_assign_bus_output(&buses, "B1", "B1"));
         assert!(!can_assign_bus_output(&buses, "B1", "B2"));
         assert!(can_assign_bus_output(&buses, "B3", "B2"));
         assert!(can_assign_bus_output(&buses, "B2", "B1"));
 
-        vidcut_edit::ops::buses::add_send(&mut p, "A1", &["B3".into()], &Default::default())
-            .unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "send.add", "params": { "track": "A1", "bus": "B3" } },
+            ]),
+        );
         let a1 = p.track("A1").unwrap();
         assert!(!can_assign_track(a1, "B3", AssignMode::Out));
         assert!(!can_assign_track(a1, "B1", AssignMode::Send));
@@ -641,8 +647,12 @@ mod tests {
     #[test]
     fn assign_all_and_unassign_all_emit_valid_non_cyclic_batches() {
         let mut p = project_with_buses();
-        vidcut_edit::ops::buses::add_send(&mut p, "A1", &["B2".into()], &Default::default())
-            .unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
+            ]),
+        );
         let out_cmds = assign_all_commands(&p, "B2", AssignMode::Out, true);
         assert_eq!(
             out_cmds,

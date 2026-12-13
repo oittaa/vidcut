@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
-use vidcut_edit::ops::subtitles as subtitle_ops;
 use vidcut_project::looks::{LookKind, Styled, SubtitleLook};
 use vidcut_project::model::{
     Cue, LetterCase, Place, Project, Settings, SpeakerPaint, Speakers, SubtitleAlign,
@@ -11,13 +10,14 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
-use super::dialog;
 use super::export::{Ask, Picked};
 use super::folders::Kind;
 use super::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
-use super::theme;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
+use crate::bridge;
 use crate::live::{Answer, PlayerId};
+use vidcut_project::lookup;
 
 #[derive(Debug)]
 pub struct CueDialog {
@@ -161,7 +161,7 @@ impl CueDialog {
 
     fn own_style(&self) -> Result<Option<SubtitleStyle>, String> {
         let style = self.cue_style()?;
-        let checked = vidcut_edit::ops::subtitles::checked_style(&style).map_err(|e| e.message)?;
+        let checked = lookup::subtitles::checked_style(&style).map_err(|e| e.message)?;
         Ok((!checked.is_empty()).then_some(checked))
     }
 
@@ -459,14 +459,14 @@ pub(super) fn new_cue(p: &Project, track: Option<&str>, at: i64) -> Value {
     if let Some(t) = track {
         params["track"] = json!(t);
     }
-    let label = vidcut_core::describe::describe("subtitles.add", &params, Some(p));
+    let label = bridge::label("subtitles.add", &params, p);
     let mut commands = vec![command("subtitles.add", params)];
     let on = match track {
         Some(t) => p.subtitle_index(t),
-        None => subtitle_ops::usual_track(p),
+        None => lookup::subtitles::usual_track(p),
     };
     if let Some(ti) = on {
-        let end = at + subtitle_ops::default_length(p);
+        let end = at + lookup::subtitles::default_length(p);
         let cues = &p.subtitles[ti].cues;
         commands.extend(overwrite(cues, "", (at, at), (at, end)));
         for c in cues.iter().filter(|c| c.start < at && c.end() > end) {
@@ -812,7 +812,7 @@ fn style_of(d: &TrackDialog) -> Result<SubtitleStyle, String> {
     };
     let usual = style.usual_position(Place::Bottom);
     style.position = position_of([&across, &down], stored.position, usual, d.frame)?;
-    vidcut_edit::ops::subtitles::checked_style(&style).map_err(|e| e.message)
+    lookup::subtitles::checked_style(&style).map_err(|e| e.message)
 }
 
 pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bool {
@@ -1185,7 +1185,7 @@ impl Workspace {
         if self.timeline.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
-        let nested = vidcut_edit::ops::nested::nested_subtitles(p);
+        let nested = lookup::nested::nested_subtitles(p);
         let view = match track {
             Some(t) => {
                 let mut cues = t.cues.to_vec();
@@ -1221,8 +1221,7 @@ impl Workspace {
                     }
                 }
                 let base = styling.unwrap_or_else(|| t.style.clone());
-                let (style, cues) =
-                    vidcut_edit::ops::nested::merge_subtitles(p, &base, &cues, nested);
+                let (style, cues) = lookup::nested::merge_subtitles(p, &base, &cues, nested);
                 Some(vidcut_av::player::SubtitleView { style, cues })
             }
             None if !nested.is_empty() => Some(vidcut_av::player::SubtitleView {
@@ -1701,7 +1700,7 @@ impl Workspace {
             return;
         }
         let params = json!({ "cue": d.cue, key: at });
-        let label = vidcut_core::describe::describe("subtitles.set", &params, Some(p));
+        let label = bridge::label("subtitles.set", &params, p);
         let mut commands = vec![command("subtitles.set", params)];
         commands.extend(overwrite(cues, &d.cue, was, now));
         let batch = json!({ "commands": commands, "label": label });
@@ -2004,7 +2003,7 @@ impl Workspace {
         };
         let ti = match track {
             Some(t) => p.subtitle_index(t),
-            None => vidcut_edit::ops::subtitles::shown(p).ok(),
+            None => lookup::subtitles::shown(p).ok(),
         };
         let Some(t) = ti.map(|i| &p.subtitles[i]) else {
             self.say("Show a subtitle track first, or export from its header's menu");
@@ -2126,8 +2125,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::cue_copies;
-    use super::cue_saves;
+    use super::{cue_copies, cue_saves};
 
     #[test]
     fn a_saved_subtitle_stays_while_the_project_is_still_the_old_text() {

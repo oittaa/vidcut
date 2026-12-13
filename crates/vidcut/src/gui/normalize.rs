@@ -1,12 +1,12 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_commands::NormalizeMode;
-use vidcut_edit::ops::normalize::{PEAKS, is_peak, rule, targets, unit};
 
 use super::dialog;
 use super::export::Ask;
 use super::workspace::Workspace;
 use crate::gui::number::Number;
+use vidcut_project::lookup::normalize::{PEAKS, is_peak, rule, targets, unit};
+use vidcut_project::model::NormalizeMode;
 
 const MODES: [(NormalizeMode, &str); 14] = [
     (NormalizeMode::SamplePeak, "Sample Peak"),

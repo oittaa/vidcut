@@ -71,9 +71,9 @@ fn trimmed() -> Fixture {
     f
 }
 
-fn steps(f: &Fixture) -> crate::steps::Steps {
+fn steps(f: &Fixture) -> vidcut_commands::steps::Steps {
     f.editor
-        .history_steps(&mut crate::steps::StepsCache::default())
+        .history_steps(&mut crate::StepsCache::default())
         .unwrap()
 }
 

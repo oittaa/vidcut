@@ -5,6 +5,7 @@ use vidcut_commands::Page;
 use super::edit_page::{EditLeft, EditPage};
 use super::window::Separate;
 use super::workspace::Workspace;
+use crate::bridge;
 use crate::live::Screens;
 
 const ULTRA_WIDE: f32 = 2.0;
@@ -318,7 +319,7 @@ impl Workspace {
         let was_open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
         let r = ui.menu_button("Layout Presets", |ui| {
             if !was_open {
-                self.saved_layouts = vidcut_edit::layouts::list();
+                self.saved_layouts = bridge::saved_layouts();
             }
             self.layout_menu_contents(ui);
         });

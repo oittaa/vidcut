@@ -6,7 +6,9 @@ use vidcut_project::grade::{current, shared_part};
 use vidcut_project::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
 use vidcut_project::time::Rational;
 
-use super::grade::{self, GradeOf};
+use super::grade;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 
 fn found(p: &Project, number: u64) -> Result<&SharedNode> {
     (p.shared_nodes.iter())
@@ -34,8 +36,8 @@ fn labels_free<'a>(p: &Project, parts: impl IntoIterator<Item = (u64, &'a str)>)
 }
 
 pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
-    let g = grade::stored(p, of)?;
-    let d = g.node(n).ok_or_else(|| grade::no_node(n))?;
+    let g = lookup::grade::stored(p, of)?;
+    let d = g.node(n).ok_or_else(|| lookup::grade::no_node(n))?;
     if d.tool.is_mixer() {
         return Err(Error::invalid(format!("node {n} is a mixer")));
     }

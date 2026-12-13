@@ -5,14 +5,16 @@ use vidcut_project::looks::TitleLook;
 use vidcut_project::model::{
     EffectKeys, Generator, Keyframe, LowerThirdLine, Picture, PositionHandles, Project,
     SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
-    TitleShape, TitleStyle, TrackKind,
+    TitleShape, TitleStyle, TrackKind, TrackView, block_clip,
 };
-use vidcut_project::model::{TrackView, block_clip};
 
-use super::subtitles::{checked_background, checked_color, checked_font, checked_outline};
-use super::{clear_range, is_main, locate, place, tracks, unlocked};
-
-pub const DEFAULT_SECS: f64 = 5.0;
+use super::{clear_range, is_main, place, tracks};
+use vidcut_project::lookup;
+use vidcut_project::lookup::subtitles::{
+    checked_background, checked_color, checked_font, checked_outline,
+};
+use vidcut_project::lookup::titles::checked_shadow;
+use vidcut_project::lookup::{locate, unlocked};
 
 const PLACE: &str =
     "a title's position is two fractions of the picture, from -4 to 4 across and -3 to 5 down";
@@ -191,7 +193,7 @@ pub fn checked(t: &Title) -> Result<Title> {
     let s = &t.style;
     let style = TitleStyle {
         font: checked_font(s.font.as_deref(), "title")?,
-        size: super::subtitles::checked_size(s.size, "title", Title::MOST_SIZE)?,
+        size: lookup::subtitles::checked_size(s.size, "title", Title::MOST_SIZE)?,
         size_in_points: s.size_in_points,
         line_spacing: match s.line_spacing {
             Some(v) if Title::spacing_fits(v) => (v != 0.0).then_some(v),
@@ -293,39 +295,6 @@ fn checked_shape(s: &TitleStyle) -> Result<Option<TitleShape>> {
         outline_color: checked_color(shape.outline_color.as_deref(), "background outline")?,
         outline_width: shape.outline_width.filter(|v| *v > 0),
     }))
-}
-
-pub(crate) fn checked_shadow(s: &TitleShadow) -> Result<TitleShadow> {
-    let opacity = match s.opacity {
-        Some(o) if o.is_finite() && (0.0..=1.0).contains(&o) => Some(o),
-        Some(_) => return Err(Error::invalid("a shadow's opacity is from 0 to 1")),
-        None => None,
-    };
-    let offset = match s.offset {
-        Some(at) if at.iter().all(|v| v.abs() <= Picture::REACH) => Some(at),
-        Some(_) => {
-            return Err(Error::invalid(
-                "a shadow's offset is two fractions of the picture, each from -4 to 4",
-            ));
-        }
-        None => None,
-    };
-    let blur = match s.blur {
-        Some(b) if (1.0..=100.0).contains(&b) => Some(b),
-        Some(_) => return Err(Error::invalid("a shadow's blur is from 1 to 100")),
-        None => None,
-    };
-    Ok(TitleShadow {
-        color: checked_color(s.color.as_deref(), "shadow")?,
-        opacity,
-        offset,
-        blur,
-        off: s.off.filter(|&o| o),
-    })
-}
-
-pub fn default_length(p: &Project) -> i64 {
-    p.fps().secs_to_frames(DEFAULT_SECS).max(1)
 }
 
 pub fn faded(opacity: Option<f64>) -> Result<Option<vidcut_project::shared::Shared<Picture>>> {

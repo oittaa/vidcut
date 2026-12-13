@@ -11,16 +11,16 @@ use vidcut_commands::{
 };
 use vidcut_core::Editor;
 use vidcut_core::store::{Store, state_dir};
-use vidcut_project::looks;
 use vidcut_project::model::Format;
 use vidcut_project::sources::Sources;
-use vidcut_project::{Error, ErrorCode, Project, Result};
+use vidcut_project::{Error, ErrorCode, Project, Result, looks};
 
 use crate::env::AvEnv;
 use crate::live::{JobDetails, JobOutput, JobPlan};
 use crate::threads::Work;
 
 use crate::export;
+use vidcut_project::lookup;
 
 fn models_list() -> Value {
     use vidcut_project::catalog;
@@ -373,8 +373,7 @@ pub fn run_with(
                 None => None,
                 Some("") => Some(None),
                 Some(c) => Some(Some(
-                    vidcut_edit::ops::subtitles::checked_color(Some(c), "voice's")?
-                        .unwrap_or_default(),
+                    lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default(),
                 )),
             };
             let path = vidcut_project::voices::path();

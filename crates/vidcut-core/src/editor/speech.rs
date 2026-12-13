@@ -21,6 +21,7 @@ use vidcut_project::transcript::{self, Speech};
 
 use super::resolve::{ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips};
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn transcribed_range(
     p: &Project,
@@ -749,7 +750,7 @@ pub(super) fn targets<'a>(
             let ids = resolve_clips(p, &refs.to_vec(), playhead)?;
             match needs {
                 Needs::Picture => ids,
-                Needs::Words | Needs::Sound => ops::linked::sounds(p, &ids),
+                Needs::Words | Needs::Sound => lookup::linked::sounds(p, &ids),
             }
         }
         .iter()
@@ -853,7 +854,7 @@ pub(super) fn given_parts(
     given: &[ClipPart],
     ids: &[String],
     playhead: Option<i64>,
-) -> Result<Vec<ops::ClipSpans>> {
+) -> Result<Vec<lookup::ClipSpans>> {
     let chosen: HashSet<&String> = ids.iter().collect();
     let mut cuts: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
     for g in given {
@@ -875,7 +876,7 @@ pub(super) fn given_parts(
         }
         cuts.entry(id).or_default().push((a, b));
     }
-    let mut parts: Vec<ops::ClipSpans> = Vec::new();
+    let mut parts: Vec<lookup::ClipSpans> = Vec::new();
     for id in ids {
         let Some(mut spans) = cuts.remove(id) else {
             continue;
@@ -1108,7 +1109,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
         Some(id) => p
             .subtitle_index(id)
             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-        None => ops::subtitles::shown(p)?,
+        None => lookup::subtitles::shown(p)?,
     };
     ops::subtitles::unlocked(p, ti)?;
     let fps = p.fps().as_f64();

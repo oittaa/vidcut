@@ -1,52 +1,9 @@
-use serde_json::{Value, json};
-
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Head;
-use vidcut_project::model::TrackView;
-use vidcut_project::model::Tracks;
+use vidcut_project::lookup::buses::{order, send_count};
 use vidcut_project::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST,
-    TrackFormat, TrackKind,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, Head, OUTPUTS_MOST, Project,
+    SENDS_MOST, TrackFormat, TrackKind, Tracks,
 };
-
-pub fn list(p: &Project) -> Value {
-    let buses = p.buses();
-    let rows: Vec<Value> = (buses.iter())
-        .map(|b| {
-            let id = b.id();
-            let audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<String> {
-                match p.compound_path.is_empty() {
-                    true => (p.tracks.iter())
-                        .filter(|t| t.kind == TrackKind::Audio && of(*t))
-                        .map(|t| t.id.clone())
-                        .collect(),
-                    false => Vec::new(),
-                }
-            };
-            let tracks = audio(&|t| t.outputs.contains(&id));
-            let mut sends = audio(&|t| t.sends.iter().any(|s| s.targets(&id)));
-            sends.extend(
-                buses
-                    .iter()
-                    .filter(|other| other.sends.iter().any(|s| s.targets(&id)))
-                    .map(Bus::id),
-            );
-            let mut v = json!({
-                "id": id, "name": b.name, "format": b.format,
-                "channels": b.format.channels(), "volume_db": b.volume_db,
-                "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
-                "sends": sends, "bus_sends": b.sends, "vca": b.vca, "inserts": b.inserts,
-                "effects_in": b.effects_in, "effects_order": b.effects_order,
-                "dynamics": b.dynamics,
-            });
-            if let Some(c) = &b.color {
-                v["color"] = json!(c);
-            }
-            v
-        })
-        .collect();
-    json!(rows)
-}
 
 pub fn add(
     p: &mut Project,
@@ -209,10 +166,6 @@ fn drop_send_target(sends: &mut Vec<BusSend>, bus: &str) {
         s.buses.retain(|b| b != bus);
     }
     sends.retain(|s| !s.buses.is_empty());
-}
-
-pub fn send_count(sends: &[BusSend]) -> usize {
-    sends.iter().map(|s| s.buses.len()).sum()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -582,38 +535,10 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         .then(|| "the buses output to each other in a loop".into())
 }
 
-pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
-    let mut targets: Vec<Vec<usize>> = (buses.iter())
-        .map(|b| {
-            let mut list: Vec<usize> = b
-                .outputs
-                .iter()
-                .chain(b.sends.iter().flat_map(|s| s.buses.iter()))
-                .filter_map(|o| Bus::position(buses, o))
-                .collect();
-            list.sort_unstable();
-            list.dedup();
-            list
-        })
-        .collect();
-    for (k, b) in buses.iter().enumerate() {
-        if let Some(src) = b
-            .dynamics
-            .as_ref()
-            .and_then(|d| d.sidechain.source.as_deref())
-            .and_then(|s| Bus::position(buses, s))
-            && src != k
-            && !targets[src].contains(&k)
-        {
-            targets[src].push(k);
-        }
-    }
-    vidcut_project::model::bus_order(&targets)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{BusProps, add, remove, set};
+    use vidcut_project::lookup;
     use vidcut_project::model::{Project, Settings};
     use vidcut_project::sound_sets::{ExpanderSet, SidechainSet, TrackDynamicsSet};
 
@@ -694,7 +619,7 @@ mod tests {
     fn bus_color_sets_clears_and_refuses_unknown_color() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Music"), Some("teal")).unwrap();
-        let rows = super::list(&p);
+        let rows = lookup::buses::list(&p);
         assert!(rows[0].get("color").is_none());
         assert_eq!(rows[1]["color"], "teal");
         set(
@@ -717,7 +642,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.bus(&b2).unwrap().color, None);
-        assert!(super::list(&p)[1].get("color").is_none());
+        assert!(lookup::buses::list(&p)[1].get("color").is_none());
         let err = set(
             &mut p,
             &b2,

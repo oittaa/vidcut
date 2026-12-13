@@ -1,9 +1,8 @@
 use crate::test_support::Fixture;
-use ops::grade::GradeOf;
-use vidcut_edit::ops;
 use vidcut_edit::ops::grade_keys::*;
 use vidcut_edit::ops::keyframes::Pick;
 use vidcut_project::effect_keys::Keyed as _;
+use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::GradeKeyKind;
 use vidcut_project::model::Project;
 use vidcut_project::model::{EffectType, EffectValue, Grade, Picture};

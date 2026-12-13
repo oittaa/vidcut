@@ -2,6 +2,7 @@ use serde_json::json;
 
 use crate::test_support::{Fixture, row};
 use vidcut_project::error::ErrorCode;
+use vidcut_project::lookup;
 use vidcut_project::model::{FilterMethod, WindowMethod};
 
 fn fixture() -> Fixture {
@@ -41,7 +42,7 @@ fn the_smart_indicator_is_red_without_media_past_the_edit() {
     let p = f.editor.project();
     let red: Vec<i64> = [0, 100, 150, 200, 300, 350]
         .into_iter()
-        .filter(|&e| !vidcut_edit::ops::edit_has_handles(p, e))
+        .filter(|&e| !lookup::edit_has_handles(p, e))
         .collect();
     assert_eq!(red, vec![0, 200, 300]);
 }
@@ -1247,16 +1248,16 @@ fn gaps_on_respects_auto_select_tracks() {
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..120f", "at": 0, "track": "V2"}),
     ));
-    assert_eq!(vidcut_edit::ops::gaps_on(f.editor.project(), true), vec![]);
+    assert_eq!(lookup::gaps_on(f.editor.project(), true), vec![]);
     f.ok(req(
         "track.set",
         json!({"track": "V2", "auto_select": false}),
     ));
     assert_eq!(
-        vidcut_edit::ops::gaps_on(f.editor.project(), true),
+        lookup::gaps_on(f.editor.project(), true),
         vec![(0, 20), (50, 80)]
     );
-    assert_eq!(vidcut_edit::ops::gaps_on(f.editor.project(), false), vec![]);
+    assert_eq!(lookup::gaps_on(f.editor.project(), false), vec![]);
 }
 
 #[test]

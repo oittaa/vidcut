@@ -3,6 +3,7 @@ use crate::validate::sound_problems;
 use vidcut_commands::{EditCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
+use vidcut_project::lookup;
 use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
 use vidcut_project::time::{MOST_FRAMES, near};
 
@@ -133,9 +134,9 @@ pub(crate) fn cue(c: &Cue) -> Vec<String> {
     let checks = [
         ops::subtitles::checked_words(&c.text, c.duration, &c.times()).err(),
         styles
-            .map(ops::subtitles::checked_style)
+            .map(lookup::subtitles::checked_style)
             .find_map(Result::err),
-        ops::subtitles::checked_color(c.color.as_deref(), "cue").err(),
+        lookup::subtitles::checked_color(c.color.as_deref(), "cue").err(),
     ];
     let checks = checks.into_iter().flatten();
     v.extend(checks.map(|e| format!("{}: {}", c.id, e.message)));

@@ -3,18 +3,17 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::AutomationRow;
-use vidcut_edit::ops::automation::{
-    Lift, VCA_PARAMS, shift_range, trimmed_points, vca_own_value, vca_value_at, with_drawn_points,
-};
 use vidcut_project::automation::{Automation, Param, Point};
 use vidcut_project::model::{Project, Vca};
 
-use super::dialog;
 use super::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text, own_fader, shown_fader};
-use super::theme;
 use super::timeline::automation::Span;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
 use crate::gui::number::Number;
+use vidcut_project::lookup::automation::{
+    Lift, VCA_PARAMS, shift_range, trimmed_points, vca_own_value, vca_value_at, with_drawn_points,
+};
 
 pub(super) const ROW_HEIGHT: f32 = 64.0;
 pub(super) const PANEL_MAX: f32 = 220.0;

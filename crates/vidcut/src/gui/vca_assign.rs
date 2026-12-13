@@ -2,9 +2,9 @@ use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use serde_json::{Value, json};
 use vidcut_project::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
 
-use super::dialog;
-use super::theme;
 use super::workspace::Workspace;
+use super::{dialog, theme};
+use vidcut_project::lookup;
 
 const WIDTH: f32 = 540.0;
 const VCAS_HEIGHT: f32 = 150.0;
@@ -140,8 +140,7 @@ fn available_strips(p: &Project) -> Vec<StripRow> {
         });
     }
     for b in p.buses().iter() {
-        let accent =
-            theme::clip_color(vidcut_edit::ops::bus_color(b)).unwrap_or(theme::colors().accent);
+        let accent = theme::clip_color(lookup::bus_color(b)).unwrap_or(theme::colors().accent);
         rows.push(StripRow {
             id: b.id(),
             name: format!("{} {}", b.id(), b.name),
@@ -342,19 +341,24 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_edit::ops::{buses, vcas};
-    use vidcut_project::model::{Settings, Track, TrackFormat, TrackKind};
+    use crate::bridge;
+    use vidcut_project::model::{Settings, Track, TrackKind};
 
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
-        buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
-        vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
-        vcas::assign(&mut p, "B1", Some("VCA1")).unwrap();
-        vcas::assign(&mut p, "VCA1", Some("VCA2")).unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "bus.add", "params": { "format": "stereo" } },
+                { "method": "vca.assign", "params": { "strip": "A1", "vca": "VCA1" } },
+                { "method": "vca.assign", "params": { "strip": "B1", "vca": "VCA1" } },
+                { "method": "vca.assign", "params": { "strip": "VCA1", "vca": "VCA2" } },
+            ]),
+        );
         p
     }
 

@@ -3,8 +3,6 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_commands::GuiPanel;
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::picture::{has_picture, takes_effects, zoom_shown};
 use vidcut_plan::place::{
     Extent, Level, Mixes, OnFrame, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
     mapped_rect, window_back,
@@ -20,6 +18,8 @@ use vidcut_project::shortcuts::Action;
 use super::timeline::tools::landing;
 use super::window_overlay::Framing;
 use super::workspace::Workspace;
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::picture::{has_picture, takes_effects, zoom_shown};
 
 const GRAB: f32 = 6.0;
 const SNAP: f32 = 8.0;

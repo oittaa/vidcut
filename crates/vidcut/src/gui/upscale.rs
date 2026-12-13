@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use vidcut_project::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
 
 use super::workspace::Workspace;
+use crate::bridge;
+use vidcut_project::lookup;
 
 const NAMES: [(Upscaler, &str); 4] = [
     (Upscaler::Macos, "AI"),
@@ -144,25 +146,22 @@ fn with_download(method: &str, params: &mut Value) {
 }
 
 impl Workspace {
-    fn models_of(&self, method: &str, params: &Value) -> vidcut_core::editor::Models {
+    fn models_of(&self, method: &str, params: &Value) -> bridge::Models {
         let Some(p) = self.project_shared() else {
             return Default::default();
         };
         if method == "media.set" {
             let media: Vec<String> = field(params, "media").unwrap_or_default();
-            let set = vidcut_edit::ops::UpscaleSet {
+            let set = lookup::UpscaleSet {
                 on: field(params, "upscale"),
                 sharpness: None,
                 upscaler: field(params, "upscaler"),
             };
-            return (Vec::new(), vidcut_edit::ops::ai_upscalers(&p, &media, &set));
+            return (Vec::new(), lookup::ai_upscalers(&p, &media, &set));
         }
         serde_json::from_value(json!({ "method": method, "params": params }))
             .ok()
-            .and_then(|r| {
-                let env = crate::env::AvEnv::new();
-                vidcut_core::editor::models_after(&p, &r, &env, None).ok()
-            })
+            .and_then(|r| bridge::models_after(&p, &r).ok())
             .unwrap_or_default()
     }
 

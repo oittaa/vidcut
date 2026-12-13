@@ -9,7 +9,8 @@ use vidcut_project::shared::Shared;
 
 use super::grade_keys::KindChange;
 use super::keyframes::Pick;
-use super::locate;
+use vidcut_project::lookup;
+use vidcut_project::lookup::locate;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SizingChange {
@@ -106,7 +107,7 @@ fn edited<T>(
 ) -> Result<T> {
     let (ti, ci) = locate(p, id)?;
     let c = p.tracks.at(ti).clips[ci].clone();
-    super::picture::takes(p, ti, &c)?;
+    lookup::picture::takes(p, ti, &c)?;
     let mut picture = c
         .picture
         .clone()
@@ -254,28 +255,10 @@ pub fn remove_keys(p: &mut Project, id: &str, pick: &Pick) -> Result<()> {
     })
 }
 
-pub fn shown(s: Option<&InputSizing>) -> Value {
-    let usual = InputSizing::default();
-    let s = s.unwrap_or(&usual);
-    let v = &s.values;
-    json!({
-        "pan": v.pan,
-        "tilt": v.tilt,
-        "zoom": v.zoom,
-        "rotate": v.rotate,
-        "width": v.width,
-        "height": v.height,
-        "pitch": v.pitch,
-        "yaw": v.yaw,
-        "flip_horizontal": v.flip_horizontal,
-        "flip_vertical": v.flip_vertical,
-        "keys": s.keys,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{SizingChange, checked, shown};
+    use super::{SizingChange, checked};
+    use vidcut_project::lookup::input_sizing::shown;
     use vidcut_project::model::{GradeKeyKind, InputSizing, Sizing, SizingKey};
 
     #[test]

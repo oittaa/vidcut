@@ -6,6 +6,7 @@ use crate::store::Store;
 use crate::test_support::Fixture;
 use vidcut_commands::Envelope;
 use vidcut_edit::ops::clip_filter;
+use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipFilter, Composition, Grade, GradeNode, GradeTool, MagicMask, MaskClick, Matte, MatteNode,
     Node, Picture, RenderRange, Stabilization, Stabilized, Stabilizing, Tool, Tracker, WindowTrack,
@@ -17,7 +18,7 @@ fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
 
 fn ids(f: &Fixture, filter: &ClipFilter) -> Vec<String> {
     let p = f.editor.project();
-    clip_filter::strip(p, Some(filter))
+    lookup::clip_filter::strip(p, Some(filter))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect()
@@ -25,7 +26,7 @@ fn ids(f: &Fixture, filter: &ClipFilter) -> Vec<String> {
 
 fn ids_at(f: &Fixture, filter: &ClipFilter, now_ms: u64) -> Vec<String> {
     let p = f.editor.project();
-    clip_filter::strip_at(p, Some(filter), now_ms)
+    lookup::clip_filter::strip_at(p, Some(filter), now_ms)
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect()
@@ -49,7 +50,7 @@ fn selected_clips_filter_snapshots_chosen_ids_and_remaps_on_duplicate() {
     req(&mut f, "timeline.open", json!({ "timeline": copy }));
     let p = f.editor.project();
     let copy_filter = p.timeline().unwrap().clip_filter.clone();
-    let shown: Vec<String> = clip_filter::strip(p, Some(&copy_filter))
+    let shown: Vec<String> = lookup::clip_filter::strip(p, Some(&copy_filter))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect();
@@ -186,7 +187,7 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
             ..Picture::default()
         },
     );
-    let shown: Vec<String> = clip_filter::strip(&p, Some(&ClipFilter::Tracked))
+    let shown: Vec<String> = lookup::clip_filter::strip(&p, Some(&ClipFilter::Tracked))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect();
@@ -501,7 +502,7 @@ fn magic_mask_filter_matches_clips_with_magic_mask_in_grade() {
         }
         .into(),
     );
-    let shown: Vec<String> = clip_filter::strip(&p, Some(&ClipFilter::MagicMask))
+    let shown: Vec<String> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MagicMask))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect();
@@ -573,7 +574,7 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
         }
         .into(),
     );
-    let shown: Vec<String> = clip_filter::strip(&p, Some(&ClipFilter::MatteNodes))
+    let shown: Vec<String> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MatteNodes))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect();
@@ -590,7 +591,7 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
         of: Some("m1".into()),
     });
     p.media.iter_mut().find(|m| m.id == "m4").unwrap().matte = Some(Matte { of: None });
-    let shown: Vec<String> = clip_filter::strip(&p, Some(&ClipFilter::MattesAvailable))
+    let shown: Vec<String> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MattesAvailable))
         .into_iter()
         .map(|(_, c)| c.id.clone())
         .collect();
@@ -608,7 +609,7 @@ fn common_source_filter_rejects_missing_clip_at_playhead() {
     .unwrap();
     assert!(f.editor.apply(env.clone(), &f.env, None).is_err());
     assert!(f.editor.apply(env, &f.env, Some(100)).is_err());
-    assert_eq!(clip_filter::source_of(None), None);
+    assert_eq!(lookup::clip_filter::source_of(None), None);
 }
 
 #[test]
@@ -680,7 +681,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     ));
     set_pre(&c3, matted);
     let pick = |flt| -> Vec<String> {
-        clip_filter::strip(&p, Some(&flt))
+        lookup::clip_filter::strip(&p, Some(&flt))
             .into_iter()
             .map(|(_, c)| c.id.clone())
             .collect()

@@ -12,16 +12,15 @@ use vidcut_av::light::{Lights, Span};
 use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::otio::{self, Locations};
 use vidcut_edit::ops::grade_versions;
-use vidcut_edit::ops::titles::default_length;
 use vidcut_plan::render::{self, RenderPlan};
 use vidcut_project::conform::Rates;
 use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
 use vidcut_project::export::metadata::{Measured, PieceMeta};
 use vidcut_project::export::{
-    Container, EncoderChoice, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata, HdrMode,
-    Numbering, Preset, VideoSettings, apply_overrides, builtin_presets, validate,
+    Container, EncoderChoice, ExportParams, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata,
+    HdrMode, LevelsFrom, Numbering, Preset, SubtitlesAs, UniqueAs, VideoSettings, apply_overrides,
+    builtin_presets, validate,
 };
-use vidcut_project::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
 use vidcut_project::model::{Clip, Cue, Generator, TrackView, padded_frame};
@@ -30,6 +29,8 @@ use vidcut_project::{Error, ErrorCode, Project, Result};
 
 use crate::bundle;
 use crate::paths::{cache_dir, config_dir};
+use vidcut_project::lookup;
+use vidcut_project::lookup::titles::default_length;
 
 fn read_preset_file_as(path: &Path, name_override: Option<&str>) -> Result<Preset> {
     let text = std::fs::read_to_string(path)
@@ -637,7 +638,7 @@ fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Resu
     if chosen.is_empty()
         && !(how == SubtitlesAs::Burn
             && params.subtitles.is_none()
-            && !vidcut_edit::ops::nested::nested_subtitles(p).is_empty())
+            && !lookup::nested::nested_subtitles(p).is_empty())
     {
         return Err(Error::invalid(format!(
             "no subtitle track is shown to {what}; name one in subtitles"
@@ -709,13 +710,12 @@ fn burn_track(
     range: (i64, i64),
     rates: Option<Rates>,
 ) -> Option<engine::subtitles::Track> {
-    let nested = vidcut_edit::ops::nested::nested_subtitles(p);
+    let nested = lookup::nested::nested_subtitles(p);
     match ti {
         Some(ti) if nested.is_empty() => Some(subtitle_track(p, ti, range, rates)),
         Some(ti) => {
             let t = &p.subtitles[ti];
-            let (style, cues) =
-                vidcut_edit::ops::nested::merge_subtitles(p, &t.style, &t.cues, nested);
+            let (style, cues) = lookup::nested::merge_subtitles(p, &t.style, &t.cues, nested);
             Some(engine::subtitles::Track {
                 id: t.id.clone(),
                 name: t.display_name(),

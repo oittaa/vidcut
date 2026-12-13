@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, HashSet};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use vidcut_commands::Align;
 use vidcut_project::error::{Error, Result};
+use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
-    AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
+    Align, AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
     PictureTransition, Project, TrackKind, Transition,
 };
 use vidcut_project::transitions::{self, place};
@@ -17,26 +17,6 @@ pub fn split(length: i64, align: Align) -> (i64, i64) {
         Align::Start => (0, length),
         Align::End => (length, 0),
     }
-}
-
-const SMOOTH_CUT_SECONDS: f64 = 0.2;
-
-pub fn default_length(p: &Project, kind: &PictureTransition) -> i64 {
-    let seconds = match kind {
-        PictureTransition::SmoothCut { .. } => SMOOTH_CUT_SECONDS,
-        _ => 1.0,
-    };
-    (p.fps().as_f64() * seconds).round().max(1.0) as i64
-}
-
-pub fn default_audio_length(p: &Project) -> i64 {
-    (p.fps().as_f64() * 1.0).round().max(1.0) as i64
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    Length(i64, Align),
-    Sides(i64, i64),
 }
 
 fn wanted(shape: Shape, outgoing: bool, incoming: bool) -> Option<(i64, i64)> {
@@ -723,6 +703,7 @@ pub fn to_cut(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use vidcut_project::model;
 
     #[test]
     fn a_dip_without_a_color_is_black() {
@@ -736,6 +717,6 @@ mod tests {
 
     #[test]
     fn a_dissolve_of_odd_length_has_its_middle_frame_before_the_edit() {
-        assert_eq!(super::split(7, vidcut_commands::Align::Center), (4, 3));
+        assert_eq!(super::split(7, model::Align::Center), (4, 3));
     }
 }

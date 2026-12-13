@@ -10,23 +10,15 @@ use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
     Album, AlbumKind, ApplyKeys, Clip, Copied, Grab, Grade, GradeKey, GradeKeyKind, GradeNode,
     GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource,
-    TrackKind, TrackView,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::sources::Sources;
 
-use super::grade::{self, GradeOf};
-use super::locate;
-
-pub fn color_clip(p: &Project, at: i64) -> Option<String> {
-    p.tracks
-        .iter()
-        .rev()
-        .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(TrackView::every_clip)
-        .find(|c| c.enabled && c.start <= at && at < c.end() && super::picture::takes_effects(c))
-        .map(|c| c.id.clone())
-}
+use super::grade;
+use vidcut_project::lookup;
+use vidcut_project::lookup::gallery::{color_clip, number_in, numbered_in};
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::locate;
 
 pub fn graded_clip(p: &Project, at: i64) -> Result<String> {
     color_clip(p, at)
@@ -45,10 +37,6 @@ fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Still
         return Ok((s, true));
     }
     Err(Error::not_found(format!("no still {id}")))
-}
-
-pub fn is_powergrade_album(id: &str) -> bool {
-    id.starts_with('p')
 }
 
 pub fn open_timeline(p: &Project) -> Result<String> {
@@ -264,7 +252,7 @@ pub fn memory_slot(slot: char) -> Result<char> {
 }
 
 fn place(p: &Project, clip: &str) -> Result<(usize, usize)> {
-    let (ti, ci) = super::locate(p, clip)?;
+    let (ti, ci) = lookup::locate(p, clip)?;
     let t = &p.tracks.at(ti);
     let c = &t.clips[ci];
     let before = (t.clips.iter())
@@ -282,12 +270,12 @@ pub fn grab(
     let timeline = open_timeline(p)?;
     let (grade, timeline_grade, layers) = match level.group() {
         Some(side) => {
-            grade::whole(p, clip)?;
-            let g = super::color_groups::side_of(p, clip, side)?;
+            lookup::grade::whole(p, clip)?;
+            let g = lookup::color_groups::side_of(p, clip, side)?;
             (g.map(Cow::into_owned), None, 1)
         }
         None => (
-            grade::whole(p, clip)?,
+            lookup::grade::whole(p, clip)?,
             p.timeline_grade().cloned(),
             p.settings.node_stack_layers.len(),
         ),
@@ -353,37 +341,8 @@ fn remember(p: &mut Project, m: Memory) {
     p.memories.sort_by_key(|o| o.slot);
 }
 
-pub fn number_in(stills: &[Still], s: &Still) -> String {
-    if s.imported {
-        return "1.Still".to_string();
-    }
-    let at = |id: &str| stills.iter().position(|o| o.id == id);
-    let key = |o: &Still| {
-        let secs = o.grab.raw().frame as f64 / o.grab.fps().as_f64();
-        (secs, at(&o.id))
-    };
-    let same = |o: &&Still| {
-        !o.imported
-            && (o.album == s.album && o.timeline == s.timeline)
-            && (o.track, o.shot) == (s.track, s.shot)
-            && key(o) < key(s)
-    };
-    let n = stills.iter().filter(same).count() + 1;
-    match s.grab.raw().timeline_mode {
-        true => format!("{}.{}.{}.T", s.track, s.shot, n),
-        false => format!("{}.{}.{}", s.track, s.shot, n),
-    }
-}
-
 pub fn number(p: &Project, s: &Still) -> String {
     number_in(&p.stills, s)
-}
-
-pub fn numbered_in<'a>(stills: &'a [Still], album: &str) -> Vec<(&'a Still, String)> {
-    (stills.iter())
-        .filter(|s| s.album == album)
-        .map(|s| (s, number_in(stills, s)))
-        .collect()
 }
 
 pub fn numbered<'a>(p: &'a Project, album: &str) -> Vec<(&'a Still, String)> {
@@ -723,7 +682,7 @@ fn given(
     }
     let size = p.frame_size();
     if let Some(l) = layer {
-        grade::layer_checked(p, l)?;
+        lookup::grade::layer_checked(p, l)?;
     }
     let picked = grab.map(|g| {
         let grade = match layer {
@@ -760,7 +719,7 @@ fn to_group(
     for of in super::color_groups::grades_of(p, clips, side)? {
         let kept = match n {
             0 => g.clone(),
-            n => grade::preserved(&g, &grade::stored(p, &of)?, (n, 1), size)?,
+            n => grade::preserved(&g, &lookup::grade::stored(p, &of)?, (n, 1), size)?,
         };
         grade::store(p, &of, &kept)?;
     }

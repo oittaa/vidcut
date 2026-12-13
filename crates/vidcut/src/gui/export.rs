@@ -9,10 +9,9 @@ use vidcut_commands::{Envelope, ImportMode, Response};
 use vidcut_project::Error;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
-    EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
-    VideoSettings, apply_overrides, validate,
+    EncoderChoice, ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput,
+    OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides, validate,
 };
-use vidcut_project::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 use vidcut_project::model::{Bus, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
@@ -20,8 +19,9 @@ use super::export_page::{AddChoice, QueueStep};
 use super::folders::Kind;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
+use crate::bridge;
 use crate::gui::number::Number;
-use crate::live::{self, JobInfo, JobState, Origin};
+use crate::live::{JobInfo, JobState, Origin};
 
 #[derive(Debug)]
 pub(super) struct Ask {
@@ -31,7 +31,7 @@ pub(super) struct Ask {
 
 impl Ask {
     pub(super) fn send(
-        live: &live::Handle,
+        live: &bridge::Bridge,
         ctx: &egui::Context,
         method: &str,
         params: Value,
@@ -40,7 +40,7 @@ impl Ask {
     }
 
     pub(super) fn send_dry(
-        live: &live::Handle,
+        live: &bridge::Bridge,
         ctx: &egui::Context,
         method: &str,
         params: Value,
@@ -49,7 +49,7 @@ impl Ask {
         Self::send_json(live, ctx, envelope)
     }
 
-    fn send_json(live: &live::Handle, ctx: &egui::Context, envelope: Value) -> Self {
+    fn send_json(live: &bridge::Bridge, ctx: &egui::Context, envelope: Value) -> Self {
         let envelope = Envelope::from_json(envelope);
         let slot = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
@@ -1858,10 +1858,8 @@ impl Workspace {
         self.export.starting = Some(s);
     }
 
-    fn ai_models(&self) -> vidcut_core::editor::Models {
-        self.project()
-            .map(vidcut_core::editor::models_used)
-            .unwrap_or_default()
+    fn ai_models(&self) -> bridge::Models {
+        self.project().map(bridge::models_used).unwrap_or_default()
     }
 
     fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
@@ -2361,7 +2359,7 @@ impl Workspace {
             return;
         };
         let import = |ws: &mut Self, path: PathBuf, mode: ImportMode, search: Option<PathBuf>| {
-            if vidcut_core::editor::is_otioz(&path) {
+            if vidcut_project::lookup::timelines::is_otioz(&path) {
                 ws.say(format!(
                     "Unpacking the media of {}…",
                     path.file_name()

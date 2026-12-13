@@ -3,11 +3,11 @@ pub mod editor;
 mod history;
 pub mod otio;
 pub mod past;
-pub mod steps;
 pub mod store;
 pub mod transcripts;
 
 pub use editor::{Editor, Env, History, ProbedMedia};
+pub use history::StepsCache;
 pub use store::Store;
 
 #[cfg(test)]

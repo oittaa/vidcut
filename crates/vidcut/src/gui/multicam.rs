@@ -1,23 +1,24 @@
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
-use vidcut_commands::{SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchTracks, ViewerMode};
-use vidcut_edit::multicam::{angle_count, angle_names, multicam_at};
-use vidcut_edit::ops::smart_switch::{DELAY_RANGE, MIN_DURATION_RANGE, SmartSwitchSettings};
+use vidcut_commands::{
+    SMART_SWITCH_DELAY_RANGE, SMART_SWITCH_MIN_DURATION_RANGE, SmartSwitchFrequency,
+    SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks, ViewerMode,
+};
 use vidcut_project::model::{
     AngleStep, AngleTracks, Clip, FindModel, MulticamGrid, Project, Subject, TrackKind,
 };
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::format_timecode;
 
-use super::dialog;
 use super::shortcuts::Fired;
-use super::theme;
 use super::timelines::timeline_title;
 use super::viewer::GridCell;
 use super::workspace::Workspace;
+use super::{dialog, theme};
 use crate::gui::number::Number;
 use crate::live::PlayerId;
+use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 
 const MENU_ANGLES: u32 = 9;
 
@@ -517,7 +518,7 @@ impl Workspace {
                 dialog::row(ui, "Minimum Edit Duration", |ui| {
                     ui.add(
                         Number::new(&mut d.settings.min_duration)
-                            .range(MIN_DURATION_RANGE)
+                            .range(SMART_SWITCH_MIN_DURATION_RANGE)
                             .speed(0.05)
                             .fixed_decimals(2)
                             .suffix(" s"),
@@ -526,7 +527,7 @@ impl Workspace {
                 dialog::row(ui, "Edit Change Delay", |ui| {
                     ui.add(
                         Number::new(&mut d.settings.delay)
-                            .range(DELAY_RANGE)
+                            .range(SMART_SWITCH_DELAY_RANGE)
                             .speed(0.02)
                             .fixed_decimals(2)
                             .suffix(" s"),

@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use vidcut_project::error::{Error, Result};
-use vidcut_project::masks::MOST_STROKES;
-use vidcut_project::masks::{self, MOST_CLICKS, Point};
+use vidcut_project::masks::{self, MOST_CLICKS, MOST_STROKES, Point};
 use vidcut_project::model::{
     GradeTool, MagicMask, MaskClick, MaskFinesse, MorphMode, MorphShape, Project,
 };
 
-use super::grade::{GradeOf, edited, node, stored, unlocked};
-use super::locate;
+use super::grade::{edited, node, unlocked};
+use vidcut_project::lookup::grade::{GradeOf, stored};
+use vidcut_project::lookup::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClickChange {
@@ -34,14 +34,6 @@ impl FinesseChange {
         *self == Self::default()
     }
 }
-
-pub const MOST_RADIUS: u32 = 5;
-
-pub const MOST_ITERATIONS: u32 = 30;
-
-pub const MOST_BLUR: f64 = 2000.0;
-
-pub const MOST_POINTS: usize = 2048;
 
 pub fn stroked(points: &[[f64; 2]], width: f64) -> Result<()> {
     if points.is_empty() || points.len() > MOST_POINTS {
@@ -144,21 +136,6 @@ pub fn put(p: &mut Project, of: &GradeOf, n: u32, mask: MagicMask) -> Result<()>
         d.magic_mask = mask;
         Ok(())
     })
-}
-
-pub fn time_at(p: &Project, of: &GradeOf, frame: i64) -> Result<i64> {
-    let GradeOf::Clip(id, _) = of else {
-        return Ok(frame);
-    };
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
-    let t = c.start + frame - c.content_at(c.start);
-    match t >= c.start && t < c.end() {
-        true => Ok(t),
-        false => Err(Error::invalid(format!(
-            "{id} has no frame {frame} in the timeline: its Magic Mask click is outside the clip"
-        ))),
-    }
 }
 
 pub fn placed(at: [f64; 2]) -> Result<[f64; 2]> {

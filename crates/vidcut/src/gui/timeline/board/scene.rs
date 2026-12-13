@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_av::waveform::Waveform;
-use vidcut_edit::ops::CLIP_COLORS;
 use vidcut_project::keyframes::is_repeated;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
@@ -22,6 +21,7 @@ use super::waves::Waves;
 use crate::gui::timeline::details::Detail;
 use crate::gui::timeline::geometry::volume_level;
 use crate::live::{Picked, WAVEFORM_RATE};
+use vidcut_project::lookup::CLIP_COLORS;
 
 pub const NONE: u32 = u32::MAX;
 const SILENT: u32 = 1 << 31;

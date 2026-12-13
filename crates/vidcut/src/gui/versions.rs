@@ -1,12 +1,12 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_edit::ops::grade_versions::{fresh_name, remote};
-use vidcut_edit::ops::group_versions;
 use vidcut_project::model::{Clip, GradeVersion, Project, VersionKind};
 
 use super::dialog;
 use super::workspace::Workspace;
+use vidcut_project::lookup::grade_versions::{fresh_name, remote};
+use vidcut_project::lookup::group_versions;
 
 struct Naming {
     group: Option<String>,

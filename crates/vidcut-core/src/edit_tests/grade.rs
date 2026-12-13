@@ -1,4 +1,4 @@
-use vidcut_edit::ops::grade;
+use vidcut_project::lookup::grade;
 
 fn matte_key_fixture() -> (
     crate::test_support::Fixture,

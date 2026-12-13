@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_edit::ops::index::{IndexColumn, IndexFilter, MarkerRow};
+use vidcut_commands::IndexFilter;
 use vidcut_edit::ops::markers_pdf::{ThumbRgb, render};
-use vidcut_edit::ops::{denoise_latency_samples, track_latency_samples};
+use vidcut_project::lookup::index::MarkerRow;
+use vidcut_project::lookup::tracks::{denoise_latency_samples, track_latency_samples};
 use vidcut_project::model::{AudioInfo, Insert, MediaInfo, NoiseReduction, TrackKind};
-use vidcut_project::preferences::{IndexColumnLayout, Preferences};
+use vidcut_project::preferences::{IndexColumn, IndexColumnLayout, Preferences};
 use vidcut_project::time::Rational;
 
 fn req(method: &str, params: Value) -> Value {

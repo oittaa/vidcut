@@ -15,14 +15,12 @@ use vidcut_project::change::Change;
 use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::MediaPool;
-use vidcut_project::model::TrackView;
-use vidcut_project::model::Tracks;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media, Memory,
-    NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode,
-    Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks, Timeline,
-    TimelineSettings, Tool, Track, TrackKind, Transition, VoiceIsolation,
+    Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
+    MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
+    Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
+    Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
+    VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -2602,7 +2600,7 @@ pub(crate) fn resolve_change(change: &mut Change, dir: &Path) {
 }
 
 pub(crate) fn relativize_history(history: &mut History, dir: &Path) {
-    fn map_branch(branches: &mut [crate::steps::Branch<Entry>], dir: &Path) {
+    fn map_branch(branches: &mut [vidcut_commands::steps::Branch<Entry>], dir: &Path) {
         for b in branches {
             for e in &mut b.steps {
                 relativize_change(&mut e.change, dir);

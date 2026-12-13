@@ -1,39 +1,24 @@
 use crate::gui::inspector::Shape as Frame;
 use crate::gui::timeline::geometry::SNAP_PX;
 use crate::live::Picked;
-use eframe::egui::Color32;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::Vec2;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Color32, Pos2, Rect, Vec2};
+use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Instant;
-use vidcut_commands::{KeySkew, KeyframeFilter, LoopType, TimeRulerUnit};
-use vidcut_edit::ops::keyframes::takes_shape;
+use vidcut_commands::{KeyframeFilter, LoopType, TimeRulerUnit};
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::fader::GAIN;
-use vidcut_project::fader::PAN;
+use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::CENTER;
-use vidcut_project::keyframes::ease_of;
-use vidcut_project::keyframes::eases;
-use vidcut_project::model::Clip;
-use vidcut_project::model::Ease;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::Handle;
-use vidcut_project::model::KeyParam;
-use vidcut_project::model::KeyRepeat;
-use vidcut_project::model::KeyStep;
-use vidcut_project::model::Keyframe;
-use vidcut_project::model::Media;
-use vidcut_project::model::Picture;
-use vidcut_project::model::Project;
-use vidcut_project::model::Speed;
-use vidcut_project::model::TextStroke;
-use vidcut_project::model::Title;
-use vidcut_project::model::TitleShadow;
+use vidcut_project::keyframes::{ease_of, eases};
+use vidcut_project::model::{
+    Clip, Ease, EffectValue, Handle, KeyParam, KeyRepeat, KeyStep, Keyframe, Media, Picture,
+    Project, Speed, TextStroke, Title, TitleShadow,
+};
 
 use super::tray::Tray;
+use vidcut_project::lookup;
+use vidcut_project::lookup::keyframes::takes_shape;
+use vidcut_project::model::KeySkew;
 
 pub(super) const LABEL: f32 = 182.0;
 pub(super) const DOT: f32 = 8.0;
@@ -423,7 +408,7 @@ pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Ve
     if !fixed(lane.param) {
         return (ease_of(&lane.keys, i), eases(&lane.keys, i));
     }
-    match vidcut_edit::ops::speed::key_ease(clip, lane.keys[i].frame) {
+    match lookup::speed::key_ease(clip, lane.keys[i].frame) {
         Some(now) => (Some(now), vec![Ease::Linear, Ease::EaseInOut]),
         None => (None, Vec::new()),
     }

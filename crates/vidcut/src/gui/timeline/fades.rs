@@ -1,7 +1,6 @@
 use eframe::egui::{self, Key, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
-use vidcut_edit::ops;
 use vidcut_project::model::{
     AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
     PushPreset, SlidePreset, SmoothMode, SmoothProcess, Transition,
@@ -10,6 +9,7 @@ use vidcut_project::time::{Rational, format_timecode, parse_media_timecode};
 use vidcut_project::transitions;
 
 use super::{EditSel, TrackRef, geometry};
+use crate::bridge;
 use crate::gui::inspector::key_diamond;
 use crate::gui::number::Number;
 use crate::gui::workspace::Workspace;
@@ -189,7 +189,7 @@ pub fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
 fn with_sound(p: &Project, track: TrackRef, at: i64) -> Option<(Transition, bool)> {
     let t = p.track(&track.id())?;
     let x = geometry::track_transition(p, t, at)?;
-    let sound = track.audio || ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+    let sound = track.audio || bridge::sound_paired(p, x.from.as_deref(), x.to.as_deref());
     Some((x.clone(), sound))
 }
 
@@ -221,7 +221,7 @@ impl Workspace {
         let Some((x, sound)) = with_sound(p, track, at) else {
             return;
         };
-        let room = ops::dissolve_room(p, &track.id(), at).unwrap_or((x.before, x.after));
+        let room = bridge::dissolve_room(p, &track.id(), at).unwrap_or((x.before, x.after));
         let (before, after) = changed(x.before, x.after, length, room);
         if (before, after) == (x.before, x.after) {
             return;

@@ -1,38 +1,26 @@
-use crate::env::AvEnv;
-use crate::env::Handed;
+use crate::env::{AvEnv, Handed};
 use crate::paths;
 use crate::threads::Work;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
     SoundCommand, SubtitlesCommand, TimelineCommand, ViewerMode, WindowCommand,
 };
-use vidcut_core::editor::compound_context;
-use vidcut_core::editor::media_context;
-use vidcut_core::editor::moved_to;
-use vidcut_project::Error;
-use vidcut_project::Result;
+use vidcut_core::editor::{compound_context, media_context, moved_to};
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::AngleChoice;
-use vidcut_project::model::AngleStep;
-use vidcut_project::model::ApplyKeys;
-use vidcut_project::model::Copied;
-use vidcut_project::model::Format;
-use vidcut_project::model::Marks;
-use vidcut_project::model::TrackClip;
-use vidcut_project::time::Keyword;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::model::{AngleChoice, AngleStep, ApplyKeys, Copied, Format, Marks, TrackClip};
+use vidcut_project::time::{Keyword, TimeSpec};
+use vidcut_project::{Error, Result};
 
 use super::clipboard::Held;
 use super::helpers::*;
 use super::player;
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
     track.filter(|t| !t.is_empty())
@@ -257,7 +245,7 @@ impl Live {
                     drop_frame,
                     ..Format::default()
                 });
-                if vidcut_core::editor::is_timeline_file(&path) {
+                if vidcut_project::lookup::timelines::is_timeline_file(&path) {
                     let target = save_as.unwrap_or_else(|| path.with_extension("vidcut"));
                     let format = match format {
                         Ok(format) => format,
@@ -1854,7 +1842,7 @@ impl Live {
                 voice_isolation_on,
                 download: true,
                 ..
-            }) if vidcut_edit::ops::isolation_runs(voice_isolation_on, voice_isolation)
+            }) if lookup::isolation_runs(voice_isolation_on, voice_isolation)
                 && !envelope.dry_run
                 && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty() =>
             {
@@ -2185,7 +2173,7 @@ impl Live {
                 path: Some(path),
                 unpack,
                 ..
-            }) if vidcut_core::editor::is_otioz(&path) && !envelope.dry_run => {
+            }) if vidcut_project::lookup::timelines::is_otioz(&path) && !envelope.dry_run => {
                 let unpack_bundle = move || {
                     use vidcut_core::Env;
                     AvEnv::new()
@@ -2283,7 +2271,7 @@ impl Live {
     ) -> Result<OneOrMany<vidcut_commands::ClipRef>> {
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let mut targets = self.selection.thumbnails.clone();
-        if let Some(at) = vidcut_edit::ops::gallery::color_clip(p, playhead)
+        if let Some(at) = lookup::gallery::color_clip(p, playhead)
             && !targets.contains(&at)
         {
             targets.push(at);
@@ -2452,7 +2440,7 @@ impl Live {
             {
                 let shown = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
-                    let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
+                    let id = lookup::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id.as_str())).then_some(id)
                 });
                 if shown.is_some() {
@@ -2474,7 +2462,7 @@ impl Live {
                 });
                 let shown_timeline = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
-                    let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
+                    let id = lookup::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id.as_str())).then_some(id)
                 });
                 let base = match (compound, &shown_compound, timeline, &shown_timeline) {

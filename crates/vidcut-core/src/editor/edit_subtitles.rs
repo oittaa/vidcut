@@ -18,6 +18,7 @@ use super::import::*;
 use super::resolve::*;
 use super::speech::*;
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -378,7 +379,7 @@ pub(super) fn try_edit(
                         let ti = p
                             .subtitle_index(id)
                             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
-                        let at = ops::subtitles::places(p, ids);
+                        let at = lookup::subtitles::places(p, ids);
                         let on = |id: &&String| at.get(id.as_str()).is_some_and(|x| x.0 == ti);
                         if let Some(other) = ids.iter().find(|id| !on(id)) {
                             return Err(Error::invalid(format!("{other} is not on {id}")));
@@ -389,7 +390,7 @@ pub(super) fn try_edit(
                         .subtitle_index(id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                     (None, Some(ids)) => {
-                        let at = ops::subtitles::places(p, ids);
+                        let at = lookup::subtitles::places(p, ids);
                         let on = |id: &String| at.get(id.as_str()).map(|x| x.0);
                         let first = on(&ids[0])
                             .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?;
@@ -398,7 +399,7 @@ pub(super) fn try_edit(
                         }
                         first
                     }
-                    (None, None) => ops::subtitles::shown(p)?,
+                    (None, None) => lookup::subtitles::shown(p)?,
                 };
                 ops::subtitles::unlocked(p, ti)?;
                 let span = match (range.as_ref(), named.is_some()) {
@@ -626,7 +627,7 @@ pub(super) fn try_edit(
                         p.speakers.colors.remove(person);
                     }
                     Some(c) => {
-                        let c = ops::subtitles::checked_color(Some(c), "person's")?;
+                        let c = lookup::subtitles::checked_color(Some(c), "person's")?;
                         p.speakers
                             .colors
                             .insert(person.to_string(), c.unwrap_or_default());

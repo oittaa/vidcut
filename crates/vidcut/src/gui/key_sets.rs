@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use eframe::egui;
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
-use vidcut_edit::key_sets::{self, OWN, same};
+use vidcut_project::key_sets::{self, OWN, same};
 use vidcut_project::shortcuts::{Bindings, Custom};
 
 use super::dialog;

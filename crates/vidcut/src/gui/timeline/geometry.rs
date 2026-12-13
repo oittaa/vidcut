@@ -2,11 +2,9 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
-use vidcut_commands::Edge;
 use vidcut_project::fader::GAIN;
-use vidcut_project::model::MAIN;
 use vidcut_project::model::{
-    Clip, Clips, Keyframe, Project, RowAt, TrackKind, TrackView, Transition,
+    Clip, Clips, Edge, Keyframe, MAIN, Project, RowAt, TrackKind, TrackView, Transition,
 };
 use vidcut_project::transitions::placed_in;
 

@@ -5,32 +5,12 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::GroupGrade;
-use vidcut_project::model::{Clip, ColorGroup, Grade, Project, TrackView, Tracks};
+use vidcut_project::model::{Clip, ColorGroup, Grade, Project, Tracks};
 
-use super::grade::{self, GradeOf};
-use super::locate;
-
-pub fn of_clip<'a>(p: &'a Project, clip: &str) -> Result<&'a ColorGroup> {
-    let (ti, ci) = locate(p, clip)?;
-    (p.tracks.at(ti).clips[ci].color_group.as_deref())
-        .and_then(|g| p.color_group(g))
-        .ok_or_else(|| Error::invalid(format!("{clip} is in no color group")))
-}
-
-pub fn peers(p: &Project, clip: &str) -> Result<Vec<String>> {
-    let gid = of_clip(p, clip)?.id.clone();
-    Ok(p.tracks
-        .iter()
-        .filter(|t| t.kind == vidcut_project::model::TrackKind::Video)
-        .flat_map(TrackView::every_clip)
-        .filter(|c| {
-            c.id != clip
-                && c.color_group.as_deref() == Some(gid.as_str())
-                && super::picture::takes_effects(c)
-        })
-        .map(|c| c.id.clone())
-        .collect())
-}
+use super::grade;
+use vidcut_project::lookup;
+use vidcut_project::lookup::color_groups::{of_clip, proposed_name};
+use vidcut_project::lookup::grade::GradeOf;
 
 pub fn grade_of(p: &Project, clip: &str, side: GroupGrade) -> Result<GradeOf> {
     of_clip(p, clip)?;
@@ -48,15 +28,6 @@ pub fn grades_of(p: &Project, clips: &[String], side: GroupGrade) -> Result<Vec<
     Ok(out)
 }
 
-pub fn side_of<'a>(p: &'a Project, clip: &str, side: GroupGrade) -> Result<Option<Cow<'a, Grade>>> {
-    Ok(vidcut_project::grade::side_shown(
-        p,
-        of_clip(p, clip)?,
-        side,
-        p.fps(),
-    ))
-}
-
 fn named(name: &str) -> Result<String> {
     match name.trim() {
         "" => Err(Error::usage("give the color group a name")),
@@ -69,28 +40,12 @@ fn found<'a>(p: &'a Project, id: &str) -> Result<&'a ColorGroup> {
         .ok_or_else(|| Error::not_found(format!("no color group {id}")))
 }
 
-pub fn proposed_name(p: &Project) -> String {
-    let free = |name: &str| p.color_groups.iter().all(|g| g.name != name);
-    let newest = p.color_groups.last().map(|g| g.name.as_str()).unwrap_or("");
-    let lead = newest.trim_end_matches(|c: char| c.is_ascii_digit());
-    let next = (newest[lead.len()..].parse::<u64>().ok()).and_then(|n| n.checked_add(1));
-    let (lead, from) = match next {
-        Some(n) => (lead.to_string(), n),
-        None if newest.is_empty() => ("Group ".to_string(), 1),
-        None => (format!("{newest} "), 1),
-    };
-    (from..)
-        .map(|n| format!("{lead}{n}"))
-        .find(|name| free(name))
-        .expect("a free name")
-}
-
 fn joined(p: &mut Project, clips: &[String], group: &str) -> Result<()> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
     for id in clips {
-        grade::whole(p, id)?;
+        lookup::grade::whole(p, id)?;
     }
     let clips: HashSet<&String> = clips.iter().collect();
     p.tracks.each_clip(
@@ -109,7 +64,7 @@ pub fn add(p: &mut Project, clips: &[String], name: Option<&str>) -> Result<Stri
         None => proposed_name(p),
     };
     for id in clips {
-        grade::whole(p, id)?;
+        lookup::grade::whole(p, id)?;
     }
     let id = p.alloc_color_group_id();
     p.color_groups.push(ColorGroup {
@@ -188,7 +143,7 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
     let mut flats = Vec::new();
     for id in &clips {
         let g = of_clip(p, id)?;
-        let own = grade::stored(p, &GradeOf::Clip((*id).clone(), 1))?;
+        let own = lookup::grade::stored(p, &GradeOf::Clip((*id).clone(), 1))?;
         let side = |side| {
             vidcut_project::grade::side_shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual))
         };
@@ -217,7 +172,7 @@ pub fn get(p: &Project) -> Value {
                 .filter(|c| c.color_group.as_deref() == Some(g.id.as_str()))
                 .map(|c| c.id.as_str())
                 .collect();
-            let v = super::group_versions::listed(g);
+            let v = lookup::group_versions::listed(g);
             let names: Vec<&str> = v.list.iter().map(|x| x.name.as_str()).collect();
             json!({
                 "id": g.id,

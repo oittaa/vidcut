@@ -1,8 +1,8 @@
-use super::speed::{has_keys, paced};
-use super::{
-    Later, Refit, Tail, by_end, check_source, linked, locate, main_index, tails_across, trim_tails,
-};
+use super::speed::has_keys;
+use super::{Later, Refit, Tail, by_end, linked, tails_across, trim_tails};
 use vidcut_project::error::{Error, Result};
+use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
+use vidcut_project::lookup::{check_source, locate};
 use vidcut_project::model::{Clip, ElasticWave, Project};
 use vidcut_project::renumber::Moved;
 
@@ -81,28 +81,6 @@ pub(super) fn repace(
             Ok(())
         }
     }
-}
-
-fn speed_lead(p: &Project, id: &str) -> Option<Clip> {
-    let own = p.clip(id)?;
-    let ties = linked::with_ties(p, &[id.to_string()]);
-    let mut all = ties.iter().filter_map(|id| p.clip(id));
-    Some(all.find(|c| paced(p, c)).unwrap_or(own).clone())
-}
-
-pub(super) fn anchor<'a>(p: &'a Project, lead: &'a Clip, ripples: bool) -> &'a Clip {
-    let main = p.tracks.at(main_index(p));
-    let ties = match ripples && !lead.video {
-        true => p.tied(&lead.id),
-        false => Vec::new(),
-    };
-    ties.iter().find_map(|id| main.clip(id)).unwrap_or(lead)
-}
-
-pub(super) fn speed_leads(p: &Project, ids: &[String]) -> Vec<String> {
-    let leads = linked::leads(p, ids);
-    let lead = |id: String| speed_lead(p, &id).map_or(id, |c| c.id);
-    leads.into_iter().map(lead).collect()
 }
 
 pub(super) fn kept(_: &Clip, c: &Clip) -> (i64, i64) {

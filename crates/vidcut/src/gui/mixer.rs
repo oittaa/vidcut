@@ -5,7 +5,6 @@ use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKi
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vidcut_commands::{Page, ViewerMode};
-use vidcut_edit::ops::buses::send_count;
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::lru::Lru;
@@ -19,6 +18,8 @@ use super::theme;
 use super::vca_assign::can_assign_vca_strip;
 use super::workspace::{Workspace, dim};
 use crate::gui::number::{Number, slider};
+use vidcut_project::lookup;
+use vidcut_project::lookup::buses::send_count;
 
 const HOLDS_KEPT: usize = 1024;
 
@@ -732,7 +733,7 @@ impl Workspace {
         let vca = p.vca_level_at(t.vca.as_deref(), now);
         let auto = |param: vidcut_project::automation::Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_edit::ops::automation::value_at(t.head, param, now))
+                .then(|| lookup::automation::value_at(t.head, param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1083,7 +1084,7 @@ impl Workspace {
         let above = p.vca_level_at(v.vca.as_deref(), now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
-                .then(|| vidcut_edit::ops::automation::vca_value_at(v, param, now))
+                .then(|| lookup::automation::vca_value_at(v, param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1747,7 +1748,7 @@ fn send_button_text(name: &str, db: f64) -> String {
 }
 
 fn bus_accent(b: &Bus) -> Color32 {
-    theme::clip_color(vidcut_edit::ops::bus_color(b)).unwrap_or(theme::colors().accent)
+    theme::clip_color(lookup::bus_color(b)).unwrap_or(theme::colors().accent)
 }
 
 pub(super) fn send_level(text: &str) -> Option<f64> {
@@ -1893,6 +1894,7 @@ fn paint_meters(painter: &egui::Painter, rect: Rect, levels: &[f32], held: &[f32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge;
     use vidcut_project::model::Track;
 
     #[test]
@@ -1971,15 +1973,20 @@ mod tests {
     #[test]
     fn vca_assign_targets_and_commands_cover_plain_alt_and_ctrl_alt() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
             p.tracks
                 .push(Track::new("A1", vidcut_project::model::TrackKind::Audio));
         }
         p.tracks
             .push(Track::new("A2", vidcut_project::model::TrackKind::Audio));
-        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
-        vidcut_edit::ops::vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "bus.add", "params": { "format": "stereo" } },
+                { "method": "vca.assign", "params": { "strip": "A1", "vca": "VCA1" } },
+            ]),
+        );
 
         let plain = vca_assign_targets(&p, "A2", &[], Some("VCA1"), false, false);
         assert_eq!(plain, vec!["A2"]);

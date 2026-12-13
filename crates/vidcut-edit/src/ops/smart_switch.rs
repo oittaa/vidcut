@@ -1,27 +1,21 @@
 use std::collections::{HashMap, HashSet};
-use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::multicam::{angle_count, angle_names, multicam_at};
 use crate::ops;
 use vidcut_commands::{
-    SMART_SWITCH_DELAY, SMART_SWITCH_MIN_DURATION, SmartSwitchFrequency, SmartSwitchQuality,
-    SmartSwitchTracks,
+    SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks,
 };
 use vidcut_project::analysis::{Detections, Look, SoundEnvelope};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::TrackView;
-use vidcut_project::model::Tracks;
+use vidcut_project::lookup;
+use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_project::model::{
-    Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind,
+    Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::sources::Sources;
-
-pub const MIN_DURATION_RANGE: RangeInclusive<f64> = 0.5..=10.0;
-pub const DELAY_RANGE: RangeInclusive<f64> = 0.0..=2.0;
 
 const NOISE_FLOOR: f32 = 0.005;
 const ADAPTIVE_CAP: f32 = 0.03;
@@ -33,67 +27,10 @@ const FACE_STEP_FASTER: f64 = 1.0;
 const WIDE_MULTI_FACE_SHARE: f64 = 0.25;
 const WIDE_AREA_RATIO: f32 = 0.55;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SmartSwitchSettings {
-    pub min_duration: f64,
-    pub delay: f64,
-    pub auto_wide: bool,
-    pub wide_angle: Option<String>,
-    pub wide_frequency: SmartSwitchFrequency,
-    pub wide_intro_outro: bool,
-    pub wide_silence: bool,
-    pub switch: SmartSwitchTracks,
-    pub quality: SmartSwitchQuality,
-    pub audio_only: bool,
-    pub download: bool,
-}
-
-impl Default for SmartSwitchSettings {
-    fn default() -> Self {
-        Self {
-            min_duration: SMART_SWITCH_MIN_DURATION,
-            delay: SMART_SWITCH_DELAY,
-            auto_wide: true,
-            wide_angle: None,
-            wide_frequency: SmartSwitchFrequency::Medium,
-            wide_intro_outro: true,
-            wide_silence: true,
-            switch: SmartSwitchTracks::Both,
-            quality: SmartSwitchQuality::Better,
-            audio_only: false,
-            download: false,
-        }
-    }
-}
-
-impl SmartSwitchSettings {
-    pub fn checked(&self) -> Result<()> {
-        if !self.min_duration.is_finite() || !MIN_DURATION_RANGE.contains(&self.min_duration) {
-            return Err(Error::invalid(format!(
-                "min_duration must be between {} and {} seconds",
-                MIN_DURATION_RANGE.start(),
-                MIN_DURATION_RANGE.end(),
-            )));
-        }
-        if !self.delay.is_finite() || !DELAY_RANGE.contains(&self.delay) {
-            return Err(Error::invalid(format!(
-                "delay must be between {} and {} seconds",
-                DELAY_RANGE.start(),
-                DELAY_RANGE.end(),
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn better_audio(&self) -> bool {
-        self.quality == SmartSwitchQuality::Better && !self.audio_only
-    }
-
-    fn face_step(&self) -> f64 {
-        match self.quality {
-            SmartSwitchQuality::Better => FACE_STEP_BETTER,
-            SmartSwitchQuality::Faster => FACE_STEP_FASTER,
-        }
+fn face_step(s: &SmartSwitchSettings) -> f64 {
+    match s.quality {
+        SmartSwitchQuality::Better => FACE_STEP_BETTER,
+        SmartSwitchQuality::Faster => FACE_STEP_FASTER,
     }
 }
 
@@ -804,7 +741,7 @@ fn sample_faces(
     let tracks = p.compound_tracks(k);
     let host_fps = p.fps();
     let k_fps = k.fps.as_f64().max(1.0);
-    let every = settings.face_step();
+    let every = face_step(settings);
     let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
     for f in 0..span_frames {
         let t = span_start + f as i64;
@@ -920,7 +857,7 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
     while changed {
         changed = false;
         let snapshot: Vec<String> = wanted.iter().cloned().collect();
-        for id in ops::linked::with_ties(p, &snapshot) {
+        for id in lookup::linked::with_ties(p, &snapshot) {
             if let Some((ti, ci)) = p.find_clip(&id)
                 && !p.tracks.at(ti).locked
                 && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
@@ -967,7 +904,7 @@ pub fn target_groups(
     switch: SmartSwitchTracks,
 ) -> Result<Vec<TargetGroup>> {
     let raw: Vec<String> = if !ids.is_empty() {
-        ops::linked::with_ties(p, ids)
+        lookup::linked::with_ties(p, ids)
     } else {
         let frame = at.ok_or_else(|| Error::usage("give `clips` or `at`"))?;
         let lead =
@@ -1148,7 +1085,7 @@ pub fn looks(
         return out;
     };
     let better = settings.better_audio();
-    let every = settings.face_step();
+    let every = face_step(settings);
     let host_fps = p.fps();
     let mut seen_env: HashSet<(String, u32)> = HashSet::new();
     let mut seen_face: HashSet<(String, u64, u64)> = HashSet::new();

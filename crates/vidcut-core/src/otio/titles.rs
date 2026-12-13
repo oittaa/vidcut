@@ -5,11 +5,11 @@ use vidcut_project::clip_effects::{
     group, handle_point, handle_value, keyed, plain, ranged, rounded,
 };
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::hex;
+use vidcut_project::lookup;
 use vidcut_project::model::{
     EffectValue, Keyframe, Picture, PositionHandles, SubtitleBackground, SubtitleOutline,
     TextStroke, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
-    TitleShadow, TitleShape, TitleStyle, size_fits,
+    TitleShadow, TitleShape, TitleStyle, hex, size_fits,
 };
 use vidcut_project::otio_json::EDITOR;
 use vidcut_project::rich::{self, Look, Shift, Span};
@@ -960,7 +960,7 @@ fn markup(
                     .family
                     .as_deref()
                     .filter(|f| Some(*f) != family)
-                    .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok())
+                    .filter(|f| lookup::subtitles::checked_font(Some(f), "title").is_ok())
                     .map(str::to_string),
                 size: st
                     .points
@@ -1131,7 +1131,7 @@ fn shape_of(all: &[&Value]) -> Option<TitleShape> {
         outline_color: (width > 0)
             .then(|| value(g, "backgroundOutlineColor").as_str())
             .flatten()
-            .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "outline").is_ok())
+            .filter(|c| lookup::subtitles::checked_color(Some(c), "outline").is_ok())
             .map(str::to_string),
         outline_width: (width > 0).then_some(width),
     })
@@ -1158,7 +1158,7 @@ fn shadow_of(all: &[&Value]) -> Option<TitleShadow> {
         (dx != 0.0 || dy != 0.0 || has_frames(g, "shadow offset")).then(|| TitleShadow {
             color: value(g, "shadow color")
                 .as_str()
-                .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "shadow").is_ok())
+                .filter(|c| lookup::subtitles::checked_color(Some(c), "shadow").is_ok())
                 .map(str::to_string),
             opacity: value(g, "shadow opacity")
                 .as_f64()
@@ -1195,7 +1195,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
     let font = font_string
         .and_then(|f| f.split(',').next())
         .map(str::to_string)
-        .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok());
+        .filter(|f| lookup::subtitles::checked_font(Some(f), "title").is_ok());
     let in_points = font_string
         .and_then(|f| f.split(',').nth(1))
         .and_then(|p| p.trim().parse::<f64>().ok())
@@ -1207,7 +1207,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
     let color = look("color")
         .as_str()
         .map(str::to_string)
-        .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "title").is_ok());
+        .filter(|c| lookup::subtitles::checked_color(Some(c), "title").is_ok());
     let title = Title {
         kind: TitleKind::Scroll,
         align: Some(align),
@@ -1491,10 +1491,10 @@ pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
         .filter(|s| size_fits(*s, Title::MOST_SIZE));
     let font = style_from
         .family
-        .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok());
+        .filter(|f| lookup::subtitles::checked_font(Some(f), "title").is_ok());
     let color = style_from
         .color
-        .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "title").is_ok());
+        .filter(|c| lookup::subtitles::checked_color(Some(c), "title").is_ok());
     let stroke = named(&all, "Stroke").first().copied();
     let outline = stroke.map(|g| {
         let steps = value(g, "strokeSize").as_f64().unwrap_or(0.0);

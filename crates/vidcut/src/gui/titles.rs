@@ -4,10 +4,9 @@ use vidcut_commands::Page;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
-use vidcut_project::model::KeyParam;
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor, TitleCase,
-    TitleKind, TitleLine, TitlePart,
+    Clip, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor,
+    TitleCase, TitleKind, TitleLine, TitlePart,
 };
 
 use super::export::Ask;
@@ -15,6 +14,7 @@ use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
 use super::subtitles::{cached_font_choices, filled, font_list, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
+use crate::bridge;
 use crate::live::PlayerId;
 
 #[derive(Debug, Default)]
@@ -381,7 +381,7 @@ fn title_of(d: &TitleDialog, stored: &Title) -> Result<Title, String> {
         upper: (lines && apart).then_some(upper),
         keys: stored.keys.clone(),
     };
-    vidcut_edit::ops::titles::checked(&title).map_err(|e| e.message)
+    bridge::title_checked(&title).map_err(|e| e.message)
 }
 
 fn anchor_row(ui: &mut egui::Ui, f: &mut LineFields, usual: TitleAnchor) -> bool {

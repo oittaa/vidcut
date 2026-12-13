@@ -9,6 +9,7 @@ use vidcut_project::model::{Clip, EffectType};
 use super::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use super::theme;
 use super::workspace::{Workspace, dim};
+use vidcut_project::lookup;
 
 type Card = (&'static str, EffectType);
 
@@ -263,7 +264,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    vidcut_edit::ops::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
+                    lookup::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
                 })
             })
             .cloned()
@@ -538,9 +539,7 @@ impl Workspace {
             self.toggle_favorite_effect(&key);
         }
         if let Some(press) = adj_grab {
-            let len = self
-                .project()
-                .map_or(150, vidcut_edit::ops::titles::default_length);
+            let len = self.project().map_or(150, lookup::titles::default_length);
             self.start_adjustment_drag(len, press);
         }
         if adj_smart {

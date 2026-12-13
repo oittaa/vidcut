@@ -1,33 +1,26 @@
-use super::geometry::Rows;
-use super::geometry::Scale;
+use super::geometry::{Rows, Scale};
+use crate::bridge;
 use crate::gui::number::Number;
 use crate::gui::shortcuts::Fired;
 use crate::gui::workspace::Workspace;
 use eframe::egui;
-use eframe::egui::Color32;
-use eframe::egui::Key;
-use eframe::egui::Rect;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Color32, Key, Rect};
+use serde_json::{Value, json};
 use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
-use vidcut_edit::ops;
-use vidcut_project::model::ClipRetime;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::TrackView;
+use vidcut_project::model::{ClipRetime, Project, TrackKind, TrackView};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
     BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, audio_points, closest_cut, linked_edits,
     nearest_edit, nearest_edit_on, repaint_in,
 };
-use super::edits;
-use super::geometry;
-use super::paint;
-use super::tools;
 use super::widgets::{marker_colors, marker_field};
-use super::{EDGE_GLOW, MarkerDialog, RING, SectionSpeed, SpeedDialog, TrackRef};
+use super::{
+    EDGE_GLOW, MarkerDialog, RING, SectionSpeed, SpeedDialog, TrackRef, edits, geometry, paint,
+    tools,
+};
+use vidcut_project::lookup;
 
 impl Workspace {
     pub(crate) fn timeline_keys(&mut self, fired: &Fired) {
@@ -256,7 +249,10 @@ impl Workspace {
         let params = self.linked(&method, r["params"].clone());
         let tried = vidcut_commands::Request::from_parts(&method, Some(params.clone()))
             .ok()
-            .and_then(|q| vidcut_core::editor::trimmed(&p, &q, &crate::env::AvEnv::new()).ok());
+            .and_then(|r| {
+                let mut q = Project::clone(&p);
+                bridge::preview(&mut q, &[r]).ok().map(|()| q)
+            });
         self.send(&method, params);
         let Some(q) = tried else {
             return;
@@ -527,7 +523,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return;
         };
-        let speed = vidcut_edit::ops::speed_changes(p, &self.snap.selection.clips)
+        let speed = lookup::speed::changes(p, &self.snap.selection.clips)
             .first()
             .and_then(|id| p.clip(id))
             .map_or(1.0, |c| c.speed_at(c.start));
@@ -801,7 +797,7 @@ impl Workspace {
         };
         let (out_ok, in_ok) = match (e.side, p.track(&e.track.id())) {
             (Side::Audio, _) | (_, None) => (true, true),
-            (_, Some(t)) => ops::filmstrip::extends(p, t, at),
+            (_, Some(t)) => lookup::filmstrip::extends(p, t, at),
         };
         let tint = |ok: bool| match stopped || !ok {
             true => Color32::from_rgb(240, 70, 70),
@@ -890,7 +886,7 @@ impl Workspace {
         };
         match (e.side, p.track(&e.track.id())) {
             (Side::Audio, _) | (_, None) => (true, true),
-            (_, Some(t)) => ops::filmstrip::extends(p, t, moved.unwrap_or(e.at)),
+            (_, Some(t)) => lookup::filmstrip::extends(p, t, moved.unwrap_or(e.at)),
         }
     }
 
@@ -1098,10 +1094,10 @@ impl Workspace {
         }
         self.check_view(set)?;
         let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
-        if let Some(c) = colors.find(|c| !ops::MARKER_COLORS.contains(&c.as_str())) {
+        if let Some(c) = colors.find(|c| !lookup::MARKER_COLORS.contains(&c.as_str())) {
             return Err(format!(
                 "unknown flag color {c:?}; use one of {}",
-                ops::MARKER_COLORS.join(", ")
+                lookup::MARKER_COLORS.join(", ")
             ));
         }
         let o = &mut self.timeline.options;
@@ -1138,7 +1134,7 @@ impl Workspace {
             o.flag_color.clone_from(c);
         }
         if let Some(hidden) = &set.hidden_flags {
-            o.hidden_flags = (ops::MARKER_COLORS.iter())
+            o.hidden_flags = (lookup::MARKER_COLORS.iter())
                 .filter(|c| hidden.iter().any(|h| h == *c))
                 .map(|c| c.to_string())
                 .collect();

@@ -9,9 +9,9 @@ use eframe::egui::{self, Event, Modifiers, vec2};
 use serde_json::{Value, json};
 use vidcut::live::{self, Handle, Origin};
 use vidcut::system;
-use vidcut_commands::{Envelope, Page};
+use vidcut_commands::{Envelope, LayoutPreset, Page};
 use vidcut_core::Store;
-use vidcut_edit::layouts::{self, LayoutPreset};
+use vidcut_edit::layouts;
 use vidcut_project::model::{Clip, ClipAudio, Project, Track, TrackKind};
 
 #[path = "gui_speed/edits.rs"]

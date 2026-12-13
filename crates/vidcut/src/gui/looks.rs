@@ -12,6 +12,7 @@ use vidcut_project::model::{
 use super::export::Ask;
 use super::subtitles::{FontChoices, field, font_list_hover, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
+use crate::bridge;
 use crate::gui::number::Number;
 
 const FRESH: Duration = Duration::from_secs(2);
@@ -35,9 +36,8 @@ impl Looks {
     }
 
     pub(super) fn reread(&mut self) {
-        let env = crate::env::AvEnv::new();
-        self.subtitles = vidcut_edit::ops::looks::all(&env, LookKind::Subtitles).looks;
-        self.titles = vidcut_edit::ops::looks::all(&env, LookKind::Titles).looks;
+        self.subtitles = bridge::looks(LookKind::Subtitles);
+        self.titles = bridge::looks(LookKind::Titles);
         self.read = Some(Instant::now());
     }
 }

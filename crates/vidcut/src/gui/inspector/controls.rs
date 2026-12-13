@@ -1,60 +1,30 @@
-use crate::gui::dialog;
 use crate::gui::number::Number;
-use crate::gui::placing::ease_label;
-use crate::gui::placing::mode_label;
-use crate::gui::theme;
+use crate::gui::placing::{ease_label, mode_label};
 use crate::gui::viewer::timecode_input;
+use crate::gui::{dialog, theme};
 use crate::live::Picked;
 use eframe::egui;
-use eframe::egui::Align;
-use eframe::egui::Layout;
-use eframe::egui::RichText;
-use eframe::egui::vec2;
-use egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE;
-use egui_phosphor::regular::CARET_LEFT;
-use egui_phosphor::regular::CARET_RIGHT;
-use egui_phosphor::regular::CHECK;
-use egui_phosphor::regular::DIAMOND;
-use egui_phosphor::regular::FLIP_HORIZONTAL;
-use egui_phosphor::regular::FLIP_VERTICAL;
-use egui_phosphor::regular::LINK_SIMPLE;
-use egui_phosphor::regular::LINK_SIMPLE_BREAK;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align, Layout, RichText, vec2};
+use egui_phosphor::regular::{
+    ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT, CHECK, DIAMOND, FLIP_HORIZONTAL,
+    FLIP_VERTICAL, LINK_SIMPLE, LINK_SIMPLE_BREAK,
+};
+use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::time::Instant;
-use vidcut_edit::ops::motion::PathOption;
-use vidcut_edit::ops::motion::available_paths;
-use vidcut_plan::place::crop_unit;
-use vidcut_plan::place::mapped;
+use vidcut_plan::place::{crop_unit, mapped};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::Clip;
-use vidcut_project::model::ClipResizeFilter;
-use vidcut_project::model::ClipRetime;
-use vidcut_project::model::ClipScaling;
-use vidcut_project::model::CompositeMode;
-use vidcut_project::model::DynamicZoom;
-use vidcut_project::model::Ease;
-use vidcut_project::model::EbuLevel;
-use vidcut_project::model::Effect;
-use vidcut_project::model::EffectMask;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::FindModel;
-use vidcut_project::model::Generator;
-use vidcut_project::model::Gradient;
-use vidcut_project::model::Keyframe;
-use vidcut_project::model::PathFollow;
-use vidcut_project::model::Picture;
-use vidcut_project::model::PictureTool;
-use vidcut_project::model::Project;
-use vidcut_project::model::Retime;
-use vidcut_project::model::Speed;
-use vidcut_project::model::Subject;
-use vidcut_project::model::cleared;
+use vidcut_project::model::{
+    Clip, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
+    Effect, EffectMask, EffectValue, FindModel, Generator, Gradient, Keyframe, PathFollow, Picture,
+    PictureTool, Project, Retime, Speed, Subject, cleared,
+};
 use vidcut_project::time::TimeSpec;
 
 use super::fields::{Direction, FIELD_WIDTH, Field, Key, Part, Shape};
+use vidcut_project::lookup;
+use vidcut_project::lookup::motion::{PathOption, available_paths};
 
 pub(super) fn typed(text: &str) -> Option<f64> {
     let t = text
@@ -1230,7 +1200,7 @@ pub(super) fn lens_correction(
     let keys = group_mark(PictureTool::LensCorrection, p, at, chosen);
     let analyzable: Vec<String> = chosen
         .iter()
-        .filter(|c| vidcut_edit::ops::picture::lens_analyzable(p, &c.id).is_ok())
+        .filter(|c| lookup::picture::lens_analyzable(p, &c.id).is_ok())
         .map(|c| c.id.clone())
         .collect();
     section(

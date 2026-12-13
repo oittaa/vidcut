@@ -196,11 +196,24 @@ if [[ -n "$dep_err" ]]; then
   exit 1
 fi
 
+step "the window uses the bridge"
+# The window knows the project data and the commands. It reaches the editing
+# rules and the project handling only through crates/vidcut/src/bridge.rs.
+past_bridge=$(
+  grep '^crates/vidcut/src/gui/' "$tmp_check/code_files" |
+    LC_ALL=C xargs grep -nE '(^|[^a-z_])vidcut_(edit|core)([^a-z_]|$)' || true
+)
+if [[ -n "$past_bridge" ]]; then
+  echo "window files must use crate::bridge, not vidcut_edit or vidcut_core:" >&2
+  printf '%s\n' "$past_bridge" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "no giant command lists"
 # Each area of the commands has its own file.
 long_list=$(
   LC_ALL=C xargs awk '
-    /^ *#\[serde\(rename = "[a-z_]+(\.[a-z_]+)*"\)\]/ { count[FILENAME]++ }
+    /^ *#\[serde\(rename = "[a-z0-9_]+(\.[a-z0-9_]+)*"/ { count[FILENAME]++ }
     END { for (file in count) if (count[file] > 100) printf "  %s has %d commands\n", file, count[file] }
   ' < "$tmp_check/rs_files"
 )

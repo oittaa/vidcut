@@ -29,6 +29,7 @@ use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::{Error, Result};
 
 use crate::paths;
+use vidcut_project::lookup;
 
 const MEMOS_KEPT: usize = 16;
 type Memo<T> = Mutex<Lru<MeasureKey, Arc<T>, MEMOS_KEPT>>;
@@ -1139,7 +1140,7 @@ impl Env for AvEnv {
     fn marker_thumbs(
         &self,
         p: &vidcut_project::model::Project,
-        rows: &[vidcut_edit::ops::index::MarkerRow],
+        rows: &[lookup::index::MarkerRow],
     ) -> Vec<Option<vidcut_edit::ops::markers_pdf::ThumbRgb>> {
         let fps = p.fps();
         let decoding = crate::preferences::gpu_decoding();
@@ -1478,7 +1479,7 @@ impl Env for AvEnv {
         unpack: Option<&Path>,
         write: bool,
     ) -> Result<vidcut_core::editor::TimelineFile> {
-        if vidcut_core::editor::is_otioz(path) {
+        if vidcut_project::lookup::timelines::is_otioz(path) {
             crate::bundle::open(path, unpack, write)
         } else {
             vidcut_core::editor::read_timeline_file(path)

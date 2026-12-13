@@ -4,8 +4,6 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::GeneratorSettings;
-use vidcut_edit::ops::generators::made;
-use vidcut_edit::ops::titles::default_length;
 use vidcut_plan::render::Generated;
 use vidcut_project::generators::{Pattern, RGBA_F32, draw};
 use vidcut_project::model::{Generator, GeneratorKind};
@@ -13,6 +11,8 @@ use vidcut_project::model::{Generator, GeneratorKind};
 use super::library::{cards_area, favorite_star, generator_key};
 use super::theme;
 use super::workspace::Workspace;
+use crate::bridge;
+use vidcut_project::lookup::titles::default_length;
 
 type Card = (&'static str, GeneratorKind);
 
@@ -40,7 +40,7 @@ const CARD_PIXELS: (usize, usize) = (240, 136);
 const CARD_DRAWN: (u32, u32) = (1920, 1080);
 
 fn pattern_of(kind: GeneratorKind) -> Option<Pattern> {
-    let g = made(kind, &GeneratorSettings::default()).ok()?;
+    let g = bridge::generator(kind, &GeneratorSettings::default()).ok()?;
     Generated::of(&g, 0)?.at(0)
 }
 

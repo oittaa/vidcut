@@ -1,33 +1,20 @@
-use super::geometry::Rows;
-use super::geometry::Scale;
-use super::gesture::Drag;
-use super::gesture::Gesture;
-use super::gesture::Preview;
+use super::geometry::{Rows, Scale};
+use super::gesture::{Drag, Gesture, Preview};
+use crate::bridge;
 use crate::gui::compound::NewCompound;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use eframe::egui;
-use eframe::egui::Align2;
-use eframe::egui::Color32;
-use eframe::egui::FontId;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::pos2;
-use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
+use serde_json::{Value, json};
 use std::collections::HashSet;
-use vidcut_commands::Page;
-use vidcut_edit::ops;
-use vidcut_project::model::ClipCache;
-use vidcut_project::model::ElasticWave;
-use vidcut_project::model::PictureTool;
-use vidcut_project::model::Project;
+use vidcut_commands::{Page, Request};
+use vidcut_project::model::{ClipCache, ElasticWave, PictureTool, Project};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
-use super::geometry;
-use super::{ActiveDrag, TrackRef};
+use super::{ActiveDrag, TrackRef, geometry};
+use vidcut_project::lookup;
 
 impl Workspace {
     pub(super) fn gap_under(
@@ -106,9 +93,8 @@ impl Workspace {
         let mut joins = Vec::new();
         for e in &both {
             let Some(params) = join(&q, e) else { continue };
-            let clips: Vec<String> =
-                serde_json::from_value(params["clips"].clone()).unwrap_or_default();
-            if vidcut_edit::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+            let command = Request::from_parts("edit.join", Some(params.clone()));
+            if command.is_ok_and(|c| bridge::preview(&mut q, &[c]).is_ok()) {
                 joins.push(params);
             }
         }
@@ -177,7 +163,7 @@ impl Workspace {
         clips: &[String],
     ) -> Option<(bool, &'static str, Vec<String>)> {
         let ids = if self.linked_selection() {
-            ops::linked::with_ties(p, clips)
+            lookup::linked::with_ties(p, clips)
         } else {
             clips.to_vec()
         };
@@ -248,7 +234,7 @@ impl Workspace {
         let sounding: Vec<String> = self
             .project()
             .map(|p| {
-                vidcut_edit::ops::linked::sounds(p, &clips)
+                lookup::linked::sounds(p, &clips)
                     .into_iter()
                     .filter(|id| p.clip(id).is_some_and(|x| x.audio.is_some()))
                     .collect()
@@ -346,7 +332,7 @@ impl Workspace {
             .project()
             .filter(|_| self.effects_page.page != Page::Cut);
         let linking = linkable.and_then(|p| self.link_action(p, &clips));
-        let fixes = linkable.and_then(|p| ops::linked::fixes(p, &c.id));
+        let fixes = linkable.and_then(|p| lookup::linked::fixes(p, &c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();
         }
@@ -393,7 +379,7 @@ impl Workspace {
             }
             self.clip_angle_menu(ui, c);
         }
-        let able = (self.project()).is_some_and(|p| vidcut_edit::ops::takes::able(p, c).is_ok());
+        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok());
         if self.effects_page.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
@@ -414,7 +400,7 @@ impl Workspace {
         ui.separator();
         let nestable = self
             .project()
-            .is_some_and(|p| !vidcut_edit::ops::compound::nestable(p, &clips).is_empty());
+            .is_some_and(|p| !lookup::compound::nestable(p, &clips).is_empty());
         if ui
             .add_enabled(nestable, egui::Button::new("New Compound Clip…"))
             .clicked()
@@ -423,7 +409,7 @@ impl Workspace {
             self.new_compound = Some(NewCompound::new(clips.clone(), fps, drop));
             ui.close();
         }
-        if vidcut_edit::ops::picture::has_picture(c) {
+        if lookup::picture::has_picture(c) {
             ui.separator();
             let at = self.snap.player(crate::live::PlayerId::Timeline).position;
             for (label, action, tool) in [
@@ -846,7 +832,7 @@ impl Workspace {
             Drag::new(
                 Gesture::Title {
                     template: Box::new(template),
-                    len: vidcut_edit::ops::titles::default_length(p),
+                    len: lookup::titles::default_length(p),
                 },
                 press,
             ),
@@ -989,7 +975,7 @@ impl Workspace {
                 Some((
                     0,
                     self.project()
-                        .map_or(0, |p| vidcut_edit::ops::default_transition_length(p, kind)),
+                        .map_or(0, |p| lookup::transition::default_length(p, kind)),
                 )),
             ),
             Gesture::AudioTransition { label, .. } => (
@@ -997,7 +983,7 @@ impl Workspace {
                 Some((
                     0,
                     self.project()
-                        .map_or(0, vidcut_edit::ops::default_audio_transition_length),
+                        .map_or(0, lookup::transition::default_audio_length),
                 )),
             ),
             Gesture::Effect { label, .. } => ((*label).to_string(), None),

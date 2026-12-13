@@ -17,6 +17,7 @@ use vidcut_project::transcript::{self, Speech};
 use vidcut_project::sources::Sources;
 
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) struct HeldPowerGrades<'a> {
     env: &'a dyn Env,
@@ -307,7 +308,7 @@ pub trait Env: Sources {
     fn marker_thumbs(
         &self,
         project: &Project,
-        rows: &[ops::index::MarkerRow],
+        rows: &[lookup::index::MarkerRow],
     ) -> Vec<Option<ops::markers_pdf::ThumbRgb>> {
         let _ = (project, rows);
         Vec::new()
@@ -447,7 +448,7 @@ pub trait Env: Sources {
         write: bool,
     ) -> Result<TimelineFile> {
         let _ = (unpack, write);
-        if is_otioz(path) {
+        if lookup::timelines::is_otioz(path) {
             return Err(Error::usage(format!(
                 "{}: .otioz bundles are read by the vidcut program",
                 path.display()
@@ -470,19 +471,6 @@ pub struct Unpacked {
     pub files: usize,
     pub bytes: u64,
     pub unpacked: bool,
-}
-
-pub fn is_otioz(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("otioz"))
-}
-
-pub fn is_timeline_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        ["otio", "otioz", "otiod"]
-            .iter()
-            .any(|x| e.eq_ignore_ascii_case(x))
-    })
 }
 
 pub fn read_timeline_file(path: &Path) -> Result<TimelineFile> {

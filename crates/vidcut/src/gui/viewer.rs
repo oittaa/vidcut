@@ -8,7 +8,6 @@ use serde_json::json;
 use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
-use vidcut_edit::ops::implied::retimed;
 use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::{Rational, parse_frame_number};
@@ -20,6 +19,9 @@ use super::theme;
 use super::timeline::paint::marker_color;
 use super::workspace::{Drag, PasteWatch, TimecodeEntry, Workspace, dim, fit};
 use crate::live::{PlayerId, seek_frame};
+use vidcut_project::lookup;
+use vidcut_project::lookup::compound::{host_span, marked};
+use vidcut_project::lookup::implied::retimed;
 
 pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);
 const VIEWER_CHECKER_TILE: f32 = 8.0;
@@ -832,7 +834,6 @@ impl Workspace {
             && let Some(k) = self.snap.open_compound()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            use vidcut_edit::ops::compound::{host_span, marked};
             let (a, b) = host_span(&p, k, marked(&p, k));
             let (id, name) = (k.id.clone(), k.name.clone());
             self.start_compound_drag((&id, false), &name, b - a, press);
@@ -842,7 +843,7 @@ impl Workspace {
             && let Some(p) = self.project_shared()
             && let Some(t) = self.snap.open_source_timeline()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            && let Ok(len) = vidcut_edit::ops::nested::placeable(&p, &t.id)
+            && let Ok(len) = lookup::nested::placeable(&p, &t.id)
         {
             let (id, name) = (t.id.clone(), t.name.clone());
             self.start_compound_drag((&id, true), &name, len, press);

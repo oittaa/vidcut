@@ -14,7 +14,6 @@ use eframe::egui::{self, Color32, Painter, Rect, Shape, TextureId};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
 use vidcut_commands::WaveformStyle;
-use vidcut_edit::ops::CLIP_COLORS;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Clips, Order, RowNo, TrackKind, TrackView};
 
@@ -33,6 +32,7 @@ use waves::Waves;
 pub use items::{Item, Keyed, Lane, Of};
 pub use marks::{Font, Run, Text, Texts};
 pub use scene::{Kind, Place, Shown};
+use vidcut_project::lookup::CLIP_COLORS;
 
 const PICTURES: u32 = 1;
 const WAVES: u32 = 1 << 1;

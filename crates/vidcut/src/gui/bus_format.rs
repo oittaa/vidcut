@@ -4,9 +4,9 @@ use vidcut_project::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat, TrackView,
 };
 
-use super::dialog;
-use super::theme;
 use super::workspace::Workspace;
+use super::{dialog, theme};
+use vidcut_project::lookup;
 
 const WIDTH: f32 = 540.0;
 
@@ -186,7 +186,7 @@ fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFo
 }
 
 fn color_cell(ui: &mut egui::Ui, b: &Bus) -> (Option<String>, bool) {
-    let shown = vidcut_edit::ops::bus_color(b);
+    let shown = lookup::bus_color(b);
     let title = theme::color_title(shown);
     let rgb = theme::clip_color(shown).unwrap_or(theme::colors().accent);
     let mut picked = None;
@@ -488,6 +488,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge;
 
     #[test]
     fn used_counts_the_buses_and_their_channels() {
@@ -541,42 +542,43 @@ mod tests {
     #[test]
     fn bus_in_use_checks_outputs_sends_sidechain_and_monitor() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
             p.tracks.push(vidcut_project::model::Track::new(
                 "A1",
                 vidcut_project::model::TrackKind::Audio,
             ));
         }
-        let b2 = vidcut_edit::ops::buses::add(&mut p, None, Some("Music"), None).unwrap();
-        let b3 = vidcut_edit::ops::buses::add(&mut p, None, Some("FX"), None).unwrap();
-        let b4 = vidcut_edit::ops::buses::add(&mut p, None, Some("Cue"), None).unwrap();
-        assert!(!bus_in_use(&p, &b2));
-        assert!(!bus_in_use(&p, &b3));
-        assert!(!bus_in_use(&p, &b4));
-
-        vidcut_edit::ops::buses::add_send(
+        bridge::given(
             &mut p,
-            "A1",
-            std::slice::from_ref(&b2),
-            &vidcut_edit::ops::buses::SendProps::default(),
-        )
-        .unwrap();
-        assert!(bus_in_use(&p, &b2));
+            json!([
+                { "method": "bus.add", "params": { "name": "Music" } },
+                { "method": "bus.add", "params": { "name": "FX" } },
+                { "method": "bus.add", "params": { "name": "Cue" } },
+            ]),
+        );
+        assert!(!bus_in_use(&p, "B2"));
+        assert!(!bus_in_use(&p, "B3"));
+        assert!(!bus_in_use(&p, "B4"));
 
-        vidcut_edit::ops::buses::set(
+        bridge::given(
             &mut p,
-            &b2,
-            &vidcut_edit::ops::buses::BusProps {
-                outputs: Some(vec![b3.clone()]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(bus_in_use(&p, &b3));
+            json!([
+                { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
+            ]),
+        );
+        assert!(bus_in_use(&p, "B2"));
 
-        p.timeline_mut().unwrap().monitor = Some(b4.clone());
-        assert!(bus_in_use(&p, &b4));
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "bus.set", "params": { "bus": "B2", "outputs": ["B3"] } },
+            ]),
+        );
+        assert!(bus_in_use(&p, "B3"));
+
+        p.timeline_mut().unwrap().monitor = Some("B4".into());
+        assert!(bus_in_use(&p, "B4"));
     }
 
     #[test]

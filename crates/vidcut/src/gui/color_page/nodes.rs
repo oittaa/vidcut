@@ -1,34 +1,18 @@
+use crate::bridge;
 use crate::gui::node_editor;
-use crate::gui::node_editor::Dropped;
-use crate::gui::node_editor::Graph;
-use crate::gui::node_editor::Pick;
-use crate::gui::node_editor::SHOT_HEIGHT;
+use crate::gui::node_editor::{Dropped, Graph, Pick, SHOT_HEIGHT};
 use crate::gui::workspace::Workspace;
-use egui::Color32;
-use egui::CursorIcon;
-use egui::Rect;
-use egui::Response;
-use egui::Stroke;
-use egui::Ui;
+use egui::{Color32, CursorIcon, Rect, Response, Stroke, Ui};
 use egui_phosphor::regular as icon;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_av::screen::ShotsOf;
-use vidcut_av::screen::ShotsWanted;
+use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_commands::{GradeAdd, GradePalette, Page};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::grade::taken_out;
-use vidcut_edit::ops::grade_mattes;
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::Grade;
-use vidcut_project::model::GradeNode;
-use vidcut_project::model::Project;
-use vidcut_project::model::QualifierMode;
-use vidcut_project::model::QualifierPickOp;
-use vidcut_project::model::WindowKind;
-use vidcut_project::shortcuts::Action;
-use vidcut_project::shortcuts::Panel;
+use vidcut_project::model::{
+    Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
+};
+use vidcut_project::shortcuts::{Action, Panel};
 
 use super::graph::{connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires};
 use super::model::{
@@ -37,6 +21,9 @@ use super::model::{
 };
 use super::qualifiers::{command, from_number, params, to_number, window_target};
 use super::wheels::layer_dots;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::grade_mattes;
 
 impl Workspace {
     pub(in crate::gui) fn settle_grade(&mut self, of: &GradeOf, g: &Grade) {
@@ -94,7 +81,7 @@ impl Workspace {
             return;
         }
         let base = key.and_then(|(of, n)| {
-            let copied = vidcut_edit::ops::grade::copy(self.project()?, &of, n).ok()?;
+            let copied = lookup::grade::copy(self.project()?, &of, n).ok()?;
             Some(((of, n), copied))
         });
         self.effects_page.ripple_base = base;
@@ -132,7 +119,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let peers = vidcut_edit::ops::color_groups::peers(p, clip).ok()?;
+        let peers = lookup::color_groups::peers(p, clip).ok()?;
         (!peers.is_empty()).then(|| {
             json!({
                 "clip": clip, "layer": layer, "node": n,
@@ -158,7 +145,7 @@ impl Workspace {
 
     pub(super) fn select_added(&mut self, g: &Grade, add: GradeAdd, node: Option<u32>) {
         let frame = self.project().map_or([0.0; 2], Project::frame_size);
-        let Some(n) = vidcut_edit::ops::grade::added_number(g, add, node, frame) else {
+        let Some(n) = bridge::node_added(g, add, node, frame) else {
             return;
         };
         self.effects_page.pick_grade(vec![n], false);
@@ -558,7 +545,7 @@ impl Workspace {
             let Some(at) = now.get(n as usize).copied().flatten() else {
                 continue;
             };
-            let Ok(out) = taken_out(&mut left, at) else {
+            let Ok(out) = bridge::node_removed(&mut left, at) else {
                 continue;
             };
             commands.push(command(
@@ -623,9 +610,7 @@ impl Workspace {
                 self.send("grade.swap", params(of, "clip", more));
             }
             Dropped::Copy(Port::Node(a), Port::Node(b)) => {
-                let copied = self
-                    .project()
-                    .map(|p| vidcut_edit::ops::grade::copy(p, of, a));
+                let copied = self.project().map(|p| lookup::grade::copy(p, of, a));
                 if let Some(Ok(copied)) = copied {
                     let mut more = copied.reply("settings");
                     more["node"] = json!(b);

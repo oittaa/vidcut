@@ -2,41 +2,16 @@ use crate::gui::inspector::Shape as Frame;
 use crate::gui::number::slider;
 use crate::gui::placing::ease_label;
 use crate::gui::theme;
-use crate::gui::workspace::Workspace;
-use crate::gui::workspace::dim;
+use crate::gui::workspace::{Workspace, dim};
 use eframe::egui;
-use eframe::egui::Align;
-use eframe::egui::Color32;
-use eframe::egui::Layout;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::RichText;
-use eframe::egui::Sense;
-use eframe::egui::Shape;
-use eframe::egui::Stroke;
-use eframe::egui::pos2;
-use eframe::egui::vec2;
-use egui_phosphor::regular::BOUNDING_BOX;
-use egui_phosphor::regular::CURSOR;
-use egui_phosphor::regular::HAND;
-use egui_phosphor::regular::PLUS;
-use serde_json::Value;
-use serde_json::json;
-use vidcut_commands::{KeySkew, KeyframeFilter, LoopType, StepType};
-use vidcut_edit::ops::keyframes::skew_handle;
-use vidcut_edit::ops::keyframes::skew_point;
-use vidcut_edit::ops::keyframes::takes_shape;
-use vidcut_project::keyframes::is_repeated;
-use vidcut_project::keyframes::value_mapped;
-use vidcut_project::keyframes::value_paired;
-use vidcut_project::model::Clip;
-use vidcut_project::model::Ease;
-use vidcut_project::model::Handle;
-use vidcut_project::model::KeyParam;
-use vidcut_project::model::KeyStep;
-use vidcut_project::model::Keyframe;
-use vidcut_project::model::Project;
-use vidcut_project::model::Speed;
+use eframe::egui::{
+    Align, Color32, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2,
+};
+use egui_phosphor::regular::{BOUNDING_BOX, CURSOR, HAND, PLUS};
+use serde_json::{Value, json};
+use vidcut_commands::{KeyframeFilter, LoopType, StepType};
+use vidcut_project::keyframes::{is_repeated, value_mapped, value_paired};
+use vidcut_project::model::{Clip, Ease, Handle, KeyParam, KeyStep, Keyframe, Project, Speed};
 
 use super::lanes::{
     ParamMenu, clip_band, clip_is_retimed, curve_ends_for, lanes_of, near, playhead,
@@ -50,6 +25,8 @@ use super::model::{
     snapped, stored_value, unit, value_text,
 };
 use super::tray::Tray;
+use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
+use vidcut_project::model::KeySkew;
 
 pub(super) fn filter_menu(
     ui: &mut egui::Ui,

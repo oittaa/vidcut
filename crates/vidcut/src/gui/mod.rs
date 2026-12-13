@@ -122,6 +122,7 @@ mod window_overlay;
 mod window_tracker;
 pub mod workspace;
 
+use crate::bridge;
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -133,7 +134,7 @@ pub fn run(project: Option<PathBuf>) -> Result<()> {
 
 pub fn run_wrapped(
     project: Option<PathBuf>,
-    wrap: impl FnOnce(Box<dyn eframe::App>, crate::live::Handle) -> Box<dyn eframe::App> + 'static,
+    wrap: impl FnOnce(Box<dyn eframe::App>, bridge::Bridge) -> Box<dyn eframe::App> + 'static,
 ) -> Result<()> {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu;

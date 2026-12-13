@@ -8,7 +8,9 @@ use vidcut_project::model::{
     Copied, CopiedNode, Corrector, KeyInput, KeyOutput, Project, Qualifier,
 };
 
-use super::grade::{self, GradeOf};
+use super::grade;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 
 const KEPT: [&str; 2] = ["label", "on"];
 const WHOLE: [&str; 1] = ["keys"];
@@ -218,7 +220,7 @@ pub fn ripple(
             "a ripple goes from a clip grade to clip grades",
         ));
     }
-    let now = json(grade::copy(p, from, n)?.raw())?;
+    let now = json(lookup::grade::copy(p, from, n)?.raw())?;
     let paths = changed(&json(&*before.onto(p, grade::shown_file(p, from)))?, &now);
     if paths.is_empty() {
         return Ok(Vec::new());
@@ -233,11 +235,11 @@ pub fn ripple(
         let GradeOf::Clip(id, _) = one else {
             continue;
         };
-        let g = grade::stored(p, one)?;
+        let g = lookup::grade::stored(p, one)?;
         if g.corrector(n).is_none() || g.node(n).is_some_and(|d| d.locked) {
             continue;
         }
-        let mut v = json(grade::copy(p, one, n)?.raw())?;
+        let mut v = json(lookup::grade::copy(p, one, n)?.raw())?;
         let skip_effect = !effect_whole && effect_type(&v) != src_effect;
         for path in &paths {
             if skip_effect && part(path) == Some("effect") {

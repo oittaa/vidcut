@@ -1,22 +1,15 @@
-use super::geometry::Hit;
-use super::geometry::Rows;
-use super::geometry::Scale;
+use super::geometry::{Hit, Rows, Scale};
 use super::gesture::Gesture;
 use eframe::egui;
 use eframe::egui::Pos2;
-use serde::Deserialize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use vidcut_commands::Edge;
-use vidcut_project::model::Clip;
-use vidcut_project::model::MAIN;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::TrackView;
+use vidcut_project::model::{Clip, MAIN, Project, TrackKind, TrackView};
 
-use super::TrackRef;
-use super::geometry;
+use super::{TrackRef, geometry};
+use vidcut_project::lookup;
+use vidcut_project::model::Edge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
@@ -100,7 +93,7 @@ impl EditSel {
 }
 
 pub(crate) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
-    vidcut_edit::ops::gap_at(t, f)
+    lookup::gap_at(t, f)
 }
 
 pub(super) const GAP_EDGE: f32 = 10.0;

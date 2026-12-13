@@ -5,8 +5,6 @@ use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
 use vidcut_commands::{EditCommand, EditTool, Page, Request, ViewerMode};
-use vidcut_edit::ops::beside::{Toward, clip_beside};
-use vidcut_edit::ops::implied::Implied;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
@@ -27,8 +25,12 @@ use super::shuttle::Jkl;
 use super::theme::{self, Deco};
 use super::timeline::TimelineView;
 use super::title_browser::LeftTab;
+use crate::bridge;
 use crate::live::{self, PlayerId, Snapshot};
 use crate::when::{LocalTime, local_time};
+use vidcut_project::lookup;
+use vidcut_project::lookup::beside::{Toward, clip_beside};
+use vidcut_project::lookup::implied::Implied;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct TimecodeEntry {
@@ -89,7 +91,7 @@ pub(super) enum PoolHover {
 }
 
 pub struct Workspace {
-    pub(super) live: live::Handle,
+    pub(super) live: bridge::Bridge,
     pub(super) snap: Arc<Snapshot>,
     pub picture: Picture,
     pub want: [i32; 2],
@@ -214,7 +216,7 @@ pub struct Workspace {
     pub(super) versions: super::versions::Versions,
     pub(super) layout_locked: bool,
     pub(super) active_layout: String,
-    pub(super) active_preset: Option<vidcut_edit::layouts::LayoutPreset>,
+    pub(super) active_preset: Option<vidcut_commands::LayoutPreset>,
     pub(super) panel_ratios: std::collections::BTreeMap<String, f32>,
     pub(super) pending_panel_sizes: std::collections::HashMap<String, f32>,
     pub(super) pending_panel_reset: std::collections::HashSet<String>,
@@ -247,7 +249,7 @@ const LEVELS: [(&str, Action, f64); 4] = [
     ("Decrease Audio Level 3dB", Action::QuieterBy3, -3.0),
 ];
 
-fn alone(method: &str, params: &mut Value) {
+pub(super) fn alone(method: &str, params: &mut Value) {
     if ALONE.contains(&method) {
         params["alone"] = Value::Bool(true);
     } else if method == "apply"
@@ -293,7 +295,7 @@ fn decoding(hwdec: &str) -> Option<String> {
 }
 
 impl Workspace {
-    pub fn new(live: live::Handle) -> Self {
+    pub fn new(live: bridge::Bridge) -> Self {
         let options = super::timeline::Options::load();
         let offline_compare = options.offline_compare;
         let prefs = crate::preferences::load().unwrap_or_default();
@@ -301,7 +303,7 @@ impl Workspace {
         let layout_locked = prefs.appearance.layout_locked;
         let active_layout = prefs.appearance.active_layout.clone();
         let active_preset = (!active_layout.is_empty())
-            .then(|| vidcut_edit::layouts::load(&active_layout).ok())
+            .then(|| bridge::layout(&active_layout).ok())
             .flatten();
         let snap = live.snapshot();
         let layout_prefs_rev = snap.layout_prefs_rev;
@@ -441,7 +443,7 @@ impl Workspace {
             pending_panel_reset: std::collections::HashSet::new(),
             layout_save: None,
             layout_prefs_rev,
-            saved_layouts: vidcut_edit::layouts::list(),
+            saved_layouts: bridge::saved_layouts(),
             layout_pool_sync: active_preset.is_some(),
             palette: Default::default(),
             registers_dialog: None,
@@ -806,10 +808,10 @@ impl Workspace {
                 live::GuiChange::LayoutSaved { name, preset } => {
                     self.active_layout = name;
                     self.active_preset = Some(super::layouts::preset_with_known_panels(&preset));
-                    self.saved_layouts = vidcut_edit::layouts::list();
+                    self.saved_layouts = bridge::saved_layouts();
                 }
                 live::GuiChange::LayoutDeleted(name) => {
-                    self.saved_layouts = vidcut_edit::layouts::list();
+                    self.saved_layouts = bridge::saved_layouts();
                     if self.active_layout.to_lowercase() == name.to_lowercase() {
                         self.active_layout.clear();
                         self.active_preset = None;
@@ -1450,7 +1452,7 @@ impl Workspace {
 
     pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
         let m = self.implied_media(p)?;
-        let implied = vidcut_edit::ops::implied::implied(p, m, &m.marks)?;
+        let implied = lookup::implied::implied(p, m, &m.marks)?;
         Some((m.id.clone(), implied))
     }
 
@@ -1459,7 +1461,7 @@ impl Workspace {
             .filter(|_| self.timeline.options.preview_marks)
     }
 
-    fn multi_part(&self) -> Option<vidcut_edit::multicam::GridPart> {
+    fn multi_part(&self) -> Option<lookup::multicam::GridPart> {
         self.snap
             .source_grid
             .part(self.snap.source_media.as_deref()?, &self.snap.multi_marks)
@@ -1575,9 +1577,9 @@ impl Workspace {
             zoom: None,
             download: false,
         });
-        let faces = self.project().is_some_and(|p| {
-            !vidcut_core::editor::close_up_looks(p, &request, Some(at)).is_empty()
-        });
+        let faces = self
+            .project()
+            .is_some_and(|p| bridge::close_up_finds_face(p, &request, at));
         match faces {
             true => {
                 let wanted = super::inspector::Wanted::Finder(Subject::Face, FindModel::Fast);
@@ -1595,7 +1597,7 @@ impl Workspace {
                 && self.snap.multi_marks.is_empty()
                 && let Some(p) = self.project()
             {
-                let at = vidcut_edit::ops::nearest_edit(p, self.snap.timeline.position);
+                let at = lookup::nearest_edit(p, self.snap.timeline.position);
                 self.seek(PlayerId::Timeline, at, false);
             }
             self.say(refusal);
@@ -1961,7 +1963,7 @@ impl Workspace {
                     .project
                     .as_ref()
                     .map(|p| {
-                        let label = |s: &vidcut_core::steps::Step| s.label.clone();
+                        let label = |s: &vidcut_commands::steps::Step| s.label.clone();
                         (p.history.undo().map(label), p.history.redo().map(label))
                     })
                     .unwrap_or_default();
@@ -2492,10 +2494,9 @@ impl Workspace {
                 } else {
                     dialogs.pick_file("Open Project", &folder, &["vidcut", "otio", "otioz"])
                 };
-                if let Some(path) = path
-                    .as_ref()
-                    .filter(|p| new.is_none() && vidcut_core::editor::is_timeline_file(p))
-                {
+                if let Some(path) = path.as_ref().filter(|p| {
+                    new.is_none() && vidcut_project::lookup::timelines::is_timeline_file(p)
+                }) {
                     folders.remember(Kind::Projects, path);
                     let file = super::project::OtioFile::read(path.clone());
                     *found.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
@@ -2980,7 +2981,7 @@ impl Workspace {
             && let Some(p) = self.shown_project()
         {
             let auto_select = self.effects_page.page == Page::Edit;
-            let gaps = vidcut_edit::ops::gaps_on(&p, auto_select);
+            let gaps = lookup::gaps_on(&p, auto_select);
             let at = self.drawn_playhead();
             let target = if prev {
                 gaps.iter().rev().find(|&&(a, _)| a < at)
@@ -3330,7 +3331,7 @@ impl Workspace {
             let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
-                    true => vidcut_edit::ops::linked::with_ties(p, picked),
+                    true => lookup::linked::with_ties(p, picked),
                     false => picked.to_vec(),
                 };
                 clip_beside(p, &chosen, at, toward, across, linked)
@@ -3487,7 +3488,7 @@ impl Workspace {
             None => {
                 let auto_select = self.effects_page.page == Page::Edit;
                 let Some(p) = self.project() else { return };
-                if vidcut_edit::ops::mark_clip_span(p, frame, auto_select).is_none() {
+                if lookup::mark_clip_span(p, frame, auto_select).is_none() {
                     return;
                 }
                 let params = json!({ "at": frame, "auto_select": auto_select });
@@ -3650,7 +3651,7 @@ impl Workspace {
     fn implied_frame(&self, is_in: bool, on_timeline: bool) -> Option<i64> {
         let p = self.project()?;
         let m = self.implied_media(p)?;
-        let i = vidcut_edit::ops::implied::reached(p, m, &m.marks)?;
+        let i = lookup::implied::reached(p, m, &m.marks)?;
         (i.is_in() == is_in && i.on_timeline() == on_timeline).then_some(i.frame())
     }
 
@@ -3819,7 +3820,7 @@ impl Workspace {
             timeline: p.checked_out_timeline().map(str::to_owned),
             compound_depth: p.compound_path.len(),
             at,
-            clip: vidcut_edit::ops::beside::clip_at_playhead(p, at),
+            clip: lookup::beside::clip_at_playhead(p, at),
         }) else {
             self.timeline.follow_key = None;
             return;

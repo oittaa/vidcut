@@ -5,6 +5,7 @@ use vidcut_av::models;
 use super::dialog;
 use super::export::Ask;
 use super::workspace::{Workspace, dim};
+use crate::bridge;
 
 #[derive(Debug, Clone)]
 struct VoiceEntry {
@@ -44,7 +45,7 @@ pub(super) struct VoicesUi {
 }
 
 impl VoicesUi {
-    pub(super) fn open_list(&mut self, live: &crate::live::Handle, ctx: &egui::Context) {
+    pub(super) fn open_list(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
         self.open = true;
         self.error = None;
         self.need_download =
@@ -54,7 +55,7 @@ impl VoicesUi {
 
     pub(super) fn open_save(
         &mut self,
-        live: &crate::live::Handle,
+        live: &bridge::Bridge,
         ctx: &egui::Context,
         person: String,
         name: String,
@@ -72,7 +73,7 @@ impl VoicesUi {
         self.refresh(live, ctx);
     }
 
-    fn refresh(&mut self, live: &crate::live::Handle, ctx: &egui::Context) {
+    fn refresh(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
         self.loading = Some(Ask::send(live, ctx, "voices.list", json!({})));
     }
 }

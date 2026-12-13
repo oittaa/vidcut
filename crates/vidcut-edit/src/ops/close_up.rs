@@ -2,7 +2,8 @@ use vidcut_project::analysis::Found;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Picture, Project, Subject, TrackKind};
 
-use super::{Placed, place, track_above, tracks, unlocked};
+use super::{Placed, place, track_above, tracks};
+use vidcut_project::lookup::unlocked;
 
 const SECONDS: f64 = 5.0;
 const NO_FACE_ZOOM: f64 = 2.0;

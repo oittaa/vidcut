@@ -5,10 +5,10 @@ use std::path::Path;
 use crate::values;
 use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
-use vidcut_project::model::TrackView;
+use vidcut_project::lookup;
 use vidcut_project::model::{
     Clip, ClipAudio, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
-    TimelineSettings, TrackKind,
+    TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::time::Rational;
 
@@ -447,7 +447,7 @@ pub fn lacking(p: &Project, media: &str) -> Option<String> {
 fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     let mut ids = HashSet::new();
     let layers = &p.settings.node_stack_layers;
-    let most = crate::ops::grade::NODE_STACK_LAYERS;
+    let most = lookup::grade::NODE_STACK_LAYERS;
     if layers.is_empty() || layers.len() > most || layers.iter().any(|n| n.trim().is_empty()) {
         v.push(format!(
             "the project needs 1 to {most} named node stack layers"
@@ -456,12 +456,12 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     if p.settings.apply_keys == vidcut_project::model::ApplyKeys::CurrentFrame {
         v.push("apply_keys is `none`, `source_timecode` or `start_frames`".into());
     }
-    let preserved = crate::ops::grade::PRESERVED_NODES;
+    let preserved = lookup::grade::PRESERVED_NODES;
     if p.settings.preserve_nodes > preserved {
         v.push(format!("preserve_nodes is from 0 to {preserved}"));
     }
     let names = &p.settings.version_names;
-    if names.len() > crate::ops::grade_versions::VERSION_NAMES {
+    if names.len() > lookup::grade_versions::VERSION_NAMES {
         v.push(format!("{} version names", names.len()));
     }
     if names.iter().any(|n| n.is_empty() || n.trim() != n) {
@@ -533,7 +533,7 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
         }
     }
     for (person, color) in &p.speakers.colors {
-        if let Err(e) = crate::ops::subtitles::checked_color(Some(color), "person's") {
+        if let Err(e) = lookup::subtitles::checked_color(Some(color), "person's") {
             v.push(format!("{person}: {}", e.message));
         }
     }
@@ -641,7 +641,7 @@ fn heads<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
         if p.subtitles[..i].iter().any(|o| o.shown) && t.shown {
             v.push(format!("{} is shown with another subtitle track", t.id));
         }
-        if let Err(e) = crate::ops::subtitles::checked_style(&t.style) {
+        if let Err(e) = lookup::subtitles::checked_style(&t.style) {
             v.push(format!("{}: {}", t.id, e.message));
         }
         let mut prev = None;

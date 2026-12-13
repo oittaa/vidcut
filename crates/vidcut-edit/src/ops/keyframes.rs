@@ -3,8 +3,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use super::locate;
-use vidcut_commands::{KeyPicks, KeyScale, KeySkew};
+use vidcut_commands::{KeyPicks, KeyScale};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{GAIN, PAN};
@@ -13,10 +12,13 @@ use vidcut_project::keyframes::{
     PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
     tilt, value_limits,
 };
+use vidcut_project::lookup;
+use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
+use vidcut_project::lookup::locate;
 use vidcut_project::model::{
     Clip, ClipAudio, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
-    Gradient, Handle, Inside, KeyParam, KeyRepeat, KeyStep, KeyValue, Keyframe, LowerThirdLine,
-    Picture, Project, Title, TitleKind,
+    Gradient, Handle, Inside, KeyParam, KeyRepeat, KeySkew, KeyStep, KeyValue, Keyframe,
+    LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -1015,13 +1017,6 @@ impl Shape {
     }
 }
 
-pub fn takes_shape(param: KeyParam) -> bool {
-    !matches!(
-        param.on_line().0,
-        KeyParam::Anchor | KeyParam::TextPosition | KeyParam::Speed | KeyParam::RetimeFrame
-    )
-}
-
 pub fn shape(p: &mut Project, id: &str, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
     let ids = [id.to_string()];
     for (param, frames) in picks {
@@ -1168,56 +1163,6 @@ fn first_time(whole: &Clip, picks: &[ChosenKeys]) -> Option<i64> {
                 .collect::<Vec<_>>()
         })
         .min()
-}
-
-pub fn skew_point(skew: &KeySkew, t: f64, val: f64) -> [f64; 2] {
-    let tw = skew.from_t[1] - skew.from_t[0];
-    let vh = skew.from_v[1] - skew.from_v[0];
-    let u = (t - skew.from_t[0]) / tw;
-    let v = (val - skew.from_v[0]) / vh;
-    let [tl, tr, bl, br] = skew.corners;
-    let w_tl = (1.0 - u) * v;
-    let w_tr = u * v;
-    let w_bl = (1.0 - u) * (1.0 - v);
-    let w_br = u * (1.0 - v);
-    [
-        w_tl * tl[0] + w_tr * tr[0] + w_bl * bl[0] + w_br * br[0],
-        w_tl * tl[1] + w_tr * tr[1] + w_bl * bl[1] + w_br * br[1],
-    ]
-}
-
-pub fn skew_handle(
-    skew: &KeySkew,
-    t: f64,
-    val: f64,
-    h: Handle,
-    out: bool,
-    keep_value: bool,
-) -> Handle {
-    let tw = skew.from_t[1] - skew.from_t[0];
-    let vh = skew.from_v[1] - skew.from_v[0];
-    let u = (t - skew.from_t[0]) / tw;
-    let v = (val - skew.from_v[0]) / vh;
-    let [tl, tr, bl, br] = skew.corners;
-    let dpt_du = v * (tr[0] - tl[0]) + (1.0 - v) * (br[0] - bl[0]);
-    let dpv_du = v * (tr[1] - tl[1]) + (1.0 - v) * (br[1] - bl[1]);
-    let dpt_dv = (1.0 - u) * (tl[0] - bl[0]) + u * (tr[0] - br[0]);
-    let dpv_dv = (1.0 - u) * (tl[1] - bl[1]) + u * (tr[1] - br[1]);
-    let du = h.frames / tw;
-    let dv = h.value / vh;
-    let frames = dpt_du * du + dpt_dv * dv;
-    Handle {
-        frames: if out {
-            frames.max(0.0)
-        } else {
-            frames.min(0.0)
-        },
-        value: if keep_value {
-            h.value
-        } else {
-            dpv_du * du + dpv_dv * dv
-        },
-    }
 }
 
 fn valid_skew(skew: &KeySkew) -> Result<()> {
@@ -1594,7 +1539,7 @@ fn named((v, text): Held) -> String {
 fn holds(p: &Project, id: &str, text: bool) -> bool {
     match text {
         true => p.clip(id).is_some_and(|c| c.title.is_some()),
-        false => p.cue(id).is_some() || p.clip(id).is_some_and(super::picture::has_picture),
+        false => p.cue(id).is_some() || p.clip(id).is_some_and(lookup::picture::has_picture),
     }
 }
 
@@ -1633,7 +1578,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
         }
         return Ok((t.as_picture(), c.clone()));
     }
-    if !super::picture::has_picture(c) {
+    if !lookup::picture::has_picture(c) {
         return Err(Error::invalid(format!("{id} has no picture")));
     }
     Ok((

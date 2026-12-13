@@ -1,38 +1,28 @@
 use crate::threads::Work;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use vidcut_commands::{
-    Edge, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany, ProjectCommand,
-    Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
+    EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany, ProjectCommand, Request,
+    Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
 };
-use vidcut_core::editor::compound_context;
-use vidcut_core::editor::media_context;
-use vidcut_core::editor::resolve_any_clip;
-use vidcut_core::editor::resolve_clip;
-use vidcut_core::editor::resolve_cue;
-use vidcut_core::editor::source_context;
-use vidcut_edit::ops::filmstrip;
+use vidcut_core::editor::{
+    compound_context, media_context, resolve_any_clip, resolve_clip, resolve_cue, source_context,
+};
 use vidcut_edit::ops::match_frame;
 use vidcut_plan::render;
-use vidcut_project::Error;
-use vidcut_project::Result;
-use vidcut_project::model::Generator;
-use vidcut_project::model::GeneratorKind;
-use vidcut_project::model::Marks;
-use vidcut_project::time::DurationSpec;
-use vidcut_project::time::Rational;
-use vidcut_project::time::TimeContext;
-use vidcut_project::time::TimeSpec;
-use vidcut_project::time::format_timecode;
+use vidcut_project::model::{Generator, GeneratorKind, Marks};
+use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
+use vidcut_project::{Error, Result};
 
 use super::helpers::*;
 use super::player;
 use super::snapshot;
 use super::*;
+use vidcut_project::lookup;
+use vidcut_project::lookup::filmstrip;
+use vidcut_project::model::Edge;
 
 impl Live {
     pub(super) fn refresh_source(&mut self) -> Option<u64> {
@@ -78,7 +68,7 @@ impl Live {
             }
         }
         if let Some(g) = &mut self.source_generator {
-            g.frames = vidcut_edit::ops::titles::default_length(p);
+            g.frames = lookup::titles::default_length(p);
             g.marks.mark_in = g.marks.mark_in.filter(|&i| i < g.frames);
             g.marks.mark_out = g.marks.mark_out.filter(|&o| o <= g.frames);
         }
@@ -1193,7 +1183,7 @@ impl Live {
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let id = vidcut_edit::ops::timelines::find(p, query)?;
+        let id = lookup::timelines::find(p, query)?;
         let key = format!("tl:{id}");
         let position = match at {
             Some(t) => {
@@ -1234,7 +1224,7 @@ impl Live {
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let frames = vidcut_edit::ops::titles::default_length(p);
+        let frames = lookup::titles::default_length(p);
         let marks = Marks::default();
         let position = match at {
             Some(t) => Some(source_context(p, frames, &marks, Some(0)).resolve_from(t, 0)?),
@@ -1594,8 +1584,8 @@ impl Live {
     pub(super) fn grid_angles(&self) -> u32 {
         self.project.as_ref().map_or(0, |o| {
             let p = o.project();
-            vidcut_edit::multicam::multicam_at(p, self.player.position(TIMELINE))
-                .and_then(|c| vidcut_edit::multicam::angle_count(p, c))
+            lookup::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| lookup::multicam::angle_count(p, c))
                 .unwrap_or(0)
         })
     }
@@ -1607,7 +1597,7 @@ impl Live {
     pub(super) fn held_now(&self) -> Option<String> {
         self.project.as_ref().and_then(|o| {
             let p = o.project();
-            vidcut_edit::multicam::multicam_at(p, self.player.position(TIMELINE))
+            lookup::multicam::multicam_at(p, self.player.position(TIMELINE))
                 .and_then(|c| c.compound.clone())
         })
     }

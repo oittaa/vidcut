@@ -1,28 +1,27 @@
 use std::time::Duration;
 
+use crate::bridge::sync_clips_files;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
 use vidcut_av::player::{Config, PacedOutput, Player};
-use vidcut_edit::multicam::{
-    SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
-    sync_clips_files,
-};
 use vidcut_plan::render::{RenderPlan, places_sound};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
 
-use super::dialog;
 use super::export::Ask;
 use super::pool::elide;
 use super::shortcuts::{owner, take};
 use super::sync_bin::Film;
-use super::theme;
 use super::viewer::{ACTIVE_ANGLE, GridCell, grid_pictures};
 use super::workspace::{Workspace, dim, fit};
+use super::{dialog, theme};
+use vidcut_project::lookup::multicam::{
+    SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
+};
 
 const WINDOW: super::window::Separate = super::window::Separate {
     title: "Sync Clips",

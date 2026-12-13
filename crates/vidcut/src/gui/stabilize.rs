@@ -6,6 +6,7 @@ use super::dialog;
 use super::inspector::{label, switched_group};
 use super::workspace::Workspace;
 use crate::gui::number::Number;
+use vidcut_project::lookup;
 
 const NAME: &str = "Stabilization";
 
@@ -27,7 +28,7 @@ fn of(p: &Project, id: &str) -> Stabilization {
 fn takes(p: &Project, id: &str) -> bool {
     p.find_clip(id).is_some_and(|(ti, ci)| {
         let c = p.tracks.at(ti).clips.at(ci);
-        vidcut_edit::ops::picture::steadies(p, ti, c).is_ok()
+        lookup::picture::steadies(p, ti, c).is_ok()
     })
 }
 

@@ -7,15 +7,12 @@ mod suite {
     use super::super::qualifiers::{qualified, qualifier_changes};
     use super::super::wheels::usual;
     use serde_json::json;
-    use vidcut_project::model::Corrector;
-    use vidcut_project::model::Grade;
-    use vidcut_project::model::GradeLink;
-    use vidcut_project::model::GradeNode;
-    use vidcut_project::model::GradeTool;
-    use vidcut_project::model::Qualifier;
-    use vidcut_project::model::QualifierMode;
-    use vidcut_project::model::QualifierStroke;
+    use vidcut_project::model::{
+        Corrector, Grade, GradeLink, GradeNode, GradeTool, Qualifier, QualifierMode,
+        QualifierStroke,
+    };
 
+    use vidcut_project::lookup::grade::GradeOf;
     use vidcut_project::model::AutoColor;
 
     #[test]
@@ -287,7 +284,6 @@ mod suite {
         use super::super::model::{Graded, LANDING};
         use super::super::palettes::graded_is_stale;
         use std::time::{Duration, Instant};
-        use vidcut_edit::ops::grade::GradeOf;
         use vidcut_project::model::{GradeKey, GradeKeyKind, KeyInput, KeyOutput};
 
         let mut stored = Grade::usual([1920.0, 1080.0]);

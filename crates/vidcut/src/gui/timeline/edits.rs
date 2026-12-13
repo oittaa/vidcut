@@ -1,11 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use vidcut_commands::Edge;
-use vidcut_edit::ops::{self};
+use vidcut_commands::Request;
 use vidcut_project::model::Project;
 
+use crate::bridge;
+use crate::gui::workspace;
+
 use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};
+use vidcut_project::model::Edge;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Ripple {
@@ -30,21 +33,6 @@ impl Ripple {
             Self::Off => params["ripple"] = json!(false),
             Self::Across => params["across"] = json!(true),
         }
-    }
-
-    fn trim(self, p: &mut Project, id: &str, edge: Edge, by: i64) -> vidcut_project::Result<()> {
-        match self {
-            Self::Setting => ops::trim(p, id, edge, by, None),
-            Self::Off => ops::trim(p, id, edge, by, Some(false)),
-            Self::Across => ops::trim_across(p, &[(id.to_string(), edge)], shift(edge, by)),
-        }
-    }
-}
-
-fn shift(edge: Edge, by: i64) -> i64 {
-    match edge {
-        Edge::Tail => by,
-        Edge::Head => -by,
     }
 }
 
@@ -121,34 +109,6 @@ impl Cut {
             Self::Head(_) => Some(Edge::Head),
             _ => None,
         }
-    }
-
-    pub fn apply(
-        &self,
-        p: &mut Project,
-        by: i64,
-        alone: bool,
-        ripple: Ripple,
-    ) -> vidcut_project::Result<()> {
-        if let Some(c) = self.as_trim(ripple) {
-            return c.apply(p, by, alone, ripple);
-        }
-        let freed = match self {
-            Self::Roll(id) => ops::linked::touching(p, id),
-            Self::Tail(id) | Self::Head(id) | Self::GapTail(id) | Self::GapHead(id) => {
-                vec![id.clone()]
-            }
-            Self::Audio(_) | Self::AudioHead(_) => Vec::new(),
-        };
-        ops::linked::apart(p, alone, &freed, |p| match self {
-            Self::Roll(id) => ops::roll(p, id, Edge::Tail, by),
-            Self::Audio(id) => ops::audio_roll(p, id, Edge::Tail, by),
-            Self::AudioHead(id) => ops::audio_roll(p, id, Edge::Head, by),
-            Self::Tail(id) => ripple.trim(p, id, Edge::Tail, by),
-            Self::Head(id) => ripple.trim(p, id, Edge::Head, by),
-            Self::GapTail(id) => ops::roll(p, id, Edge::Tail, by),
-            Self::GapHead(id) => ops::roll(p, id, Edge::Head, by),
-        })
     }
 
     pub fn command(&self, by: i64, ripple: Ripple) -> Value {
@@ -336,24 +296,19 @@ pub fn apply_all(
     alone: bool,
     ripple: Ripple,
 ) -> vidcut_project::Result<()> {
-    let Some(groups) = frames(trims, ripple) else {
-        for (_, c, by) in trims {
-            c.apply(p, *by, alone, ripple)?;
+    let command = |mut c: Value| {
+        let method = c["method"].as_str().unwrap_or_default().to_string();
+        if alone {
+            workspace::alone(&method, &mut c["params"]);
         }
-        return Ok(());
+        Request::from_parts(&method, Some(c["params"].take())).map_err(vidcut_project::Error::usage)
     };
-    for g in groups {
-        let edges = edges(&g);
-        let ids: Vec<String> = edges.iter().map(|(x, _)| x.clone()).collect();
-        let (_, c, by) = g[0];
-        let by = shift(c.edge().unwrap_or(Edge::Tail), *by);
-        ops::linked::apart(p, alone, &ids, |p| ops::trim_across(p, &edges, by))?;
-    }
-    Ok(())
+    let commands = commands(trims, ripple).into_iter().map(command);
+    bridge::preview(p, &commands.collect::<Result<Vec<_>, _>>()?)
 }
 
-pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
-    let commands: Vec<Value> = match frames(trims, ripple) {
+fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Value> {
+    match frames(trims, ripple) {
         Some(groups) => groups
             .iter()
             .map(|g| {
@@ -374,7 +329,11 @@ pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
             .filter(|(.., by)| *by != 0)
             .map(|(_, c, by)| c.command(*by, ripple))
             .collect(),
-    };
+    }
+}
+
+pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
+    let commands = commands(trims, ripple);
     let edits = trims.iter().filter(|(.., by)| *by != 0).count();
     match commands.len() {
         0 => None,
