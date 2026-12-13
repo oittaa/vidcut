@@ -93,6 +93,7 @@
     - The native window has its own copy of the plugin. The sound goes on while the window waits.
   - vidcut: the delay of an audio plugin on a clip or an audio track is compensated, also after the plugin changes its delay during playback.
   - vidcut: the main input and the main output of an audio plugin must take the channels of the track. Else the plugin bypasses with a warning.
+    - On a mono track, a stereo-only plugin gets the mono sound on both sides, and the track gets the mean of them.
     - The other inputs, for example a sidechain, get silence. The other outputs are not heard.
   - vidcut: Controls on a plugin opens the floating plugin window with parameters, Reset, On/Off and native Plugin UI when supported.
     - The window shows the values that the plugin has now. A read-only value has no slider.

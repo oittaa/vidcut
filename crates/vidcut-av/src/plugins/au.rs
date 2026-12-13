@@ -340,7 +340,7 @@ mod mac {
             channels: 2,
             max_block: 512,
         };
-        inst.ports(&setup)?;
+        inst.ports(&setup, setup.channels)?;
         inst.activate(&setup)?;
         Ok(PluginInfo {
             format: PluginFormat::Au,
@@ -486,7 +486,7 @@ mod mac {
     }
 
     impl Abi for AuInstance {
-        fn ports(&mut self, setup: &Setup) -> Result<Ports> {
+        fn ports(&mut self, setup: &Setup, channels: usize) -> Result<Ports> {
             let asbd = AudioStreamBasicDescription {
                 sample_rate: setup.rate,
                 format_id: K_AUDIO_FORMAT_LINEAR_PCM,
@@ -496,7 +496,7 @@ mod mac {
                 bytes_per_packet: 4,
                 frames_per_packet: 1,
                 bytes_per_frame: 4,
-                channels_per_frame: setup.channels as u32,
+                channels_per_frame: channels as u32,
                 bits_per_channel: 32,
                 reserved: 0,
             };
@@ -505,19 +505,18 @@ mod mac {
                 .all(|scope| self.set_property(K_AUDIO_UNIT_PROP_STREAM_FORMAT, scope, &asbd));
             if !taken {
                 return Err(Error::Invalid(format!(
-                    "the plugin does not take {} channel(s)",
-                    setup.channels
+                    "the plugin does not take {channels} channel(s)"
                 )));
             }
+            self.input.channels = vec![vec![0.0; setup.max_block]; channels];
             Ok(Ports {
-                inputs: vec![setup.channels],
-                outputs: vec![setup.channels],
+                inputs: vec![channels],
+                outputs: vec![channels],
             })
         }
 
         fn activate(&mut self, setup: &Setup) -> Result<()> {
             self.rate = setup.rate;
-            self.input.channels = vec![vec![0.0; setup.max_block]; setup.channels];
             let callback = AURenderCallbackStruct {
                 input_proc: render_input,
                 input_proc_ref_con: self.input.as_mut() as *mut InputState as *mut c_void,

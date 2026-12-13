@@ -2085,9 +2085,9 @@ impl Vst3Instance {
 }
 
 impl Abi for Vst3Instance {
-    fn ports(&mut self, setup: &Setup) -> Result<Ports> {
-        let taken = self.arrange(speaker_arrangement(setup.channels as u16))
-            || (setup.channels == 1 && self.arrange(1 << 2));
+    fn ports(&mut self, _setup: &Setup, channels: usize) -> Result<Ports> {
+        let taken = self.arrange(speaker_arrangement(channels as u16))
+            || (channels == 1 && self.arrange(1 << 2));
         let [inputs, outputs] = [K_INPUT, K_OUTPUT].map(|direction| {
             let buses = self.arrangements(direction);
             for i in 0..buses.len() as i32 {
@@ -2100,7 +2100,7 @@ impl Abi for Vst3Instance {
             }
             (buses.into_iter().enumerate())
                 .map(|(i, speakers)| match i {
-                    0 if taken => setup.channels,
+                    0 if taken => channels,
                     _ => speakers.count_ones() as usize,
                 })
                 .collect()

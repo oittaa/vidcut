@@ -737,10 +737,10 @@ fn event_lists(events: &mut Vec<ClapEventParamValue>) -> (ClapInputEvents, ClapO
 }
 
 impl Abi for ClapInstance {
-    fn ports(&mut self, setup: &Setup) -> Result<Ports> {
-        let channels = setup.channels as u32;
-        if self.main_channels() != [Some(setup.channels); 2] && !self.select_config(channels) {
-            self.request_channels(channels);
+    fn ports(&mut self, _setup: &Setup, channels: usize) -> Result<Ports> {
+        let count = channels as u32;
+        if self.main_channels() != [Some(channels); 2] && !self.select_config(count) {
+            self.request_channels(count);
         }
         Ok(Ports {
             inputs: self.read_ports(true),

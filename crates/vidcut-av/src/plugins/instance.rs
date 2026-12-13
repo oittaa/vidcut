@@ -83,7 +83,7 @@ impl Planes {
 }
 
 pub(crate) trait Abi {
-    fn ports(&mut self, setup: &Setup) -> Result<Ports>;
+    fn ports(&mut self, setup: &Setup, channels: usize) -> Result<Ports>;
     fn activate(&mut self, setup: &Setup) -> Result<()>;
     fn deactivate(&mut self);
     fn clear(&mut self);
@@ -164,21 +164,30 @@ impl Instance {
     }
 
     fn lay_out(&mut self) -> Result<()> {
-        let ports = self.abi.ports(&self.setup)?;
+        let ports = match self.fit(self.setup.channels) {
+            Err(why) if self.setup.channels == 1 => self.fit(2).map_err(|_| why)?,
+            ports => ports?,
+        };
+        self.ins = Planes::new(ports.inputs, self.setup.max_block);
+        self.outs = Planes::new(ports.outputs, self.setup.max_block);
+        Ok(())
+    }
+
+    fn fit(&mut self, channels: usize) -> Result<Ports> {
+        let ports = self.abi.ports(&self.setup, channels)?;
         let want = self.setup.channels;
+        let fits = |main: usize| main == want || (main == 2 && want == 1);
         let (Some(&takes), Some(&gives)) = (ports.inputs.first(), ports.outputs.first()) else {
             return Err(Error::Invalid(
                 "the plugin does not take sound in and give it back".into(),
             ));
         };
-        if takes != want || gives != want {
+        if !fits(takes) || !fits(gives) {
             return Err(Error::Invalid(format!(
                 "the plugin takes {takes} channel(s) and gives {gives}, the track has {want}"
             )));
         }
-        self.ins = Planes::new(ports.inputs, self.setup.max_block);
-        self.outs = Planes::new(ports.outputs, self.setup.max_block);
-        Ok(())
+        Ok(ports)
     }
 
     fn start(&mut self) -> Result<()> {
@@ -346,11 +355,12 @@ impl Instance {
         if frames > self.setup.max_block {
             return Err(Error::Invalid("audio block too long".into()));
         }
-        for (c, plane) in self.ins.data.iter_mut().enumerate() {
+        let main = self.ins.ports[0];
+        for (p, plane) in self.ins.data.iter_mut().enumerate() {
             let plane = &mut plane[..frames];
-            if c < channels {
+            if p < main {
                 for (s, frame) in plane.iter_mut().zip(interleaved.chunks_exact(channels)) {
-                    *s = frame[c];
+                    *s = frame[p % channels];
                 }
             } else {
                 plane.fill(0.0);
@@ -360,8 +370,12 @@ impl Instance {
             plane[..frames].fill(0.0);
         }
         if self.abi.process(&mut self.ins, &mut self.outs, frames) {
-            for (c, plane) in self.outs.data[..channels].iter().enumerate() {
-                for (&s, frame) in plane.iter().zip(interleaved.chunks_exact_mut(channels)) {
+            let main = &self.outs.data[..self.outs.ports[0]];
+            let sides = (main.len() / channels) as f32;
+            for c in 0..channels {
+                for (f, frame) in interleaved.chunks_exact_mut(channels).enumerate() {
+                    let sum: f32 = main[c..].iter().step_by(channels).map(|p| p[f]).sum();
+                    let s = sum / sides;
                     frame[c] = if s.is_finite() { s } else { 0.0 };
                 }
             }
