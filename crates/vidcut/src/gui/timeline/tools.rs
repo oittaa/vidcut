@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::{Value, json};
-use vidcut_edit::ops::{self, Edge, furthest};
-use vidcut_edit::request::{Detect, Page};
+use vidcut_commands::{Edge, Page};
+use vidcut_edit::ops::{self, furthest};
 use vidcut_project::analysis;
 use vidcut_project::model::{Project, TrackKind};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::shortcuts::Action;
+use vidcut_project::speech::Detect;
 
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side, TrackRef};
@@ -550,8 +551,8 @@ fn slip_heard(
         q.tracks.clip_mut(ti, ci).start += room;
     }
     let (edge, dir) = match speed > 0.0 {
-        true => (ops::Edge::Head, -1),
-        false => (ops::Edge::Tail, 1),
+        true => (vidcut_commands::Edge::Head, -1),
+        false => (vidcut_commands::Edge::Tail, 1),
     };
     let grows = |k: i64| ops::trim(&mut q.clone(), &c.id, edge, dir * k, Some(false)).is_ok();
     let k = furthest(0, 1, grows);
@@ -1226,7 +1227,7 @@ impl Workspace {
     }
 
     pub fn dynamic_trim_request(&mut self, r: crate::live::DynamicTrim, now: f64) {
-        use vidcut_edit::request::DynamicTrimMode;
+        use vidcut_commands::DynamicTrimMode;
         if let Some(mode) = r.mode {
             self.timeline.options.dynamic_mode = match mode {
                 DynamicTrimMode::Slip => DynamicMode::Slip,

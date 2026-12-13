@@ -981,7 +981,7 @@ impl Workspace {
         self.inspector.audio_track = next;
         self.inspector.mixer_seen = self.mixer.selected.clone();
         self.mixer.picked_track = None;
-        self.show_panel(vidcut_edit::request::GuiPanel::Inspector, ctx);
+        self.show_panel(vidcut_commands::GuiPanel::Inspector, ctx);
         Ok(())
     }
 

@@ -5353,6 +5353,7 @@ dependencies = [
  "toml",
  "tracing",
  "vidcut-av",
+ "vidcut-commands",
  "vidcut-core",
  "vidcut-edit",
  "vidcut-plan",
@@ -5413,6 +5414,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcut-commands"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "vidcut-project",
+]
+
+[[package]]
 name = "vidcut-core"
 version = "0.1.0"
 dependencies = [
@@ -5421,6 +5432,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vidcut-commands",
  "vidcut-edit",
  "vidcut-plan",
  "vidcut-project",
@@ -5436,6 +5448,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "vidcut-commands",
  "vidcut-project",
 ]
 

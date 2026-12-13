@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use super::protocol::method_params;
-use super::*;
+use crate::protocol::method_params;
+use crate::*;
 
 #[test]
 fn an_unknown_method_names_the_method() {
@@ -18,14 +18,14 @@ fn keyframes_parses_as_a_panel() {
     .unwrap();
     assert_eq!(
         request,
-        Request::GuiShow {
+        Request::Window(WindowCommand::GuiShow {
             panel: GuiPanel::Keyframes,
             track: None,
             insert: None,
             clip: None,
             plugin: None,
             native: None,
-        }
+        })
     );
 }
 
@@ -65,18 +65,18 @@ fn an_empty_search_list_is_a_parameter() {
         Request::from_parts("media.relink", Some(serde_json::json!({ "search": [] }))).unwrap();
     assert_eq!(
         request,
-        Request::MediaRelink {
+        Request::Media(MediaCommand::MediaRelink {
             media: None,
             path: None,
             search: Vec::new(),
-        }
+        })
     );
 }
 
 #[test]
 fn null_params_are_missing_params() {
     let request = Request::from_parts("project.get", Some(serde_json::Value::Null)).unwrap();
-    assert_eq!(request, Request::ProjectGet {});
+    assert_eq!(request, Request::Project(ProjectCommand::ProjectGet {}));
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn viewer_set_reads_a_count_without_a_mode() {
     .unwrap();
     assert_eq!(
         r,
-        Request::ViewerSet {
+        Request::Window(WindowCommand::ViewerSet {
             mode: None,
             display: Some(TimecodeDisplay::Timer1),
             reset_timer1: false,
@@ -150,7 +150,7 @@ fn viewer_set_reads_a_count_without_a_mode() {
             tracks: None,
             multicam_grid: None,
             multicam_page: None,
-        }
+        })
     );
 }
 
@@ -163,14 +163,14 @@ fn viewer_guides_round_trips() {
     .unwrap();
     assert!(matches!(
         request,
-        Request::ViewerGuides {
+        Request::Window(WindowCommand::ViewerGuides {
             enabled: None,
             framing: Some(vidcut_project::preferences::Framing::Social9_16),
             extents: None,
             action: None,
             title: None,
             center: Some(true),
-        }
+        })
     ));
     let back = serde_json::to_value(&request).unwrap();
     assert_eq!(back["method"], "viewer.guides");
@@ -184,14 +184,14 @@ fn viewer_guides_with_no_fields_is_empty() {
     let request = Request::from_parts("viewer.guides", Some(serde_json::json!({}))).unwrap();
     assert!(matches!(
         request,
-        Request::ViewerGuides {
+        Request::Window(WindowCommand::ViewerGuides {
             enabled: None,
             framing: None,
             extents: None,
             action: None,
             title: None,
             center: None,
-        }
+        })
     ));
 }
 
@@ -201,23 +201,29 @@ fn gui_only_reads_video_only() {
         Request::from_parts("gui.only", Some(serde_json::json!({ "video_only": true }))).unwrap();
     assert_eq!(
         request,
-        Request::GuiOnly {
+        Request::Window(WindowCommand::GuiOnly {
             video_only: Some(true),
             audio_only: None,
-        }
+        })
     );
 }
 
 #[test]
 fn viewer_overlay_with_no_field_toggles() {
     let request = Request::from_parts("gui.viewer_overlay", Some(serde_json::json!({}))).unwrap();
-    assert_eq!(request, Request::GuiViewerOverlay { on: None });
+    assert_eq!(
+        request,
+        Request::Window(WindowCommand::GuiViewerOverlay { on: None })
+    );
 }
 
 #[test]
 fn fast_review_with_no_field_toggles() {
     let request = Request::from_parts("player.fast_review", Some(serde_json::json!({}))).unwrap();
-    assert_eq!(request, Request::PlayerFastReview { on: None });
+    assert_eq!(
+        request,
+        Request::Window(WindowCommand::PlayerFastReview { on: None })
+    );
 }
 
 #[test]
@@ -229,9 +235,9 @@ fn viewer_frame_sets_full_screen() {
     .unwrap();
     assert_eq!(
         request,
-        Request::ViewerFrame {
+        Request::Window(WindowCommand::ViewerFrame {
             mode: ViewerFrame::FullScreen,
-        }
+        })
     );
 }
 
@@ -244,9 +250,9 @@ fn viewer_frame_sets_the_enhanced_viewer() {
     .unwrap();
     assert_eq!(
         request,
-        Request::ViewerFrame {
+        Request::Window(WindowCommand::ViewerFrame {
             mode: ViewerFrame::Enhanced,
-        }
+        })
     );
 }
 
@@ -378,7 +384,9 @@ fn gui_timeline_viewer_background_round_trips_all_modes() {
         let params = serde_json::json!({ "viewer_background": wire });
         let request = Request::from_parts("gui.timeline", Some(params.clone())).unwrap();
         match &request {
-            Request::GuiTimeline(opts) => assert_eq!(opts.viewer_background, Some(expected)),
+            Request::Window(WindowCommand::GuiTimeline(opts)) => {
+                assert_eq!(opts.viewer_background, Some(expected))
+            }
             other => panic!("unexpected request: {other:?}"),
         }
         let out = serde_json::to_value(&request).unwrap();

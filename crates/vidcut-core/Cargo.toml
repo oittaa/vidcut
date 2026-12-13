@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
+vidcut-commands.workspace = true
 vidcut-edit.workspace = true
 serde.workspace = true
 serde_json.workspace = true

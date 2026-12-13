@@ -1,6 +1,7 @@
 use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
 
+use vidcut_commands::WindowCommand;
 use vidcut_project::model::Marker;
 
 #[test]
@@ -95,7 +96,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
 fn project_set_applies_plain_options() {
     use super::media::project_set;
     use crate::test_support::FakeEnv;
-    use vidcut_edit::request::ProjectSet;
+    use vidcut_commands::ProjectSet;
     use vidcut_project::model::{LoudnessScale, Project, Scaling, Settings};
 
     let mut p = Project::new(Settings::default());
@@ -153,7 +154,7 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
 fn project_set_rejects_fps_change_when_timelines_exist() {
     use super::media::project_set;
     use crate::test_support::FakeEnv;
-    use vidcut_edit::request::ProjectSet;
+    use vidcut_commands::ProjectSet;
     use vidcut_project::model::{Project, Settings};
     use vidcut_project::time::Rational;
 
@@ -179,7 +180,7 @@ fn project_set_rejects_fps_change_when_timelines_exist() {
 fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap().to_string();
@@ -212,7 +213,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
 fn media_marks_on_timeline_undo_and_sync_nested() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap().to_string();
@@ -268,7 +269,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
 fn edit_paste_exact_tracks_ignores_auto_select_off() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let c = f.append("m1", 0, 30);
@@ -408,7 +409,7 @@ fn edit_paste_with_at_and_duration_trims_to_range() {
 fn edit_cut_range_across_respects_position_lock_and_lift() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::Envelope;
+    use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, false)]);
     f.append("m1", 0, 60);
@@ -461,7 +462,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
 fn project_and_timeline_resize_filter_round_trip() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
     use vidcut_project::model::ResizeFilter;
 
     let mut f = Fixture::new(&[(4.0, false)]);
@@ -491,7 +492,7 @@ fn project_and_timeline_resize_filter_round_trip() {
 fn offline_ref_link_offset_lock_undo_and_unlink() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
     use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true)]);
@@ -577,7 +578,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     use crate::otio::{self, Locations};
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
     use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
@@ -624,7 +625,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
 #[test]
 fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     use serde_json::json;
-    use vidcut_edit::request::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
+    use vidcut_commands::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
 
     let tl = Envelope::from_json(json!({
         "method": "gui.timeline",
@@ -632,7 +633,7 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     }))
     .unwrap();
     match tl.request {
-        Request::GuiTimeline(o) => {
+        Request::Window(WindowCommand::GuiTimeline(o)) => {
             assert_eq!(o.scrollbar_mode, Some(ScrollbarMode::Filmstrip));
             assert_eq!(o.offline_compare, Some(OfflineCompare::Difference));
         }
@@ -645,10 +646,10 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     }))
     .unwrap();
     match wf.request {
-        Request::GuiTimeline(o) => {
+        Request::Window(WindowCommand::GuiTimeline(o)) => {
             assert_eq!(
                 o.waveform_style,
-                Some(vidcut_edit::request::WaveformStyle::Tonal)
+                Some(vidcut_commands::WaveformStyle::Tonal)
             );
         }
         other => panic!("unexpected {other:?}"),
@@ -660,11 +661,11 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     }))
     .unwrap();
     match off.request {
-        Request::GuiOfflineRef {
+        Request::Window(WindowCommand::GuiOfflineRef {
             compare,
             position,
             invert,
-        } => {
+        }) => {
             assert_eq!(compare, Some(OfflineCompare::Mix));
             assert_eq!(position, Some(0.35));
             assert_eq!(invert, Some(true));
@@ -679,10 +680,10 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     .unwrap();
     assert!(matches!(
         show.request,
-        Request::GuiShow {
+        Request::Window(WindowCommand::GuiShow {
             panel: GuiPanel::Offline,
             ..
-        }
+        })
     ));
 }
 
@@ -690,8 +691,8 @@ fn send_req(
     f: &mut crate::test_support::Fixture,
     method: &str,
     params: serde_json::Value,
-) -> vidcut_project::error::Result<vidcut_edit::request::Response> {
-    let req = vidcut_edit::request::Envelope::from_json(serde_json::json!({
+) -> vidcut_project::error::Result<vidcut_commands::Response> {
+    let req = vidcut_commands::Envelope::from_json(serde_json::json!({
         "method": method,
         "params": params
     }))

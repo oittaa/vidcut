@@ -1,0 +1,16 @@
+[package]
+name = "vidcut-commands"
+description = "The commands of vidcut, one list for the GUI, CLI, IPC and MCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vidcut-project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[lints]
+workspace = true

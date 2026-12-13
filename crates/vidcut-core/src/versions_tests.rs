@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::store::Store;
 use crate::test_support::{FakeEnv, Fixture, row};
-use vidcut_edit::request::Envelope;
+use vidcut_commands::Envelope;
 use vidcut_project::model::{Project, Settings};
 
 fn store(dir: &Path) -> Store {

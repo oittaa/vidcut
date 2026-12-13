@@ -3,8 +3,8 @@ use eframe::egui::{
 };
 use eframe::egui::{pos2, vec2};
 use serde_json::json;
+use vidcut_commands::ViewerMode;
 use vidcut_edit::multicam::{SyncRow, sync_rows};
-use vidcut_edit::request::ViewerMode;
 use vidcut_project::model::Project;
 use vidcut_project::time::{Rational, rescale};
 

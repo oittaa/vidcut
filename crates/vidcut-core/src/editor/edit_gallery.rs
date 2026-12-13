@@ -1,7 +1,7 @@
 use serde_json::Value;
 
+use vidcut_commands::{ColorCommand, Request};
 use vidcut_edit::ops;
-use vidcut_edit::request::Request;
 use vidcut_project::error::Result;
 use vidcut_project::model::{PowerGrades, Project};
 
@@ -15,12 +15,12 @@ pub(super) fn try_edit(
     dry_run: bool,
 ) -> Option<Result<Value>> {
     match request {
-        Request::GalleryImport {
+        Request::Color(ColorCommand::GalleryImport {
             paths,
             album,
             with_output_lut,
             output_lut,
-        } => {
+        }) => {
             let paths = paths.to_vec();
             Some(ops::gallery::import_stills(
                 p,

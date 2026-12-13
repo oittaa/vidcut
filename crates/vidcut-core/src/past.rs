@@ -76,7 +76,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use crate::test_support::FakeEnv;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
     use vidcut_project::model::Settings;
 
     fn store(dir: &Path) -> Store {

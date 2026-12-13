@@ -3,9 +3,9 @@ use std::path::Path;
 
 use eframe::egui::{self, Key, Modifiers, RichText, text::LayoutJob};
 use serde_json::{Value, json};
-use vidcut_edit::Request;
-use vidcut_edit::request::{
-    ClipView, OfflineCompare, Page, ScrollbarMode, TimecodeDisplay, ViewerBackground, WaveformStyle,
+use vidcut_commands::{
+    ClipView, OfflineCompare, Page, Request, ScrollbarMode, TimecodeDisplay, ViewerBackground,
+    WaveformStyle,
 };
 use vidcut_project::preferences::ShuttleAudio;
 use vidcut_project::shortcuts::{Action, Keys, Panel, SHORTCUTS};

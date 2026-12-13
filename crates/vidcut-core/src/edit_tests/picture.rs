@@ -1,3 +1,4 @@
+use vidcut_commands::PictureCommand;
 #[test]
 fn picture_analyze_lens_sets_distortion_and_enables_tool() {
     use crate::test_support::Fixture;
@@ -32,7 +33,7 @@ fn picture_analyze_lens_sets_distortion_and_enables_tool() {
 fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
     use crate::test_support::Fixture;
     use serde_json::json;
-    use vidcut_edit::request::{OneOrMany, Request};
+    use vidcut_commands::{OneOrMany, Request};
     use vidcut_project::model::{Composition, Node, Tool};
 
     let mut f = Fixture::new(&[(4.0, false)]);
@@ -43,10 +44,10 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         "method": "keyframes.add",
         "params": { "clips": cid, "param": "distortion", "value": 0.1, "at": "0f" }
     }));
-    let at_five = Request::PictureAnalyzeLens {
+    let at_five = Request::Picture(PictureCommand::PictureAnalyzeLens {
         clips: OneOrMany::One(cid.clone()),
         at: None,
-    };
+    });
     let trimmed = crate::editor::lens_looks(f.editor.project(), &at_five, Some(5));
     assert_eq!(trimmed.len(), 1);
     assert_eq!(trimmed[0].2, 45);

@@ -8,21 +8,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::TryRecvError;
-use vidcut_edit::Envelope;
-use vidcut_edit::Response;
+use vidcut_commands::{
+    DynamicTrimMode, Envelope, GradePalette, GuiPanel, Page, PrimariesView, Response,
+    TimelineOptions, TrimSide,
+};
 use vidcut_edit::ops::ClipSpans;
-use vidcut_edit::request::DynamicTrimMode;
-use vidcut_edit::request::GradeLevel;
-use vidcut_edit::request::GradePalette;
-use vidcut_edit::request::GuiPanel;
-use vidcut_edit::request::Page;
-use vidcut_edit::request::PrimariesView;
-use vidcut_edit::request::TimelineOptions;
-use vidcut_edit::request::TrimSide;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Error;
 use vidcut_project::Project;
 use vidcut_project::Result;
+use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::Title;
 
 use super::render_cache;
@@ -96,7 +91,7 @@ pub enum GuiChange {
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
     Automation(
-        std::collections::BTreeMap<String, vidcut_edit::request::AutomationRow>,
+        std::collections::BTreeMap<String, vidcut_commands::AutomationRow>,
         Option<bool>,
     ),
     MixerVca(Option<bool>),
@@ -106,12 +101,12 @@ pub enum GuiChange {
     Layer(usize),
     Palette(GradePalette),
     Primaries(PrimariesView),
-    Curve(vidcut_edit::request::CurveEdit),
-    CurveMode(vidcut_edit::request::CurveMode),
+    Curve(vidcut_commands::CurveEdit),
+    CurveMode(vidcut_commands::CurveMode),
     CurveSplines(bool),
-    CurveHistogram(vidcut_edit::request::CurveHistogram),
+    CurveHistogram(vidcut_commands::CurveHistogram),
     CurveExpanded(bool),
-    SoftClip(vidcut_edit::request::SoftClipEdit),
+    SoftClip(vidcut_commands::SoftClipEdit),
     Window(usize),
     TrackerFinds(Vec<vidcut_project::model::WindowFind>),
     TrackerFrame(bool),
@@ -123,7 +118,7 @@ pub enum GuiChange {
     QueueJobs(Vec<String>),
     JobDetails(bool),
     Clips(bool),
-    ClipLabel(vidcut_edit::request::ClipLabel),
+    ClipLabel(vidcut_commands::ClipLabel),
     EditJob(Option<String>),
     ShowAllProjects(bool),
     ReviewBeforeUpload(bool),
@@ -133,18 +128,18 @@ pub enum GuiChange {
     Nodes(Vec<String>, bool),
     Element(u8),
     Path(u32),
-    PathTool(vidcut_edit::request::PathTool),
-    EditTool(vidcut_edit::request::EditTool),
+    PathTool(vidcut_commands::PathTool),
+    EditTool(vidcut_commands::EditTool),
     GradeNodes(Vec<u32>, Option<u32>),
     NodeView {
-        zoom: Option<vidcut_edit::request::NodeZoom>,
+        zoom: Option<vidcut_commands::NodeZoom>,
         list: Option<bool>,
         wide: Option<bool>,
     },
     Viewers {
         left: Option<String>,
         right: Option<String>,
-        shown: Option<vidcut_edit::request::Viewers>,
+        shown: Option<vidcut_commands::Viewers>,
     },
     Gallery {
         album: Option<String>,
@@ -171,16 +166,16 @@ pub enum GuiChange {
     ColorGroup(String),
     PageTime(PageTime),
     Keyframes {
-        tab_filter: Option<vidcut_edit::request::KeyframeFilter>,
-        tray_filter: Option<vidcut_edit::request::KeyframeFilter>,
-        params: Option<Vec<vidcut_edit::request::KeyParam>>,
-        ruler: Option<vidcut_edit::request::TimeRulerUnit>,
+        tab_filter: Option<vidcut_commands::KeyframeFilter>,
+        tray_filter: Option<vidcut_commands::KeyframeFilter>,
+        params: Option<Vec<vidcut_project::model::KeyParam>>,
+        ruler: Option<vidcut_commands::TimeRulerUnit>,
         legacy_speed_mode: Option<bool>,
         reset: bool,
     },
     StackedTimelines(StackedTimelinesChange),
     OfflineRef {
-        compare: Option<vidcut_edit::request::OfflineCompare>,
+        compare: Option<vidcut_commands::OfflineCompare>,
         position: Option<f64>,
         invert: Option<bool>,
     },
@@ -200,7 +195,7 @@ pub enum GuiChange {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OfflineRefState {
-    pub compare: vidcut_edit::request::OfflineCompare,
+    pub compare: vidcut_commands::OfflineCompare,
     pub position: f64,
     pub invert: bool,
 }
@@ -208,7 +203,7 @@ pub struct OfflineRefState {
 impl Default for OfflineRefState {
     fn default() -> Self {
         Self {
-            compare: vidcut_edit::request::OfflineCompare::Off,
+            compare: vidcut_commands::OfflineCompare::Off,
             position: 0.5,
             invert: false,
         }
@@ -224,20 +219,20 @@ pub struct PendingReview {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct KeyframesState {
-    pub tab_filter: vidcut_edit::request::KeyframeFilter,
-    pub tray_filter: vidcut_edit::request::KeyframeFilter,
-    pub params: Vec<vidcut_edit::request::KeyParam>,
-    pub ruler: vidcut_edit::request::TimeRulerUnit,
+    pub tab_filter: vidcut_commands::KeyframeFilter,
+    pub tray_filter: vidcut_commands::KeyframeFilter,
+    pub params: Vec<vidcut_project::model::KeyParam>,
+    pub ruler: vidcut_commands::TimeRulerUnit,
     pub legacy_speed_mode: bool,
 }
 
 impl Default for KeyframesState {
     fn default() -> Self {
         Self {
-            tab_filter: vidcut_edit::request::KeyframeFilter::All,
-            tray_filter: vidcut_edit::request::KeyframeFilter::Keyed,
+            tab_filter: vidcut_commands::KeyframeFilter::All,
+            tray_filter: vidcut_commands::KeyframeFilter::Keyed,
             params: Vec::new(),
-            ruler: vidcut_edit::request::TimeRulerUnit::Seconds,
+            ruler: vidcut_commands::TimeRulerUnit::Seconds,
             legacy_speed_mode: false,
         }
     }
@@ -245,7 +240,7 @@ impl Default for KeyframesState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackedTimelinesChange {
-    pub action: vidcut_edit::request::StackedTimelineAction,
+    pub action: vidcut_commands::StackedTimelineAction,
     pub pane: Option<usize>,
     pub tab: Option<usize>,
     pub timeline: Option<String>,
@@ -272,7 +267,7 @@ pub struct StackedTimelinesState {
 pub struct ViewerState {
     pub left: Option<String>,
     pub right: Option<String>,
-    pub shown: vidcut_edit::request::Viewers,
+    pub shown: vidcut_commands::Viewers,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -315,7 +310,7 @@ pub struct TimelineState {
     pub durations: bool,
     pub status: bool,
     pub speed_keyframes: bool,
-    pub clip_view: vidcut_edit::request::ClipView,
+    pub clip_view: vidcut_commands::ClipView,
     pub waveforms: bool,
     pub subtitle_tracks: bool,
     pub stacked_timelines: bool,
@@ -326,7 +321,7 @@ pub struct TimelineState {
     pub non_rectified: bool,
     pub full_waveforms: bool,
     pub waveform_borders: bool,
-    pub waveform_style: vidcut_edit::request::WaveformStyle,
+    pub waveform_style: vidcut_commands::WaveformStyle,
     pub waveform_zoom: f32,
     pub boring: bool,
     pub boring_secs: f64,
@@ -340,15 +335,15 @@ pub struct TimelineState {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
-    pub scrollbar_mode: vidcut_edit::request::ScrollbarMode,
-    pub offline_compare: vidcut_edit::request::OfflineCompare,
+    pub scrollbar_mode: vidcut_commands::ScrollbarMode,
+    pub offline_compare: vidcut_commands::OfflineCompare,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct TimelineViewState {
     #[serde(flatten)]
     pub base: TimelineState,
-    pub viewer_background: vidcut_edit::request::ViewerBackground,
+    pub viewer_background: vidcut_commands::ViewerBackground,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -358,12 +353,12 @@ pub struct GuiState {
     pub layer: usize,
     pub palette: GradePalette,
     pub primaries: PrimariesView,
-    pub curve: vidcut_edit::request::CurveEdit,
-    pub curve_mode: vidcut_edit::request::CurveMode,
+    pub curve: vidcut_commands::CurveEdit,
+    pub curve_mode: vidcut_commands::CurveMode,
     pub curve_splines: bool,
-    pub curve_histogram: vidcut_edit::request::CurveHistogram,
+    pub curve_histogram: vidcut_commands::CurveHistogram,
     pub curve_expanded: bool,
-    pub soft_clip: vidcut_edit::request::SoftClipEdit,
+    pub soft_clip: vidcut_commands::SoftClipEdit,
     pub window: usize,
     pub tracker_finds: Vec<vidcut_project::model::WindowFind>,
     pub tracker_frame: bool,
@@ -377,8 +372,8 @@ pub struct GuiState {
     pub node: Option<String>,
     pub element: u8,
     pub path: Option<u32>,
-    pub path_tool: vidcut_edit::request::PathTool,
-    pub edit_tool: vidcut_edit::request::EditTool,
+    pub path_tool: vidcut_commands::PathTool,
+    pub edit_tool: vidcut_commands::EditTool,
     pub grade_nodes: Vec<u32>,
     pub grade_node: Option<u32>,
     pub node_zoom: f64,
@@ -416,7 +411,7 @@ pub struct GuiState {
     pub pending_review: Vec<PendingReview>,
     pub media_storage: Option<PathBuf>,
     pub clips: bool,
-    pub clip_label: vidcut_edit::request::ClipLabel,
+    pub clip_label: vidcut_commands::ClipLabel,
     pub edit_job: Option<String>,
     pub automation_rows: std::collections::BTreeMap<String, vidcut_project::automation::Param>,
     pub automation_pencil: bool,

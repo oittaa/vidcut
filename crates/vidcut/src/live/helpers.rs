@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use vidcut_edit::Envelope;
-use vidcut_edit::Request;
-use vidcut_edit::Response;
+use vidcut_commands::{
+    ColorCommand, EditCommand, Envelope, MediaCommand, PictureCommand, ProjectCommand, Request,
+    Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+};
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
@@ -55,7 +56,7 @@ pub(super) fn reply(reply: Option<Reply>, result: Result<Response>) {
 }
 
 pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
-    let Request::ProxyGenerate { media, .. } = request else {
+    let Request::Media(MediaCommand::ProxyGenerate { media, .. }) = request else {
         return String::new();
     };
     match media
@@ -155,70 +156,86 @@ pub(super) fn scroll_by(piece: &mut render::VideoPiece, title: &Title, off: i64)
 pub(crate) fn runs_long(r: &Request) -> bool {
     use vidcut_project::model::AngleSync;
     match r {
-        Request::ProxyGenerate { .. }
-        | Request::SubtitlesTranscribe { .. }
-        | Request::AnalyzeWords { .. }
-        | Request::MediaTranscribe { .. }
-        | Request::SpeakersMatch { .. }
-        | Request::VoicesSave { .. }
-        | Request::SubtitlesRetime { .. }
-        | Request::SubtitlesTimeWords { .. }
-        | Request::ClipNormalize { .. }
-        | Request::EditDetectSceneCuts { .. }
-        | Request::GradeAutoColor { .. }
-        | Request::GradeQualifierPick { .. }
-        | Request::GalleryGrab { .. }
-        | Request::MotionFind { .. }
-        | Request::GradeMaskClick { .. }
-        | Request::GradeMaskSet { .. }
-        | Request::GradeMaskClear { .. }
-        | Request::GradeMaskTrack { .. }
-        | Request::GradeMaskRetrack { .. }
-        | Request::GradeWindowTrackRun { .. }
-        | Request::MotionTrack { .. }
-        | Request::PictureStabilize { .. }
-        | Request::PictureAnalyzeLens { .. }
-        | Request::PictureReframe { .. }
-        | Request::EditRippleDeleteWords { quiet: true, .. }
-        | Request::TrackSet {
-            duck: Some(Some(_)),
-            ..
-        }
-        | Request::MulticamCreate {
-            sync: AngleSync::Sound,
-            rows: None,
-            ..
-        }
-        | Request::MulticamClip {
-            sync: AngleSync::Sound,
-            ..
-        }
-        | Request::MulticamLayout {
-            sync: AngleSync::Sound,
-            ..
-        }
-        | Request::MulticamSmartSwitch { .. } => true,
-        Request::EditRippleDeleteSilence { parts, .. } => parts.is_none(),
-        Request::MediaSet { download: true, .. }
-        | Request::ClipSet { download: true, .. }
-        | Request::TrackSet { download: true, .. } => true,
+        Request::Media(MediaCommand::ProxyGenerate { .. })
+        | Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe { .. })
+        | Request::Media(
+            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
+        )
+        | Request::Sound(SoundCommand::SpeakersMatch { .. })
+        | Request::Media(MediaCommand::VoicesSave { .. })
+        | Request::Subtitles(
+            SubtitlesCommand::SubtitlesRetime { .. } | SubtitlesCommand::SubtitlesTimeWords { .. },
+        )
+        | Request::Edit(
+            EditCommand::ClipNormalize { .. } | EditCommand::EditDetectSceneCuts { .. },
+        )
+        | Request::Color(
+            ColorCommand::GradeAutoColor { .. }
+            | ColorCommand::GradeQualifierPick { .. }
+            | ColorCommand::GalleryGrab { .. },
+        )
+        | Request::Picture(PictureCommand::MotionFind { .. })
+        | Request::Color(
+            ColorCommand::GradeMaskClick { .. }
+            | ColorCommand::GradeMaskSet { .. }
+            | ColorCommand::GradeMaskClear { .. }
+            | ColorCommand::GradeMaskTrack { .. }
+            | ColorCommand::GradeMaskRetrack { .. }
+            | ColorCommand::GradeWindowTrackRun { .. },
+        )
+        | Request::Picture(
+            PictureCommand::MotionTrack { .. }
+            | PictureCommand::PictureStabilize { .. }
+            | PictureCommand::PictureAnalyzeLens { .. }
+            | PictureCommand::PictureReframe { .. },
+        )
+        | Request::Edit(EditCommand::EditRippleDeleteWords { quiet: true, .. })
+        | Request::Timeline(
+            TimelineCommand::TrackSet {
+                duck: Some(Some(_)),
+                ..
+            }
+            | TimelineCommand::MulticamCreate {
+                sync: AngleSync::Sound,
+                rows: None,
+                ..
+            }
+            | TimelineCommand::MulticamClip {
+                sync: AngleSync::Sound,
+                ..
+            }
+            | TimelineCommand::MulticamLayout {
+                sync: AngleSync::Sound,
+                ..
+            }
+            | TimelineCommand::MulticamSmartSwitch { .. },
+        ) => true,
+        Request::Edit(EditCommand::EditRippleDeleteSilence { parts, .. }) => parts.is_none(),
+        Request::Media(MediaCommand::MediaSet { download: true, .. })
+        | Request::Edit(EditCommand::ClipSet { download: true, .. })
+        | Request::Timeline(TimelineCommand::TrackSet { download: true, .. }) => true,
         _ => fetches(r),
     }
 }
 
 pub(super) fn fetches(r: &Request) -> bool {
     match r {
-        Request::ClipSet {
-            retime: Some(_),
+        Request::Edit(
+            EditCommand::ClipSet {
+                retime: Some(_),
+                download: true,
+                ..
+            }
+            | EditCommand::EditChangeSpeed { download: true, .. }
+            | EditCommand::EditDissolve { download: true, .. }
+            | EditCommand::EditTransition { download: true, .. }
+            | EditCommand::SpeedSet { download: true, .. },
+        )
+        | Request::Project(ProjectCommand::ProjectSet(vidcut_commands::ProjectSet {
             download: true,
             ..
-        }
-        | Request::EditChangeSpeed { download: true, .. }
-        | Request::EditDissolve { download: true, .. }
-        | Request::EditTransition { download: true, .. }
-        | Request::SpeedSet { download: true, .. }
-        | Request::ProjectSet(vidcut_edit::request::ProjectSet { download: true, .. }) => true,
-        Request::Apply { commands, .. } => commands.iter().any(fetches),
+        })) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => commands.iter().any(fetches),
         _ => false,
     }
 }
@@ -243,8 +260,10 @@ pub(super) fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
 
 pub(super) fn request_opens_timeline(r: &Request) -> bool {
     match r {
-        Request::TimelineOpen { .. } => true,
-        Request::Apply { commands, .. } => commands.iter().any(request_opens_timeline),
+        Request::Timeline(TimelineCommand::TimelineOpen { .. }) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(request_opens_timeline)
+        }
         _ => false,
     }
 }
@@ -646,13 +665,15 @@ pub(super) fn cancelled() -> Error {
 }
 
 pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
-    if let Request::FrameRender {
-        at,
-        media: None,
-        generator: None,
-        ..
-    }
-    | Request::FrameScope { at, .. } = &mut envelope.request
+    if let Request::Window(
+        WindowCommand::FrameRender {
+            at,
+            media: None,
+            generator: None,
+            ..
+        }
+        | WindowCommand::FrameScope { at, .. },
+    ) = &mut envelope.request
         && let Some(playhead) = context.playhead
         && matches!(
             at,
@@ -662,18 +683,22 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
     {
         *at = TimeSpec::Frames(f);
     }
-    if let Request::SubtitlesTranscribe {
-        range: Some(range), ..
-    }
-    | Request::SubtitlesTimeWords {
-        range: Some(range), ..
-    }
-    | Request::AnalyzeWords {
-        range: Some(range), ..
-    }
-    | Request::AnalyzeDucking {
-        range: Some(range), ..
-    } = &mut envelope.request
+    if let Request::Subtitles(
+        SubtitlesCommand::SubtitlesTranscribe {
+            range: Some(range), ..
+        }
+        | SubtitlesCommand::SubtitlesTimeWords {
+            range: Some(range), ..
+        },
+    )
+    | Request::Media(
+        MediaCommand::AnalyzeWords {
+            range: Some(range), ..
+        }
+        | MediaCommand::AnalyzeDucking {
+            range: Some(range), ..
+        },
+    ) = &mut envelope.request
         && let Ok((a, b)) = context.range(range)
     {
         *range = vidcut_project::time::RangeSpec {
@@ -681,20 +706,21 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
             end: vidcut_project::time::RangeEnd::At(TimeSpec::Frames(b)),
         };
     }
-    if let Request::SubtitlesTimeWords {
+    if let Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords {
         cues: Some(cues), ..
-    } = &mut envelope.request
+    }) = &mut envelope.request
     {
         match cues {
-            vidcut_edit::request::OneOrMany::One(c) => bind_cue(c, context),
-            vidcut_edit::request::OneOrMany::Many(cs) => {
+            vidcut_commands::OneOrMany::One(c) => bind_cue(c, context),
+            vidcut_commands::OneOrMany::Many(cs) => {
                 for c in cs {
                     bind_cue(c, context);
                 }
             }
         }
     }
-    if let Request::MulticamSmartSwitch { clips, at, .. } = &mut envelope.request
+    if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { clips, at, .. }) =
+        &mut envelope.request
         && clips.is_empty()
         && let Some(playhead) = context.playhead
     {

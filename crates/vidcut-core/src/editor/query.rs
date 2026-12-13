@@ -5,11 +5,15 @@ use serde_json::{Value, json};
 
 use crate::otio;
 use crate::transcripts;
+use vidcut_commands::{
+    ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
+    Request, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{Detect, Request};
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, TrackKind};
+use vidcut_project::speech::Detect;
 use vidcut_project::time::{TimeSpec, format_timecode, now_ms};
 use vidcut_project::transcript::{self};
 
@@ -31,10 +35,10 @@ pub fn query(
     let p = swapped.as_ref().unwrap_or(p);
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
-        Request::ProjectGet {} => {
+        Request::Project(ProjectCommand::ProjectGet {}) => {
             serde_json::to_value(p).map_err(|e| Error::internal(e.to_string()))?
         }
-        Request::ProjectSummary {} => json!({
+        Request::Project(ProjectCommand::ProjectSummary {}) => json!({
             "rev": p.rev,
             "settings": p.settings,
             "media": p.pool_media().count(),
@@ -51,14 +55,14 @@ pub fn query(
             "groups": p.groups.len(),
             "tape_marks": p.tape_marks,
         }),
-        Request::MediaList {} => {
+        Request::Media(MediaCommand::MediaList {}) => {
             json!(
                 p.pool_media()
                     .map(|m| media_json(p, m, env, &env.proxy_dir()))
                     .collect::<Vec<_>>()
             )
         }
-        Request::MediaDetails { media } => {
+        Request::Media(MediaCommand::MediaDetails { media }) => {
             let m = p
                 .pooled(media)
                 .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -68,12 +72,12 @@ pub fn query(
             v["size"] = json!(m.size);
             v
         }
-        Request::MulticamLayout {
+        Request::Timeline(TimelineCommand::MulticamLayout {
             media,
             sync,
             full_extents,
             group,
-        } => {
+        }) => {
             json!(vidcut_edit::multicam::layout(
                 p,
                 env,
@@ -86,7 +90,7 @@ pub fn query(
                 }
             )?)
         }
-        Request::MulticamList {} => {
+        Request::Timeline(TimelineCommand::MulticamList {}) => {
             json!(
                 p.groups
                     .iter()
@@ -94,7 +98,7 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MulticamRows { bin, at } => {
+        Request::Timeline(TimelineCommand::MulticamRows { bin, at }) => {
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
@@ -105,7 +109,7 @@ pub fn query(
                 need(at, "at")?
             )?)
         }
-        Request::MediaGet { media } => {
+        Request::Media(MediaCommand::MediaGet { media }) => {
             let m = p
                 .pooled(media)
                 .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -124,18 +128,18 @@ pub fn query(
             );
             v
         }
-        Request::Probe { path } => {
+        Request::Project(ProjectCommand::Probe { path }) => {
             let probed = env.probe(path)?;
             json!({ "path": probed.path, "size": probed.size, "info": probed.info })
         }
-        Request::TimelineGet { range } => {
+        Request::Timeline(TimelineCommand::TimelineGet { range }) => {
             let (a, b) = match range {
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, p.end()),
             };
             timeline_json(p, a, b)
         }
-        Request::TimelineAt { at } => {
+        Request::Timeline(TimelineCommand::TimelineAt { at }) => {
             let at = resolve(p, at, playhead)?;
             let items: Vec<Value> = p
                 .tracks
@@ -154,33 +158,33 @@ pub fn query(
                 .collect();
             json!({ "at": at, "at_tc": tc(at), "clips": items })
         }
-        Request::KeyframesList { clips } => {
+        Request::Picture(PictureCommand::KeyframesList { clips }) => {
             let ids = clips
                 .as_ref()
                 .map(|c| resolve_holders(p, &c.to_vec(), playhead))
                 .transpose()?;
             ops::keyframes::list(p, ids.as_deref())?
         }
-        Request::AutomationCopy {
+        Request::Sound(SoundCommand::AutomationCopy {
             track,
             param,
             at,
             range,
-        } => {
+        }) => {
             let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
             let copied = ops::automation::copy(p, track, *param, &pick)?;
             let mut out = copied.reply("automation");
             out["track"] = json!(track);
             out
         }
-        Request::KeyframesCopy { clip, keys } => {
+        Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             let mut out = ops::keyframes::copy(p, &id, &picks)?.reply("keyframes");
             out["clip"] = json!(id);
             out
         }
-        Request::TimelineEditPoints {} => {
+        Request::Timeline(TimelineCommand::TimelineEditPoints {}) => {
             let points = p
                 .track(vidcut_project::model::MAIN)
                 .map(|t| t.edit_points())
@@ -192,7 +196,7 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::TrackList {} => json!(
+        Request::Timeline(TimelineCommand::TrackList {}) => json!(
             p.tracks
                 .iter()
                 .map(|t| {
@@ -252,15 +256,17 @@ pub fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
-        Request::BusList {} => ops::buses::list(p),
-        Request::VcaList {} => ops::vcas::list(p),
-        Request::AutomationList { track } => ops::automation::list(p, track.as_deref())?,
-        Request::BinsList {} => json!(p.bins),
-        Request::TimelineList {} => ops::timelines::list(p),
-        Request::RenderList {
+        Request::Sound(SoundCommand::BusList {}) => ops::buses::list(p),
+        Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p),
+        Request::Sound(SoundCommand::AutomationList { track }) => {
+            ops::automation::list(p, track.as_deref())?
+        }
+        Request::Media(MediaCommand::BinsList {}) => json!(p.bins),
+        Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
+        Request::Export(ExportCommand::RenderList {
             all_projects: false,
-        } => ops::render::list(p),
-        Request::GradeCopy { target, node } => match node {
+        }) => ops::render::list(p),
+        Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
             Some(n) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::copy(p, &of, *n)?.reply("settings")
@@ -280,30 +286,30 @@ pub fn query(
                 out
             }
         },
-        Request::GradeWindowCopy {
+        Request::Color(ColorCommand::GradeWindowCopy {
             target,
             node,
             window,
             at,
-        } => {
+        }) => {
             let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             json!({ "settings": ops::grade_windows::copy(p, &of, (*node, *window), at)? })
         }
-        Request::RawGet { clip } => {
+        Request::Media(MediaCommand::RawGet { clip }) => {
             let id = raw_target(p, clip.as_ref(), playhead)?;
             raw_get_clip(p, &id)?
         }
-        Request::GradeGet { target, at } => {
+        Request::Color(ColorCommand::GradeGet { target, at }) => {
             let of = target_of(p, target, playhead)?;
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::grade::get(p, &of, at)?
         }
-        Request::GalleryGet {} => {
+        Request::Color(ColorCommand::GalleryGet {}) => {
             let pg = env.load_powergrades()?;
             ops::gallery::get(p, &pg, &env.stills_dir(), &env.powergrades_dir())
         }
-        Request::GalleryExport {
+        Request::Color(ColorCommand::GalleryExport {
             stills,
             album,
             path,
@@ -311,7 +317,7 @@ pub fn query(
             prefix,
             use_labels,
             with_display_lut,
-        } => {
+        }) => {
             let pg = env.load_powergrades()?;
             let ids = stills.as_ref().map(|s| s.to_vec()).unwrap_or_default();
             ops::gallery::export_stills(
@@ -330,17 +336,19 @@ pub fn query(
                 dry_run,
             )?
         }
-        Request::GalleryAlbumList {} => {
+        Request::Color(ColorCommand::GalleryAlbumList {}) => {
             let pg = env.load_powergrades()?;
             ops::gallery::albums(p, &pg)
         }
-        Request::ColorGroupGet {} => ops::color_groups::get(p),
-        Request::GalleryMemoryList {} => ops::gallery::memories(p, &env.stills_dir()),
-        Request::PictureGet { clip } => {
+        Request::Color(ColorCommand::ColorGroupGet {}) => ops::color_groups::get(p),
+        Request::Color(ColorCommand::GalleryMemoryList {}) => {
+            ops::gallery::memories(p, &env.stills_dir())
+        }
+        Request::Picture(PictureCommand::PictureGet { clip }) => {
             let id = resolve_clip(p, clip, playhead)?;
             ops::picture::get(p, &id)?
         }
-        Request::MotionList { clips, at, samples } => {
+        Request::Picture(PictureCommand::MotionList { clips, at, samples }) => {
             let ids = clips
                 .as_ref()
                 .map(|c| resolve_clips(p, &c.to_vec(), playhead))
@@ -348,7 +356,7 @@ pub fn query(
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::motion::list(p, ids.as_deref(), at, *samples)?
         }
-        Request::TitlesList { track, range } => {
+        Request::Picture(PictureCommand::TitlesList { track, range }) => {
             let (a, b) = match range {
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, i64::MAX),
@@ -380,7 +388,7 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::GeneratorsList { track, range } => {
+        Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
             let (a, b) = match range {
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, i64::MAX),
@@ -412,7 +420,7 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::SubtitlesList { track, range } => {
+        Request::Subtitles(SubtitlesCommand::SubtitlesList { track, range }) => {
             let (a, b) = match range {
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, i64::MAX),
@@ -448,12 +456,12 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MediaTranscribe {
+        Request::Media(MediaCommand::MediaTranscribe {
             media,
             stream,
             speech,
             again,
-        } => {
+        }) => {
             let ask = MediaTranscribeParams {
                 media,
                 stream: *stream,
@@ -462,14 +470,14 @@ pub fn query(
             };
             run_media_transcribe(p, None, env, &ask)?
         }
-        Request::AnalyzeWords {
+        Request::Media(MediaCommand::AnalyzeWords {
             media,
             stream,
             clips,
             range,
             tracks,
             speech,
-        } => {
+        }) => {
             if media.is_some() || clips.is_some() {
                 if range.is_some() || tracks.is_some() {
                     return Err(Error::usage(
@@ -591,14 +599,14 @@ pub fn query(
                 "notes": speech.notes,
             })
         }
-        Request::SubtitlesExport {
+        Request::Subtitles(SubtitlesCommand::SubtitlesExport {
             out,
             track,
             format,
             range,
             timecode,
             overwrite,
-        } => {
+        }) => {
             let ti = match track {
                 Some(id) => p
                     .subtitle_index(id)
@@ -646,14 +654,14 @@ pub fn query(
             }
             answer
         }
-        Request::TimelineIndex {
+        Request::Timeline(TimelineCommand::TimelineIndex {
             filter,
             tracks,
             out,
             columns,
             layout,
             overwrite,
-        } => {
+        }) => {
             ops::index::check(p, filter, tracks)?;
             if layout.is_some() && !columns.is_empty() {
                 return Err(Error::usage("give columns or layout, not both"));
@@ -686,28 +694,28 @@ pub fn query(
             }
             json!({ "rows": rows })
         }
-        Request::MarkersList {
+        Request::Timeline(TimelineCommand::MarkersList {
             media: Some(_),
             clip: Some(_),
             ..
-        } => return Err(Error::usage("give media or clip, not both")),
-        Request::MarkersList {
+        }) => return Err(Error::usage("give media or clip, not both")),
+        Request::Timeline(TimelineCommand::MarkersList {
             media: None,
             clip: None,
             all: true,
             color,
-        } => {
+        }) => {
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
             json!(ops::index::marker_rows(p, color.as_deref(), true))
         }
-        Request::MarkersList {
+        Request::Timeline(TimelineCommand::MarkersList {
             media: None,
             clip: Some(clip_id),
             color,
             ..
-        } => {
+        }) => {
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
@@ -729,12 +737,12 @@ pub fn query(
                 .collect();
             json!(rows)
         }
-        Request::MarkersList {
+        Request::Timeline(TimelineCommand::MarkersList {
             media: None,
             clip: None,
             all: false,
             color,
-        } => {
+        }) => {
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
@@ -750,12 +758,12 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MarkersList {
+        Request::Timeline(TimelineCommand::MarkersList {
             media: Some(media),
             clip: None,
             color,
             ..
-        } => {
+        }) => {
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
@@ -774,12 +782,12 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MarkersExport {
+        Request::Timeline(TimelineCommand::MarkersExport {
             out,
             color,
             clips,
             overwrite,
-        } => {
+        }) => {
             let ext = out
                 .extension()
                 .and_then(|e| e.to_str())
@@ -808,7 +816,7 @@ pub fn query(
             }
             json!({ "out": out, "markers": rows.len() })
         }
-        Request::MarksGet { media } => {
+        Request::Timeline(TimelineCommand::MarksGet { media }) => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
             let pairs = |marks: &Marks, at: &dyn Fn(Option<i64>) -> Option<Value>| {
                 let mut v = json!({ "in": at(marks.mark_in), "out": at(marks.mark_out) });
@@ -844,17 +852,17 @@ pub fn query(
             }
             out
         }
-        Request::HistoryGet { .. } => json!({
+        Request::Project(ProjectCommand::HistoryGet { .. }) => json!({
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),
             "redo": history.redo.iter().rev().collect::<Vec<_>>(),
         }),
-        Request::EditCopy {
+        Request::Edit(EditCommand::EditCopy {
             clips,
             range,
             cues,
             timeline,
             auto_select,
-        } => {
+        }) => {
             let owned;
             let src = match timeline {
                 Some(q) => {
@@ -886,11 +894,11 @@ pub fn query(
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
         }
-        Request::EditCopyRanges {
+        Request::Edit(EditCommand::EditCopyRanges {
             ranges,
             timeline,
             auto_select,
-        } => {
+        }) => {
             let owned;
             let src = match timeline {
                 Some(q) => {
@@ -906,7 +914,7 @@ pub fn query(
             let mut resolved = Vec::with_capacity(ranges.len());
             for r in ranges {
                 let (a, b) = c.range(r)?;
-                resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
+                resolved.push(vidcut_commands::FrameRange { start: a, end: b });
             }
             let copied = ops::copy_ranges_on(src, &resolved, *auto_select)?;
             let compounds = ops::compound::copied_compounds(src, &copied);
@@ -919,7 +927,7 @@ pub fn query(
                 live.method()
             )));
         }
-        Request::TimelineBoring { boring, jump } => {
+        Request::Timeline(TimelineCommand::TimelineBoring { boring, jump }) => {
             let (long, short) = analysis::boring(p, length(p, boring)?, length(p, jump)?);
             let item = |c: &Clip| {
                 json!({
@@ -932,7 +940,7 @@ pub fn query(
                 "jump": short.into_iter().map(item).collect::<Vec<_>>(),
             })
         }
-        Request::AnalyzeSilence {
+        Request::Media(MediaCommand::AnalyzeSilence {
             media,
             clips,
             detect,
@@ -941,7 +949,7 @@ pub fn query(
             min_speech,
             min,
             download,
-        } => {
+        }) => {
             let least = match (min, *detect) {
                 (Some(t), _) => length(p, t)?.max(1),
                 (None, Detect::Level) => analysis::SILENCE_MIN,
@@ -963,11 +971,11 @@ pub fn query(
             }
             json!(out)
         }
-        Request::AnalyzeScenes {
+        Request::Media(MediaCommand::AnalyzeScenes {
             media,
             clips,
             threshold,
-        } => {
+        }) => {
             let mut out = Vec::new();
             for target in targets(p, media, clips, playhead, Needs::Picture)? {
                 let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
@@ -978,12 +986,12 @@ pub fn query(
             }
             json!(out)
         }
-        Request::AnalyzeBlack {
+        Request::Media(MediaCommand::AnalyzeBlack {
             media,
             clips,
             share,
             min,
-        } => {
+        }) => {
             let min = length(p, min)?.max(1);
             let mut out = Vec::new();
             for target in targets(p, media, clips, playhead, Needs::Picture)? {
@@ -996,7 +1004,7 @@ pub fn query(
             }
             json!(out)
         }
-        Request::AnalyzeLoudness { range } => {
+        Request::Media(MediaCommand::AnalyzeLoudness { range }) => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
             let mut plan = vidcut_plan::render::flatten(p, a, b)?;
             vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
@@ -1008,7 +1016,7 @@ pub fn query(
                 "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
             })
         }
-        Request::AnalyzeDucking { track, range, duck } => {
+        Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
             let d = vidcut_project::duck::patched(p, track, &duck.clone().unwrap_or_default())?;
             let g = vidcut_plan::render::ducking::graph(p, track, &d, (a, b), env)?;
@@ -1018,50 +1026,60 @@ pub fn query(
                 "duck": d.shown(), "source_db": g.source_db, "duck_db": g.duck_db,
             })
         }
-        Request::Schema { .. }
-        | Request::Doctor {}
-        | Request::ExportPlan(_)
-        | Request::ExportStart(_)
-        | Request::RenderList { all_projects: true }
-        | Request::RenderStart { .. }
-        | Request::FrameRender { .. }
-        | Request::FrameScope { .. }
-        | Request::StoryboardRender { .. }
-        | Request::PresetsList {}
-        | Request::PresetsGet { .. }
-        | Request::PresetsSave { .. }
-        | Request::PresetsDelete { .. }
-        | Request::PresetsExport { .. }
-        | Request::PresetsImport { .. }
-        | Request::LooksList { .. }
-        | Request::LooksSave { .. }
-        | Request::LooksDelete { .. }
-        | Request::DynamicsPresetsList {}
-        | Request::DynamicsPresetsSave { track: None, .. }
-        | Request::DynamicsPresetsDelete { .. }
-        | Request::LutsList {}
-        | Request::PluginsList { .. }
-        | Request::PluginsParams { .. }
-        | Request::PluginsRescan { .. }
-        | Request::EncodersList { .. }
-        | Request::DecodersList {}
-        | Request::ViewerGuides { .. }
-        | Request::ViewerScopes { .. }
-        | Request::EffectsFavorites { .. }
-        | Request::VoicesList {}
-        | Request::VoicesRename { .. }
-        | Request::VoicesRemove { .. } => {
+        Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
+        | Request::Export(
+            ExportCommand::ExportPlan(_)
+            | ExportCommand::ExportStart(_)
+            | ExportCommand::RenderList { all_projects: true }
+            | ExportCommand::RenderStart { .. },
+        )
+        | Request::Window(WindowCommand::FrameRender { .. } | WindowCommand::FrameScope { .. })
+        | Request::Media(MediaCommand::StoryboardRender { .. })
+        | Request::Project(
+            ProjectCommand::PresetsList {}
+            | ProjectCommand::PresetsGet { .. }
+            | ProjectCommand::PresetsSave { .. }
+            | ProjectCommand::PresetsDelete { .. }
+            | ProjectCommand::PresetsExport { .. }
+            | ProjectCommand::PresetsImport { .. },
+        )
+        | Request::Picture(
+            PictureCommand::LooksList { .. }
+            | PictureCommand::LooksSave { .. }
+            | PictureCommand::LooksDelete { .. },
+        )
+        | Request::Sound(
+            SoundCommand::DynamicsPresetsList {}
+            | SoundCommand::DynamicsPresetsSave { track: None, .. }
+            | SoundCommand::DynamicsPresetsDelete { .. },
+        )
+        | Request::Project(ProjectCommand::LutsList {})
+        | Request::Picture(
+            PictureCommand::PluginsList { .. }
+            | PictureCommand::PluginsParams { .. }
+            | PictureCommand::PluginsRescan { .. },
+        )
+        | Request::Project(ProjectCommand::EncodersList { .. } | ProjectCommand::DecodersList {})
+        | Request::Window(
+            WindowCommand::ViewerGuides { .. } | WindowCommand::ViewerScopes { .. },
+        )
+        | Request::Picture(PictureCommand::EffectsFavorites { .. })
+        | Request::Media(
+            MediaCommand::VoicesList {}
+            | MediaCommand::VoicesRename { .. }
+            | MediaCommand::VoicesRemove { .. },
+        ) => {
             return Err(Error::internal(format!(
                 "{} is answered by the session, not the editor",
                 request.method()
             )));
         }
-        Request::DynamicsPresetsSave {
+        Request::Sound(SoundCommand::DynamicsPresetsSave {
             name,
             track: Some(target),
             dynamics,
             overwrite,
-        } => {
+        }) => {
             if dynamics.is_some() {
                 return Err(Error::usage(
                     "dynamics.presets.save takes `track` or `dynamics`, not both",
@@ -1093,7 +1111,7 @@ pub fn query(
             )?;
             json!({ "preset": preset, "path": path })
         }
-        Request::VoicesSave {
+        Request::Media(MediaCommand::VoicesSave {
             person,
             media,
             stream,
@@ -1104,7 +1122,7 @@ pub fn query(
             name,
             color,
             download,
-        } => {
+        }) => {
             let color_checked = match color.as_deref().map(str::trim) {
                 None => None,
                 Some("") => Some(String::new()),
@@ -1253,7 +1271,7 @@ pub fn query(
                 "path": path,
             })
         }
-        Request::SpeakersList {} => {
+        Request::Sound(SoundCommand::SpeakersList {}) => {
             let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
             let mut counted_sigs: HashSet<(String, String, u32, u32)> = HashSet::new();
             for m in &p.media {
@@ -1319,7 +1337,7 @@ pub fn query(
                     .collect::<Vec<_>>(),
             })
         }
-        Request::MediaTranscriptsList { media, stream } => {
+        Request::Media(MediaCommand::MediaTranscriptsList { media, stream }) => {
             let m = pool_item(p, media)?;
             let streams: Vec<u32> = match stream {
                 Some(s) => vec![*s],
@@ -1335,11 +1353,11 @@ pub fn query(
             }
             json!({ "media": media, "transcripts": list })
         }
-        Request::MediaTranscriptsRemove {
+        Request::Media(MediaCommand::MediaTranscriptsRemove {
             media,
             stream,
             transcripts: keys,
-        } => {
+        }) => {
             let m = pool_item(p, media)?;
             let kept = env.transcripts(m, *stream)?;
             for key in keys {

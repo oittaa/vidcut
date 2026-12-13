@@ -6,8 +6,8 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
+use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
 use vidcut_edit::ops::compound;
-use vidcut_edit::request::{Page, PoolMode, PoolSort, ViewerMode};
 use vidcut_project::model::{Compound, CompoundTarget, Media, Project};
 use vidcut_project::shortcuts::Action;
 

@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
     vec2,
 };
-use vidcut_edit::request::ClipView;
+use vidcut_commands::ClipView;
 use vidcut_plan::render_cache::Part;
 use vidcut_project::model::{
     Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
@@ -50,7 +50,7 @@ pub struct Wave {
     pub full: bool,
     pub borders: bool,
     pub zoom: f32,
-    pub style: vidcut_edit::request::WaveformStyle,
+    pub style: vidcut_commands::WaveformStyle,
 }
 
 impl Default for Wave {
@@ -60,7 +60,7 @@ impl Default for Wave {
             full: true,
             borders: false,
             zoom: 1.0,
-            style: vidcut_edit::request::WaveformStyle::Spectral,
+            style: vidcut_commands::WaveformStyle::Spectral,
         }
     }
 }
@@ -1038,7 +1038,7 @@ fn filmstrip(
 pub fn wave_columns(
     painter: &Painter,
     rect: Rect,
-    style: vidcut_edit::request::WaveformStyle,
+    style: vidcut_commands::WaveformStyle,
     column_at: impl Fn(f32) -> Option<vidcut_av::waveform::Column>,
 ) {
     let visible = painter.clip_rect().intersect(rect);
@@ -1250,7 +1250,7 @@ pub fn selection_ranges(
     painter: &Painter,
     rows: &Rows,
     scale: &Scale,
-    ranges: &[vidcut_edit::request::FrameRange],
+    ranges: &[vidcut_commands::FrameRange],
     live: Option<(i64, i64)>,
 ) {
     let accent = theme::colors().accent;

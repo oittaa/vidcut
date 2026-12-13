@@ -7,7 +7,7 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use vidcut_edit::{Envelope, Request};
+use vidcut_commands::{Envelope, ProjectCommand, RegisterScope, Request};
 use vidcut_project::{Error, ErrorCode, Result};
 
 pub use registry::Instance;
@@ -30,7 +30,7 @@ pub fn run(
     envelope: Envelope,
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     progress: &mut dyn FnMut(&Value),
-) -> Result<vidcut_edit::Response> {
+) -> Result<vidcut_commands::Response> {
     match route(project, options, &envelope.request)? {
         Route::Headless => crate::session::run_with(
             project,
@@ -63,15 +63,15 @@ pub fn run(
 }
 
 pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) -> Result<Route> {
-    if let Request::CacheClear { projects } = request
+    if let Request::Project(ProjectCommand::CacheClear { projects }) = request
         && !options.headless
     {
         return clear_route(&projects.to_vec(), options);
     }
     if !options.headless
         && let Some(scope) = match request {
-            Request::RegistersList { scope } => Some(*scope),
-            Request::RegistersClear { scope, .. } => Some(Some(*scope)),
+            Request::Project(ProjectCommand::RegistersList { scope }) => Some(*scope),
+            Request::Project(ProjectCommand::RegistersClear { scope, .. }) => Some(Some(*scope)),
             _ => None,
         }
     {
@@ -131,7 +131,7 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
 fn registers_route(
     project: Option<&Path>,
     options: &RouteOptions,
-    scope: Option<vidcut_edit::registers::RegisterScope>,
+    scope: Option<RegisterScope>,
 ) -> Result<Route> {
     if let Some(which) = &options.instance {
         return find_explicit(which).map(Route::Instance);
@@ -148,9 +148,7 @@ fn registers_route(
         };
     }
     let candidates: Vec<&Instance> = match scope {
-        Some(vidcut_edit::registers::RegisterScope::Project) => {
-            instances.iter().filter(|i| i.project.is_some()).collect()
-        }
+        Some(RegisterScope::Project) => instances.iter().filter(|i| i.project.is_some()).collect(),
         _ => instances.iter().collect(),
     };
     match candidates.as_slice() {

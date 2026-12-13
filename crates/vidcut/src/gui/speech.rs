@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui;
 use serde_json::json;
 use vidcut_av::{models, transcribe};
-use vidcut_edit::request::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::model::Project;
+use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 
 use super::dialog;
 use super::look_tiles::{Tiles, Took};

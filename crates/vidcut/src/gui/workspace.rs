@@ -4,9 +4,10 @@ use std::sync::Arc;
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
+use vidcut_commands::{EditCommand, EditTool, Page, Request, ViewerMode};
 use vidcut_edit::ops::beside::{Toward, clip_beside};
 use vidcut_edit::ops::implied::Implied;
-use vidcut_edit::request::{EditTool, GradeLevel, Page, Request, ViewerMode};
+use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
 };
@@ -147,12 +148,12 @@ pub struct Workspace {
     pub(super) removing: Option<Vec<String>>,
     pub(super) video_only: bool,
     pub(super) audio_only: bool,
-    pub(super) source_controls: vidcut_edit::request::SourceControls,
+    pub(super) source_controls: vidcut_commands::SourceControls,
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
     pub(super) offline_ref: super::offline_ref::OfflineRefUi,
-    pub(super) viewer_background: vidcut_edit::request::ViewerBackground,
+    pub(super) viewer_background: vidcut_commands::ViewerBackground,
     pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) kept: super::kept::Kept,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
@@ -364,7 +365,7 @@ impl Workspace {
             removing: None,
             video_only: false,
             audio_only: false,
-            source_controls: vidcut_edit::request::SourceControls::default(),
+            source_controls: vidcut_commands::SourceControls::default(),
             target: None,
             drag: None,
             timeline: TimelineView {
@@ -459,8 +460,8 @@ impl Workspace {
             .filter(|d| !d.as_os_str().is_empty())
     }
 
-    pub fn show_panel(&mut self, panel: vidcut_edit::request::GuiPanel, ctx: &egui::Context) {
-        use vidcut_edit::request::GuiPanel;
+    pub fn show_panel(&mut self, panel: vidcut_commands::GuiPanel, ctx: &egui::Context) {
+        use vidcut_commands::GuiPanel;
         if self.project().is_none()
             && matches!(
                 panel,
@@ -571,7 +572,7 @@ impl Workspace {
         changes: Vec<live::GuiChange>,
         ctx: &egui::Context,
     ) -> Result<(), String> {
-        use vidcut_edit::request::GuiPanel;
+        use vidcut_commands::GuiPanel;
         for change in changes {
             match change {
                 live::GuiChange::SelectEdit {
@@ -676,7 +677,7 @@ impl Workspace {
                 live::GuiChange::Palette(palette) => {
                     self.effects_page.palette = palette;
                     self.effects_page.window_name = None;
-                    if palette == vidcut_edit::request::GradePalette::Curves {
+                    if palette == vidcut_commands::GradePalette::Curves {
                         self.effects_page.curve_expanded = false;
                     }
                 }
@@ -688,11 +689,10 @@ impl Workspace {
                 live::GuiChange::CurveExpanded(on) => {
                     let was = self.effects_page.curve_expanded;
                     self.effects_page.curve_expanded = on;
-                    if on && self.effects_page.palette == vidcut_edit::request::GradePalette::Curves
-                    {
-                        self.effects_page.palette = vidcut_edit::request::GradePalette::Qualifier;
+                    if on && self.effects_page.palette == vidcut_commands::GradePalette::Curves {
+                        self.effects_page.palette = vidcut_commands::GradePalette::Qualifier;
                     } else if !on && was {
-                        self.effects_page.palette = vidcut_edit::request::GradePalette::Curves;
+                        self.effects_page.palette = vidcut_commands::GradePalette::Curves;
                     }
                 }
                 live::GuiChange::SoftClip(edit) => self.effects_page.soft_clip = edit,
@@ -897,8 +897,8 @@ impl Workspace {
         }
     }
 
-    pub fn close_panel(&mut self, panel: vidcut_edit::request::GuiPanel) {
-        use vidcut_edit::request::GuiPanel;
+    pub fn close_panel(&mut self, panel: vidcut_commands::GuiPanel) {
+        use vidcut_commands::GuiPanel;
         self.timeline.picture_grab.forget_hidden(panel);
         if self.effects_page.page == Page::Audio
             && let Some(on) = self.audio_page.panel(panel)
@@ -1000,7 +1000,7 @@ impl Workspace {
 
     pub fn gui_state(&self) -> live::GuiState {
         profiling::function_scope!();
-        use vidcut_edit::request::GuiPanel;
+        use vidcut_commands::GuiPanel;
         let quick = self.export.quick_open();
         let tool = self.timeline.picture_grab.tool;
         let audio = (self.effects_page.page == Page::Audio).then_some(self.audio_page);
@@ -1313,7 +1313,7 @@ impl Workspace {
     }
 
     pub(super) fn show_timeline(&self) {
-        if self.snap.viewer != vidcut_edit::request::ViewerMode::Timeline {
+        if self.snap.viewer != vidcut_commands::ViewerMode::Timeline {
             self.send("viewer.set", json!({ "mode": "timeline" }));
         }
     }
@@ -1570,11 +1570,11 @@ impl Workspace {
     pub(super) fn close_up(&mut self) {
         let at = self.snap.timeline.position;
         let ask = ("edit.close_up", json!({ "at": at }));
-        let request = Request::EditCloseUp {
+        let request = Request::Edit(EditCommand::EditCloseUp {
             at: None,
             zoom: None,
             download: false,
-        };
+        });
         let faces = self.project().is_some_and(|p| {
             !vidcut_core::editor::close_up_looks(p, &request, Some(at)).is_empty()
         });
@@ -2713,21 +2713,21 @@ impl Workspace {
         }
         match action {
             Action::FullScreen => {
-                self.send_frame(vidcut_edit::request::viewer_frame_after(
+                self.send_frame(vidcut_commands::viewer_frame_after(
                     self.snap.viewer_frame,
-                    vidcut_edit::request::ViewerFrameKey::FullScreen,
+                    vidcut_commands::ViewerFrameKey::FullScreen,
                 ));
                 return;
             }
             Action::EnhancedViewer => {
-                self.send_frame(vidcut_edit::request::viewer_frame_after(
+                self.send_frame(vidcut_commands::viewer_frame_after(
                     self.snap.viewer_frame,
-                    vidcut_edit::request::ViewerFrameKey::Enhanced,
+                    vidcut_commands::ViewerFrameKey::Enhanced,
                 ));
                 return;
             }
             Action::LeaveFullScreen => {
-                self.send_frame(vidcut_edit::request::ViewerFrame::Page);
+                self.send_frame(vidcut_commands::ViewerFrame::Page);
                 return;
             }
             _ => {}
@@ -4418,14 +4418,14 @@ fn viewer_background_path() -> PathBuf {
     crate::paths::config_dir().join("viewer_background.json")
 }
 
-fn load_viewer_background() -> vidcut_edit::request::ViewerBackground {
+fn load_viewer_background() -> vidcut_commands::ViewerBackground {
     std::fs::read_to_string(viewer_background_path())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 
-pub(super) fn save_viewer_background(bg: vidcut_edit::request::ViewerBackground) {
+pub(super) fn save_viewer_background(bg: vidcut_commands::ViewerBackground) {
     let path = viewer_background_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -4487,7 +4487,7 @@ pub(super) fn dim(text: impl Into<String>) -> RichText {
 pub(super) struct ViewState {
     folders: super::folders::Folders,
     options: super::timeline::Options,
-    viewer_background: vidcut_edit::request::ViewerBackground,
+    viewer_background: vidcut_commands::ViewerBackground,
     recent: Vec<PathBuf>,
 }
 

@@ -1,4 +1,5 @@
-use super::{Edge, gap_delta, linked};
+use super::{gap_delta, linked};
+use vidcut_commands::Edge;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::{Clip, Project};
 

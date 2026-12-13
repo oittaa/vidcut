@@ -2,9 +2,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::editor::Env;
-use vidcut_edit::request::FindSpeech;
 use vidcut_project::error::Result;
 use vidcut_project::model::{ChangedWord, ChosenWords, Media, WordsChange};
+use vidcut_project::speech::FindSpeech;
 use vidcut_project::transcript::{self, Asked, Said, Speech, Word};
 
 #[derive(Debug, Clone)]

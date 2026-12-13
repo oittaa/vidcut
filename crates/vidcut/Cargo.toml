@@ -12,6 +12,7 @@ profile = ["profiling/profile-with-tracing"]
 [dependencies]
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
+vidcut-commands.workspace = true
 vidcut-edit.workspace = true
 vidcut-core.workspace = true
 vidcut-av.workspace = true

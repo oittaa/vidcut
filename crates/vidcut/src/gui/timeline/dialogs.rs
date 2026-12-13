@@ -10,10 +10,8 @@ use eframe::egui::Rect;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Duration;
+use vidcut_commands::{EditTool, Page, ViewerMode};
 use vidcut_edit::ops;
-use vidcut_edit::request::EditTool;
-use vidcut_edit::request::Page;
-use vidcut_edit::request::ViewerMode;
 use vidcut_project::model::ClipRetime;
 use vidcut_project::model::Project;
 use vidcut_project::model::TrackKind;
@@ -256,7 +254,7 @@ impl Workspace {
         };
         let method = r["method"].as_str().unwrap_or_default().to_string();
         let params = self.linked(&method, r["params"].clone());
-        let tried = vidcut_edit::request::Request::from_parts(&method, Some(params.clone()))
+        let tried = vidcut_commands::Request::from_parts(&method, Some(params.clone()))
             .ok()
             .and_then(|q| vidcut_core::editor::trimmed(&p, &q, &crate::env::AvEnv::new()).ok());
         self.send(&method, params);
@@ -1087,7 +1085,7 @@ impl Workspace {
 
     pub fn set_timeline_options(
         &mut self,
-        set: &vidcut_edit::request::TimelineOptions,
+        set: &vidcut_commands::TimelineOptions,
     ) -> Result<(), String> {
         if set.zoom.is_some_and(|z| !ZOOM.contains(&z)) {
             return Err("The zoom goes from 0.01 to 40 pixels a frame".into());

@@ -20,7 +20,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     grade::effect_add(&mut p, &g2, 1, EffectType::GaussianBlur).unwrap();
     grade::effect_add(&mut p, &g3, 1, EffectType::Vignette).unwrap();
     let before = grade::copy(&p, &g1, 1).unwrap();
-    let mut blur_change = vidcut_edit::request::EffectChange::default();
+    let mut blur_change = vidcut_commands::EffectChange::default();
     blur_change.values.strength = Some(0.8);
     grade::effect_set(
         &mut p,

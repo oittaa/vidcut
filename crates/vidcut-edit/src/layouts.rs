@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::request::{Page, PoolMode, PoolSort, Viewers};
+use vidcut_commands::{Page, PoolMode, PoolSort, Viewers};
 use vidcut_project::dirs::config as config_dir;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::looks::checked_name;

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use vidcut_commands::{ColorCommand, MediaCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::Request;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::Copied;
 use vidcut_project::model::Project;
@@ -23,7 +23,7 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::PictureSet { clips, at, change } => {
+            Request::Picture(PictureCommand::PictureSet { clips, at, change }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let follow = resolve_follow_opt(p, &change.follow, playhead)?;
@@ -71,19 +71,19 @@ pub(super) fn try_edit(
                 ops::picture::set(p, &ids, &change, at)?;
                 Value::Null
             }
-            Request::PictureClear { clips, tool } => {
+            Request::Picture(PictureCommand::PictureClear { clips, tool }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::picture::clear(p, &ids, *tool)?;
                 Value::Null
             }
-            Request::PictureStabilize { .. } => {
+            Request::Picture(PictureCommand::PictureStabilize { .. }) => {
                 let s = stabilize_plan(p, request, playhead)?;
                 let shake = env.shake(&s.media, &s.plan, s.look)?;
                 let made =
                     vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
                 ops::picture::stabilized(p, &s.id, s.stabilization, made)?
             }
-            Request::PictureReframe { .. } => {
+            Request::Picture(PictureCommand::PictureReframe { .. }) => {
                 let mut done = Vec::new();
                 for r in reframe_plans(p, request, playhead)? {
                     let moved = reframe_move(env, &r)?;
@@ -91,7 +91,7 @@ pub(super) fn try_edit(
                 }
                 json!({ "clips": done })
             }
-            Request::PictureAnalyzeLens { .. } => {
+            Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
                 let mut done = Vec::new();
                 for plan in lens_plans(p, request, playhead)? {
                     let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
@@ -99,37 +99,37 @@ pub(super) fn try_edit(
                 }
                 json!({ "clips": done })
             }
-            Request::RawSet { clips, raw } => {
+            Request::Media(MediaCommand::RawSet { clips, raw }) => {
                 let ids = raw_targets(p, clips.as_ref(), playhead)?;
                 for id in &ids {
                     raw_set_clip(p, id, raw)?;
                 }
                 Value::Null
             }
-            Request::RawReset { clips } => {
+            Request::Media(MediaCommand::RawReset { clips }) => {
                 let ids = raw_targets(p, clips.as_ref(), playhead)?;
                 for id in &ids {
                     raw_reset_clip(p, id)?;
                 }
                 Value::Null
             }
-            Request::RawSidecar { clip, action } => {
+            Request::Media(MediaCommand::RawSidecar { clip, action }) => {
                 let id = raw_target(p, clip.as_ref(), playhead)?;
                 raw_sidecar(p, &id, *action, env, dry_run)?
             }
-            Request::GradeSet {
+            Request::Color(ColorCommand::GradeSet {
                 target,
                 node,
                 at,
                 node_change,
                 change,
-            } => {
+            }) => {
                 let of = targets_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 ops::grade::set(p, &of, node.unwrap_or(1), (change, node_change), at)?;
                 Value::Null
             }
-            Request::GradeClear {
+            Request::Color(ColorCommand::GradeClear {
                 target,
                 node,
                 keep_nodes,
@@ -137,8 +137,8 @@ pub(super) fn try_edit(
                 palette,
                 auto_color,
                 at,
-            } => {
-                if *palette == Some(vidcut_edit::request::GradePalette::Tracker) {
+            }) => {
+                if *palette == Some(vidcut_commands::GradePalette::Tracker) {
                     return Err(Error::usage(
                         "the `tracker` palette has no values to clear: grade.window.track.clear takes off a track",
                     ));
@@ -149,7 +149,7 @@ pub(super) fn try_edit(
                     || *keep_nodes
                     || *all_layers
                     || *auto_color;
-                if *palette == Some(vidcut_edit::request::GradePalette::Sizing) {
+                if *palette == Some(vidcut_commands::GradePalette::Sizing) {
                     if extra || node.is_some() {
                         return Err(Error::usage(
                             "the `sizing` palette takes only `clips` and `at`",
@@ -164,7 +164,7 @@ pub(super) fn try_edit(
                     }
                     return Ok(Value::Null);
                 }
-                if *palette == Some(vidcut_edit::request::GradePalette::CameraRaw) {
+                if *palette == Some(vidcut_commands::GradePalette::CameraRaw) {
                     if extra || node.is_some() {
                         return Err(Error::usage("the `camera_raw` palette takes only `clips`"));
                     }
@@ -193,13 +193,13 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GradePrinter {
+            Request::Color(ColorCommand::GradePrinter {
                 target,
                 node,
                 at,
                 color,
                 points,
-            } => {
+            }) => {
                 let of = targets_of(p, target, playhead)?;
                 let lights = env.printer_lights();
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
@@ -207,12 +207,12 @@ pub(super) fn try_edit(
                 ops::grade::printer(p, &of, n, (*color, *points), &lights)?;
                 Value::Null
             }
-            Request::GradeAutoColor {
+            Request::Color(ColorCommand::GradeAutoColor {
                 target,
                 node,
                 at,
                 tool,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let n = node.unwrap_or(1);
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
@@ -221,14 +221,14 @@ pub(super) fn try_edit(
                 ops::grade::auto_color(p, &of, (n, at), env.auto_balance(&plan, legacy)?)?;
                 Value::Null
             }
-            Request::GradeQualifierPick {
+            Request::Color(ColorCommand::GradeQualifierPick {
                 target,
                 node,
                 at,
                 place,
                 places,
                 op,
-            } => {
+            }) => {
                 let mut pts = Vec::new();
                 if let Some(p0) = place {
                     pts.push(*p0);
@@ -251,7 +251,7 @@ pub(super) fn try_edit(
                 ops::grade::qualifier_pick(p, &of, (n, at), *op, pts, &colors)?;
                 Value::Null
             }
-            Request::GradeAdd {
+            Request::Color(ColorCommand::GradeAdd {
                 target,
                 add,
                 node,
@@ -259,56 +259,56 @@ pub(super) fn try_edit(
                 window,
                 matte,
                 effect,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let matte = (matte.as_deref())
                     .map(|m| ops::grade_mattes::node_of(p, &of, m))
                     .transpose()?;
                 ops::grade::add(p, &of, *add, (*node, *place), (*window, matte, *effect))?
             }
-            Request::GradeEffectAdd { target, node, kind } => {
+            Request::Color(ColorCommand::GradeEffectAdd { target, node, kind }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::effect_add(p, &of, node.unwrap_or(1), *kind)?;
                 Value::Null
             }
-            Request::GradeEffectSet {
+            Request::Color(ColorCommand::GradeEffectSet {
                 target,
                 node,
                 at,
                 change,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let timeline = vidcut_plan::render::timeline_colors(p);
                 ops::grade::effect_set(p, &of, node.unwrap_or(1), change, at, timeline)?;
                 Value::Null
             }
-            Request::GradeEffectKey {
+            Request::Color(ColorCommand::GradeEffectKey {
                 target,
                 node,
                 at,
                 ease,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = resolve(p, at, playhead)?;
                 ops::grade::effect_key(p, &of, node.unwrap_or(1), at, *ease)?
             }
-            Request::GradeEffectReset { target, node } => {
+            Request::Color(ColorCommand::GradeEffectReset { target, node }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::effect_reset(p, &of, node.unwrap_or(1))?;
                 Value::Null
             }
-            Request::GradeEffectRemove { target, node } => {
+            Request::Color(ColorCommand::GradeEffectRemove { target, node }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::effect_remove(p, &of, node.unwrap_or(1))?;
                 Value::Null
             }
-            Request::GalleryGrab {
+            Request::Color(ColorCommand::GalleryGrab {
                 at,
                 album,
                 memory,
                 grade,
-            } => {
+            }) => {
                 use ops::gallery::Holder;
                 let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
                     Error::usage("gallery.grab needs `at` (--at): there is no playhead")
@@ -336,11 +336,11 @@ pub(super) fn try_edit(
                 }
                 ops::gallery::grab(p, pg, (&clip, t, *grade), (to, picture))?
             }
-            Request::GalleryLabel { still, label } => {
+            Request::Color(ColorCommand::GalleryLabel { still, label }) => {
                 ops::gallery::label(p, pg, still, label)?;
                 Value::Null
             }
-            Request::GalleryMemoryCopy { still, memory } => {
+            Request::Color(ColorCommand::GalleryMemoryCopy { still, memory }) => {
                 if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, *memory)?
                     && !dry_run
                 {
@@ -348,7 +348,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GalleryMemoryToStill { memory, album } => {
+            Request::Color(ColorCommand::GalleryMemoryToStill { memory, album }) => {
                 let (out, copy_pic) =
                     ops::gallery::copy_from_memory(p, pg, *memory, album.as_deref())?;
                 if let Some(pic) = copy_pic
@@ -358,40 +358,40 @@ pub(super) fn try_edit(
                 }
                 out
             }
-            Request::GalleryMemoryClear { memory } => {
+            Request::Color(ColorCommand::GalleryMemoryClear { memory }) => {
                 ops::gallery::clear_memory(p, *memory)?;
                 Value::Null
             }
-            Request::GalleryMemoryLoad {
+            Request::Color(ColorCommand::GalleryMemoryLoad {
                 memory,
                 clips,
                 layer,
                 grade,
-            } => {
-                let timeline = matches!(grade, vidcut_edit::request::GradeLevel::Timeline);
+            }) => {
+                let timeline = matches!(grade, vidcut_project::grade::GradeLevel::Timeline);
                 let layer = layer_of(timeline, *layer)?;
                 let ids = gallery_targets(p, clips.as_ref(), *grade, (None, playhead))?;
                 ops::gallery::load_memory(p, *memory, (*grade, layer), &ids)?;
                 Value::Null
             }
-            Request::GalleryMemoryApply {
+            Request::Color(ColorCommand::GalleryMemoryApply {
                 memory,
                 clips,
                 grade,
                 layer,
                 keyframes,
                 at,
-            } => {
+            }) => {
                 let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
                 let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
                 ops::gallery::apply_memory(p, *memory, (*grade, &ids, *layer), (keys, at))?;
                 Value::Null
             }
-            Request::GalleryRemove { stills } => {
+            Request::Color(ColorCommand::GalleryRemove { stills }) => {
                 ops::gallery::remove(p, pg, &stills.to_vec())?;
                 Value::Null
             }
-            Request::GalleryMove { stills, album } => {
+            Request::Color(ColorCommand::GalleryMove { stills, album }) => {
                 let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
                 if !dry_run {
                     let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
@@ -404,164 +404,164 @@ pub(super) fn try_edit(
                 }
                 json!({ "moved": moved })
             }
-            Request::GalleryAlbumAdd { name, kind } => {
+            Request::Color(ColorCommand::GalleryAlbumAdd { name, kind }) => {
                 json!({ "album": ops::gallery::add_album(p, pg, *kind, name.as_deref())? })
             }
-            Request::GalleryAlbumRename { album, name } => {
+            Request::Color(ColorCommand::GalleryAlbumRename { album, name }) => {
                 ops::gallery::rename_album(p, pg, album, name)?;
                 Value::Null
             }
-            Request::ColorGroupAdd { clips, name } => {
+            Request::Color(ColorCommand::ColorGroupAdd { clips, name }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 json!({ "group": ops::color_groups::add(p, &ids, name.as_deref())? })
             }
-            Request::ColorGroupAssign { group, clips } => {
+            Request::Color(ColorCommand::ColorGroupAssign { group, clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::color_groups::assign(p, group, &ids)?;
                 Value::Null
             }
-            Request::ColorGroupUnassign { clips } => {
+            Request::Color(ColorCommand::ColorGroupUnassign { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::color_groups::unassign(p, &ids)?;
                 Value::Null
             }
-            Request::ColorGroupRename { group, name } => {
+            Request::Color(ColorCommand::ColorGroupRename { group, name }) => {
                 ops::color_groups::rename(p, group, name)?;
                 Value::Null
             }
-            Request::ColorGroupRemove { group } => {
+            Request::Color(ColorCommand::ColorGroupRemove { group }) => {
                 ops::color_groups::remove(p, group)?;
                 Value::Null
             }
-            Request::ColorGroupCollapse { clips } => {
+            Request::Color(ColorCommand::ColorGroupCollapse { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::color_groups::collapse(p, &ids)?;
                 Value::Null
             }
-            Request::ColorGroupVersionAdd { group, name } => {
+            Request::Color(ColorCommand::ColorGroupVersionAdd { group, name }) => {
                 ops::group_versions::add(p, group, name.as_deref())?;
                 Value::Null
             }
-            Request::ColorGroupVersionLoad { group, version } => {
+            Request::Color(ColorCommand::ColorGroupVersionLoad { group, version }) => {
                 ops::group_versions::load(p, group, *version)?;
                 Value::Null
             }
-            Request::ColorGroupVersionRename {
+            Request::Color(ColorCommand::ColorGroupVersionRename {
                 group,
                 version,
                 name,
-            } => {
+            }) => {
                 ops::group_versions::rename(p, group, *version, name)?;
                 Value::Null
             }
-            Request::ColorGroupVersionRemove { group, version } => {
+            Request::Color(ColorCommand::ColorGroupVersionRemove { group, version }) => {
                 ops::group_versions::remove(p, group, *version)?;
                 Value::Null
             }
-            Request::ColorGroupVersionNext { group } => {
+            Request::Color(ColorCommand::ColorGroupVersionNext { group }) => {
                 ops::group_versions::step(p, group, true)?;
                 Value::Null
             }
-            Request::ColorGroupVersionPrevious { group } => {
+            Request::Color(ColorCommand::ColorGroupVersionPrevious { group }) => {
                 ops::group_versions::step(p, group, false)?;
                 Value::Null
             }
-            Request::GradeVersionAdd {
+            Request::Color(ColorCommand::GradeVersionAdd {
                 clips,
                 name,
                 kind,
                 first_mark_only,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::add(p, &ids, name.as_deref(), *kind, *first_mark_only)?;
                 Value::Null
             }
-            Request::GradeVersionNext { clips } => {
+            Request::Color(ColorCommand::GradeVersionNext { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::step(p, &ids, true)?;
                 Value::Null
             }
-            Request::GradeVersionPrevious { clips } => {
+            Request::Color(ColorCommand::GradeVersionPrevious { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::step(p, &ids, false)?;
                 Value::Null
             }
-            Request::GradeVersionLoad {
+            Request::Color(ColorCommand::GradeVersionLoad {
                 clips,
                 version,
                 kind,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::load(p, &ids, *version, *kind)?;
                 Value::Null
             }
-            Request::GradeVersionRename {
+            Request::Color(ColorCommand::GradeVersionRename {
                 clips,
                 version,
                 name,
                 kind,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::rename(p, &ids, *version, name, *kind)?;
                 Value::Null
             }
-            Request::GradeVersionRemove {
+            Request::Color(ColorCommand::GradeVersionRemove {
                 clips,
                 version,
                 kind,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::remove(p, &ids, *version, *kind)?;
                 Value::Null
             }
-            Request::GradeVersionSet {
+            Request::Color(ColorCommand::GradeVersionSet {
                 clips,
                 version,
                 kind,
                 render_disabled,
                 flat_pass,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let flags = (*render_disabled, *flat_pass);
                 ops::grade_versions::flag(p, &ids, (*version, *kind), flags)?;
                 Value::Null
             }
-            Request::GradeVersionRemoveUnused { clips } => {
+            Request::Color(ColorCommand::GradeVersionRemoveUnused { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::remove_unused(p, &ids)?;
                 Value::Null
             }
-            Request::GradeVersionToLocal { clips, version } => {
+            Request::Color(ColorCommand::GradeVersionToLocal { clips, version }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::grade_versions::to_local(p, &ids, *version)?;
                 Value::Null
             }
-            Request::GradeVersionUse { kind } => {
+            Request::Color(ColorCommand::GradeVersionUse { kind }) => {
                 ops::grade_versions::use_kind(p, *kind)?;
                 Value::Null
             }
-            Request::GradeVersionCopy { to } => {
+            Request::Color(ColorCommand::GradeVersionCopy { to }) => {
                 ops::grade_versions::copy_all(p, *to)?;
                 Value::Null
             }
-            Request::GalleryAlbumRemove { album } => {
+            Request::Color(ColorCommand::GalleryAlbumRemove { album }) => {
                 ops::gallery::remove_album(p, pg, album)?;
                 Value::Null
             }
-            Request::GalleryApply {
+            Request::Color(ColorCommand::GalleryApply {
                 still,
                 clips,
                 grade,
                 layer,
                 keyframes,
                 at,
-            } => {
+            }) => {
                 let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
                 let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
                 ops::gallery::apply(p, pg, still, (*grade, &ids, *layer), (keys, at))?;
                 Value::Null
             }
-            Request::GalleryAppend {
+            Request::Color(ColorCommand::GalleryAppend {
                 still,
                 clips,
                 layer,
@@ -569,12 +569,12 @@ pub(super) fn try_edit(
                 to_node,
                 to_input,
                 compound,
-            } => {
+            }) => {
                 use ops::grade::GradeOf;
                 if to_input.is_some() && to_node.is_none() {
                     return Err(Error::usage("`to_input` requires `to_node`"));
                 }
-                let timeline = matches!(grade, vidcut_edit::request::GradeLevel::Timeline);
+                let timeline = matches!(grade, vidcut_project::grade::GradeLevel::Timeline);
                 let side = grade.group();
                 let layer = layer_of(timeline, *layer)?;
                 let ids = match (clips, timeline) {
@@ -605,48 +605,48 @@ pub(super) fn try_edit(
                 ops::gallery::append(p, pg, still, &to, target, *compound)?;
                 Value::Null
             }
-            Request::GradeRemove {
+            Request::Color(ColorCommand::GradeRemove {
                 target,
                 node,
                 extract,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::remove(p, &of, *node, *extract)?;
                 Value::Null
             }
-            Request::GradeConnect {
+            Request::Color(ColorCommand::GradeConnect {
                 target,
                 node,
                 input,
                 from,
                 key,
                 output,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::connect(p, &of, (*node, *input), (*from, *key, *output))?;
                 Value::Null
             }
-            Request::GradeInputRemove { target, node } => {
+            Request::Color(ColorCommand::GradeInputRemove { target, node }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::remove_input(p, &of, *node)?;
                 Value::Null
             }
-            Request::GradeAlphaAdd { target } => {
+            Request::Color(ColorCommand::GradeAlphaAdd { target }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::alpha_output(p, &of, true)?;
                 Value::Null
             }
-            Request::GradeAlphaRemove { target } => {
+            Request::Color(ColorCommand::GradeAlphaRemove { target }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::alpha_output(p, &of, false)?;
                 Value::Null
             }
-            Request::GradePaste {
+            Request::Color(ColorCommand::GradePaste {
                 target,
                 node,
                 settings,
                 fps,
-            } => {
+            }) => {
                 let of = targets_of(p, target, playhead)?;
                 let settings = settings
                     .clone()
@@ -654,28 +654,28 @@ pub(super) fn try_edit(
                 ops::grade::paste(p, &of, *node, &Copied::sent(settings, *fps, p))?;
                 Value::Null
             }
-            Request::GradeShare { target, node } => {
+            Request::Color(ColorCommand::GradeShare { target, node }) => {
                 let of = target_of(p, target, playhead)?;
                 json!({ "shared": ops::shared::share(p, &of, *node)? })
             }
-            Request::GradeUnshare { target, node } => {
+            Request::Color(ColorCommand::GradeUnshare { target, node }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::shared::unshare(p, &of, *node)?;
                 Value::Null
             }
-            Request::GradeSharedAdd {
+            Request::Color(ColorCommand::GradeSharedAdd {
                 target,
                 node,
                 shared,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 json!({ "node": ops::shared::add(p, &of, *node, *shared)? })
             }
-            Request::GradeSharedDelete { shared } => {
+            Request::Color(ColorCommand::GradeSharedDelete { shared }) => {
                 ops::shared::remove(p, *shared)?;
                 Value::Null
             }
-            Request::GradeRipple {
+            Request::Color(ColorCommand::GradeRipple {
                 clip,
                 layer,
                 node,
@@ -683,7 +683,7 @@ pub(super) fn try_edit(
                 fps,
                 clips,
                 group,
-            } => {
+            }) => {
                 use ops::grade::GradeOf;
                 let layer = layer.unwrap_or(1);
                 let from_id = resolve_clip(p, clip, playhead)?;
@@ -700,12 +700,12 @@ pub(super) fn try_edit(
                 let before = Copied::sent(before.clone(), *fps, p);
                 json!({ "clips": ops::ripple::ripple(p, &from, *node, &before, &to)? })
             }
-            Request::GradeAppendNode {
+            Request::Color(ColorCommand::GradeAppendNode {
                 clip,
                 layer,
                 node,
                 clips,
-            } => {
+            }) => {
                 use ops::grade::GradeOf;
                 let layer = layer.unwrap_or(1);
                 let from = GradeOf::Clip(resolve_clip(p, clip, playhead)?, layer);
@@ -715,7 +715,7 @@ pub(super) fn try_edit(
                 ops::grade::append_node(p, &from, *node, &to)?;
                 Value::Null
             }
-            Request::GradeApply {
+            Request::Color(ColorCommand::GradeApply {
                 from,
                 prior,
                 grade,
@@ -723,7 +723,7 @@ pub(super) fn try_edit(
                 clips,
                 level,
                 exact,
-            } => {
+            }) => {
                 let grade = grade.clone().map(|g| Copied::sent(g, *fps, p));
                 let at =
                     || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
@@ -735,7 +735,7 @@ pub(super) fn try_edit(
                     }
                     let g = grade.ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
                     match level {
-                        vidcut_edit::request::GradeLevel::Timeline => {
+                        vidcut_project::grade::GradeLevel::Timeline => {
                             if clips.is_some() {
                                 return Err(Error::usage("give `clips` or `timeline`, not both"));
                             }
@@ -768,7 +768,7 @@ pub(super) fn try_edit(
                         }
                     }
                 }
-                if *level != vidcut_edit::request::GradeLevel::Clip {
+                if *level != vidcut_project::grade::GradeLevel::Clip {
                     return Err(Error::usage("`level` requires `exact`"));
                 }
                 let (given, to) = match (prior, clips) {
@@ -800,17 +800,17 @@ pub(super) fn try_edit(
                 ops::grade::apply(p, &grade, &to)?;
                 json!({ "clips": to })
             }
-            Request::GradeCleanup { target, area } => {
+            Request::Color(ColorCommand::GradeCleanup { target, area }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::cleanup(p, &of, *area)?;
                 Value::Null
             }
-            Request::GradeSwap { target, node, with } => {
+            Request::Color(ColorCommand::GradeSwap { target, node, with }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade::swap(p, &of, *node, *with)?;
                 Value::Null
             }
-            Request::GradeSizingSet { clip, at, change } => {
+            Request::Color(ColorCommand::GradeSizingSet { clip, at, change }) => {
                 let id = sizing_clip(p, clip, (false, None, None, None), playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let change = ops::input_sizing::SizingChange {
@@ -828,13 +828,13 @@ pub(super) fn try_edit(
                 ops::input_sizing::set(p, &id, at, &change)?;
                 Value::Null
             }
-            Request::GradeKeysAdd {
+            Request::Color(ColorCommand::GradeKeysAdd {
                 target,
                 node,
                 at,
                 kind,
                 edl,
-            } => {
+            }) => {
                 if target.sizing {
                     let id = keys_sizing(p, target, *node, playhead)?;
                     if *edl {
@@ -863,7 +863,7 @@ pub(super) fn try_edit(
                     .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
                 ops::grade_keys::add(p, &of, (*node, target.window), at, *kind)?
             }
-            Request::GradeKeysSet {
+            Request::Color(ColorCommand::GradeKeysSet {
                 target,
                 node,
                 frames,
@@ -871,7 +871,7 @@ pub(super) fn try_edit(
                 kind,
                 start,
                 end,
-            } => {
+            }) => {
                 let pick = key_pick(p, frames, at, playhead)?;
                 let change = ops::grade_keys::KindChange {
                     kind: *kind,
@@ -890,14 +890,14 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GradeKeysMove {
+            Request::Color(ColorCommand::GradeKeysMove {
                 target,
                 node,
                 frames,
                 at,
                 by,
                 to,
-            } => {
+            }) => {
                 let pick = key_pick(p, frames, at, playhead)?;
                 let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 match target.sizing {
@@ -912,13 +912,13 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GradeKeysRemove {
+            Request::Color(ColorCommand::GradeKeysRemove {
                 target,
                 node,
                 frames,
                 at,
                 edl,
-            } => {
+            }) => {
                 if target.sizing {
                     let id = keys_sizing(p, target, *node, playhead)?;
                     if *edl {
@@ -940,23 +940,23 @@ pub(super) fn try_edit(
                 ops::grade_keys::remove(p, &of, (*node, target.window), &pick)?;
                 Value::Null
             }
-            Request::GradeWindowAdd {
+            Request::Color(ColorCommand::GradeWindowAdd {
                 target,
                 node,
                 shape,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let window = ops::grade_windows::add(p, &of, *node, *shape)?;
                 json!({ "window": window })
             }
-            Request::GradeWindowSet {
+            Request::Color(ColorCommand::GradeWindowSet {
                 target,
                 node,
                 window,
                 at,
                 frame_mode,
                 change,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let follow = resolve_follow_opt(p, &change.follow, playhead)?;
@@ -986,53 +986,53 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GradeWindowRemove {
+            Request::Color(ColorCommand::GradeWindowRemove {
                 target,
                 node,
                 window,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade_windows::remove(p, &of, *node, *window)?;
                 Value::Null
             }
-            Request::GradeWindowTrackSet {
+            Request::Color(ColorCommand::GradeWindowTrackSet {
                 target,
                 node,
                 window,
                 track,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
                 Value::Null
             }
-            Request::GradeWindowMoveAdd {
+            Request::Color(ColorCommand::GradeWindowMoveAdd {
                 target,
                 node,
                 window,
                 at,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 ops::grade_windows::move_add(p, &of, (*node, *window), at)?;
                 Value::Null
             }
-            Request::GradeWindowMoveRemove {
+            Request::Color(ColorCommand::GradeWindowMoveRemove {
                 target,
                 node,
                 window,
                 at,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 ops::grade_windows::move_remove(p, &of, (*node, *window), at)?;
                 Value::Null
             }
-            Request::GradeWindowTrackClear {
+            Request::Color(ColorCommand::GradeWindowTrackClear {
                 target,
                 node,
                 window,
                 frames,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 match frames {
                     Some(f) => ops::grade_windows::track_cut(p, &of, (*node, *window), *f)?,
@@ -1040,25 +1040,27 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::GradeWindowTrackRun { .. } => match dry_run {
+            Request::Color(ColorCommand::GradeWindowTrackRun { .. }) => match dry_run {
                 true => {
                     window_run(p, request, playhead)?;
                     Value::Null
                 }
                 false => window_tracked(p, request, env, playhead)?,
             },
-            Request::GradeWindowConvert {
+            Request::Color(ColorCommand::GradeWindowConvert {
                 target,
                 node,
                 window,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 json!({ "window": ops::grade_windows::convert(p, &of, *node, *window)? })
             }
-            Request::GradeMaskClick { .. }
-            | Request::GradeMaskPaint { .. }
-            | Request::GradeMaskSet { .. }
-            | Request::GradeMaskClear { .. } => {
+            Request::Color(
+                ColorCommand::GradeMaskClick { .. }
+                | ColorCommand::GradeMaskPaint { .. }
+                | ColorCommand::GradeMaskSet { .. }
+                | ColorCommand::GradeMaskClear { .. },
+            ) => {
                 let edit = mask_edit(p, request, playhead)?;
                 if !dry_run {
                     for need in &edit.needs {
@@ -1068,7 +1070,7 @@ pub(super) fn try_edit(
                 ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
                 edit.out
             }
-            Request::GradeMaskTrack { .. } => {
+            Request::Color(ColorCommand::GradeMaskTrack { .. }) => {
                 let edit = mask_track(p, request, playhead)?;
                 if !dry_run {
                     for need in &edit.needs {
@@ -1081,7 +1083,7 @@ pub(super) fn try_edit(
                 ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
                 edit.out
             }
-            Request::GradeMaskRetrack { download } => {
+            Request::Color(ColorCommand::GradeMaskRetrack { download }) => {
                 let mut after = p.clone();
                 let (frames, needs) = mask_retrack(&mut after, *download)?;
                 if !dry_run {
@@ -1092,14 +1094,14 @@ pub(super) fn try_edit(
                 *p = after;
                 json!({ "frames": frames })
             }
-            Request::GradeWindowPaste {
+            Request::Color(ColorCommand::GradeWindowPaste {
                 target,
                 node,
                 window,
                 append,
                 settings,
                 at,
-            } => {
+            }) => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let copied = settings.as_ref().ok_or_else(|| {

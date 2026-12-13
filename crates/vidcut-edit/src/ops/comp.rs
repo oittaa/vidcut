@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
-use crate::request::{NodeChange, NodeInput, PatternTrim};
+use vidcut_commands::{NodeChange, PatternTrim};
+use vidcut_project::composition::NodeInput;
 use vidcut_project::composition::{Corner, Frames, cleaned, gradient_stops_at};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
@@ -1977,7 +1978,7 @@ pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::request::NodeChange;
+    use vidcut_commands::NodeChange;
     use vidcut_project::model::{Node, Pattern, Tool, Tracker, TrackerOperation};
 
     #[test]

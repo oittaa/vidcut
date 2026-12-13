@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::request::{ExportParams, Request};
+use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
+use vidcut_project::export::ExportParams;
 use vidcut_project::model::{Project, RenderJob, RenderStatus};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
@@ -152,30 +153,34 @@ pub fn ended(
 
 pub fn change(p: &mut Project, request: &Request) -> Result<Value> {
     Ok(match request {
-        Request::RenderAdd(export) => json!({ "id": add(p, export.clone())? }),
-        Request::RenderUpdate { job, export } => {
+        Request::Export(ExportCommand::RenderAdd(export)) => {
+            json!({ "id": add(p, export.clone())? })
+        }
+        Request::Export(ExportCommand::RenderUpdate { job, export }) => {
             update(p, job, export.clone())?;
             Value::Null
         }
-        Request::RenderRemove { jobs } => json!({ "removed": remove(p, &jobs.to_vec())? }),
-        Request::RenderMove { job, to } => {
+        Request::Export(ExportCommand::RenderRemove { jobs }) => {
+            json!({ "removed": remove(p, &jobs.to_vec())? })
+        }
+        Request::Export(ExportCommand::RenderMove { job, to }) => {
             move_to(p, job, *to)?;
             Value::Null
         }
-        Request::RenderRename { job, name } => {
+        Request::Export(ExportCommand::RenderRename { job, name }) => {
             rename(p, job, name)?;
             Value::Null
         }
-        Request::RenderClear { all } => json!({ "removed": clear(p, *all) }),
-        Request::RenderClearStatus { jobs } => {
+        Request::Export(ExportCommand::RenderClear { all }) => json!({ "removed": clear(p, *all) }),
+        Request::Export(ExportCommand::RenderClearStatus { jobs }) => {
             clear_status(p, jobs.as_ref().map(|j| j.to_vec()).as_deref())?;
             Value::Null
         }
-        Request::RenderEnded {
+        Request::Export(ExportCommand::RenderEnded {
             job,
             status,
             rendered_clips,
-        } => {
+        }) => {
             ended(p, job, status.clone(), rendered_clips)?;
             Value::Null
         }

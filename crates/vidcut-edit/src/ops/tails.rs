@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::linked::Taken;
 use super::repace::in_media;
 use super::{
-    Edge, check_source, clear_range, edit_near, follow, gap_after, layers, linked, locate,
-    main_index, place, ripples, split_at, subtitles, trim_group,
+    check_source, clear_range, edit_near, follow, gap_after, layers, linked, locate, main_index,
+    place, ripples, split_at, subtitles, trim_group,
 };
+use vidcut_commands::Edge;
 use vidcut_project::error::Result;
 use vidcut_project::model::{Clip, Project};
 

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::Request;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Media, Project, TrackView, WordsChange};
 use vidcut_project::time::TimeContext;
@@ -27,7 +27,7 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::ProjectSet(set) => {
+            Request::Project(ProjectCommand::ProjectSet(set)) => {
                 project_set(p, set, env)?;
                 if set.download && !dry_run {
                     let ids: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
@@ -40,13 +40,13 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::MediaAdd {
+            Request::Media(MediaCommand::MediaAdd {
                 paths,
                 bin,
                 sequence,
                 fps,
                 matte,
-            } => {
+            }) => {
                 if fps.is_some() && !sequence {
                     return Err(Error::usage(
                         "fps is the frame rate of image sequences: add them with sequence",
@@ -79,12 +79,12 @@ pub(super) fn try_edit(
                 }
                 json!({ "media": ids })
             }
-            Request::MediaAddFolder {
+            Request::Media(MediaCommand::MediaAddFolder {
                 path,
                 bin,
                 sequence,
                 fps,
-            } => {
+            }) => {
                 if fps.is_some() && !sequence {
                     return Err(Error::usage(
                         "fps is the frame rate of image sequences: add them with sequence",
@@ -120,30 +120,32 @@ pub(super) fn try_edit(
                 }
                 json!({ "bin": top, "media": out.media, "skipped": out.skipped })
             }
-            Request::MediaMove { media, bin } => {
+            Request::Media(MediaCommand::MediaMove { media, bin }) => {
                 ops::move_media(p, &media.to_vec(), bin)?;
                 Value::Null
             }
-            Request::TimelineNew(new) => json!({ "id": ops::timelines::new(p, new)? }),
-            Request::TimelineOpen { timeline } => {
+            Request::Timeline(TimelineCommand::TimelineNew(new)) => {
+                json!({ "id": ops::timelines::new(p, new)? })
+            }
+            Request::Timeline(TimelineCommand::TimelineOpen { timeline }) => {
                 json!({ "id": ops::timelines::open(p, timeline)? })
             }
-            Request::TimelineRename { timeline, name } => {
+            Request::Timeline(TimelineCommand::TimelineRename { timeline, name }) => {
                 ops::timelines::rename(p, timeline, name)?;
                 Value::Null
             }
-            Request::TimelineDuplicate { timeline } => {
+            Request::Timeline(TimelineCommand::TimelineDuplicate { timeline }) => {
                 json!({ "id": ops::timelines::duplicate(p, timeline.as_deref())? })
             }
-            Request::TimelineDelete { timeline } => {
+            Request::Timeline(TimelineCommand::TimelineDelete { timeline }) => {
                 let gone = ops::timelines::delete(p, &timeline.to_vec())?;
                 json!({ "deleted": gone, "open": p.open_id() })
             }
-            Request::TimelineSet(set) => {
+            Request::Timeline(TimelineCommand::TimelineSet(set)) => {
                 ops::timelines::set(p, set, playhead)?;
                 Value::Null
             }
-            Request::CompoundOpen { clip, compound } => match (clip, compound) {
+            Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
                     let id = resolve_any_clip(p, clip, playhead)?;
                     if let Some(cid) = p.any_clip(&id).and_then(|c| c.compound.clone())
@@ -162,13 +164,13 @@ pub(super) fn try_edit(
                     return Err(Error::usage("give `clip` or `compound`, not both"));
                 }
             },
-            Request::CompoundClose { to } => ops::compound::close(p, *to)?,
-            Request::CompoundSet {
+            Request::Edit(EditCommand::CompoundClose { to }) => ops::compound::close(p, *to)?,
+            Request::Edit(EditCommand::CompoundSet {
                 clip,
                 compound,
                 name,
                 start_tc,
-            } => {
+            }) => {
                 if clip.is_some() && compound.is_some() {
                     return Err(Error::usage("give `clip` or `compound`, not both"));
                 }
@@ -183,11 +185,11 @@ pub(super) fn try_edit(
                 };
                 ops::compound::set(p, target, name.as_deref(), start_tc.as_ref())?
             }
-            Request::BinsAdd { path } => {
+            Request::Media(MediaCommand::BinsAdd { path }) => {
                 ops::add_bin(p, path)?;
                 Value::Null
             }
-            Request::BinsRemove { path } => {
+            Request::Media(MediaCommand::BinsRemove { path }) => {
                 if path.is_empty() || !ops::has_bin(p, path) {
                     return Err(Error::not_found(format!("no bin {path:?}")));
                 }
@@ -197,17 +199,17 @@ pub(super) fn try_edit(
                 ops::remove_bin(p, path)?;
                 Value::Null
             }
-            Request::BinsRename { path, to } => {
+            Request::Media(MediaCommand::BinsRename { path, to }) => {
                 ops::rename_bin(p, path, to)?;
                 Value::Null
             }
-            Request::MulticamCreate {
+            Request::Timeline(TimelineCommand::MulticamCreate {
                 media,
                 sync,
                 name,
                 bin,
                 rows,
-            } => {
+            }) => {
                 let new = vidcut_edit::multicam::NewGroup {
                     sync: *sync,
                     rows: rows.as_deref(),
@@ -224,14 +226,14 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::MulticamClip {
+            Request::Timeline(TimelineCommand::MulticamClip {
                 media,
                 sync,
                 full_extents,
                 name,
                 bin,
                 audio,
-            } => {
+            }) => {
                 let new = vidcut_edit::multicam::NewClip {
                     sync: *sync,
                     full_extents: *full_extents,
@@ -246,16 +248,16 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::MulticamCut { angle, at, tracks } => {
+            Request::Timeline(TimelineCommand::MulticamCut { angle, at, tracks }) => {
                 let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
                 json!({ "clips": vidcut_edit::multicam::cut(p, *angle, at, *tracks)? })
             }
-            Request::MulticamSwitch {
+            Request::Timeline(TimelineCommand::MulticamSwitch {
                 angle,
                 clips,
                 at,
                 tracks,
-            } => {
+            }) => {
                 let ids = match clips.is_empty() {
                     false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
                     true => {
@@ -265,7 +267,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "clips": vidcut_edit::multicam::switch(p, *angle, ids, *tracks)? })
             }
-            Request::MulticamSmartSwitch {
+            Request::Timeline(TimelineCommand::MulticamSmartSwitch {
                 clips,
                 at,
                 min_duration,
@@ -279,7 +281,7 @@ pub(super) fn try_edit(
                 quality,
                 audio_only,
                 download,
-            } => {
+            }) => {
                 let ids = if clips.is_empty() {
                     Vec::new()
                 } else {
@@ -305,36 +307,36 @@ pub(super) fn try_edit(
                 };
                 json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
             }
-            Request::MulticamSet { group, rows } => {
+            Request::Timeline(TimelineCommand::MulticamSet { group, rows }) => {
                 vidcut_edit::multicam::set_rows(p, group, rows)?;
                 let g = p.group(group).expect("just set");
                 vidcut_edit::multicam::group_json(p, g)
             }
-            Request::MulticamPlace { group, media, at } => {
+            Request::Timeline(TimelineCommand::MulticamPlace { group, media, at }) => {
                 vidcut_edit::multicam::place(p, group, media, *at)?;
                 let g = p.group(group).expect("just placed");
                 vidcut_edit::multicam::group_json(p, g)
             }
-            Request::MulticamRemove { group } => {
+            Request::Timeline(TimelineCommand::MulticamRemove { group }) => {
                 vidcut_edit::multicam::remove(p, group)?;
                 Value::Null
             }
-            Request::MulticamRename { group, name } => {
+            Request::Timeline(TimelineCommand::MulticamRename { group, name }) => {
                 vidcut_edit::multicam::group_mut(p, group)?.name = name.clone();
                 Value::Null
             }
-            Request::MulticamMove { group, bin } => {
+            Request::Timeline(TimelineCommand::MulticamMove { group, bin }) => {
                 vidcut_edit::multicam::move_to_bin(p, group, bin)?;
                 Value::Null
             }
-            Request::MulticamPick { media, at } => {
+            Request::Timeline(TimelineCommand::MulticamPick { media, at }) => {
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
                 };
                 json!(vidcut_edit::multicam::pick(p, media, need(at, "at")?)?)
             }
-            Request::MediaRemove { media } => {
+            Request::Media(MediaCommand::MediaRemove { media }) => {
                 let media = media.to_vec();
                 for m in &media {
                     p.pooled(m)
@@ -343,16 +345,18 @@ pub(super) fn try_edit(
                 remove_media(p, &media);
                 Value::Null
             }
-            Request::MediaRelink {
+            Request::Media(MediaCommand::MediaRelink {
                 media,
                 path,
                 search,
-            } => relink(p, env, media.as_ref(), path.as_deref(), search, dry_run)?,
-            Request::ProxyGenerate { media, width, auto } => {
+            }) => relink(p, env, media.as_ref(), path.as_deref(), search, dry_run)?,
+            Request::Media(MediaCommand::ProxyGenerate { media, width, auto }) => {
                 proxy_generate(p, env, media.as_ref(), *width, *auto, dry_run)?
             }
-            Request::ProxyRemove { media } => proxy_remove(p, env, media.as_ref(), dry_run)?,
-            Request::MediaMarksSet {
+            Request::Media(MediaCommand::ProxyRemove { media }) => {
+                proxy_remove(p, env, media.as_ref(), dry_run)?
+            }
+            Request::Media(MediaCommand::MediaMarksSet {
                 media,
                 compound,
                 timeline,
@@ -360,7 +364,7 @@ pub(super) fn try_edit(
                 mark_in,
                 out,
                 duration,
-            } => {
+            }) => {
                 let target = mark_target(p, media, compound.as_deref(), timeline.as_deref())?;
                 let (c, held) = match &target {
                     MarkTarget::Compound(id) => {
@@ -412,12 +416,12 @@ pub(super) fn try_edit(
                 };
                 marks_json(&marks)
             }
-            Request::MediaMarksClear {
+            Request::Media(MediaCommand::MediaMarksClear {
                 media,
                 compound,
                 timeline,
                 part,
-            } => {
+            }) => {
                 match mark_target(p, media, compound.as_deref(), timeline.as_deref())? {
                     MarkTarget::Compound(id) => {
                         ops::compound::set_marks(p, &id, *part, Some(None), Some(None))?;
@@ -431,29 +435,29 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::MediaFlagsAdd {
+            Request::Media(MediaCommand::MediaFlagsAdd {
                 media,
                 clips,
                 color,
-            } => {
+            }) => {
                 let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
                 ops::add_flag(p, &ids, color)?;
                 json!({ "media": ids })
             }
-            Request::MediaFlagsClear {
+            Request::Media(MediaCommand::MediaFlagsClear {
                 media,
                 clips,
                 color,
-            } => {
+            }) => {
                 let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
                 ops::clear_flags(p, &ids, color.as_deref())?;
                 json!({ "media": ids })
             }
-            Request::TapeMarksSet {
+            Request::Timeline(TimelineCommand::TapeMarksSet {
                 mark_in,
                 out,
                 order,
-            } => {
+            }) => {
                 if mark_in.is_none() && out.is_none() {
                     return Err(Error::usage("tape.marks.set needs `in` and/or `out`"));
                 }
@@ -483,11 +487,11 @@ pub(super) fn try_edit(
                 ops::set_tape_marks(p, i, o, order, &entries)?;
                 tape_marks_json(p, &entries)
             }
-            Request::TapeMarksClear { media } => {
+            Request::Timeline(TimelineCommand::TapeMarksClear { media }) => {
                 ops::clear_tape_marks(p, media.as_deref())?;
                 Value::Null
             }
-            Request::MediaRename { media, name } => {
+            Request::Media(MediaCommand::MediaRename { media, name }) => {
                 let m = p
                     .media
                     .get_mut(media)
@@ -496,13 +500,13 @@ pub(super) fn try_edit(
                 m.name = name.clone();
                 Value::Null
             }
-            Request::MediaSubclip {
+            Request::Media(MediaCommand::MediaSubclip {
                 media,
                 range,
                 name,
                 bin,
                 full_extents,
-            } => {
+            }) => {
                 if range.is_some() && *full_extents {
                     return Err(Error::usage("give range or full_extents, not both"));
                 }
@@ -524,11 +528,11 @@ pub(super) fn try_edit(
                 }
                 json!({ "media": id })
             }
-            Request::MediaSubclipSet {
+            Request::Media(MediaCommand::MediaSubclipSet {
                 media,
                 range,
                 full_extents,
-            } => {
+            }) => {
                 match (range, *full_extents) {
                     (Some(_), true) => {
                         return Err(Error::usage("give range or full_extents, not both"));
@@ -552,7 +556,7 @@ pub(super) fn try_edit(
                 forget_tape_marks(p, media);
                 Value::Null
             }
-            Request::MediaSet {
+            Request::Media(MediaCommand::MediaSet {
                 media,
                 color,
                 camera,
@@ -569,7 +573,7 @@ pub(super) fn try_edit(
                 sharpness,
                 upscaler,
                 download,
-            } => {
+            }) => {
                 let set = ops::UpscaleSet {
                     on: *upscale,
                     sharpness: *sharpness,
@@ -640,7 +644,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::MediaLeaveOut { media, words, back } => {
+            Request::Media(MediaCommand::MediaLeaveOut { media, words, back }) => {
                 if words.is_empty() {
                     return Err(Error::usage("name the words to leave out"));
                 }
@@ -655,11 +659,11 @@ pub(super) fn try_edit(
                 let left_out = ops::leave_out(p, media, &spans, *back)?;
                 json!({ "left_out": left_out })
             }
-            Request::MediaTranscriptsMain {
+            Request::Media(MediaCommand::MediaTranscriptsMain {
                 media,
                 stream,
                 transcript,
-            } => {
+            }) => {
                 let kept = env.transcripts(pool_item(p, media)?, *stream)?;
                 if let Some(key) = transcript {
                     known_transcript(&kept, media, key)?;
@@ -670,7 +674,7 @@ pub(super) fn try_edit(
                 let main = transcripts::main(&kept, transcripts::choice(m, *stream));
                 json!({ "media": media, "stream": stream, "transcript": main.map(|k| &k.key) })
             }
-            Request::MediaWordsSet {
+            Request::Media(MediaCommand::MediaWordsSet {
                 media,
                 stream,
                 start,
@@ -678,7 +682,7 @@ pub(super) fn try_edit(
                 from,
                 text,
                 back,
-            } => {
+            }) => {
                 if !(start.is_finite() && end.is_finite() && end > start) {
                     return Err(Error::usage(
                         "end must be after start, in seconds of the sound",

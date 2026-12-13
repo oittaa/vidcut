@@ -10,7 +10,7 @@ use vidcut::cli::{Action, Cli};
 use vidcut::ipc::{self, Route, RouteOptions};
 use vidcut::output;
 use vidcut::threads::Work;
-use vidcut_edit::{Envelope, Response};
+use vidcut_commands::{Envelope, Response};
 use vidcut_project::disk_cache::{self, Kind};
 use vidcut_project::{Error, Result};
 

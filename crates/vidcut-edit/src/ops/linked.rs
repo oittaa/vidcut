@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use super::{
     Source, clear_range, ensure_sound_track, locate, main_index, place, split_at, tracks, unlocked,
 };
+use vidcut_commands::MoveMode;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::{
@@ -711,7 +712,7 @@ fn into_place(p: &mut Project, id: &str, d: i64, (slip, gap): (bool, bool)) -> R
         } else {
             let (ti, ci) = locate(p, id)?;
             let to = p.tracks.at(ti).clips[ci].start - d;
-            super::move_clips(p, &one, to, super::MoveMode::Overwrite, None, gap)
+            super::move_clips(p, &one, to, MoveMode::Overwrite, None, gap)
         }
     })
 }
@@ -777,18 +778,11 @@ fn in_time(p: &mut Project, id: &str, gap: bool) -> Result<()> {
             "the source timecode of {id} is before the start of the timeline"
         )));
     }
-    super::move_clips(
-        p,
-        &[id.to_string()],
-        to,
-        super::MoveMode::Overwrite,
-        None,
-        gap,
-    )
+    super::move_clips(p, &[id.to_string()], to, MoveMode::Overwrite, None, gap)
 }
 
-pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync, gap: bool) -> Result<()> {
-    use crate::request::Resync;
+pub fn resync(p: &mut Project, id: &str, how: vidcut_commands::Resync, gap: bool) -> Result<()> {
+    use vidcut_commands::Resync;
     let n = match how {
         Resync::Timecode => return in_time(p, id, gap),
         Resync::Slip => 0,

@@ -106,8 +106,12 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     let f = Fixture::new(&[(4.0, false)]);
     let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
-        ed.apply(vidcut_edit::Envelope::from_json(req).unwrap(), &f.env, None)
-            .unwrap()
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req).unwrap(),
+            &f.env,
+            None,
+        )
+        .unwrap()
     };
     let mut ed = store.load().unwrap();
     run(
@@ -152,8 +156,12 @@ fn disk_backed_history_restores_powergrade_branch() {
     let f = Fixture::new(&[(4.0, false)]);
     let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
-        ed.apply(vidcut_edit::Envelope::from_json(req).unwrap(), &f.env, None)
-            .unwrap()
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req).unwrap(),
+            &f.env,
+            None,
+        )
+        .unwrap()
     };
     let mut ed = store.load().unwrap();
     run(
@@ -1012,13 +1020,13 @@ fn gallery_import_rejects_malformed_drx_and_paths_mut_includes_gallery_requests(
     let _ = std::fs::remove_dir_all(&dir);
     assert!(f.editor.project().stills.is_empty());
     assert!(f.env.powergrades.lock().unwrap().stills.is_empty());
-    let mut exp_req: vidcut_edit::Request = serde_json::from_value(json!({
+    let mut exp_req: vidcut_commands::Request = serde_json::from_value(json!({
         "method": "gallery.export",
         "params": { "path": "rel/out" }
     }))
     .unwrap();
     assert_eq!(exp_req.paths_mut().len(), 1);
-    let mut imp_req: vidcut_edit::Request = serde_json::from_value(json!({
+    let mut imp_req: vidcut_commands::Request = serde_json::from_value(json!({
         "method": "gallery.import",
         "params": { "paths": ["a.drx", "b.png"], "output_lut": "c.cube" }
     }))

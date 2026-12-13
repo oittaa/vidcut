@@ -1,7 +1,7 @@
 use eframe::egui;
 use serde_json::{Value, json};
+use vidcut_commands::NormalizeMode;
 use vidcut_edit::ops::normalize::{PEAKS, is_peak, rule, targets, unit};
-use vidcut_edit::request::NormalizeMode;
 
 use super::dialog;
 use super::export::Ask;

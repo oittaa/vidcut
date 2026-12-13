@@ -16,18 +16,19 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
+use vidcut_commands::{
+    ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
+    TimelineCommand,
+};
 use vidcut_core::editor::Env;
 use vidcut_core::editor::resolve_clip;
-use vidcut_edit::Envelope;
-use vidcut_edit::Request;
-use vidcut_edit::Response;
-use vidcut_edit::request::Detect;
-use vidcut_edit::request::ExportParams;
 use vidcut_project::Error;
 use vidcut_project::Project;
 use vidcut_project::Result;
+use vidcut_project::export::ExportParams;
 use vidcut_project::model::RenderStatus;
 use vidcut_project::sources::Sources;
+use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
 
 use super::helpers::*;
@@ -77,14 +78,14 @@ impl Live {
 
     pub(super) fn duck_measure(&self, envelope: &Envelope) -> Option<Measure> {
         let p = self.project.as_ref()?.project();
-        let Request::TrackSet {
+        let Request::Timeline(TimelineCommand::TrackSet {
             track,
             duck: Some(Some(set)),
             download,
             voice_isolation,
             voice_isolation_on,
             ..
-        } = &envelope.request
+        }) = &envelope.request
         else {
             return None;
         };
@@ -134,7 +135,7 @@ impl Live {
 
     pub(super) fn loudness_measure(&self, envelope: &Envelope) -> Option<Measure> {
         let p = self.project.as_ref()?.project();
-        let Request::ClipNormalize { clips, .. } = &envelope.request else {
+        let Request::Edit(EditCommand::ClipNormalize { clips, .. }) = &envelope.request else {
             return None;
         };
         let playhead = Some(self.player.position(TIMELINE));
@@ -159,7 +160,9 @@ impl Live {
     pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
         let p = self.project.as_ref()?.project();
         let playhead = Some(self.player.position(TIMELINE));
-        if let Request::MotionFind { .. } | Request::EditCloseUp { .. } = &envelope.request {
+        if let Request::Picture(PictureCommand::MotionFind { .. })
+        | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
+        {
             let mut looks = vidcut_core::editor::subject_looks(p, &envelope.request, playhead);
             looks.extend(vidcut_core::editor::close_up_looks(
                 p,
@@ -173,7 +176,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::MulticamSmartSwitch { .. } = &envelope.request {
+        if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) = &envelope.request {
             let looks = vidcut_core::editor::smart_switch_looks(p, &envelope.request, playhead);
             if looks.envelopes.is_empty() && looks.faces.is_empty() {
                 return None;
@@ -196,7 +199,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GalleryGrab { .. } = &envelope.request {
+        if let Request::Color(ColorCommand::GalleryGrab { .. }) = &envelope.request {
             let looks = vidcut_core::editor::still_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
@@ -211,7 +214,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeAutoColor { .. } = &envelope.request {
+        if let Request::Color(ColorCommand::GradeAutoColor { .. }) = &envelope.request {
             let use_legacy =
                 crate::preferences::load().is_ok_and(|p| p.color.use_legacy_auto_color);
             let looks =
@@ -227,7 +230,9 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeQualifierPick { place, places, .. } = &envelope.request {
+        if let Request::Color(ColorCommand::GradeQualifierPick { place, places, .. }) =
+            &envelope.request
+        {
             let mut pts = Vec::new();
             if let Some(p0) = place {
                 pts.push(*p0);
@@ -245,9 +250,11 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeMaskClick { .. }
-        | Request::GradeMaskSet { .. }
-        | Request::GradeMaskClear { .. } = &envelope.request
+        if let Request::Color(
+            ColorCommand::GradeMaskClick { .. }
+            | ColorCommand::GradeMaskSet { .. }
+            | ColorCommand::GradeMaskClear { .. },
+        ) = &envelope.request
         {
             let looks = vidcut_core::editor::mask_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
@@ -261,7 +268,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeMaskRetrack { download } = &envelope.request {
+        if let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request {
             let (_, looks) = vidcut_core::editor::mask_retrack_looks(p, *download);
             if looks.is_empty() {
                 return None;
@@ -274,7 +281,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeMaskTrack { .. } = &envelope.request {
+        if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = &envelope.request {
             let looks = vidcut_core::editor::mask_track_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
@@ -287,7 +294,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::PictureStabilize { .. } = &envelope.request {
+        if let Request::Picture(PictureCommand::PictureStabilize { .. }) = &envelope.request {
             let looks = vidcut_core::editor::stabilize_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
@@ -300,7 +307,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::PictureAnalyzeLens { .. } = &envelope.request {
+        if let Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) = &envelope.request {
             let looks = vidcut_core::editor::lens_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
@@ -313,7 +320,7 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::PictureReframe { .. } = &envelope.request {
+        if let Request::Picture(PictureCommand::PictureReframe { .. }) = &envelope.request {
             use vidcut_core::editor::ReframeLook;
             let looks = vidcut_core::editor::reframe_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
@@ -341,7 +348,7 @@ impl Live {
                 Ok(handed.into_iter().collect())
             }));
         }
-        if let Request::MotionTrack { .. } = &envelope.request {
+        if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
             let looks = vidcut_core::editor::track_looks(p, &envelope.request, playhead);
             return Some(Box::new(move || {
                 let env = AvEnv::new();
@@ -352,7 +359,7 @@ impl Live {
                 found.collect()
             }));
         }
-        if let Request::GradeWindowTrackRun { .. } = &envelope.request {
+        if let Request::Color(ColorCommand::GradeWindowTrackRun { .. }) = &envelope.request {
             let looks = vidcut_core::editor::window_track_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
@@ -367,17 +374,21 @@ impl Live {
             }));
         }
         let (clips, sound, speech, download) = match &envelope.request {
-            Request::EditRippleDeleteSilence { parts: Some(_), .. } => return None,
-            Request::EditRippleDeleteSilence {
+            Request::Edit(EditCommand::EditRippleDeleteSilence { parts: Some(_), .. }) => {
+                return None;
+            }
+            Request::Edit(EditCommand::EditRippleDeleteSilence {
                 clips,
                 detect,
                 download,
                 ..
-            } => (clips.to_vec(), true, *detect == Detect::Speech, *download),
-            Request::EditDetectSceneCuts { clips, .. } => (clips.to_vec(), false, false, false),
-            Request::EditRippleDeleteWords {
+            }) => (clips.to_vec(), true, *detect == Detect::Speech, *download),
+            Request::Edit(EditCommand::EditDetectSceneCuts { clips, .. }) => {
+                (clips.to_vec(), false, false, false)
+            }
+            Request::Edit(EditCommand::EditRippleDeleteWords {
                 words, quiet: true, ..
-            } => {
+            }) => {
                 let context = p.time_context(playhead);
                 let spans: Vec<(i64, i64)> = words
                     .iter()
@@ -436,7 +447,7 @@ impl Live {
     pub(super) fn masks_first(&self, envelope: &Envelope) -> Option<Request> {
         let picture = matches!(
             envelope.request,
-            Request::ExportStart(_) | Request::RenderStart { .. }
+            Request::Export(ExportCommand::ExportStart(_) | ExportCommand::RenderStart { .. })
         );
         if envelope.dry_run || !picture {
             return None;
@@ -448,20 +459,20 @@ impl Live {
         }
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         match &envelope.request {
-            Request::ExportStart(_) => {
+            Request::Export(ExportCommand::ExportStart(_)) => {
                 let context = p.time_context(Some(self.player.position(TIMELINE)));
-                let Request::ExportStart(params) =
+                let Request::Export(ExportCommand::ExportStart(params)) =
                     bind_playhead(envelope.clone(), &context).request
                 else {
                     return None;
                 };
                 crate::session::masks_first(p, &proxies, std::iter::once((p, &params)))
             }
-            Request::RenderStart {
+            Request::Export(ExportCommand::RenderStart {
                 jobs,
                 again,
                 replace,
-            } => {
+            }) => {
                 let jobs = jobs.as_ref().map(|j| j.to_vec());
                 let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
                 let plan = plan.ok()?;
@@ -506,7 +517,7 @@ impl Live {
 
     pub(super) fn start_after(&mut self, then: Envelope, job: Job) {
         match &then.request {
-            Request::RenderStart { .. } => self.start_queue(then, job),
+            Request::Export(ExportCommand::RenderStart { .. }) => self.start_queue(then, job),
             _ => self.start_export(then, job),
         }
     }
@@ -520,7 +531,9 @@ impl Live {
         let context = open
             .project()
             .time_context(Some(self.player.position(TIMELINE)));
-        let Request::ExportStart(mut params) = bind_playhead(envelope, &context).request else {
+        let Request::Export(ExportCommand::ExportStart(mut params)) =
+            bind_playhead(envelope, &context).request
+        else {
             unreachable!("checked by the caller");
         };
         let background = params.background || job.reply.is_none();
@@ -629,9 +642,9 @@ impl Live {
 
     pub(super) fn rendering(&self, request: &Request) -> Option<String> {
         let gone = match request {
-            Request::RenderRemove { jobs } => jobs.to_vec(),
-            Request::RenderUpdate { job, .. } => vec![job.clone()],
-            Request::RenderClear { all } => {
+            Request::Export(ExportCommand::RenderRemove { jobs }) => jobs.to_vec(),
+            Request::Export(ExportCommand::RenderUpdate { job, .. }) => vec![job.clone()],
+            Request::Export(ExportCommand::RenderClear { all }) => {
                 let p = self.project.as_ref()?.project();
                 (p.queue.iter())
                     .filter(|j| *all || matches!(j.status, Some(RenderStatus::Completed { .. })))
@@ -650,11 +663,11 @@ impl Live {
         let Some(open) = &self.project else {
             return self.finish(job, Err(no_project()));
         };
-        let Request::RenderStart {
+        let Request::Export(ExportCommand::RenderStart {
             jobs,
             again,
             replace,
-        } = &envelope.request
+        }) = &envelope.request
         else {
             unreachable!("checked by the caller");
         };
@@ -1101,16 +1114,18 @@ impl Live {
         }
         let output = j.params["output"].as_str().map(PathBuf::from);
         let rendered = j.render.clone();
-        let queued = (j.render.clone()).map(|job| Request::RenderEnded {
-            job,
-            status: crate::queue::status(result, j.elapsed),
-            rendered_clips,
+        let queued = (j.render.clone()).map(|job| {
+            Request::Export(ExportCommand::RenderEnded {
+                job,
+                status: crate::queue::status(result, j.elapsed),
+                rendered_clips,
+            })
         });
         let told =
             j.origin == (Origin::Gui { drag: false }).name() || j.origin == Origin::Session.name();
         let kind = j.kind;
         if let Some(ended) = queued
-            && let Request::RenderEnded { job, .. } = &ended
+            && let Request::Export(ExportCommand::RenderEnded { job, .. }) = &ended
             && self.project.as_ref().is_some_and(|o| {
                 (o.project().queue.iter())
                     .any(|q| &q.id == job && Some(&q.export.output) == output.as_ref())

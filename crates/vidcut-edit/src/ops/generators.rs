@@ -1,4 +1,4 @@
-use crate::request::GeneratorSettings;
+use vidcut_commands::GeneratorSettings;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;

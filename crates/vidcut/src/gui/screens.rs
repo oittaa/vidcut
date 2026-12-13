@@ -1,5 +1,6 @@
 use eframe::egui::{self, Pos2, Rect, Vec2, ViewportId};
-use vidcut_edit::request::Page;
+
+use vidcut_commands::Page;
 
 use super::edit_page::{EditLeft, EditPage};
 use super::window::Separate;

@@ -5,8 +5,11 @@ use serde_json::{Value, json};
 
 use crate::history::{Added, EntryCache, HistoryDb};
 use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
+use vidcut_commands::{
+    Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
+    SoundCommand, SubtitlesCommand, TimelineCommand,
+};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{Changes, Client, ClientKind, Envelope, Request, Response};
 use vidcut_edit::validate;
 use vidcut_project::change::Change;
 use vidcut_project::error::{Error, ErrorCode, Result};
@@ -419,12 +422,12 @@ impl Editor {
             client,
             ..
         } = envelope;
-        if let Request::HistoryGet {
+        if let Request::Project(ProjectCommand::HistoryGet {
             from,
             limit,
             since,
             branch,
-        } = request
+        }) = request
         {
             let steps = self.history_steps(&mut StepsCache::default())?;
             let mut result = crate::steps::listing(&steps, from, limit, &self.project);
@@ -472,24 +475,42 @@ impl Editor {
                 dry_run: dry_run
                     && matches!(
                         request,
-                        Request::SubtitlesExport { .. }
-                            | Request::TimelineIndex { out: Some(_), .. }
-                            | Request::MarkersExport { .. }
-                            | Request::DynamicsPresetsSave { .. }
+                        Request::Subtitles(SubtitlesCommand::SubtitlesExport { .. })
+                            | Request::Timeline(
+                                TimelineCommand::TimelineIndex { out: Some(_), .. }
+                                    | TimelineCommand::MarkersExport { .. }
+                            )
+                            | Request::Sound(SoundCommand::DynamicsPresetsSave { .. })
                     ),
                 via: String::new(),
                 warnings: Vec::new(),
             });
         }
         match request {
-            Request::HistoryUndo { steps } => return self.step_history(steps, true, dry_run, env),
-            Request::HistoryRedo { steps } => return self.step_history(steps, false, dry_run, env),
-            Request::HistoryGo { step } => return self.go_to(step, dry_run, env),
-            Request::HistoryMark { step, name } => return self.mark(step, Some(name), dry_run),
-            Request::HistoryUnmark { step } => return self.mark(step, None, dry_run),
-            Request::HistoryRestore { branch } => return self.restore(branch, dry_run, env),
-            Request::HistoryRevert { step } => return self.revert(step, client, dry_run, env),
-            Request::RenderEnded { .. } => return self.recorded(&request, dry_run),
+            Request::Project(ProjectCommand::HistoryUndo { steps }) => {
+                return self.step_history(steps, true, dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryRedo { steps }) => {
+                return self.step_history(steps, false, dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryGo { step }) => {
+                return self.go_to(step, dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryMark { step, name }) => {
+                return self.mark(step, Some(name), dry_run);
+            }
+            Request::Project(ProjectCommand::HistoryUnmark { step }) => {
+                return self.mark(step, None, dry_run);
+            }
+            Request::Project(ProjectCommand::HistoryRestore { branch }) => {
+                return self.restore(branch, dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryRevert { step }) => {
+                return self.revert(step, client, dry_run, env);
+            }
+            Request::Export(ExportCommand::RenderEnded { .. }) => {
+                return self.recorded(&request, dry_run);
+            }
             _ => {}
         }
         let held = (uses_powergrades(&request) && !dry_run)
@@ -519,8 +540,8 @@ impl Editor {
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
         need_timeline(&mut working)?;
         let label = match (&request, parts.as_slice()) {
-            (Request::Apply { label: None, .. }, [one]) => one.clone(),
-            (Request::Apply { label: None, .. }, [first, rest @ ..]) => {
+            (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
+            (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
                 format!("{first} and {} more", rest.len())
             }
             _ => label_of(&request, &self.project, playhead),
@@ -879,7 +900,9 @@ impl Editor {
                 label,
                 kind: Some("history.revert".into()),
                 by: client,
-                request: crate::steps::Call::of(&Request::HistoryRevert { step }),
+                request: crate::steps::Call::of(&Request::Project(ProjectCommand::HistoryRevert {
+                    step,
+                })),
                 ..Step::default()
             },
             result,

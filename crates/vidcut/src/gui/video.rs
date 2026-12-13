@@ -10,6 +10,7 @@ use eframe::wgpu;
 use eframe::wgpu::FilterMode::{Linear, Nearest};
 use vidcut_av::export::renderer::Finish;
 use vidcut_av::player::Player;
+use vidcut_commands::ViewerBackground;
 use vidcut_project::Error;
 use vidcut_project::lru::{ByBytes, Lru};
 
@@ -22,7 +23,6 @@ use vidcut_av::screen::{
     CurveHistWanted, CurveHistogramBins, Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted,
     WipeOverlay, WipeStill, wipe_still_from_floats,
 };
-use vidcut_edit::request::ViewerBackground;
 use vidcut_project::model::WipeParams;
 use vidcut_project::preferences::{Scope, Scopes};
 

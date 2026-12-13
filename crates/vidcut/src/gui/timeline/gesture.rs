@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
+use vidcut_commands::{Edge, GeneratorSettings};
 use vidcut_edit::ops::implied::{Implied, retimed};
 use vidcut_edit::ops::speed::{Stretch, paced};
-use vidcut_edit::ops::{Edge, filmstrip, move_room};
-use vidcut_edit::request::GeneratorSettings;
+use vidcut_edit::ops::{filmstrip, move_room};
 use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::MAIN;
@@ -449,7 +449,7 @@ pub struct Drag {
     pub keys: Modifiers,
     pub from_source_clip: bool,
     pub ripple_flipped: bool,
-    pub selected_ranges: Vec<vidcut_edit::request::FrameRange>,
+    pub selected_ranges: Vec<vidcut_commands::FrameRange>,
     hover: Option<(String, Instant)>,
     blocked_since: Option<Instant>,
 }
@@ -1017,7 +1017,7 @@ fn range_select_preview(
     pos: Pos2,
     anchor: i64,
     additive: bool,
-    existing: &[vidcut_edit::request::FrameRange],
+    existing: &[vidcut_commands::FrameRange],
 ) -> Preview {
     let (to, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
     let (start, end) = if anchor <= to {
@@ -1031,9 +1031,9 @@ fn range_select_preview(
         Vec::new()
     };
     if start < end {
-        ranges.push(vidcut_edit::request::FrameRange { start, end });
+        ranges.push(vidcut_commands::FrameRange { start, end });
     }
-    let merged = vidcut_edit::request::FrameRange::coalesce(ranges);
+    let merged = vidcut_commands::FrameRange::coalesce(ranges);
     let specs: Vec<String> = merged
         .iter()
         .map(|r| format!("{}f..{}f", r.start, r.end))
@@ -1333,11 +1333,11 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
     };
     let dx = pos.x - ctx.scale.xf(at);
     let align = if dx.abs() <= TRANSITION_CENTER_PX {
-        vidcut_edit::ops::Align::Center
+        vidcut_commands::Align::Center
     } else if dx < 0.0 {
-        vidcut_edit::ops::Align::End
+        vidcut_commands::Align::End
     } else {
-        vidcut_edit::ops::Align::Start
+        vidcut_commands::Align::Start
     };
     let length = vidcut_edit::ops::default_transition_length(ctx.project, kind);
     let shape = vidcut_edit::ops::Shape::Length(length, align);
@@ -1390,11 +1390,11 @@ fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Prev
     };
     let dx = pos.x - ctx.scale.xf(at);
     let align = if dx.abs() <= TRANSITION_CENTER_PX {
-        vidcut_edit::ops::Align::Center
+        vidcut_commands::Align::Center
     } else if dx < 0.0 {
-        vidcut_edit::ops::Align::End
+        vidcut_commands::Align::End
     } else {
-        vidcut_edit::ops::Align::Start
+        vidcut_commands::Align::Start
     };
     let length = vidcut_edit::ops::default_audio_transition_length(ctx.project);
     let shape = vidcut_edit::ops::Shape::Length(length, align);
@@ -2869,7 +2869,7 @@ mod tests {
     #[test]
     fn a_transition_card_on_the_cut_of_a_transition_changes_its_type() {
         let mut w = World::new();
-        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
         vidcut_edit::ops::dissolve(
             &mut w.p,
             "V1",
@@ -2913,7 +2913,7 @@ mod tests {
                 ..vidcut_project::model::EdgeWipe::PLAIN
             },
         };
-        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
         vidcut_edit::ops::dissolve(&mut w.p, "V1", 100, shape, true, false, false, &wipe, None)
             .unwrap();
         let r = w.drag(
@@ -3224,7 +3224,7 @@ mod tests {
                 "audio_transition": {"type": "cross_fade", "curve": "minus_3_db"},
             }}))
         );
-        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
         vidcut_edit::ops::dissolve(
             &mut w.p,
             "A1",
@@ -3266,7 +3266,7 @@ mod tests {
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::Minus3Db),
         };
-        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
         vidcut_edit::ops::dissolve(
             &mut w.p,
             "A1",
@@ -3318,7 +3318,7 @@ mod tests {
             w.p.tracks.clip_mut(ti, ci).link = Some(link);
         }
         w.rows.bands = super::super::geometry::Bands::of(&w.p);
-        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
         vidcut_edit::ops::dissolve(
             &mut w.p,
             "V1",
@@ -3497,7 +3497,7 @@ mod tests {
             },
             pos2(40.0, 150.0),
         );
-        drag.selected_ranges = vec![vidcut_edit::request::FrameRange { start: 10, end: 30 }];
+        drag.selected_ranges = vec![vidcut_commands::FrameRange { start: 10, end: 30 }];
         let preview = drag.update(pos2(200.0, 150.0), t0, &ctx);
         assert_eq!(
             preview.request,

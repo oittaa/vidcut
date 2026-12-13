@@ -1,8 +1,8 @@
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::{CARET_DOWN, FLAG};
 use serde_json::{Value, json};
+use vidcut_commands::ViewerMode;
 use vidcut_edit::ops::MARKER_COLORS;
-use vidcut_edit::request::ViewerMode;
 use vidcut_project::model::Project;
 use vidcut_project::shortcuts::Action;
 

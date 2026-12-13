@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
-use vidcut_edit::request::ViewerMode;
+use vidcut_commands::ViewerMode;
 use vidcut_project::model::{ClipFilter, RenderJob, RenderRange, RenderStatus, TrackKind};
 use vidcut_project::time::{RangeEnd, TimeSpec};
 

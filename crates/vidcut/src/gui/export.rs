@@ -5,17 +5,16 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_av::export::SpeechNote;
-use vidcut_edit::request::{
-    ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
-};
-use vidcut_edit::{Envelope, Response};
+use vidcut_commands::{Envelope, ImportMode, Response};
 use vidcut_project::Error;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
     EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
+use vidcut_project::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 use vidcut_project::model::{Bus, TrackView};
+use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
 use super::export_page::{AddChoice, QueueStep};
 use super::folders::Kind;
@@ -207,7 +206,7 @@ pub struct ExportUi {
     quick: Option<Quick>,
     pub(super) render: Option<Box<Render>>,
     render_wanted: bool,
-    pub(super) viewer_before: Option<vidcut_edit::request::ViewerMode>,
+    pub(super) viewer_before: Option<vidcut_commands::ViewerMode>,
     pub(super) selected: Vec<String>,
     pub(super) editing: Option<String>,
     pub(super) edit_wanted: Option<String>,
@@ -225,7 +224,7 @@ pub struct ExportUi {
     pub(super) pending_review: Vec<ReviewJob>,
     pub(super) media_storage: Option<MediaStorage>,
     pub(super) hide_clips: bool,
-    pub(super) clip_label: vidcut_edit::request::ClipLabel,
+    pub(super) clip_label: vidcut_commands::ClipLabel,
     pub(super) strip: Option<super::thumbnail_timeline::Strip>,
     pub(super) strip_focus: bool,
     pub(super) queue: Option<super::export_page::QueueStep>,
@@ -5001,7 +5000,7 @@ mod tests {
         };
         let mut r = super::Render::new(&preset, "out".into(), "renders".into());
         r.timeline = "Reel A".into();
-        let single: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
+        let single: vidcut_project::export::ExportParams = serde_json::from_value(json!({
             "output": "renders/Reel A.mp4",
             "preset": "h264-master",
             "timeline_name": true,
@@ -5019,7 +5018,7 @@ mod tests {
         assert_eq!(out["no_timecode"], json!(true));
         assert_eq!(out["start_tc"], json!("02:00:00:00"));
 
-        let per_clip: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
+        let per_clip: vidcut_project::export::ExportParams = serde_json::from_value(json!({
             "output": "renders",
             "preset": "h264-master",
             "per_clip": true,
@@ -5063,7 +5062,7 @@ mod tests {
             std::path::PathBuf::from("renders/Act 1_Scene_2.mov")
         );
 
-        let job: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
+        let job: vidcut_project::export::ExportParams = serde_json::from_value(json!({
             "output": "renders/v1.2",
             "preset": "h264-master",
             "timeline_name": true,

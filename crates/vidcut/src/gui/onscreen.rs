@@ -769,7 +769,7 @@ impl Workspace {
 
     pub(super) fn type_title_text(&mut self) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        if self.snap.viewer != vidcut_edit::request::ViewerMode::Timeline {
+        if self.snap.viewer != vidcut_commands::ViewerMode::Timeline {
             return Err("The viewer does not show the timeline".into());
         }
         let at = self.snap.player(crate::live::PlayerId::Timeline).position;

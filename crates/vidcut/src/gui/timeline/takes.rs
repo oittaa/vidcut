@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use serde_json::json;
-use vidcut_edit::request::Page;
+use vidcut_commands::Page;
 use vidcut_project::model::{Clip, Project, TakeSource, Takes};
 
 use super::Layout;

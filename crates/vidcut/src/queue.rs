@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use vidcut_commands::{ExportCommand, Request};
 use vidcut_edit::ops::render;
-use vidcut_edit::request::{ExportParams, Request};
+use vidcut_project::export::ExportParams;
 use vidcut_project::model::{Project, RenderStatus};
 use vidcut_project::{Error, Result};
 
@@ -83,7 +84,7 @@ impl Plan {
 
 pub fn updated(request: &Request) -> Option<&str> {
     match request {
-        Request::RenderUpdate { job, .. } => Some(job),
+        Request::Export(ExportCommand::RenderUpdate { job, .. }) => Some(job),
         _ => None,
     }
 }
@@ -141,7 +142,7 @@ fn taken(p: &Project, params: &ExportParams, proxies: &Path) -> Result<Vec<PathB
     Ok(files)
 }
 
-pub fn status(result: &Result<vidcut_edit::Response>, seconds: f64) -> RenderStatus {
+pub fn status(result: &Result<vidcut_commands::Response>, seconds: f64) -> RenderStatus {
     match result {
         Ok(_) => RenderStatus::Completed { seconds },
         Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => RenderStatus::Cancelled,

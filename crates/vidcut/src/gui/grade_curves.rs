@@ -4,7 +4,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use vidcut_av::screen::{CURVE_HIST_BINS, CurveHistogramBins};
-use vidcut_edit::request::{CurveEdit, CurveHistogram, CurveMode, SoftClipEdit};
+use vidcut_commands::{CurveEdit, CurveHistogram, CurveMode, SoftClipEdit};
 use vidcut_project::curves;
 use vidcut_project::model::{
     CustomCurveHandles, CustomCurves, FULL_INTENSITY, HslCurve, MOST_CURVE_POINTS, NEUTRAL_CURVE,

@@ -2697,7 +2697,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::FakeEnv;
-    use vidcut_edit::request::Envelope;
+    use vidcut_commands::Envelope;
     use vidcut_project::model::{
         ClipCache, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
         Settings, Stabilization, Stabilized, Stabilizing, Tracker,
@@ -3406,8 +3406,8 @@ mod tests {
             name: "Color Pass".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,
-            attributes: vec![vidcut_edit::request::ClipAttribute::Opacity],
-            keyframes: vidcut_edit::request::PasteKeyTiming::None,
+            attributes: vec![vidcut_commands::ClipAttribute::Opacity],
+            keyframes: vidcut_commands::PasteKeyTiming::None,
             ripple: false,
             flags: vec!["blue".into()],
             saved_at: Some(42),
@@ -3446,8 +3446,8 @@ mod tests {
             name: "Look".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,
-            attributes: vec![vidcut_edit::request::ClipAttribute::Opacity],
-            keyframes: vidcut_edit::request::PasteKeyTiming::Maintain,
+            attributes: vec![vidcut_commands::ClipAttribute::Opacity],
+            keyframes: vidcut_commands::PasteKeyTiming::Maintain,
             ripple: false,
             flags: Vec::new(),
             saved_at: None,

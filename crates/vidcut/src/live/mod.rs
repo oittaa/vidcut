@@ -34,6 +34,10 @@ use project::OpenProject;
 pub use snapshot::*;
 pub use types::*;
 pub use vidcut_av::thumbs::Image;
+use vidcut_commands::{
+    Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
+    ViewerMode,
+};
 use vidcut_project::sources::Sources;
 use workers::Workers;
 
@@ -56,15 +60,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_edit::Envelope;
-use vidcut_edit::Request;
-use vidcut_edit::Response;
 use vidcut_edit::ops::ClipSpans;
-use vidcut_edit::request::Client;
-use vidcut_edit::request::ClientKind;
-use vidcut_edit::request::TimecodeDisplay;
-use vidcut_edit::request::ViewerFrame;
-use vidcut_edit::request::ViewerMode;
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::TapeEntry;
@@ -173,7 +169,7 @@ struct Live {
     video_only: bool,
     audio_only: bool,
     edit_only_rev: u64,
-    source_controls: vidcut_edit::request::SourceControls,
+    source_controls: vidcut_commands::SourceControls,
     source_controls_rev: u64,
     layout_locked: bool,
     active_layout: String,
@@ -1281,12 +1277,12 @@ impl Live {
         if let Some(first) = self.masks_first(&envelope) {
             return self.track_first(first, envelope, job);
         }
-        if let Request::ExportStart(params) = &envelope.request
+        if let Request::Export(ExportCommand::ExportStart(params)) = &envelope.request
             && !crate::export::is_otio(&params.output)
         {
             return self.start_export(envelope, job);
         }
-        if let Request::RenderStart { .. } = &envelope.request {
+        if let Request::Export(ExportCommand::RenderStart { .. }) = &envelope.request {
             return self.start_queue(envelope, job);
         }
         if let Some(busy) = self.rendering(&envelope.request) {
@@ -1295,8 +1291,9 @@ impl Live {
                 Err(Error::invalid(format!("{busy} renders now; stop it first"))),
             );
         }
-        if let Request::RenderAdd(params) | Request::RenderUpdate { export: params, .. } =
-            &envelope.request
+        if let Request::Export(
+            ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
+        ) = &envelope.request
             && let Some(open) = &self.project
         {
             let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
@@ -1313,7 +1310,7 @@ impl Live {
             }
         }
         let limit = match &envelope.request {
-            Request::JobsWait { timeout, .. } => {
+            Request::Export(ExportCommand::JobsWait { timeout, .. }) => {
                 match timeout.map(|t| Duration::try_from_secs_f64(t.max(0.0))) {
                     None => None,
                     Some(Ok(d)) => Some(d),

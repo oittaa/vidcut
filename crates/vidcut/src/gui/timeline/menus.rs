@@ -17,8 +17,8 @@ use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashSet;
+use vidcut_commands::Page;
 use vidcut_edit::ops;
-use vidcut_edit::request::Page;
 use vidcut_project::model::ClipCache;
 use vidcut_project::model::ElasticWave;
 use vidcut_project::model::PictureTool;
@@ -858,7 +858,7 @@ impl Workspace {
         &mut self,
         (kind, settings, label): (
             vidcut_project::model::GeneratorKind,
-            vidcut_edit::request::GeneratorSettings,
+            vidcut_commands::GeneratorSettings,
             String,
         ),
         len: i64,

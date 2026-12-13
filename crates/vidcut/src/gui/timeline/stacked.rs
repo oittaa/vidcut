@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
+use vidcut_commands::{GuiPanel, Page, StackedTimelineAction};
 use vidcut_edit::ops;
-use vidcut_edit::request::{GuiPanel, Page, StackedTimelineAction};
 use vidcut_project::model::{Project, TrackClip, TrackView};
 
 use super::board::Shown;

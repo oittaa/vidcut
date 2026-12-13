@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
 use serde_json::json;
+use vidcut_commands::AutomationRow;
 use vidcut_edit::ops::automation::{
     Lift, VCA_PARAMS, shift_range, trimmed_points, vca_own_value, vca_value_at, with_drawn_points,
 };
-use vidcut_edit::request::AutomationRow;
 use vidcut_project::automation::{Automation, Param, Point};
 use vidcut_project::model::{Project, Vca};
 

@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_av::burn::{FontSet, Sprite};
-use vidcut_edit::request::Page;
+use vidcut_commands::Page;
 use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Project, Title, TitleAlign, TitleKind};

@@ -112,7 +112,7 @@ fn a_cross_fade_has_no_picture_type() {
 fn a_centered_picture_transition_at_the_timeline_start_goes_after_it() {
     let mut f = fixture();
     f.append("m1", 0, 50);
-    let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+    let shape = vidcut_edit::ops::Shape::Length(20, vidcut_commands::Align::Center);
     assert_eq!(
         vidcut_edit::ops::dissolve_sides(f.editor.project(), "V1", 0, shape),
         Some((0, 20))
@@ -352,7 +352,7 @@ fn a_compound_clips_edge_dissolves_with_its_hidden_frames() {
         &mut p,
         "V1",
         50,
-        vidcut_edit::ops::Shape::Length(25, vidcut_edit::ops::Align::Center),
+        vidcut_edit::ops::Shape::Length(25, vidcut_commands::Align::Center),
         true,
         false,
         false,

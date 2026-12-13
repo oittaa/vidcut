@@ -1,8 +1,8 @@
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
-use vidcut_edit::request::{ReframeBox, ReframeMode};
 use vidcut_plan::reframe::{SMOOTH, USUAL_SMOOTH};
 use vidcut_project::model::{FindModel, Project, Subject};
+use vidcut_project::speech::{ReframeBox, ReframeMode};
 
 use super::dialog;
 use super::inspector::{Wanted, label, switched_group};

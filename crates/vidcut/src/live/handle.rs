@@ -18,13 +18,9 @@ use std::sync::mpsc::Sender;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 use std::time::Instant;
+use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_edit::Envelope;
-use vidcut_edit::Response;
 use vidcut_edit::ops::ClipSpans;
-use vidcut_edit::request::TimecodeDisplay;
-use vidcut_edit::request::ViewerFrame;
-use vidcut_edit::request::ViewerMode;
 use vidcut_project::Error;
 use vidcut_project::Project;
 use vidcut_project::Result;
@@ -353,7 +349,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         video_only: false,
         audio_only: false,
         edit_only_rev: 0,
-        source_controls: vidcut_edit::request::SourceControls::default(),
+        source_controls: vidcut_commands::SourceControls::default(),
         source_controls_rev: 0,
         layout_locked: prefs.appearance.layout_locked,
         active_layout: prefs.appearance.active_layout.clone(),

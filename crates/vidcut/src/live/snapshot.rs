@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::steps::{Span, Steps};
 use vidcut_edit::multicam::camera_order;
-use vidcut_edit::request::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_plan::render::{FileClock, TapeEntry};
 use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
@@ -133,9 +133,9 @@ pub struct Flash {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PoolView {
     pub bin: String,
-    pub sort: vidcut_edit::request::PoolSort,
+    pub sort: vidcut_commands::PoolSort,
     pub descending: bool,
-    pub view: vidcut_edit::request::PoolMode,
+    pub view: vidcut_commands::PoolMode,
     pub search: String,
 }
 
@@ -162,7 +162,7 @@ impl PoolView {
         let mut media: Vec<&vidcut_project::model::Media> = (p.pool_media())
             .filter(|m| inside(&m.bin) && m.matte.as_ref().is_none_or(|x| x.of.is_none()))
             .collect();
-        use vidcut_edit::request::{PoolMode, PoolSort};
+        use vidcut_commands::{PoolMode, PoolSort};
         let start = |m: &vidcut_project::model::Media| {
             m.info.timecode.map_or(0.0, |t| t.label_seconds()) + m.skipped()
         };
@@ -212,7 +212,7 @@ impl PoolView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopiedClip {
     pub name: String,
-    pub picked: Vec<vidcut_edit::request::ClipAttribute>,
+    pub picked: Vec<vidcut_commands::ClipAttribute>,
     pub copy: u64,
 }
 
@@ -305,7 +305,7 @@ pub struct Selection {
     pub thumbnails: Vec<String>,
     pub stills: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ranges: Vec<vidcut_edit::request::FrameRange>,
+    pub ranges: Vec<vidcut_commands::FrameRange>,
     pub first: Option<String>,
     #[serde(skip)]
     pub order: Picked,
@@ -460,7 +460,7 @@ pub struct Snapshot {
     pub video_only: bool,
     pub audio_only: bool,
     pub edit_only_rev: u64,
-    pub source_controls: vidcut_edit::request::SourceControls,
+    pub source_controls: vidcut_commands::SourceControls,
     pub source_controls_rev: u64,
     pub stats: bool,
     pub timecode_display: TimecodeDisplay,

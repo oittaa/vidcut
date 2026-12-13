@@ -5,10 +5,10 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_edit::ops::implied::retimed;
-use vidcut_edit::request::{
+use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
+use vidcut_edit::ops::implied::retimed;
 use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::{Rational, parse_frame_number};
@@ -29,10 +29,10 @@ fn paint_viewer_background(
     ui: &egui::Ui,
     painter: &egui::Painter,
     picture: Rect,
-    background: vidcut_edit::request::ViewerBackground,
+    background: vidcut_commands::ViewerBackground,
     checker_tex: &mut Option<egui::TextureHandle>,
 ) {
-    use vidcut_edit::request::ViewerBackground;
+    use vidcut_commands::ViewerBackground;
     match background {
         ViewerBackground::Black => {
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
@@ -517,7 +517,7 @@ impl Workspace {
                     ui.add(egui::Label::new(title).truncate())
                 }
                 Header::OfflineRef => {
-                    let on = ws.offline_ref.compare != vidcut_edit::request::OfflineCompare::Off;
+                    let on = ws.offline_ref.compare != vidcut_commands::OfflineCompare::Off;
                     ui.menu_button(
                         match on {
                             true => RichText::new("Offline").color(theme::colors().accent),

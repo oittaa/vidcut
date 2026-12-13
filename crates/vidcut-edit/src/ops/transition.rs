@@ -1,28 +1,15 @@
 use std::collections::{BTreeMap, HashSet};
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
+use vidcut_commands::Align;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
     PictureTransition, Project, TrackKind, Transition,
 };
 use vidcut_project::transitions::{self, place};
-
-/// Where a dissolve goes about its edit (decision D50).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Align {
-    /// Centered on it, an odd length's middle frame before it.
-    #[default]
-    Center,
-    /// Starting on it.
-    Start,
-    /// Ending on it.
-    End,
-}
 
 pub fn split(length: i64, align: Align) -> (i64, i64) {
     match align {
@@ -749,6 +736,6 @@ mod tests {
 
     #[test]
     fn a_dissolve_of_odd_length_has_its_middle_frame_before_the_edit() {
-        assert_eq!(super::split(7, super::Align::Center), (4, 3));
+        assert_eq!(super::split(7, vidcut_commands::Align::Center), (4, 3));
     }
 }

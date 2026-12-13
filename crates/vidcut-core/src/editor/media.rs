@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use vidcut_commands::{ClipRef, OneOrMany, ProjectSet};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{ClipRef, OneOrMany, ProjectSet};
 use vidcut_edit::validate;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
@@ -825,7 +825,7 @@ pub(super) fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
 pub(super) fn raw_sidecar(
     p: &mut Project,
     id: &str,
-    action: vidcut_edit::request::SidecarAction,
+    action: vidcut_commands::SidecarAction,
     env: &dyn Env,
     dry_run: bool,
 ) -> Result<Value> {
@@ -857,7 +857,7 @@ pub(super) fn raw_sidecar(
     };
     let path = vidcut_project::camera_raw::sidecar_path(&media_path);
     match action {
-        vidcut_edit::request::SidecarAction::Save => {
+        vidcut_commands::SidecarAction::Save => {
             let bytes = vidcut_project::camera_raw::format_braw_sidecar(&resolved_braw)?;
             if !dry_run {
                 env.write_file(&path, &bytes)?;
@@ -876,7 +876,7 @@ pub(super) fn raw_sidecar(
             }
             Ok(json!({ "path": path, "action": "save" }))
         }
-        vidcut_edit::request::SidecarAction::Reload => {
+        vidcut_commands::SidecarAction::Reload => {
             let bytes = env.read_file(&path)?;
             let parsed = vidcut_project::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
             if let Some(m) = p.media.get_mut(&media_id)

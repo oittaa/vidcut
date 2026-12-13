@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use vidcut_edit::ops::Edge;
+use vidcut_commands::Edge;
 use vidcut_project::model::Clip;
 use vidcut_project::model::MAIN;
 use vidcut_project::model::Project;
@@ -291,9 +291,9 @@ pub(super) const WHEEL_ZOOM_POINTS: f32 = 200.0;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
-impl From<vidcut_edit::request::TrimSide> for Side {
-    fn from(s: vidcut_edit::request::TrimSide) -> Self {
-        use vidcut_edit::request::TrimSide;
+impl From<vidcut_commands::TrimSide> for Side {
+    fn from(s: vidcut_commands::TrimSide) -> Self {
+        use vidcut_commands::TrimSide;
         match s {
             TrimSide::Out => Self::Out,
             TrimSide::In => Self::In,
@@ -303,7 +303,7 @@ impl From<vidcut_edit::request::TrimSide> for Side {
     }
 }
 
-impl From<Side> for vidcut_edit::request::TrimSide {
+impl From<Side> for vidcut_commands::TrimSide {
     fn from(s: Side) -> Self {
         match s {
             Side::Out => Self::Out,

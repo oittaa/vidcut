@@ -1,8 +1,7 @@
 use crate::test_support::Fixture;
 use serde_json::json;
+use vidcut_commands::{ClipAttribute, PasteKeyTiming};
 use vidcut_edit::ops::attributes::*;
-use vidcut_edit::request::ClipAttribute;
-use vidcut_edit::request::PasteKeyTiming;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::ElasticWave;
 
@@ -401,7 +400,7 @@ fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() 
         Some(vec![ClipAttribute::Grade]),
         PasteKeyTiming::Maintain,
         false,
-        vidcut_edit::registers::RegisterScope::Global,
+        vidcut_commands::RegisterScope::Global,
         Some(1),
     )
     .unwrap();
@@ -449,7 +448,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
         Some(vec![ClipAttribute::Flags]),
         PasteKeyTiming::Maintain,
         false,
-        vidcut_edit::registers::RegisterScope::Global,
+        vidcut_commands::RegisterScope::Global,
         Some(1),
     )
     .unwrap();
@@ -490,7 +489,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
 
 #[test]
 fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() {
-    use vidcut_edit::registers::RegisterScope::Global;
+    use vidcut_commands::RegisterScope::Global;
     use vidcut_project::effect_keys::Keyed;
     use vidcut_project::model::EffectValue::Blend;
 

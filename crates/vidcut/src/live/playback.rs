@@ -9,10 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_av::burn::FontSet;
+use vidcut_commands::{Response, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_edit::Response;
 use vidcut_edit::ops::ClipSpans;
-use vidcut_edit::request::ViewerMode;
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
@@ -644,11 +643,11 @@ impl Live {
 
     pub(super) fn cache_delete(
         &mut self,
-        what: vidcut_edit::request::CacheDelete,
-        clips: Option<vidcut_edit::request::OneOrMany<vidcut_edit::request::ClipRef>>,
+        what: vidcut_commands::CacheDelete,
+        clips: Option<vidcut_commands::OneOrMany<vidcut_commands::ClipRef>>,
         dry_run: bool,
     ) -> Result<Response> {
-        use vidcut_edit::request::CacheDelete;
+        use vidcut_commands::CacheDelete;
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let playhead = Some(self.player.position(TIMELINE));
         let deleted = match (what, clips) {

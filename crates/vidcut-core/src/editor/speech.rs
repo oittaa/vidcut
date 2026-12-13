@@ -4,8 +4,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_commands::{ClipPart, ClipRef, OneOrMany};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{ClipPart, ClipRef, Detect, FindSpeech, HearFrom, OneOrMany};
 use vidcut_plan::render::ducking::Measured;
 use vidcut_plan::render::{
     AudioPiece, RenderPlan, SoundSource, levelled_tracks, sound_of_clip, sound_of_media,
@@ -15,6 +15,7 @@ use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Media, Project};
 use vidcut_project::retime;
+use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
 use vidcut_project::transcript::{self, Speech};
 
@@ -1282,7 +1283,7 @@ pub(super) fn scene_cuts(
 }
 
 pub(super) struct MediaTranscribeParams<'a> {
-    pub(super) media: &'a vidcut_edit::request::OneOrMany<String>,
+    pub(super) media: &'a vidcut_commands::OneOrMany<String>,
     pub(super) stream: u32,
     pub(super) again: bool,
     pub(super) asked: transcript::Asked,

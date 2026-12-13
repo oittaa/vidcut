@@ -2,7 +2,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_edit::ops::Edge;
+use vidcut_commands::Edge;
 use vidcut_project::looks::{LookKind, Styled};
 use vidcut_project::model::{Cue, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;

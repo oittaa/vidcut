@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use vidcut_commands::{ColorCommand, EditCommand, PictureCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::Request;
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Look;
 use vidcut_project::error::{Error, Result};
@@ -111,7 +111,7 @@ pub(super) fn close_up_framing(
 }
 
 pub fn close_up_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<SubjectLook> {
-    let Request::EditCloseUp { at, download, .. } = request else {
+    let Request::Edit(EditCommand::EditCloseUp { at, download, .. }) = request else {
         return Vec::new();
     };
     let at = close_up_at(p, at.as_ref(), playhead).ok();
@@ -164,7 +164,7 @@ pub(super) fn track_start(
 pub type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
 
 pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<RenderPlan> {
-    let Request::GalleryGrab { at, .. } = request else {
+    let Request::Color(ColorCommand::GalleryGrab { at, .. }) = request else {
         return Vec::new();
     };
     let t = time_or_playhead(p, at.as_ref(), playhead).ok().flatten();
@@ -188,12 +188,12 @@ pub fn auto_color_looks(
     playhead: Option<i64>,
     use_legacy: bool,
 ) -> Vec<(RenderPlan, bool)> {
-    let Request::GradeAutoColor {
+    let Request::Color(ColorCommand::GradeAutoColor {
         target,
         node,
         at,
         tool,
-    } = request
+    }) = request
     else {
         return Vec::new();
     };
@@ -209,9 +209,9 @@ pub fn qualifier_pick_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<RenderPlan> {
-    let Request::GradeQualifierPick {
+    let Request::Color(ColorCommand::GradeQualifierPick {
         target, node, at, ..
-    } = request
+    }) = request
     else {
         return Vec::new();
     };
@@ -389,7 +389,7 @@ pub(super) struct FindPlan {
 }
 
 pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -> Result<FindPlan> {
-    let Request::MotionFind {
+    let Request::Picture(PictureCommand::MotionFind {
         clip,
         node,
         subject,
@@ -403,7 +403,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
         shortest,
         steady,
         ..
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a motion.find request"));
     };
@@ -453,7 +453,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
 }
 
 pub fn subject_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<SubjectLook> {
-    let Request::MotionFind { download, .. } = request else {
+    let Request::Picture(PictureCommand::MotionFind { download, .. }) = request else {
         return Vec::new();
     };
     let plan = find_plan(p, request, playhead).ok();
@@ -467,7 +467,7 @@ pub fn smart_switch_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> ops::smart_switch::SmartSwitchLooks {
-    let Request::MulticamSmartSwitch {
+    let Request::Timeline(TimelineCommand::MulticamSmartSwitch {
         clips,
         at,
         min_duration,
@@ -481,7 +481,7 @@ pub fn smart_switch_looks(
         quality,
         audio_only,
         download,
-    } = request
+    }) = request
     else {
         return Default::default();
     };
@@ -532,7 +532,7 @@ pub(super) fn stabilize_plan(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<StabilizePlan> {
-    let Request::PictureStabilize {
+    let Request::Picture(PictureCommand::PictureStabilize {
         clip,
         mode,
         camera_lock,
@@ -540,12 +540,12 @@ pub(super) fn stabilize_plan(
         cropping_ratio,
         smooth,
         strength,
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a picture.stabilize request"));
     };
     let id = resolve_clip(p, clip, playhead)?;
-    let set = vidcut_edit::request::StabilizationSet {
+    let set = vidcut_commands::StabilizationSet {
         mode: *mode,
         camera_lock: *camera_lock,
         zoom: *zoom,
@@ -597,7 +597,7 @@ pub(super) fn lens_plans(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<Vec<LensPlan>> {
-    let Request::PictureAnalyzeLens { clips, at } = request else {
+    let Request::Picture(PictureCommand::PictureAnalyzeLens { clips, at }) = request else {
         return Err(Error::invalid("not a picture.analyze_lens request"));
     };
     let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
@@ -652,7 +652,7 @@ pub(super) fn window_run(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<WindowRun> {
-    let Request::GradeWindowTrackRun {
+    let Request::Color(ColorCommand::GradeWindowTrackRun {
         clip,
         layer,
         node,
@@ -661,7 +661,7 @@ pub(super) fn window_run(
         way,
         length,
         finds,
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a grade.window.track.run request"));
     };
@@ -848,12 +848,12 @@ pub(super) fn finder_checked(
 }
 
 pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::Rules> {
-    let Request::PictureReframe {
+    let Request::Picture(PictureCommand::PictureReframe {
         mode,
         smooth,
         tolerance,
         ..
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };
@@ -940,7 +940,7 @@ pub(super) fn reframe_reference(
     p: &Project,
     c: &Clip,
     (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
-    area: &vidcut_edit::request::ReframeBox,
+    area: &vidcut_project::speech::ReframeBox,
     at: i64,
 ) -> Result<Follows> {
     let inside = |v: f64| v.is_finite() && v > 0.0 && v <= 1.0;
@@ -987,7 +987,7 @@ pub(super) fn reframe_plans(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<Vec<ReframePlan>> {
-    let Request::PictureReframe {
+    let Request::Picture(PictureCommand::PictureReframe {
         clips,
         reference,
         at,
@@ -996,7 +996,7 @@ pub(super) fn reframe_plans(
         size,
         download,
         ..
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };

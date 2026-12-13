@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use vidcut_edit::ops::inserts::{self, InsertChange};
 use vidcut_edit::ops::plugins::*;
-use vidcut_edit::request::AudioPluginSet;
 use vidcut_plan::render::{self, AudioPiece};
 use vidcut_project::model::PluginFormat;
 use vidcut_project::model::Project;
 use vidcut_project::model::{Insert, InsertEffect, Track, TrackKind};
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
+use vidcut_project::sound_sets::AudioPluginSet;
 
 fn audio_fixture() -> (Project, String) {
     let mut f = Fixture::new(&[(4.0, true)]);

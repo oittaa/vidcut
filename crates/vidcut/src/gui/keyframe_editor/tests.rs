@@ -7,14 +7,14 @@ mod suite {
 
     use crate::gui::inspector::Shape as Frame;
     use crate::live::Picked;
-    use vidcut_edit::request::EffectParam;
-    use vidcut_edit::request::KeyParam;
-    use vidcut_edit::request::KeyframeFilter;
-    use vidcut_edit::request::TimeRulerUnit;
+    use vidcut_commands::KeyframeFilter;
+    use vidcut_commands::TimeRulerUnit;
     use vidcut_project::model::Clip;
     use vidcut_project::model::Ease;
+    use vidcut_project::model::EffectParam;
     use vidcut_project::model::EffectValue;
     use vidcut_project::model::Handle;
+    use vidcut_project::model::KeyParam;
     use vidcut_project::model::Keyframe;
     use vidcut_project::model::Project;
 

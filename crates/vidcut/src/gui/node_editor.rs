@@ -6,7 +6,7 @@ use eframe::egui::{
     StrokeKind, TextureId, Ui, Vec2, pos2, vec2,
 };
 
-use vidcut_edit::request::NodeZoom;
+use vidcut_commands::NodeZoom;
 
 use super::theme;
 

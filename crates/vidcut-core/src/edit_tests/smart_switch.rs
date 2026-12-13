@@ -2,7 +2,7 @@ use crate::test_support::{Fixture, levels};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
-use vidcut_edit::ops::smart_switch::*;
+use vidcut_commands::SmartSwitchTracks;
 use vidcut_edit::ops::smart_switch::{heal_group, target_groups};
 use vidcut_project::analysis::Detections;
 use vidcut_project::analysis::Found;

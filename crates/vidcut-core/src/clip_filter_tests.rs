@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::store::Store;
 use crate::test_support::Fixture;
+use vidcut_commands::Envelope;
 use vidcut_edit::ops::clip_filter;
-use vidcut_edit::request::Envelope;
 use vidcut_project::model::{
     ClipFilter, Composition, Grade, GradeNode, GradeTool, MagicMask, MaskClick, Matte, MatteNode,
     Node, Picture, RenderRange, Stabilization, Stabilized, Stabilizing, Tool, Tracker, WindowTrack,

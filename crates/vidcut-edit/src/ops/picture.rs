@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
-use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
+use vidcut_commands::{DynamicZoomSet, StabilizationSet};
+use vidcut_project::composition::NodeInput;
 use vidcut_project::composition::{Corner, named_well};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};

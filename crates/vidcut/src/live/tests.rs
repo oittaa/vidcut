@@ -5,8 +5,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
-use vidcut_edit::Envelope;
-use vidcut_edit::Request;
+use vidcut_commands::{Envelope, Request, WindowCommand};
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
@@ -732,11 +731,11 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
         }))
         .unwrap();
         match req {
-            Request::GuiShow {
-                panel: vidcut_edit::request::GuiPanel::Inspector,
+            Request::Window(WindowCommand::GuiShow {
+                panel: vidcut_commands::GuiPanel::Inspector,
                 track,
                 ..
-            } => dispatch::inspector_track_target(track),
+            }) => dispatch::inspector_track_target(track),
             other => panic!("unexpected {other:?}"),
         }
     };
@@ -935,10 +934,8 @@ fn gui_changes_preserve_fifo_enqueue_order() {
         fn quit(&self) {}
     }
     let r = OrderRenderer(log.clone());
-    let _ = crate::live::viewer::enqueue_gui(
-        &r,
-        vec![GuiChange::Page(vidcut_edit::request::Page::Edit)],
-    );
+    let _ =
+        crate::live::viewer::enqueue_gui(&r, vec![GuiChange::Page(vidcut_commands::Page::Edit)]);
     let _ = crate::live::viewer::enqueue_gui(&r, vec![GuiChange::LayoutLock(Some(true))]);
     assert_eq!(*log.lock().unwrap(), vec!["Edit", "lock:true"]);
 }
@@ -947,23 +944,25 @@ fn gui_changes_preserve_fifo_enqueue_order() {
 fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, _) = start_nested_live(&dir);
-    let mut e1 = Envelope::new(Request::GuiLayoutLock { locked: Some(true) });
+    let mut e1 = Envelope::new(Request::Window(WindowCommand::GuiLayoutLock {
+        locked: Some(true),
+    }));
     e1.dry_run = true;
     let r1 = handle
         .call(e1, Origin::Ipc, None, &mut |_| true)
         .unwrap()
         .result;
     assert_eq!(r1["locked"], json!(true));
-    let mut e2 = Envelope::new(Request::GuiLayoutReset {});
+    let mut e2 = Envelope::new(Request::Window(WindowCommand::GuiLayoutReset {}));
     e2.dry_run = true;
     let r2 = handle
         .call(e2, Origin::Ipc, None, &mut |_| true)
         .unwrap()
         .result;
     assert_eq!(r2["reset"], json!(true));
-    let missing = Request::GuiLayoutDelete {
+    let missing = Request::Window(WindowCommand::GuiLayoutDelete {
         name: "missing_layout_999".into(),
-    };
+    });
     let err = handle
         .call(Envelope::new(missing), Origin::Ipc, None, &mut |_| true)
         .unwrap_err();
@@ -1080,10 +1079,10 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
         json!({ "slot": 1, "scope": "project" }),
     );
     assert!(!handle.snapshot().registers.project[0].filled);
-    let mut pin_env = Envelope::new(Request::GuiInspectorPin {
+    let mut pin_env = Envelope::new(Request::Window(WindowCommand::GuiInspectorPin {
         clip: Some(c1.clone()),
         pinned: Some(true),
-    });
+    }));
     pin_env.dry_run = true;
     let pin_res = handle
         .call(pin_env, Origin::Ipc, None, &mut |_| true)

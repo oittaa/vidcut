@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vidcut_edit::request::{SpeechModel, SpeechService};
+use vidcut_project::speech::{SpeechModel, SpeechService};
 use vidcut_project::{Error, Result};
 
 const KEYCHAIN: &str = "vidcut";

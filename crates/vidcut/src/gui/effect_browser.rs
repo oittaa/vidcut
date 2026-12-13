@@ -3,7 +3,7 @@ use eframe::egui::{
     vec2,
 };
 use serde_json::json;
-use vidcut_edit::request::Page;
+use vidcut_commands::Page;
 use vidcut_project::model::{Clip, EffectType};
 
 use super::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};

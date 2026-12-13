@@ -60,7 +60,7 @@ comments=$(
       if (!is_lead && !is_trail) next
       f = FILENAME; n = FNR
       if (t ~ /^[ \t]*\/\/ SAFETY: [^ \t]/) next
-      if (f ~ /^crates\/vidcut-(project|plan|edit)\/src\/(analysis|automation|camera_raw|composition|duck|error|export|fades|grade|looks|nesting|pace|sound_sets|speech|tape|model(\/[a-z_]+)?|ops|ops\/transition|preferences|render(\/[a-z_]+)?|request(\/[a-z_]+)?)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
+      if (f ~ /^crates\/vidcut-(project|plan)\/src\/(analysis|automation|camera_raw|composition|duck|error|export|fades|grade|looks|nesting|pace|sound_sets|speech|tape|model(\/[a-z_]+)?|preferences|render(\/[a-z_]+)?)[.]rs$|^crates\/vidcut-commands\/src\/(protocol|(area|types)\/[a-z_]+)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
       if (t ~ /^[ \t]*\/\/\/ # Safety$/) { sf = f; sn = n; next }
       if (f == sf && n == sn + 1 && t ~ /^[ \t]*\/\/\/ /) next
       printf "%s:%d:%s\n", f, n, t
@@ -170,27 +170,43 @@ fi
 
 step "crate dependency boundaries"
 # The project data uses no other crate of vidcut. The drawing plan and the
-# editing rules use only the project data, the video crate uses the project
-# data and the drawing plan. Otherwise a small change compiles everything.
+# commands use only the project data, the editing rules use the project data
+# and the commands, the video crate uses the project data and the drawing
+# plan. Otherwise a small change compiles everything.
 dep_err=$(
   LC_ALL=C awk '
     BEGIN {
       pure = "ffmpeg-next|wgpu|eframe|egui|cpal|vidcut-av|vidcut"
-      no["vidcut-project"] = pure "|vidcut-plan|vidcut-edit|vidcut-core"
-      no["vidcut-plan"] = pure "|vidcut-edit|vidcut-core"
+      no["vidcut-project"] = pure "|vidcut-plan|vidcut-commands|vidcut-edit|vidcut-core"
+      no["vidcut-plan"] = pure "|vidcut-commands|vidcut-edit|vidcut-core"
+      no["vidcut-commands"] = pure "|vidcut-plan|vidcut-edit|vidcut-core"
       no["vidcut-edit"] = pure "|vidcut-plan|vidcut-core"
       no["vidcut-core"] = pure
-      no["vidcut-av"] = "eframe|egui|clap|vidcut|vidcut-edit|vidcut-core"
+      no["vidcut-av"] = "eframe|egui|clap|vidcut|vidcut-commands|vidcut-edit|vidcut-core"
     }
     FNR == 1 { split(FILENAME, part, "/"); dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }
     !dev && $0 ~ ("^(" no[part[2]] ")[ \t.=]") {
       printf "%s:%d: %s must not depend on: %s\n", FILENAME, FNR, part[2], $0
-    }' crates/vidcut-{project,plan,edit,core,av}/Cargo.toml
+    }' crates/vidcut-{project,plan,commands,edit,core,av}/Cargo.toml
 )
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
   printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no giant command lists"
+# Each area of the commands has its own file.
+long_list=$(
+  LC_ALL=C xargs awk '
+    /^ *#\[serde\(rename = "[a-z_]+(\.[a-z_]+)*"\)\]/ { count[FILENAME]++ }
+    END { for (file in count) if (count[file] > 100) printf "  %s has %d commands\n", file, count[file] }
+  ' < "$tmp_check/rs_files"
+)
+if [[ -n "$long_list" ]]; then
+  echo "A file has more than 100 commands. Give a new area its own file:" >&2
+  printf '%s\n' "$long_list" >&2
   exit 1
 fi
 
@@ -256,7 +272,7 @@ fi
 step "no backwards-compat serde aliases"
 alias_err=$(
   LC_ALL=C xargs awk '
-    FILENAME == "crates/vidcut-edit/src/request/gui.rs" { next }
+    FILENAME == "crates/vidcut-commands/src/types/gui.rs" { next }
     /#\[serde\(([^]]*[^A-Za-z0-9_])?alias[ \t]*=/ {
       printf "%s:%d: serde(alias) backwards-compat shim forbidden: %s\n", FILENAME, FNR, $0
     }' < "$tmp_check/rs_files"

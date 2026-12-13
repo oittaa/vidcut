@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use vidcut_commands::{OneOrMany, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{OneOrMany, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::Project;
 
@@ -20,16 +20,16 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::EffectsAdd { clips, kind } => {
+            Request::Picture(PictureCommand::EffectsAdd { clips, kind }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::effect::add(p, &ids, *kind)?
             }
-            Request::EffectsSet {
+            Request::Picture(PictureCommand::EffectsSet {
                 clip,
                 effect,
                 at,
                 change,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
@@ -48,103 +48,103 @@ pub(super) fn try_edit(
                 ops::effect::set(p, &id, *effect, change, mask.as_ref(), at, timeline)?;
                 Value::Null
             }
-            Request::EffectsKey {
+            Request::Picture(PictureCommand::EffectsKey {
                 clip,
                 effect,
                 at,
                 ease,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let at = resolve(p, at, playhead)?;
                 ops::effect::key(p, &id, *effect, at, *ease)?
             }
-            Request::EffectsReset { clip, effect } => {
+            Request::Picture(PictureCommand::EffectsReset { clip, effect }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::effect::reset(p, &id, *effect)?;
                 Value::Null
             }
-            Request::EffectsRemove { clip, effect } => {
+            Request::Picture(PictureCommand::EffectsRemove { clip, effect }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::effect::remove(p, &id, *effect)?;
                 Value::Null
             }
-            Request::EffectsMove { clip, effect, to } => {
+            Request::Picture(PictureCommand::EffectsMove { clip, effect, to }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::effect::shift(p, &id, *effect, *to)?;
                 Value::Null
             }
-            Request::PluginsAdd {
+            Request::Picture(PictureCommand::PluginsAdd {
                 clips,
                 plugin,
                 format,
                 name,
                 at,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let catalog = env.audio_plugins();
                 let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
                 ops::plugins::add(p, &ids, &resolved, *at)?
             }
-            Request::PluginsSet {
+            Request::Picture(PictureCommand::PluginsSet {
                 clip,
                 plugin,
                 change,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::plugins::set(p, &id, *plugin, change)?;
                 Value::Null
             }
-            Request::PluginsReset { clip, plugin } => {
+            Request::Picture(PictureCommand::PluginsReset { clip, plugin }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::plugins::reset(p, &id, *plugin)?;
                 Value::Null
             }
-            Request::PluginsRemove { clip, plugin } => {
+            Request::Picture(PictureCommand::PluginsRemove { clip, plugin }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::plugins::remove(p, &id, *plugin)?;
                 Value::Null
             }
-            Request::PluginsMove { clip, plugin, to } => {
+            Request::Picture(PictureCommand::PluginsMove { clip, plugin, to }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::plugins::shift(p, &id, *plugin, *to)?;
                 Value::Null
             }
-            Request::CompAdd { clip, tool, after } => {
+            Request::Picture(PictureCommand::CompAdd { clip, tool, after }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::add(p, &id, *tool, after.as_deref())?
             }
-            Request::CompSet {
+            Request::Picture(PictureCommand::CompSet {
                 clip,
                 node,
                 frame,
                 change,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let frame = comp_frame(p, &id, *frame, playhead);
                 let timeline = vidcut_plan::render::timeline_colors(p);
                 ops::comp::set(p, &id, node, change, frame, timeline)?;
                 Value::Null
             }
-            Request::CompConnect {
+            Request::Picture(PictureCommand::CompConnect {
                 clip,
                 node,
                 input,
                 from,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::connect(p, &id, node, *input, from.as_deref())?;
                 Value::Null
             }
-            Request::CompRename { clip, node, to } => {
+            Request::Picture(PictureCommand::CompRename { clip, node, to }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::rename(p, &id, node, to)?
             }
-            Request::CompRemove { clip, node } => {
+            Request::Picture(PictureCommand::CompRemove { clip, node }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::remove(p, &id, node)?;
                 Value::Null
             }
-            Request::CompPaste {
+            Request::Picture(PictureCommand::CompPaste {
                 clip,
                 node,
                 from,
@@ -152,7 +152,7 @@ pub(super) fn try_edit(
                 place,
                 replace,
                 copy,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let to = match (after.as_deref(), place, replace.as_deref()) {
                     (Some(a), None, None) => ops::comp::Landing::After(a),
@@ -182,7 +182,7 @@ pub(super) fn try_edit(
                 };
                 ops::comp::paste(p, &id, pasted, to)?
             }
-            Request::CompKey {
+            Request::Picture(PictureCommand::CompKey {
                 clip,
                 node,
                 element,
@@ -191,7 +191,7 @@ pub(super) fn try_edit(
                 frame,
                 value,
                 ease,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let frame = comp_frame(p, &id, *frame, playhead)
                     .ok_or_else(|| Error::usage("comp.key needs `frame`, or a playhead"))?;
@@ -209,30 +209,30 @@ pub(super) fn try_edit(
                 };
                 ops::comp::key(p, &id, (node, part), frame, (*value, *ease))?
             }
-            Request::CompReset { clip, node } => {
+            Request::Picture(PictureCommand::CompReset { clip, node }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::reset(p, &id, node)?;
                 Value::Null
             }
-            Request::CompLoop {
+            Request::Picture(PictureCommand::CompLoop {
                 clip,
                 on,
                 ping_pong,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::comp::looping(p, &id, *on, *ping_pong)?;
                 Value::Null
             }
-            Request::MotionAdd {
+            Request::Picture(PictureCommand::MotionAdd {
                 clip,
                 node,
                 name,
                 samples,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::motion::add(p, &id, node, name.as_deref(), samples)?
             }
-            Request::MotionSet {
+            Request::Picture(PictureCommand::MotionSet {
                 clip,
                 node,
                 pattern,
@@ -240,7 +240,7 @@ pub(super) fn try_edit(
                 clear,
                 remove,
                 bends,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let change = ops::motion::PathChange {
                     samples: samples.as_deref(),
@@ -251,17 +251,17 @@ pub(super) fn try_edit(
                 ops::motion::set(p, &id, (node, pattern.unwrap_or(1)), change)?;
                 Value::Null
             }
-            Request::MotionRemove {
+            Request::Picture(PictureCommand::MotionRemove {
                 clip,
                 node,
                 patterns,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let patterns = patterns.as_ref().map(OneOrMany::to_vec);
                 ops::motion::remove(p, &id, node, patterns.as_deref())?;
                 Value::Null
             }
-            Request::MotionFind { node, download, .. } => {
+            Request::Picture(PictureCommand::MotionFind { node, download, .. }) => {
                 let f = find_plan(p, request, playhead)?;
                 let found = env.subjects(&f.media, f.subject, f.look, *download)?;
                 let tracks = vidcut_project::motion::joined(
@@ -275,7 +275,7 @@ pub(super) fn try_edit(
                 out["subject"] = json!(f.subject);
                 out
             }
-            Request::MotionTrack {
+            Request::Picture(PictureCommand::MotionTrack {
                 clip,
                 node,
                 pattern,
@@ -283,7 +283,7 @@ pub(super) fn try_edit(
                 way,
                 length,
                 download,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let k = pattern.unwrap_or(1);
                 let on = (node.as_str(), k, *frame);

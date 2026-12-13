@@ -1,4 +1,4 @@
-use crate::request::GradeAdd;
+use vidcut_commands::GradeAdd;
 use vidcut_project::edited;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};

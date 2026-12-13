@@ -2,9 +2,9 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_edit::request::DuckSet;
 use vidcut_project::duck;
 use vidcut_project::model::{Duck, DuckDetect, Project, TrackView};
+use vidcut_project::sound_sets::DuckSet;
 
 use super::dialog;
 use super::export::Ask;

@@ -2,8 +2,8 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, vec2,
 };
 use serde_json::{Value, json};
+use vidcut_commands::PoolMode;
 use vidcut_edit::ops::{AUDIO_TRACKS, VIDEO_TRACKS};
-use vidcut_edit::request::PoolMode;
 use vidcut_project::Project;
 use vidcut_project::model::{TimelineSettings, TrackKind};
 use vidcut_project::time::format_timecode;

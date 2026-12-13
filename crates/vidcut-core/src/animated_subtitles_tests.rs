@@ -1,6 +1,6 @@
 use vidcut_edit::ops::subtitles::checked_style;
-use vidcut_edit::request::SubtitleFormat;
 use vidcut_project::model::{LetterCase, Place, SubtitleStyle, SubtitleWords, WordsShow};
+use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Piece, Timed, Writing, shown, write};
 
 const TEXT: &str = "one two three";

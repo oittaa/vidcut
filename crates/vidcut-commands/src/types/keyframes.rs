@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::KeyParam;
 use vidcut_project::time::TimeSpec;
 
-use super::*;
+use crate::OneOrMany;
+use crate::types::ClipRef;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyframesPick {

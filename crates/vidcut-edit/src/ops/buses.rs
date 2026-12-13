@@ -95,7 +95,7 @@ pub struct BusProps {
     pub effects_in: Option<bool>,
     pub effects_order: Option<vidcut_project::model::EffectsOrder>,
     pub inserts: Option<Vec<vidcut_project::model::Insert>>,
-    pub dynamics: Option<Option<Box<crate::request::TrackDynamicsSet>>>,
+    pub dynamics: Option<Option<Box<vidcut_project::sound_sets::TrackDynamicsSet>>>,
     pub color: Option<Option<String>>,
 }
 
