@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use vidcut_project::model::{Clip, MAIN, Project, TrackKind};
 
-use super::{linked, main_index, split_one, subtitles, tracks};
+use super::{linked, split_one, subtitles, tracks};
+use vidcut_project::lookup::main_index;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rider {

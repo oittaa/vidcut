@@ -1,38 +1,28 @@
-use crate::env::AvEnv;
-use crate::env::Hand;
+use crate::env::{AvEnv, Hand};
 use crate::paths;
 use crate::threads::Work;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
-use std::sync::mpsc::Sender;
-use std::sync::mpsc::channel;
-use std::time::Duration;
-use std::time::Instant;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant, SystemTime};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
     TimelineCommand,
 };
-use vidcut_core::editor::Env;
-use vidcut_core::editor::resolve_clip;
-use vidcut_project::Error;
-use vidcut_project::Project;
-use vidcut_project::Result;
+use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::RenderStatus;
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
+use vidcut_project::{Error, Project, Result};
 
 use super::helpers::*;
 use super::*;
+use vidcut_project::lookup;
 
 impl Live {
     pub(super) fn models_missing(&self, request: &Request) -> vidcut_core::editor::Models {
@@ -65,12 +55,12 @@ impl Live {
         let Some(open) = self.project.as_ref() else {
             return Vec::new();
         };
-        let set = vidcut_edit::ops::UpscaleSet {
+        let set = lookup::UpscaleSet {
             on,
             sharpness: None,
             upscaler,
         };
-        vidcut_edit::ops::ai_upscalers(open.project(), media, &set)
+        lookup::ai_upscalers(open.project(), media, &set)
             .into_iter()
             .filter(|u| !vidcut_av::upscale::needed(&paths::models_dir(), *u).is_empty())
             .collect()
@@ -90,7 +80,7 @@ impl Live {
             return None;
         };
         let d = vidcut_project::duck::patched(p, track, set).ok()?;
-        let isolate = vidcut_edit::ops::isolation_runs(*voice_isolation_on, *voice_isolation)
+        let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
             && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty();
         let detect = d.detect();
@@ -1049,7 +1039,7 @@ impl Live {
                 "job {id} belongs to another project; open it before rewinding"
             )));
         }
-        let mut snapshot = vidcut_edit::ops::render::top(open.project());
+        let mut snapshot = lookup::render::top(open.project());
         if let Some(tid) = exp.timeline.as_deref()
             && snapshot.open_id() != Some(tid)
         {

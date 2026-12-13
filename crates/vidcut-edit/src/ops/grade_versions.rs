@@ -4,16 +4,15 @@ use std::collections::{HashMap, HashSet};
 use vidcut_project::edited::{self, EditedClip};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::FlatPass;
-use vidcut_project::model::MediaNo;
 use vidcut_project::model::{
-    Clip, Copied, Grade, GradeVersion, GradeVersions, Media, Project, VersionKind,
+    Clip, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
 };
 use vidcut_project::time::Rational;
 
-use super::grade::{put_whole, whole};
-use super::locate;
-
-pub const VERSION_NAMES: usize = 10;
+use super::grade::put_whole;
+use vidcut_project::lookup::grade::whole;
+use vidcut_project::lookup::grade_versions::{fresh_name, remote};
+use vidcut_project::lookup::locate;
 
 fn unique(clips: &[String]) -> Result<Vec<&String>> {
     if clips.is_empty() {
@@ -171,16 +170,6 @@ fn switched(
     enter(p, id, v, kind, i)
 }
 
-pub fn fresh_name<'a>(list: impl Iterator<Item = &'a GradeVersion>) -> String {
-    let names: Vec<String> = (list.enumerate()).map(|(i, v)| v.shown(i + 1)).collect();
-    let taken = |n: usize| names.contains(&format!("Version {n}"));
-    let mut n = names.len() + 1;
-    while taken(n) {
-        n += 1;
-    }
-    format!("Version {n}")
-}
-
 fn fix_names<'a>(list: impl Iterator<Item = &'a mut GradeVersion>) {
     for (i, v) in list.enumerate() {
         if v.name.is_empty() {
@@ -324,11 +313,6 @@ pub fn flag(
         put(p, id, v)?;
     }
     Ok(())
-}
-
-pub fn remote<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a GradeVersion> {
-    let list = p.media(&c.media).map(|m| m.remote_versions.iter());
-    list.into_iter().flatten().map(Copied::raw)
 }
 
 pub fn in_use<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a GradeVersion> {

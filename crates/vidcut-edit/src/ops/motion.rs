@@ -6,16 +6,16 @@ use serde_json::{Value, json};
 use vidcut_project::composition::Frames;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Tracks;
 use vidcut_project::model::{
     Clip, Connect, EffectMask, EffectMaskShape, EffectValue, FindValues, Grade, MotionPath,
     NumberOutput, PathBend, PathCenter, PathFollow, PathSample, Pattern, PatternKind, PointOutput,
-    Project, Subject, Tracker,
+    Project, Subject, Tracker, Tracks,
 };
 use vidcut_project::motion::{self, Area};
 use vidcut_project::pace::FileClock;
 
-use super::locate;
+use vidcut_project::lookup::locate;
+use vidcut_project::lookup::motion::{takes, trackers};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PathFollowPatch {
@@ -44,26 +44,12 @@ pub struct EffectMaskPatch {
     pub follow: Option<Option<PathFollowPatch>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PathOption {
-    pub clip: String,
-    pub clip_name: String,
-    pub node: String,
-    pub pattern: u32,
-    pub pattern_name: String,
-    pub has_path: bool,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PathChange<'a> {
     pub samples: Option<&'a [PathSample]>,
     pub clear: Option<[i64; 2]>,
     pub remove: Option<&'a [i64]>,
     pub bends: Option<&'a [PathBend]>,
-}
-
-pub fn takes(c: &Clip) -> bool {
-    c.video && !c.is_block()
 }
 
 fn no_picture(id: &str) -> Error {
@@ -145,12 +131,6 @@ pub fn pattern_mut<'a>(
 
 fn named(name: &str) -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
-}
-
-fn trackers(c: &Clip) -> impl Iterator<Item = (&str, &Tracker)> {
-    let comp = c.picture.iter().flat_map(|x| x.composition.iter());
-    let nodes = comp.flat_map(|k| &k.nodes);
-    nodes.filter_map(|n| Some((n.name.as_str(), n.tool.tracker()?)))
 }
 
 fn paths(c: &Clip) -> impl Iterator<Item = &MotionPath> {
@@ -881,27 +861,6 @@ pub fn apply_mask(
         return Err(Error::invalid(why));
     }
     Ok(next)
-}
-
-pub fn available_paths(p: &Project) -> Vec<PathOption> {
-    let mut out = Vec::new();
-    for track in &p.tracks {
-        for c in &track.clips {
-            for (node, t) in trackers(c) {
-                for (i, pat) in t.patterns.iter().enumerate() {
-                    out.push(PathOption {
-                        clip: c.id.clone(),
-                        clip_name: p.clip_name(c).unwrap_or_else(|| c.id.clone()),
-                        node: node.to_string(),
-                        pattern: i as u32 + 1,
-                        pattern_name: pat.name.clone(),
-                        has_path: pat.path.is_some(),
-                    });
-                }
-            }
-        }
-    }
-    out
 }
 
 fn each_grade_follow_mut(g: &mut Grade, f: &mut impl FnMut(&mut Option<PathFollow>)) {

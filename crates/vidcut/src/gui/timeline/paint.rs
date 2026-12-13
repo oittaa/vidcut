@@ -24,6 +24,7 @@ use super::geometry::{
 use super::gesture::{Preview, Target};
 use crate::gui::theme;
 use crate::gui::tiles::{self, Picture, TileKey, Tiles};
+use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
@@ -994,7 +995,7 @@ fn marker_pips(
     for mk in markers {
         draw_pip(mk.at, &mk.color);
     }
-    for (mk, on) in vidcut_edit::ops::clip_markers::placed(p, c) {
+    for (mk, on) in lookup::clip_markers::placed(p, c) {
         draw_pip(on.start, &mk.color);
     }
 }

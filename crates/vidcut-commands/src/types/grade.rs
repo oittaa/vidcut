@@ -708,26 +708,6 @@ pub enum GradeAdd {
     Matte,
 }
 
-/// The channels of a printer point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PrinterColor {
-    /// Red.
-    Red,
-    /// Green.
-    Green,
-    /// Blue.
-    Blue,
-    /// Green and blue.
-    Cyan,
-    /// Red and blue.
-    Magenta,
-    /// Red and green.
-    Yellow,
-    /// Red, green and blue.
-    Master,
-}
-
 impl GradeChange {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -1091,20 +1071,6 @@ impl GradeNodeChange {
         }
         if let Some(v) = self.matte_flip_vertical {
             m.transform.flip_vertical = v;
-        }
-    }
-}
-
-impl PrinterColor {
-    pub fn channels(self) -> [f64; 3] {
-        match self {
-            Self::Red => [1.0, 0.0, 0.0],
-            Self::Green => [0.0, 1.0, 0.0],
-            Self::Blue => [0.0, 0.0, 1.0],
-            Self::Cyan => [0.0, 1.0, 1.0],
-            Self::Magenta => [1.0, 0.0, 1.0],
-            Self::Yellow => [1.0, 1.0, 0.0],
-            Self::Master => [1.0; 3],
         }
     }
 }

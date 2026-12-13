@@ -3,18 +3,9 @@ use serde_json::{Value, json};
 use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::ExportParams;
+use vidcut_project::lookup::render::top;
 use vidcut_project::model::{Project, RenderJob, RenderStatus};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
-
-pub fn top(p: &Project) -> Project {
-    let mut top = p.clone();
-    if !top.compound_path.is_empty() {
-        top.check_in();
-        top.compound_path.clear();
-        top.check_out();
-    }
-    top
-}
 
 fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)> {
     let timeline =
@@ -195,11 +186,4 @@ pub fn change(p: &mut Project, request: &Request) -> Result<Value> {
 
 pub fn list(p: &Project) -> Value {
     json!({ "jobs": p.queue })
-}
-
-pub fn source(p: &Project, job: &RenderJob) -> Result<Project> {
-    let mut q = top(p);
-    q.open_timeline(&job.timeline)
-        .map_err(|_| Error::not_found(format!("no timeline {} for {}", job.timeline, job.id)))?;
-    Ok(q)
 }

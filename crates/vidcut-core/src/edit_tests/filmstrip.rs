@@ -1,5 +1,7 @@
 use crate::test_support::Fixture;
 use vidcut_edit::ops::filmstrip::*;
+use vidcut_project::lookup::filmstrip::extends;
+use vidcut_project::lookup::filmstrip::strip;
 use vidcut_project::model::Clip;
 
 fn two_clips() -> Fixture {

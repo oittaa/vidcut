@@ -1,40 +1,19 @@
-use crate::gui::grade_curves;
-use crate::gui::grade_windows;
+use crate::bridge;
 use crate::gui::grade_windows::WindowAct;
 use crate::gui::number::Number;
-use crate::gui::theme;
 use crate::gui::workspace::Workspace;
-use egui::Color32;
-use egui::Rect;
-use egui::Sense;
-use egui::Ui;
-use egui::Vec2;
-use serde_json::Map;
-use serde_json::Value;
-use serde_json::json;
+use crate::gui::{grade_curves, grade_windows, theme};
+use egui::{Color32, Rect, Sense, Ui, Vec2};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::time::Instant;
-use vidcut_av::screen::CurveHistWanted;
-use vidcut_av::screen::ShotsOf;
-use vidcut_av::screen::ShotsWanted;
-use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView, PrinterColor};
-use vidcut_edit::ops::color_groups;
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::grade::checked;
-use vidcut_edit::ops::grade::printed;
-use vidcut_project::grade::GradeLevel;
-use vidcut_project::grade::GroupGrade;
-use vidcut_project::model::Corrector;
-use vidcut_project::model::Grade;
-use vidcut_project::model::GradeNode;
-use vidcut_project::model::GradeTool;
-use vidcut_project::model::GradeWindow;
-use vidcut_project::model::MatteTransform;
-use vidcut_project::model::Picture;
-use vidcut_project::model::Project;
-use vidcut_project::model::Settings;
-use vidcut_project::model::Sizing;
-use vidcut_project::model::WindowKind;
+use vidcut_av::screen::{CurveHistWanted, ShotsOf, ShotsWanted};
+use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView};
+use vidcut_project::grade::{GradeLevel, GroupGrade};
+use vidcut_project::model::{
+    Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
+    Settings, Sizing, WindowKind,
+};
 use vidcut_project::shortcuts::Action;
 
 use super::graph::{ShotPlace, place_at, shot_of};
@@ -50,6 +29,10 @@ use super::qualifiers::{
     window_sets, window_target,
 };
 use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
+use vidcut_project::lookup;
+use vidcut_project::lookup::color_groups;
+use vidcut_project::lookup::grade::{GradeOf, printed};
+use vidcut_project::model::PrinterColor;
 
 pub(super) fn graded_is_stale(
     h: &Graded,
@@ -76,7 +59,7 @@ impl Workspace {
         let p = self.project()?;
         let c = p.clip(id)?;
         let mut picture = c.picture.as_deref().cloned().unwrap_or_default();
-        checked(&h.grade).ok()?;
+        bridge::grade_checked(&h.grade).ok()?;
         let frame = p.frame_size();
         let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
         let side =
@@ -340,7 +323,7 @@ impl Workspace {
 
     pub(in crate::gui) fn color_clip(&self) -> Option<String> {
         let p = self.project()?;
-        vidcut_edit::ops::gallery::color_clip(p, self.snap.timeline.position)
+        lookup::gallery::color_clip(p, self.snap.timeline.position)
     }
 
     pub(super) fn sizing_palette(&mut self, ui: &mut Ui) {
@@ -1374,7 +1357,7 @@ impl Workspace {
         let copied = self.snap.window_clipboard;
         let paths = self
             .project()
-            .map(vidcut_edit::ops::motion::available_paths)
+            .map(lookup::motion::available_paths)
             .unwrap_or_default();
         let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied, &paths);
         self.effects_page.window_name = editing.map(|(index, text)| WindowName {

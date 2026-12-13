@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 use vidcut_project::clip_effects;
 use vidcut_project::fader::{GAIN, PAN};
+use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipAudio, ClipCache, ClipRetime, Effects, ElasticWave, Generator, Marker,
 };
@@ -78,7 +79,7 @@ impl ImportedClip {
     }
 
     pub fn has_picture(&self) -> bool {
-        vidcut_edit::ops::picture::has_picture(&self.clip)
+        lookup::picture::has_picture(&self.clip)
     }
 }
 
@@ -446,7 +447,7 @@ impl Reader<'_> {
         } else {
             c.retime = picture::take_retime(&mut effects);
         }
-        if vidcut_edit::ops::picture::has_picture(c) {
+        if lookup::picture::has_picture(c) {
             c.picture = picture::take(&mut effects, origin);
         }
         c.effects = carried(effects, origin);

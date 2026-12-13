@@ -1,47 +1,26 @@
-use super::geometry::Heights;
-use super::geometry::Hit;
-use super::geometry::NEW_TRACK_STRIP;
-use super::geometry::Rows;
-use super::geometry::Scale;
-use super::geometry::hit_rows;
+use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, Scale, hit_rows};
 use super::gesture::Gesture;
-use super::paint::Assets;
-use super::paint::Look;
+use super::paint::{Assets, Look};
 use crate::gui::theme;
-use crate::gui::workspace::Workspace;
-use crate::gui::workspace::dim;
+use crate::gui::workspace::{Workspace, dim};
 use eframe::egui;
-use eframe::egui::Color32;
-use eframe::egui::FontId;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::RichText;
-use eframe::egui::Sense;
-use eframe::egui::pos2;
-use eframe::egui::vec2;
+use eframe::egui::{Color32, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
-use vidcut_commands::{ClipView, Edge, EditTool, Page};
-use vidcut_edit::ops;
+use vidcut_commands::{ClipView, EditTool, Page};
 use vidcut_plan::render_cache::Part;
-use vidcut_project::model::MAIN;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::TrackView;
+use vidcut_project::model::{MAIN, Project, TrackKind, TrackView};
 
 use super::board::Shown;
-use super::cues;
 use super::edit_points::{SentTrim, Side, audio_edge, blade_at};
-use super::edits;
-use super::geometry;
-use super::paint;
-use super::smart;
 use super::widgets::{mark_grab, tracks_least, upper_height};
 use super::{
     AUDIO_PAGE_ROW, HEADER, LEAST_ROW, LOWER_ROWS, LOWER_RULER, Layout, PATH_BAR, PICTURES_LEAST,
-    TRAY_GAP, UPPER_OTHER, UPPER_RULER, UPPER_TRACK,
+    TRAY_GAP, UPPER_OTHER, UPPER_RULER, UPPER_TRACK, cues, edits, geometry, paint, smart,
 };
+use vidcut_project::lookup;
+use vidcut_project::model::Edge;
 
 impl Workspace {
     pub(crate) fn fast_nudge(&self) -> i64 {
@@ -519,7 +498,7 @@ impl Workspace {
             .map(|i| i.frame());
         let smart = (end > 0).then(|| {
             profiling::scope!("nearest_edit");
-            let at = ops::nearest_edit(drawn, playhead);
+            let at = lookup::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
         let selection = self.snap.selection.clone();

@@ -8,21 +8,21 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
-use vidcut_commands::{GuiPanel, Page, StackedTimelineAction};
-use vidcut_edit::ops;
+use vidcut_commands::{GuiPanel, Page, Request, StackedTimelineAction, TimelineCommand};
 use vidcut_project::model::{Project, TrackClip, TrackView};
 
 use super::board::Shown;
-use super::cues;
 use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
 use super::gesture::HELD_FRAME;
 use super::paint::{self, Assets, Look};
-use super::{HEADER, LEAST_ROW, LOWER_RULER, TrackRef, ZOOM, repaint_in};
+use super::{HEADER, LEAST_ROW, LOWER_RULER, TrackRef, ZOOM, cues, repaint_in};
+use crate::bridge;
 use crate::gui::theme;
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::{
     Picked, PlayerId, StackedPaneState, StackedTimelinesChange, StackedTimelinesState,
 };
+use vidcut_project::lookup;
 
 pub const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
 pub const SOURCE_BLUE: Color32 = theme::SOLO_SAFE;
@@ -550,7 +550,10 @@ pub fn project_for_timeline(p: &Project, id: &str) -> Option<Project> {
         return Some(p.clone());
     }
     let mut view = p.clone();
-    ops::timelines::open(&mut view, id).ok()?;
+    let open = Request::Timeline(TimelineCommand::TimelineOpen {
+        timeline: id.to_string(),
+    });
+    bridge::preview(&mut view, &[open]).ok()?;
     Some(view)
 }
 
@@ -809,7 +812,7 @@ impl Workspace {
         let clips = self.timeline.stacked.source_selection.clone();
         if let Some(p) = self.project()
             && let Some(src) = project_for_timeline(p, &tl_id)
-            && let Ok(data) = ops::copy_clips(&src, &clips)
+            && let Ok(data) = lookup::copy_clips(&src, &clips)
         {
             ctx.copy_text(json!(data).to_string());
         }
@@ -830,7 +833,7 @@ impl Workspace {
         let prev_active = self.timeline.stacked.active_pane;
         self.save_active_view();
         let resolve_tl = |q: &str| -> Result<String, String> {
-            ops::timelines::find(&p, q).map_err(|e| e.message)
+            lookup::timelines::find(&p, q).map_err(|e| e.message)
         };
         let pane = change.pane.unwrap_or(self.timeline.stacked.active_pane);
         match change.action {
@@ -1019,8 +1022,8 @@ impl Workspace {
         };
         if released {
             self.timeline.stacked.active_cross_preview = None;
-            if let Ok(mut copied) = ops::copy_clips(p, clips) {
-                let compounds = ops::compound::copied_compounds(p, &copied);
+            if let Ok(mut copied) = lookup::copy_clips(p, clips) {
+                let compounds = lookup::compound::copied_compounds(p, &copied);
                 shift_track_clips(&mut copied, lead_track, dst_track);
                 self.commit_cross_pane_drop(
                     p,
@@ -1678,7 +1681,7 @@ impl Workspace {
                 false => Picked::default(),
             };
             let group = if self.linked_selection() {
-                ops::linked::with_ties(&view, &[clip])
+                lookup::linked::with_ties(&view, &[clip])
             } else {
                 vec![clip]
             };
@@ -1969,7 +1972,7 @@ impl Workspace {
                     let mut clips = if read_only && selected_ids.contains(&cid) {
                         self.timeline.stacked.source_selection.to_vec()
                     } else if self.linked_selection() {
-                        ops::linked::with_ties(view, std::slice::from_ref(&cid))
+                        lookup::linked::with_ties(view, std::slice::from_ref(&cid))
                     } else {
                         vec![cid.clone()]
                     };
@@ -2173,9 +2176,9 @@ impl Workspace {
                 if released {
                     self.timeline.stacked.cross_drag = None;
                     if let Some(src_proj) = project_for_timeline(p, &drag.source_timeline)
-                        && let Ok(mut copied) = ops::copy_clips(&src_proj, &drag.clips)
+                        && let Ok(mut copied) = lookup::copy_clips(&src_proj, &drag.clips)
                     {
-                        let compounds = ops::compound::copied_compounds(&src_proj, &copied);
+                        let compounds = lookup::compound::copied_compounds(&src_proj, &copied);
                         shift_track_clips(&mut copied, drag.lead_track, dst_track);
                         self.commit_cross_pane_drop(
                             p,
@@ -2290,7 +2293,10 @@ mod tests {
         let tl2 = p.new_timeline("Alpha".into(), String::new());
         let t2 = tl2.id.clone();
         p.add_timeline(tl2);
-        ops::timelines::open(&mut p, &t1).expect("back to first");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t1 } }]),
+        );
         (p, t1, t2)
     }
 
@@ -2316,12 +2322,18 @@ mod tests {
         assert_eq!(st.panes.len(), 1);
         assert_eq!(st.panes[0].tabs, vec![Some(t1.clone())]);
 
-        ops::timelines::open(&mut p, &t2).expect("open t2");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t2 } }]),
+        );
         st.sync(&p, None, 4.0, true, 1);
         assert_eq!(st.panes[0].tabs, vec![Some(t1.clone()), Some(t2.clone())]);
         assert_eq!(st.panes[0].active_tab, 1);
 
-        ops::timelines::open(&mut p, &t1).expect("re-open t1");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t1 } }]),
+        );
         st.sync(&p, None, 4.0, true, 2);
         assert_eq!(st.panes[0].tabs, vec![Some(t1), Some(t2)]);
         assert_eq!(st.panes[0].active_tab, 0);
@@ -2449,7 +2461,10 @@ mod tests {
             Some(t2.as_str())
         );
 
-        ops::timelines::open(&mut p, &t2).expect("open t2");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t2 } }]),
+        );
         st.sync(&p, None, 4.0, true, 1);
         assert_eq!(st.active_pane, 1);
         assert!(st.pending_open.is_none());
@@ -2463,7 +2478,10 @@ mod tests {
         let tl3 = p.new_timeline("Third".into(), String::new());
         let t3 = tl3.id.clone();
         p.add_timeline(tl3);
-        ops::timelines::open(&mut p, &t1).expect("back to t1");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t1 } }]),
+        );
 
         let mut st = StackedTimelines::default();
         st.sync(&p, None, 4.0, true, 0);
@@ -2475,7 +2493,10 @@ mod tests {
             answer: None,
         });
 
-        ops::timelines::open(&mut p, &t3).expect("external open t3");
+        bridge::given(
+            &mut p,
+            json!([{ "method": "timeline.open", "params": { "timeline": t3 } }]),
+        );
         st.sync(&p, None, 4.0, true, 1);
         assert!(st.pending_open.is_none());
         assert_eq!(st.last_open, Some(t3.clone()));

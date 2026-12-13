@@ -2,12 +2,11 @@ use std::f64::consts::PI;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, Painter, Stroke, pos2};
-use vidcut_edit::ops;
-use vidcut_project::model::MAIN;
-use vidcut_project::model::Project;
+use vidcut_project::model::{MAIN, Project};
 
 use super::geometry::{Rows, Scale};
 use crate::gui::theme;
+use vidcut_project::lookup;
 
 const IDLE: f64 = 3.0;
 const BOB: f64 = 1.0;
@@ -28,7 +27,7 @@ impl Smart {
     pub fn still(p: &Project, at: i64) -> Self {
         Self {
             at,
-            ok: ops::edit_has_handles(p, at),
+            ok: lookup::edit_has_handles(p, at),
             lift: 0.0,
             flash: 0.0,
         }

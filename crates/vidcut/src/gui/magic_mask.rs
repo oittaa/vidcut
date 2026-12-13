@@ -5,10 +5,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_commands::{ColorCommand, Envelope, GradePalette, Page, Request};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::grade_masks::time_at;
-use vidcut_edit::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS};
+use vidcut_commands::{Envelope, GradePalette, Page};
 use vidcut_project::model::{
     Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
 };
@@ -16,7 +13,12 @@ use vidcut_project::model::{
 use super::inspector::Wanted;
 use super::theme;
 use super::workspace::Workspace;
+use crate::bridge;
 use crate::gui::number::{Number, slider};
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::lookup::grade_masks::{
+    MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS, time_at,
+};
 
 const DOT: f32 = 4.0;
 const DOT_PICKED: f32 = 6.0;
@@ -652,17 +654,7 @@ impl Workspace {
             let (method, params) = asks.first()?;
             let call = json!({ "method": method, "params": params });
             let request = Envelope::from_json(call).ok()?.request;
-            let at = Some(self.snap.timeline.position);
-            match &request {
-                Request::Color(ColorCommand::GradeMaskTrack { .. }) => {
-                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at);
-                    looks.first().map(|l| l.size)
-                }
-                _ => {
-                    let looks = vidcut_core::editor::mask_looks(p, &request, at);
-                    looks.first().map(|l| l.size)
-                }
-            }
+            bridge::mask_size(p, &request, self.snap.timeline.position)
         });
         match size {
             Some(size) => self.ask(asks, Wanted::Mask(size)),

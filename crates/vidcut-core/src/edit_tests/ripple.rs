@@ -1,9 +1,9 @@
 use crate::test_support::Fixture;
-use ops::grade::GradeOf;
-use vidcut_edit::ops;
 use vidcut_edit::ops::grade;
 use vidcut_edit::ops::ripple::*;
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::{EffectKind, EffectType, EffectValue};
 
 #[test]
@@ -19,7 +19,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     grade::effect_add(&mut p, &g1, 1, EffectType::GaussianBlur).unwrap();
     grade::effect_add(&mut p, &g2, 1, EffectType::GaussianBlur).unwrap();
     grade::effect_add(&mut p, &g3, 1, EffectType::Vignette).unwrap();
-    let before = grade::copy(&p, &g1, 1).unwrap();
+    let before = lookup::grade::copy(&p, &g1, 1).unwrap();
     let mut blur_change = vidcut_commands::EffectChange::default();
     blur_change.values.strength = Some(0.8);
     grade::effect_set(
@@ -32,7 +32,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     )
     .unwrap();
     ripple(&mut p, &g1, 1, &before, &[g2.clone(), g3.clone()]).unwrap();
-    let e2 = grade::stored(&p, &g2)
+    let e2 = lookup::grade::stored(&p, &g2)
         .unwrap()
         .node(1)
         .unwrap()
@@ -40,7 +40,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .as_ref()
         .unwrap()
         .clone();
-    let e3 = grade::stored(&p, &g3)
+    let e3 = lookup::grade::stored(&p, &g3)
         .unwrap()
         .node(1)
         .unwrap()
@@ -50,7 +50,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .clone();
     assert!(matches!(e2.kind, EffectKind::GaussianBlur(b) if b.strength == Some(0.8)));
     assert!(matches!(e3.kind, EffectKind::Vignette(_)));
-    let before_swap = grade::copy(&p, &g1, 1).unwrap();
+    let before_swap = lookup::grade::copy(&p, &g1, 1).unwrap();
     let (ti, ci) = p.find_clip(&c2).unwrap();
     p.tracks
         .content_mut(ti, ci)
@@ -67,7 +67,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .put_point(EffectValue::Strength, 5, [0.4, 0.0]);
     grade::effect_add(&mut p, &g1, 1, EffectType::Glow).unwrap();
     ripple(&mut p, &g1, 1, &before_swap, std::slice::from_ref(&g2)).unwrap();
-    let e2_after = grade::stored(&p, &g2)
+    let e2_after = lookup::grade::stored(&p, &g2)
         .unwrap()
         .node(1)
         .unwrap()

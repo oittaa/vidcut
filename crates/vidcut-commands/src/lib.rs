@@ -1,6 +1,7 @@
 mod area;
 mod defaults;
 mod protocol;
+pub mod steps;
 mod types;
 
 pub use area::*;

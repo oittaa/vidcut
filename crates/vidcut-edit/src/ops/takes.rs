@@ -1,7 +1,9 @@
-use super::{Source, check_source, lead_sound, locate, take_out, trim_across, trim_one};
-use vidcut_commands::Edge;
+use super::{Source, lead_sound, take_out, trim_across, trim_one};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
+use vidcut_project::lookup;
+use vidcut_project::lookup::takes::able;
+use vidcut_project::lookup::{check_source, locate};
+use vidcut_project::model::{Clip, ClipAudio, Edge, Project, Take, TakeSource, Takes};
 use vidcut_project::renumber::Moved;
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
@@ -31,32 +33,6 @@ fn sounds(p: &Project, id: &str) -> Vec<String> {
     (p.tied(id).into_iter())
         .filter(|x| p.clip(x).is_some_and(|c| !c.video))
         .collect()
-}
-
-fn pictured(p: &Project, c: &Clip) -> bool {
-    !c.video && (p.tied(&c.id).iter()).any(|x| p.clip(x).is_some_and(|y| y.video))
-}
-
-pub fn able(p: &Project, c: &Clip) -> Result<()> {
-    if c.generator.is_some() || c.title.is_some() {
-        return Err(Error::invalid(format!(
-            "{} is a title or a generator: it takes no takes",
-            c.id
-        )));
-    }
-    if pictured(p, c) {
-        return Err(Error::invalid(format!(
-            "{} is the sound of a linked clip: give its picture the takes",
-            c.id
-        )));
-    }
-    if c.speed.is_some() {
-        return Err(Error::invalid(format!(
-            "{} has a speed change: it takes no takes",
-            c.id
-        )));
-    }
-    Ok(())
 }
 
 pub fn create(p: &mut Project, id: &str) -> Result<()> {
@@ -203,9 +179,9 @@ pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
         ));
     }
     if let Some(cid) = src.compound.as_deref() {
-        let open = super::compound::open_ids(p);
-        let seq = super::compound::open_sequence_ids(p);
-        if p.open_id() == Some(cid) || super::compound::holds_compound(p, cid, &open, &seq) {
+        let open = lookup::compound::open_ids(p);
+        let seq = lookup::compound::open_sequence_ids(p);
+        if p.open_id() == Some(cid) || lookup::compound::holds_compound(p, cid, &open, &seq) {
             return Err(Error::invalid(
                 "a timeline or compound clip cannot hold itself",
             ));

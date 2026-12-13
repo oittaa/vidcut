@@ -5,7 +5,7 @@ use vidcut_project::model::{AudioPlugin, PluginFormat, Project};
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::AudioPluginSet;
 
-use super::locate;
+use vidcut_project::lookup::locate;
 
 pub const CLIP_PLUGINS_MOST: usize = 16;
 

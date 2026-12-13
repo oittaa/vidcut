@@ -3,14 +3,15 @@ use serde_json::{Value, json};
 use vidcut_commands::{ColorCommand, MediaCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Copied;
-use vidcut_project::model::Project;
+use vidcut_project::model::{Copied, Project};
 
 use super::looks::*;
 use super::masks::*;
 use super::media::*;
 use super::resolve::*;
 use super::*;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -158,7 +159,7 @@ pub(super) fn try_edit(
                     let of = grades_of(p, &target.clips, (false, None, None), playhead)?;
                     let at = time_or_playhead(p, at.as_ref(), playhead)?;
                     for one in &of {
-                        if let ops::grade::GradeOf::Clip(id, _) = one {
+                        if let lookup::grade::GradeOf::Clip(id, _) = one {
                             ops::input_sizing::reset(p, id, at)?;
                         }
                     }
@@ -327,7 +328,7 @@ pub(super) fn try_edit(
                 };
                 let clip = ops::gallery::graded_clip(p, t)?;
                 if grade.group().is_some() {
-                    ops::color_groups::of_clip(p, &clip)?;
+                    lookup::color_groups::of_clip(p, &clip)?;
                 }
                 let plan = still_plan(p, t)?;
                 let picture = env.still(&plan, dry_run)?;
@@ -570,7 +571,6 @@ pub(super) fn try_edit(
                 to_input,
                 compound,
             }) => {
-                use ops::grade::GradeOf;
                 if to_input.is_some() && to_node.is_none() {
                     return Err(Error::usage("`to_input` requires `to_node`"));
                 }
@@ -684,7 +684,6 @@ pub(super) fn try_edit(
                 clips,
                 group,
             }) => {
-                use ops::grade::GradeOf;
                 let layer = layer.unwrap_or(1);
                 let from_id = resolve_clip(p, clip, playhead)?;
                 let ids = match (*group, clips) {
@@ -692,7 +691,7 @@ pub(super) fn try_edit(
                         return Err(Error::usage("give `clips` or `group`, not both"));
                     }
                     (false, None) => return Err(Error::usage("give `clips` or set `group`")),
-                    (true, None) => ops::color_groups::peers(p, &from_id)?,
+                    (true, None) => lookup::color_groups::peers(p, &from_id)?,
                     (false, Some(refs)) => resolve_clips(p, &refs.to_vec(), playhead)?,
                 };
                 let from = GradeOf::Clip(from_id, layer);
@@ -706,7 +705,6 @@ pub(super) fn try_edit(
                 node,
                 clips,
             }) => {
-                use ops::grade::GradeOf;
                 let layer = layer.unwrap_or(1);
                 let from = GradeOf::Clip(resolve_clip(p, clip, playhead)?, layer);
                 let to: Vec<GradeOf> = (resolve_clips(p, &clips.to_vec(), playhead)?.into_iter())
@@ -740,7 +738,7 @@ pub(super) fn try_edit(
                                 return Err(Error::usage("give `clips` or `timeline`, not both"));
                             }
                             let g = g.onto(p, None);
-                            ops::grade::store(p, &ops::grade::GradeOf::Timeline, &g)?;
+                            ops::grade::store(p, &lookup::grade::GradeOf::Timeline, &g)?;
                             return Ok(json!({ "clips": [] }));
                         }
                         l if l.group().is_some() => {
@@ -849,7 +847,7 @@ pub(super) fn try_edit(
                     return Err(Error::usage("`edl` takes no `window`"));
                 }
                 if *edl {
-                    if of != ops::grade::GradeOf::Timeline {
+                    if of != lookup::grade::GradeOf::Timeline {
                         return Err(Error::usage(
                             "`edl` marks go on the timeline grade: give `timeline`",
                         ));

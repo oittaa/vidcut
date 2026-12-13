@@ -1,11 +1,12 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
-use vidcut_edit::ops::recording::{self, Pass};
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
 use vidcut_project::model::{OpenCompound, Project, TrackView, Vca};
 
 use super::theme;
 use super::workspace::Workspace;
+use vidcut_project::lookup;
+use vidcut_project::lookup::recording::Pass;
 
 type Owner = (std::path::PathBuf, Option<String>, Vec<OpenCompound>);
 
@@ -151,9 +152,9 @@ impl Workspace {
         let moves: Vec<Move> = (moves.into_iter())
             .filter(|m| {
                 p.track(&m.track)
-                    .is_some_and(|t| recording::latched(&p, t, m.param).is_ok())
+                    .is_some_and(|t| lookup::recording::latched(&p, t, m.param).is_ok())
                     || p.vca(&m.track)
-                        .is_some_and(|v| recording::latched_vca(&p, v, m.param).is_ok())
+                        .is_some_and(|v| lookup::recording::latched_vca(&p, v, m.param).is_ok())
             })
             .collect();
         if !moves.is_empty() {
@@ -194,9 +195,9 @@ impl Workspace {
         if moves.is_empty() {
             return None;
         }
-        let latch = recording::latched(p, t, param).ok()?;
+        let latch = lookup::recording::latched(p, t, param).ok()?;
         let pass = self.pass(p);
-        let (points, _) = recording::written(t, param, &moves, &pass, latch, now).ok()?;
+        let (points, _) = lookup::recording::written(t, param, &moves, &pass, latch, now).ok()?;
         Some(points)
     }
 
@@ -206,9 +207,10 @@ impl Workspace {
         if moves.is_empty() {
             return None;
         }
-        let latch = recording::latched_vca(p, v, param).ok()?;
+        let latch = lookup::recording::latched_vca(p, v, param).ok()?;
         let pass = self.pass(p);
-        let (points, _) = recording::written_vca(v, param, &moves, &pass, latch, now).ok()?;
+        let (points, _) =
+            lookup::recording::written_vca(v, param, &moves, &pass, latch, now).ok()?;
         Some(points)
     }
 
@@ -274,7 +276,7 @@ impl Workspace {
     }
 
     pub(super) fn recorded(&self, p: &Project, t: TrackView<'_>, param: Param) -> Option<Recorded> {
-        let latch = recording::latched(p, t, param).ok()?;
+        let latch = lookup::recording::latched(p, t, param).ok()?;
         let pass = self.pass(p);
         let trim = pass.trims(param);
         let moves = self.recording.of(&t.id, param);
@@ -290,11 +292,11 @@ impl Workspace {
             true => (&[][..], 0.0),
             false => (
                 t.automation.points(param),
-                vidcut_edit::ops::automation::own_value(t.head, param),
+                lookup::automation::own_value(t.head, param),
             ),
         };
         let (points, (a, z)) =
-            recording::lines(&t.id, line, param, &moves, &pass, latch, now).ok()?;
+            lookup::recording::lines(&t.id, line, param, &moves, &pass, latch, now).ok()?;
         Some(Recorded {
             value: line_at(&points, param.ramp(), now as f64),
             trim,
@@ -313,7 +315,7 @@ impl Workspace {
     }
 
     pub(super) fn recorded_vca(&self, p: &Project, v: &Vca, param: Param) -> Option<Recorded> {
-        let latch = recording::latched_vca(p, v, param).ok()?;
+        let latch = lookup::recording::latched_vca(p, v, param).ok()?;
         let pass = self.pass(p);
         let trim = pass.trims(param);
         let id = v.id();
@@ -330,11 +332,11 @@ impl Workspace {
             true => (&[][..], 0.0),
             false => (
                 v.automation.points(param),
-                vidcut_edit::ops::automation::vca_own_value(v, param),
+                lookup::automation::vca_own_value(v, param),
             ),
         };
         let (points, (a, z)) =
-            recording::lines(&id, line, param, &moves, &pass, latch, now).ok()?;
+            lookup::recording::lines(&id, line, param, &moves, &pass, latch, now).ok()?;
         Some(Recorded {
             value: line_at(&points, param.ramp(), now as f64),
             trim,

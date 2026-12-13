@@ -6,28 +6,16 @@ use crate::gui::workspace::Workspace;
 use crate::live::{Picked, PlayerId};
 use eframe::egui;
 use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_edit::ops;
-use vidcut_edit::ops::picture::has_picture;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::fader::GAIN;
-use vidcut_project::fader::PAN;
+use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::Clip;
-use vidcut_project::model::ClipRetime;
-use vidcut_project::model::Ease;
-use vidcut_project::model::Effect;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::Picture;
-use vidcut_project::model::PictureTool;
-use vidcut_project::model::Project;
-use vidcut_project::model::Retime;
-use vidcut_project::model::Speed;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::cleared;
+use vidcut_project::model::{
+    Clip, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime, Speed,
+    TrackKind, cleared,
+};
 
 use super::controls::{
     Act, Chosen, Gained, Held, Landing, Lists, Look, Paced, Retimed, Sound, Tab, drag,
@@ -39,6 +27,8 @@ use super::fields::{
     Direction, FIELD_WIDTH, Field, Key, SAME, Shape, TOOL_FIELD_WIDTH, effect_key_times,
     effect_param, effect_put, knob_picture,
 };
+use vidcut_project::lookup;
+use vidcut_project::lookup::picture::has_picture;
 
 pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
     p.clip(id)
@@ -121,7 +111,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return Vec::new();
         };
-        self.sounds_among(&ops::linked::sounds(p, &self.inspector_clip_ids()))
+        self.sounds_among(&lookup::linked::sounds(p, &self.inspector_clip_ids()))
     }
 
     fn sounds_among(&self, ids: &[String]) -> Vec<Sound> {
@@ -597,8 +587,10 @@ impl Workspace {
         self.inspector.watched = Some((std::sync::Arc::downgrade(&p), clips.clone()));
         let clips = self.inspector_clip_ids();
         let chosen = self.first_chosen(&clips, 2);
-        let sound = (clips.iter().flat_map(|id| ops::linked::sounds_of(&p, id)))
-            .find(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
+        let sound = (clips
+            .iter()
+            .flat_map(|id| lookup::linked::sounds_of(&p, id)))
+        .find(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         let sounds = self.sounds_among(sound.as_slice());
         self.settle_tabs(&chosen, &sounds);
     }

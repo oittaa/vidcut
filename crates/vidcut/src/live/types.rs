@@ -1,28 +1,23 @@
 use crate::env::Handed;
 use serde_json::Value;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Receiver;
-use std::sync::mpsc::Sender;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use vidcut_commands::{
     DynamicTrimMode, Envelope, GradePalette, GuiPanel, Page, PrimariesView, Response,
     TimelineOptions, TrimSide,
 };
-use vidcut_edit::ops::ClipSpans;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::Error;
-use vidcut_project::Project;
-use vidcut_project::Result;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::Title;
+use vidcut_project::{Error, Project, Result};
 
 use super::render_cache;
 use super::stats;
 use super::*;
+use vidcut_project::lookup::ClipSpans;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -182,11 +177,11 @@ pub enum GuiChange {
     LayoutLock(Option<bool>),
     LayoutLoad {
         name: String,
-        preset: Box<vidcut_edit::layouts::LayoutPreset>,
+        preset: Box<vidcut_commands::LayoutPreset>,
     },
     LayoutSaved {
         name: String,
-        preset: Box<vidcut_edit::layouts::LayoutPreset>,
+        preset: Box<vidcut_commands::LayoutPreset>,
     },
     LayoutDeleted(String),
     LayoutReset,
@@ -427,7 +422,7 @@ pub struct GuiState {
     pub saved_layouts: Vec<String>,
     pub pinned_clip: Option<String>,
     #[serde(skip)]
-    pub layout_snapshot: vidcut_edit::layouts::LayoutPreset,
+    pub layout_snapshot: vidcut_commands::LayoutPreset,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;

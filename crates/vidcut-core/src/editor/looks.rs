@@ -16,6 +16,8 @@ use super::resolve::{
     time_or_playhead,
 };
 use super::*;
+use vidcut_project::lookup;
+use vidcut_project::lookup::grade::GradeOf;
 
 pub type Models = (
     Vec<vidcut_project::model::Retime>,
@@ -33,7 +35,7 @@ pub fn models_used(p: &Project) -> Models {
     }
     (
         retimes,
-        ops::ai_upscalers(p, &media, &ops::UpscaleSet::default()),
+        lookup::ai_upscalers(p, &media, &lookup::UpscaleSet::default()),
     )
 }
 
@@ -168,7 +170,7 @@ pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
         return Vec::new();
     };
     let t = time_or_playhead(p, at.as_ref(), playhead).ok().flatten();
-    let t = t.filter(|t| ops::gallery::color_clip(p, *t).is_some());
+    let t = t.filter(|t| lookup::gallery::color_clip(p, *t).is_some());
     let t = t.filter(|_| p.compound_path.is_empty());
     t.and_then(|t| still_plan(p, t).ok()).into_iter().collect()
 }
@@ -223,7 +225,7 @@ pub fn qualifier_pick_looks(
 
 pub(super) fn pick_plan(
     p: &Project,
-    of: &ops::grade::GradeOf,
+    of: &lookup::grade::GradeOf,
     n: u32,
     at: Option<i64>,
 ) -> Result<RenderPlan> {
@@ -241,7 +243,7 @@ pub(super) fn pick_plan(
 
 pub(super) fn auto_color_plan(
     p: &Project,
-    of: &ops::grade::GradeOf,
+    of: &lookup::grade::GradeOf,
     (n, legacy): (u32, bool),
     at: Option<i64>,
 ) -> Result<RenderPlan> {
@@ -260,7 +262,7 @@ pub(super) fn auto_color_plan(
 
 pub(super) fn node_input_plan(
     p: &Project,
-    of: &ops::grade::GradeOf,
+    of: &lookup::grade::GradeOf,
     (n, at, (what, method)): (u32, Option<i64>, (&str, &str)),
     reset: impl FnOnce(
         &mut vidcut_project::model::Corrector,
@@ -283,10 +285,10 @@ pub(super) fn node_input_plan(
         )));
     }
     let frame = ops::grade::frame_of(p, of, t)?;
-    let mut g = ops::grade::stored(p, of)?.at(frame as f64).into_owned();
-    let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
+    let mut g = lookup::grade::stored(p, of)?.at(frame as f64).into_owned();
+    let d = g.node_mut(n).ok_or_else(|| lookup::grade::no_node(n))?;
     if d.locked {
-        return Err(ops::grade::locked(n));
+        return Err(lookup::grade::locked(n));
     }
     let q = d.qualifier.clone();
     match &mut d.tool {
@@ -300,11 +302,10 @@ pub(super) fn node_input_plan(
 
 pub(super) fn solo_plan(
     p: &Project,
-    of: &ops::grade::GradeOf,
+    of: &lookup::grade::GradeOf,
     (frame, (t0, t1)): (Option<i64>, (i64, i64)),
     g: vidcut_project::model::Grade,
 ) -> Result<RenderPlan> {
-    use ops::grade::GradeOf;
     use vidcut_project::grade::GroupGrade;
     use vidcut_project::model::Grade;
     let id = (of.clip()).ok_or_else(|| Error::invalid("the timeline grade has no clip to read"))?;
@@ -313,8 +314,8 @@ pub(super) fn solo_plan(
         Some(f) => w.at(f as f64).into_owned(),
         None => w.clone(),
     };
-    let own = ops::grade::whole(p, id)?.map(|w| at(&w));
-    let group = ops::color_groups::side_of(p, id, GroupGrade::Pre).ok();
+    let own = lookup::grade::whole(p, id)?.map(|w| at(&w));
+    let group = lookup::color_groups::side_of(p, id, GroupGrade::Pre).ok();
     let pre = group.flatten().map(|g| at(&g));
     let (pre, g) = match of {
         GradeOf::Clip(_, layer) => {
@@ -498,7 +499,7 @@ pub fn smart_switch_looks(
     } else {
         None
     };
-    let settings = ops::smart_switch::SmartSwitchSettings {
+    let settings = vidcut_commands::SmartSwitchSettings {
         min_duration: *min_duration,
         delay: *delay,
         auto_wide: *auto_wide,
@@ -604,7 +605,7 @@ pub(super) fn lens_plans(
     let at = time_or_playhead(p, at.as_ref(), playhead)?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let media = ops::picture::lens_analyzable(p, &id)?;
+        let media = lookup::picture::lens_analyzable(p, &id)?;
         let c = p
             .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -638,7 +639,7 @@ pub fn lens_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<
 }
 
 pub(super) struct WindowRun {
-    pub(super) of: ops::grade::GradeOf,
+    pub(super) of: lookup::grade::GradeOf,
     pub(super) n: u32,
     pub(super) i: usize,
     pub(super) start: i64,
@@ -672,7 +673,7 @@ pub(super) fn window_run(
         ));
     }
     let of = grade_of(p, clip, (false, *layer, None), playhead)?;
-    let ops::grade::GradeOf::Clip(id, _) = &of else {
+    let lookup::grade::GradeOf::Clip(id, _) = &of else {
         return Err(Error::invalid("the tracker works on the grade of a clip"));
     };
     let c = p
@@ -685,10 +686,10 @@ pub(super) fn window_run(
             "{id} is not at frame {t}: the run starts on a frame of the clip"
         )));
     }
-    let g = ops::grade::stored(p, &of)?;
-    let d = g.node(*node).ok_or_else(|| ops::grade::no_node(*node))?;
+    let g = lookup::grade::stored(p, &of)?;
+    let d = g.node(*node).ok_or_else(|| lookup::grade::no_node(*node))?;
     if d.locked {
-        return Err(ops::grade::locked(*node));
+        return Err(lookup::grade::locked(*node));
     }
     let w = d.windows.get(*window).ok_or_else(|| {
         Error::not_found(format!(
@@ -767,7 +768,7 @@ pub(super) fn window_tracked(
     let size = p.frame_size();
     let at = run.start + run.look.at;
     let first = ops::grade::frame_of(p, &run.of, at)?;
-    let g = ops::grade::stored(p, &run.of)?;
+    let g = lookup::grade::stored(p, &run.of)?;
     let held = (g.node(run.n).and_then(|d| d.windows.get(run.i)))
         .and_then(|w| w.track.as_ref())
         .and_then(|k| k.at(first))
@@ -1030,7 +1031,7 @@ pub(super) fn reframe_plans(
     }
     let mut out = Vec::new();
     for id in ids {
-        let media = ops::picture::reframable(p, &id)?;
+        let media = lookup::picture::reframable(p, &id)?;
         let c = p
             .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;

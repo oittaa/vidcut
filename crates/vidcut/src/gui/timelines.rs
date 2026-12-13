@@ -3,16 +3,16 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_commands::PoolMode;
-use vidcut_edit::ops::{AUDIO_TRACKS, VIDEO_TRACKS};
 use vidcut_project::Project;
 use vidcut_project::model::{TimelineSettings, TrackKind};
 use vidcut_project::time::format_timecode;
 
-use super::dialog;
 use super::project::Format;
-use super::theme;
 use super::workspace::{PoolHover, Workspace};
+use super::{dialog, theme};
 use crate::gui::number::Number;
+use vidcut_project::lookup;
+use vidcut_project::lookup::{AUDIO_TRACKS, VIDEO_TRACKS};
 
 const STRIP_HEADER: f32 = 20.0;
 const STRIP_BODY: f32 = 54.0;
@@ -291,7 +291,7 @@ impl Workspace {
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
                 {
-                    let len = vidcut_edit::ops::nested::placeable(p, &id)
+                    let len = lookup::nested::placeable(p, &id)
                         .unwrap_or_else(|_| length_frames(p, &id).max(1));
                     self.start_compound_drag((&id, true), &name, len, press);
                 }
@@ -434,7 +434,7 @@ impl Workspace {
         if resp.drag_started()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            let len = vidcut_edit::ops::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
+            let len = lookup::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
             self.start_compound_drag((id, true), name, len, press);
         }
         resp.context_menu(|ui| self.timeline_menu(ui, id));
@@ -450,7 +450,7 @@ impl Workspace {
         };
         let open = p.open_id().map(str::to_string);
         let recent: Vec<(String, String)> = (p.recent.iter())
-            .take(vidcut_edit::ops::timelines::RECENT_SHOWN)
+            .take(lookup::timelines::RECENT_SHOWN)
             .filter_map(|id| Some((id.clone(), name_of(p, id)?)))
             .collect();
         let title = timeline_title(p);
@@ -674,7 +674,8 @@ fn changes(e: &EditTimeline) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_edit::ops::subtitles::{add_cue, add_track};
+    use crate::bridge;
+    use serde_json::json;
     use vidcut_project::Project;
     use vidcut_project::model::Settings;
     use vidcut_project::time::Rational;
@@ -688,14 +689,22 @@ mod tests {
         let t1 = p.new_timeline("Timeline 1".into(), String::new());
         let id1 = t1.id.clone();
         p.add_timeline(t1);
-        add_track(&mut p, None);
-        add_cue(&mut p, 0, 168, Some(240), None, "Hidden", None, vec![]).unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "subtitles.add", "params": { "text": "Hidden", "at": "168f", "end": "240f" } },
+            ]),
+        );
         p.subtitles[0].shown = false;
         let t2 = p.new_timeline("Timeline 2".into(), String::new());
         let id2 = t2.id.clone();
         p.add_timeline(t2);
-        add_track(&mut p, None);
-        add_cue(&mut p, 0, 48, Some(120), None, "Shown", None, vec![]).unwrap();
+        bridge::given(
+            &mut p,
+            json!([
+                { "method": "subtitles.add", "params": { "text": "Shown", "at": "48f", "end": "120f" } },
+            ]),
+        );
         assert_eq!(super::length(&p, &id1), "00:00:10:00");
         assert_eq!(super::length(&p, &id2), "00:00:05:00");
     }

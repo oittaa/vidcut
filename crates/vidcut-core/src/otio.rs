@@ -28,6 +28,7 @@ mod tests;
 pub mod titles;
 
 pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
+use vidcut_project::lookup;
 
 pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
@@ -96,9 +97,7 @@ fn our_color(c: &str) -> &'static str {
 }
 
 fn otio_clip_color(name: &str) -> Option<Value> {
-    let (n, [r, g, b]) = vidcut_edit::ops::CLIP_COLORS
-        .iter()
-        .find(|(n, _)| *n == name)?;
+    let (n, [r, g, b]) = lookup::CLIP_COLORS.iter().find(|(n, _)| *n == name)?;
     let mut title = n.to_string();
     title[..1].make_ascii_uppercase();
     let x = |v: &u8| f64::from(*v) / 255.0;
@@ -115,7 +114,7 @@ fn otio_clip_color(name: &str) -> Option<Value> {
 fn clip_color(item: &Value) -> Option<String> {
     let c = &item["color"];
     let name = c["name"].as_str().unwrap_or("").to_ascii_lowercase();
-    let colors = vidcut_edit::ops::CLIP_COLORS;
+    let colors = lookup::CLIP_COLORS;
     if let Some((n, _)) = colors.iter().find(|(n, _)| *n == name) {
         return Some(n.to_string());
     }
@@ -254,7 +253,7 @@ pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
 
 fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
     let out = match &c.picture {
-        None if vidcut_edit::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
+        None if lookup::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
         Some(x) => {
             let mut out = vidcut_project::model::working((**x).clone());

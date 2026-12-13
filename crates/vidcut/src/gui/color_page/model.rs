@@ -1,37 +1,16 @@
 use crate::gui::node_editor::Badge;
-use egui::Color32;
-use egui::Vec2;
+use egui::{Color32, Vec2};
 use egui_phosphor::regular as icon;
-use serde_json::Map;
-use serde_json::Value;
-use serde_json::json;
-use std::time::Duration;
-use std::time::Instant;
-use vidcut_commands::{CurveMode, GradeAdd, GradeMixer, NodeZoom, PrinterColor};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::ops::grade::corrector_checked;
-use vidcut_project::model::BlendMode;
-use vidcut_project::model::Corrector;
-use vidcut_project::model::CustomCurveHandles;
-use vidcut_project::model::CustomCurves;
-use vidcut_project::model::FLAT_CURVE;
-use vidcut_project::model::FULL_INTENSITY;
-use vidcut_project::model::Grade;
-use vidcut_project::model::GradeNode;
-use vidcut_project::model::GradeTool;
-use vidcut_project::model::KeyInput;
-use vidcut_project::model::KeyOutput;
-use vidcut_project::model::MATTE_KEYS;
-use vidcut_project::model::MorphMode;
-use vidcut_project::model::NEUTRAL_CURVE;
-use vidcut_project::model::Qualifier;
-use vidcut_project::model::Qualifier3dMode;
-use vidcut_project::model::Qualifier3dSpace;
-use vidcut_project::model::QualifierMode;
-use vidcut_project::model::QualifierStroke;
-use vidcut_project::model::SoftClip;
-use vidcut_project::model::WindowKind;
-use vidcut_project::model::custom_handles_empty;
+use serde_json::{Map, Value, json};
+use std::time::{Duration, Instant};
+use vidcut_commands::{CurveMode, GradeAdd, GradeMixer, NodeZoom};
+use vidcut_project::lookup::grade::{GradeOf, corrector_checked};
+use vidcut_project::model::{
+    BlendMode, Corrector, CustomCurveHandles, CustomCurves, FLAT_CURVE, FULL_INTENSITY, Grade,
+    GradeNode, GradeTool, KeyInput, KeyOutput, MATTE_KEYS, MorphMode, NEUTRAL_CURVE, PrinterColor,
+    Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode, QualifierStroke, SoftClip,
+    WindowKind, custom_handles_empty,
+};
 use vidcut_project::preferences::SwitchingClips;
 use vidcut_project::shortcuts::Action;
 

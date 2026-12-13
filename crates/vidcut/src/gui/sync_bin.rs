@@ -1,10 +1,9 @@
+use crate::bridge::sync_rows;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke,
+    self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
-use eframe::egui::{pos2, vec2};
 use serde_json::json;
 use vidcut_commands::ViewerMode;
-use vidcut_edit::multicam::{SyncRow, sync_rows};
 use vidcut_project::model::Project;
 use vidcut_project::time::{Rational, rescale};
 
@@ -15,6 +14,7 @@ use super::title_browser::LeftTab;
 use super::viewer::{ACTIVE_ANGLE, GridCell};
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
+use vidcut_project::lookup::multicam::SyncRow;
 
 const PX_PER_SECOND: f32 = 90.0;
 const RULER: f32 = 20.0;

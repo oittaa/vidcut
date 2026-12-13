@@ -2,17 +2,20 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::{Source, clear_range, linked, locate, split_at, tracks, unlocked};
+use super::{Source, clear_range, linked, split_at, tracks};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Tracks;
+use vidcut_project::lookup;
+use vidcut_project::lookup::compound::{
+    any_holds, holds_compound, nestable, open_ids, open_sequence_ids,
+};
+use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
-    OpenCompound, Project, Settings, Track, TrackClip, TrackKind,
+    OpenCompound, Project, Settings, Track, TrackClip, TrackKind, TrackView, Tracks, block_clip,
 };
-use vidcut_project::model::{TrackView, block_clip};
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
-use vidcut_project::time::{Rational, TimeSpec, format_timecode, rescale};
+use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 #[derive(Debug, Default)]
 pub struct Nested {
@@ -147,16 +150,6 @@ pub fn nest(
     build(p, &ids, span, name, bin, start_tc)
 }
 
-pub fn nestable(p: &Project, ids: &[String]) -> HashSet<String> {
-    linked::with_ties(p, ids)
-        .into_iter()
-        .filter(|id| {
-            p.find_clip(id)
-                .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
-        })
-        .collect()
-}
-
 fn checked_bin(p: &Project, bin: &str) -> Result<()> {
     if bin.is_empty() || p.bins.iter().any(|b| b == bin) {
         return Ok(());
@@ -278,23 +271,6 @@ pub fn set_marks(
         false => p.compound_mut(id).expect("found above").marks = marks.clone(),
     }
     Ok(marks)
-}
-
-pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
-    let marks = p.compound_sheet(k).marks;
-    let len = length(p, k);
-    (
-        marks.mark_in.unwrap_or(0).min(len),
-        marks.mark_out.unwrap_or(len).min(len),
-    )
-}
-
-pub fn host_span(p: &Project, k: &Compound, (a, b): (i64, i64)) -> (i64, i64) {
-    let to = p.fps();
-    (
-        rescale(a, k.fps, to),
-        rescale(b, k.fps, to).min(p.compound_frames(k)),
-    )
 }
 
 pub fn placeable(p: &Project, id: &str) -> Result<i64> {
@@ -869,7 +845,7 @@ fn spread_subtitles(
         let mut mapped: Vec<vidcut_project::model::Cue> = Vec::new();
         for q in &sub.cues {
             for part in &parts {
-                if let Some(m) = super::nested::map_cue(q, part) {
+                if let Some(m) = lookup::nested::map_cue(q, part) {
                     mapped.push(m);
                 }
             }
@@ -936,64 +912,6 @@ fn spread_subtitles(
     Ok(())
 }
 
-pub fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
-    p.compound_path.iter().map(|c| c.compound.clone())
-}
-
-pub(crate) fn open_ids(p: &Project) -> HashSet<String> {
-    path_ids(p).chain(p.open_id().map(str::to_string)).collect()
-}
-
-pub fn open_sequence_ids(p: &Project) -> HashSet<String> {
-    path_ids(p)
-        .filter_map(|id| p.compound(&id).map(|k| k.sequence_id.clone()))
-        .collect()
-}
-
-fn holds_compound_inner(
-    p: &Project,
-    cid: &str,
-    open_ids: &HashSet<String>,
-    open_seq: &HashSet<String>,
-    seen: &mut HashSet<String>,
-) -> bool {
-    if open_ids.contains(cid) || !seen.insert(cid.to_string()) {
-        return open_ids.contains(cid);
-    }
-    let Some(k) = p.compound(cid) else {
-        return false;
-    };
-    if open_seq.contains(&k.sequence_id)
-        || k.kept_otio
-            .as_ref()
-            .is_some_and(|s| vidcut_project::otio_json::stack_holds_any(s, open_seq))
-    {
-        return true;
-    }
-    p.compound_tracks(k)
-        .compounds_held()
-        .any(|inner| holds_compound_inner(p, inner, open_ids, open_seq, seen))
-}
-
-pub(crate) fn holds_compound(
-    p: &Project,
-    cid: &str,
-    open_ids: &HashSet<String>,
-    open_seq: &HashSet<String>,
-) -> bool {
-    any_holds(p, [cid], open_ids, open_seq)
-}
-
-pub(crate) fn any_holds<'a>(
-    p: &Project,
-    ids: impl IntoIterator<Item = &'a str>,
-    open_ids: &HashSet<String>,
-    open_seq: &HashSet<String>,
-) -> bool {
-    let mut seen = HashSet::new();
-    (ids.into_iter()).any(|cid| holds_compound_inner(p, cid, open_ids, open_seq, &mut seen))
-}
-
 pub(crate) fn check_no_cycle(
     p: &Project,
     clips: &[vidcut_project::model::TrackClip],
@@ -1021,29 +939,6 @@ pub fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<()> {
         return Err(Error::invalid("a compound clip cannot hold itself"));
     }
     Ok(())
-}
-
-pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut pending: Vec<String> = (clips.iter())
-        .flat_map(|tc| tc.clip.compound_refs().map(str::to_string))
-        .collect();
-    while let Some(cid) = pending.pop() {
-        if !seen.insert(cid.clone()) {
-            continue;
-        }
-        let Some(k) = p.compound(&cid) else {
-            continue;
-        };
-        let sheet = p.compound_sheet(k);
-        pending.extend(sheet.tracks.compounds_held().map(str::to_string));
-        let mut copy = k.clone();
-        copy.tracks = sheet.tracks.to_vec().into();
-        copy.marks = sheet.marks.clone();
-        out.push(copy);
-    }
-    out
 }
 
 fn check_cycle_from<'a>(

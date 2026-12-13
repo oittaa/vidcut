@@ -5,8 +5,9 @@ use vidcut_project::model::{
     Clip, Compound, Media, Project, SyncGroup, TrackKind, TrackView, uncovered,
 };
 
-use super::titles::default_length;
-use super::{Source, make_clip, new_sound_track, put, track_above, unlocked};
+use super::{Source, make_clip, new_sound_track, put, track_above};
+use vidcut_project::lookup::titles::default_length;
+use vidcut_project::lookup::unlocked;
 
 pub struct Placed {
     pub clip: String,

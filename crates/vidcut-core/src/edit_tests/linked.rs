@@ -1,8 +1,7 @@
 use crate::test_support::Fixture;
 use std::collections::HashMap;
-use vidcut_edit::ops::linked::*;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
+use vidcut_project::lookup::linked::offset;
+use vidcut_project::model::{Project, TrackKind};
 
 fn linked_project() -> Project {
     let mut f = Fixture::new(&[(10.0, true)]);

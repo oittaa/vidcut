@@ -14,6 +14,7 @@ use super::export::{
 use super::theme::{self, Deco};
 use super::workspace::{BOTTOM_SHARE, Workspace, dim, escape_cancels};
 use crate::live::JobInfo;
+use vidcut_project::lookup;
 
 impl Workspace {
     pub(super) fn hold_timeline_viewer(&mut self) {
@@ -440,7 +441,7 @@ impl Workspace {
         );
         let has_nested_subtitles = self
             .project()
-            .is_some_and(|p| !vidcut_edit::ops::nested::nested_subtitles(p).is_empty());
+            .is_some_and(|p| !lookup::nested::nested_subtitles(p).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
                 .iter()
@@ -640,7 +641,7 @@ impl Workspace {
             return Err(RENDERING.into());
         }
         let opened = p.open_id() == Some(job.timeline.as_str());
-        let source = vidcut_edit::ops::render::source(p, &job).map_err(|e| e.message)?;
+        let source = lookup::render::source(p, &job).map_err(|e| e.message)?;
         let name = (job.export.preset.as_deref())
             .unwrap_or(crate::export::usual_preset(&job.export))
             .to_string();
@@ -936,7 +937,7 @@ impl Workspace {
                 if matches!(qj.status, Some(RenderStatus::Completed { .. })) {
                     continue;
                 }
-                let src = vidcut_edit::ops::render::source(&p, qj).ok();
+                let src = lookup::render::source(&p, qj).ok();
                 let tp = src.as_ref().unwrap_or(&p);
                 let name = qj
                     .export

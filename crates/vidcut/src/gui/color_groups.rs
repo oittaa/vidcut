@@ -1,12 +1,12 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_edit::ops::color_groups::proposed_name;
-use vidcut_edit::ops::group_versions;
 use vidcut_project::model::Project;
 
 use super::dialog;
 use super::workspace::Workspace;
+use vidcut_project::lookup::color_groups::proposed_name;
+use vidcut_project::lookup::group_versions;
 
 struct Naming {
     group: Option<String>,

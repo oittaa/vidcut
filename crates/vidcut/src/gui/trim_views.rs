@@ -1,5 +1,5 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
-use vidcut_commands::{Edge, Page, Request};
+use vidcut_commands::{Page, Request};
 use vidcut_project::model::{Clip, Project};
 
 use super::timeline::gesture::Gesture;
@@ -8,7 +8,9 @@ use super::timeline::{EditSel, Side, TrackRef, edits};
 use super::trim_strips::{Ends, ROLL_GRAB, ends, shift_of};
 use super::viewer::TwoUpMode;
 use super::workspace::Workspace;
+use crate::bridge;
 use crate::live::PlayerId;
+use vidcut_project::model::Edge;
 
 const OUT: &str = "Out (outgoing)";
 const IN: &str = "In (incoming)";
@@ -81,12 +83,24 @@ impl Workspace {
         }
         let p = self.shown_project()?;
         let d = self.timeline.drag.as_ref()?;
+        if !matches!(
+            d.drag.gesture,
+            Gesture::Edits { .. }
+                | Gesture::Trim { .. }
+                | Gesture::Roll { .. }
+                | Gesture::Slip { .. }
+                | Gesture::Slide { .. }
+        ) {
+            return None;
+        }
         let q = match (&d.drag.gesture, &d.preview.request) {
             (Gesture::Edits { .. }, _) => d.preview.moved(&p).unwrap_or_else(|| Project::clone(&p)),
             (_, Some(r)) => {
                 let request =
                     Request::from_parts(r["method"].as_str()?, Some(r["params"].clone())).ok()?;
-                vidcut_core::editor::trimmed(&p, &request, &crate::env::AvEnv::new()).ok()?
+                let mut q = Project::clone(&p);
+                bridge::preview(&mut q, &[request]).ok()?;
+                q
             }
             (_, None) => Project::clone(&p),
         };

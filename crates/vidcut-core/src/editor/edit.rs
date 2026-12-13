@@ -106,26 +106,17 @@ pub(super) fn batch(
     Ok(json!({ "results": results }))
 }
 
-pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    let mut pg = powergrades_for(request, env)?;
-    let one = |q: &mut Project, pg: &mut PowerGrades, r: &Request| match r {
-        Request::Edit(
-            EditCommand::EditTrim { .. }
-            | EditCommand::EditRoll { .. }
-            | EditCommand::EditAudioRoll { .. }
-            | EditCommand::EditSlip { .. }
-            | EditCommand::EditSlide { .. },
-        ) => mutate(q, pg, r, env, None, true).map(drop),
-        _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
-    };
-    let mut q = p.clone();
-    match request {
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().try_for_each(|r| one(&mut q, &mut pg, r))?
+pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
+    for request in requests {
+        if let Request::Project(ProjectCommand::Apply { commands, .. }) = request {
+            preview(p, commands, env)?;
+            continue;
         }
-        r => one(&mut q, &mut pg, r)?,
+        vidcut_edit::values::requested(request)?;
+        on_layer(p, &mut PowerGrades::default(), request, env, None, true)?;
+        vidcut_edit::values::reached(p)?;
     }
-    Ok(q)
+    Ok(())
 }
 
 pub(super) fn mutate(
@@ -141,17 +132,28 @@ pub(super) fn mutate(
         Request::Edit(EditCommand::EditPaste { .. }) => None,
         _ => ops::automation::Before::of(p),
     };
-    let swapped = ops::layers::swap_in(p, request)?;
-    let out = edited(p, pg, request, env, playhead, dry_run);
-    if let Some(s) = swapped {
-        ops::layers::swap_out(p, s);
-    }
-    let out = out?;
+    let out = on_layer(p, pg, request, env, playhead, dry_run)?;
     if let Some(before) = before {
         ops::automation::follow(&before, p);
     }
     vidcut_edit::values::reached(p)?;
     Ok(out)
+}
+
+fn on_layer(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Result<Value> {
+    let swapped = ops::layers::swap_in(p, request)?;
+    let out = edited(p, pg, request, env, playhead, dry_run);
+    if let Some(s) = swapped {
+        ops::layers::swap_out(p, s);
+    }
+    out
 }
 
 pub(super) fn edited(

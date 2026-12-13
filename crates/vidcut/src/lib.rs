@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+pub mod bridge;
 pub mod bundle;
 pub mod cli;
 pub mod env;

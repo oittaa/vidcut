@@ -2,14 +2,15 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use vidcut_commands::Edge;
-use vidcut_edit::ops::filmstrip;
 use vidcut_project::model::{Clip, Project};
 
 use super::theme;
 use super::tiles::{self, TileKey};
 use super::timeline::{EditSel, Side, TrackRef};
 use super::workspace::{Workspace, fit};
+use crate::bridge;
+use vidcut_project::lookup::filmstrip;
+use vidcut_project::model::Edge;
 
 const GAP: f32 = 18.0;
 const BAR: f32 = 5.0;
@@ -120,7 +121,7 @@ impl Workspace {
         match (side, out, inc) {
             (Side::Out, Some(o), _) => Some(trim(o, Edge::Tail)),
             (Side::In, _, Some(i)) => Some(trim(i, Edge::Head)),
-            (Side::Both, Some(o), Some(_)) => Some(filmstrip::roll_reach(p, &o.id, alone)),
+            (Side::Both, Some(o), Some(_)) => Some(bridge::roll_reach(p, &o.id, alone)),
             _ => None,
         }
     }
@@ -258,9 +259,8 @@ impl Workspace {
             mark(bottom, 3.0, if shift(Side::In) <= lo { stop } else { ok });
         }
         if let Some(x) = &fade {
-            let sound = vidcut_edit::ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
-            let room = vidcut_edit::ops::dissolve_room(p, &e.track.id(), e.at)
-                .unwrap_or((x.before, x.after));
+            let sound = bridge::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+            let room = bridge::dissolve_room(p, &e.track.id(), e.at).unwrap_or((x.before, x.after));
             let bar = FadeBar {
                 x,
                 sound,

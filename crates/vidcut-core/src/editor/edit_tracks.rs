@@ -11,6 +11,7 @@ use vidcut_project::model::{Copied, Project, Title, TrackKind};
 use super::import::*;
 use super::resolve::*;
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -54,7 +55,7 @@ pub(super) fn try_edit(
                 timeline,
             }) => {
                 if let Some(q) = timeline {
-                    let id = ops::timelines::find(p, q)?;
+                    let id = lookup::timelines::find(p, q)?;
                     let open = p.open_id() == Some(id.as_str());
                     let at = match at {
                         Some(t) => timeline_context(p, &id, open.then_some(playhead).flatten())
@@ -252,7 +253,7 @@ pub(super) fn try_edit(
             }) if track.starts_with('S') => {
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
-                    (Some(s), None) => Some(ops::subtitles::checked_style(s)?),
+                    (Some(s), None) => Some(lookup::subtitles::checked_style(s)?),
                     (None, Some(l)) => Some(vidcut_edit::ops::looks::subtitle_look(env, l)?.style),
                     (None, None) => None,
                 };
@@ -331,7 +332,7 @@ pub(super) fn try_edit(
                 ..
             }) => {
                 let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
-                if ops::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
+                if lookup::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
                     env.voice_isolation(*download)?;
                 }
                 let duck = match duck {
@@ -559,7 +560,7 @@ pub(super) fn try_edit(
                     .collect::<Result<Vec<_>>>()?;
                 let change = ops::automation::Change {
                     value: *value,
-                    lift: ops::automation::Lift::of(*by, *travel)?,
+                    lift: lookup::automation::Lift::of(*by, *travel)?,
                     to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
                     shift: *shift,
                 };
@@ -605,7 +606,7 @@ pub(super) fn try_edit(
                 travel,
             }) => {
                 let span = marked_span(p, playhead, range.as_ref())?;
-                let lift = ops::automation::Lift::of(*by, *travel)?
+                let lift = lookup::automation::Lift::of(*by, *travel)?
                     .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
                 ops::automation::trim(p, track, *param, span, lift)?;
                 Value::Null
@@ -701,8 +702,8 @@ pub(super) fn try_edit(
             }
             Request::Timeline(TimelineCommand::TrackAdd { kind, count }) => {
                 let most = match kind {
-                    NewTrack::Video => Some(ops::VIDEO_TRACKS),
-                    NewTrack::Audio => Some(ops::AUDIO_TRACKS),
+                    NewTrack::Video => Some(lookup::VIDEO_TRACKS),
+                    NewTrack::Audio => Some(lookup::AUDIO_TRACKS),
                     NewTrack::Subtitle => None,
                 };
                 match most {
@@ -803,7 +804,7 @@ pub(super) fn try_edit(
                 };
                 let frames = match duration {
                     Some(d) => length(p, d)?,
-                    None => ops::titles::default_length(p),
+                    None => lookup::titles::default_length(p),
                 };
                 let look = look
                     .as_deref()
@@ -882,7 +883,7 @@ pub(super) fn try_edit(
                 };
                 let frames = match duration {
                     Some(d) => length(p, d)?,
-                    None => ops::titles::default_length(p),
+                    None => lookup::titles::default_length(p),
                 };
                 let made = ops::generators::made(*kind, settings)?;
                 let (id, track) =
@@ -910,7 +911,7 @@ pub(super) fn try_edit(
                 };
                 let frames = match duration {
                     Some(d) => length(p, d)?,
-                    None => ops::titles::default_length(p),
+                    None => lookup::titles::default_length(p),
                 };
                 let (id, track) =
                     ops::titles::add_adjustment(p, track.as_deref(), start, frames, *gap)?;

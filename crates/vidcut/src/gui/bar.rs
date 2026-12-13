@@ -6,6 +6,7 @@ use super::edit_page::EditLeft;
 use super::row::Row;
 use super::theme::{self, Deco};
 use super::workspace::Workspace;
+use crate::bridge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
@@ -189,7 +190,7 @@ impl Workspace {
                 let label = self.layout_button_label();
                 let r = ui.menu_button(label, |ui| self.layout_menu_contents(ui));
                 if r.response.clicked() {
-                    self.saved_layouts = vidcut_edit::layouts::list();
+                    self.saved_layouts = bridge::saved_layouts();
                 }
                 r.response
             }

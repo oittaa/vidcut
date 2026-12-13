@@ -2,7 +2,6 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_commands::Edge;
 use vidcut_project::looks::{LookKind, Styled};
 use vidcut_project::model::{Cue, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;
@@ -12,11 +11,13 @@ use super::board::{Font, Item, Lane, Of, Spot, Stage};
 use super::geometry::{Row, Rows, Scale, TrackRect, header_parts, is_subtitle};
 use super::gesture::Gesture;
 use super::{header_button, icon, paint};
+use crate::bridge;
 use crate::gui::export::Ask;
 use crate::gui::subtitles::new_cue;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use crate::live::Picked;
+use vidcut_project::model::Edge;
 use vidcut_project::shortcuts::Action;
 
 const DESTINATION: f32 = 26.0;
@@ -627,11 +628,8 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let name = vidcut_core::describe::describe(
-                    c["method"].as_str().unwrap_or_default(),
-                    &c["params"],
-                    Some(p),
-                );
+                let method = c["method"].as_str().unwrap_or_default();
+                let name = bridge::label(method, &c["params"], p);
                 match (i, name.chars().next()) {
                     (0, _) | (_, None) => name,
                     (_, Some(first)) => first.to_lowercase().chain(name.chars().skip(1)).collect(),

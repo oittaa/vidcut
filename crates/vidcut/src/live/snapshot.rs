@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
-use vidcut_core::steps::{Span, Steps};
 use vidcut_edit::multicam::camera_order;
 use vidcut_plan::render::{FileClock, TapeEntry};
 use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};

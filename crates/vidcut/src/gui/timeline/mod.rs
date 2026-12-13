@@ -22,47 +22,29 @@ pub mod tools;
 mod view;
 mod widgets;
 
-pub use edit_points::BORING_SECS;
-pub use edit_points::EditSel;
-pub use edit_points::JUMP_FRAMES;
-pub use edit_points::SentTrim;
-pub use edit_points::Side;
-pub use edit_points::ZOOM;
-pub(crate) use edit_points::audio_at_cut;
-pub(crate) use edit_points::audio_edge;
-pub(crate) use edit_points::audio_edit_at;
-pub(crate) use edit_points::edit_at_on;
-pub(crate) use edit_points::edit_exists;
-pub(crate) use edit_points::edit_points_on;
-pub(crate) use edit_points::gap_at;
-pub(crate) use edit_points::nearest_edit_on;
-pub(crate) use edit_points::repaint_in;
-pub(crate) use edit_points::ripples;
+pub use edit_points::{BORING_SECS, EditSel, JUMP_FRAMES, SentTrim, Side, ZOOM};
+pub(crate) use edit_points::{
+    audio_at_cut, audio_edge, audio_edit_at, edit_at_on, edit_exists, edit_points_on, gap_at,
+    nearest_edit_on, repaint_in, ripples,
+};
 use geometry::{NEW_TRACK_STRIP, Rows};
-pub(super) use widgets::label_line;
-pub(super) use widgets::track_color_menu;
 use widgets::{header_button, icon};
+pub(super) use widgets::{label_line, track_color_menu};
 
 use super::window::SETTLE;
 pub use board::Board;
 use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
-use gesture::Drag;
-use gesture::Preview;
-use serde::Deserialize;
-use serde::Serialize;
-use serde_json::Value;
-use serde_json::json;
+use gesture::{Drag, Preview};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_commands::{ClipView, EditTool};
-use vidcut_edit::ops;
-use vidcut_project::model::ClipRetime;
-use vidcut_project::model::PictureTransition;
-use vidcut_project::model::Project;
-use vidcut_project::model::Speed;
+use vidcut_project::lookup;
+use vidcut_project::model::{ClipRetime, PictureTransition, Project, Speed};
 use vidcut_project::shortcuts::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -172,7 +154,7 @@ impl Default for Options {
             layered: false,
             preview_marks: true,
             selection_follows_playhead: false,
-            flag_color: ops::MARKER_COLORS[0].to_string(),
+            flag_color: lookup::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
             scrollbar_mode: vidcut_commands::ScrollbarMode::Standard,
             offline_compare: vidcut_commands::OfflineCompare::Off,
@@ -627,7 +609,7 @@ fn options_path() -> std::path::PathBuf {
 
 impl Options {
     fn shown_flags(&self) -> u16 {
-        (ops::MARKER_COLORS.iter().enumerate())
+        (lookup::MARKER_COLORS.iter().enumerate())
             .filter(|(_, c)| !self.hidden_flags.iter().any(|h| h == *c))
             .fold(0, |shown, (i, _)| shown | 1 << i)
     }

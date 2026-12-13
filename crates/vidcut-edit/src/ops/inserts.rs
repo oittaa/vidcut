@@ -1,12 +1,10 @@
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::TrackView;
+use vidcut_project::lookup::inserts::INSERTS_MOST;
 use vidcut_project::model::{
-    AudioPlugin, Bus, Insert, InsertEffect, Project, TrackFormat, TrackKind,
+    AudioPlugin, Bus, Insert, InsertEffect, Project, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::{AudioPluginSet, NoiseReductionSet, ReverbSet};
-
-pub const INSERTS_MOST: usize = 6;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InsertChange {

@@ -3,8 +3,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::otio;
-use crate::transcripts;
+use crate::{otio, transcripts};
 use vidcut_commands::{
     ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
     Request, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
@@ -22,6 +21,7 @@ use super::media::{raw_get_clip, raw_target};
 use super::resolve::*;
 use super::speech::*;
 use super::*;
+use vidcut_project::lookup;
 
 pub fn query(
     p: &Project,
@@ -149,7 +149,7 @@ pub fn query(
                 .map(|(t, c)| {
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
-                    if ops::motion::takes(c) {
+                    if lookup::motion::takes(c) {
                         let clock = vidcut_project::pace::FileClock::of(p, c);
                         v["file_frame"] = json!(clock.frame(c.content_at(at)));
                     }
@@ -228,7 +228,7 @@ pub fn query(
                         v["automation_armed"] = json!(t.automation_armed);
                         v["monitor"] = json!(t.monitor);
                         v["adc"] = json!(t.adc);
-                        v["adc_latency"] = json!(ops::track_latency_samples(
+                        v["adc_latency"] = json!(lookup::tracks::track_latency_samples(
                             t.head,
                             p.flat_settings().sample_rate
                         ));
@@ -256,7 +256,7 @@ pub fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
-        Request::Sound(SoundCommand::BusList {}) => ops::buses::list(p),
+        Request::Sound(SoundCommand::BusList {}) => lookup::buses::list(p),
         Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p),
         Request::Sound(SoundCommand::AutomationList { track }) => {
             ops::automation::list(p, track.as_deref())?
@@ -269,7 +269,7 @@ pub fn query(
         Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
             Some(n) => {
                 let of = target_of(p, target, playhead)?;
-                ops::grade::copy(p, &of, *n)?.reply("settings")
+                lookup::grade::copy(p, &of, *n)?.reply("settings")
             }
             None => {
                 let r = match (&target.clip, target.timeline, target.layer, target.group) {
@@ -611,7 +611,7 @@ pub fn query(
                 Some(id) => p
                     .subtitle_index(id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-                None => ops::subtitles::shown(p)?,
+                None => lookup::subtitles::shown(p)?,
             };
             let format = format
                 .or_else(|| vidcut_project::subtitles::format_of(out))
@@ -685,7 +685,7 @@ pub fn query(
                 }
                 let columns = match (layout_cols, columns.is_empty()) {
                     (Some(cols), _) => cols,
-                    (None, true) => ops::index::IndexColumn::ALL.to_vec(),
+                    (None, true) => vidcut_project::preferences::IndexColumn::ALL.to_vec(),
                     (None, false) => columns.clone(),
                 };
                 if !dry_run {
@@ -708,7 +708,7 @@ pub fn query(
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
-            json!(ops::index::marker_rows(p, color.as_deref(), true))
+            json!(lookup::index::marker_rows(p, color.as_deref(), true))
         }
         Request::Timeline(TimelineCommand::MarkersList {
             media: None,
@@ -725,7 +725,7 @@ pub fn query(
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == *clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-            let rows: Vec<Value> = ops::clip_markers::placed(p, c)
+            let rows: Vec<Value> = lookup::clip_markers::placed(p, c)
                 .filter(|(k, _)| color.as_deref().is_none_or(|want| k.color == want))
                 .map(|(k, on)| {
                     let mut v = serde_json::to_value(k).unwrap_or_default();
@@ -807,7 +807,7 @@ pub fn query(
                     out.display()
                 )));
             }
-            let rows = ops::index::marker_rows(p, color.as_deref(), *clips);
+            let rows = lookup::index::marker_rows(p, color.as_deref(), *clips);
             if !dry_run {
                 let thumbs = env.marker_thumbs(p, &rows);
                 let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
@@ -833,15 +833,15 @@ pub fn query(
                 let clip =
                     |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
                 out["source"] = pairs(&m.marks, &clip);
-                out["preview"] = match ops::implied::implied(p, m, &m.marks) {
+                out["preview"] = match lookup::implied::implied(p, m, &m.marks) {
                     Some(i) => {
                         let (name, at) = match i {
-                            ops::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
-                            ops::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
-                            ops::implied::Implied::SourceIn(f) => {
+                            lookup::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
+                            lookup::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
+                            lookup::implied::Implied::SourceIn(f) => {
                                 ("source_in", p.clip_timecode(m, f))
                             }
-                            ops::implied::Implied::SourceOut(f) => {
+                            lookup::implied::Implied::SourceOut(f) => {
                                 ("source_out", p.clip_timecode(m, f))
                             }
                         };
@@ -877,19 +877,19 @@ pub fn query(
             match (clips, range, cues) {
                 (Some(clips), None, None) => {
                     let ids = resolve_clips(src, &clips.to_vec(), at)?;
-                    let copied = ops::copy_clips(src, &ids)?;
-                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    let copied = lookup::copy_clips(src, &ids)?;
+                    let compounds = lookup::compound::copied_compounds(src, &copied);
                     copied_json(src, copied, compounds)
                 }
                 (None, Some(range), None) => {
                     let (a, b) = ctx(src, at).range(range)?;
                     let copied = ops::copy_range_on(src, a, b, *auto_select)?;
-                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    let compounds = lookup::compound::copied_compounds(src, &copied);
                     copied_json(src, copied, compounds)
                 }
                 (None, None, Some(cues)) => {
                     let ids = resolve_cues(src, &cues.to_vec(), at)?;
-                    ops::subtitles::copy_cues(src, &ids)?.reply("cues")
+                    lookup::subtitles::copy_cues(src, &ids)?.reply("cues")
                 }
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
@@ -917,7 +917,7 @@ pub fn query(
                 resolved.push(vidcut_commands::FrameRange { start: a, end: b });
             }
             let copied = ops::copy_ranges_on(src, &resolved, *auto_select)?;
-            let compounds = ops::compound::copied_compounds(src, &copied);
+            let compounds = lookup::compound::copied_compounds(src, &copied);
             copied_json(src, copied, compounds)
         }
         live if live.is_live() => {
@@ -1127,7 +1127,7 @@ pub fn query(
                 None => None,
                 Some("") => Some(String::new()),
                 Some(c) => {
-                    Some(ops::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default())
+                    Some(lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default())
                 }
             };
             let (sample, fallback_name, fallback_color) = match (person, media) {
@@ -1553,7 +1553,7 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
     if let Some(link) = c.link {
         v["link"] = json!(link);
     }
-    if let Some(sync) = ops::linked::offset(p, c) {
+    if let Some(sync) = lookup::linked::offset(p, c) {
         v["sync"] = json!(sync);
     }
     if let Some(color) = c.shown_color(media) {

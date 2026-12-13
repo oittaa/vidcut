@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 
 use crate::themes::{Buttons, Colors, Fonts, Style, Theme};
+use vidcut_project::lookup;
 
 pub const KEY_ON: Color32 = Color32::from_rgb(240, 140, 0);
 pub const SPEED_KEY_ON: Color32 = Color32::from_rgb(230, 50, 50);
@@ -672,7 +673,7 @@ fn marks(r: Rect, color: Color32, out: &mut Vec<Shape>) {
 }
 
 pub fn clip_color(name: &str) -> Option<Color32> {
-    vidcut_edit::ops::CLIP_COLORS
+    lookup::CLIP_COLORS
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, [r, g, b])| Color32::from_rgb(*r, *g, *b))
@@ -693,7 +694,7 @@ pub fn same_color<'a>(mut colors: impl Iterator<Item = Option<&'a str>>) -> Opti
 
 pub fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
-    for (name, [r, g, b]) in vidcut_edit::ops::CLIP_COLORS {
+    for (name, [r, g, b]) in lookup::CLIP_COLORS {
         let title = color_title(name);
         let clicked = ui
             .horizontal(|ui| {
@@ -727,7 +728,7 @@ pub fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<Stri
     {
         picked = Some(String::new());
     }
-    for (name, [r, g, b]) in vidcut_edit::ops::track_colors() {
+    for (name, [r, g, b]) in lookup::track_colors() {
         let title = color_title(name);
         let clicked = ui
             .horizontal(|ui| {

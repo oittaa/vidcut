@@ -1,47 +1,27 @@
-use super::geometry::Hit;
-use super::geometry::Rows;
-use super::geometry::Scale;
-use super::geometry::Snap;
-use super::geometry::hit_rows;
-use super::gesture::Ctx;
-use super::gesture::Drag;
-use super::gesture::Gesture;
-use super::gesture::HELD_FRAME;
-use super::gesture::LeastStart;
-use super::gesture::Preview;
-use super::gesture::swipe;
+use super::geometry::{Hit, Rows, Scale, Snap, hit_rows};
+use super::gesture::{Ctx, Drag, Gesture, HELD_FRAME, LeastStart, Preview, swipe};
+use crate::bridge;
 use crate::gui::compound::NewCompound;
 use crate::gui::shortcuts::Fired;
 use crate::gui::subclip::NewSubclip;
 use crate::gui::workspace::Workspace;
 use crate::live::PlayerId;
 use eframe::egui;
-use eframe::egui::Key;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Key, Pos2, Rect, vec2};
+use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
-use vidcut_commands::{Edge, EditTool, Page};
-use vidcut_edit::ops;
-use vidcut_project::model::Ease;
-use vidcut_project::model::MAIN;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::USUAL_X_LEVEL;
-use vidcut_project::model::USUAL_X_POINT;
+use std::time::{Duration, Instant};
+use vidcut_commands::{EditTool, Page};
+use vidcut_project::model::{Ease, MAIN, Project, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
     WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,
 };
-use super::edits;
-use super::geometry;
 use super::widgets::{mark_grab, on_badge};
-use super::{ActiveDrag, Layout, SectionSpeed, TrackRef, drag_moved_with};
+use super::{ActiveDrag, Layout, SectionSpeed, TrackRef, drag_moved_with, edits, geometry};
+use vidcut_project::lookup;
+use vidcut_project::model::Edge;
 
 impl Workspace {
     pub(super) fn ctx_for<'a>(
@@ -117,7 +97,7 @@ impl Workspace {
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
             let x = geometry::track_transition(p, t, at)?;
             let sound = t.kind == TrackKind::Audio
-                || ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+                || bridge::sound_paired(p, x.from.as_deref(), x.to.as_deref());
             Some((r.track.clone(), at, end, x.clone(), sound))
         }) {
             if let Some(t) = TrackRef::of(&track) {
@@ -190,7 +170,7 @@ impl Workspace {
                 let stretch = match &hit {
                     Hit::Edge(clip, edge) => p
                         .clip(clip)
-                        .filter(|c| vidcut_edit::ops::speed::paced(p, c))
+                        .filter(|c| lookup::speed::paced(p, c))
                         .map(|c| {
                             let from = if *edge == Edge::Head {
                                 c.start
@@ -201,7 +181,7 @@ impl Workspace {
                         }),
                     Hit::Roll { outgoing, .. } => p
                         .clip(outgoing)
-                        .filter(|c| vidcut_edit::ops::speed::paced(p, c))
+                        .filter(|c| lookup::speed::paced(p, c))
                         .map(|c| (outgoing.clone(), Edge::Tail, c.end())),
                     _ => None,
                 };
@@ -256,7 +236,7 @@ impl Workspace {
                         vec![clip.clone()]
                     };
                     Gesture::Slide {
-                        room: ops::slide_room(p, &clips, !self.linked_selection()),
+                        room: bridge::slide_room(p, &clips, !self.linked_selection()),
                         clip,
                         clips,
                     }

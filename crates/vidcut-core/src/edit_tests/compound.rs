@@ -1150,7 +1150,7 @@ fn steps_since_sees_edits_inside_open_compound_before_close() {
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
     let before = f.editor.project().clone();
     f.ok(req("picture.set", json!({"clips": [a], "zoom": 1.5})));
-    let s = crate::steps::since(&before, f.editor.project());
+    let s = vidcut_commands::steps::since(&before, f.editor.project());
     assert_eq!(s.clips.changed, 1);
 }
 

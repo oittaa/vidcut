@@ -1,7 +1,6 @@
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiBuilder, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
-use vidcut_edit::ops::inserts::INSERTS_MOST;
 use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::{
     AudioPlugin, Bus, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
@@ -11,6 +10,8 @@ use vidcut_project::model::{
 use super::theme;
 use super::track_leveler::ON;
 use super::workspace::{Workspace, dim};
+use vidcut_project::lookup;
+use vidcut_project::lookup::inserts::INSERTS_MOST;
 
 const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::Reverb];
 
@@ -117,7 +118,7 @@ fn dynamics_request(
                 .is_ok();
                 if ok && let Some(i) = Bus::position(&buses, target) {
                     buses[i].dynamics = Some(to.clone());
-                    vidcut_edit::ops::buses::order(&buses).is_some()
+                    lookup::buses::order(&buses).is_some()
                 } else {
                     ok
                 }
@@ -677,6 +678,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::Copied;
+    use crate::bridge;
     use serde_json::json;
     use vidcut_project::model::{
         Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind, Tracks,
@@ -757,7 +759,7 @@ mod tests {
     #[test]
     fn paste_to_selected_batches_selected_tracks_and_skips_buses() {
         let mut p = Project::new(Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
@@ -788,7 +790,7 @@ mod tests {
     #[test]
     fn paste_to_selected_batches_selected_buses_and_skips_tracks() {
         let mut p = Project::new(Settings::default());
-        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         let mut b1 = Bus::first();
         b1.volume_db = -3.5;
         let b2 = Bus::new(2, TrackFormat::Stereo);

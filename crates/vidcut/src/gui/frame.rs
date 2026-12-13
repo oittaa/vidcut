@@ -8,7 +8,7 @@ use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_av::screen::{Offscreen, Screen};
 use vidcut_project::preferences::Scope;
 use vidcut_project::time::TimeSpec;
-use vidcut_project::{Error, Project, Result};
+use vidcut_project::{Error, Project, Result, lookup};
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -53,8 +53,7 @@ impl Frame {
         let player = Player::new(plan, config, Box::new(ManualOutput::new()))
             .map_err(|e| failed(&e.to_string()))?;
         player.set_subtitles(
-            vidcut_edit::ops::nested::shown_subtitles(p)
-                .map(|(style, cues)| SubtitleView { style, cues }),
+            lookup::nested::shown_subtitles(p).map(|(style, cues)| SubtitleView { style, cues }),
         );
         player.follow(t, 0.0);
         let started = Instant::now();

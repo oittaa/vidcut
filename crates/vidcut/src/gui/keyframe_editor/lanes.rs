@@ -1,32 +1,20 @@
 use crate::gui::theme;
 use eframe::egui;
-use eframe::egui::Color32;
-use eframe::egui::Pos2;
-use eframe::egui::Rect;
-use eframe::egui::Shape;
-use eframe::egui::Stroke;
-use eframe::egui::pos2;
+use eframe::egui::{Color32, Pos2, Rect, Shape, Stroke, pos2};
 use std::borrow::Borrow;
 use vidcut_commands::KeyframeFilter;
-use vidcut_edit::ops::picture::has_picture;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::generators;
-use vidcut_project::keyframes::PictureValue;
-use vidcut_project::keyframes::keep_repeats;
-use vidcut_project::model::Clip;
-use vidcut_project::model::EffectParam;
-use vidcut_project::model::Generator;
-use vidcut_project::model::KeyParam;
-use vidcut_project::model::KeyRepeat;
-use vidcut_project::model::Keyframe;
-use vidcut_project::model::LowerThirdLine;
-use vidcut_project::model::Picture;
-use vidcut_project::model::Project;
+use vidcut_project::keyframes::{PictureValue, keep_repeats};
+use vidcut_project::model::{
+    Clip, EffectParam, Generator, KeyParam, KeyRepeat, Keyframe, LowerThirdLine, Picture, Project,
+};
 
 use super::model::{
     Axis, GROUPS, Group, HIT, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of, is_cue,
     paired, speed_keys, takes_speed,
 };
+use vidcut_project::lookup::picture::has_picture;
 
 pub(super) fn retime_frame_at(clip: &Clip, source: f64) -> f64 {
     let pace = clip.pace();

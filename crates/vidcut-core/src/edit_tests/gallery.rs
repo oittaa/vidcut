@@ -1,5 +1,6 @@
 use crate::test_support::Fixture;
 use serde_json::json;
+use vidcut_project::lookup;
 use vidcut_project::model::Album;
 
 #[test]
@@ -341,7 +342,7 @@ fn apply_active_layer_replaces_only_requested_layer() {
         "params": { "still": "s1", "clips": [b], "layer": 2 }
     }));
     let size = f.editor.project().frame_size();
-    let whole = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let whole = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(whole.layer(1, size).corrector(1).unwrap().contrast, 1.3);
@@ -374,7 +375,7 @@ fn align_keyframes_to_current_frame_shifts_all_nodes_uniformly_on_m_2n() {
             "at": "90f"
         }
     }));
-    let g = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(g.node(1).unwrap().key_frames(), vec![320, 340]);
@@ -398,7 +399,7 @@ fn align_keyframes_to_current_frame_matches_m_a10_and_m_a50() {
         "method": "gallery.apply",
         "params": { "still": "s1", "clips": [b], "keyframes": "current_frame", "at": "90f" }
     }));
-    let g1 = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g1 = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(g1.node(1).unwrap().key_frames(), vec![340, 360]);
@@ -406,7 +407,7 @@ fn align_keyframes_to_current_frame_matches_m_a10_and_m_a50() {
         "method": "gallery.apply",
         "params": { "still": "s2", "clips": [b], "keyframes": "current_frame", "at": "90f" }
     }));
-    let g2 = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g2 = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(g2.node(1).unwrap().key_frames(), vec![300, 320]);
@@ -433,7 +434,7 @@ fn gallery_append_splices_onto_picture_link_and_keeps_keyframes() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": [b], "to_node": 2, "to_input": 0 }
     }));
-    let g = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(g.nodes.len(), 3);
@@ -480,7 +481,7 @@ fn gallery_append_compound_wraps_still_and_stacked_flattens_or_bypasses() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": [b], "compound": true }
     }));
-    let g = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert_eq!(g.nodes.len(), 2);
@@ -492,7 +493,7 @@ fn gallery_append_compound_wraps_still_and_stacked_flattens_or_bypasses() {
     assert_eq!(evaluated.corrector(2).unwrap().contrast, 1.9);
     assert_eq!(evaluated.corrector(3).unwrap().saturation, 80.0);
     f.ok(json!({ "method": "grade.set", "params": { "clips": b, "node": 2, "on": false } }));
-    let bypassed = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let bypassed = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap()
         .stacked()
@@ -548,7 +549,7 @@ fn grade_ripple_to_current_group_ripples_peers_and_refuses_ungrouped() {
     }));
     assert_eq!(r.result["clips"], json!([b, c]));
     let sat = |id: &str| {
-        vidcut_edit::ops::grade::whole(f.editor.project(), id)
+        lookup::grade::whole(f.editor.project(), id)
             .unwrap()
             .map_or(50.0, |g| g.corrector(1).unwrap().saturation)
     };
@@ -611,7 +612,7 @@ fn grade_set_mixer_rejects_compound_and_matte_nodes() {
         .message,
         format!("node {matte_node} is a matte node")
     );
-    let g = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert!(g.node(2).unwrap().tool.compound().is_some());
@@ -639,7 +640,7 @@ fn compound_inner_keys_do_not_break_grade_key_frames_and_remove() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": b, "compound": true }
     }));
-    let g = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let g = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert!(g.is_keyed());
@@ -648,7 +649,7 @@ fn compound_inner_keys_do_not_break_grade_key_frames_and_remove() {
         "method": "grade.keys.remove",
         "params": { "clip": b, "frames": g.key_frames() }
     }));
-    let after = vidcut_edit::ops::grade::whole(f.editor.project(), &b)
+    let after = lookup::grade::whole(f.editor.project(), &b)
         .unwrap()
         .unwrap();
     assert!(after.key_frames().is_empty());
@@ -664,7 +665,7 @@ fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
         "method": "grade.add",
         "params": { "clip": a, "add": "matte", "matte": "m1" }
     }));
-    let mut g = vidcut_edit::ops::grade::whole(f.editor.project(), &a)
+    let mut g = lookup::grade::whole(f.editor.project(), &a)
         .unwrap()
         .unwrap();
     g.nodes[0].windows[0].track = Some(vidcut_project::model::WindowTrack {
@@ -919,7 +920,7 @@ fn gallery_import_reads_standalone_drx_and_external_xml_label() {
     assert_eq!(still.label, "Daylight & Cool");
     assert!(still.imported);
     assert_eq!(
-        vidcut_edit::ops::gallery::number_in(&f.editor.project().stills, still),
+        lookup::gallery::number_in(&f.editor.project().stills, still),
         "1.Still"
     );
 }

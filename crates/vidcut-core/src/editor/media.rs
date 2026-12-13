@@ -9,13 +9,15 @@ use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
-use vidcut_project::model::MediaNo;
-use vidcut_project::model::{Clip, ImageSequence, Media, MediaInfo, Project, Proxy, VideoInfo};
+use vidcut_project::model::{
+    Clip, ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo,
+};
 use vidcut_project::time::{Rational, TimeContext};
 
 use super::import::groups_to_rate;
 use super::resolve::{forget_tape_marks, resolve_clip, resolve_clips};
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn first_video_sets_format(p: &mut Project, info: &MediaInfo) {
     if p.settings.auto_format
@@ -669,7 +671,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.apply_keys = keys;
     }
     if let Some(n) = set.preserve_nodes {
-        let most = ops::grade::PRESERVED_NODES;
+        let most = lookup::grade::PRESERVED_NODES;
         if n > most {
             return Err(Error::invalid(format!(
                 "preserve_nodes is from 0 to {most}"
@@ -685,14 +687,14 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
             .map(|n| n.trim().to_owned())
             .filter(|n| !n.is_empty())
             .collect();
-        let most = ops::grade_versions::VERSION_NAMES;
+        let most = lookup::grade_versions::VERSION_NAMES;
         if names.len() > most {
             return Err(Error::invalid(format!("give {most} version names at most")));
         }
         p.settings.version_names = names;
     }
     if let Some(names) = &set.node_stack_layers {
-        let most = ops::grade::NODE_STACK_LAYERS;
+        let most = lookup::grade::NODE_STACK_LAYERS;
         if names.is_empty() || names.len() > most {
             return Err(Error::invalid(format!(
                 "give 1 to {most} node stack layer names"

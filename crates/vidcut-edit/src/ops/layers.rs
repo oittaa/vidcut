@@ -3,8 +3,10 @@ use std::collections::{HashMap, HashSet};
 use vidcut_commands::{EditCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
-use vidcut_project::model::TrackView;
-use vidcut_project::model::{Clip, Order, Project, RowNo, TrackKind, Tracks, Transitions};
+use vidcut_project::lookup;
+use vidcut_project::model::{
+    Clip, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
+};
 
 fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
     (0..=t.layers.len())
@@ -219,7 +221,7 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     if p.tracks.at(ti).kind != TrackKind::Audio {
         return Err(Error::invalid(format!("{id} is not on an audio track")));
     }
-    super::unlocked(p, ti)?;
+    lookup::unlocked(p, ti)?;
     if at.is_some_and(|f| f < 0) {
         return Err(Error::invalid("the clip would start before 0"));
     }
@@ -273,7 +275,7 @@ pub fn flatten(p: &mut Project) -> Result<Vec<String>> {
         return Err(Error::invalid("no audio track has layers"));
     }
     for &ti in &tis {
-        super::unlocked(p, ti)?;
+        lookup::unlocked(p, ti)?;
     }
     for &ti in &tis {
         flatten_track(p, ti, false);

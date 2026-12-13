@@ -8,16 +8,19 @@ use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
 use vidcut_project::analysis::{Listen, SoundMatch};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::TrackView;
+use vidcut_project::lookup::multicam::{
+    GridPart, SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, frames,
+    lock_lined_up, one_hour, origin, row_camera, settle, shift_clip,
+};
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
     GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
-    TrackFormat, TrackKind,
+    TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
 use vidcut_project::sources::Sources;
 use vidcut_project::tape::{GridCamera, GridFile, visible};
-use vidcut_project::time::{Rational, format_timecode, rescale, timecode_frames};
+use vidcut_project::time::{format_timecode, rescale};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SoundPair {
@@ -73,36 +76,7 @@ pub fn loudest_match(found: &[SoundMatch]) -> Option<SoundMatch> {
 
 const PICK_SECONDS: f64 = 5.0;
 
-const LONGEST_GAP_SECONDS: f64 = 600.0;
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SyncClip {
-    pub media: String,
-    pub frames: i64,
-    pub head: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SyncRow {
-    pub number: usize,
-    pub camera: String,
-    pub media: String,
-    pub clips: Vec<SyncClip>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub frame: Option<i64>,
-    #[serde(skip)]
-    pub source: Option<f64>,
-    pub active: bool,
-}
-
 type Placed<'a> = (&'a Media, i64, Range<i64>);
-
-pub enum SyncOpen<'a> {
-    Group(&'a SyncGroup),
-    Files(Vec<&'a Media>),
-}
 
 pub fn timeline_frames(p: &Project, frames: i64) -> i64 {
     rescale(frames, p.settings.fps, p.fps())
@@ -110,10 +84,6 @@ pub fn timeline_frames(p: &Project, frames: i64) -> i64 {
 
 fn file_frames(p: &Project, m: &Media) -> i64 {
     p.frames_of(m, p.settings.fps)
-}
-
-fn origin(p: &Project, m: &Media) -> i64 {
-    m.timecode_at(p.settings.fps).floor() as i64
 }
 
 fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
@@ -152,24 +122,6 @@ fn record_start(p: &Project, m: &Media, sync: AngleSync, part: &Range<i64>) -> i
 fn start_timecode(p: &Project, start: i64) -> String {
     let (fps, drop) = (p.settings.fps, p.settings.counts_drop_frame());
     format_timecode(start, fps, 0, drop)
-}
-
-pub fn row_file_at<'a>(p: &Project, row: &'a GroupRow, at: i64) -> Option<(&'a GroupClip, i64)> {
-    row.clips
-        .iter()
-        .find(|c| c.at <= at && at < c.at + visible(p, c))
-        .map(|c| (c, at - c.at + c.head))
-}
-
-pub fn row_camera(rows: &[GroupRow], i: usize) -> String {
-    match &rows[i].camera {
-        Some(name) => name.clone(),
-        None => rows[..=i]
-            .iter()
-            .filter(|r| r.camera.is_none())
-            .count()
-            .to_string(),
-    }
 }
 
 fn kept_clip(p: &Project, (m, _, part): &Placed<'_>, place: i64, start: i64) -> GroupClip {
@@ -343,111 +295,10 @@ pub fn layout(
     })
 }
 
-fn one_hour(p: &Project) -> i64 {
-    let (fps, drop) = (p.settings.fps, p.settings.counts_drop_frame());
-    timecode_frames(1, 0, 0, 0, fps, drop).unwrap_or(0)
-}
-
 fn group_start(p: &Project, sync: AngleSync, first: i64) -> i64 {
     match sync {
         AngleSync::Timecode => first,
         AngleSync::In | AngleSync::Out | AngleSync::Sound | AngleSync::Marker => one_hour(p),
-    }
-}
-
-pub fn ruler_start(p: &Project, ids: &[String]) -> i64 {
-    let starts = || {
-        ids.iter()
-            .filter_map(move |id| p.media(id))
-            .map(move |m| origin(p, m))
-    };
-    if starts().all(|start| start == 0) {
-        return one_hour(p);
-    }
-    starts().min().unwrap_or_default()
-}
-
-fn close_far_gaps(fps: Rational, spans: &[(i64, i64)]) -> Vec<(i64, i64)> {
-    let longest = (LONGEST_GAP_SECONDS * fps.as_f64()).round() as i64;
-    let short = fps.as_f64().round() as i64;
-    let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by_key(|i| spans[*i].0);
-    let first = order.first().map_or(0, |i| spans[*i].0);
-    let (mut hidden, mut reach) = (0, first);
-    let mut shown = vec![(0, 0); spans.len()];
-    for i in order {
-        let (real, frames) = spans[i];
-        if real - reach > longest {
-            hidden += real - reach - short;
-        }
-        shown[i] = (real - first - hidden, hidden);
-        reach = reach.max(real + frames);
-    }
-    shown
-}
-
-pub fn settle(p: &Project, rows: &mut [GroupRow]) {
-    let spans: Vec<(i64, i64)> = rows
-        .iter()
-        .flat_map(|r| &r.clips)
-        .map(|c| (c.at + c.hidden, visible(p, c)))
-        .collect();
-    let shown = close_far_gaps(p.settings.fps, &spans);
-    let clips = rows.iter_mut().flat_map(|r| &mut r.clips);
-    for (clip, (at, hidden)) in clips.zip(shown) {
-        clip.at = at;
-        clip.hidden = hidden;
-    }
-    for row in rows {
-        row.clips.sort_by_key(|c| c.at + c.hidden);
-    }
-}
-
-pub fn shift_clip(p: &Project, rows: &mut [GroupRow], media: &str, real: i64) {
-    if let Some(c) = rows
-        .iter_mut()
-        .flat_map(|r| &mut r.clips)
-        .find(|c| c.media == media)
-    {
-        c.at = real.max(0);
-        c.hidden = 0;
-    }
-    settle(p, rows);
-}
-
-pub fn drop_clip(p: &Project, rows: &mut [GroupRow], media: &str) {
-    let found = rows
-        .iter_mut()
-        .find_map(|r| Some((r.clips.iter().find(|c| c.media == media)?.clone(), r)));
-    let Some((moved, row)) = found else {
-        return;
-    };
-    let a = moved.at + moved.hidden;
-    let b = a + visible(p, &moved);
-    row.clips.retain_mut(|c| {
-        let x = c.at + c.hidden;
-        let y = x + visible(p, c);
-        if c.media == media || y <= a || b <= x {
-            return true;
-        }
-        if a <= x && b >= y {
-            return false;
-        }
-        if a <= x {
-            c.head += b - x;
-            c.at = b;
-            c.hidden = 0;
-        } else {
-            c.tail += y - a;
-        }
-        true
-    });
-    settle(p, rows);
-}
-
-pub fn lock_lined_up(rows: &mut [GroupRow], unmatched: &[String]) {
-    for row in rows {
-        row.locked = row.clips.iter().any(|c| !unmatched.contains(&c.media));
     }
 }
 
@@ -645,10 +496,6 @@ pub struct MulticamTrack {
     pub format: TrackFormat,
     pub angle: Option<u32>,
     pub channels: Vec<u32>,
-}
-
-pub fn angle_name(n: usize) -> String {
-    format!("Angle {n}")
 }
 
 fn clip_name(p: &Project, name: Option<&str>) -> String {
@@ -953,46 +800,6 @@ pub fn new_clip(
     })
 }
 
-pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
-    let under = |kind: TrackKind| {
-        p.tracks
-            .iter()
-            .rev()
-            .filter(move |t| t.kind == kind)
-            .filter_map(move |t| t.clips.get(t.clip_at(at)?))
-            .find(|c| angle_count(p, c).is_some())
-    };
-    under(TrackKind::Video).or_else(|| under(TrackKind::Audio))
-}
-
-pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
-    let k = p
-        .clip_compound(c)
-        .filter(|k| k.multicam && c.angle.is_some())?;
-    let tracks = p.compound_tracks(k);
-    let count = |kind| tracks.iter().filter(|t| t.kind == kind).count();
-    let most = count(TrackKind::Video).max(count(TrackKind::Audio));
-    u32::try_from(most).ok().filter(|n| *n > 0)
-}
-
-pub fn angle_names(p: &Project, c: &Clip) -> Vec<String> {
-    let Some(k) = p.clip_compound(c).filter(|k| k.multicam) else {
-        return Vec::new();
-    };
-    let count = angle_count(p, c).unwrap_or(0) as usize;
-    let tracks = p.compound_tracks(k);
-    (1..=count)
-        .map(|n| {
-            tracks
-                .iter()
-                .find(|t| t.number() == n && t.kind == TrackKind::Video)
-                .or_else(|| tracks.iter().find(|t| t.number() == n))
-                .and_then(|t| t.name.clone())
-                .unwrap_or_else(|| angle_name(n))
-        })
-        .collect()
-}
-
 fn takes(tracks: AngleTracks, kind: TrackKind) -> bool {
     match tracks {
         AngleTracks::Both => true,
@@ -1152,10 +959,6 @@ pub fn move_to_bin(p: &mut Project, id: &str, bin: &str) -> Result<()> {
     }
     group_mut(p, id)?.bin = bin.to_string();
     Ok(())
-}
-
-pub fn frames(p: &Project, g: &SyncGroup) -> i64 {
-    g.clips().map(|c| c.at + visible(p, c)).max().unwrap_or(0)
 }
 
 fn name_key(name: &str) -> (Vec<(char, usize, String)>, String) {
@@ -1361,13 +1164,6 @@ pub fn pick(p: &mut Project, media: &str, at: i64) -> Result<Marks> {
         mark_out: Some(b),
         audio: None,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GridPart {
-    pub media: String,
-    pub range: (i64, i64),
-    pub lead: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

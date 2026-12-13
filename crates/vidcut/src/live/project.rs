@@ -2,10 +2,10 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
+use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, Response};
-use vidcut_core::steps::{Steps, StepsCache};
 use vidcut_core::store::{FileId, Saved};
-use vidcut_core::{Editor, Env, Store};
+use vidcut_core::{Editor, Env, StepsCache, Store};
 use vidcut_project::model::Settings;
 use vidcut_project::{Project, Result};
 

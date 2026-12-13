@@ -18,9 +18,10 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 use crate::OneOrMany;
 use crate::area::Area;
 use crate::types::{
-    ClipRef, EffectChange, GeneratorSettings, KeyPicks, KeyScale, KeySkew, KeyframesPick, LoopType,
+    ClipRef, EffectChange, GeneratorSettings, KeyPicks, KeyScale, KeyframesPick, LoopType,
     NodeChange, PictureChange, StepType, TitlesChange,
 };
+use vidcut_project::model::KeySkew;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]

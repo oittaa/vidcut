@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use vidcut_commands::{Edge, EditCommand, MoveMode, PictureCommand, Request, SourceParams};
+use vidcut_commands::{EditCommand, MoveMode, PictureCommand, Request, SourceParams};
 use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Copied, Project};
@@ -11,6 +11,9 @@ use super::media::*;
 use super::resolve::*;
 use super::speech::*;
 use super::*;
+use vidcut_project::lookup;
+use vidcut_project::model;
+use vidcut_project::model::Edge;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -54,7 +57,7 @@ pub(super) fn try_edit(
                         start = at;
                         ops::insert_at_block(p, &sources, at, lead, false)
                     } else {
-                        start = ops::nearest_edit(p, at);
+                        start = lookup::nearest_edit(p, at);
                         ops::smart_insert_block(p, &sources, at, lead)
                     }
                 })?;
@@ -369,22 +372,22 @@ pub(super) fn try_edit(
                 };
                 let frames = |t: &TimeSpec| ctx(p, playhead).duration(t);
                 let shape = match (before, after) {
-                    (None, None) => ops::Shape::Length(
+                    (None, None) => lookup::transition::Shape::Length(
                         match length {
                             Some(l) => frames(l)?,
-                            None if !*picture && *sound => ops::default_audio_transition_length(p),
-                            None => ops::default_transition_length(p, transition),
+                            None if !*picture && *sound => {
+                                lookup::transition::default_audio_length(p)
+                            }
+                            None => lookup::transition::default_length(p, transition),
                         },
                         *align,
                     ),
-                    (Some(b), Some(a))
-                        if length.is_none() && *align == vidcut_commands::Align::default() =>
-                    {
+                    (Some(b), Some(a)) if length.is_none() && *align == model::Align::default() => {
                         let (b, a) = (frames(b)?, frames(a)?);
                         if b < 0 || a < 0 {
                             return Err(Error::invalid("a dissolve's sides can't be negative"));
                         }
-                        ops::Shape::Sides(b, a)
+                        lookup::transition::Shape::Sides(b, a)
                     }
                     _ => {
                         return Err(Error::usage(
@@ -393,8 +396,8 @@ pub(super) fn try_edit(
                     }
                 };
                 let total = match shape {
-                    ops::Shape::Length(f, _) => f,
-                    ops::Shape::Sides(b, a) => b + a,
+                    lookup::transition::Shape::Length(f, _) => f,
+                    lookup::transition::Shape::Sides(b, a) => b + a,
                 };
                 if total < 1 {
                     return Err(Error::invalid("a dissolve lasts a frame at least"));
@@ -493,7 +496,7 @@ pub(super) fn try_edit(
                 let ids = (clips.to_vec().iter())
                     .map(|r| resolve_any_clip(p, r, playhead))
                     .collect::<Result<Vec<_>>>()?;
-                let first = ops::first_start(p, &ids, *alone);
+                let first = lookup::first_start(p, &ids, *alone);
                 let held = *across && ops::position_held(p);
                 let taken =
                     ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
@@ -673,7 +676,7 @@ pub(super) fn try_edit(
             }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
-                let near = ops::linked::touching(p, &id);
+                let near = lookup::linked::touching(p, &id);
                 ops::linked::apart(p, *alone, &near, |p| ops::roll(p, &id, *edge, delta))?;
                 Value::Null
             }
@@ -750,7 +753,7 @@ pub(super) fn try_edit(
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let delta = length(p, by)?;
                 let near: Vec<String> = (ids.iter())
-                    .flat_map(|id| ops::linked::touching(p, id))
+                    .flat_map(|id| lookup::linked::touching(p, id))
                     .collect();
                 ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta, *attached))?;
                 Value::Null
@@ -782,7 +785,7 @@ pub(super) fn try_edit(
                         )?;
                         let speech = speech_settings(p, *detect, *speech_threshold, min_speech)?;
                         let mut parts = Vec::new();
-                        for id in &ops::linked::sounds(p, &ids) {
+                        for id in &lookup::linked::sounds(p, &ids) {
                             let c = p.clip(id).expect("resolved");
                             let mute = c.is_block() && c.audio.is_none();
                             if mute || c.is_frozen() {
@@ -908,7 +911,7 @@ pub(super) fn try_edit(
                 let ids = resolve_clips(p, clips, playhead)?;
                 let near: Vec<String> = ids
                     .iter()
-                    .flat_map(|id| ops::linked::touching(p, id))
+                    .flat_map(|id| lookup::linked::touching(p, id))
                     .filter(|x| {
                         p.find_clip(x)
                             .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
@@ -1093,7 +1096,7 @@ pub(super) fn try_edit(
                 let or_none =
                     |v: &Option<String>| v.as_ref().map(|v| (!v.is_empty()).then(|| v.clone()));
                 let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
-                if ops::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
+                if lookup::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
                     env.voice_isolation(*download)?;
                 }
                 let props = ClipProps {
@@ -1206,7 +1209,7 @@ pub(super) fn try_edit(
                 relative,
             }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-                let ids = ops::linked::sounds(p, &ids);
+                let ids = lookup::linked::sounds(p, &ids);
                 if ids.is_empty() {
                     return Err(Error::usage("clip.normalize needs at least one clip"));
                 }
@@ -1415,8 +1418,8 @@ pub(super) fn try_edit(
             }) => match (clips, range, ranges, cues) {
                 (Some(clips), None, None, None) => {
                     let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-                    let copied = ops::copy_clips(p, &ids)?;
-                    let compounds = ops::compound::copied_compounds(p, &copied);
+                    let copied = lookup::copy_clips(p, &ids)?;
+                    let compounds = lookup::compound::copied_compounds(p, &copied);
                     let held = *across && ops::position_held(p);
                     let taken = ops::delete(p, &ids, *lift, *across)?;
                     let mut out = copied_json(p, copied, compounds);
@@ -1432,7 +1435,7 @@ pub(super) fn try_edit(
                 (None, Some(range), None, None) => {
                     let (a, b) = ctx(p, playhead).range(range)?;
                     let copied = ops::copy_range_on(p, a, b, *auto_select)?;
-                    let compounds = ops::compound::copied_compounds(p, &copied);
+                    let compounds = lookup::compound::copied_compounds(p, &copied);
                     let held = *across && !*lift && ops::position_held(p);
                     let ripple = *across && !*lift && !held;
                     ops::delete_range_on(p, a, b, ripple, *auto_select)?;
@@ -1454,7 +1457,7 @@ pub(super) fn try_edit(
                         resolved.push(vidcut_commands::FrameRange { start: a, end: b });
                     }
                     let copied = ops::copy_ranges_on(p, &resolved, *auto_select)?;
-                    let compounds = ops::compound::copied_compounds(p, &copied);
+                    let compounds = lookup::compound::copied_compounds(p, &copied);
                     let held = *across && !*lift && ops::position_held(p);
                     let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
                     let (moved, cuts) =
@@ -1470,7 +1473,7 @@ pub(super) fn try_edit(
                 }
                 (None, None, None, Some(cues)) => {
                     let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                    let copied = ops::subtitles::copy_cues(p, &ids)?;
+                    let copied = lookup::subtitles::copy_cues(p, &ids)?;
                     ops::subtitles::remove_cues(p, &ids)?;
                     copied.reply("cues")
                 }

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_edit::ops::color_groups::proposed_name;
+use vidcut_project::lookup::color_groups::proposed_name;
 use vidcut_project::model::{Grade, GradeTool};
 
 fn req(f: &mut Fixture, method: &str, params: Value) -> Value {

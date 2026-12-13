@@ -1,8 +1,7 @@
 use super::*;
 use std::collections::HashSet;
 
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use vidcut_commands::{Envelope, Request, WindowCommand};
@@ -15,6 +14,7 @@ use vidcut_project::model::Title;
 use vidcut_project::time::TimeContext;
 
 use super::helpers::*;
+use vidcut_project::lookup;
 
 #[test]
 fn a_measured_edit_goes_on_to_the_project_it_was_asked_of() {
@@ -336,7 +336,7 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
     full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
     let (t, c) = full_p.find_clip(&tid).unwrap();
     full_p.tracks.clip_mut(t, c).title = Some(edited_title);
-    let len = vidcut_edit::ops::titles::default_length(&full_p);
+    let len = lookup::titles::default_length(&full_p);
     vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
@@ -556,7 +556,7 @@ fn preview_patch_expands_for_color_group_window_follow() {
 #[test]
 fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
     let mut p = preview_test_project();
-    let len = vidcut_edit::ops::titles::default_length(&p);
+    let len = lookup::titles::default_length(&p);
     p.tracks.clips_mut(0).retain(|c| c.id != "c2");
     p.tracks.clip_mut(0, 1).start = 60 + len;
     p.tracks.head_mut(0).transitions = vec![
@@ -604,7 +604,7 @@ fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
         .unwrap();
     assert_eq!(base.prepared, p);
     let mut full_p = p.clone();
-    let len = vidcut_edit::ops::titles::default_length(&full_p);
+    let len = lookup::titles::default_length(&full_p);
     vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();

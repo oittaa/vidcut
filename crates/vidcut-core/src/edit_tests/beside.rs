@@ -1,8 +1,6 @@
 use crate::test_support::Fixture;
-use vidcut_edit::ops::beside::*;
-use vidcut_project::model::Clip;
-use vidcut_project::model::Track;
-use vidcut_project::model::TrackKind;
+use vidcut_project::lookup::beside::{Toward, clip_at_playhead, clip_beside};
+use vidcut_project::model::{Clip, Track, TrackKind};
 use vidcut_project::shared::SharedVec;
 
 #[test]

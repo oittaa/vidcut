@@ -129,19 +129,6 @@ pub struct KeyScale {
     pub by: f64,
 }
 
-/// A skew of keyframes inside a Shape Box: maps points in `[from_t, from_v]`
-/// bilinearly into the quadrilateral given by `corners`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct KeySkew {
-    /// Timeline frames `[left, right]` of the box before the skew.
-    pub from_t: [f64; 2],
-    /// Values `[bottom, top]` of the box before the skew.
-    pub from_v: [f64; 2],
-    /// Corners `[top_left, top_right, bottom_left, bottom_right]` after the
-    /// skew, each `[time, value]`.
-    pub corners: [[f64; 2]; 4],
-}
-
 /// The keyframes of one value to copy or cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyPicks {

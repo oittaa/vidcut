@@ -4,6 +4,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::looks::{
     Listing, Look, LookKind, Refused, Styled, SubtitleLook, TitleLook, built_in, checked_name,
 };
+use vidcut_project::lookup;
 use vidcut_project::sources::Sources;
 
 pub fn checked(styled: &Styled) -> Result<Styled> {
@@ -20,7 +21,7 @@ pub fn checked(styled: &Styled) -> Result<Styled> {
             Ok(Styled::Subtitles(SubtitleLook {
                 chars: l.chars,
                 lines: l.lines,
-                style: super::subtitles::checked_style(&l.style)?,
+                style: lookup::subtitles::checked_style(&l.style)?,
             }))
         }
         Styled::Titles(l) => {

@@ -7,8 +7,9 @@ use vidcut_project::model::{Clip, ClipRetime, Picture, Project, TrackClip};
 use vidcut_project::pace::FileClock;
 use vidcut_project::renumber::{self, Moved, Renumber, Stretched};
 
-use super::picture::takes;
-use super::{linked, locate};
+use vidcut_project::lookup;
+use vidcut_project::lookup::picture::takes;
+use vidcut_project::lookup::{linked, locate};
 
 type A = ClipAttribute;
 
@@ -405,7 +406,7 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
             out.push(flag.clone());
         }
     }
-    out.sort_by_key(|f| super::MARKER_COLORS.iter().position(|c| c == f));
+    out.sort_by_key(|f| lookup::MARKER_COLORS.iter().position(|c| c == f));
     Ok(out)
 }
 

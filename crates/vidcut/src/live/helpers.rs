@@ -1,10 +1,8 @@
 use crate::env::Handed;
 use crate::threads::Work;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -15,19 +13,14 @@ use vidcut_commands::{
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::Error;
-use vidcut_project::Project;
-use vidcut_project::Result;
 use vidcut_project::lru::Uncapped;
-use vidcut_project::model::Format;
-use vidcut_project::model::Title;
-use vidcut_project::model::TrackView;
-use vidcut_project::time::Keyword;
-use vidcut_project::time::TimeContext;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::model::{Format, Title, TrackView};
+use vidcut_project::time::{Keyword, TimeContext, TimeSpec};
+use vidcut_project::{Error, Project, Result};
 
 use super::project;
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) type Task =
     Box<dyn FnOnce(Option<(Sender<ReplyEvent>, Arc<AtomicBool>)>) -> Result<Response> + Send>;
@@ -563,7 +556,7 @@ pub(super) fn patch_preview_plan(
     {
         let prev_tracks: Vec<String> = base.prepared.tracks.iter().map(|t| t.id.clone()).collect();
         let prev_next_id = base.prepared.next_id.clone();
-        let len = vidcut_edit::ops::titles::default_length(&base.prepared);
+        let len = lookup::titles::default_length(&base.prepared);
         if let Ok((id, track)) =
             vidcut_edit::ops::titles::add(&mut base.prepared, None, *at, len, title, None, *gap)
         {

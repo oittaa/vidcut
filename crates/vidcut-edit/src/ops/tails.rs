@@ -3,12 +3,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::linked::Taken;
 use super::repace::in_media;
 use super::{
-    check_source, clear_range, edit_near, follow, gap_after, layers, linked, locate, main_index,
-    place, ripples, split_at, subtitles, trim_group,
+    clear_range, edit_near, follow, gap_after, layers, linked, place, ripples, split_at, subtitles,
+    trim_group,
 };
-use vidcut_commands::Edge;
 use vidcut_project::error::Result;
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::lookup;
+use vidcut_project::lookup::{check_source, locate, main_index};
+use vidcut_project::model::{Clip, Edge, Project};
 
 pub(super) struct Tail {
     pub id: String,
@@ -331,7 +332,7 @@ impl Later {
             return;
         };
         let near = |id: &String| p.clip(id).is_none_or(|c| c.end() <= until);
-        if !linked::with_ties(p, ids).iter().all(near) {
+        if !lookup::linked::with_ties(p, ids).iter().all(near) {
             self.settle(p);
         }
     }
@@ -449,7 +450,7 @@ pub(super) fn gaps_across(
     let mut first = None;
     let mut homes: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
     for (_, id, frames) in active {
-        let parts = linked::parts(p, std::slice::from_ref(id));
+        let parts = lookup::linked::parts(p, std::slice::from_ref(id));
         let lead = parts.leads.first().unwrap_or(id);
         for id in std::iter::once(lead).chain(parts.rest.iter().map(|(id, _)| id)) {
             let (ti, ci) = locate(p, id)?;

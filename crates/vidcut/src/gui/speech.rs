@@ -7,10 +7,10 @@ use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::model::Project;
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 
-use super::dialog;
 use super::look_tiles::{Tiles, Took};
-use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
+use super::{dialog, theme};
+use crate::bridge;
 use crate::gui::number::{Number, slider};
 
 const PLAIN: &str = "Plain";
@@ -677,19 +677,13 @@ fn asked_of(s: &Settings) -> vidcut_project::transcript::Asked {
 }
 
 fn kept_for(p: &Project, s: &Settings, media: &[String]) -> Vec<String> {
-    use vidcut_core::transcripts;
-    let env = crate::env::AvEnv::new();
     let asked = asked_of(s);
     media
         .iter()
         .filter(|id| {
             p.media(id).is_some_and(|m| {
-                m.info.audio.iter().any(|a| {
-                    transcripts::made(&env, m, a.index, &asked)
-                        .ok()
-                        .flatten()
-                        .is_some()
-                })
+                let mut audio = m.info.audio.iter();
+                audio.any(|a| bridge::transcribed(m, a.index, &asked))
             })
         })
         .cloned()
@@ -708,17 +702,14 @@ fn to_transcribe(p: &Project, s: &Settings, heard: &[String], span: (i64, i64)) 
 }
 
 fn described(p: &Project, media: &[String]) -> String {
-    use vidcut_core::transcripts;
-    let env = crate::env::AvEnv::new();
     let mut models: Vec<String> = Vec::new();
     let mut spoken: Vec<String> = Vec::new();
     let mut speakers = true;
     for m in media.iter().filter_map(|id| p.media(id)) {
         for a in &m.info.audio {
-            let Some(t) = transcripts::read(&env, m, a.index).ok().flatten() else {
+            let Some(t) = bridge::transcript(m, a.index) else {
                 continue;
             };
-            let t = t.speech;
             if !models.contains(&t.model) {
                 models.push(t.model.clone());
             }

@@ -16,8 +16,8 @@ use crate::types::{
     ClipRef, EffectChange, GradeAdd, GradeChange, GradeClipTarget, GradeGroupTarget,
     GradeKeysTarget, GradeMaskChange, GradeMaskTarget, GradeNodeChange, GradePalette,
     GradeSizingChange, GradeTarget, GradeTargets, GradeTimelineTarget, GradeWindowChange,
-    PrinterColor,
 };
+use vidcut_project::model::PrinterColor;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]

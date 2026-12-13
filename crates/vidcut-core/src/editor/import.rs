@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 
 use crate::otio;
 use vidcut_commands::{ImportMode, OneOrMany};
-use vidcut_edit::ops;
-use vidcut_edit::validate;
+use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, Compound, Format, Grade, GradeTool, Marker, Marks, Media, MediaInfo,
@@ -23,6 +22,7 @@ use super::media::{
 };
 use super::resolve::{ctx, resolve};
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) struct Import<'a> {
     pub(super) path: Option<&'a Path>,
@@ -1730,8 +1730,8 @@ pub fn project_from_otio(
 }
 
 fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
-    let open_ids: HashSet<String> = ops::compound::path_ids(p).collect();
-    let open_seq = ops::compound::open_sequence_ids(p);
+    let open_ids: HashSet<String> = lookup::compound::path_ids(p).collect();
+    let open_seq = lookup::compound::open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
     }

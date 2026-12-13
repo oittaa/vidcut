@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use vidcut_project::lookup;
 use vidcut_project::model::{Compound, GeneratorKind, Media, Project};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
@@ -50,7 +51,7 @@ pub fn describe_at(
         "media.marks.set" if params["timeline"].is_string() => {
             let marks = params["timeline"].as_str().and_then(|q| {
                 let p = project?;
-                let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
+                let id = lookup::timelines::find(p, q).ok()?;
                 p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.marks)
             });
             d.marks_set(format!("Source marks of {}", d.source_name()), marks, None)
@@ -1486,7 +1487,7 @@ impl Words<'_> {
         let name = |id: &String| {
             (self.project)
                 .and_then(|p| {
-                    vidcut_edit::ops::timelines::find(p, id)
+                    lookup::timelines::find(p, id)
                         .ok()
                         .and_then(|t| p.find_timeline(&t).map(|t| t.name.clone()))
                 })

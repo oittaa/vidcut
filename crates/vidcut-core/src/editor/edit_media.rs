@@ -15,6 +15,7 @@ use super::media::*;
 use super::resolve::*;
 use super::speech::*;
 use super::*;
+use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -33,8 +34,8 @@ pub(super) fn try_edit(
                     let ids: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
                     ready_retimes(env, p, &ids)?;
                     let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
-                    let set = ops::UpscaleSet::default();
-                    for upscaler in ops::ai_upscalers(p, &media, &set) {
+                    let set = lookup::UpscaleSet::default();
+                    for upscaler in lookup::ai_upscalers(p, &media, &set) {
                         env.ai_upscaler(upscaler, true)?;
                     }
                 }
@@ -259,7 +260,7 @@ pub(super) fn try_edit(
                 tracks,
             }) => {
                 let ids = match clips.is_empty() {
-                    false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                    false => lookup::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
                     true => {
                         let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
                         vidcut_edit::multicam::parts_at(p, at, *tracks)
@@ -292,7 +293,7 @@ pub(super) fn try_edit(
                 } else {
                     None
                 };
-                let settings = ops::smart_switch::SmartSwitchSettings {
+                let settings = vidcut_commands::SmartSwitchSettings {
                     min_duration: *min_duration,
                     delay: *delay,
                     auto_wide: *auto_wide,
@@ -574,7 +575,7 @@ pub(super) fn try_edit(
                 upscaler,
                 download,
             }) => {
-                let set = ops::UpscaleSet {
+                let set = lookup::UpscaleSet {
                     on: *upscale,
                     sharpness: *sharpness,
                     upscaler: *upscaler,
@@ -635,7 +636,7 @@ pub(super) fn try_edit(
                     ops::set_media_alpha_mode(p, &media.to_vec(), *mode)?;
                 }
                 if *download && !dry_run {
-                    for upscaler in ops::ai_upscalers(p, &media.to_vec(), &set) {
+                    for upscaler in lookup::ai_upscalers(p, &media.to_vec(), &set) {
                         env.ai_upscaler(upscaler, true)?;
                     }
                 }

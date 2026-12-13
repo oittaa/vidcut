@@ -16,9 +16,10 @@ use crate::defaults::{
     insert_mode, min_speech, scene_threshold, silence_threshold, speech_threshold, yes,
 };
 use crate::types::{
-    Align, ClipAttribute, ClipPart, ClipRef, Edge, KeyTiming, MoveMode, NormalizeMode,
-    PasteKeyTiming, Resync, SourceParams, TrimEdge,
+    ClipAttribute, ClipPart, ClipRef, KeyTiming, MoveMode, PasteKeyTiming, Resync, SourceParams,
+    TrimEdge,
 };
+use vidcut_project::model::{Align, Edge, NormalizeMode};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]

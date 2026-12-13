@@ -5,7 +5,7 @@ use vidcut_commands::{ExportCommand, Request};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::{Project, RenderStatus};
-use vidcut_project::{Error, Result};
+use vidcut_project::{Error, Result, lookup};
 
 pub struct Picked {
     pub job: String,
@@ -39,7 +39,7 @@ pub fn plan(
                 continue;
             }
         }
-        let project = render::source(p, job)?;
+        let project = lookup::render::source(p, job)?;
         let mut params = job.export.clone();
         params.background = false;
         params.overwrite |= replace || (done && again == Some(true));
@@ -103,7 +103,7 @@ pub fn existing(
             render::add(&mut changed, params.clone())?;
         }
     }
-    let files = taken(&render::top(p), params, proxies)?;
+    let files = taken(&lookup::render::top(p), params, proxies)?;
     Ok(if params.overwrite { Vec::new() } else { files })
 }
 

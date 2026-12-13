@@ -2,16 +2,17 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::{Value, json};
-use vidcut_commands::{Edge, Page};
-use vidcut_edit::ops::{self, furthest};
+use vidcut_commands::{EditCommand, OneOrMany, Page, Request};
 use vidcut_project::analysis;
 use vidcut_project::model::{Project, TrackKind};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::shortcuts::Action;
 use vidcut_project::speech::Detect;
+use vidcut_project::time::TimeSpec;
 
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side, TrackRef};
+use crate::bridge;
 use crate::gui::export::Ask;
 use crate::gui::number::{Number, slider};
 use crate::gui::shortcuts::Fired;
@@ -19,6 +20,9 @@ use crate::gui::shuttle::Jkl;
 use crate::gui::timeline::geometry::{Bands, Rows, Scale, TrackRect};
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::{Audition, MAX_SPEED, PlayerId};
+use vidcut_project::lookup::furthest;
+use vidcut_project::model::Edge;
+use vidcut_project::{lookup, model};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stripe {
@@ -242,8 +246,8 @@ impl SilenceDialog {
             .collect()
     }
 
-    pub fn spans(&self) -> Vec<ops::ClipSpans> {
-        let mut out: Vec<ops::ClipSpans> = Vec::new();
+    pub fn spans(&self) -> Vec<lookup::ClipSpans> {
+        let mut out: Vec<lookup::ClipSpans> = Vec::new();
         for s in self.cut() {
             match out.iter_mut().find(|(c, _)| *c == s.clip) {
                 Some((_, spans)) => spans.push((s.start, s.end)),
@@ -551,12 +555,25 @@ fn slip_heard(
         q.tracks.clip_mut(ti, ci).start += room;
     }
     let (edge, dir) = match speed > 0.0 {
-        true => (vidcut_commands::Edge::Head, -1),
-        false => (vidcut_commands::Edge::Tail, 1),
+        true => (model::Edge::Head, -1),
+        false => (model::Edge::Tail, 1),
     };
-    let grows = |k: i64| ops::trim(&mut q.clone(), &c.id, edge, dir * k, Some(false)).is_ok();
-    let k = furthest(0, 1, grows);
-    ops::trim(&mut q, &c.id, edge, dir * k, Some(false)).ok()?;
+    let trim = |q: &mut Project, k: i64| {
+        let command = Request::Edit(EditCommand::EditTrim {
+            clip: c.id.clone(),
+            edge,
+            by: Some(TimeSpec::Frames(dir * k)),
+            to: None,
+            ripple: Some(false),
+            alone: false,
+            across: false,
+            with: Vec::new(),
+            layered: false,
+        });
+        bridge::preview(q, &[command])
+    };
+    let k = furthest(0, 1, |k| trim(&mut q.clone(), k).is_ok());
+    trim(&mut q, k).ok()?;
     Some(Audition {
         timeline: Box::new(q),
         at: edge_frame + room,
@@ -585,21 +602,23 @@ pub fn dynamic_preview(
                 .unwrap_or(lead.at))
         }
         DynamicTarget::Clips(ids) => {
-            match mode {
-                DynamicMode::Slip => {
-                    for id in ids {
-                        let one = [id.clone()];
-                        ops::linked::apart(p, alone, &one, |p| ops::slip(p, id, -by))?;
-                    }
-                }
-                DynamicMode::Slide => {
-                    let near: Vec<String> = (ids.iter())
-                        .flat_map(|id| ops::linked::touching(p, id))
-                        .collect();
-                    let attached = matches!(ripple, super::edits::Ripple::Setting);
-                    ops::linked::apart(p, alone, &near, |p| ops::slide(p, ids, by, attached))?;
-                }
-            }
+            let slip = |id: &String| {
+                Request::Edit(EditCommand::EditSlip {
+                    clip: id.clone(),
+                    by: TimeSpec::Frames(-by),
+                    alone,
+                })
+            };
+            let commands = match mode {
+                DynamicMode::Slip => ids.iter().map(slip).collect(),
+                DynamicMode::Slide => vec![Request::Edit(EditCommand::EditSlide {
+                    clips: OneOrMany::Many(ids.clone()),
+                    by: TimeSpec::Frames(by),
+                    alone,
+                    attached: matches!(ripple, super::edits::Ripple::Setting),
+                })],
+            };
+            bridge::preview(p, &commands)?;
             first_clip(p, ids)
                 .map(|c| c.start)
                 .ok_or_else(|| vidcut_project::Error::usage("no clip"))
@@ -1174,7 +1193,7 @@ impl Workspace {
         }
         let clips = &self.snap.selection.clips;
         let clips = match self.project() {
-            Some(p) if self.linked_selection() => ops::linked::leads(p, clips),
+            Some(p) if self.linked_selection() => lookup::linked::leads(p, clips),
             _ => clips.to_vec(),
         };
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
@@ -1194,7 +1213,7 @@ impl Workspace {
             let sel = if self.effects_page.page == Page::Edit {
                 super::nearest_edit_on(p, self.snap.timeline.position, true).map(|(_, s)| s)
             } else {
-                let at = ops::nearest_edit(p, self.snap.timeline.position);
+                let at = lookup::nearest_edit(p, self.snap.timeline.position);
                 Some(EditSel {
                     at,
                     side: Side::Both,

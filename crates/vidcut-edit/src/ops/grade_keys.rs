@@ -8,9 +8,10 @@ use vidcut_project::model::{
     TrackKind, WindowKey,
 };
 
-use super::grade::{GradeOf, edited, locked, no_node, node};
+use super::grade::{edited, node};
 use super::keyframes::Pick;
-use super::locate;
+use vidcut_project::lookup::grade::{GradeOf, locked, no_node};
+use vidcut_project::lookup::locate;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct KindChange {

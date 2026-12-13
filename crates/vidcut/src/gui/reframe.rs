@@ -4,12 +4,12 @@ use vidcut_plan::reframe::{SMOOTH, USUAL_SMOOTH};
 use vidcut_project::model::{FindModel, Project, Subject};
 use vidcut_project::speech::{ReframeBox, ReframeMode};
 
-use super::dialog;
 use super::inspector::{Wanted, label, switched_group};
 use super::placing::{Overlay, overlay_button};
-use super::theme;
 use super::workspace::Workspace;
+use super::{dialog, theme};
 use crate::gui::number::Number;
+use vidcut_project::lookup;
 
 pub(super) const NAME: &str = "Smart Reframe";
 const SUBJECTS: [(Option<Subject>, &str); 5] = [
@@ -86,7 +86,7 @@ impl Reframing {
 }
 
 fn takes(p: &Project, id: &str) -> bool {
-    vidcut_edit::ops::picture::reframable(p, id).is_ok()
+    lookup::picture::reframable(p, id).is_ok()
 }
 
 fn corners(b: &ReframeBox) -> [[f64; 2]; 4] {

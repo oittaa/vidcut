@@ -11,8 +11,9 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::types::{
-    ClipRef, ClipView, Edge, OfflineCompare, ScrollbarMode, ViewerBackground, WaveformStyle,
+    ClipRef, ClipView, OfflineCompare, ScrollbarMode, ViewerBackground, WaveformStyle,
 };
+use vidcut_project::model::Edge;
 
 vidcut_project::patch_struct! {
     default:
@@ -152,46 +153,6 @@ pub struct ClipPart {
     pub clip: ClipRef,
     pub start: TimeSpec,
     pub end: TimeSpec,
-}
-
-/// What `clip.normalize` measures and the levels it aims at (decision D80).
-/// The loudness modes all measure integrated loudness (ITU-R BS.1770, with
-/// its gates), in LUFS; they differ in their target and their peak limit.
-/// "fixed" values can't be changed; the others are defaults.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum NormalizeMode {
-    /// The highest sample, in dBFS. Target -9.
-    SamplePeak,
-    /// The highest true peak, between the samples too, in dBTP. Target -2.
-    TruePeak,
-    /// Loudness, target -23 LUFS, no peak limit.
-    #[serde(rename = "bs1770_1")]
-    Bs1770v1,
-    /// Loudness, target -23 LUFS, peak limit -2 dBTP.
-    #[serde(rename = "bs1770_4")]
-    Bs1770v4,
-    /// ATSC A/85: -24 LUFS and -2 dBTP, fixed.
-    AtscA85,
-    /// EBU R128: -23 LUFS fixed, peak limit -1 dBTP.
-    EbuR128,
-    /// OP-59: -24 LUFS and -2 dBTP, fixed.
-    Op59,
-    /// TR-B32: -24 LUFS and -1 dBTP, fixed.
-    TrB32,
-    /// AGCOM 219/09/CSP: -24 LUFS and -2 dBTP, fixed.
-    Agcom,
-    /// Netflix: -27 LUFS and -2 dBTP, fixed.
-    Netflix,
-    /// YouTube: -14 LUFS and -1 dBTP, fixed.
-    #[default]
-    Youtube,
-    /// Disney, stereo: -24 LUFS fixed, no peak limit.
-    DisneyStereo,
-    /// Disney, 5.1 and up: -27 LUFS and -2 dBTP, fixed.
-    DisneySurround,
-    /// Tencent Video: target -16 LUFS, peak limit -2 dBTP.
-    TencentVideo,
 }
 
 /// Where `timeline.import` puts the timeline.

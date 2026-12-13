@@ -2,26 +2,20 @@ use crate::env::AvEnv;
 use crate::paths;
 use crate::threads::Work;
 use serde_json::json;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::path::Path;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_av::burn::FontSet;
 use vidcut_commands::{Response, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_edit::ops::ClipSpans;
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::Error;
-use vidcut_project::Project;
-use vidcut_project::Result;
-use vidcut_project::disk_cache;
 use vidcut_project::disk_cache::Kind;
 use vidcut_project::model::Title;
 use vidcut_project::sources::Sources;
+use vidcut_project::{Error, Project, Result, disk_cache};
 
 use super::helpers::*;
 use super::player::skipped_to;
@@ -29,6 +23,8 @@ use super::project;
 use super::project::OpenProject;
 use super::snapshot;
 use super::*;
+use vidcut_project::lookup;
+use vidcut_project::lookup::ClipSpans;
 
 impl Live {
     pub(super) fn open_path(&self) -> Option<PathBuf> {
@@ -857,7 +853,7 @@ impl Live {
             gap,
         }) = &self.free_title
         {
-            let len = vidcut_edit::ops::titles::default_length(&p);
+            let len = lookup::titles::default_length(&p);
             if let Ok((id, _)) =
                 vidcut_edit::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
                 && let Some(c) = p.clip(&id)

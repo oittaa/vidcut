@@ -7,7 +7,6 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
-use vidcut_edit::ops::compound;
 use vidcut_project::model::{Compound, CompoundTarget, Media, Project};
 use vidcut_project::shortcuts::Action;
 
@@ -17,6 +16,8 @@ use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim, fit};
 use crate::live::PoolView;
+use vidcut_project::lookup;
+use vidcut_project::lookup::compound;
 
 const TILE: egui::Vec2 = egui::Vec2::new(176.0, 99.0);
 const TILE_FULL: egui::Vec2 = egui::Vec2::new(TILE.x, TILE.y + 30.0);
@@ -2952,7 +2953,7 @@ impl Workspace {
                                 let len = p
                                     .compound(&t.id)
                                     .map(|k| {
-                                        let (a, b) = vidcut_edit::ops::nested::span(p, k);
+                                        let (a, b) = lookup::nested::span(p, k);
                                         let (a, b) = compound::host_span(p, k, (a, b));
                                         (b - a).max(0)
                                     })

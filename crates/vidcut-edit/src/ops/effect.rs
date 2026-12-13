@@ -8,8 +8,7 @@ use vidcut_project::model::{
     GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,
 };
 
-use super::locate;
-use super::picture::{checked, effect_checked, takes};
+use super::picture::{checked, effect_checked};
 
 pub fn add(p: &mut Project, ids: &[String], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();
@@ -91,6 +90,8 @@ macro_rules! take_fields {
 }
 
 pub(super) use take_fields;
+use vidcut_project::lookup::locate;
+use vidcut_project::lookup::picture::takes;
 
 fn fixed_floats<const N: usize>(
     raw: Option<Vec<f64>>,

@@ -4,6 +4,7 @@ use vidcut_project::Project;
 
 use super::workspace::Workspace;
 use crate::gui::number::Number;
+use vidcut_project::lookup;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Isolate {
@@ -67,9 +68,7 @@ impl Workspace {
         };
         let dir = crate::paths::models_dir();
         let (switch, amount) = change.fields();
-        if vidcut_edit::ops::isolation_runs(switch, amount)
-            && !vidcut_av::isolate::needed(&dir).is_empty()
-        {
+        if lookup::isolation_runs(switch, amount) && !vidcut_av::isolate::needed(&dir).is_empty() {
             self.isolation.asking = Some((on, change));
             return;
         }
@@ -127,7 +126,7 @@ impl Workspace {
             let r = ui.add(
                 Number::new(&mut value)
                     .update_while_editing(false)
-                    .range(vidcut_edit::ops::ISOLATION)
+                    .range(lookup::ISOLATION)
                     .speed(0.5)
                     .fixed_decimals(0)
                     .prefix("Amount "),

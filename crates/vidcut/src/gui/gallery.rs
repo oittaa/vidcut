@@ -9,9 +9,7 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
-use vidcut_commands::Page;
-use vidcut_edit::ops::gallery::{is_powergrade_album, numbered_in};
-use vidcut_edit::ops::grade::{GradeOf, PRESERVED_NODES};
+use vidcut_commands::{ColorCommand, OneOrMany, Page, Request};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::lru::Lru;
@@ -20,11 +18,14 @@ use vidcut_project::model::{
     Settings, SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
 };
 
-use super::dialog;
-use super::theme;
 use super::viewer::grid_pictures;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
+use crate::bridge;
 use crate::threads::Work;
+use vidcut_project::lookup;
+use vidcut_project::lookup::gallery::{is_powergrade_album, numbered_in};
+use vidcut_project::lookup::grade::{GradeOf, PRESERVED_NODES};
 
 pub(super) const STILLS_KEPT: usize = 96;
 const SPLIT_CELLS_KEPT: usize = 4;
@@ -468,11 +469,11 @@ impl Workspace {
                             return;
                         };
                         let g = match level.group() {
-                            Some(side) => vidcut_edit::ops::color_groups::side_of(p, &clip, side)
+                            Some(side) => lookup::color_groups::side_of(p, &clip, side)
                                 .ok()
                                 .flatten()
                                 .map_or_else(|| Grade::usual(size), Cow::into_owned),
-                            None => vidcut_edit::ops::grade::whole(p, &clip)
+                            None => lookup::grade::whole(p, &clip)
                                 .ok()
                                 .flatten()
                                 .unwrap_or_else(|| Grade::usual(size)),
@@ -1632,7 +1633,7 @@ impl Workspace {
                             t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                         })
                         .flat_map(vidcut_project::model::TrackView::every_clip)
-                        .filter(|c| c.enabled && vidcut_edit::ops::picture::takes_effects(c))
+                        .filter(|c| c.enabled && lookup::picture::takes_effects(c))
                         .take(16)
                         .map(|c| c.id.clone())
                         .collect();
@@ -1666,7 +1667,7 @@ impl Workspace {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                     })
                     .flat_map(vidcut_project::model::TrackView::every_clip)
-                    .filter(|c| c.enabled && vidcut_edit::ops::picture::takes_effects(c))
+                    .filter(|c| c.enabled && lookup::picture::takes_effects(c))
                     .collect();
                 let Some(pos) = all.iter().position(|c| c.id == cur) else {
                     return Vec::new();
@@ -1808,13 +1809,16 @@ impl Workspace {
                 let mut out = Vec::new();
                 for s in stills {
                     let mut q = p.clone();
-                    let _ = vidcut_edit::ops::gallery::apply(
-                        &mut q,
-                        &self.snap.powergrades,
-                        &s.id,
-                        (GradeLevel::Clip, &[cur.to_string()], None),
-                        (ApplyKeys::None, None),
-                    );
+                    q.stills = vec![s.clone()];
+                    let apply = Request::Color(ColorCommand::GalleryApply {
+                        still: s.id.clone(),
+                        clips: Some(OneOrMany::One(cur.to_string())),
+                        grade: GradeLevel::Clip,
+                        layer: None,
+                        keyframes: Some(ApplyKeys::None),
+                        at: None,
+                    });
+                    let _ = bridge::preview(&mut q, &[apply]);
                     if let Some(plan) = single_plan(&q, frame) {
                         let name = match s.label.is_empty() {
                             true => s.id.clone(),
@@ -1854,9 +1858,9 @@ impl Workspace {
                         });
                     }
                     let mut matte = p.clone();
-                    if let Ok(Some(mut g)) = vidcut_edit::ops::grade::whole(&matte, cur) {
+                    if let Ok(Some(mut g)) = lookup::grade::whole(&matte, cur) {
                         g.output = Some(GradeLink::key(node));
-                        let _ = vidcut_edit::ops::grade::put_whole(&mut matte, cur, g);
+                        let _ = bridge::preview(&mut matte, &[whole_grade(Some(cur), g)]);
                     }
                     if let Some(plan) = single_plan(&matte, frame) {
                         out.push(SplitCell {
@@ -1938,7 +1942,7 @@ impl Workspace {
 fn ungraded_original(p: &Project, cur: &str) -> Project {
     let mut orig = p.clone();
     let size = orig.frame_size();
-    let _ = vidcut_edit::ops::grade::put_whole(&mut orig, cur, Grade::usual(size));
+    let _ = bridge::preview(&mut orig, &[whole_grade(Some(cur), Grade::usual(size))]);
     if let Some((ti, ci)) = orig.find_clip(cur) {
         let mut c = orig.tracks.clip_mut(ti, ci);
         c.color_group = None;
@@ -1946,8 +1950,23 @@ fn ungraded_original(p: &Project, cur: &str) -> Project {
             pic.pre_clip_grade = None;
         }
     }
-    let _ = vidcut_edit::ops::grade::store(&mut orig, &GradeOf::Timeline, &Grade::usual(size));
+    let _ = bridge::preview(&mut orig, &[whole_grade(None, Grade::usual(size))]);
     orig
+}
+
+fn whole_grade(clip: Option<&str>, grade: Grade) -> Request {
+    Request::Color(ColorCommand::GradeApply {
+        from: None,
+        prior: None,
+        grade: Some(grade),
+        fps: None,
+        level: match clip {
+            Some(_) => GradeLevel::Clip,
+            None => GradeLevel::Timeline,
+        },
+        clips: clip.map(|c| OneOrMany::One(c.to_string())),
+        exact: true,
+    })
 }
 
 fn version_split_projects(
@@ -1964,7 +1983,7 @@ fn version_split_projects(
     {
         Some(v) => {
             let remote = clip_ref.into_iter().filter(|_| v.remote);
-            let remote = remote.flat_map(|c| vidcut_edit::ops::grade_versions::remote(p, c));
+            let remote = remote.flat_map(|c| lookup::grade_versions::remote(p, c));
             let local = v.local.iter().filter(|_| !v.remote);
             let mut names: Vec<String> = (remote.chain(local).enumerate())
                 .map(|(i, x)| x.shown(i + 1))
@@ -1984,7 +2003,12 @@ fn version_split_projects(
     for (i, name) in names.into_iter().take(cap).enumerate() {
         let vnum = i + 1;
         let mut q = p.clone();
-        let _ = vidcut_edit::ops::grade_versions::load(&mut q, &[cur.to_string()], vnum, None);
+        let load = Request::Color(ColorCommand::GradeVersionLoad {
+            clips: OneOrMany::One(cur.to_string()),
+            version: vnum,
+            kind: None,
+        });
+        let _ = bridge::preview(&mut q, &[load]);
         out.push((name, vnum == active_ver, Some(vnum), q));
     }
     out
@@ -2140,6 +2164,7 @@ fn fit(size: egui::Vec2, into: egui::Vec2) -> egui::Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vidcut_project::lookup;
     use vidcut_project::model::{
         Clip, GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
     };
@@ -2222,7 +2247,7 @@ mod tests {
             ],
         });
         p.tracks.clips_mut(0).push(c);
-        let _ = vidcut_edit::ops::grade::store(&mut p, &GradeOf::Timeline, &g);
+        let _ = bridge::preview(&mut p, &[whole_grade(None, g)]);
         (p, clip_id)
     }
 
@@ -2236,11 +2261,7 @@ mod tests {
         assert_eq!(cells[0].2, None);
         let orig_clip = cells[0].3.clip(&c).unwrap();
         assert!(orig_clip.color_group.is_none());
-        assert!(
-            vidcut_edit::ops::grade::whole(&cells[0].3, &c)
-                .unwrap()
-                .is_none()
-        );
+        assert!(lookup::grade::whole(&cells[0].3, &c).unwrap().is_none());
         assert!(cells[0].3.timeline_grade().is_none());
         assert_eq!(cells[1].0, "Version 1");
         assert!(!cells[1].1);

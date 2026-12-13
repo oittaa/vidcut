@@ -10,31 +10,11 @@ pub type ClipRef = String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum Edge {
-    Head,
-    Tail,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
 pub enum MoveMode {
     /// Insert at an edit point; later clips move right.
     Insert,
     /// Write over whatever is at the target; nothing else moves.
     Overwrite,
-}
-
-/// Where a dissolve goes about its edit (decision D50).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Align {
-    /// Centered on it, an odd length's middle frame before it.
-    #[default]
-    Center,
-    /// Starting on it.
-    Start,
-    /// Ending on it.
-    End,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

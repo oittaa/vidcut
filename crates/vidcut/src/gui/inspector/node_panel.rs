@@ -1,66 +1,22 @@
-use crate::gui::dialog;
 use crate::gui::number::Number;
-use crate::gui::theme;
-use crate::gui::workspace::Workspace;
-use crate::gui::workspace::dim;
+use crate::gui::workspace::{Workspace, dim};
+use crate::gui::{dialog, theme};
 use eframe::egui;
-use eframe::egui::Align;
-use eframe::egui::Layout;
-use eframe::egui::RichText;
-use eframe::egui::vec2;
-use egui_phosphor::regular::ARROW_CLOCKWISE;
-use egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE;
-use egui_phosphor::regular::ARROW_LINE_LEFT;
-use egui_phosphor::regular::ARROW_LINE_RIGHT;
-use egui_phosphor::regular::ARROWS_LEFT_RIGHT;
-use egui_phosphor::regular::CARET_DOWN;
-use egui_phosphor::regular::CARET_LEFT;
-use egui_phosphor::regular::CARET_LINE_LEFT;
-use egui_phosphor::regular::CARET_LINE_RIGHT;
-use egui_phosphor::regular::CARET_RIGHT;
-use egui_phosphor::regular::LOCK_SIMPLE;
-use egui_phosphor::regular::LOCK_SIMPLE_OPEN;
-use egui_phosphor::regular::STOP;
-use egui_phosphor::regular::TRASH;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align, Layout, RichText, vec2};
+use egui_phosphor::regular::{
+    ARROW_CLOCKWISE, ARROW_COUNTER_CLOCKWISE, ARROW_LINE_LEFT, ARROW_LINE_RIGHT, ARROWS_LEFT_RIGHT,
+    CARET_DOWN, CARET_LEFT, CARET_LINE_LEFT, CARET_LINE_RIGHT, CARET_RIGHT, LOCK_SIMPLE,
+    LOCK_SIMPLE_OPEN, STOP, TRASH,
+};
+use serde_json::{Value, json};
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::AdaptiveMode;
-use vidcut_project::model::ApplyMode;
-use vidcut_project::model::Blur;
-use vidcut_project::model::BlurClipping;
-use vidcut_project::model::BlurFilter;
-use vidcut_project::model::Clip;
-use vidcut_project::model::Composition;
-use vidcut_project::model::EffectKind;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::FillMethod;
-use vidcut_project::model::FilterMethod;
-use vidcut_project::model::FindModel;
-use vidcut_project::model::JoinStyle;
-use vidcut_project::model::MappingType;
-use vidcut_project::model::Mask;
-use vidcut_project::model::MaskChannel;
-use vidcut_project::model::Merge;
-use vidcut_project::model::MergeEdges;
-use vidcut_project::model::MergeOperator;
-use vidcut_project::model::Node;
-use vidcut_project::model::PaintMode;
-use vidcut_project::model::PathCenter;
-use vidcut_project::model::Pattern;
-use vidcut_project::model::PatternChannel;
-use vidcut_project::model::PatternKind;
-use vidcut_project::model::PivotType;
-use vidcut_project::model::ReferenceTime;
-use vidcut_project::model::ShadingElement;
-use vidcut_project::model::Subject;
-use vidcut_project::model::TextLayout;
-use vidcut_project::model::TextModifier;
-use vidcut_project::model::Tool;
-use vidcut_project::model::Tracker;
-use vidcut_project::model::TrackerMerge;
-use vidcut_project::model::TrackerOperation;
-use vidcut_project::model::WindowMethod;
+use vidcut_project::model::{
+    AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, Composition, EffectKind,
+    EffectValue, FillMethod, FilterMethod, FindModel, JoinStyle, MappingType, Mask, MaskChannel,
+    Merge, MergeEdges, MergeOperator, Node, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, PivotType, ReferenceTime, ShadingElement, Subject, TextLayout, TextModifier, Tool,
+    Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+};
 
 use super::controls::{
     Act, Held, Inspector, KeyMark, Look, Naming, Wanted, frame_mark, label, next_key, reset,
@@ -77,6 +33,7 @@ use super::nodes::{
     number_row, order_row, part_keyed, part_of, passes_row, plasma_rows, shading_rows, sky_rows,
     slot_node, style_row, tab_rows, text_layout_rows, text_row, transform_level,
 };
+use vidcut_project::lookup;
 
 pub(super) fn node_folds(
     ui: &mut egui::Ui,
@@ -941,7 +898,7 @@ impl Workspace {
         };
         let frames = vidcut_project::composition::Frames::of(&p, clip);
         let at = self.page_at();
-        let moving = vidcut_edit::ops::motion::takes(clip);
+        let moving = lookup::motion::takes(clip);
         let running = self.tracks_running();
         let on: Vec<usize> = (0..t.patterns.len())
             .filter(|&k| t.patterns[k].enabled)

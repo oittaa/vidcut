@@ -2,8 +2,9 @@ use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
 use vidcut_edit::ops::subtitles::{
-    TrackProps, add_cue, add_track, checked_style, set_style, set_track, set_word_style,
+    TrackProps, add_cue, add_track, set_style, set_track, set_word_style,
 };
+use vidcut_project::lookup::subtitles::checked_style;
 use vidcut_project::model::{
     LetterCase, Place, Project, Settings, SubtitleAlign, SubtitleBackground, SubtitleOutline,
     SubtitleStyle,

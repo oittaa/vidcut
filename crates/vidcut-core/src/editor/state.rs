@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use crate::history::{Added, EntryCache, HistoryDb};
-use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
+use crate::history::{Added, EntryCache, HistoryDb, StepsCache};
+use vidcut_commands::steps::{Branch, Mark, Step, Steps, Tree};
 use vidcut_commands::{
     Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
     SoundCommand, SubtitlesCommand, TimelineCommand,
@@ -50,7 +50,7 @@ impl Entry {
     }
 }
 
-impl crate::steps::Node for Entry {
+impl vidcut_commands::steps::Node for Entry {
     fn id(&self) -> Option<u64> {
         self.step.id
     }
@@ -430,7 +430,7 @@ impl Editor {
         }) = request
         {
             let steps = self.history_steps(&mut StepsCache::default())?;
-            let mut result = crate::steps::listing(&steps, from, limit, &self.project);
+            let mut result = vidcut_commands::steps::listing(&steps, from, limit, &self.project);
             match (since, branch) {
                 (Some(step), Some(id)) => {
                     let k = step
@@ -438,12 +438,13 @@ impl Editor {
                         .ok_or_else(|| Error::invalid("a version's steps count from 1"))?;
                     let then = crate::past::Past::default().version_at(self, id, k)?;
                     result["since"] =
-                        crate::steps::since_version(&then, &self.project, id).json(step);
+                        vidcut_commands::steps::since_version(&then, &self.project, id).json(step);
                 }
                 (Some(step), None) => {
                     let then = self.project_at(step)?;
                     result["since"] =
-                        crate::steps::since_step(&then, &self.project, step, steps.done).json(step);
+                        vidcut_commands::steps::since_step(&then, &self.project, step, steps.done)
+                            .json(step);
                 }
                 (None, Some(_)) => {
                     return Err(Error::usage("`branch` goes with `since`"));
@@ -553,7 +554,7 @@ impl Editor {
             label,
             kind: Some(request.method()),
             by: client,
-            request: crate::steps::Call::of(&request),
+            request: vidcut_commands::steps::Call::of(&request),
             parts,
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
@@ -620,7 +621,7 @@ impl Editor {
                 warnings,
             });
         }
-        let (clips, spans) = crate::steps::places(&self.project, &working);
+        let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
         let change = match (changed(&mut self.project, &mut working), &pg_change) {
             (Some(c), _) => c,
             (None, Some(_)) => Change::Fields(BTreeMap::new()),
@@ -900,9 +901,9 @@ impl Editor {
                 label,
                 kind: Some("history.revert".into()),
                 by: client,
-                request: crate::steps::Call::of(&Request::Project(ProjectCommand::HistoryRevert {
-                    step,
-                })),
+                request: vidcut_commands::steps::Call::of(&Request::Project(
+                    ProjectCommand::HistoryRevert { step },
+                )),
                 ..Step::default()
             },
             result,
@@ -925,7 +926,7 @@ impl Editor {
 
     pub fn record_external(&mut self, project: Project) {
         let mut project = project;
-        let (clips, spans) = crate::steps::places(&self.project, &project);
+        let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
@@ -1048,7 +1049,7 @@ impl Editor {
             u + steps as usize
         };
         let labels: Vec<&str> = moved.iter().map(|s| s.label.as_str()).collect();
-        let (clips, spans) = crate::steps::union(&moved);
+        let (clips, spans) = vidcut_commands::steps::union(&moved);
         let mut result = json!({
             if undo { "undone" } else { "redone" }: labels,
             "at": at,

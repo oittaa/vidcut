@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use eframe::egui::{self, Align, Layout, RichText};
 use egui_phosphor::regular::{CHECK, PLUS, X};
 use serde_json::{Value, json};
-use vidcut_edit::ops::buses::send_count;
 use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{Bus, BusSend, Project, SENDS_MOST, TrackFormat};
 
@@ -12,6 +11,8 @@ use super::mixer::{send_level, send_text};
 use super::track_pan::{pan_text, typed_pan};
 use super::workspace::{Workspace, dim};
 use crate::gui::number::{Number, slider};
+use vidcut_project::lookup;
+use vidcut_project::lookup::buses::send_count;
 
 const WIDTH: f32 = 440.0;
 const LIST_HEIGHT: f32 = 340.0;
@@ -87,7 +88,7 @@ pub(super) fn can_add_send_target(
         targets.push(target.to_string());
     }
     next[i].sends.push(BusSend::shared(targets));
-    vidcut_edit::ops::buses::order(&next).is_some()
+    lookup::buses::order(&next).is_some()
 }
 
 pub(super) fn pending_send_click(

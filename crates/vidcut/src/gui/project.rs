@@ -14,7 +14,9 @@ use vidcut_project::time::{Rational, STANDARD_RATES, TimeSpec};
 use super::export::{Ask, Picked, near_center};
 use super::theme;
 use super::workspace::Workspace;
+use crate::bridge;
 use crate::gui::number::Number;
+use vidcut_project::lookup;
 
 const SIZES: [(&str, u32, u32); 7] = [
     ("UHD", 3840, 2160),
@@ -395,7 +397,7 @@ impl Format {
                 egui::ComboBox::from_id_salt("node-stack-layers")
                     .selected_text(count.to_string())
                     .show_ui(ui, |ui| {
-                        for n in 1..=vidcut_edit::ops::grade::NODE_STACK_LAYERS {
+                        for n in 1..=lookup::grade::NODE_STACK_LAYERS {
                             ui.selectable_value(&mut count, n, n.to_string());
                         }
                     })
@@ -725,16 +727,10 @@ pub(super) struct OtioFile {
 
 impl OtioFile {
     pub(super) fn read(otio: PathBuf) -> Result<Self, String> {
-        use vidcut_core::Env;
-        let file = crate::env::AvEnv::new()
-            .open_timeline(&otio, None, false)
-            .map_err(|e| e.message)?;
-        let doc: Value = serde_json::from_str(&file.text)
-            .map_err(|e| format!("{} isn't an OTIO file: {e}", file_name(&otio)))?;
-        let t = vidcut_core::otio::import(&doc, None).map_err(|e| e.message)?;
+        let t = bridge::otio_file(&otio).map_err(|e| e.message)?;
         Ok(Self {
             target: otio.with_extension("vidcut"),
-            ours: vidcut_core::otio::holds_project(&doc),
+            ours: t.ours,
             format: Format {
                 rate: rate_text(t.fps),
                 ..Format::default()
@@ -1048,10 +1044,7 @@ impl Workspace {
 
 fn version_fields(names: &[String]) -> Vec<String> {
     let mut out = names.to_vec();
-    out.resize(
-        vidcut_edit::ops::grade_versions::VERSION_NAMES,
-        String::new(),
-    );
+    out.resize(lookup::grade_versions::VERSION_NAMES, String::new());
     out
 }
 

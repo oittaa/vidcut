@@ -1,40 +1,17 @@
 use super::keyframes::{Pick, picked_as};
 use super::repace::{
-    anchor, backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, speed_leads,
-    voiced,
+    backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, voiced,
 };
-use super::{
-    Refit, change_speed, check_source, linked, locate, plain_speed_edit, split_clip,
-    stretch_clip_keys,
-};
-use vidcut_commands::{Edge, KeyTiming, PasteKeyTiming};
+use super::{Refit, change_speed, plain_speed_edit, split_clip, stretch_clip_keys};
+use vidcut_commands::{KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
+use vidcut_project::lookup::speed::{Stretch, changeable, paced, speed_leads};
+use vidcut_project::lookup::{check_source, linked, locate};
+use vidcut_project::model::{Clip, Ease, Edge, ElasticWave, Project, Section, Speed};
 use vidcut_project::pace::source_frame;
 
-pub fn paced(p: &Project, c: &Clip) -> bool {
-    c.takes_speed() && !p.media(&c.media).is_some_and(Media::is_still)
-}
-
-fn clip_of(p: &Project, id: &str) -> Result<Clip> {
-    let c = p
-        .clip(id)
-        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    if !c.takes_speed() {
-        return Err(Error::invalid(format!(
-            "{id} has no source media: it has no speed keyframes"
-        )));
-    }
-    if p.media(&c.media).is_some_and(Media::is_still) {
-        return Err(Error::invalid(format!(
-            "{id} is a still: it has no speed keyframes"
-        )));
-    }
-    Ok(c.clone())
-}
-
 fn under(p: &Project, id: &str, t: i64) -> Result<Clip> {
-    let c = clip_of(p, id)?;
+    let c = changeable(p, id)?;
     if !(c.start..c.end()).contains(&t) {
         return Err(Error::invalid(format!(
             "{id} isn't under {}",
@@ -188,7 +165,7 @@ fn merge(map: &mut Vec<Section>, i: usize, end: i64) {
 
 pub fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<()> {
     let edit = |p: &Project, c: &Clip| {
-        let c = &clip_of(p, &c.id)?;
+        let c = &changeable(p, &c.id)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
         if keys.is_empty() {
             return Err(Error::invalid(format!("{} has no speed keyframes", c.id)));
@@ -295,7 +272,7 @@ fn section_speed_edit(
 pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
     if Speed::freezes(speed) {
         for id in &speed_leads(p, ids) {
-            let c = clip_of(p, id)?;
+            let c = changeable(p, id)?;
             if t < c.start || has_keys(&c) {
                 under(p, id, t)?;
                 forward(speed)?;
@@ -438,16 +415,6 @@ pub fn section_eases(c: &Clip, t: i64) -> Option<(Ease, Vec<Ease>)> {
     Some((now, options))
 }
 
-pub fn key_ease(c: &Clip, frame: i64) -> Option<Ease> {
-    let map = &c.speed.as_ref()?.sections;
-    let i = map.iter().position(|s| s.at == frame).filter(|&i| i > 0)?;
-    Some(if map[i].ease.is_some() {
-        Ease::EaseInOut
-    } else {
-        Ease::Linear
-    })
-}
-
 fn eased(p: &Project, map: &mut [Section], i: usize, on: bool, [start, end]: [i64; 2]) {
     let h = p.fps().as_f64() / 6.0;
     let at = map[i].at;
@@ -519,7 +486,7 @@ pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) 
         }
     };
     let edit = |p: &Project, c: &Clip| {
-        let c = &clip_of(p, &c.id)?;
+        let c = &changeable(p, &c.id)?;
         keyed(c)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
         let chosen = picked_as(c, &keys, pick, "speed")?;
@@ -552,7 +519,7 @@ fn clipped(mut map: Vec<Section>, skip: i64, end: i64) -> Vec<Section> {
 }
 
 fn grip(p: &Project, id: &str, t: i64, to: i64) -> Result<(Clip, Grip)> {
-    let c = clip_of(p, id)?;
+    let c = changeable(p, id)?;
     let (map, skip) = sections(&c);
     let map = clipped(map, skip, skip + c.duration);
     let on: Vec<usize> = (1..map.len())
@@ -743,55 +710,6 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     Ok(())
 }
 
-pub struct Stretch {
-    pub lead: Clip,
-    anchor: String,
-    hold: i64,
-    at: i64,
-}
-
-impl Stretch {
-    pub fn of(p: &Project, id: &str, edge: Edge, (alone, ripples): (bool, bool)) -> Result<Self> {
-        let c = clip_of(p, id)?;
-        let lead = match alone {
-            true => c.clone(),
-            false => clip_of(p, &speed_leads(p, std::slice::from_ref(&c.id))[0])?,
-        };
-        let anchor = anchor(p, &lead, ripples && !alone).clone();
-        let (hold, at) = match edge {
-            Edge::Head => (anchor.end(), c.start),
-            Edge::Tail => (anchor.start, c.end()),
-        };
-        let reaches = match edge {
-            Edge::Head => at < hold,
-            Edge::Tail => at > hold,
-        };
-        match reaches {
-            true => Ok(Self {
-                lead,
-                anchor: anchor.id,
-                hold,
-                at,
-            }),
-            false => Err(Error::invalid(format!(
-                "this edge of {id} is past the other end of {}, its linked clip: \
-                 stretch {} or turn Linked Selection off",
-                anchor.id, anchor.id
-            ))),
-        }
-    }
-
-    pub fn length(&self, to: i64) -> i64 {
-        let share = (to - self.hold) as f64 / (self.at - self.hold) as f64;
-        (self.lead.duration as f64 * share).round().clamp(1.0, 1e12) as i64
-    }
-
-    pub fn place(&self, t: i64, length: i64) -> i64 {
-        let share = length as f64 / self.lead.duration as f64;
-        self.hold + ((t - self.hold) as f64 * share).round() as i64
-    }
-}
-
 pub fn rate_stretch(
     p: &mut Project,
     id: &str,
@@ -881,7 +799,7 @@ fn curve_len(c: &Clip, want: f64) -> Option<i64> {
 }
 
 pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
-    let c = clip_of(p, id)?;
+    let c = changeable(p, id)?;
     if !has_keys(&c) || c.video {
         return Ok(());
     }

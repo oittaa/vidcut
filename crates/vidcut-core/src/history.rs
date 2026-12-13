@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 use crate::editor::{Chain, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
-use crate::steps::{Branch, Mark, Node, Step, Steps, StepsCache, Tree};
+use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::ByBytes;
 use vidcut_project::model::Project;
@@ -29,6 +29,14 @@ pub(crate) struct HistoryMeta {
     pub next: u64,
     pub generation: u64,
     pub external_dirty: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StepsCache {
+    pub(crate) path: PathBuf,
+    pub(crate) generation: u64,
+    pub(crate) last_seq: i64,
+    pub(crate) steps: Steps,
 }
 
 pub(crate) type EntryCache = Mutex<ByBytes<(u64, i64), Entry>>;
@@ -644,7 +652,7 @@ impl HistoryDb {
     pub(crate) fn chain(&self, id: u64) -> Result<Option<Chain>> {
         let mut chain: Option<Chain> = self.read(|conn| {
             let (_, h, _) = Self::read_all_in(conn)?;
-            Ok(crate::steps::chain(&h.branches, id)
+            Ok(vidcut_commands::steps::chain(&h.branches, id)
                 .map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect()))
         })?;
         if let Some(chain) = chain.as_mut() {

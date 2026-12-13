@@ -12,8 +12,9 @@ use vidcut_project::window_key::{
     CIRCLE_RADIUS, CURVE_HANDLE, PAN_STEP, aspect_shrink, circle_scale, linear_scale, linear_scales,
 };
 
-use super::grade::{GradeOf, edited, frame_of, key_frame, no_node, stored, unlocked};
-use super::locate;
+use super::grade::{edited, frame_of, key_frame, unlocked};
+use vidcut_project::lookup::grade::{GradeOf, no_node, stored};
+use vidcut_project::lookup::locate;
 
 pub const MOVES_KEPT: usize = 10_000;
 

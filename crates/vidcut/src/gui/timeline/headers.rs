@@ -1,40 +1,26 @@
-use super::geometry::NEW_TRACK_STRIP;
-use super::geometry::Rows;
+use super::geometry::{NEW_TRACK_STRIP, Rows};
+use crate::bridge;
 use crate::gui::theme;
-use crate::gui::workspace::Workspace;
-use crate::gui::workspace::dim;
+use crate::gui::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 use eframe::egui;
-use eframe::egui::Align2;
-use eframe::egui::Rect;
-use eframe::egui::RichText;
-use eframe::egui::Sense;
-use eframe::egui::pos2;
-use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align2, Rect, RichText, Sense, pos2, vec2};
+use serde_json::{Value, json};
 use vidcut_commands::{EditTool, Page};
-use vidcut_edit::ops;
 use vidcut_project::automation::Param;
-use vidcut_project::model::ADAPTIVE_MOST;
-use vidcut_project::model::Clip;
-use vidcut_project::model::MAIN;
-use vidcut_project::model::Project;
-use vidcut_project::model::TrackFormat;
-use vidcut_project::model::TrackKind;
-use vidcut_project::model::TrackView;
+use vidcut_project::model::{
+    ADAPTIVE_MOST, Clip, MAIN, Project, TrackFormat, TrackKind, TrackView,
+};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::ZOOM;
-use super::geometry;
-use super::tools;
-use super::view;
 use super::widgets::{
     Toolbar, colored_header_button, every_track, format_label, header_button, held_header_button,
     icon, icon_toggle, kind_title, label_line, renumbered, slot, spread, track_color_menu,
     track_title,
 };
-use super::{BOX_CONTROL, HEADER};
+use super::{BOX_CONTROL, HEADER, geometry, tools, view};
+use vidcut_project::lookup;
 
 impl Workspace {
     pub(super) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project) {
@@ -825,7 +811,7 @@ impl Workspace {
             self.add_subtitle(ui.ctx(), None);
             ui.close();
         }
-        let shown = vidcut_edit::ops::subtitles::shown(p)
+        let shown = lookup::subtitles::shown(p)
             .ok()
             .map(|i| &p.subtitles[i])
             .filter(|t| !t.cues.is_empty());
@@ -843,7 +829,7 @@ impl Workspace {
         if shown.is_none() {
             crate::gui::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
-        let sound = vidcut_edit::ops::linked::sounds(p, &selected)
+        let sound = lookup::linked::sounds(p, &selected)
             .iter()
             .any(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         if ui
@@ -876,7 +862,7 @@ impl Workspace {
             }
         }
         let target = (self.project())
-            .and_then(|p| ops::linked::timecode_target(p, &self.snap.selection.clips, at).ok());
+            .and_then(|p| bridge::timecode_target(p, &self.snap.selection.clips, at));
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
             .on_disabled_hover_text("Select or put the playhead on a clip off its timecode")
@@ -1144,7 +1130,7 @@ impl Workspace {
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
             let edit = self.effects_page.page == Page::Edit;
-            if let Some(color) = theme::clip_color(ops::track_color(t)).filter(|_| edit) {
+            if let Some(color) = theme::clip_color(lookup::track_color(t)).filter(|_| edit) {
                 let bar = Rect::from_min_max(
                     pos2(lower_rect.left(), r.top()),
                     pos2(lower_rect.left() + 2.0, r.bottom()),
@@ -1241,7 +1227,7 @@ impl Workspace {
                 } else {
                     format!("Delete Track and Its {n} Clip(s)")
                 };
-                let kept = pair.iter().any(|x| ops::last_of_kind(p, *x));
+                let kept = pair.iter().any(|x| lookup::tracks::last_of_kind(p, *x));
                 if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
                     let commands: Vec<Value> = pair
                         .iter()
@@ -1514,7 +1500,7 @@ impl Workspace {
             let vca = p.vca_level_at(t.vca.as_deref(), now);
             let auto = |param: Param| {
                 (!p.followed(t).points(param).is_empty())
-                    .then(|| ops::automation::value_at(t.head, param, now))
+                    .then(|| lookup::automation::value_at(t.head, param, now))
             };
             let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
             let buttons = [
@@ -1662,7 +1648,7 @@ impl Workspace {
             n => format!("Delete Track and Its {n} Clip(s)"),
         };
         if ui.button(text).clicked() {
-            match (ops::last_of_kind(p, t), t.has_clips()) {
+            match (lookup::tracks::last_of_kind(p, t), t.has_clips()) {
                 (true, _) => {}
                 (false, true) => self.timeline.delete_track = Some(t.id.clone()),
                 (false, false) => self.remove_track(&t.id),

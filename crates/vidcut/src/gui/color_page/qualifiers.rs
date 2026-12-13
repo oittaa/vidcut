@@ -1,32 +1,17 @@
 use crate::gui::grade_windows;
-use egui::Color32;
-use egui::Sense;
-use egui::Ui;
-use egui::Vec2;
-use serde_json::Map;
-use serde_json::Value;
-use serde_json::json;
-use vidcut_commands::{PrimariesView, PrinterColor};
-use vidcut_edit::ops::grade::GradeOf;
-use vidcut_project::model::Corrector;
-use vidcut_project::model::Grade;
-use vidcut_project::model::GradeTool;
-use vidcut_project::model::GradeWindow;
-use vidcut_project::model::KeyInput;
-use vidcut_project::model::KeyMix;
-use vidcut_project::model::KeyOutput;
-use vidcut_project::model::MatteNode;
-use vidcut_project::model::MorphMode;
-use vidcut_project::model::QUALIFIER_BLUR_MAX;
-use vidcut_project::model::Qualifier;
-use vidcut_project::model::Qualifier3dMode;
-use vidcut_project::model::Qualifier3dSpace;
-use vidcut_project::model::QualifierMode;
-use vidcut_project::model::QualifierPickOp;
-use vidcut_project::model::WindowMove;
+use egui::{Color32, Sense, Ui, Vec2};
+use serde_json::{Map, Value, json};
+use vidcut_commands::PrimariesView;
+use vidcut_project::model::{
+    Corrector, Grade, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MatteNode, MorphMode,
+    QUALIFIER_BLUR_MAX, Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode,
+    QualifierPickOp, WindowMove,
+};
 
 use super::model::{Change, ChangeValue, Port, put_diff};
 use super::wheels::{bars, logs, primaries, slider, wheel};
+use vidcut_project::lookup::grade::GradeOf;
+use vidcut_project::model::PrinterColor;
 
 pub(super) const KEY_SWATCH: Vec2 = Vec2::new(96.0, 54.0);
 

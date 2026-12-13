@@ -1,17 +1,6 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::lookup::group_versions::{FIRST, fresh_name, listed};
 use vidcut_project::model::{ColorGroup, GroupVersion, GroupVersions, Project};
-
-pub const FIRST: &str = "Version 1";
-
-pub fn listed(g: &ColorGroup) -> GroupVersions {
-    g.versions.clone().unwrap_or_else(|| GroupVersions {
-        list: vec![GroupVersion {
-            name: FIRST.to_string(),
-            ..Default::default()
-        }],
-        current: 1,
-    })
-}
 
 fn put(g: &mut ColorGroup, v: GroupVersions) {
     let alone = v.list.len() == 1 && v.list[0].name == FIRST;
@@ -51,13 +40,6 @@ fn switched(g: &mut ColorGroup, v: &mut GroupVersions, i: usize) {
     g.pre = v.list[i].pre.take();
     g.post = v.list[i].post.take();
     v.current = i + 1;
-}
-
-pub fn fresh_name(list: &[GroupVersion]) -> String {
-    (1..)
-        .map(|n| format!("Version {n}"))
-        .find(|name| list.iter().all(|v| v.name != *name))
-        .expect("a free name")
 }
 
 pub fn add(p: &mut Project, group: &str, name: Option<&str>) -> Result<()> {

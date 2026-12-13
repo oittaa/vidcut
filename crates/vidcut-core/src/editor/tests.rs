@@ -2,6 +2,7 @@ use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
 
 use vidcut_commands::WindowCommand;
+use vidcut_project::lookup;
 use vidcut_project::model::Marker;
 
 #[test]
@@ -240,19 +241,19 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let _ = f.editor.apply(set, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(vidcut_edit::ops::nested::span(p, k), (10, 40));
+    assert_eq!(lookup::nested::span(p, k), (10, 40));
 
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f.editor.apply(undo, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(vidcut_edit::ops::nested::span(p, k), (0, 60));
+    assert_eq!(lookup::nested::span(p, k), (0, 60));
 
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f.editor.apply(redo, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(vidcut_edit::ops::nested::span(p, k), (10, 40));
+    assert_eq!(lookup::nested::span(p, k), (10, 40));
 
     let clear = Envelope::from_json(json!({
         "method": "media.marks.clear",
@@ -262,7 +263,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let _ = f.editor.apply(clear, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(vidcut_edit::ops::nested::span(p, k), (0, 60));
+    assert_eq!(lookup::nested::span(p, k), (0, 60));
 }
 
 #[test]

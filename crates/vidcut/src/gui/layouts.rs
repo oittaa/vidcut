@@ -1,10 +1,11 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_edit::layouts::{self, LayoutPreset};
+use vidcut_commands::LayoutPreset;
 
 use super::edit_page::EditLeft;
 use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim};
+use crate::bridge;
 
 pub(super) const KNOWN_PANELS: [&str; 27] = [
     "primaries",
@@ -281,7 +282,7 @@ impl Workspace {
         ) {
             LayoutSync::Unchanged => {}
             LayoutSync::ClearPreset => self.active_preset = None,
-            LayoutSync::LoadPreset(name) => match layouts::load(&name) {
+            LayoutSync::LoadPreset(name) => match bridge::layout(&name) {
                 Ok(preset) => {
                     self.apply_layout(&preset, true);
                     self.active_preset = Some(preset_with_known_panels(&preset));

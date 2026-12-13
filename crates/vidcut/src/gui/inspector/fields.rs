@@ -1,20 +1,13 @@
+use crate::bridge::effect_checked;
 use crate::gui::timeline::SpeedDialog;
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::ops::RangeInclusive;
-use vidcut_edit::ops::picture::effect_checked;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::Border;
-use vidcut_project::model::Clip;
-use vidcut_project::model::DynamicZoom;
-use vidcut_project::model::Effect;
-use vidcut_project::model::EffectKind;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::Glow;
-use vidcut_project::model::Picture;
-use vidcut_project::model::ZoomBox;
+use vidcut_project::model::{
+    Border, Clip, DynamicZoom, Effect, EffectKind, EffectValue, Glow, Picture, ZoomBox,
+};
 
 use super::controls::Chosen;
 use super::nodes::node_speed;
