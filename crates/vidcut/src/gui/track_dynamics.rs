@@ -7,12 +7,12 @@ use eframe::egui::{
 use egui_phosphor::regular::{PLUS, X};
 use serde::Serialize;
 use serde_json::{Value, json};
-use vidcut_core::compressor::{HOLD_MS, RELEASE_MS};
-use vidcut_core::dynamics::{
+use vidcut_project::compressor::{HOLD_MS, RELEASE_MS};
+use vidcut_project::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
-use vidcut_core::model::{
+use vidcut_project::model::{
     Bus, DynamicsUserPreset, Project, Sidechain, TrackDynamics, TrackFormat, TrackView,
 };
 

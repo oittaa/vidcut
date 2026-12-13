@@ -2,8 +2,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use vidcut_core::model::{Clip, Project};
-use vidcut_core::ops::{Edge, filmstrip};
+use vidcut_edit::ops::{Edge, filmstrip};
+use vidcut_project::model::{Clip, Project};
 
 use super::theme;
 use super::tiles::{self, TileKey};
@@ -56,7 +56,7 @@ impl TrimAnchor {
 }
 
 struct FadeBar<'a> {
-    x: &'a vidcut_core::model::Transition,
+    x: &'a vidcut_project::model::Transition,
     sound: bool,
     room: (i64, i64),
     roll: bool,
@@ -257,8 +257,8 @@ impl Workspace {
             mark(bottom, 3.0, if shift(Side::In) <= lo { stop } else { ok });
         }
         if let Some(x) = &fade {
-            let sound = vidcut_core::ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
-            let room = vidcut_core::ops::dissolve_room(p, &e.track.id(), e.at)
+            let sound = vidcut_edit::ops::sound_paired(p, x.from.as_deref(), x.to.as_deref());
+            let room = vidcut_edit::ops::dissolve_room(p, &e.track.id(), e.at)
                 .unwrap_or((x.before, x.after));
             let bar = FadeBar {
                 x,

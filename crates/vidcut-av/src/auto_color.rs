@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::Deserialize;
-use vidcut_core::auto_color::Neural;
+use vidcut_project::auto_color::Neural;
 
 use crate::compute::ops::{self, Act, Conv, Kernels, Ops, Res, Shape, View};
 use crate::compute::{self, Gpu};

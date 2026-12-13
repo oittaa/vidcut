@@ -12,12 +12,12 @@ mod suite {
     use super::super::gesture;
     use super::super::gesture::Preview;
     use super::super::{TimelineView, drag_moved_with};
-    use vidcut_core::model::Project;
-    use vidcut_core::model::Track;
+    use vidcut_project::model::Project;
+    use vidcut_project::model::Track;
 
     use super::super::tools;
 
-    use vidcut_core::model::{Clip, ClipAudio, TrackKind};
+    use vidcut_project::model::{Clip, ClipAudio, TrackKind};
 
     #[test]
     fn another_project_clears_what_the_timeline_held() {
@@ -73,9 +73,9 @@ mod suite {
             picture: None,
             compound: None,
             speed: None,
-            retime: vidcut_core::model::ClipRetime::Project,
+            retime: vidcut_project::model::ClipRetime::Project,
             color: None,
-            render_cache: vidcut_core::model::ClipCache::Auto,
+            render_cache: vidcut_project::model::ClipCache::Auto,
             link: None,
             linked_at: None,
             color_group: None,
@@ -101,12 +101,12 @@ mod suite {
             .into(),
             ..Track::new("A1", TrackKind::Audio)
         };
-        let tracks = vidcut_core::model::Tracks::from(vec![t]);
+        let tracks = vidcut_project::model::Tracks::from(vec![t]);
         assert_eq!(nearest_edit(tracks.at(0), 110, Side::Audio), Some(68));
     }
 
     fn project_with_audio_clip() -> Arc<Project> {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut p = Project::new(vidcut_project::model::Settings::default());
         p.tracks = vec![Track {
             clips: vec![clip("c1", 0, 100, true)].into(),
             ..Track::new("A1", TrackKind::Audio)
@@ -187,7 +187,7 @@ mod suite {
 
     #[test]
     fn auto_select_filters_nearest_edit_and_edit_points() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut p = Project::new(vidcut_project::model::Settings::default());
         let mut v1 = Track::new("V1", TrackKind::Video);
         v1.auto_select = false;
         v1.clips = vec![clip("c1", 0, 100, false)].into();
@@ -213,7 +213,7 @@ mod suite {
 
     #[test]
     fn track_toggle_plan_handles_single_and_all_video_and_audio_tracks() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut p = Project::new(vidcut_project::model::Settings::default());
         p.tracks = vec![
             Track::new("V1", TrackKind::Video),
             Track::new("V2", TrackKind::Video),
@@ -265,7 +265,7 @@ mod suite {
     #[test]
     fn timeline_options_round_trip_scrollbar_mode_and_offline_compare() {
         use super::super::Options;
-        use vidcut_core::request::{OfflineCompare, ScrollbarMode};
+        use vidcut_edit::request::{OfflineCompare, ScrollbarMode};
 
         let opts = Options {
             scrollbar_mode: ScrollbarMode::Filmstrip,
@@ -281,7 +281,7 @@ mod suite {
     #[test]
     fn timeline_options_default_and_round_trip_waveform_style() {
         use super::super::Options;
-        use vidcut_core::request::WaveformStyle;
+        use vidcut_edit::request::WaveformStyle;
 
         assert_eq!(Options::default().waveform_style, WaveformStyle::Spectral);
         for style in WaveformStyle::ALL {

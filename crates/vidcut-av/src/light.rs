@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vidcut_core::fingerprint::Origin;
-use vidcut_core::lru::ByBytes;
-use vidcut_core::model::{ColorSpace, Hdr, LightLevel};
-use vidcut_core::render::{Image, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{Image, VideoPiece};
+use vidcut_project::fingerprint::Origin;
+use vidcut_project::lru::ByBytes;
+use vidcut_project::model::{ColorSpace, Hdr, LightLevel};
+use vidcut_project::time::Rational;
 
 use crate::decode::{Input, VideoReader};
 use crate::error::{Error, Result};
@@ -1020,7 +1020,7 @@ fn origin(input: &Input, space: ColorSpace) -> Origin {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos() as i64);
-    let origin = vidcut_core::fingerprint::origin(path, size, mtime);
+    let origin = vidcut_project::fingerprint::origin(path, size, mtime);
     let origin = match input {
         Input::File { .. } => origin,
         Input::Sequence { first, rate, .. } => Origin {
@@ -1116,7 +1116,7 @@ impl Lights {
             .map(|d| d.join(format!("light-{}", origin.name)));
         let held = self.0.borrow().get(&origin).cloned();
         let known = held.or_else(|| {
-            let read = vidcut_core::disk_cache::read(file.as_ref()?)?;
+            let read = vidcut_project::disk_cache::read(file.as_ref()?)?;
             let a = Arc::new(from_bytes(origin.check(&read)?)?);
             self.0.borrow_mut().insert(origin.clone(), a.clone());
             Some(a)
@@ -1134,7 +1134,7 @@ impl Lights {
         let a = Arc::new(a);
         self.0.borrow_mut().insert(origin.clone(), a.clone());
         if let Some(f) = &file {
-            let _ = vidcut_core::disk_cache::write(f, &origin.stamp(&to_bytes(&a)));
+            let _ = vidcut_project::disk_cache::write(f, &origin.stamp(&to_bytes(&a)));
         }
         Ok(Some(a))
     }

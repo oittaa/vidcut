@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
-use vidcut_core::color_spaces::{self, Xy};
-use vidcut_core::model::{ColorSpace, Hdr, TimelineSpace};
+use vidcut_project::color_spaces::{self, Xy};
+use vidcut_project::model::{ColorSpace, Hdr, TimelineSpace};
 
 use crate::ffmpeg::{ffi, format, frame};
 

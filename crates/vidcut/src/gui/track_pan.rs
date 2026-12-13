@@ -1,7 +1,7 @@
 use eframe::egui::{self, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::fader::PAN;
-use vidcut_core::model::{Bus, Project, TrackView};
+use vidcut_project::fader::PAN;
+use vidcut_project::model::{Bus, Project, TrackView};
 
 use super::dialog;
 use super::theme;

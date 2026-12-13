@@ -274,7 +274,8 @@ impl Workspace {
                     let folders: BTreeSet<PathBuf> =
                         m.rows.iter().map(|r| r.folder.clone()).collect();
                     m.checked.retain(|f| folders.contains(f));
-                    m.current = open_project.map(|p| vidcut_core::dirs::canonical(&p).unwrap_or(p));
+                    m.current =
+                        open_project.map(|p| vidcut_project::dirs::canonical(&p).unwrap_or(p));
                 }
                 Err(e) => m.error = Some(e.message),
             }

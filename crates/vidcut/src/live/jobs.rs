@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 use vidcut_av::export::{
     AudioNote, Note, Progress, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
 };
-use vidcut_core::Error;
-use vidcut_core::editor::Copied;
-use vidcut_core::export::Rounded;
-use vidcut_core::export::color::ColorChoice;
-use vidcut_core::export::metadata::MetadataChoice;
+use vidcut_project::Error;
+use vidcut_project::export::Copied;
+use vidcut_project::export::Rounded;
+use vidcut_project::export::color::ColorChoice;
+use vidcut_project::export::metadata::MetadataChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,7 +28,7 @@ pub enum JobState {
 #[derive(Clone)]
 pub(crate) struct ExportControl {
     pub(crate) render: Arc<vidcut_av::export::RenderControl>,
-    pub(crate) latest_project: Arc<Mutex<Option<vidcut_core::Project>>>,
+    pub(crate) latest_project: Arc<Mutex<Option<vidcut_project::Project>>>,
     pub(crate) project_path: PathBuf,
     pub(crate) timeline: Option<String>,
 }
@@ -374,7 +374,7 @@ impl JobInfo {
         }
     }
 
-    pub(crate) fn ended(&mut self, result: &vidcut_core::Result<vidcut_core::Response>) {
+    pub(crate) fn ended(&mut self, result: &vidcut_project::Result<vidcut_edit::Response>) {
         if self.state != JobState::Queued {
             self.elapsed = self.active_elapsed();
         }
@@ -389,7 +389,7 @@ impl JobInfo {
                 self.result = Some(r.result.clone());
             }
             Err(e) => {
-                self.state = if e.code == vidcut_core::ErrorCode::Cancelled {
+                self.state = if e.code == vidcut_project::ErrorCode::Cancelled {
                     JobState::Cancelled
                 } else {
                     JobState::Failed

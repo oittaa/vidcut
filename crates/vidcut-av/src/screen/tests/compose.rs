@@ -3,11 +3,11 @@ use std::sync::Arc;
 use super::{assert_rgba, exr_split, offscreen_test_lock, placed_with_grade, read_rgba};
 
 fn render_comp_16(
-    comp: vidcut_core::model::Composition,
+    comp: vidcut_project::model::Composition,
     source: i64,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
     let on = super::super::offscreen().expect("offscreen");
     let pic = Arc::new(
@@ -19,7 +19,7 @@ fn render_comp_16(
         )
         .with_alpha_mode(AlphaMode::Straight),
     );
-    let placed = [vec![vidcut_core::render::Placed {
+    let placed = [vec![vidcut_plan::render::Placed {
         clip: "c1".into(),
         picture: Picture {
             composition: Some(comp),
@@ -69,7 +69,7 @@ fn flatten_transform_merge_preserves_out_of_frame_pixels_on_gpu() {
     if super::super::offscreen().is_err() {
         return;
     }
-    let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -108,7 +108,7 @@ fn flatten_transform_tracker_preserves_out_of_frame_pixels_on_gpu() {
     if super::super::offscreen().is_err() {
         return;
     }
-    let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -215,11 +215,11 @@ fn split_rgba_frame(
 
 fn render_text_plus_split(
     gpu: &super::super::Gpu,
-    color_type: vidcut_core::model::ColorType,
+    color_type: vidcut_project::model::ColorType,
     softness_on_fill: bool,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         Appearance, Composition, ImageEdges, ImageSampling, MappingLevel, Node, Picture,
         ShadingElement, TextPlus, TimelineSpace, Tool,
     };
@@ -289,7 +289,7 @@ fn render_text_plus_split(
 #[test]
 #[ignore]
 fn text_plus_image_fill_softness_on_fill_off_keeps_sharp_seam_with_identical_alpha() {
-    use vidcut_core::model::ColorType;
+    use vidcut_project::model::ColorType;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -334,7 +334,7 @@ fn text_plus_image_fill_softness_on_fill_off_keeps_sharp_seam_with_identical_alp
 #[test]
 #[ignore]
 fn text_plus_solid_and_gradient_are_invariant_to_softness_on_fill() {
-    use vidcut_core::model::ColorType;
+    use vidcut_project::model::ColorType;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -360,12 +360,12 @@ fn text_plus_solid_and_gradient_are_invariant_to_softness_on_fill() {
 fn render_comp_frame(
     gpu: &super::super::Gpu,
     frame: crate::ffmpeg::frame::Video,
-    comp: vidcut_core::model::Composition,
+    comp: vidcut_project::model::Composition,
     width: u32,
     height: u32,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
     let pic = Arc::new(
         crate::player::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
@@ -420,7 +420,7 @@ fn merge_two_and_three_edges_chains_match_composed_coordinates_on_gpu() {
     let Ok(on) = super::super::offscreen() else {
         return;
     };
-    let chain_comp = |edges: &[&str]| -> vidcut_core::model::Composition {
+    let chain_comp = |edges: &[&str]| -> vidcut_project::model::Composition {
         let mut nodes = vec![
             serde_json::json!({"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]}),
             serde_json::json!({"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]}),
@@ -530,7 +530,7 @@ fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
         ("mirror", [0.0020865, -0.0149914, 0.0, 1.0]),
     ];
     for (edge, want) in cases {
-        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
             "nodes": [
                 {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
                 {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -561,7 +561,7 @@ fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
             );
         }
     }
-    let folded_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let folded_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -615,7 +615,7 @@ fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu
     let Ok(on) = super::super::offscreen() else {
         return;
     };
-    let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -673,7 +673,7 @@ fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
     let pattern = || {
         let mut f =
             crate::ffmpeg::frame::Video::new(crate::ffmpeg::format::Pixel::GBRAPF32LE, 32, 32);
-        crate::screen::held::tag(&mut f, vidcut_core::model::TimelineSpace::Sdr);
+        crate::screen::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
         for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
             let stride = f.stride(plane);
             let data = f.data_mut(plane);
@@ -705,7 +705,7 @@ fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
         f
     };
     let run_merge = |angle: f64, filter: &str, window: &str| {
-        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
             "nodes": [
                 {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
                 {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
@@ -764,12 +764,12 @@ fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
 
 fn render_comp_at(
     gpu: &super::super::Gpu,
-    comp: vidcut_core::model::Composition,
+    comp: vidcut_project::model::Composition,
     (width, height): (u32, u32),
     source: i64,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
     let pic = Arc::new(
         crate::player::Picture::new(
@@ -888,7 +888,7 @@ fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
     let Ok(on) = super::super::offscreen() else {
         return;
     };
-    let map_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let map_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red"},
@@ -907,7 +907,7 @@ fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
     .unwrap();
     let mapped = render_comp_at(&on.gpu, map_comp, (64, 64), 0);
     assert!((read_rgba(&mapped, 50, 20)[0] - 0.5).abs() < 1e-5);
-    let bright_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let bright_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red"},
@@ -980,7 +980,7 @@ fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
         serde_json::json!({"channel": "red", "invert": true, "level": 0.5}),
     );
     assert!((inv - 0.15).abs() < 1e-4, "inv={inv}");
-    let soft_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let soft_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
             {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red", "soft_edge": 0.1},
@@ -1001,7 +1001,7 @@ fn background_gradient_stop_keyframes_render_interpolated_colors_on_gpu() {
     let Ok(on) = super::super::offscreen() else {
         return;
     };
-    let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {
                 "name": "Bg",
@@ -1047,7 +1047,7 @@ fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
     let Ok(on) = super::super::offscreen() else {
         return;
     };
-    let sized: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let sized: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {"name": "Bg", "tool": "background", "place": [0.0, 0.0], "top_left": [1.0, 0.0, 0.0, 1.0]},
             {
@@ -1067,7 +1067,7 @@ fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
     assert_rgba(read_rgba(&out, 8, 8), [0.0, 1.0, 0.0, 1.0]);
     assert_rgba(read_rgba(&out, 23, 8), [0.0, 1.0, 0.0, 1.0]);
     assert_rgba(read_rgba(&out, 24, 8), [1.0, 0.0, 0.0, 1.0]);
-    let par_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+    let par_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
             {
                 "name": "Bg",

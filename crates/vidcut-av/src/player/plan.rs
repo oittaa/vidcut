@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use vidcut_core::model::Retime;
-use vidcut_core::render::{Image, Placed, RenderPlan, Run, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{Image, Placed, RenderPlan, Run, VideoPiece};
+use vidcut_project::model::Retime;
+use vidcut_project::time::Rational;
 
 use crate::burn::FontSet;
 
@@ -23,7 +23,7 @@ type Layer = (
     Arc<str>,
     Pos,
     u32,
-    Option<(u64, Retime, vidcut_core::model::TimelineSpace)>,
+    Option<(u64, Retime, vidcut_project::model::TimelineSpace)>,
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,8 +228,8 @@ impl Plan {
     pub(crate) fn placed_at(
         &self,
         t: i64,
-        preview: &[(String, vidcut_core::model::Picture)],
-    ) -> Vec<Vec<vidcut_core::render::Placed>> {
+        preview: &[(String, vidcut_project::model::Picture)],
+    ) -> Vec<Vec<vidcut_plan::render::Placed>> {
         let (i, k) = self.locate(t);
         self.plan
             .video
@@ -238,12 +238,12 @@ impl Plan {
             .unwrap_or_default()
     }
 
-    pub(crate) fn scales_at(&self, t: i64) -> Vec<Option<vidcut_core::model::Sharpness>> {
+    pub(crate) fn scales_at(&self, t: i64) -> Vec<Option<vidcut_project::model::Sharpness>> {
         let (i, _) = self.locate(t);
         self.plan.video.get(i).map(scales_of).unwrap_or_default()
     }
 
-    pub(crate) fn upscales_at(&self, t: i64) -> Vec<vidcut_core::model::Upscale> {
+    pub(crate) fn upscales_at(&self, t: i64) -> Vec<vidcut_project::model::Upscale> {
         let (i, _) = self.locate(t);
         self.plan
             .video
@@ -252,7 +252,7 @@ impl Plan {
             .unwrap_or_default()
     }
 
-    pub(crate) fn retimes_at(&self, t: i64) -> Vec<vidcut_core::model::Retime> {
+    pub(crate) fn retimes_at(&self, t: i64) -> Vec<vidcut_project::model::Retime> {
         let (i, _) = self.locate(t);
         self.plan
             .video
@@ -313,13 +313,13 @@ impl Plan {
 
 pub(crate) fn previewed(
     placed: &[Placed],
-    preview: &[(String, vidcut_core::model::Picture)],
+    preview: &[(String, vidcut_project::model::Picture)],
 ) -> Vec<Placed> {
     placed
         .iter()
         .map(|p| match preview.iter().find(|(clip, _)| *clip == p.clip) {
             Some((_, picture)) => Placed {
-                picture: vidcut_core::model::working(picture.clone()),
+                picture: vidcut_project::model::working(picture.clone()),
                 ..p.clone()
             },
             None => p.clone(),
@@ -352,7 +352,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 .and_then(|r| serde_json::to_string(r).ok())
                 .map_or(String::new(), |s| format!("|raw:{s}"));
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
-                format!("|{}", vidcut_core::cube::stamp(lut))
+                format!("|{}", vidcut_project::cube::stamp(lut))
             });
             let mattes: Vec<_> = placed.iter().flat_map(|p| &p.mattes).collect();
             let lut = match mattes.is_empty() {
@@ -382,7 +382,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 format!("|{:?}", pictures())
             } else if upscale.ai() {
                 let detail =
-                    (!placed.is_empty()).then(|| vidcut_core::place::detail(placed).to_bits());
+                    (!placed.is_empty()).then(|| vidcut_plan::place::detail(placed).to_bits());
                 format!(
                     "|{:?}|{}x{}|{:?}|{detail:?}",
                     upscale.upscaler, plan.width, plan.height, plan.colors
@@ -417,7 +417,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             let luts: Vec<String> = piece
                 .lut_files()
                 .into_iter()
-                .map(vidcut_core::cube::stamp)
+                .map(vidcut_project::cube::stamp)
                 .collect();
             format!(
                 "flat|{}x{}|{:?}|{:?}|{:?}|{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}|{luts:?}",
@@ -469,7 +469,7 @@ pub(crate) fn frame_of(fps: Rational, sample: i64, rate: u32) -> i64 {
 pub(crate) fn placed_of(
     piece: &VideoPiece,
     k: i64,
-    preview: &[(String, vidcut_core::model::Picture)],
+    preview: &[(String, vidcut_project::model::Picture)],
 ) -> Vec<Vec<Placed>> {
     piece
         .layers()
@@ -485,7 +485,7 @@ pub(crate) fn placed_of(
         .collect()
 }
 
-pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_core::model::Sharpness>> {
+pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_project::model::Sharpness>> {
     piece
         .layers()
         .into_iter()
@@ -498,9 +498,9 @@ pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_core::model::Sh
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::{Picture, Retime, Upscale, Upscaler};
-    use vidcut_core::render::{Placed, RenderPlan, VideoPiece};
-    use vidcut_core::time::Rational;
+    use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
+    use vidcut_project::model::{Picture, Retime, Upscale, Upscaler};
+    use vidcut_project::time::Rational;
 
     use super::source_key;
 
@@ -521,7 +521,7 @@ mod tests {
             range: (0, 10),
             lead: 0,
             name: "keys".into(),
-            colors: vidcut_core::model::TimelineSpace::Sdr,
+            colors: vidcut_project::model::TimelineSpace::Sdr,
             output_colors: None,
             output_lut: None,
             timeline_grade: None,
@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn source_key_tracks_resize_filter_on_retimed_and_flat_pieces() {
-        use vidcut_core::model::ResizeFilter;
+        use vidcut_project::model::ResizeFilter;
 
         let off = Upscale::default();
         let retimed = piece(off, Retime::FrameBlend, 2.0, 0);
@@ -610,7 +610,7 @@ mod tests {
             excluded: false,
             timeline_grade: None,
             grade_from: 0,
-            grade_pace: vidcut_core::render::Pace::default(),
+            grade_pace: vidcut_plan::render::Pace::default(),
         };
         let mut sharper = plan();
         sharper.resize_filter = ResizeFilter::Sharper;
@@ -619,7 +619,7 @@ mod tests {
         assert_ne!(source_key(&retimed, &sharper), source_key(&retimed, &boxed));
         assert_ne!(source_key(&flat, &sharper), source_key(&flat, &boxed));
         let mut lettered = sharper.clone();
-        lettered.fonts = vec![vidcut_core::model::ProjectFont {
+        lettered.fonts = vec![vidcut_project::model::ProjectFont {
             path: "a.ttf".into(),
             size: 1,
             mtime_ns: 1,

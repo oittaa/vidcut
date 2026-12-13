@@ -96,7 +96,7 @@ fn parse_voices(value: &Value) -> Vec<VoiceEntry> {
 
 fn color_dot(ui: &mut egui::Ui, hex: Option<&str>) {
     let rgb = hex
-        .and_then(vidcut_core::subtitles::rgb)
+        .and_then(vidcut_project::subtitles::rgb)
         .unwrap_or([120, 120, 120]);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
     ui.painter().circle_filled(

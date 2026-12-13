@@ -144,8 +144,8 @@ impl Gpu {
         self.uuid
     }
 
-    pub fn encodes_with(&self, kind: vidcut_core::export::EncoderChoice) -> bool {
-        use vidcut_core::export::EncoderChoice as E;
+    pub fn encodes_with(&self, kind: vidcut_project::export::EncoderChoice) -> bool {
+        use vidcut_project::export::EncoderChoice as E;
         match kind {
             E::Auto | E::Cpu => true,
             E::Nvenc => self.pci_vendor == NVIDIA,
@@ -162,7 +162,7 @@ impl Gpu {
     }
 
     pub(crate) fn ran(&self, status: &crate::export::encode::EncoderStatus) -> bool {
-        use vidcut_core::export::EncoderChoice as E;
+        use vidcut_project::export::EncoderChoice as E;
         let Some(on) = status.device.as_deref() else {
             return status.kind == E::VideoToolbox;
         };

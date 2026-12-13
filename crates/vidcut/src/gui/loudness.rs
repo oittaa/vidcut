@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::json;
-use vidcut_core::loudness::{INTEGRATED_TOLERANCE, Reading, SHORT_LIMIT, TARGET};
-use vidcut_core::model::LoudnessScale;
+use vidcut_project::loudness::{INTEGRATED_TOLERANCE, Reading, SHORT_LIMIT, TARGET};
+use vidcut_project::model::LoudnessScale;
 
 use super::theme;
 use super::workspace::Workspace;

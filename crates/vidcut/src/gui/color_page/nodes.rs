@@ -16,21 +16,21 @@ use serde_json::json;
 use std::time::Instant;
 use vidcut_av::screen::ShotsOf;
 use vidcut_av::screen::ShotsWanted;
-use vidcut_core::model::Grade;
-use vidcut_core::model::GradeNode;
-use vidcut_core::model::Project;
-use vidcut_core::model::QualifierMode;
-use vidcut_core::model::QualifierPickOp;
-use vidcut_core::model::WindowKind;
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::ops::grade::taken_out;
-use vidcut_core::ops::grade_mattes;
-use vidcut_core::request::GradeAdd;
-use vidcut_core::request::GradeLevel;
-use vidcut_core::request::GradePalette;
-use vidcut_core::request::Page;
-use vidcut_core::shortcuts::Action;
-use vidcut_core::shortcuts::Panel;
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::ops::grade::taken_out;
+use vidcut_edit::ops::grade_mattes;
+use vidcut_edit::request::GradeAdd;
+use vidcut_edit::request::GradeLevel;
+use vidcut_edit::request::GradePalette;
+use vidcut_edit::request::Page;
+use vidcut_project::model::Grade;
+use vidcut_project::model::GradeNode;
+use vidcut_project::model::Project;
+use vidcut_project::model::QualifierMode;
+use vidcut_project::model::QualifierPickOp;
+use vidcut_project::model::WindowKind;
+use vidcut_project::shortcuts::Action;
+use vidcut_project::shortcuts::Panel;
 
 use super::graph::{connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires};
 use super::model::{
@@ -96,7 +96,7 @@ impl Workspace {
             return;
         }
         let base = key.and_then(|(of, n)| {
-            let copied = vidcut_core::ops::grade::copy(self.project()?, &of, n).ok()?;
+            let copied = vidcut_edit::ops::grade::copy(self.project()?, &of, n).ok()?;
             Some(((of, n), copied))
         });
         self.effects_page.ripple_base = base;
@@ -134,7 +134,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let peers = vidcut_core::ops::color_groups::peers(p, clip).ok()?;
+        let peers = vidcut_edit::ops::color_groups::peers(p, clip).ok()?;
         (!peers.is_empty()).then(|| {
             json!({
                 "clip": clip, "layer": layer, "node": n,
@@ -160,7 +160,7 @@ impl Workspace {
 
     pub(super) fn select_added(&mut self, g: &Grade, add: GradeAdd, node: Option<u32>) {
         let frame = self.project().map_or([0.0; 2], Project::frame_size);
-        let Some(n) = vidcut_core::ops::grade::added_number(g, add, node, frame) else {
+        let Some(n) = vidcut_edit::ops::grade::added_number(g, add, node, frame) else {
             return;
         };
         self.effects_page.pick_grade(vec![n], false);
@@ -377,7 +377,7 @@ impl Workspace {
             }
         }
         if struck(Action::AddStaticKeyframe) {
-            self.add_grade_key(vidcut_core::model::GradeKeyKind::Static);
+            self.add_grade_key(vidcut_project::model::GradeKeyKind::Static);
         }
         if struck(Action::GrabStill) {
             self.grab_still();
@@ -627,7 +627,7 @@ impl Workspace {
             Dropped::Copy(Port::Node(a), Port::Node(b)) => {
                 let copied = self
                     .project()
-                    .map(|p| vidcut_core::ops::grade::copy(p, of, a));
+                    .map(|p| vidcut_edit::ops::grade::copy(p, of, a));
                 if let Some(Ok(copied)) = copied {
                     let mut more = copied.reply("settings");
                     more["node"] = json!(b);

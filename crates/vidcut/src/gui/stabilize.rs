@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align, Layout};
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{Project, Stabilization, StabilizeMode, Stabilizing};
+use vidcut_project::model::{Project, Stabilization, StabilizeMode, Stabilizing};
 
 use super::dialog;
 use super::inspector::{label, switched_group};
@@ -27,7 +27,7 @@ fn of(p: &Project, id: &str) -> Stabilization {
 fn takes(p: &Project, id: &str) -> bool {
     p.find_clip(id).is_some_and(|(ti, ci)| {
         let c = p.tracks.at(ti).clips.at(ci);
-        vidcut_core::ops::picture::steadies(p, ti, c).is_ok()
+        vidcut_edit::ops::picture::steadies(p, ti, c).is_ok()
     })
 }
 

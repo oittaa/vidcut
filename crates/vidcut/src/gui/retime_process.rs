@@ -1,5 +1,5 @@
 use serde_json::json;
-use vidcut_core::model::{ClipRetime, ProjectRetime, Retime};
+use vidcut_project::model::{ClipRetime, ProjectRetime, Retime};
 
 use super::workspace::Workspace;
 

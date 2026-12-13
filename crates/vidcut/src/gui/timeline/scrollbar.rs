@@ -2,8 +2,8 @@ use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, Painter, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use vidcut_core::model::{Clip, Project, TrackKind};
-use vidcut_core::request::{Page, ScrollbarMode};
+use vidcut_edit::request::{Page, ScrollbarMode};
+use vidcut_project::model::{Clip, Project, TrackKind};
 
 use super::edit_points::ZOOM;
 use super::geometry::Scale;

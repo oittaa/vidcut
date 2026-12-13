@@ -1,7 +1,7 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::request::Page;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::request::Page;
+use vidcut_project::shortcuts::Action;
 
 use super::workspace::Workspace;
 
@@ -47,7 +47,7 @@ impl Workspace {
             let auto_select = self.effects_page.page == Page::Edit;
             if let Some(p) = self.project()
                 && let Ok(data) =
-                    vidcut_core::ops::copy_ranges_on(p, &self.snap.selection.ranges, auto_select)
+                    vidcut_edit::ops::copy_ranges_on(p, &self.snap.selection.ranges, auto_select)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -74,7 +74,7 @@ impl Workspace {
         }
         if let Some((a, b)) = self.in_out_range() {
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_core::ops::copy_range_on(p, a, b, true)
+                && let Ok(data) = vidcut_edit::ops::copy_range_on(p, a, b, true)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -93,7 +93,7 @@ impl Workspace {
         if !self.snap.selection.clips.is_empty() {
             let clips = self.snap.selection.clips.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_core::ops::copy_clips(p, &clips)
+                && let Ok(data) = vidcut_edit::ops::copy_clips(p, &clips)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -107,7 +107,7 @@ impl Workspace {
         } else if !self.snap.selection.cues.is_empty() {
             let cues = self.snap.selection.cues.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = vidcut_core::ops::subtitles::copy_cues(p, &cues)
+                && let Ok(data) = vidcut_edit::ops::subtitles::copy_cues(p, &cues)
             {
                 ctx.copy_text(json!(data).to_string());
             }

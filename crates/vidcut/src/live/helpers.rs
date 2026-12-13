@@ -8,22 +8,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Request;
-use vidcut_core::Response;
-use vidcut_core::Result;
-use vidcut_core::lru::Uncapped;
-use vidcut_core::model::Format;
-use vidcut_core::model::Title;
-use vidcut_core::model::TrackView;
-use vidcut_core::render;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render::ducking::Unmeasured;
-use vidcut_core::time::Keyword;
-use vidcut_core::time::TimeContext;
-use vidcut_core::time::TimeSpec;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_edit::Response;
+use vidcut_plan::render;
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::lru::Uncapped;
+use vidcut_project::model::Format;
+use vidcut_project::model::Title;
+use vidcut_project::model::TrackView;
+use vidcut_project::time::Keyword;
+use vidcut_project::time::TimeContext;
+use vidcut_project::time::TimeSpec;
 
 use super::project;
 use super::*;
@@ -153,7 +153,7 @@ pub(super) fn scroll_by(piece: &mut render::VideoPiece, title: &Title, off: i64)
 }
 
 pub(crate) fn runs_long(r: &Request) -> bool {
-    use vidcut_core::model::AngleSync;
+    use vidcut_project::model::AngleSync;
     match r {
         Request::ProxyGenerate { .. }
         | Request::SubtitlesTranscribe { .. }
@@ -217,7 +217,7 @@ pub(super) fn fetches(r: &Request) -> bool {
         | Request::EditDissolve { download: true, .. }
         | Request::EditTransition { download: true, .. }
         | Request::SpeedSet { download: true, .. }
-        | Request::ProjectSet(vidcut_core::request::ProjectSet { download: true, .. }) => true,
+        | Request::ProjectSet(vidcut_edit::request::ProjectSet { download: true, .. }) => true,
         Request::Apply { commands, .. } => commands.iter().any(fetches),
         _ => false,
     }
@@ -238,7 +238,7 @@ pub(super) fn no_project() -> Error {
 
 pub(super) fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
     let (_, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
-    Some(vidcut_core::nesting::end_of(sheet.tracks))
+    Some(vidcut_project::nesting::end_of(sheet.tracks))
 }
 
 pub(super) fn request_opens_timeline(r: &Request) -> bool {
@@ -269,7 +269,7 @@ pub(super) fn source_needs_refresh(
         || prev.flat_settings() != now.flat_settings()
 }
 
-pub(super) fn grade_follows_any(g: &vidcut_core::model::Grade, targets: &HashSet<&str>) -> bool {
+pub(super) fn grade_follows_any(g: &vidcut_project::model::Grade, targets: &HashSet<&str>) -> bool {
     g.every_node().any(|n| {
         n.windows.iter().any(|w| {
             w.follow
@@ -282,7 +282,7 @@ pub(super) fn grade_follows_any(g: &vidcut_core::model::Grade, targets: &HashSet
 
 pub(super) fn clip_follows_any(
     p: &Project,
-    c: &vidcut_core::model::Clip,
+    c: &vidcut_project::model::Clip,
     targets: &HashSet<&str>,
 ) -> bool {
     let own = c.picture.as_deref().is_some_and(|pic| {
@@ -307,7 +307,7 @@ pub(super) fn clip_follows_any(
                 .as_ref()
                 .is_some_and(|g| grade_follows_any(g, targets))
     });
-    let group = vidcut_core::grade::acting(p, c).is_some_and(|g| {
+    let group = vidcut_project::grade::acting(p, c).is_some_and(|g| {
         [&g.pre, &g.post]
             .into_iter()
             .flatten()
@@ -316,7 +316,7 @@ pub(super) fn clip_follows_any(
     own || group
 }
 
-pub(super) fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
+pub(super) fn sanitize_picture_masks(pic: &mut vidcut_project::model::Picture) {
     for g in [pic.grade.as_mut(), pic.pre_clip_grade.as_mut()]
         .into_iter()
         .flatten()
@@ -326,16 +326,19 @@ pub(super) fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
                 for v in m
                     .maps
                     .iter_mut()
-                    .filter(|v| !v.name.is_empty() && !vidcut_core::masks::has(&v.name))
+                    .filter(|v| !v.name.is_empty() && !vidcut_project::masks::has(&v.name))
                 {
-                    v.name = vidcut_core::masks::UNMADE.to_string();
+                    v.name = vidcut_project::masks::UNMADE.to_string();
                 }
             }
         });
     }
 }
 
-pub(super) fn transition_cut(t: TrackView<'_>, tr: &vidcut_core::model::Transition) -> Option<i64> {
+pub(super) fn transition_cut(
+    t: TrackView<'_>,
+    tr: &vidcut_project::model::Transition,
+) -> Option<i64> {
     let find = |id: &Option<String>| id.as_deref().and_then(|id| t.clip(id));
     match (find(&tr.from), find(&tr.to)) {
         (Some(f), Some(g)) => (g.start == f.end()).then_some(f.end()),
@@ -376,7 +379,7 @@ pub(super) fn expand_free_title_span(
 
 pub(super) fn expand_clip_span(
     t: TrackView<'_>,
-    c: &vidcut_core::model::Clip,
+    c: &vidcut_project::model::Clip,
     span: &mut Option<(i64, i64)>,
 ) {
     let mut lo = c.start;
@@ -437,15 +440,15 @@ pub(crate) fn apply_post_roll(plan: &mut RenderPlan, enabled: bool, secs: f64) {
 
 pub(super) fn patch_preview_plan(
     base: &mut TimelineBase,
-    free_pictures: &[(String, vidcut_core::model::Picture)],
+    free_pictures: &[(String, vidcut_project::model::Picture)],
     title_preview: Option<&(String, Title)>,
     free_title: Option<&FreeTitle>,
     post: impl FnOnce(
         Vec<render::VideoPiece>,
-        vidcut_core::model::TimelineSpace,
+        vidcut_project::model::TimelineSpace,
     ) -> Vec<render::VideoPiece>,
 ) -> Result<Option<RenderPlan>> {
-    if base.prepared.settings.render_cache != vidcut_core::model::RenderCache::Off {
+    if base.prepared.settings.render_cache != vidcut_project::model::RenderCache::Off {
         return Ok(None);
     }
     let end = base.plan.frames;
@@ -460,7 +463,7 @@ pub(super) fn patch_preview_plan(
             loop {
                 let mut added = false;
                 for t in &base.prepared.tracks {
-                    if t.kind != vidcut_core::model::TrackKind::Video {
+                    if t.kind != vidcut_project::model::TrackKind::Video {
                         continue;
                     }
                     for c in &t.clips {
@@ -495,7 +498,7 @@ pub(super) fn patch_preview_plan(
         }
         if !targets.is_empty() {
             for t in &base.prepared.tracks {
-                if t.kind != vidcut_core::model::TrackKind::Video {
+                if t.kind != vidcut_project::model::TrackKind::Video {
                     continue;
                 }
                 for c in &t.clips {
@@ -529,7 +532,8 @@ pub(super) fn patch_preview_plan(
         saved_title = Some((ti, ci, prev));
     }
     let mut scrolled: Option<(Title, (i64, i64), i64)> = None;
-    let mut added_free: Option<(String, String, Vec<String>, vidcut_core::model::NextIds)> = None;
+    let mut added_free: Option<(String, String, Vec<String>, vidcut_project::model::NextIds)> =
+        None;
     let mut exceeds_end = false;
     if let Some(FreeTitle {
         title,
@@ -540,9 +544,9 @@ pub(super) fn patch_preview_plan(
     {
         let prev_tracks: Vec<String> = base.prepared.tracks.iter().map(|t| t.id.clone()).collect();
         let prev_next_id = base.prepared.next_id.clone();
-        let len = vidcut_core::ops::titles::default_length(&base.prepared);
+        let len = vidcut_edit::ops::titles::default_length(&base.prepared);
         if let Ok((id, track)) =
-            vidcut_core::ops::titles::add(&mut base.prepared, None, *at, len, title, None, *gap)
+            vidcut_edit::ops::titles::add(&mut base.prepared, None, *at, len, title, None, *gap)
         {
             if let Some(c) = base.prepared.clip(&id) {
                 let (cs, ce) = (c.start, c.end());
@@ -638,7 +642,7 @@ pub(crate) fn render_cache(
 }
 
 pub(super) fn cancelled() -> Error {
-    Error::new(vidcut_core::ErrorCode::Cancelled, "cancelled")
+    Error::new(vidcut_project::ErrorCode::Cancelled, "cancelled")
 }
 
 pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
@@ -672,9 +676,9 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
     } = &mut envelope.request
         && let Ok((a, b)) = context.range(range)
     {
-        *range = vidcut_core::time::RangeSpec {
+        *range = vidcut_project::time::RangeSpec {
             start: TimeSpec::Frames(a),
-            end: vidcut_core::time::RangeEnd::At(TimeSpec::Frames(b)),
+            end: vidcut_project::time::RangeEnd::At(TimeSpec::Frames(b)),
         };
     }
     if let Request::SubtitlesTimeWords {
@@ -682,8 +686,8 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
     } = &mut envelope.request
     {
         match cues {
-            vidcut_core::request::OneOrMany::One(c) => bind_cue(c, context),
-            vidcut_core::request::OneOrMany::Many(cs) => {
+            vidcut_edit::request::OneOrMany::One(c) => bind_cue(c, context),
+            vidcut_edit::request::OneOrMany::Many(cs) => {
                 for c in cs {
                     bind_cue(c, context);
                 }
@@ -758,7 +762,7 @@ pub(super) fn folder_notice(result: &Value) -> String {
     let skipped: Vec<&Value> = result["skipped"].as_array().into_iter().flatten().collect();
     let (others, unread): (Vec<&Value>, Vec<&Value>) = skipped
         .iter()
-        .partition(|s| s["why"] == vidcut_core::folder::NOT_MEDIA);
+        .partition(|s| s["why"] == vidcut_project::folder::NOT_MEDIA);
     match others.len() {
         0 => {}
         1 => text.push_str(&format!(
@@ -813,7 +817,7 @@ pub(super) struct DuckHeardUpdate {
 }
 
 pub(super) fn trim_duck_kept(
-    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_plan::render::ducking::Measured>,
     active: &HashSet<crate::env::MeasureKey>,
     limit: usize,
 ) {
@@ -825,11 +829,11 @@ pub(super) fn trim_duck_kept(
 pub(super) fn apply_duck_heard(
     measuring: &mut HashSet<Unmeasured>,
     failed: &mut HashSet<Unmeasured>,
-    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_plan::render::ducking::Measured>,
     measured: Vec<Unmeasured>,
     got: Vec<(
         crate::env::MeasureKey,
-        vidcut_core::render::ducking::Measured,
+        vidcut_plan::render::ducking::Measured,
     )>,
     error: Option<String>,
     failed_ids: Vec<Unmeasured>,

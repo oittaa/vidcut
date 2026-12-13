@@ -1,8 +1,8 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use serde_json::json;
-use vidcut_core::model::{Clip, Project, TakeSource, Takes};
-use vidcut_core::request::Page;
+use vidcut_edit::request::Page;
+use vidcut_project::model::{Clip, Project, TakeSource, Takes};
 
 use super::Layout;
 use crate::gui::theme;
@@ -82,7 +82,7 @@ impl Workspace {
         };
         let one = one.filter(|_| edit);
         let able = (one.as_ref()).is_some_and(|c| {
-            (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok())
+            (self.project()).is_some_and(|p| vidcut_edit::ops::takes::able(p, c).is_ok())
         });
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))

@@ -4,9 +4,10 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
-use vidcut_core::model::{Clip, TrackView};
 use vidcut_core::store::FileId;
-use vidcut_core::{Editor, Envelope, Store};
+use vidcut_core::{Editor, Store};
+use vidcut_edit::Envelope;
+use vidcut_project::model::{Clip, TrackView};
 
 const ROUNDS: usize = 9;
 const STEP: i64 = 12;
@@ -36,7 +37,7 @@ impl Open {
             },
         );
         let whole = start.elapsed().as_secs_f64() * 1000.0;
-        let wrong = |e: vidcut_core::Error| anyhow!("{method}: {}", e.message);
+        let wrong = |e: vidcut_project::Error| anyhow!("{method}: {}", e.message);
         let out = out.map_err(wrong)?;
         out.result.map_err(wrong)?;
         out.saved.context("nothing was saved")?.map_err(wrong)?;
@@ -45,7 +46,7 @@ impl Open {
 }
 
 pub fn time(project: &Path) -> Result<()> {
-    let wrong = |e: vidcut_core::Error| anyhow!(e.message);
+    let wrong = |e: vidcut_project::Error| anyhow!(e.message);
     let store = Store::open(project).map_err(wrong)?;
     let (mut id, mut version) = (None, None);
     let editor = store.load_live(&mut id, &mut version).map_err(wrong)?;

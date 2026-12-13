@@ -1,13 +1,13 @@
-use vidcut_core::grade::{
+use vidcut_project::grade::{
     Key, KeyFold, MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, MATTE_RADIUS_STEP, Masking,
     Qualifying, key_blur_spread,
 };
-use vidcut_core::model::{
+use vidcut_project::model::{
     KeyOutput, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MorphMode, MorphShape,
     QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE, QUALIFIER_LUMA,
     QUALIFIER_SAT_SCALE, Qualifier, QualifierMode,
 };
-use vidcut_core::window_key::{
+use vidcut_project::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
 };
 
@@ -119,8 +119,8 @@ pub(super) fn matte_map(spot: &Spot, transform: Option<&MatteTransform>) -> [f64
         Some(tr) => {
             let [a, b, e, c, d, f, g, k] = spot.matte_free;
             let px_to_frame = [w * a, w * b, w * e, h * c, h * d, h * f, g, k];
-            let sized = vidcut_core::place::sized_back(&tr.as_sizing(), (w, h));
-            let m = vidcut_core::place::chain(&px_to_frame, &sized);
+            let sized = vidcut_plan::place::sized_back(&tr.as_sizing(), (w, h));
+            let m = vidcut_plan::place::chain(&px_to_frame, &sized);
             [m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], 1.0]
         }
     }
@@ -578,7 +578,7 @@ pub(super) fn key_qualify_into(
                 2.0,
                 f64::from(q.space_3d.code()),
                 f64::from(count),
-                flag(q.mode_3d == vidcut_core::model::Qualifier3dMode::Luma),
+                flag(q.mode_3d == vidcut_project::model::Qualifier3dMode::Luma),
                 data,
             )
         }
@@ -656,7 +656,7 @@ pub(super) fn mask_into(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let maps: Vec<_> = (masking.maps.iter())
-        .filter_map(|name| vidcut_core::masks::get(name))
+        .filter_map(|name| vidcut_project::masks::get(name))
         .collect();
     let mut cells: Vec<u8> = maps
         .iter()

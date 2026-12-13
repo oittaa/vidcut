@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use vidcut_core::catalog::{self, File};
+use vidcut_project::catalog::{self, File};
 
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
@@ -351,7 +351,7 @@ fn held_to_pixels(w: u32, h: u32, held: &crate::screen::held::Held) -> Result<Ve
 }
 
 pub struct Run<'a> {
-    pub plan: &'a vidcut_core::render::RenderPlan,
+    pub plan: &'a vidcut_plan::render::RenderPlan,
     pub source: &'a Path,
     pub at: i64,
     pub backward: bool,
@@ -487,7 +487,7 @@ pub struct Pictures {
 
 impl Pictures {
     pub fn read(
-        plan: &vidcut_core::render::RenderPlan,
+        plan: &vidcut_plan::render::RenderPlan,
         (from, to): (i64, i64),
         decoder: Option<&crate::hw::GpuDecoder>,
     ) -> Result<Self> {
@@ -502,7 +502,7 @@ impl Pictures {
     }
 
     fn read_held(
-        plan: &vidcut_core::render::RenderPlan,
+        plan: &vidcut_plan::render::RenderPlan,
         (from, to): (i64, i64),
         decoder: Option<&crate::hw::GpuDecoder>,
     ) -> Result<Self> {

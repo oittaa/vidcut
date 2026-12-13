@@ -7,7 +7,7 @@ use egui_phosphor::regular as icon;
 use serde::Serialize;
 use serde_json::json;
 use vidcut_av::screen::scope::marks;
-use vidcut_core::preferences::{
+use vidcut_project::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
     VectorscopeTone, WaveformMode,
 };

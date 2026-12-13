@@ -5,13 +5,13 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
-use vidcut_core::ops::implied::retimed;
-use vidcut_core::request::{
+use vidcut_edit::ops::implied::retimed;
+use vidcut_edit::request::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
-use vidcut_core::shortcuts::Action;
-use vidcut_core::time::{Rational, parse_frame_number};
+use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
+use vidcut_project::shortcuts::Action;
+use vidcut_project::time::{Rational, parse_frame_number};
 
 use super::pool::elide;
 use super::row::Row;
@@ -29,10 +29,10 @@ fn paint_viewer_background(
     ui: &egui::Ui,
     painter: &egui::Painter,
     picture: Rect,
-    background: vidcut_core::request::ViewerBackground,
+    background: vidcut_edit::request::ViewerBackground,
     checker_tex: &mut Option<egui::TextureHandle>,
 ) {
-    use vidcut_core::request::ViewerBackground;
+    use vidcut_edit::request::ViewerBackground;
     match background {
         ViewerBackground::Black => {
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
@@ -78,9 +78,9 @@ fn cell_piece(
     painter: &egui::Painter,
     picture: Rect,
     p: &Project,
-    m: &vidcut_core::model::Media,
+    m: &vidcut_project::model::Media,
     frame: Option<f64>,
-) -> Option<vidcut_core::render::VideoPiece> {
+) -> Option<vidcut_plan::render::VideoPiece> {
     if m.info.video.is_none() {
         painter.text(
             picture.center(),
@@ -92,8 +92,8 @@ fn cell_piece(
         return None;
     }
     Some(match frame {
-        Some(frame) => vidcut_core::render::media_frame_at(p, m, frame),
-        None => vidcut_core::render::VideoPiece::black(1),
+        Some(frame) => vidcut_plan::render::media_frame_at(p, m, frame),
+        None => vidcut_plan::render::VideoPiece::black(1),
     })
 }
 
@@ -517,7 +517,7 @@ impl Workspace {
                     ui.add(egui::Label::new(title).truncate())
                 }
                 Header::OfflineRef => {
-                    let on = ws.offline_ref.compare != vidcut_core::request::OfflineCompare::Off;
+                    let on = ws.offline_ref.compare != vidcut_edit::request::OfflineCompare::Off;
                     ui.menu_button(
                         match on {
                             true => RichText::new("Offline").color(theme::colors().accent),
@@ -549,7 +549,7 @@ impl Workspace {
                                 ui.close();
                             }
                             ui.separator();
-                            for style in vidcut_core::model::WipeStyle::ALL {
+                            for style in vidcut_project::model::WipeStyle::ALL {
                                 if ui
                                     .radio(ws.gallery.wipe.style == style, style.label())
                                     .clicked()
@@ -585,7 +585,7 @@ impl Workspace {
                                 ui.close();
                             }
                             ui.separator();
-                            for m in vidcut_core::model::SplitScreenMode::ALL {
+                            for m in vidcut_project::model::SplitScreenMode::ALL {
                                 if ui
                                     .radio(ws.gallery.split_screen_mode == m, m.label())
                                     .clicked()
@@ -832,7 +832,7 @@ impl Workspace {
             && let Some(k) = self.snap.open_compound()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            use vidcut_core::ops::compound::{host_span, marked};
+            use vidcut_edit::ops::compound::{host_span, marked};
             let (a, b) = host_span(&p, k, marked(&p, k));
             let (id, name) = (k.id.clone(), k.name.clone());
             self.start_compound_drag((&id, false), &name, b - a, press);
@@ -842,7 +842,7 @@ impl Workspace {
             && let Some(p) = self.project_shared()
             && let Some(t) = self.snap.open_source_timeline()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            && let Ok(len) = vidcut_core::ops::nested::placeable(&p, &t.id)
+            && let Ok(len) = vidcut_edit::ops::nested::placeable(&p, &t.id)
         {
             let (id, name) = (t.id.clone(), t.name.clone());
             self.start_compound_drag((&id, true), &name, len, press);
@@ -1441,7 +1441,7 @@ impl Workspace {
         );
         painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
         let Ok(plan) =
-            vidcut_core::render::flatten_video_in_colors(p, at, at + 1, self.timeline_colors())
+            vidcut_plan::render::flatten_video_in_colors(p, at, at + 1, self.timeline_colors())
         else {
             return;
         };
@@ -1470,7 +1470,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
-        p: &vidcut_core::model::Project,
+        p: &vidcut_project::model::Project,
         track: &str,
         mode: TwoUpMode,
         cells: &[(i64, &str)],
@@ -1516,7 +1516,7 @@ impl Workspace {
                 );
                 continue;
             };
-            let piece = vidcut_core::render::clip_frame(p, &c.id, frame).ok();
+            let piece = vidcut_plan::render::clip_frame(p, &c.id, frame).ok();
             if let Some(piece) = piece {
                 let size = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
                 let got = players.show(i, p, colors, &piece, speed);
@@ -1713,7 +1713,7 @@ impl Workspace {
             };
             let at = |f: i64| base + if on_tape { p.tape_frame(m, f) } else { f };
             let per = match on_tape {
-                true => vidcut_core::render::per_frame(m, p.settings.fps, p.fps()),
+                true => vidcut_plan::render::per_frame(m, p.settings.fps, p.fps()),
                 false => Rational::ONE,
             };
             let len = p.clip_frames(m);
@@ -2422,7 +2422,7 @@ impl Workspace {
     }
 
     pub(super) fn safe_area_menu(&mut self, ui: &mut egui::Ui) {
-        use vidcut_core::preferences::Framing;
+        use vidcut_project::preferences::Framing;
         let g = &self.snap.guides;
         ui.label(RichText::new("Social Media").weak());
         for (label, framing) in [
@@ -2808,15 +2808,19 @@ fn tape_mark(pointer: i64, end: i64, is_in: bool) -> i64 {
     }
 }
 
-fn paint_guides(painter: &egui::Painter, picture: Rect, guides: &vidcut_core::preferences::Guides) {
-    let Some(o) = guides.overlay(vidcut_core::preferences::GuideBox::from_size(
+fn paint_guides(
+    painter: &egui::Painter,
+    picture: Rect,
+    guides: &vidcut_project::preferences::Guides,
+) {
+    let Some(o) = guides.overlay(vidcut_project::preferences::GuideBox::from_size(
         picture.width(),
         picture.height(),
     )) else {
         return;
     };
     let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 180));
-    let to_rect = |b: vidcut_core::preferences::GuideBox| {
+    let to_rect = |b: vidcut_project::preferences::GuideBox| {
         Rect::from_min_size(
             pos2(picture.min.x + b.x, picture.min.y + b.y),
             vec2(b.w, b.h),

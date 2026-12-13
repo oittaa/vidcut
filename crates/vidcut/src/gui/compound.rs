@@ -1,7 +1,7 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_core::model::{AngleSync, MulticamAudio, Settings};
-use vidcut_core::time::{Rational, TimeSpec, format_timecode};
+use vidcut_project::model::{AngleSync, MulticamAudio, Settings};
+use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 use super::export::Ask;
 use super::workspace::Workspace;
@@ -348,7 +348,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::time::Rational;
+    use vidcut_project::time::Rational;
 
     use super::parse_start_tc;
 

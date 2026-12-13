@@ -3,15 +3,15 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::analysis::{self, SilenceSettings};
-use crate::error::{Error, Result};
-use crate::model::{Clip, Clips, Marks, Media, Project, TrackKind};
-use crate::ops::{self};
 use crate::otio;
-use crate::request::{Detect, Request};
-use crate::time::{TimeSpec, format_timecode, now_ms};
-use crate::transcript::{self};
 use crate::transcripts;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{Detect, Request};
+use vidcut_project::analysis::{self, SilenceSettings};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Clip, Clips, Marks, Media, Project, TrackKind};
+use vidcut_project::time::{TimeSpec, format_timecode, now_ms};
+use vidcut_project::transcript::{self};
 
 use super::import::automation_pick;
 use super::media::{raw_get_clip, raw_target};
@@ -74,15 +74,15 @@ pub fn query(
             full_extents,
             group,
         } => {
-            json!(crate::multicam::layout(
+            json!(vidcut_edit::multicam::layout(
                 p,
                 env,
                 &media.to_vec(),
                 *sync,
                 *full_extents,
                 match group {
-                    true => crate::analysis::Listen::EveryChannel,
-                    false => crate::analysis::Listen::FirstChannel,
+                    true => vidcut_project::analysis::Listen::EveryChannel,
+                    false => vidcut_project::analysis::Listen::FirstChannel,
                 }
             )?)
         }
@@ -90,7 +90,7 @@ pub fn query(
             json!(
                 p.groups
                     .iter()
-                    .map(|g| crate::multicam::group_json(p, g))
+                    .map(|g| vidcut_edit::multicam::group_json(p, g))
                     .collect::<Vec<_>>()
             )
         }
@@ -99,7 +99,7 @@ pub fn query(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            json!(crate::multicam::sync_rows(
+            json!(vidcut_edit::multicam::sync_rows(
                 p,
                 bin.as_deref().unwrap_or_default(),
                 need(at, "at")?
@@ -146,7 +146,7 @@ pub fn query(
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
                     if ops::motion::takes(c) {
-                        let clock = crate::pace::FileClock::of(p, c);
+                        let clock = vidcut_project::pace::FileClock::of(p, c);
                         v["file_frame"] = json!(clock.frame(c.content_at(at)));
                     }
                     v
@@ -182,7 +182,7 @@ pub fn query(
         }
         Request::TimelineEditPoints {} => {
             let points = p
-                .track(crate::model::MAIN)
+                .track(vidcut_project::model::MAIN)
                 .map(|t| t.edit_points())
                 .unwrap_or_default();
             json!(
@@ -208,7 +208,7 @@ pub fn query(
                     if t.position_lock {
                         v["position_lock"] = json!(true);
                     }
-                    if t.kind == crate::model::TrackKind::Video {
+                    if t.kind == vidcut_project::model::TrackKind::Video {
                         v["video_enabled"] = json!(t.video_enabled);
                         v["render_cache"] = json!(t.render_cache);
                     } else {
@@ -406,7 +406,7 @@ pub fn query(
                             "start_tc": tc(c.start),
                             "end_tc": tc(c.end()),
                             "enabled": c.enabled,
-                            "generator": crate::generators::shown(g),
+                            "generator": vidcut_project::generators::shown(g),
                         }))
                     })
                     .collect::<Vec<_>>()
@@ -417,7 +417,7 @@ pub fn query(
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, i64::MAX),
             };
-            let tracks: Vec<&crate::model::SubtitleTrack> = match track {
+            let tracks: Vec<&vidcut_project::model::SubtitleTrack> = match track {
                 Some(id) => vec![
                     p.subtitle_track(id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
@@ -560,7 +560,7 @@ pub fn query(
                         .map(|(_, start, end)| {
                             let mut v = word_json(w, start, end, &fillers);
                             if let (Some(n), Some(run)) = (w.speaker, &speech.speakers) {
-                                let person = crate::speakers::heard_person(run, n);
+                                let person = vidcut_project::speakers::heard_person(run, n);
                                 v["speaker"] = json!(n);
                                 v["name"] = json!(p.speakers.name(&person));
                                 v["person"] = json!(person);
@@ -606,7 +606,7 @@ pub fn query(
                 None => ops::subtitles::shown(p)?,
             };
             let format = format
-                .or_else(|| crate::subtitles::format_of(out))
+                .or_else(|| vidcut_project::subtitles::format_of(out))
                 .ok_or_else(|| {
                     Error::usage(format!(
                         "{}: name a format (srt, vtt, ttml) or use one of their extensions",
@@ -623,12 +623,12 @@ pub fn query(
                 Some(r) => ctx(p, playhead).range(r)?,
                 None => (0, i64::MAX),
             };
-            let cues = ops::subtitles::collect(p, ti, span, timecode.unwrap_or(true));
+            let cues = vidcut_project::subtitles::collect(p, ti, span, timecode.unwrap_or(true));
             let t = &p.subtitles[ti];
-            let written = crate::subtitles::write(
+            let written = vidcut_project::subtitles::write(
                 &cues,
                 format,
-                &crate::subtitles::Writing {
+                &vidcut_project::subtitles::Writing {
                     language: t.language.as_deref(),
                     frame_rate: Some(p.fps().as_f64()),
                     positions: true,
@@ -906,7 +906,7 @@ pub fn query(
             let mut resolved = Vec::with_capacity(ranges.len());
             for r in ranges {
                 let (a, b) = c.range(r)?;
-                resolved.push(crate::request::FrameRange { start: a, end: b });
+                resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
             }
             let copied = ops::copy_ranges_on(src, &resolved, *auto_select)?;
             let compounds = ops::compound::copied_compounds(src, &copied);
@@ -998,8 +998,8 @@ pub fn query(
         }
         Request::AnalyzeLoudness { range } => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
-            let mut plan = crate::render::flatten(p, a, b)?;
-            crate::render::ducking::hear_with(&mut plan, p, env, false)?;
+            let mut plan = vidcut_plan::render::flatten(p, a, b)?;
+            vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
             let l = env.loudness(&plan)?;
             json!({
                 "integrated": finite(l.integrated), "range": l.range,
@@ -1010,11 +1010,11 @@ pub fn query(
         }
         Request::AnalyzeDucking { track, range, duck } => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
-            let d = crate::duck::patched(p, track, &duck.clone().unwrap_or_default())?;
-            let g = crate::render::ducking::graph(p, track, &d, (a, b), env)?;
+            let d = vidcut_project::duck::patched(p, track, &duck.clone().unwrap_or_default())?;
+            let g = vidcut_plan::render::ducking::graph(p, track, &d, (a, b), env)?;
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
-                "per_second": crate::render::ducking::GRAPH_POINTS_PER_SECOND,
+                "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
                 "duck": d.shown(), "source_db": g.source_db, "duck_db": g.duck_db,
             })
         }
@@ -1068,7 +1068,9 @@ pub fn query(
                 ));
             }
             let current = if let Some(b) = p.bus(target) {
-                b.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+                b.dynamics
+                    .clone()
+                    .unwrap_or_else(vidcut_project::dynamics::first)
             } else {
                 let t = p
                     .track(target)
@@ -1078,10 +1080,12 @@ pub fn query(
                         "{target} is a video track: it has no Dynamics"
                     )));
                 }
-                t.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+                t.dynamics
+                    .clone()
+                    .unwrap_or_else(vidcut_project::dynamics::first)
             };
-            let (preset, path) = crate::dynamics::save_user_preset(
-                &crate::dynamics::presets_dir(),
+            let (preset, path) = vidcut_project::dynamics::save_user_preset(
+                &vidcut_project::dynamics::presets_dir(),
                 name,
                 &current,
                 *overwrite,
@@ -1127,13 +1131,11 @@ pub fn query(
                             };
                             let mut matching = Vec::new();
                             for n in 1..=transcript::speaker_count(&speech.said) {
-                                let v = crate::speakers::voice(&m.id, a.index, n);
-                                let resolved = p
-                                    .speakers
-                                    .links
-                                    .get(&v)
-                                    .cloned()
-                                    .unwrap_or_else(|| crate::speakers::heard_person(run, n));
+                                let v = vidcut_project::speakers::voice(&m.id, a.index, n);
+                                let resolved =
+                                    p.speakers.links.get(&v).cloned().unwrap_or_else(|| {
+                                        vidcut_project::speakers::heard_person(run, n)
+                                    });
                                 if resolved == key {
                                     matching.push(n);
                                 }
@@ -1155,7 +1157,7 @@ pub fn query(
                     }
                     let items: Vec<(f64, &[f32])> =
                         sigs.iter().map(|(s, v)| (*s, v.as_slice())).collect();
-                    let Some(vector) = crate::voices::centroid(&items) else {
+                    let Some(vector) = vidcut_project::voices::centroid(&items) else {
                         return Err(Error::invalid(format!(
                             "no clean speech found for {} to make a voice signature",
                             p.speakers.name(&key)
@@ -1163,7 +1165,7 @@ pub fn query(
                     };
                     let secs: f64 = sigs.iter().map(|(s, _)| *s).sum();
                     (
-                        crate::voices::VoiceSample {
+                        vidcut_project::voices::VoiceSample {
                             secs,
                             vector,
                             source: (!sources.is_empty()).then(|| sources.join(", ")),
@@ -1200,7 +1202,7 @@ pub fn query(
                                     "no clean speech found for speaker {n} in {id}"
                                 ))
                             })?;
-                            crate::voices::VoiceSample {
+                            vidcut_project::voices::VoiceSample {
                                 secs: sig.secs,
                                 vector: sig.vector.clone(),
                                 source: Some(m.name.clone()),
@@ -1210,7 +1212,7 @@ pub fn query(
                             let plan = media_sound_plan(p, m, *stream, 1)?;
                             let sig =
                                 env.voice_span_signature(m, *stream, &plan, *a, *b, *download)?;
-                            crate::voices::VoiceSample {
+                            vidcut_project::voices::VoiceSample {
                                 secs: sig.secs,
                                 vector: sig.vector,
                                 source: Some(m.name.clone()),
@@ -1242,7 +1244,7 @@ pub fn query(
                 chosen_name.as_deref(),
                 chosen_color,
                 sample,
-                crate::voices::MODEL,
+                vidcut_project::voices::MODEL,
                 dry_run,
             )?;
             json!({
@@ -1307,7 +1309,7 @@ pub fn query(
                         "person": person,
                         "name": p.speakers.name(&person),
                         "color": p.speakers.colors.get(&person),
-                        "known_voice": crate::voices::known_id(&person),
+                        "known_voice": vidcut_project::voices::known_id(&person),
                         "signed": signed,
                         "speech_secs": (secs * 10.0).round() / 10.0,
                         "voices": voices,
@@ -1362,7 +1364,7 @@ pub fn query(
 pub(super) fn measured_range(
     p: &Project,
     playhead: Option<i64>,
-    range: Option<&crate::time::RangeSpec>,
+    range: Option<&vidcut_project::time::RangeSpec>,
 ) -> Result<(i64, i64)> {
     let (a, b) = match range {
         Some(r) => ctx(p, playhead).range(r)?,
@@ -1540,7 +1542,7 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
         v["color"] = json!(color);
     }
     if let Some(g) = &c.generator {
-        v["generator"] = crate::generators::shown(g);
+        v["generator"] = vidcut_project::generators::shown(g);
     }
     if c.adjustment {
         v["adjustment"] = json!(true);
@@ -1631,7 +1633,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             if t.solo_safe {
                 v["solo_safe"] = json!(true);
             }
-            if t.kind == crate::model::TrackKind::Audio && !t.format.is_stereo() {
+            if t.kind == vidcut_project::model::TrackKind::Audio && !t.format.is_stereo() {
                 v["format"] = json!(t.format);
             }
             if t.volume_db != 0.0 {
@@ -1649,19 +1651,19 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             if !t.effects_in {
                 v["effects_in"] = json!(false);
             }
-            if t.kind == crate::model::TrackKind::Audio && !t.effects_order.is_default() {
+            if t.kind == vidcut_project::model::TrackKind::Audio && !t.effects_order.is_default() {
                 v["effects_order"] = json!(t.effects_order);
             }
-            if t.kind == crate::model::TrackKind::Audio && t.trim_db != 0.0 {
+            if t.kind == vidcut_project::model::TrackKind::Audio && t.trim_db != 0.0 {
                 v["trim_db"] = json!(t.trim_db);
             }
-            if t.kind == crate::model::TrackKind::Audio && t.polarity {
+            if t.kind == vidcut_project::model::TrackKind::Audio && t.polarity {
                 v["polarity"] = json!(true);
             }
             if t.automation_armed {
                 v["automation_armed"] = json!(true);
             }
-            if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
+            if t.kind == vidcut_project::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);
             }
             if let Some(n) = &t.name {
@@ -1671,9 +1673,9 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                 .transitions
                 .iter()
                 .filter_map(|x| {
-                    let at = crate::transitions::place(p, t, x)?;
+                    let at = vidcut_project::transitions::place(p, t, x)?;
                     (at >= a && at <= b).then(|| {
-                        json!({ "id": x.id, "name": crate::transitions::name(x), "at": at, "before": x.before,
+                        json!({ "id": x.id, "name": vidcut_project::transitions::name(x), "at": at, "before": x.before,
                             "after": x.after, "from": x.from, "to": x.to })
                     })
                 })

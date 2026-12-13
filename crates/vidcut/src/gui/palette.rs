@@ -3,12 +3,12 @@ use std::path::Path;
 
 use eframe::egui::{self, Key, Modifiers, RichText, text::LayoutJob};
 use serde_json::{Value, json};
-use vidcut_core::Request;
-use vidcut_core::preferences::ShuttleAudio;
-use vidcut_core::request::{
+use vidcut_edit::Request;
+use vidcut_edit::request::{
     ClipView, OfflineCompare, Page, ScrollbarMode, TimecodeDisplay, ViewerBackground, WaveformStyle,
 };
-use vidcut_core::shortcuts::{Action, Keys, Panel, SHORTCUTS};
+use vidcut_project::preferences::ShuttleAudio;
+use vidcut_project::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 
 use super::export::Ask;
 use super::theme;
@@ -329,7 +329,7 @@ impl Workspace {
         self.palette.picker = None;
         self.palette.capturing = None;
         self.palette.capture_error = None;
-        self.saved_layouts = vidcut_core::layouts::list();
+        self.saved_layouts = vidcut_edit::layouts::list();
         self.palette.themes_cache = crate::themes::list()
             .into_iter()
             .filter(|t| t.error.is_none())
@@ -1319,7 +1319,7 @@ impl Workspace {
             }
             EntryKind::Picker { picker } => {
                 if *picker == SubPicker::Layouts {
-                    self.saved_layouts = vidcut_core::layouts::list();
+                    self.saved_layouts = vidcut_edit::layouts::list();
                 } else if *picker == SubPicker::Themes {
                     self.palette.themes_cache = crate::themes::list()
                         .into_iter()

@@ -1,15 +1,15 @@
 use serde_json::{Value, json};
 
-use crate::model::{
+use crate::test_support::Fixture;
+use vidcut_edit::ops::subtitles::{
+    TrackProps, add_cue, add_track, checked_style, set_style, set_track, set_word_style,
+};
+use vidcut_edit::request::SubtitleFormat;
+use vidcut_project::model::{
     LetterCase, Place, Project, Settings, SubtitleAlign, SubtitleBackground, SubtitleOutline,
     SubtitleStyle,
 };
-use crate::ops::subtitles::{
-    TrackProps, add_cue, add_track, checked_style, set_style, set_track, set_word_style,
-};
-use crate::request::SubtitleFormat;
-use crate::subtitles::{Timed, Writing, write};
-use crate::test_support::Fixture;
+use vidcut_project::subtitles::{Timed, Writing, write};
 
 fn style() -> SubtitleStyle {
     SubtitleStyle {
@@ -116,7 +116,7 @@ fn a_project_file_refuses_a_style_track_set_would_refuse() {
     add_track(&mut p, None);
     p.subtitles[0].style.size = Some(40.0);
     assert_eq!(
-        crate::validate::violations(&p),
+        vidcut_edit::validate::violations(&p),
         vec![
             "S1: a subtitle size is a fraction of the picture height, from 1/1080 to 400/1080"
                 .to_string()
@@ -164,7 +164,7 @@ fn an_imsc1_file_writes_the_track_style() {
             word_styles: Vec::new(),
         }],
         SubtitleFormat::Ttml,
-        &crate::subtitles::Writing {
+        &vidcut_project::subtitles::Writing {
             language: Some("en"),
             frame_rate: Some(25.0),
             positions: true,
@@ -244,7 +244,7 @@ fn a_styled_file_keeps_each_cues_place() {
             },
         ],
         SubtitleFormat::Ttml,
-        &crate::subtitles::Writing {
+        &vidcut_project::subtitles::Writing {
             language: Some("en"),
             frame_rate: Some(25.0),
             positions: true,
@@ -254,7 +254,8 @@ fn a_styled_file_keeps_each_cues_place() {
     )
     .text;
     let (read, _, _) =
-        crate::subtitles::parse(text.as_bytes(), std::path::Path::new("cues.ttml")).unwrap();
+        vidcut_project::subtitles::parse(text.as_bytes(), std::path::Path::new("cues.ttml"))
+            .unwrap();
     assert_eq!(
         read.cues.iter().map(|c| c.place).collect::<Vec<_>>(),
         vec![Place::Bottom, Place::Middle, Place::Top]
@@ -427,7 +428,7 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
     let times = cue.times();
     let word_styles: Vec<_> = cue.words.iter().map(|w| w.style.clone()).collect();
     let style = p.subtitles[0].style.for_cue(cue_style.as_ref());
-    let shown = crate::subtitles::shown(
+    let shown = vidcut_project::subtitles::shown(
         &text,
         &times,
         &word_styles,
@@ -478,7 +479,7 @@ fn a_bold_track_stores_a_cue_that_is_not_bold() {
     let times = cue.times();
     let word_styles: Vec<_> = cue.words.iter().map(|w| w.style.clone()).collect();
     let style = p.subtitles[0].style.for_cue(cue_style.as_ref());
-    let shown = crate::subtitles::shown(
+    let shown = vidcut_project::subtitles::shown(
         &text,
         &times,
         &word_styles,
@@ -508,7 +509,8 @@ fn the_viewer_paints_one_word_and_leaves_the_other() {
         case: Some(LetterCase::Upper),
         ..SubtitleStyle::default()
     };
-    let shown = crate::subtitles::shown("one two", &[], &[None, Some(word)], &cue, 0, 25.0, None);
+    let shown =
+        vidcut_project::subtitles::shown("one two", &[], &[None, Some(word)], &cue, 0, 25.0, None);
     let got: Vec<(String, Option<String>, bool, Option<u32>)> = shown
         .pieces
         .iter()
@@ -534,7 +536,7 @@ fn a_bold_cue_draws_a_word_plain_when_the_word_is_not_bold() {
         bold: Some(false),
         ..SubtitleStyle::default()
     };
-    let shown = crate::subtitles::shown(
+    let shown = vidcut_project::subtitles::shown(
         "<b>one two</b>",
         &[],
         &[Some(word), None],
@@ -561,7 +563,8 @@ fn a_bold_cue_keeps_a_word_bold_when_that_word_leaves_bold_out() {
         bold: Some(false),
         ..SubtitleStyle::default()
     };
-    let shown = crate::subtitles::shown("one two", &[], &[Some(word), None], &cue, 0, 25.0, None);
+    let shown =
+        vidcut_project::subtitles::shown("one two", &[], &[Some(word), None], &cue, 0, 25.0, None);
     let bold = shown
         .pieces
         .iter()
@@ -576,7 +579,7 @@ fn a_plain_cue_draws_a_bold_word_bold() {
         bold: Some(true),
         ..SubtitleStyle::default()
     };
-    let shown = crate::subtitles::shown(
+    let shown = vidcut_project::subtitles::shown(
         "one two",
         &[],
         &[Some(word), None],
@@ -599,7 +602,7 @@ fn a_bold_run_closes_around_a_word_that_is_not_bold() {
         bold: Some(false),
         ..SubtitleStyle::default()
     };
-    let text = crate::subtitles::marked(
+    let text = vidcut_project::subtitles::marked(
         "<b>one two</b>",
         &SubtitleStyle::default(),
         &[None, Some(word)],

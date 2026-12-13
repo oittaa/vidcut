@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::Project;
-use crate::ops::{self};
-use crate::request::{HearFrom, Request};
-use crate::transcript::{self};
 use crate::transcripts;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{HearFrom, Request};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::Project;
+use vidcut_project::transcript::{self};
 
 use super::edit::{Pass, batch};
 use super::import::*;
@@ -17,7 +17,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    pg: &mut crate::model::PowerGrades,
+    pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -121,7 +121,7 @@ pub(super) fn try_edit(
                     _ => return Err(Error::usage("name the subtitle file: path or media")),
                 };
                 let bytes = env.read_file(&path)?;
-                let (read, format, encoding) = crate::subtitles::parse(&bytes, &path)?;
+                let (read, format, encoding) = vidcut_project::subtitles::parse(&bytes, &path)?;
                 let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 let mut warnings = read.warnings.clone();
                 let placed =
@@ -165,7 +165,7 @@ pub(super) fn try_edit(
             } => {
                 let looked = look
                     .as_deref()
-                    .map(|l| crate::ops::looks::subtitle_look(env, l))
+                    .map(|l| vidcut_edit::ops::looks::subtitle_look(env, l))
                     .transpose()?;
                 let chars = &chars
                     .or(looked.as_ref().and_then(|l| l.chars))
@@ -213,7 +213,7 @@ pub(super) fn try_edit(
                             Some(run) => {
                                 let count = transcript::speaker_count(&s.said);
                                 let mut names: Vec<String> = (1..=count)
-                                    .map(|n| crate::speakers::heard_person(run, n))
+                                    .map(|n| vidcut_project::speakers::heard_person(run, n))
                                     .collect();
                                 if !s.signatures.is_empty()
                                     && let Ok(lib) = env.known_voices()
@@ -223,7 +223,7 @@ pub(super) fn try_edit(
                                         .iter()
                                         .filter_map(|kv| Some((kv, kv.centroid()?)))
                                         .collect();
-                                    let signed: Vec<(u32, &crate::voices::Signature)> =
+                                    let signed: Vec<(u32, &vidcut_project::voices::Signature)> =
                                         s.signatures.iter().map(|(&n, sig)| (n, sig)).collect();
                                     if !known.is_empty() && !signed.is_empty() {
                                         let mut scores =
@@ -231,14 +231,16 @@ pub(super) fn try_edit(
                                         for (r, (_, sig)) in signed.iter().enumerate() {
                                             for (c, (kv, vec)) in known.iter().enumerate() {
                                                 if sig.model == kv.model {
-                                                    scores[r][c] =
-                                                        crate::voices::cosine(&sig.vector, vec);
+                                                    scores[r][c] = vidcut_project::voices::cosine(
+                                                        &sig.vector,
+                                                        vec,
+                                                    );
                                                 }
                                             }
                                         }
-                                        for (r, c, _) in crate::voices::best_assignment(
+                                        for (r, c, _) in vidcut_project::voices::best_assignment(
                                             &scores,
-                                            crate::voices::MATCH_THRESHOLD,
+                                            vidcut_project::voices::MATCH_THRESHOLD,
                                         ) {
                                             let spk = signed[r].0 as usize;
                                             let kv = known[c].0;
@@ -249,7 +251,7 @@ pub(super) fn try_edit(
                                                 .find(|(_, n)| n.eq_ignore_ascii_case(&kv.name))
                                                 .map(|(k, _)| k.clone())
                                                 .unwrap_or_else(|| {
-                                                    crate::voices::known_person(&kv.id)
+                                                    vidcut_project::voices::known_person(&kv.id)
                                                 });
                                             p.speakers
                                                 .names
@@ -656,9 +658,11 @@ pub(super) fn try_edit(
                             continue;
                         };
                         for n in 1..=transcript::speaker_count(&speech.said) {
-                            let voice = crate::speakers::voice(&m.id, a.index, n);
+                            let voice = vidcut_project::speakers::voice(&m.id, a.index, n);
                             let is = p.speakers.links.get(&voice).cloned();
-                            if is.unwrap_or_else(|| crate::speakers::heard_person(run, n)) == from {
+                            if is.unwrap_or_else(|| vidcut_project::speakers::heard_person(run, n))
+                                == from
+                            {
                                 voices.push(voice);
                             }
                         }
@@ -688,7 +692,7 @@ pub(super) fn try_edit(
                 if p.pooled(media).is_none() {
                     return Err(Error::not_found(format!("no media {media}")));
                 }
-                let voice = crate::speakers::voice(media, *stream, *speaker);
+                let voice = vidcut_project::speakers::voice(media, *stream, *speaker);
                 match person.as_deref().map(str::trim) {
                     Some("") => return Err(Error::usage("person: a name from speakers.list")),
                     Some(k) => p.speakers.links.insert(voice.clone(), k.to_string()),
@@ -710,7 +714,7 @@ pub(super) fn try_edit(
                     return Err(Error::usage("start and end: seconds, end after start"));
                 }
                 let person = person.as_deref().map(str::trim).unwrap_or_default();
-                p.speakers.assign(crate::speakers::Assigned {
+                p.speakers.assign(vidcut_project::speakers::Assigned {
                     media: media.clone(),
                     stream: *stream,
                     start: *start,
@@ -727,7 +731,7 @@ pub(super) fn try_edit(
                 replace,
                 download,
             } => {
-                let threshold = threshold.unwrap_or(crate::voices::MATCH_THRESHOLD);
+                let threshold = threshold.unwrap_or(vidcut_project::voices::MATCH_THRESHOLD);
                 if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
                     return Err(Error::usage("threshold: a number from 0 to 1"));
                 }

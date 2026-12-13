@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use vidcut_core::time::Rational;
+use vidcut_project::time::Rational;
 
 use crate::decode::{Input, ffmpeg_rate};
 use crate::error::{Context, Error, Result};
@@ -27,7 +27,7 @@ pub struct MediaInfo {
     pub audio: Vec<AudioStreamInfo>,
     pub timecode: Option<String>,
     pub time_reference: Option<u64>,
-    pub tags: vidcut_core::model::MediaTags,
+    pub tags: vidcut_project::model::MediaTags,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,7 +54,7 @@ pub struct VideoStreamInfo {
     pub still: bool,
     pub alpha: bool,
     pub hdr: crate::hdr::Metadata,
-    pub raw: Option<vidcut_core::camera_raw::RawInfo>,
+    pub raw: Option<vidcut_project::camera_raw::RawInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,7 +69,7 @@ pub struct AudioStreamInfo {
     pub padding: u32,
     pub first_secs: Option<f64>,
     pub duration_secs: Option<f64>,
-    pub tracks: vidcut_core::model::StreamTracks,
+    pub tracks: vidcut_project::model::StreamTracks,
 }
 
 fn stream_duration(stream: &ffmpeg::format::stream::Stream) -> Option<f64> {
@@ -244,7 +244,7 @@ pub fn pixel_chroma(name: &str) -> Option<String> {
     chroma(unsafe { &*d.as_ptr() })
 }
 
-pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
+pub fn details(path: &Path) -> Result<vidcut_project::model::MediaDetails> {
     if crate::decode::braw::is_braw_path(path) {
         let (info, _) = crate::decode::braw::probe_braw(path)?;
         let mut streams = Vec::new();
@@ -262,7 +262,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
                     tags.insert("gamma".into(), g);
                 }
             }
-            streams.push(vidcut_core::model::StreamDetails {
+            streams.push(vidcut_project::model::StreamDetails {
                 index: 0,
                 kind: "video".into(),
                 codec: "braw".into(),
@@ -273,7 +273,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
             });
         }
         for a in probe_ffmpeg_audio_streams(path, Some(info.duration)) {
-            streams.push(vidcut_core::model::StreamDetails {
+            streams.push(vidcut_project::model::StreamDetails {
                 index: a.index as u32,
                 kind: "audio".into(),
                 codec: a.codec.clone(),
@@ -283,7 +283,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
                 ..Default::default()
             });
         }
-        return Ok(vidcut_core::model::MediaDetails {
+        return Ok(vidcut_project::model::MediaDetails {
             format: "Blackmagic RAW".into(),
             bit_rate: None,
             tags,
@@ -303,7 +303,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
         // SAFETY: a lookup of the codec's static descriptor.
         let descriptor = unsafe { ffi::avcodec_descriptor_get(id.into()) };
         let tags = tags(stream.metadata());
-        let mut d = vidcut_core::model::StreamDetails {
+        let mut d = vidcut_project::model::StreamDetails {
             index: stream.index() as u32,
             kind: match params.medium() {
                 media::Type::Video => "video",
@@ -372,7 +372,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
     }
     let mut file_tags = tags(input.metadata());
     file_tags.extend(crate::media_tags::read(path, input.format().name()).details);
-    Ok(vidcut_core::model::MediaDetails {
+    Ok(vidcut_project::model::MediaDetails {
         format: input.format().description().to_string(),
         bit_rate: rate(bit_rate),
         tags: file_tags,
@@ -484,8 +484,8 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
             rotation: v.rotation,
             top_field_first: None,
             transfer: match v.hdr {
-                Some(vidcut_core::model::Hdr::Pq) => "smpte2084".into(),
-                Some(vidcut_core::model::Hdr::Hlg) => "arib-std-b67".into(),
+                Some(vidcut_project::model::Hdr::Pq) => "smpte2084".into(),
+                Some(vidcut_project::model::Hdr::Hlg) => "arib-std-b67".into(),
                 None => "bt709".into(),
             },
             still: false,

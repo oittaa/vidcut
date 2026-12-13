@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{Copied, Project, Title, TrackKind};
-use crate::ops::{self};
-use crate::request::{AutomationClear, NewTrack, Request};
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{AutomationClear, NewTrack, Request};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Copied, Project, Title, TrackKind};
 
 use super::import::*;
 use super::resolve::*;
@@ -11,7 +11,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    _pg: &mut crate::model::PowerGrades,
+    _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -250,7 +250,7 @@ pub(super) fn try_edit(
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
                     (Some(s), None) => Some(ops::subtitles::checked_style(s)?),
-                    (None, Some(l)) => Some(crate::ops::looks::subtitle_look(env, l)?.style),
+                    (None, Some(l)) => Some(vidcut_edit::ops::looks::subtitle_look(env, l)?.style),
                     (None, None) => None,
                 };
                 let props = ops::subtitles::TrackProps {
@@ -329,9 +329,9 @@ pub(super) fn try_edit(
                 }
                 let duck = match duck {
                     Some(Some(set)) => {
-                        let d = crate::duck::patched(p, track, set)?;
+                        let d = vidcut_project::duck::patched(p, track, set)?;
                         if d.on && !dry_run {
-                            crate::render::ducking::measure(p, track, &d, env, *download)?;
+                            vidcut_plan::render::ducking::measure(p, track, &d, env, *download)?;
                         }
                         Some(Some(d))
                     }
@@ -463,7 +463,7 @@ pub(super) fn try_edit(
                 name,
                 at,
             } => {
-                if *effect == crate::model::InsertEffect::Plugin {
+                if *effect == vidcut_project::model::InsertEffect::Plugin {
                     let query = plugin
                         .as_deref()
                         .ok_or_else(|| Error::usage("give `plugin` with `effect: plugin`"))?;
@@ -492,10 +492,10 @@ pub(super) fn try_edit(
                     reverb: reverb.clone(),
                     plugin: plugin.as_deref().cloned(),
                 };
-                let catalog = if *effect == Some(crate::model::InsertEffect::Plugin) {
+                let catalog = if *effect == Some(vidcut_project::model::InsertEffect::Plugin) {
                     env.audio_plugins()
                 } else {
-                    crate::plugins::PluginCatalog::default()
+                    vidcut_project::plugins::PluginCatalog::default()
                 };
                 ops::inserts::set(p, track, *insert, &change, &catalog)?;
                 Value::Null
@@ -751,7 +751,7 @@ pub(super) fn try_edit(
                 let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
                 let ti = ops::subtitles::target(p, track.as_deref())?;
                 if let Some(w) = words {
-                    let text = crate::subtitles::normalize(text);
+                    let text = vidcut_project::subtitles::normalize(text);
                     let frames = match (end, duration) {
                         (Some(e), _) => e - start,
                         (None, Some(d)) => d,
@@ -798,7 +798,7 @@ pub(super) fn try_edit(
                 };
                 let look = look
                     .as_deref()
-                    .map(|l| crate::ops::looks::title_look(env, l))
+                    .map(|l| vidcut_edit::ops::looks::title_look(env, l))
                     .transpose()?;
                 let base = match &look {
                     Some(l) => l.on(text),
@@ -852,7 +852,7 @@ pub(super) fn try_edit(
                     look: change
                         .look
                         .as_deref()
-                        .map(|l| crate::ops::looks::title_look(env, l))
+                        .map(|l| vidcut_edit::ops::looks::title_look(env, l))
                         .transpose()?,
                     line: change.line,
                 };

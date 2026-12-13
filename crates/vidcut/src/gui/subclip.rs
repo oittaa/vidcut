@@ -1,9 +1,9 @@
 use eframe::egui::{self, Key};
 use serde_json::json;
-use vidcut_core::model::Marks;
-use vidcut_core::request::ViewerMode;
-use vidcut_core::shortcuts::Action;
-use vidcut_core::time::{Rational, format_timecode, parse_counter};
+use vidcut_edit::request::ViewerMode;
+use vidcut_project::model::Marks;
+use vidcut_project::shortcuts::Action;
+use vidcut_project::time::{Rational, format_timecode, parse_counter};
 
 use super::viewer::timecode_input;
 use super::workspace::Workspace;

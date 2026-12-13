@@ -1,5 +1,5 @@
 use eframe::egui::{self, Pos2, Rect, Vec2, ViewportId};
-use vidcut_core::request::Page;
+use vidcut_edit::request::Page;
 
 use super::edit_page::{EditLeft, EditPage};
 use super::window::Separate;
@@ -317,7 +317,7 @@ impl Workspace {
         let was_open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
         let r = ui.menu_button("Layout Presets", |ui| {
             if !was_open {
-                self.saved_layouts = vidcut_core::layouts::list();
+                self.saved_layouts = vidcut_edit::layouts::list();
             }
             self.layout_menu_contents(ui);
         });

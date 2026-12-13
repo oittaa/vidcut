@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
-use vidcut_core::model::ElasticWave;
-use vidcut_core::preferences::ShuttleAudio;
+use vidcut_project::model::ElasticWave;
+use vidcut_project::preferences::ShuttleAudio;
 
 pub(crate) struct Block {
     pub samples: Vec<f32>,

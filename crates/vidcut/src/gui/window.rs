@@ -42,7 +42,7 @@ fn write(file: &str, kept: &Kept) {
         .map_err(std::io::Error::other)
         .and_then(|text| {
             std::fs::create_dir_all(file.parent().expect("in the state dir"))?;
-            vidcut_core::temp::write(&file, text.as_bytes())
+            vidcut_project::temp::write(&file, text.as_bytes())
         });
     if let Err(e) = written {
         eprintln!("vidcut: {}: {e}", file.display());

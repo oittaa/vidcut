@@ -27,11 +27,11 @@ use egui_phosphor::regular::LINK_SIMPLE_BREAK;
 use egui_phosphor::regular::WAVE_SINE;
 use serde_json::json;
 use std::time::Instant;
-use vidcut_core::keyframes::handle_point;
-use vidcut_core::keyframes::value_paired;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Keyframe;
-use vidcut_core::request::KeyParam;
+use vidcut_edit::request::KeyParam;
+use vidcut_project::keyframes::handle_point;
+use vidcut_project::keyframes::value_paired;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Keyframe;
 
 use super::curves::{
     CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, eval_curve, graphed, has_curve,

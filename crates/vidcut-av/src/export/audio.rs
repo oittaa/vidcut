@@ -1,17 +1,17 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use vidcut_core::automation::Curve;
-use vidcut_core::dynamics::{Dynamics, DynamicsMeter};
-use vidcut_core::equalizer::Filter;
-use vidcut_core::leveler::Leveler;
-use vidcut_core::model::{
-    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile,
-    StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
-};
-use vidcut_core::render::{
+use vidcut_plan::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, MixParts, PanLaw, RenderPlan, SoundFile,
     SoundMix, SoundSource, Strip,
+};
+use vidcut_project::automation::Curve;
+use vidcut_project::dynamics::{Dynamics, DynamicsMeter};
+use vidcut_project::equalizer::Filter;
+use vidcut_project::leveler::Leveler;
+use vidcut_project::model::{
+    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile,
+    StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 
 use super::ahead::Ahead;
@@ -36,7 +36,7 @@ pub(crate) fn sample_format(n: i32) -> Option<ffi::AVSampleFormat> {
 }
 
 pub fn loudness_weights(channels: u16) -> Vec<f64> {
-    use vidcut_core::loudness::SURROUND;
+    use vidcut_project::loudness::SURROUND;
     let count = usize::from(channels.max(1));
     let mask = channel_layout(channels).bits();
     let lfe = ffi::AV_CH_LOW_FREQUENCY | ffi::AV_CH_LOW_FREQUENCY_2;
@@ -204,7 +204,7 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<&str> {
     let mut inserted = vec![false; parts.audio.len()];
     for s in parts.strips {
         let mask = strip_mask(s, !parts.buses.is_empty(), mix);
-        let over = mask.count_ones() as usize > vidcut_core::reverb::MOST_CHANNELS;
+        let over = mask.count_ones() as usize > vidcut_project::reverb::MOST_CHANNELS;
         let reverb = s.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)));
         for &lane in &s.lanes {
             if let Some(w) = wide.get_mut(lane) {
@@ -226,7 +226,7 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<&str> {
         })
         .collect();
     for b in parts.buses {
-        if b.format.channels() > vidcut_core::reverb::MOST_CHANNELS
+        if b.format.channels() > vidcut_project::reverb::MOST_CHANNELS
             && b.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)))
         {
             out.push(b.id.as_str());
@@ -1690,7 +1690,7 @@ impl Lane {
                     if let Some(f) = cross {
                         g *= f.gain(p) as f32;
                     }
-                    g *= vidcut_core::render::edges_gain(edges, p) as f32;
+                    g *= vidcut_plan::render::edges_gain(edges, p) as f32;
                     if let Some(k) = keyed {
                         g *= k.gain(k.at + p as f64);
                     }
@@ -2226,7 +2226,7 @@ impl Mixed {
                     }
                 }
                 if db != last.0 {
-                    let silent = vidcut_core::fader::fader_silent(db);
+                    let silent = vidcut_project::fader::fader_silent(db);
                     last = (db, if silent { 0.0 } else { decibels(db) });
                 }
                 g = last.1;
@@ -2642,7 +2642,7 @@ impl Routed {
                     }
                 }
                 if db != last.0 {
-                    let silent = vidcut_core::fader::fader_silent(db);
+                    let silent = vidcut_project::fader::fader_silent(db);
                     last = (db, if silent { 0.0 } else { decibels(db) });
                 }
                 g = last.1;
@@ -2853,7 +2853,7 @@ impl AudioMix {
                 targets[src].push(k);
             }
         }
-        self.order = vidcut_core::model::bus_order(&targets)
+        self.order = vidcut_project::model::bus_order(&targets)
             .unwrap_or_else(|| (0..self.buses.len()).collect());
         self.out = if out < self.buses.len() { out } else { 0 };
         self.from_mix = (self.buses.get(self.out)).and_then(|b| conversion(mix, b.mask));
@@ -3054,7 +3054,7 @@ impl AudioMix {
             m.muted = b.muted;
             m.silent = b.fader.is_none()
                 && b.vca_faders.is_empty()
-                && vidcut_core::fader::fader_silent(b.gain_db);
+                && vidcut_project::fader::fader_silent(b.gain_db);
             let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| match adaptive {
@@ -3140,7 +3140,7 @@ impl AudioMix {
             return Err(Error::Invalid(format!("no bus {bus}")));
         };
         b.preview_db = Some(db);
-        b.gain = match b.silent || vidcut_core::fader::fader_silent(db) {
+        b.gain = match b.silent || vidcut_project::fader::fader_silent(db) {
             true => 0.0,
             false => decibels(db),
         };
@@ -3152,7 +3152,7 @@ impl AudioMix {
             return;
         };
         b.preview_db = None;
-        b.gain = match b.silent || vidcut_core::fader::fader_silent(b.gain_db) {
+        b.gain = match b.silent || vidcut_project::fader::fader_silent(b.gain_db) {
             true => 0.0,
             false => decibels(b.gain_db),
         };
@@ -3461,10 +3461,10 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
 mod tests {
     use std::path::Path;
 
-    use vidcut_core::model::{AudioPlugin, Compressor, TrackDynamics, TrackFormat};
-    use vidcut_core::render::{
+    use vidcut_plan::render::{
         AudioPiece, BusMix, PanLaw, RenderPlan, SoundMix, SoundSource, Strip,
     };
+    use vidcut_project::model::{AudioPlugin, Compressor, TrackDynamics, TrackFormat};
 
     use super::{AudioMix, HALF, mask_of, placed, sample_format};
     use crate::ffmpeg::ffi;
@@ -3510,7 +3510,7 @@ mod tests {
         let (target, key) = (dir.path().join("target.wav"), dir.path().join("key.wav"));
         wav(&target, 2, 0.25);
         wav(&key, 1, 0.5);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -3816,16 +3816,18 @@ mod tests {
 
     #[test]
     fn missing_clip_and_insert_plugins_bypass_dry_and_report_unheard() {
-        crate::plugins::with_test_catalog(vidcut_core::plugins::PluginCatalog::default(), || {
-            let dir = tempfile::tempdir().unwrap();
-            let src = dir.path().join("tone.wav");
-            wav(&src, 2, 0.25);
-            let missing = vidcut_core::model::AudioPlugin::new(
-                vidcut_core::model::PluginFormat::Clap,
-                "missing.plugin.id",
-                "Missing FX",
-            );
-            let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
+        crate::plugins::with_test_catalog(
+            vidcut_project::plugins::PluginCatalog::default(),
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                let src = dir.path().join("tone.wav");
+                wav(&src, 2, 0.25);
+                let missing = vidcut_project::model::AudioPlugin::new(
+                    vidcut_project::model::PluginFormat::Clap,
+                    "missing.plugin.id",
+                    "Missing FX",
+                );
+                let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
                 "kind": "source",
                 "from": { "kind": "file", "media": "m", "path": src, "stream": 0, "origin": 0.0 },
                 "source_sample": 0,
@@ -3834,47 +3836,48 @@ mod tests {
                 "plugins": [missing],
             }))
             .unwrap();
-            let strip = Strip {
-                track: None,
-                lanes: vec![0],
-                leveler: None,
-                inserts: vec![vidcut_core::model::Insert::Plugin(
-                    vidcut_core::model::AudioPlugin::new(
-                        vidcut_core::model::PluginFormat::Clap,
-                        "missing.insert.id",
-                        "Missing Insert",
-                    ),
-                )],
-                dynamics: None,
-                key: None,
-                equalizer: None,
-                effects_order: Default::default(),
-                trim_db: 0.0,
-                polarity: false,
-                pan: 0.0,
-                law: PanLaw::Stereo,
-                gain_db: 0.0,
-                format: Some(TrackFormat::Stereo),
-                outputs: vec![],
-                sends: vec![],
-                muted: false,
-                fader: None,
-                pan_curve: None,
-                mute: None,
-                vca_faders: Vec::new(),
-                vca_mutes: Vec::new(),
-                adc: true,
-            };
-            let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
-            let dry_out = dry.read(512).unwrap();
-            let mut mix = AudioMix::new(&[vec![clip_piece]], RATE, 2, 0).bused(&[strip]);
-            let wet_out = mix.read(512).unwrap();
-            assert_eq!(wet_out, dry_out);
-            let [w1, w2] = mix.unheard().try_into().unwrap();
-            assert!(w1.contains("Missing FX"));
-            assert!(w2.contains("Missing Insert"));
-            assert!(mix.unheard().is_empty());
-        });
+                let strip = Strip {
+                    track: None,
+                    lanes: vec![0],
+                    leveler: None,
+                    inserts: vec![vidcut_project::model::Insert::Plugin(
+                        vidcut_project::model::AudioPlugin::new(
+                            vidcut_project::model::PluginFormat::Clap,
+                            "missing.insert.id",
+                            "Missing Insert",
+                        ),
+                    )],
+                    dynamics: None,
+                    key: None,
+                    equalizer: None,
+                    effects_order: Default::default(),
+                    trim_db: 0.0,
+                    polarity: false,
+                    pan: 0.0,
+                    law: PanLaw::Stereo,
+                    gain_db: 0.0,
+                    format: Some(TrackFormat::Stereo),
+                    outputs: vec![],
+                    sends: vec![],
+                    muted: false,
+                    fader: None,
+                    pan_curve: None,
+                    mute: None,
+                    vca_faders: Vec::new(),
+                    vca_mutes: Vec::new(),
+                    adc: true,
+                };
+                let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+                let dry_out = dry.read(512).unwrap();
+                let mut mix = AudioMix::new(&[vec![clip_piece]], RATE, 2, 0).bused(&[strip]);
+                let wet_out = mix.read(512).unwrap();
+                assert_eq!(wet_out, dry_out);
+                let [w1, w2] = mix.unheard().try_into().unwrap();
+                assert!(w1.contains("Missing FX"));
+                assert!(w2.contains("Missing Insert"));
+                assert!(mix.unheard().is_empty());
+            },
+        );
     }
 
     #[test]
@@ -3928,11 +3931,13 @@ mod tests {
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(vidcut_core::model::AudioPlugin::new(
-                vidcut_core::model::PluginFormat::Clap,
-                "test.delay",
-                "Delay",
-            )),
+            settings: vidcut_project::model::Insert::Plugin(
+                vidcut_project::model::AudioPlugin::new(
+                    vidcut_project::model::PluginFormat::Clap,
+                    "test.delay",
+                    "Delay",
+                ),
+            ),
             rate: RATE,
             channels: 2,
             adc: true,
@@ -3984,11 +3989,13 @@ mod tests {
         let mut plugin = crate::plugins::HostedPlugin::test_delay(64, 2);
         plugin.set_adc(false);
         mix.strips[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(vidcut_core::model::AudioPlugin::new(
-                vidcut_core::model::PluginFormat::Clap,
-                "test.delay",
-                "Delay",
-            )),
+            settings: vidcut_project::model::Insert::Plugin(
+                vidcut_project::model::AudioPlugin::new(
+                    vidcut_project::model::PluginFormat::Clap,
+                    "test.delay",
+                    "Delay",
+                ),
+            ),
             rate: RATE,
             channels: 2,
             adc: false,
@@ -4124,7 +4131,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("t.wav");
         wav(&src, 2, 0.25);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4134,19 +4141,19 @@ mod tests {
             },
             ..base
         };
-        let mut eq = vidcut_core::equalizer::track::first();
+        let mut eq = vidcut_project::equalizer::track::first();
         eq.gain_db = -12.0;
         let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
         let dy_then_eq = Strip {
             dynamics: Some(dynamics.clone()),
             equalizer: Some(eq.clone()),
-            effects_order: vidcut_core::model::EffectsOrder::FxDyEq,
+            effects_order: vidcut_project::model::EffectsOrder::FxDyEq,
             ..routed(TrackFormat::Stereo, vec![0])
         };
         let eq_then_dy = Strip {
             dynamics: Some(dynamics),
             equalizer: Some(eq),
-            effects_order: vidcut_core::model::EffectsOrder::EqDyFx,
+            effects_order: vidcut_project::model::EffectsOrder::EqDyFx,
             ..routed(TrackFormat::Stereo, vec![0])
         };
         assert_eq!(last_frame(&src, dy_then_eq, &buses, 0), [0.0316, 0.0316]);
@@ -4158,7 +4165,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("t.wav");
         wav(&src, 2, 0.25);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4186,7 +4193,7 @@ mod tests {
         wav(&target, 2, 0.25);
         wav_lr(&key_r, 0.0, 0.5);
         wav_lr(&key_l, 0.5, 0.0);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4230,7 +4237,7 @@ mod tests {
         let key = dir.path().join("key.wav");
         wav(&target, 2, 0.25);
         wav(&key, 2, 0.5);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4270,7 +4277,7 @@ mod tests {
         let key = dir.path().join("key.wav");
         wav(&target, 2, 0.25);
         wav(&key, 1, 0.5);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4298,11 +4305,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("target.wav");
         wav(&target, 2, 0.25);
-        let mut eq = vidcut_core::equalizer::track::first();
+        let mut eq = vidcut_project::equalizer::track::first();
         eq.gain_db = -12.0;
         let strip = Strip {
             track: Some("A1".into()),
-            effects_order: vidcut_core::model::EffectsOrder::FxDyEq,
+            effects_order: vidcut_project::model::EffectsOrder::FxDyEq,
             dynamics: None,
             equalizer: Some(eq),
             ..routed(TrackFormat::Stereo, vec![])
@@ -4371,7 +4378,11 @@ mod tests {
         let quiet = dir.path().join("clip_quiet.wav");
         wav_impulses(&src, 9_600, &[9_399, 9_500]);
         wav_impulses(&quiet, 800, &[]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 9_600, vec![spec.clone()]),
             AudioPiece::Silence { samples: 9_600 },
@@ -4393,7 +4404,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("track_tail.wav");
         wav_impulses(&src, 9_600, &[9_500]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 9_600, Vec::new()),
             AudioPiece::Silence { samples: 9_600 },
@@ -4401,7 +4416,7 @@ mod tests {
         let strip = routed(TrackFormat::Stereo, vec![]);
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(spec),
+            settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
@@ -4419,7 +4434,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("bus_tail.wav");
         wav_impulses(&src, 9_600, &[9_500]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 9_600, Vec::new()),
             AudioPiece::Silence { samples: 9_600 },
@@ -4429,7 +4448,7 @@ mod tests {
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.arrange(&[strip], &buses, 0);
         mix.buses[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(spec),
+            settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
@@ -4444,7 +4463,7 @@ mod tests {
 
     fn lead_plan(lead: i64) -> RenderPlan {
         RenderPlan {
-            fps: vidcut_core::time::Rational::new(24, 1).unwrap(),
+            fps: vidcut_project::time::Rational::new(24, 1).unwrap(),
             width: 16,
             height: 16,
             sample_rate: RATE,
@@ -4459,7 +4478,7 @@ mod tests {
             range: (lead, lead + 24),
             lead,
             name: "lead".into(),
-            colors: vidcut_core::model::TimelineSpace::Sdr,
+            colors: vidcut_project::model::TimelineSpace::Sdr,
             output_colors: None,
             resize_filter: Default::default(),
             output_lut: None,
@@ -4474,7 +4493,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("track_preroll.wav");
         wav_impulses(&src, 2_000, &[100]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 2_000, Vec::new()),
             AudioPiece::Silence { samples: 92_000 },
@@ -4482,7 +4505,7 @@ mod tests {
         let strip = routed(TrackFormat::Stereo, vec![]);
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(spec),
+            settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
@@ -4500,7 +4523,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("bus_preroll.wav");
         wav_impulses(&src, 2_000, &[100]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 2_000, Vec::new()),
             AudioPiece::Silence { samples: 92_000 },
@@ -4510,7 +4537,7 @@ mod tests {
         let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
         mix.arrange(&[strip], &buses, 0);
         mix.buses[0].inserts.push(super::Inserted {
-            settings: vidcut_core::model::Insert::Plugin(spec),
+            settings: vidcut_project::model::Insert::Plugin(spec),
             rate: RATE,
             channels: 2,
             adc: true,
@@ -4528,7 +4555,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("clip_preroll.wav");
         wav_impulses(&src, 48_000, &[100]);
-        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let spec = AudioPlugin::new(
+            vidcut_project::model::PluginFormat::Clap,
+            "test.echo",
+            "Echo",
+        );
         let lane = vec![
             source_slice(&src, 48_000, vec![spec.clone()]),
             AudioPiece::Silence { samples: 4_000 },
@@ -4590,7 +4621,7 @@ mod tests {
             BusMix {
                 id: "B2".into(),
                 pan: 100.0,
-                sends: vec![vidcut_core::render::StripSend {
+                sends: vec![vidcut_plan::render::StripSend {
                     bus: 0,
                     gain_db: 0.0,
                     pre: false,
@@ -4611,7 +4642,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("tone.wav");
         wav(&src, 2, 0.5);
-        let base = vidcut_core::dynamics::first();
+        let base = vidcut_project::dynamics::first();
         let dynamics = TrackDynamics {
             compressor: Compressor {
                 on: true,
@@ -4628,7 +4659,7 @@ mod tests {
                 BusMix {
                     id: "B2".into(),
                     dynamics: Some(dynamics.clone()),
-                    sends: vec![vidcut_core::render::StripSend {
+                    sends: vec![vidcut_plan::render::StripSend {
                         bus: 0,
                         gain_db: 0.0,
                         pre,
@@ -4648,7 +4679,7 @@ mod tests {
 
     #[test]
     fn vca_fader_and_mute_automation_modulate_tracks_and_buses_sample_accurately() {
-        use vidcut_core::automation::{Curve, Ramp};
+        use vidcut_project::automation::{Curve, Ramp};
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("vca_auto.wav");
         wav(&src, 2, 0.5);
@@ -4686,7 +4717,7 @@ mod tests {
 
     #[test]
     fn bus_preview_db_overrides_fader_while_applying_vca_mute_and_clear_restores_curve() {
-        use vidcut_core::automation::{Curve, Ramp};
+        use vidcut_project::automation::{Curve, Ramp};
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("bus_preview_vca.wav");
         wav(&src, 2, 0.5);

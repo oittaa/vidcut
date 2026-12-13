@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use vidcut_core::analysis::{Shake, Shaky};
-use vidcut_core::model::StabilizeMode;
-use vidcut_core::render::RenderPlan;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::analysis::{Shake, Shaky};
+use vidcut_project::model::StabilizeMode;
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::frame;

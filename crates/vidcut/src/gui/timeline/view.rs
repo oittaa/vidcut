@@ -3,11 +3,11 @@ use std::ops::RangeInclusive;
 use std::time::Instant;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
-use vidcut_core::model::{Project, TrackKind, TrackView};
-use vidcut_core::request::{
+use vidcut_edit::request::{
     ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
 };
-use vidcut_core::shortcuts::Action;
+use vidcut_project::model::{Project, TrackKind, TrackView};
+use vidcut_project::shortcuts::Action;
 
 use super::paint::Wave;
 use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};

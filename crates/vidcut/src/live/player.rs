@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vidcut_av::player::{self as engine, AudioOutput, Decoder, PacedOutput, PlaysOn};
-use vidcut_core::render::{AudioPiece, LaneTrack, RenderPlan, VideoPiece};
+use vidcut_plan::render::{AudioPiece, LaneTrack, RenderPlan, VideoPiece};
 
 use super::Renderer;
 use super::snapshot::{PlayerId, PlayerSnap};
@@ -62,7 +62,7 @@ pub struct Player {
     scrubbing: bool,
     decoding: crate::preferences::GpuDecoding,
     audio_device: Option<String>,
-    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     pub audio_error: Option<String>,
     subtitles: [Option<engine::SubtitleView>; 2],
@@ -109,7 +109,7 @@ impl Player {
             plays_on: PlaysOn::Default,
             audio_error: None,
             subtitles: [None, None],
-            loudness: Arc::new(std::sync::Mutex::new(vidcut_core::loudness::Meter::new(
+            loudness: Arc::new(std::sync::Mutex::new(vidcut_project::loudness::Meter::new(
                 48_000,
                 vec![1.0, 1.0],
             ))),
@@ -131,13 +131,13 @@ impl Player {
         self.contents[id.index()].plan.is_some()
     }
 
-    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_core::model::Picture)>) {
+    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
         if let Some(e) = &self.engine {
             e.preview_pictures(pictures);
         }
     }
 
-    pub fn preview_grade(&self, grade: Option<vidcut_core::model::Grade>) {
+    pub fn preview_grade(&self, grade: Option<vidcut_project::model::Grade>) {
         if let Some(e) = &self.engine {
             e.preview_grade(grade);
         }
@@ -679,7 +679,10 @@ impl Player {
         true
     }
 
-    pub fn follow_shuttle_audio(&mut self, mode: vidcut_core::preferences::ShuttleAudio) -> bool {
+    pub fn follow_shuttle_audio(
+        &mut self,
+        mode: vidcut_project::preferences::ShuttleAudio,
+    ) -> bool {
         if self.shuttle_audio == mode {
             return false;
         }
@@ -708,7 +711,7 @@ impl Player {
         let mut found = false;
         for (lane, t) in c.lanes.iter().enumerate() {
             if t.track == track {
-                let trim = if vidcut_core::fader::fader_silent(volume_db) {
+                let trim = if vidcut_project::fader::fader_silent(volume_db) {
                     f64::NEG_INFINITY
                 } else {
                     volume_db - t.volume_db

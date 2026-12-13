@@ -1,12 +1,14 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use vidcut_core::registers::{
+use vidcut_core::Store;
+use vidcut_edit::registers::{
     RegisterScope, RegisterSummary, Slots, check_slot, list_json, load_global, save_global,
     summaries, unreadable_slots,
 };
-use vidcut_core::request::{ClipAttribute, ClipRef, OneOrMany, PasteKeyTiming};
-use vidcut_core::{Envelope, Error, Project, Request, Result, Store};
+use vidcut_edit::request::{ClipAttribute, ClipRef, OneOrMany, PasteKeyTiming};
+use vidcut_edit::{Envelope, Request};
+use vidcut_project::{Error, Project, Result};
 
 pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
     match scope {
@@ -74,7 +76,7 @@ pub fn save(
     dry_run: bool,
 ) -> Result<(Value, Option<Vec<RegisterSummary>>)> {
     check_slot(slot)?;
-    let reg = vidcut_core::registers::capture(
+    let reg = vidcut_edit::registers::capture(
         project,
         clip_id,
         name,
@@ -144,7 +146,7 @@ pub fn clear(
 pub fn paste_envelope(
     store: Option<&Store>,
     config_dir: &Path,
-    (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_core::request::Client>),
+    (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_edit::request::Client>),
     slot: u8,
     scope: RegisterScope,
     clips: OneOrMany<ClipRef>,

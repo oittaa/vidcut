@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::fades::{SHAPES, shaped};
+use vidcut_project::fades::{SHAPES, shaped};
 
 use super::dialog;
 use super::export::Ask;

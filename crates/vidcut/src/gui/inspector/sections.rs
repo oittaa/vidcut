@@ -19,22 +19,22 @@ use egui_phosphor::regular::TRASH;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
-use vidcut_core::fader::GAIN;
-use vidcut_core::fader::PAN;
-use vidcut_core::generators::Axis;
-use vidcut_core::generators::CENTER;
-use vidcut_core::model::Clip;
-use vidcut_core::model::ClipResizeFilter;
-use vidcut_core::model::ClipScaling;
-use vidcut_core::model::CompositeMode;
-use vidcut_core::model::DynamicZoom;
-use vidcut_core::model::Ease;
-use vidcut_core::model::EbuLevel;
-use vidcut_core::model::EffectKind;
-use vidcut_core::model::Picture;
-use vidcut_core::model::PictureTool;
-use vidcut_core::model::Project;
-use vidcut_core::model::Upscaler;
+use vidcut_project::fader::GAIN;
+use vidcut_project::fader::PAN;
+use vidcut_project::generators::Axis;
+use vidcut_project::generators::CENTER;
+use vidcut_project::model::Clip;
+use vidcut_project::model::ClipResizeFilter;
+use vidcut_project::model::ClipScaling;
+use vidcut_project::model::CompositeMode;
+use vidcut_project::model::DynamicZoom;
+use vidcut_project::model::Ease;
+use vidcut_project::model::EbuLevel;
+use vidcut_project::model::EffectKind;
+use vidcut_project::model::Picture;
+use vidcut_project::model::PictureTool;
+use vidcut_project::model::Project;
+use vidcut_project::model::Upscaler;
 
 use super::controls::{
     Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted, Wanted,
@@ -139,7 +139,7 @@ impl Workspace {
             && !ui.input(|i| i.pointer.any_down())
         {
             let mut params = json!({ "clip": c.id });
-            params[r.param] = json!(vidcut_core::model::hex(r.to));
+            params[r.param] = json!(vidcut_project::model::hex(r.to));
             self.send("generators.set", params);
             r.since = Some(Instant::now());
         }
@@ -297,7 +297,7 @@ impl Workspace {
             })
             .inner
         };
-        let shown = vidcut_core::render::upscale_of(now, &p.settings);
+        let shown = vidcut_plan::render::upscale_of(now, &p.settings);
         let cleared = group(ui, "Upscale", header, |ui| {
             let on = !now.is_off();
             label(ui, "Upscale", on);
@@ -518,7 +518,7 @@ impl Workspace {
             None => {}
         }
         let first_id = sounds[0].id.clone();
-        let clip_plugins: Vec<vidcut_core::model::AudioPlugin> = p
+        let clip_plugins: Vec<vidcut_project::model::AudioPlugin> = p
             .clip(&first_id)
             .and_then(|c| c.audio.as_ref())
             .map(|a| a.plugins.clone())
@@ -981,7 +981,7 @@ impl Workspace {
         self.inspector.audio_track = next;
         self.inspector.mixer_seen = self.mixer.selected.clone();
         self.mixer.picked_track = None;
-        self.show_panel(vidcut_core::request::GuiPanel::Inspector, ctx);
+        self.show_panel(vidcut_edit::request::GuiPanel::Inspector, ctx);
         Ok(())
     }
 

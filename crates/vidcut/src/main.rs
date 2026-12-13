@@ -10,8 +10,9 @@ use vidcut::cli::{Action, Cli};
 use vidcut::ipc::{self, Route, RouteOptions};
 use vidcut::output;
 use vidcut::threads::Work;
-use vidcut_core::disk_cache::{self, Kind};
-use vidcut_core::{Envelope, Error, Response, Result};
+use vidcut_edit::{Envelope, Response};
+use vidcut_project::disk_cache::{self, Kind};
+use vidcut_project::{Error, Result};
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -152,7 +153,7 @@ fn execute(cli: &Cli, envelope: Envelope) -> Result<Response> {
         &mut |v: &Value| bar.show(v),
     )
     .map_err(|e| {
-        if live && e.code == vidcut_core::ErrorCode::NoInstance && !cli.json {
+        if live && e.code == vidcut_project::ErrorCode::NoInstance && !cli.json {
             Error::new(
                 e.code,
                 format!("{} (use --headless to run without the GUI)", e.message),

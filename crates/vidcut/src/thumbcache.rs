@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use vidcut_av::thumbs::Image;
-use vidcut_core::disk_cache::{self, Kind};
-use vidcut_core::fingerprint::Origin;
-use vidcut_core::model::{AlphaMode, ColorSpace, Media};
+use vidcut_project::disk_cache::{self, Kind};
+use vidcut_project::fingerprint::Origin;
+use vidcut_project::model::{AlphaMode, ColorSpace, Media};
 
 pub const THUMBS: usize = 24;
 
@@ -64,10 +64,10 @@ pub fn look(media: &Media, lut: Option<&Path>) -> String {
         a => format!("-alpha-{}", a.title().to_lowercase()),
     };
     let lut = lut.map_or(String::new(), |path| {
-        let stamp = vidcut_core::cube::stamp(path);
+        let stamp = vidcut_project::cube::stamp(path);
         format!(
             "-lut-{}",
-            vidcut_core::fingerprint::short_digest(stamp.as_bytes())
+            vidcut_project::fingerprint::short_digest(stamp.as_bytes())
         )
     });
     format!("{space}{alpha}{lut}")
@@ -121,8 +121,8 @@ mod tests {
             height: 16,
             rgba: vec![128; 16 * 16 * 4],
         };
-        let a = vidcut_core::fingerprint::origin(Path::new("/media/a.mov"), 1000, 1);
-        let b = vidcut_core::fingerprint::origin(Path::new("/media/b.mov"), 1000, 1);
+        let a = vidcut_project::fingerprint::origin(Path::new("/media/a.mov"), 1000, 1);
+        let b = vidcut_project::fingerprint::origin(Path::new("/media/b.mov"), 1000, 1);
         store_tiles(&path, &a, &[(0, gray)]);
         assert_eq!(load_tiles(&path, &a).map(|tiles| tiles.len()), Some(1));
         assert!(load_tiles(&path, &b).is_none());

@@ -1,9 +1,9 @@
 use serde_json::json;
 
-use crate::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
-use crate::model::{SubtitleStyle, TitleKind, TitleStyle};
-use crate::ops::looks::{delete, find, read, save};
 use crate::test_support::{FakeEnv, Fixture};
+use vidcut_edit::ops::looks::{delete, find, read, save};
+use vidcut_project::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
+use vidcut_project::model::{SubtitleStyle, TitleKind, TitleStyle};
 
 fn yellow() -> Styled {
     Styled::Subtitles(SubtitleLook {

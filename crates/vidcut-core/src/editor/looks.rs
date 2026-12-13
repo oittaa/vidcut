@@ -2,13 +2,13 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::analysis::Look;
-use crate::error::{Error, Result};
-use crate::model::{Clip, Media, Project, Subject};
-use crate::ops::{self};
-use crate::render::RenderPlan;
-use crate::request::Request;
-use crate::time::TimeSpec;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::Request;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::analysis::Look;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Clip, Media, Project, Subject};
+use vidcut_project::time::TimeSpec;
 
 use super::edit::{Pass, powergrades_for, run};
 use super::resolve::{
@@ -17,7 +17,10 @@ use super::resolve::{
 };
 use super::*;
 
-pub type Models = (Vec<crate::model::Retime>, Vec<crate::model::Upscaler>);
+pub type Models = (
+    Vec<vidcut_project::model::Retime>,
+    Vec<vidcut_project::model::Upscaler>,
+);
 
 pub fn models_used(p: &Project) -> Models {
     let clips: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
@@ -84,8 +87,8 @@ pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f
     let v = media.info.video.as_ref()?;
     let sar = (v.sar[0], v.sar[1]);
     let frame = (p.width(), p.height());
-    let fit = crate::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
-    let clock = crate::pace::FileClock::of(p, clip);
+    let fit = vidcut_plan::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
+    let clock = vidcut_project::pace::FileClock::of(p, clip);
     let first = clock.file(clip.source_at(clip.start));
     let look = subject_look(&media, clock.rate(p.fps().as_f64()), (first, first + 1));
     Some((media, look, fit))
@@ -121,7 +124,7 @@ pub fn close_up_looks(p: &Project, request: &Request, playhead: Option<i64>) -> 
 
 pub(super) fn subject_look(media: &Media, fps: f64, frames: (i64, i64)) -> Look {
     let seen = if media.is_still() { (0, 1) } else { frames };
-    crate::motion::look(media.origin(), fps, seen)
+    vidcut_project::motion::look(media.origin(), fps, seen)
 }
 
 pub(super) fn track_start(
@@ -129,12 +132,12 @@ pub(super) fn track_start(
     id: &str,
     (tracker, k, frame): (&str, u32, Option<i64>),
     playhead: Option<i64>,
-    (way, length): (crate::model::TrackWay, Option<u32>),
+    (way, length): (vidcut_project::model::TrackWay, Option<u32>),
 ) -> Result<(
     Media,
     ops::motion::Start,
     RenderPlan,
-    crate::analysis::Follow,
+    vidcut_project::analysis::Follow,
 )> {
     let frame = comp_frame(p, id, frame, playhead).ok_or_else(|| {
         Error::usage("motion.track needs `frame` (--frame): there is no playhead")
@@ -142,9 +145,9 @@ pub(super) fn track_start(
     let start = ops::motion::start(p, id, (tracker, k), (frame, length))?;
     let media = p.clip(id).and_then(|c| p.media(&c.media)).cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
-    let plan = crate::render::node_input(p, id, tracker)?;
+    let plan = vidcut_plan::render::node_input(p, id, tracker)?;
     let (lo, hi) = start.reach.unwrap_or(start.frames);
-    let follow = crate::analysis::Follow {
+    let follow = vidcut_project::analysis::Follow {
         at: start.frame - start.base,
         frames: (lo - start.base, hi - start.base),
         area: start.bounds.map(|v| v as f32),
@@ -158,7 +161,7 @@ pub(super) fn track_start(
     Ok((media, start, plan, follow))
 }
 
-pub type TrackLook = (Media, RenderPlan, crate::analysis::Follow, bool);
+pub type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
 
 pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<RenderPlan> {
     let Request::GalleryGrab { at, .. } = request else {
@@ -171,7 +174,7 @@ pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
 }
 
 pub(super) fn still_plan(p: &Project, t: i64) -> Result<RenderPlan> {
-    let mut plan = crate::render::flatten(p, t, t + 1)?;
+    let mut plan = vidcut_plan::render::flatten(p, t, t + 1)?;
     plan.audio.clear();
     plan.ducking.clear();
     plan.strips.clear();
@@ -226,12 +229,12 @@ pub(super) fn pick_plan(
 ) -> Result<RenderPlan> {
     let reads = ("the picker", "grade.qualifier.pick");
     node_input_plan(p, of, (n, at, reads), |c, q| {
-        if q.mode == crate::model::QualifierMode::Hsl {
+        if q.mode == vidcut_project::model::QualifierMode::Hsl {
             return Err(Error::invalid(format!(
                 "node {n} has the HSL qualifier: the picker works in RGB, LUM and 3D"
             )));
         }
-        *c = crate::model::Corrector::default();
+        *c = vidcut_project::model::Corrector::default();
         Ok(())
     })
 }
@@ -245,9 +248,9 @@ pub(super) fn auto_color_plan(
     let reads = ("Auto Color", "grade.auto_color");
     node_input_plan(p, of, (n, at, reads), |c, _| {
         match legacy {
-            false => *c = crate::model::Corrector::default(),
+            false => *c = vidcut_project::model::Corrector::default(),
             true => {
-                let usual = crate::model::Corrector::default();
+                let usual = vidcut_project::model::Corrector::default();
                 (c.lift, c.gain) = (usual.lift, usual.gain);
             }
         }
@@ -259,7 +262,10 @@ pub(super) fn node_input_plan(
     p: &Project,
     of: &ops::grade::GradeOf,
     (n, at, (what, method)): (u32, Option<i64>, (&str, &str)),
-    reset: impl FnOnce(&mut crate::model::Corrector, &crate::model::Qualifier) -> Result<()>,
+    reset: impl FnOnce(
+        &mut vidcut_project::model::Corrector,
+        &vidcut_project::model::Qualifier,
+    ) -> Result<()>,
 ) -> Result<RenderPlan> {
     let Some(id) = of.clip() else {
         return Err(Error::invalid(format!(
@@ -284,10 +290,10 @@ pub(super) fn node_input_plan(
     }
     let q = d.qualifier.clone();
     match &mut d.tool {
-        crate::model::GradeTool::Corrector(c) => reset(c, &q)?,
+        vidcut_project::model::GradeTool::Corrector(c) => reset(c, &q)?,
         _ => return Err(Error::invalid(format!("node {n} is a mixer"))),
     }
-    g.output = Some(crate::model::GradeLink::picture(n));
+    g.output = Some(vidcut_project::model::GradeLink::picture(n));
     g.alpha = None;
     solo_plan(p, of, (Some(frame), (t, t + 1)), g)
 }
@@ -296,11 +302,11 @@ pub(super) fn solo_plan(
     p: &Project,
     of: &ops::grade::GradeOf,
     (frame, (t0, t1)): (Option<i64>, (i64, i64)),
-    g: crate::model::Grade,
+    g: vidcut_project::model::Grade,
 ) -> Result<RenderPlan> {
-    use crate::grade::GroupGrade;
-    use crate::model::Grade;
     use ops::grade::GradeOf;
+    use vidcut_project::grade::GroupGrade;
+    use vidcut_project::model::Grade;
     let id = (of.clip()).ok_or_else(|| Error::invalid("the timeline grade has no clip to read"))?;
     let size = p.frame_size();
     let at = |w: &Grade| match frame {
@@ -319,7 +325,7 @@ pub(super) fn solo_plan(
         GradeOf::Timeline => (None, Some(g)),
         GradeOf::Group(_, GroupGrade::Post) => (
             pre,
-            crate::grade::around(None, own.as_ref(), Some(&g), size),
+            vidcut_project::grade::around(None, own.as_ref(), Some(&g), size),
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
@@ -334,8 +340,8 @@ pub(super) fn solo_render(
     p: &Project,
     id: &str,
     (pre, g, first): (
-        Option<crate::model::Grade>,
-        Option<crate::model::Grade>,
+        Option<vidcut_project::model::Grade>,
+        Option<vidcut_project::model::Grade>,
         bool,
     ),
     (t0, t1): (i64, i64),
@@ -367,7 +373,7 @@ pub(super) fn solo_render(
         picture.effects.clear();
     }
     drop(clip);
-    let mut plan = crate::render::flatten(&solo, t0, t1)?;
+    let mut plan = vidcut_plan::render::flatten(&solo, t0, t1)?;
     plan.timeline_grade = None;
     Ok(plan)
 }
@@ -376,7 +382,7 @@ pub(super) struct FindPlan {
     pub(super) id: String,
     pub(super) media: Media,
     pub(super) subject: Subject,
-    pub(super) rules: crate::motion::Join,
+    pub(super) rules: vidcut_project::motion::Join,
     pub(super) frames: (i64, i64),
     pub(super) rate: f64,
     pub(super) look: Look,
@@ -401,7 +407,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
     else {
         return Err(Error::invalid("not a motion.find request"));
     };
-    let asked = crate::model::FindValues {
+    let asked = vidcut_project::model::FindValues {
         subject: *subject,
         model: *model,
         size: *size,
@@ -416,7 +422,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
     let kept = ops::motion::find_values(p, &id, node).unwrap_or_default();
     let values = asked.over(kept);
     let subject = values.subject.unwrap_or_default();
-    let rules = crate::motion::Join::of(subject).with(&values);
+    let rules = vidcut_project::motion::Join::of(subject).with(&values);
     if let Some(why) = rules.problem() {
         return Err(Error::usage(why));
     }
@@ -516,9 +522,9 @@ pub(super) struct StabilizePlan {
     pub(super) id: String,
     pub(super) media: Vec<Media>,
     pub(super) plan: RenderPlan,
-    pub(super) look: crate::analysis::Shaky,
-    pub(super) stabilization: crate::model::Stabilization,
-    pub(super) shot: crate::stabilize::Shot,
+    pub(super) look: vidcut_project::analysis::Shaky,
+    pub(super) stabilization: vidcut_project::model::Stabilization,
+    pub(super) shot: vidcut_project::stabilize::Shot,
 }
 
 pub(super) fn stabilize_plan(
@@ -539,7 +545,7 @@ pub(super) fn stabilize_plan(
         return Err(Error::invalid("not a picture.stabilize request"));
     };
     let id = resolve_clip(p, clip, playhead)?;
-    let set = crate::request::StabilizationSet {
+    let set = vidcut_edit::request::StabilizationSet {
         mode: *mode,
         camera_lock: *camera_lock,
         zoom: *zoom,
@@ -552,16 +558,16 @@ pub(super) fn stabilize_plan(
     let c = p
         .clip(&id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let frames = crate::composition::Frames::of(p, c);
-    let plan = crate::render::own_picture(p, &id)?;
-    let look = crate::analysis::Shaky {
+    let frames = vidcut_project::composition::Frames::of(p, c);
+    let plan = vidcut_plan::render::own_picture(p, &id)?;
+    let look = vidcut_project::analysis::Shaky {
         mode: stabilization.values.mode,
         frames: (
             frames.mark_in - frames.first,
             frames.mark_out - frames.first + 1,
         ),
     };
-    let shot = crate::stabilize::Shot {
+    let shot = vidcut_project::stabilize::Shot {
         first: frames.zero + frames.mark_in,
         fps: plan.fps.as_f64(),
         height: f64::from(plan.height),
@@ -576,7 +582,7 @@ pub(super) fn stabilize_plan(
     })
 }
 
-pub type StabilizeLook = (Vec<Media>, RenderPlan, crate::analysis::Shaky);
+pub type StabilizeLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::Shaky);
 
 pub(super) struct LensPlan {
     pub(super) id: String,
@@ -602,8 +608,8 @@ pub(super) fn lens_plans(
         let c = p
             .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-        let frames = crate::composition::Frames::of(p, c);
-        let plan = crate::render::lens_source(p, &id)?;
+        let frames = vidcut_project::composition::Frames::of(p, c);
+        let plan = vidcut_plan::render::lens_source(p, &id)?;
         let max_frame = (frames.last - frames.first).max(0);
         let effective_at = at
             .filter(|&t| t >= c.start && t < c.end())
@@ -638,7 +644,7 @@ pub(super) struct WindowRun {
     pub(super) start: i64,
     pub(super) media: Vec<Media>,
     pub(super) plan: RenderPlan,
-    pub(super) look: crate::analysis::WindowLook,
+    pub(super) look: vidcut_project::analysis::WindowLook,
 }
 
 pub(super) fn window_run(
@@ -659,7 +665,7 @@ pub(super) fn window_run(
     else {
         return Err(Error::invalid("not a grade.window.track.run request"));
     };
-    let finds = (finds.clone()).unwrap_or_else(|| crate::model::WindowFind::ALL.to_vec());
+    let finds = (finds.clone()).unwrap_or_else(|| vidcut_project::model::WindowFind::ALL.to_vec());
     if finds.is_empty() {
         return Err(Error::usage(
             "give at least one move in `finds`: pan, tilt, zoom, rotate or perspective",
@@ -690,7 +696,7 @@ pub(super) fn window_run(
             d.windows.len()
         ))
     })?;
-    if matches!(w.shape, crate::model::WindowShape::Gradient { .. }) {
+    if matches!(w.shape, vidcut_project::model::WindowShape::Gradient { .. }) {
         return Err(Error::invalid("a gradient window takes no track"));
     }
     let reach = length.map_or(i64::MAX, i64::from);
@@ -708,11 +714,11 @@ pub(super) fn window_run(
         )));
     }
     let start = ops::grade::frame_of(p, &of, t)?;
-    let shown = crate::model::GradeWindow {
+    let shown = vidcut_project::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),
         ..w.placed_at(start as f64).bounded()
     };
-    let region = crate::window_key::region(&shown, p.frame_size());
+    let region = vidcut_project::window_key::region(&shown, p.frame_size());
     if region.len() < 3 {
         return Err(Error::invalid(format!(
             "window {window} of node {node} has no area to track"
@@ -720,13 +726,13 @@ pub(super) fn window_run(
     }
     let plan = ungraded_plan(p, id, (t0, t1))?;
     let media = p.media(&c.media).cloned().into_iter().collect();
-    let look = crate::analysis::WindowLook {
+    let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
         frames: (0, t1 - t0),
         way: *way,
         finds,
         region,
-        middle: crate::window_key::middle(&shown, p.frame_size()),
+        middle: vidcut_project::window_key::middle(&shown, p.frame_size()),
     };
     Ok(WindowRun {
         of,
@@ -739,7 +745,7 @@ pub(super) fn window_run(
     })
 }
 
-pub type WindowTrackLook = (Vec<Media>, RenderPlan, crate::analysis::WindowLook);
+pub type WindowTrackLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::WindowLook);
 
 pub fn window_track_looks(
     p: &Project,
@@ -765,7 +771,7 @@ pub(super) fn window_tracked(
     let held = (g.node(run.n).and_then(|d| d.windows.get(run.i)))
         .and_then(|w| w.track.as_ref())
         .and_then(|k| k.at(first))
-        .unwrap_or(crate::stabilize::SAME);
+        .unwrap_or(vidcut_project::stabilize::SAME);
     let ahead = (run.look.at..flow.first + flow.matrices.len() as i64).map(|k| k - flow.first);
     let behind = (flow.first..run.look.at).rev().map(|k| k - flow.first);
     let mut put: Vec<(i64, [f64; 9])> = Vec::new();
@@ -777,8 +783,8 @@ pub(super) fn window_tracked(
         if put.iter().any(|v| v.0 == f) {
             continue;
         }
-        let moved = crate::window_key::on_middle(m, size);
-        put.push((f, crate::stabilize::times(&moved, &held)));
+        let moved = vidcut_project::window_key::on_middle(m, size);
+        put.push((f, vidcut_project::stabilize::times(&moved, &held)));
     }
     let [lo, hi] = ops::grade_windows::track_run(p, &run.of, (run.n, run.i), (first, &put))?;
     Ok(json!({ "first": lo, "last": hi, "whole": flow.whole }))
@@ -804,7 +810,7 @@ pub(super) enum Follows {
     },
     Reference {
         plan: Box<RenderPlan>,
-        follow: crate::analysis::Follow,
+        follow: vidcut_project::analysis::Follow,
         base: i64,
     },
 }
@@ -814,14 +820,14 @@ pub(super) struct ReframePlan {
     pub(super) media: Media,
     pub(super) follows: Follows,
     pub(super) files: Vec<i64>,
-    pub(super) frames: Vec<crate::reframe::Frame>,
-    pub(super) shape: crate::reframe::Shape,
-    pub(super) rules: crate::reframe::Rules,
+    pub(super) frames: Vec<vidcut_plan::reframe::Frame>,
+    pub(super) shape: vidcut_plan::reframe::Shape,
+    pub(super) rules: vidcut_plan::reframe::Rules,
     pub(super) download: bool,
 }
 
 pub(super) fn finder_checked(
-    model: crate::model::FindModel,
+    model: vidcut_project::model::FindModel,
     subject: Subject,
     size: Option<u32>,
 ) -> Result<()> {
@@ -831,7 +837,7 @@ pub(super) fn finder_checked(
             model.name()
         )));
     }
-    let sides = crate::analysis::SIDES;
+    let sides = vidcut_project::analysis::SIDES;
     if size.is_some_and(|s| !(sides.0..=sides.1).contains(&s)) {
         return Err(Error::usage(format!(
             "size (--size) is from {} to {} pixels",
@@ -841,7 +847,7 @@ pub(super) fn finder_checked(
     Ok(())
 }
 
-pub(super) fn reframe_rules(request: &Request) -> Result<crate::reframe::Rules> {
+pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::Rules> {
     let Request::PictureReframe {
         mode,
         smooth,
@@ -851,35 +857,38 @@ pub(super) fn reframe_rules(request: &Request) -> Result<crate::reframe::Rules> 
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };
-    let (sl, sh) = crate::reframe::SMOOTH;
-    let smooth = smooth.unwrap_or(crate::reframe::USUAL_SMOOTH);
+    let (sl, sh) = vidcut_plan::reframe::SMOOTH;
+    let smooth = smooth.unwrap_or(vidcut_plan::reframe::USUAL_SMOOTH);
     if !(sl..=sh).contains(&smooth) {
         return Err(Error::usage(format!(
             "smooth (--smooth) is from {sl} to {sh} seconds"
         )));
     }
-    let (tl, th) = crate::reframe::TOLERANCE;
-    let tolerance = tolerance.unwrap_or(crate::reframe::USUAL_TOLERANCE);
+    let (tl, th) = vidcut_plan::reframe::TOLERANCE;
+    let tolerance = tolerance.unwrap_or(vidcut_plan::reframe::USUAL_TOLERANCE);
     if !(tl..=th).contains(&tolerance) {
         return Err(Error::usage(format!(
             "tolerance (--tolerance) is from {tl} to {th} pixels"
         )));
     }
-    Ok(crate::reframe::Rules {
+    Ok(vidcut_plan::reframe::Rules {
         mode: *mode,
         smooth,
         tolerance,
     })
 }
 
-pub(super) fn reframe_frames(p: &Project, c: &Clip) -> (Vec<i64>, Vec<crate::reframe::Frame>) {
-    let f = crate::composition::Frames::of(p, c);
+pub(super) fn reframe_frames(
+    p: &Project,
+    c: &Clip,
+) -> (Vec<i64>, Vec<vidcut_plan::reframe::Frame>) {
+    let f = vidcut_project::composition::Frames::of(p, c);
     let (fps, pace) = (p.fps().as_f64(), c.pace());
     let picture = c.picture.clone().unwrap_or_default();
     let mut files = Vec::new();
     let mut frames = Vec::new();
-    let whole = crate::model::ZoomBox {
-        center: crate::model::Picture::MIDDLE,
+    let whole = vidcut_project::model::ZoomBox {
+        center: vidcut_project::model::Picture::MIDDLE,
         size: 1.0,
     };
     let file = |t: i64| f.file(f.at(t)) as f64;
@@ -894,7 +903,7 @@ pub(super) fn reframe_frames(p: &Project, c: &Clip) -> (Vec<i64>, Vec<crate::ref
         let share = (t - c.start) as f64 / c.duration.max(1) as f64;
         let even = (t - first) as f64 / span;
         files.push((file_from + (file_to - file_from) * even).round() as i64);
-        frames.push(crate::reframe::Frame {
+        frames.push(vidcut_plan::reframe::Frame {
             key,
             source: source_from + (source_to - source_from) * even,
             seen: None,
@@ -909,17 +918,17 @@ pub(super) fn reframe_frames(p: &Project, c: &Clip) -> (Vec<i64>, Vec<crate::ref
     (files, frames)
 }
 
-pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> crate::reframe::Shape {
+pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan::reframe::Shape {
     let (w, h) = (p.width(), p.height());
     let picture = c.picture.clone().unwrap_or_default();
     let size = media.info.video.as_ref().map_or([1.0; 2], |v| {
         let scaling = picture.scaling.or(p.scaling());
         let sar = (v.sar[0], v.sar[1]);
         let [_, _, mw, mh] =
-            crate::place::mapped(scaling, (v.width, v.height), sar, v.rotation, (w, h));
+            vidcut_plan::place::mapped(scaling, (v.width, v.height), sar, v.rotation, (w, h));
         [mw / f64::from(w), mh / f64::from(h)]
     });
-    crate::reframe::Shape {
+    vidcut_plan::reframe::Shape {
         size,
         flip: [picture.flip_horizontal, picture.flip_vertical],
         pixels: [f64::from(w), f64::from(h)],
@@ -930,8 +939,8 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> crate::refr
 pub(super) fn reframe_reference(
     p: &Project,
     c: &Clip,
-    (shape, frames): (&crate::reframe::Shape, &[crate::reframe::Frame]),
-    area: &crate::request::ReframeBox,
+    (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
+    area: &vidcut_edit::request::ReframeBox,
     at: i64,
 ) -> Result<Follows> {
     let inside = |v: f64| v.is_finite() && v > 0.0 && v <= 1.0;
@@ -947,14 +956,14 @@ pub(super) fn reframe_reference(
         )));
     }
     let frame = frames[(at - c.start) as usize];
-    let seen = crate::reframe::Seen {
+    let seen = vidcut_plan::reframe::Seen {
         center: area.center,
         size: area.size,
     };
     let picked = shape.picked(&frame, seen);
-    let f = crate::composition::Frames::of(p, c);
+    let f = vidcut_project::composition::Frames::of(p, c);
     let base = f.file(f.first);
-    let follow = crate::analysis::Follow {
+    let follow = vidcut_project::analysis::Follow {
         at: f.file(f.at(at)) - base,
         frames: (f.file(f.mark_in) - base, f.file(f.mark_out) + 1 - base),
         area: [
@@ -969,7 +978,7 @@ pub(super) fn reframe_reference(
         point: None,
         from: None,
     };
-    let plan = Box::new(crate::render::own_picture(p, &c.id)?);
+    let plan = Box::new(vidcut_plan::render::own_picture(p, &c.id)?);
     Ok(Follows::Reference { plan, follow, base })
 }
 
@@ -1004,7 +1013,7 @@ pub(super) fn reframe_plans(
     }
     match subject {
         Some(subject) => finder_checked(*model, *subject, *size)?,
-        None if size.is_some() || *model != crate::model::FindModel::Fast => {
+        None if size.is_some() || *model != vidcut_project::model::FindModel::Fast => {
             return Err(Error::usage(
                 "model (--model) and size (--size) go with a subject (--subject)",
             ));
@@ -1064,7 +1073,10 @@ pub(super) fn reframe_plans(
     Ok(out)
 }
 
-pub(super) fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::motion::Reframed> {
+pub(super) fn reframe_move(
+    env: &dyn Env,
+    r: &ReframePlan,
+) -> Result<vidcut_project::motion::Reframed> {
     let mut frames = r.frames.clone();
     let seen = match &r.follows {
         Follows::Subject {
@@ -1078,7 +1090,7 @@ pub(super) fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::moti
                 None => env.salience(&r.media, *look, r.download)?,
             };
             let origin = r.media.origin();
-            let shown = |f: i64| crate::motion::shown_time(origin, *rate, f);
+            let shown = |f: i64| vidcut_project::motion::shown_time(origin, *rate, f);
             let cuts: Vec<bool> = (0..r.files.len())
                 .map(|t| t > 0 && found.cut(shown(r.files[t - 1]), shown(r.files[t])))
                 .collect();
@@ -1087,25 +1099,26 @@ pub(super) fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::moti
             }
             match subject {
                 Some(s) => {
-                    let rules = crate::motion::Join::of(*s);
-                    let paths = crate::motion::joined(&found, origin, *rate, *span, &rules);
-                    crate::reframe::found(&paths, &r.files, &cuts)
+                    let rules = vidcut_project::motion::Join::of(*s);
+                    let paths =
+                        vidcut_project::motion::joined(&found, origin, *rate, *span, &rules);
+                    vidcut_plan::reframe::found(&paths, &r.files, &cuts)
                 }
                 None => {
                     let times: Vec<f64> = r.files.iter().map(|&f| shown(f)).collect();
-                    crate::reframe::salient(&found, &times)
+                    vidcut_plan::reframe::salient(&found, &times)
                 }
             }
         }
         Follows::Reference { plan, follow, base } => {
             let found = env.tracked(&r.media, plan, follow.clone(), r.download)?;
-            crate::reframe::tracked(&found, *base, &r.files)
+            vidcut_plan::reframe::tracked(&found, *base, &r.files)
         }
     };
     for (f, s) in frames.iter_mut().zip(seen) {
         f.seen = s;
     }
-    Ok(crate::reframe::moved(&frames, &r.shape, &r.rules))
+    Ok(vidcut_plan::reframe::moved(&frames, &r.shape, &r.rules))
 }
 
 pub type SalientLook = (Media, Look, bool);

@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::weights::Torch;
 
 pub(super) const SIDE: u32 = 1024;
-const MAP: u32 = vidcut_core::masks::SIDE as u32;
+const MAP: u32 = vidcut_project::masks::SIDE as u32;
 const FEAT: u32 = SIDE / 4;
 const EMBED: u32 = 64;
 const DIM: u32 = 256;
@@ -35,7 +35,7 @@ const HYPER: u32 = DIM / 8;
 const STABLE_DELTA: f32 = 0.05;
 const STABLE: f32 = 0.98;
 const NO_OBJECT: f32 = -1024.0;
-const MOST_CLICKS: usize = vidcut_core::masks::MOST_CLICKS;
+const MOST_CLICKS: usize = vidcut_project::masks::MOST_CLICKS;
 const MOST_TOKENS: u32 = OUTPUTS + MOST_CLICKS as u32 + 1;
 
 struct Plan {

@@ -1,6 +1,6 @@
-use crate::speakers::{Assigned, Speakers};
-use crate::time::Rational;
-use crate::transcript::{Layout, Said, Turn, Word, cues, give_speakers};
+use vidcut_project::speakers::{Assigned, Speakers};
+use vidcut_project::time::Rational;
+use vidcut_project::transcript::{Layout, Said, Turn, Word, cues, give_speakers};
 
 fn word(text: &str, start: f64, end: f64, speaker: Option<u32>) -> Word {
     Word {
@@ -153,28 +153,28 @@ fn signed_speech(
     run: &str,
     words: Vec<Word>,
     sigs: &[(u32, f64, [f32; 4])],
-) -> std::sync::Arc<crate::transcript::Speech> {
+) -> std::sync::Arc<vidcut_project::transcript::Speech> {
     let mut signatures = std::collections::BTreeMap::new();
     for &(spk, secs, vec) in sigs {
         signatures.insert(
             spk,
-            crate::voices::Signature {
-                model: crate::voices::MODEL.into(),
+            vidcut_project::voices::Signature {
+                model: vidcut_project::voices::MODEL.into(),
                 secs,
-                vector: crate::voices::normalize(&vec).unwrap(),
+                vector: vidcut_project::voices::normalize(&vec).unwrap(),
             },
         );
     }
-    std::sync::Arc::new(crate::transcript::Speech {
+    std::sync::Arc::new(vidcut_project::transcript::Speech {
         model: "test".into(),
         device: "cpu".into(),
         language: Some("en".into()),
-        timing: crate::transcript::Timing::Words,
+        timing: vidcut_project::transcript::Timing::Words,
         pieces: 1,
         longest_piece: 10.0,
         said: vec![said(words)],
         warnings: Vec::new(),
-        found: crate::request::FindSpeech::Sound,
+        found: vidcut_edit::request::FindSpeech::Sound,
         sound_db: None,
         speakers: Some(run.into()),
         speakers_by: Some("sortformer".into()),
@@ -353,12 +353,12 @@ fn subtitles_transcribe_auto_matches_known_and_cross_clip_speakers() {
             None,
             Some("Alice"),
             Some("#4488ff".into()),
-            crate::voices::VoiceSample {
+            vidcut_project::voices::VoiceSample {
                 secs: 4.0,
                 vector: vec![1.0, 0.0, 0.0, 0.0],
                 source: None,
             },
-            crate::voices::MODEL,
+            vidcut_project::voices::MODEL,
         )
         .unwrap();
 

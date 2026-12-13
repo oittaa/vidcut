@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use vidcut_core::export::EncoderChoice;
-use vidcut_core::model::{ColorSpace, Hdr};
-use vidcut_core::preferences::{CacheCodec, ProxyCodec};
+use vidcut_project::export::EncoderChoice;
+use vidcut_project::model::{ColorSpace, Hdr};
+use vidcut_project::preferences::{CacheCodec, ProxyCodec};
 
 use crate::decode::{Input, VideoReader, ffmpeg_rate};
 use crate::error::{Context, Error, Result};
@@ -185,7 +185,7 @@ impl ProxyEncoder {
 
     fn cache_encoder(
         &self,
-        colors: vidcut_core::model::TimelineSpace,
+        colors: vidcut_project::model::TimelineSpace,
         grade: Option<CacheCodec>,
         alpha: bool,
     ) -> Option<VideoEncoder> {
@@ -334,7 +334,7 @@ impl ProxyEncoder {
             device: self.device.clone(),
             options,
             hdr,
-            output_space: vidcut_core::model::TimelineSpace::from_hdr(hdr),
+            output_space: vidcut_project::model::TimelineSpace::from_hdr(hdr),
             passes: Passes::One,
             metadata,
             dynamic: Default::default(),
@@ -525,7 +525,7 @@ pub struct WrittenProxy {
     pub encoder: ProxyEncoder,
     pub went: Option<Went>,
     pub decoder: Option<crate::hw::Kind>,
-    pub copies: vidcut_core::editor::Copied,
+    pub copies: vidcut_project::export::Copied,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -557,7 +557,7 @@ pub fn write(
         std::fs::create_dir_all(parent)
             .map_err(|e| Error::Invalid(format!("creating {}: {e}", parent.display())))?;
     }
-    let (part, file) = vidcut_core::temp::file(dest)
+    let (part, file) = vidcut_project::temp::file(dest)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest.display())))?;
     drop(file);
     let shown = Shown {
@@ -565,7 +565,7 @@ pub fn write(
         total: total.map_or(0, |t| t as i64),
         started: std::time::Instant::now(),
     };
-    let done = |part: vidcut_core::temp::Temp,
+    let done = |part: vidcut_project::temp::Temp,
                 frames,
                 enc: &ProxyEncoder,
                 went,
@@ -691,7 +691,7 @@ pub(crate) enum Failed {
 pub(crate) type Origins = Vec<Option<crate::player::Origin>>;
 
 pub(crate) fn encode_plan(
-    (plan, start, layer, alpha): (&vidcut_core::render::RenderPlan, i64, Option<usize>, bool),
+    (plan, start, layer, alpha): (&vidcut_plan::render::RenderPlan, i64, Option<usize>, bool),
     (enc, grade): (&ProxyEncoder, Option<CacheCodec>),
     tmp: &Path,
     (decoder, kept): (Option<&crate::hw::GpuDecoder>, Option<&crate::player::Kept>),
@@ -1067,7 +1067,7 @@ fn encode_into(
             let picture = crate::player::Picture::new(made, rotation, None, None)
                 .with_sampling(crate::player::Sampling::Rounded);
             let picture = std::sync::Arc::new(picture);
-            let space = vidcut_core::model::TimelineSpace::from_hdr(target);
+            let space = vidcut_project::model::TimelineSpace::from_hdr(target);
             let out = drawer.frame(
                 &picture,
                 &[],
@@ -1543,7 +1543,7 @@ mod tests {
     fn hdr10() -> crate::hdr::Static {
         crate::hdr::Static {
             mastering: Some(crate::fixture::mastering(1000)),
-            light: Some(vidcut_core::model::LightLevel {
+            light: Some(vidcut_project::model::LightLevel {
                 max_cll: 1000,
                 max_fall: 400,
             }),

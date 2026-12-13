@@ -9,32 +9,32 @@ use serde_json::Value;
 use serde_json::json;
 use std::rc::Rc;
 use std::time::Instant;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::fader::GAIN;
-use vidcut_core::fader::PAN;
-use vidcut_core::generators::CENTER;
-use vidcut_core::keyframes::ease_of;
-use vidcut_core::keyframes::eases;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Ease;
-use vidcut_core::model::EffectValue;
-use vidcut_core::model::Handle;
-use vidcut_core::model::KeyRepeat;
-use vidcut_core::model::KeyStep;
-use vidcut_core::model::Keyframe;
-use vidcut_core::model::Media;
-use vidcut_core::model::Picture;
-use vidcut_core::model::Project;
-use vidcut_core::model::Speed;
-use vidcut_core::model::TextStroke;
-use vidcut_core::model::Title;
-use vidcut_core::model::TitleShadow;
-use vidcut_core::ops::keyframes::takes_shape;
-use vidcut_core::request::KeyParam;
-use vidcut_core::request::KeySkew;
-use vidcut_core::request::KeyframeFilter;
-use vidcut_core::request::LoopType;
-use vidcut_core::request::TimeRulerUnit;
+use vidcut_edit::ops::keyframes::takes_shape;
+use vidcut_edit::request::KeyParam;
+use vidcut_edit::request::KeySkew;
+use vidcut_edit::request::KeyframeFilter;
+use vidcut_edit::request::LoopType;
+use vidcut_edit::request::TimeRulerUnit;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::fader::GAIN;
+use vidcut_project::fader::PAN;
+use vidcut_project::generators::CENTER;
+use vidcut_project::keyframes::ease_of;
+use vidcut_project::keyframes::eases;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Ease;
+use vidcut_project::model::EffectValue;
+use vidcut_project::model::Handle;
+use vidcut_project::model::KeyRepeat;
+use vidcut_project::model::KeyStep;
+use vidcut_project::model::Keyframe;
+use vidcut_project::model::Media;
+use vidcut_project::model::Picture;
+use vidcut_project::model::Project;
+use vidcut_project::model::Speed;
+use vidcut_project::model::TextStroke;
+use vidcut_project::model::Title;
+use vidcut_project::model::TitleShadow;
 
 use super::tray::Tray;
 
@@ -343,10 +343,10 @@ impl KeyCmd {
         }
     }
 
-    pub(in crate::gui) fn action(self) -> Option<vidcut_core::shortcuts::Action> {
+    pub(in crate::gui) fn action(self) -> Option<vidcut_project::shortcuts::Action> {
         match self {
-            KeyCmd::Add => Some(vidcut_core::shortcuts::Action::AddKeyframe),
-            KeyCmd::Delete => Some(vidcut_core::shortcuts::Action::DeleteKeyframe),
+            KeyCmd::Add => Some(vidcut_project::shortcuts::Action::AddKeyframe),
+            KeyCmd::Delete => Some(vidcut_project::shortcuts::Action::DeleteKeyframe),
             KeyCmd::DeleteAll => None,
         }
     }
@@ -426,7 +426,7 @@ pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Ve
     if !fixed(lane.param) {
         return (ease_of(&lane.keys, i), eases(&lane.keys, i));
     }
-    match vidcut_core::ops::speed::key_ease(clip, lane.keys[i].frame) {
+    match vidcut_edit::ops::speed::key_ease(clip, lane.keys[i].frame) {
         Some(now) => (Some(now), vec![Ease::Linear, Ease::EaseInOut]),
         None => (None, Vec::new()),
     }

@@ -1,13 +1,13 @@
 use std::path::Path;
 
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use super::net::{self, Onnx, Runner, Seen, plane, saw, within};
 use crate::compute::Gpu;
 use crate::compute::ops::{self, Act, Carve, Conv, Layer, Ops, Res, Shape, View};
 use crate::error::Result;
 
-pub use vidcut_core::catalog::RETINAFACE_ONNX as FILE;
+pub use vidcut_project::catalog::RETINAFACE_ONNX as FILE;
 
 pub const SIDE: u32 = 640;
 pub const LEAST: f32 = 0.3;

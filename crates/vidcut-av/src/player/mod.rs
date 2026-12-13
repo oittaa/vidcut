@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use vidcut_core::render::RenderPlan;
+use vidcut_plan::render::RenderPlan;
 
 pub(crate) use frame::{AlphaUse, Matted};
 pub use frame::{
@@ -101,7 +101,7 @@ pub struct Config {
     pub on_picture: Option<Arc<dyn Fn() + Send + Sync>>,
     pub hardware: bool,
     pub gpu_pictures: crate::hw::GpuPictures,
-    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
 }
 
 impl Default for Config {
@@ -112,7 +112,7 @@ impl Default for Config {
             on_picture: None,
             hardware: false,
             gpu_pictures: Vec::new(),
-            shuttle_audio: vidcut_core::preferences::ShuttleAudio::default(),
+            shuttle_audio: vidcut_project::preferences::ShuttleAudio::default(),
         }
     }
 }
@@ -121,8 +121,8 @@ impl Default for Config {
 pub struct Stats {
     pub position: i64,
     pub shown: Option<Shown>,
-    pub upscales: Vec<vidcut_core::model::Upscale>,
-    pub retimes: Vec<vidcut_core::model::Retime>,
+    pub upscales: Vec<vidcut_project::model::Upscale>,
+    pub retimes: Vec<vidcut_project::model::Retime>,
     pub frames: u64,
     pub late: u64,
     pub skipped: u64,
@@ -137,7 +137,7 @@ pub struct Stats {
     pub rate: u32,
     pub channels: u16,
     pub latency: Option<Duration>,
-    pub copies: vidcut_core::editor::Copied,
+    pub copies: vidcut_project::export::Copied,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,7 +168,7 @@ pub struct Glide {
     pub at: Instant,
 }
 
-pub type LoudnessMeter = Arc<Mutex<vidcut_core::loudness::Meter>>;
+pub type LoudnessMeter = Arc<Mutex<vidcut_project::loudness::Meter>>;
 
 pub use crate::export::audio::StripMeter;
 
@@ -206,7 +206,7 @@ pub(crate) struct Control {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
-    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -304,7 +304,7 @@ pub(crate) struct AudioSnap {
     pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
-    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -337,8 +337,8 @@ pub(crate) struct Shared {
     levels: Mutex<std::collections::VecDeque<Level>>,
     loudness: Mutex<Option<LoudnessMeter>>,
     pub(crate) subtitles: subtitles::Subtitles,
-    placing: Mutex<Vec<(String, vidcut_core::model::Picture)>>,
-    grading: Mutex<Option<vidcut_core::model::Grade>>,
+    placing: Mutex<Vec<(String, vidcut_project::model::Picture)>>,
+    grading: Mutex<Option<vidcut_project::model::Grade>>,
 }
 
 pub(crate) struct Level {
@@ -1087,7 +1087,7 @@ impl Player {
         });
     }
 
-    pub fn set_shuttle_audio(&self, mode: vidcut_core::preferences::ShuttleAudio) {
+    pub fn set_shuttle_audio(&self, mode: vidcut_project::preferences::ShuttleAudio) {
         if self.shared.control().shuttle_audio == mode {
             return;
         }
@@ -1442,11 +1442,11 @@ impl Player {
         }
     }
 
-    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_core::model::Picture)>) {
+    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
         *lock(&self.shared.placing) = pictures;
     }
 
-    pub fn preview_grade(&self, grade: Option<vidcut_core::model::Grade>) {
+    pub fn preview_grade(&self, grade: Option<vidcut_project::model::Grade>) {
         *lock(&self.shared.grading) = grade;
     }
 
@@ -1578,10 +1578,10 @@ mod tests {
     use super::store;
     use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling};
     use crate::ffmpeg::{format::Pixel, frame};
-    use vidcut_core::editor::Copied;
-    use vidcut_core::model::Retime;
-    use vidcut_core::render::{RenderPlan, VideoPiece};
-    use vidcut_core::time::Rational;
+    use vidcut_plan::render::{RenderPlan, VideoPiece};
+    use vidcut_project::export::Copied;
+    use vidcut_project::model::Retime;
+    use vidcut_project::time::Rational;
 
     #[test]
     fn a_frame_copied_down_for_a_player_shows_in_its_stats() {
@@ -1601,7 +1601,7 @@ mod tests {
             range: (0, 1),
             lead: 0,
             name: "copies".into(),
-            colors: vidcut_core::model::TimelineSpace::Sdr,
+            colors: vidcut_project::model::TimelineSpace::Sdr,
             output_colors: None,
             output_lut: None,
             timeline_grade: None,
@@ -1677,7 +1677,7 @@ mod tests {
             range: (0, 1),
             lead: 0,
             name: "smooth".into(),
-            colors: vidcut_core::model::TimelineSpace::Sdr,
+            colors: vidcut_project::model::TimelineSpace::Sdr,
             output_colors: None,
             output_lut: None,
             timeline_grade: None,
@@ -1717,7 +1717,7 @@ mod tests {
         let plan = RenderPlan {
             width: 4,
             height: 4,
-            colors: vidcut_core::model::TimelineSpace::Pq,
+            colors: vidcut_project::model::TimelineSpace::Pq,
             ..one_frame()
         };
         let planned = Plan::new(plan.clone());

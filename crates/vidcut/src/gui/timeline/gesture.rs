@@ -3,17 +3,17 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
-use vidcut_core::fader::GAIN;
-use vidcut_core::fades::{X_LEVEL, X_POINT};
-use vidcut_core::model::MAIN;
-use vidcut_core::model::{
+use vidcut_edit::ops::implied::{Implied, retimed};
+use vidcut_edit::ops::speed::{Stretch, paced};
+use vidcut_edit::ops::{Edge, filmstrip, move_room};
+use vidcut_edit::request::GeneratorSettings;
+use vidcut_project::fader::GAIN;
+use vidcut_project::fades::{X_LEVEL, X_POINT};
+use vidcut_project::model::MAIN;
+use vidcut_project::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media,
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
-use vidcut_core::ops::implied::{Implied, retimed};
-use vidcut_core::ops::speed::{Stretch, paced};
-use vidcut_core::ops::{Edge, filmstrip, move_room};
-use vidcut_core::request::GeneratorSettings;
 
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
@@ -170,7 +170,7 @@ pub enum Gesture {
         label: &'static str,
     },
     AudioPlugin {
-        format: vidcut_core::model::PluginFormat,
+        format: vidcut_project::model::PluginFormat,
         id: String,
         label: String,
     },
@@ -342,7 +342,7 @@ impl Preview {
         if let Some(e) = &self.elastic {
             let mut moved = p.clone();
             let clips = [e.clip.clone()];
-            vidcut_core::ops::speed::move_keyframe(&mut moved, &clips, e.at, e.to, e.slide).ok()?;
+            vidcut_edit::ops::speed::move_keyframe(&mut moved, &clips, e.at, e.to, e.slide).ok()?;
             return Some(moved);
         }
         if self.marks.is_none()
@@ -449,7 +449,7 @@ pub struct Drag {
     pub keys: Modifiers,
     pub from_source_clip: bool,
     pub ripple_flipped: bool,
-    pub selected_ranges: Vec<vidcut_core::request::FrameRange>,
+    pub selected_ranges: Vec<vidcut_edit::request::FrameRange>,
     hover: Option<(String, Instant)>,
     blocked_since: Option<Instant>,
 }
@@ -680,7 +680,7 @@ impl Drag {
             } => {
                 let d = moved(ctx, self.press, pos);
                 let grow = if *end { d } else { -d };
-                let room = vidcut_core::ops::dissolve_room(ctx.project, track, *at)
+                let room = vidcut_edit::ops::dissolve_room(ctx.project, track, *at)
                     .unwrap_or((*before, *after));
                 let (b, a) = crate::gui::trim_strips::grown(*before, *after, grow, room);
                 let edge = if *end { a - after } else { before - b };
@@ -1017,7 +1017,7 @@ fn range_select_preview(
     pos: Pos2,
     anchor: i64,
     additive: bool,
-    existing: &[vidcut_core::request::FrameRange],
+    existing: &[vidcut_edit::request::FrameRange],
 ) -> Preview {
     let (to, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
     let (start, end) = if anchor <= to {
@@ -1031,9 +1031,9 @@ fn range_select_preview(
         Vec::new()
     };
     if start < end {
-        ranges.push(vidcut_core::request::FrameRange { start, end });
+        ranges.push(vidcut_edit::request::FrameRange { start, end });
     }
-    let merged = vidcut_core::request::FrameRange::coalesce(ranges);
+    let merged = vidcut_edit::request::FrameRange::coalesce(ranges);
     let specs: Vec<String> = merged
         .iter()
         .map(|r| format!("{}f..{}f", r.start, r.end))
@@ -1184,8 +1184,8 @@ fn raises(ctx: &Ctx, clip: &str) -> bool {
         return false;
     };
     let lone = c.link.is_none() || ctx.alone;
-    let covered = !ctx.rows.layers && vidcut_core::layers::covered(t, c);
-    t.kind == vidcut_core::model::TrackKind::Audio && ((ctx.rows.layered && lone) || covered)
+    let covered = !ctx.rows.layers && vidcut_project::layers::covered(t, c);
+    t.kind == vidcut_project::model::TrackKind::Audio && ((ctx.rows.layered && lone) || covered)
 }
 
 fn raise_preview(
@@ -1333,15 +1333,15 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
     };
     let dx = pos.x - ctx.scale.xf(at);
     let align = if dx.abs() <= TRANSITION_CENTER_PX {
-        vidcut_core::ops::Align::Center
+        vidcut_edit::ops::Align::Center
     } else if dx < 0.0 {
-        vidcut_core::ops::Align::End
+        vidcut_edit::ops::Align::End
     } else {
-        vidcut_core::ops::Align::Start
+        vidcut_edit::ops::Align::Start
     };
-    let length = vidcut_core::ops::default_transition_length(ctx.project, kind);
-    let shape = vidcut_core::ops::Shape::Length(length, align);
-    let Some((before, after)) = vidcut_core::ops::dissolve_sides(ctx.project, &id, at, shape)
+    let length = vidcut_edit::ops::default_transition_length(ctx.project, kind);
+    let shape = vidcut_edit::ops::Shape::Length(length, align);
+    let Some((before, after)) = vidcut_edit::ops::dissolve_sides(ctx.project, &id, at, shape)
     else {
         return Preview::default();
     };
@@ -1390,15 +1390,15 @@ fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Prev
     };
     let dx = pos.x - ctx.scale.xf(at);
     let align = if dx.abs() <= TRANSITION_CENTER_PX {
-        vidcut_core::ops::Align::Center
+        vidcut_edit::ops::Align::Center
     } else if dx < 0.0 {
-        vidcut_core::ops::Align::End
+        vidcut_edit::ops::Align::End
     } else {
-        vidcut_core::ops::Align::Start
+        vidcut_edit::ops::Align::Start
     };
-    let length = vidcut_core::ops::default_audio_transition_length(ctx.project);
-    let shape = vidcut_core::ops::Shape::Length(length, align);
-    let Some((before, after)) = vidcut_core::ops::dissolve_sides(ctx.project, &id, at, shape)
+    let length = vidcut_edit::ops::default_audio_transition_length(ctx.project);
+    let shape = vidcut_edit::ops::Shape::Length(length, align);
+    let Some((before, after)) = vidcut_edit::ops::dissolve_sides(ctx.project, &id, at, shape)
     else {
         return Preview::default();
     };
@@ -1434,7 +1434,7 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
     let Some(c) = track
         .clip_at(ctx.scale.under(pos.x))
         .map(|i| &track.clips[i])
-        .filter(|c| vidcut_core::ops::picture::takes_effects(c))
+        .filter(|c| vidcut_edit::ops::picture::takes_effects(c))
     else {
         return Preview::default();
     };
@@ -1449,7 +1449,7 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
 fn audio_plugin_preview(
     ctx: &Ctx,
     pos: Pos2,
-    format: vidcut_core::model::PluginFormat,
+    format: vidcut_project::model::PluginFormat,
     id: &str,
 ) -> Preview {
     let Some(row) = ctx
@@ -1577,7 +1577,7 @@ fn media_preview(
         .map(|&(media, range)| {
             let split = split_whole(ctx.project, media, range);
             let span = split.map_or(range, |m| {
-                vidcut_core::ops::parts::marked(ctx.project, m, video_only, audio_only).0
+                vidcut_edit::ops::parts::marked(ctx.project, m, video_only, audio_only).0
             });
             let len = match ctx.project.media(media) {
                 Some(m) => {
@@ -1692,7 +1692,7 @@ fn page_drop(
         .and_then(|(s, _)| Some((s, p.media(s["media"].as_str()?)?)))
         .map_or(0, |(s, m)| {
             let (vo, ao) = (s["video_only"] == true, s["audio_only"] == true);
-            vidcut_core::ops::parts::lead(p, m, part, vo, ao)
+            vidcut_edit::ops::parts::lead(p, m, part, vo, ao)
         });
     let at = at.max(0) - lead;
     let insert = keys.command && keys.shift;
@@ -2067,7 +2067,7 @@ fn key_preview(
             continue;
         };
         let mut next = a.gain_keys.clone();
-        vidcut_core::keyframes::reshape(&mut next, |marked| {
+        vidcut_project::keyframes::reshape(&mut next, |marked| {
             for (k, _) in marked.iter_mut().filter(|(k, _)| moving.contains(&k.frame)) {
                 k.value = kept((k.value + dv).clamp(*GAIN.start(), *GAIN.end()));
                 k.frame += dt;
@@ -2348,7 +2348,7 @@ fn edits_preview(
     let by = match want {
         0 => 0,
         w if fits(w) => w,
-        w => vidcut_core::ops::furthest(0, w.signum(), fits),
+        w => vidcut_edit::ops::furthest(0, w.signum(), fits),
     };
     let trims = match by {
         0 => Vec::new(),
@@ -2370,7 +2370,7 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let clips = match ctx.alone {
         true => clips.to_vec(),
-        false => vidcut_core::ops::linked::leads(ctx.project, clips),
+        false => vidcut_edit::ops::linked::leads(ctx.project, clips),
     };
     let (lo, hi) = filmstrip::slip_reach(ctx.project, &clips, ctx.alone);
     let by = (-moved).clamp(lo, hi);
@@ -2444,7 +2444,7 @@ fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Ed
 }
 
 fn audio_roll_preview(ctx: &Ctx, target: i64, clip: &str, edge: Edge, from: i64) -> Preview {
-    let Ok((least, most)) = vidcut_core::ops::audio_roll_room(ctx.project, clip, edge) else {
+    let Ok((least, most)) = vidcut_edit::ops::audio_roll_room(ctx.project, clip, edge) else {
         return Preview::default();
     };
     let (target, snapped) = ctx.snapped(target);
@@ -2610,10 +2610,10 @@ fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         AudioInfo, Marks, Media, MediaInfo, Settings, Track, TrackKind, VideoInfo,
     };
-    use vidcut_core::time::Rational;
+    use vidcut_project::time::Rational;
 
     use super::*;
 
@@ -2712,9 +2712,9 @@ mod tests {
             picture: None,
             compound: None,
             speed: None,
-            retime: vidcut_core::model::ClipRetime::Project,
+            retime: vidcut_project::model::ClipRetime::Project,
             color: None,
-            render_cache: vidcut_core::model::ClipCache::Auto,
+            render_cache: vidcut_project::model::ClipCache::Auto,
             link: None,
             linked_at: None,
             color_group: None,
@@ -2869,8 +2869,8 @@ mod tests {
     #[test]
     fn a_transition_card_on_the_cut_of_a_transition_changes_its_type() {
         let mut w = World::new();
-        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        vidcut_edit::ops::dissolve(
             &mut w.p,
             "V1",
             100,
@@ -2883,7 +2883,7 @@ mod tests {
         )
         .unwrap();
         let wipe = PictureTransition::Wipe {
-            wipe: vidcut_core::model::EdgeWipe::PLAIN,
+            wipe: vidcut_project::model::EdgeWipe::PLAIN,
         };
         let r = w.drag(
             Gesture::Transition {
@@ -2908,13 +2908,13 @@ mod tests {
     fn dragging_the_edge_of_a_wipe_keeps_it_a_wipe() {
         let mut w = World::new();
         let wipe = PictureTransition::Wipe {
-            wipe: vidcut_core::model::EdgeWipe {
+            wipe: vidcut_project::model::EdgeWipe {
                 angle: 90,
-                ..vidcut_core::model::EdgeWipe::PLAIN
+                ..vidcut_project::model::EdgeWipe::PLAIN
             },
         };
-        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(&mut w.p, "V1", 100, shape, true, false, false, &wipe, None)
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        vidcut_edit::ops::dissolve(&mut w.p, "V1", 100, shape, true, false, false, &wipe, None)
             .unwrap();
         let r = w.drag(
             Gesture::Fade {
@@ -3182,9 +3182,9 @@ mod tests {
         let mut a1 = clip("c11", 0, 100, 0);
         let mut a2 = clip("c12", 100, 100, 200);
         a1.video = false;
-        a1.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
-        a2.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        a2.audio = Some(vidcut_project::model::ClipAudio::of(0));
         w.p.tracks.push(Track {
             clips: vec![a1, a2].into(),
             ..Track::new("A1", TrackKind::Audio)
@@ -3201,7 +3201,7 @@ mod tests {
 
     #[test]
     fn an_audio_transition_card_drops_on_an_edit_and_replaces_existing() {
-        use vidcut_core::model::{AudioTransition, FadeGain};
+        use vidcut_project::model::{AudioTransition, FadeGain};
         let mut w = audio_world();
         let minus3 = AudioTransition::cross_fade(FadeGain::Minus3Db);
         let add = w.drag(
@@ -3224,8 +3224,8 @@ mod tests {
                 "audio_transition": {"type": "cross_fade", "curve": "minus_3_db"},
             }}))
         );
-        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        vidcut_edit::ops::dissolve(
             &mut w.p,
             "A1",
             100,
@@ -3259,15 +3259,15 @@ mod tests {
 
     #[test]
     fn dragging_the_edge_of_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_core::model::{AudioTransition, FadeGain};
+        use vidcut_project::model::{AudioTransition, FadeGain};
         let mut w = audio_world();
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::Minus3Db),
         };
-        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        vidcut_edit::ops::dissolve(
             &mut w.p,
             "A1",
             100,
@@ -3318,8 +3318,8 @@ mod tests {
             w.p.tracks.clip_mut(ti, ci).link = Some(link);
         }
         w.rows.bands = super::super::geometry::Bands::of(&w.p);
-        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
-        vidcut_core::ops::dissolve(
+        let shape = vidcut_edit::ops::Shape::Length(20, vidcut_edit::ops::Align::Center);
+        vidcut_edit::ops::dissolve(
             &mut w.p,
             "V1",
             100,
@@ -3382,10 +3382,10 @@ mod tests {
 
     #[test]
     fn media_mismatch_note_flags_rate_size_and_sample_rate() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut p = Project::new(vidcut_project::model::Settings::default());
         let mut m = media("m9", 100);
         if let Some(v) = &mut m.info.video {
-            v.fps = vidcut_core::time::Rational::new(24_000, 1001).unwrap();
+            v.fps = vidcut_project::time::Rational::new(24_000, 1001).unwrap();
             v.width = 3840;
             v.height = 2160;
         }
@@ -3401,7 +3401,7 @@ mod tests {
         assert!(a_only.contains("44.1 vs 48 kHz"));
         let mut still = media("m_still", 100);
         if let Some(v) = &mut still.info.video {
-            v.fps = vidcut_core::time::Rational::new(1, 1).unwrap();
+            v.fps = vidcut_project::time::Rational::new(1, 1).unwrap();
             v.width = 1920;
             v.height = 1080;
             v.still = true;
@@ -3409,11 +3409,11 @@ mod tests {
         still.info.audio.clear();
         assert_eq!(media_mismatch_note(&p, &still, None, false, false), None);
         let mut tl = p.new_timeline("Custom".into(), String::new());
-        tl.own = Some(vidcut_core::model::TimelineSettings {
-            fps: vidcut_core::time::Rational::new(24, 1).unwrap(),
+        tl.own = Some(vidcut_project::model::TimelineSettings {
+            fps: vidcut_project::time::Rational::new(24, 1).unwrap(),
             width: 1280,
             height: 720,
-            ..vidcut_core::model::TimelineSettings::of(&p.settings)
+            ..vidcut_project::model::TimelineSettings::of(&p.settings)
         });
         let tl_id = tl.id.clone();
         p.add_timeline(tl);
@@ -3429,7 +3429,7 @@ mod tests {
         use crate::gui::timeline::EditTool;
         let now = Instant::now();
         let fresh = ToolHold {
-            action: vidcut_core::shortcuts::Action::TrimTool,
+            action: vidcut_project::shortcuts::Action::TrimTool,
             was: EditTool::Selection,
             pressed: now,
             acted: false,
@@ -3497,7 +3497,7 @@ mod tests {
             },
             pos2(40.0, 150.0),
         );
-        drag.selected_ranges = vec![vidcut_core::request::FrameRange { start: 10, end: 30 }];
+        drag.selected_ranges = vec![vidcut_edit::request::FrameRange { start: 10, end: 30 }];
         let preview = drag.update(pos2(200.0, 150.0), t0, &ctx);
         assert_eq!(
             preview.request,

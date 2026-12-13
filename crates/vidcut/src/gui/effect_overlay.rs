@@ -2,10 +2,10 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
-use vidcut_core::ops::picture::has_picture;
-use vidcut_core::place::OnFrame;
+use vidcut_edit::ops::picture::has_picture;
+use vidcut_plan::place::OnFrame;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
 
 use super::placing::{Overlay, effect_frame, overlay_button, topmost};
 use super::timeline::tools::landing;
@@ -242,7 +242,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         EffectKind, EffectType, MosaicBlur, Settings, Track, Vignette, VignetteMode,
     };
 

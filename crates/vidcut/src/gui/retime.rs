@@ -193,7 +193,7 @@ impl Workspace {
                     .show(ui, |ui| {
                         for id in unmatched.iter().take(LISTED) {
                             let Some(c) = p.cue(id) else { continue };
-                            let text = vidcut_core::subtitles::plain(&c.text).replace('\n', " ");
+                            let text = vidcut_project::subtitles::plain(&c.text).replace('\n', " ");
                             ui.label(format!("{}  {text}", self.tc(c.start)));
                         }
                         if unmatched.len() > LISTED {

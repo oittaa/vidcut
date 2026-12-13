@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
+use vidcut_edit::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
 
 use super::edit_index::IndexTab;
 use super::library::Bin;

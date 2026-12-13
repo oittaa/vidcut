@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use serde_json::{Map, Value, json};
-use vidcut_core::transcript::{FILLER_LANGUAGES, built_in_fillers, filler_list};
+use vidcut_project::transcript::{FILLER_LANGUAGES, built_in_fillers, filler_list};
 
 use super::speech::language_label;
 use super::workspace::dim;

@@ -5,16 +5,17 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_av::export::SpeechNote;
-use vidcut_core::export::{
+use vidcut_edit::request::{
+    ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
+};
+use vidcut_edit::{Envelope, Response};
+use vidcut_project::Error;
+use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
     EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
-use vidcut_core::model::{Bus, TrackView};
-use vidcut_core::request::{
-    ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
-};
-use vidcut_core::{Envelope, Error, Response};
+use vidcut_project::model::{Bus, TrackView};
 
 use super::export_page::{AddChoice, QueueStep};
 use super::folders::Kind;
@@ -25,7 +26,7 @@ use crate::live::{self, JobInfo, JobState, Origin};
 
 #[derive(Debug)]
 pub(super) struct Ask {
-    slot: Arc<Mutex<Option<vidcut_core::Result<Response>>>>,
+    slot: Arc<Mutex<Option<vidcut_project::Result<Response>>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -69,7 +70,7 @@ impl Ask {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    pub(super) fn take(&self) -> Option<vidcut_core::Result<Response>> {
+    pub(super) fn take(&self) -> Option<vidcut_project::Result<Response>> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
@@ -189,7 +190,7 @@ pub(super) struct PresetInfo {
 impl PresetInfo {
     pub(super) fn on(&self, timeline: (u32, u32)) -> Self {
         Self {
-            settings: vidcut_core::export::turned(self.settings.clone(), self.turns, timeline),
+            settings: vidcut_project::export::turned(self.settings.clone(), self.turns, timeline),
             ..self.clone()
         }
     }
@@ -206,14 +207,14 @@ pub struct ExportUi {
     quick: Option<Quick>,
     pub(super) render: Option<Box<Render>>,
     render_wanted: bool,
-    pub(super) viewer_before: Option<vidcut_core::request::ViewerMode>,
+    pub(super) viewer_before: Option<vidcut_edit::request::ViewerMode>,
     pub(super) selected: Vec<String>,
     pub(super) editing: Option<String>,
     pub(super) edit_wanted: Option<String>,
     pub(super) leave_edit: Option<super::export_page::LeaveEdit>,
     pub(super) duplicate_paths: bool,
     pub(super) filter_prompt: Option<super::export_page::FilterPrompt>,
-    pub(super) filter_asked: Option<(String, vidcut_core::model::ClipFilter)>,
+    pub(super) filter_asked: Option<(String, vidcut_project::model::ClipFilter)>,
     pub(super) focus_name: bool,
     pub(super) job_details: bool,
     pub(super) show_all_projects: bool,
@@ -224,7 +225,7 @@ pub struct ExportUi {
     pub(super) pending_review: Vec<ReviewJob>,
     pub(super) media_storage: Option<MediaStorage>,
     pub(super) hide_clips: bool,
-    pub(super) clip_label: vidcut_core::request::ClipLabel,
+    pub(super) clip_label: vidcut_edit::request::ClipLabel,
     pub(super) strip: Option<super::thumbnail_timeline::Strip>,
     pub(super) strip_focus: bool,
     pub(super) queue: Option<super::export_page::QueueStep>,
@@ -241,7 +242,8 @@ pub struct ExportUi {
     confirm_quit: bool,
     pub quit_confirmed: bool,
     pub(super) jobs_window: super::window::Tool,
-    disk_cache: vidcut_core::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
+    disk_cache:
+        vidcut_project::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
 
 const JOBS: super::window::Separate = super::window::Separate {
@@ -369,9 +371,9 @@ impl MediaStorage {
     fn listed(&self, path: &Path) -> Option<&StorageEntry> {
         let same = self.entries.iter().find(|e| e.path == path);
         same.or_else(|| {
-            let file = vidcut_core::dirs::canonical(path).ok()?;
+            let file = vidcut_project::dirs::canonical(path).ok()?;
             (self.entries.iter())
-                .find(|e| vidcut_core::dirs::canonical(&e.path).is_ok_and(|p| p == file))
+                .find(|e| vidcut_project::dirs::canonical(&e.path).is_ok_and(|p| p == file))
         })
     }
 
@@ -408,7 +410,7 @@ fn storage_row(ui: &mut egui::Ui, height: f32, e: &StorageEntry, on: bool) -> eg
         true => (format!("{}/", e.name), String::new()),
         false => (
             e.name.clone(),
-            vidcut_core::export::format_file_size(e.size),
+            vidcut_project::export::format_file_size(e.size),
         ),
     };
     let width = ui.available_width();
@@ -551,7 +553,7 @@ pub(super) struct Render {
     pub(super) tab: Tab,
     pub(super) more: Vec<MoreOutput>,
     pub(super) output_tab: usize,
-    pub(super) filter: Option<vidcut_core::model::ClipFilter>,
+    pub(super) filter: Option<vidcut_project::model::ClipFilter>,
     pub(super) bpp_locked: bool,
     pub(super) target_bpp: f64,
 }
@@ -635,8 +637,8 @@ fn profiles(c: VideoCodec) -> &'static [&'static str] {
         VideoCodec::H264 => &["baseline", "main", "high"],
         VideoCodec::Hevc => &["main", "main10"],
         VideoCodec::Av1 | VideoCodec::Vp9 => &[],
-        VideoCodec::Tiff => &vidcut_core::export::TIFF_PROFILES,
-        VideoCodec::Exr => &vidcut_core::export::EXR_PROFILES,
+        VideoCodec::Tiff => &vidcut_project::export::TIFF_PROFILES,
+        VideoCodec::Exr => &vidcut_project::export::EXR_PROFILES,
     }
 }
 
@@ -799,7 +801,7 @@ pub(super) fn clock(secs: f64) -> String {
 
 pub(super) fn foreign_job_target(
     other: &crate::queue::ProjectQueue,
-    j: &vidcut_core::model::RenderJob,
+    j: &vidcut_project::model::RenderJob,
 ) -> (PathBuf, bool) {
     let mut params = j.export.clone();
     if params.output.is_relative()
@@ -1304,7 +1306,7 @@ impl Workspace {
             }) {
                 Ok(list) => {
                     let current = self.snap.project.as_ref().map(|p| {
-                        vidcut_core::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
+                        vidcut_project::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
                     });
                     self.export.other_queues = list
                         .into_iter()
@@ -1367,7 +1369,7 @@ impl Workspace {
         self.reveal_target(path, path.is_dir());
     }
 
-    pub(super) fn queue_job_target(&self, j: &vidcut_core::model::RenderJob) -> (PathBuf, bool) {
+    pub(super) fn queue_job_target(&self, j: &vidcut_project::model::RenderJob) -> (PathBuf, bool) {
         let recorded: Option<Vec<PathBuf>> = self
             .snap
             .jobs
@@ -1897,7 +1899,7 @@ impl Workspace {
         update: Option<Update>,
     ) {
         let sub = (!d.per_clip && !d.subfolder.trim().is_empty()).then_some(d.subfolder.trim());
-        if vidcut_core::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
+        if vidcut_project::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
             self.export.duplicate_paths = true;
             return;
         }
@@ -2083,7 +2085,7 @@ impl Workspace {
                     self.refresh_presets(ctx);
                     None
                 }
-                Some(Err(e)) if e.code == vidcut_core::ErrorCode::InvalidEdit => {
+                Some(Err(e)) if e.code == vidcut_project::ErrorCode::InvalidEdit => {
                     Some(PresetTransfer::ConfirmOverwrite {
                         path,
                         message: e.message,
@@ -2518,7 +2520,7 @@ impl Workspace {
                     }
                     None
                 }
-                Some(Err(e)) if e.code == vidcut_core::ErrorCode::Media => Some(Otio::Missing {
+                Some(Err(e)) if e.code == vidcut_project::ErrorCode::Media => Some(Otio::Missing {
                     path,
                     mode,
                     message: e.message,
@@ -3523,7 +3525,7 @@ fn keep_hdr(d: &mut Render, set: &[String]) {
 }
 
 fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: String) {
-    use vidcut_core::export::{FirstPass, Multipass};
+    use vidcut_project::export::{FirstPass, Multipass};
     let label = |p: Option<u8>| match p {
         None => auto.clone(),
         Some(n) => n.to_string(),
@@ -3566,13 +3568,13 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
         ui.label(dim("lookahead"));
         let mut n = v
             .lookahead
-            .unwrap_or(vidcut_core::export::DEFAULT_LOOKAHEAD);
-        let max = vidcut_core::export::MAX_LOOKAHEAD;
+            .unwrap_or(vidcut_project::export::DEFAULT_LOOKAHEAD);
+        let max = vidcut_project::export::MAX_LOOKAHEAD;
         if ui
             .add(Number::new(&mut n).range(0..=max).suffix(" frames"))
             .changed()
         {
-            v.lookahead = (n != vidcut_core::export::DEFAULT_LOOKAHEAD).then_some(n);
+            v.lookahead = (n != vidcut_project::export::DEFAULT_LOOKAHEAD).then_some(n);
         }
     }
 }
@@ -4117,7 +4119,7 @@ pub(super) fn video_tab(
         });
         if !at_source && let (Some(w), Some(h)) = (&mut v.width, &mut v.height) {
             super::dialog::row(ui, "", |ui| {
-                let (low, high) = vidcut_core::model::TIMELINE_SIDE;
+                let (low, high) = vidcut_project::model::TIMELINE_SIDE;
                 ui.add(Number::new(w).range(low..=high));
                 ui.label("×");
                 ui.add(Number::new(h).range(low..=high));
@@ -4215,7 +4217,7 @@ pub(super) fn video_tab(
 }
 
 fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, drops: &[&str]) {
-    use vidcut_core::export::HdrMetadata as M;
+    use vidcut_project::export::HdrMetadata as M;
     let kind = |m: M| match m {
         M::Auto => "auto",
         M::Static => "HDR10 only",
@@ -4256,10 +4258,10 @@ fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, 
 
 fn manual_hdr_rows(
     ui: &mut egui::Ui,
-    m: &mut vidcut_core::export::ManualHdr,
+    m: &mut vidcut_project::export::ManualHdr,
     carries_hdr10plus: bool,
 ) {
-    use vidcut_core::export::{
+    use vidcut_project::export::{
         DolbyVisionDisplay, LIGHT_LEVELS, MASTERING_BLACKS, MASTERING_PEAKS,
         MasteringPrimaries as P,
     };
@@ -4356,7 +4358,7 @@ fn video_advanced(
     planned: &Value,
     drops: &[&str],
 ) {
-    if vidcut_core::export::color::carries_hdr(v.codec) {
+    if vidcut_project::export::color::carries_hdr(v.codec) {
         let range = |h: &str| match h {
             "pq" => "HDR (PQ)",
             "hlg" => "HDR (HLG)",
@@ -4382,7 +4384,7 @@ fn video_advanced(
             v.bit_depth = None;
         }
         if v.hdr != HdrMode::Sdr && v.image_bits().is_none() {
-            use vidcut_core::export::{HdrMetadata as M, HdrValues};
+            use vidcut_project::export::{HdrMetadata as M, HdrValues};
             let mut values = v.hdr_values;
             super::dialog::row(ui, "HDR Metadata", |ui| {
                 super::dialog::switch(ui, |ui| {
@@ -4438,7 +4440,7 @@ fn video_advanced(
         )
     });
     super::dialog::row(ui, "Enable Flat Pass", |ui| {
-        use vidcut_core::export::FlatPass;
+        use vidcut_project::export::FlatPass;
         super::dialog::switch(ui, |ui| {
             ui.selectable_value(&mut v.flat_pass, FlatPass::Off, "Off");
             ui.selectable_value(&mut v.flat_pass, FlatPass::Clip, "With Clip Settings");
@@ -4480,7 +4482,7 @@ fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus])
                 None,
                 format!("bus ({})", channel_text(all)),
             );
-            for c in 1..=vidcut_core::model::Settings::MOST_CHANNELS {
+            for c in 1..=vidcut_project::model::Settings::MOST_CHANNELS {
                 ui.selectable_value(&mut t.channels, Some(c), channel_text(c));
             }
         });
@@ -4584,13 +4586,13 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
             });
         }
         if let Some(i) = add {
-            tracks.insert(i, vidcut_core::export::OutputTrack::first());
+            tracks.insert(i, vidcut_project::export::OutputTrack::first());
         }
         if let Some(i) = cut {
             tracks.remove(i);
         }
         if tracks != before {
-            a.tracks = match tracks == [vidcut_core::export::OutputTrack::first()] {
+            a.tracks = match tracks == [vidcut_project::export::OutputTrack::first()] {
                 true => Vec::new(),
                 false => tracks,
             };
@@ -4603,7 +4605,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
             if let Some(target) = &mut a.loudness {
                 ui.add(
                     Number::new(target)
-                        .range(vidcut_core::loudness::LOUDNESS)
+                        .range(vidcut_project::loudness::LOUDNESS)
                         .speed(0.1)
                         .suffix(" LUFS"),
                 );
@@ -4749,7 +4751,7 @@ pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
             .as_mut()
             .filter(|v| per_clip || v.image_bits().is_some())
         {
-            use vidcut_core::export::{FILENAME_DIGIT_COUNTS, FILENAME_DIGITS};
+            use vidcut_project::export::{FILENAME_DIGIT_COUNTS, FILENAME_DIGITS};
             super::dialog::row(ui, "Filename Digits", |ui| {
                 let mut digits = v.filename_digits.unwrap_or(FILENAME_DIGITS);
                 if ui
@@ -4846,7 +4848,7 @@ mod tests {
 
     #[test]
     fn an_audio_only_file_keeps_the_first_output_track() {
-        let mut s: vidcut_core::export::ExportSettings = serde_json::from_value(json!({
+        let mut s: vidcut_project::export::ExportSettings = serde_json::from_value(json!({
             "container": "wav",
             "audio": {"codec": "pcm_s24", "tracks": [{"bus": "B2"}, {"bus": "B3"}]},
         }))
@@ -4990,7 +4992,7 @@ mod tests {
             family: None,
             turns: false,
             user: false,
-            settings: vidcut_core::export::builtin_presets()
+            settings: vidcut_project::export::builtin_presets()
                 .into_iter()
                 .find(|p| p.name == "h264-master")
                 .unwrap()
@@ -4999,7 +5001,7 @@ mod tests {
         };
         let mut r = super::Render::new(&preset, "out".into(), "renders".into());
         r.timeline = "Reel A".into();
-        let single: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+        let single: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
             "output": "renders/Reel A.mp4",
             "preset": "h264-master",
             "timeline_name": true,
@@ -5017,7 +5019,7 @@ mod tests {
         assert_eq!(out["no_timecode"], json!(true));
         assert_eq!(out["start_tc"], json!("02:00:00:00"));
 
-        let per_clip: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+        let per_clip: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
             "output": "renders",
             "preset": "h264-master",
             "per_clip": true,
@@ -5046,7 +5048,7 @@ mod tests {
             family: None,
             turns: false,
             user: false,
-            settings: vidcut_core::export::builtin_presets()
+            settings: vidcut_project::export::builtin_presets()
                 .into_iter()
                 .find(|p| p.name == "h264-master")
                 .unwrap()
@@ -5061,7 +5063,7 @@ mod tests {
             std::path::PathBuf::from("renders/Act 1_Scene_2.mov")
         );
 
-        let job: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+        let job: vidcut_edit::request::ExportParams = serde_json::from_value(json!({
             "output": "renders/v1.2",
             "preset": "h264-master",
             "timeline_name": true,

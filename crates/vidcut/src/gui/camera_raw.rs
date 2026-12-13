@@ -1,5 +1,5 @@
 use eframe::egui;
-use vidcut_core::camera_raw::{
+use vidcut_project::camera_raw::{
     BRAW_BLACK_LEVEL_RANGE, BRAW_CONTRAST_RANGE, BRAW_MIDPOINT_RANGE, BRAW_ROLLOFF_RANGE,
     BRAW_SATURATION_RANGE, BRAW_WHITE_LEVEL_RANGE, BrawChange, BrawColorSpace, BrawGamma,
     BrawLutSource, BrawSettings, CinemaDngChange, CinemaDngSettings, ClipCameraRaw,

@@ -2,7 +2,7 @@ use std::hash::Hash;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
-use vidcut_core::model::{
+use vidcut_project::model::{
     AudioTransition, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
 };
 
@@ -178,7 +178,7 @@ impl Workspace {
 
     pub(super) fn library_titles_shown(&self) -> bool {
         let e = &self.edit_page;
-        self.effects_page.page == vidcut_core::request::Page::Edit
+        self.effects_page.page == vidcut_edit::request::Page::Edit
             && e.visible(EditLeft::Effects)
             && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
@@ -284,7 +284,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::request::GuiPanel;
+    use vidcut_edit::request::GuiPanel;
 
     use super::Bin;
     use crate::gui::edit_page::EditPage;
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn audio_transition_keys_are_distinct_per_preset() {
         use super::audio_transition_key;
-        use vidcut_core::model::{AudioTransition, FadeGain};
+        use vidcut_project::model::{AudioTransition, FadeGain};
 
         assert_eq!(
             audio_transition_key(AudioTransition::cross_fade(FadeGain::Plus3Db)),

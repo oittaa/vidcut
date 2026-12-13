@@ -11,10 +11,10 @@ use eframe::egui::RichText;
 use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Handle;
-use vidcut_core::model::Project;
-use vidcut_core::request::KeyParam;
+use vidcut_edit::request::KeyParam;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Handle;
+use vidcut_project::model::Project;
 
 use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
 use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};

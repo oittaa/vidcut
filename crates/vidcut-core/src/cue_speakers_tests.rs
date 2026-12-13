@@ -2,13 +2,13 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::model::{Cue, Place, SpeakerPaint, SubtitleStyle, SubtitleWords, WordsShow};
-use crate::request::SubtitleFormat;
-use crate::speakers::Speakers;
-use crate::subtitles::{Read, Timed, Writing, parse, shown, write};
 use crate::test_support::Fixture;
-use crate::time::Rational;
-use crate::transcript::{Layout, Said, Word, cues};
+use vidcut_edit::request::SubtitleFormat;
+use vidcut_project::model::{Cue, Place, SpeakerPaint, SubtitleStyle, SubtitleWords, WordsShow};
+use vidcut_project::speakers::Speakers;
+use vidcut_project::subtitles::{Read, Timed, Writing, parse, shown, write};
+use vidcut_project::time::Rational;
+use vidcut_project::transcript::{Layout, Said, Word, cues};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })

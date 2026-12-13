@@ -3,16 +3,16 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use crate::change::Change;
-use crate::error::{Error, ErrorCode, Result};
 use crate::history::{Added, EntryCache, HistoryDb};
-use crate::lru::ByBytes;
-use crate::model::{PowerGradesDelta, Project};
-use crate::ops::{self};
-use crate::request::{Changes, Client, ClientKind, Envelope, Request, Response};
 use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
-use crate::time::now_ms;
-use crate::validate;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{Changes, Client, ClientKind, Envelope, Request, Response};
+use vidcut_edit::validate;
+use vidcut_project::change::Change;
+use vidcut_project::error::{Error, ErrorCode, Result};
+use vidcut_project::lru::ByBytes;
+use vidcut_project::model::{PowerGradesDelta, Project};
+use vidcut_project::time::now_ms;
 
 use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
 use super::edit::{Pass, powergrades_for, run};
@@ -121,7 +121,7 @@ pub struct Editor {
     opened: Option<u64>,
 }
 
-pub(super) type PgDeltaOp = (crate::model::PowerGradesDelta, bool);
+pub(super) type PgDeltaOp = (vidcut_project::model::PowerGradesDelta, bool);
 pub(super) type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
 
 impl Editor {
@@ -538,12 +538,12 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = crate::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune(&mut working);
         if dropped > 0 {
-            warnings.push(crate::transitions::dropped(dropped));
+            warnings.push(vidcut_project::transitions::dropped(dropped));
         }
         ops::nested::ends_kept(&mut working);
-        crate::nesting::synced(&mut working);
+        vidcut_project::nesting::synced(&mut working);
         ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::after_edit(&self.project, &working);
@@ -831,7 +831,7 @@ impl Editor {
                     e.step.label,
                 )));
             }
-            if let Some(path) = crate::change::overlap(&mine, &ours(&e.change)) {
+            if let Some(path) = vidcut_project::change::overlap(&mine, &ours(&e.change)) {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
                     step + 1 + j,
@@ -854,11 +854,11 @@ impl Editor {
         }
         working.next_id = self.project.next_id.clone();
         let mut warnings = Vec::new();
-        let dropped = crate::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune(&mut working);
         if dropped > 0 {
-            warnings.push(crate::transitions::dropped(dropped));
+            warnings.push(vidcut_project::transitions::dropped(dropped));
         }
-        crate::nesting::synced(&mut working);
+        vidcut_project::nesting::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::violations(&working);
         if !problems.is_empty() {

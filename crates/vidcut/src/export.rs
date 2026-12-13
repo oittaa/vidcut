@@ -9,24 +9,24 @@ use vidcut_av::export::renderer::Finish;
 use vidcut_av::export::video::Sizes;
 use vidcut_av::export::{self as engine, Progress, Report};
 use vidcut_av::light::{Lights, Span};
-use vidcut_core::conform::Rates;
 use vidcut_core::editor::{media_context, source_context};
-use vidcut_core::export::color::{self, ColorChoice, PictureKind, PictureShare};
-use vidcut_core::export::metadata::{Measured, PieceMeta};
-use vidcut_core::export::{
+use vidcut_core::otio::{self, Locations};
+use vidcut_edit::ops::grade_versions;
+use vidcut_edit::ops::titles::default_length;
+use vidcut_edit::request::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
+use vidcut_plan::render::{self, RenderPlan};
+use vidcut_project::conform::Rates;
+use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
+use vidcut_project::export::metadata::{Measured, PieceMeta};
+use vidcut_project::export::{
     Container, EncoderChoice, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata, HdrMode,
     Numbering, Preset, VideoSettings, apply_overrides, builtin_presets, validate,
 };
-use vidcut_core::fingerprint::short_digest;
-use vidcut_core::looks::checked_name;
-use vidcut_core::model::{Clip, Cue, Generator, TrackView, padded_frame};
-use vidcut_core::ops::grade_versions;
-use vidcut_core::ops::titles::default_length;
-use vidcut_core::otio::{self, Locations};
-use vidcut_core::render::{self, RenderPlan};
-use vidcut_core::request::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
-use vidcut_core::time::{TimeContext, TimeSpec};
-use vidcut_core::{Error, ErrorCode, Project, Result};
+use vidcut_project::fingerprint::short_digest;
+use vidcut_project::looks::checked_name;
+use vidcut_project::model::{Clip, Cue, Generator, TrackView, padded_frame};
+use vidcut_project::time::{TimeContext, TimeSpec};
+use vidcut_project::{Error, ErrorCode, Project, Result};
 
 use crate::bundle;
 use crate::paths::{cache_dir, config_dir};
@@ -188,7 +188,7 @@ pub fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
     let text = toml::to_string(&preset).map_err(|e| Error::internal(e.to_string()))?;
     let dir = path.parent().expect("has a parent");
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_core::temp::write(&path, text.as_bytes())
+    vidcut_project::temp::write(&path, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     Ok(json!({ "preset": preset, "path": path }))
 }
@@ -222,7 +222,7 @@ fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -
             std::fs::create_dir_all(dir)
                 .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
         }
-        vidcut_core::temp::write(path, text.as_bytes())
+        vidcut_project::temp::write(path, text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
     Ok(json!({ "preset": p, "path": path }))
@@ -255,7 +255,7 @@ fn import_preset_into(
     }
     let text = toml::to_string(&p).map_err(|e| Error::internal(e.to_string()))?;
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_core::temp::write(&dest, text.as_bytes())
+    vidcut_project::temp::write(&dest, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", dest.display())))?;
     Ok(json!({ "preset": p, "path": dest }))
 }
@@ -376,7 +376,7 @@ pub fn timeline(
     if b <= a {
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
-    let subtitles = vidcut_core::subtitles::beside(
+    let subtitles = vidcut_project::subtitles::beside(
         p,
         &params.output,
         (a, b),
@@ -452,7 +452,7 @@ pub fn timeline(
     };
     let fonts = FontSet::of(&p.fonts());
     let family = fonts.usual_family();
-    let drawn = |t: &vidcut_core::model::Title| otio::titles::Drawn {
+    let drawn = |t: &vidcut_project::model::Title| otio::titles::Drawn {
         family: family.clone(),
         backing: vidcut_av::burn::backing_box(&fonts, t, p.width(), p.height()),
     };
@@ -461,7 +461,7 @@ pub fn timeline(
         serde_json::to_string_pretty(&doc).map_err(|e| Error::internal(e.to_string()))? + "\n";
     match format {
         TimelineFormat::Otio => {
-            vidcut_core::temp::write(&params.output, text.as_bytes())
+            vidcut_project::temp::write(&params.output, text.as_bytes())
                 .map_err(|e| Error::usage(format!("{}: {e}", params.output.display())))?;
         }
         TimelineFormat::Bundle(kind) => bundle::write(
@@ -478,7 +478,7 @@ pub fn timeline(
     Ok(json!({ "outputs": [summary], "notes": notes }))
 }
 
-pub fn refuse_existing(files: &[vidcut_core::subtitles::Beside], overwrite: bool) -> Result<()> {
+pub fn refuse_existing(files: &[vidcut_project::subtitles::Beside], overwrite: bool) -> Result<()> {
     match files.iter().find(|f| f.path.exists()) {
         Some(f) if !overwrite => Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
@@ -488,7 +488,7 @@ pub fn refuse_existing(files: &[vidcut_core::subtitles::Beside], overwrite: bool
     }
 }
 
-pub fn subtitle_files(files: &[vidcut_core::subtitles::Beside]) -> Value {
+pub fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Value {
     json!(
         files
             .iter()
@@ -503,7 +503,7 @@ pub fn subtitle_files(files: &[vidcut_core::subtitles::Beside]) -> Value {
     )
 }
 
-pub fn subtitle_notes(files: &[vidcut_core::subtitles::Beside]) -> Vec<Value> {
+pub fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec<Value> {
     files
         .iter()
         .flat_map(|f| {
@@ -518,9 +518,9 @@ pub fn subtitle_notes(files: &[vidcut_core::subtitles::Beside]) -> Vec<Value> {
         .collect()
 }
 
-pub fn write_subtitles(files: &[vidcut_core::subtitles::Beside]) -> Result<()> {
+pub fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()> {
     for f in files {
-        vidcut_core::temp::write(&f.path, f.text.as_bytes())
+        vidcut_project::temp::write(&f.path, f.text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", f.path.display())))?;
     }
     Ok(())
@@ -530,7 +530,7 @@ pub fn subtitles_beside(
     p: &Project,
     prepared: &Prepared,
     params: &ExportParams,
-) -> Result<Vec<vidcut_core::subtitles::Beside>> {
+) -> Result<Vec<vidcut_project::subtitles::Beside>> {
     let mut all = Vec::new();
     if params
         .subtitles_as
@@ -539,7 +539,7 @@ pub fn subtitles_beside(
         return Ok(all);
     }
     for o in &prepared.outputs {
-        all.extend(vidcut_core::subtitles::beside(
+        all.extend(vidcut_project::subtitles::beside(
             p,
             &o.path,
             o.range,
@@ -591,7 +591,7 @@ pub struct Output {
     pub numbering: Numbering,
     pub settings: ExportSettings,
     pub color: Option<ColorChoice>,
-    pub metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
+    pub metadata: Option<vidcut_project::export::metadata::MetadataChoice>,
     pub hdr10plus_shots: Option<Vec<engine::ShotHdr10Plus>>,
     pub subtitles: engine::subtitles::Subtitles,
     pub more: Vec<More>,
@@ -602,9 +602,9 @@ pub struct More {
     pub numbering: Numbering,
     pub asked: ExportSettings,
     pub settings: ExportSettings,
-    pub data_burn_in: vidcut_core::export::DataBurnIn,
+    pub data_burn_in: vidcut_project::export::DataBurnIn,
     pub color: Option<ColorChoice>,
-    pub metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
+    pub metadata: Option<vidcut_project::export::metadata::MetadataChoice>,
     pub hdr10plus_shots: Option<Vec<engine::ShotHdr10Plus>>,
 }
 
@@ -637,7 +637,7 @@ fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Resu
     if chosen.is_empty()
         && !(how == SubtitlesAs::Burn
             && params.subtitles.is_none()
-            && !vidcut_core::ops::nested::nested_subtitles(p).is_empty())
+            && !vidcut_edit::ops::nested::nested_subtitles(p).is_empty())
     {
         return Err(Error::invalid(format!(
             "no subtitle track is shown to {what}; name one in subtitles"
@@ -660,7 +660,7 @@ fn export_cues(
     let at_rate = |c: &Cue| {
         let mut c = c.clone();
         if let Some(r) = rates {
-            vidcut_core::conform::cue(&mut c, r);
+            vidcut_project::conform::cue(&mut c, r);
         }
         c
     };
@@ -709,13 +709,13 @@ fn burn_track(
     range: (i64, i64),
     rates: Option<Rates>,
 ) -> Option<engine::subtitles::Track> {
-    let nested = vidcut_core::ops::nested::nested_subtitles(p);
+    let nested = vidcut_edit::ops::nested::nested_subtitles(p);
     match ti {
         Some(ti) if nested.is_empty() => Some(subtitle_track(p, ti, range, rates)),
         Some(ti) => {
             let t = &p.subtitles[ti];
             let (style, cues) =
-                vidcut_core::ops::nested::merge_subtitles(p, &t.style, &t.cues, nested);
+                vidcut_edit::ops::nested::merge_subtitles(p, &t.style, &t.cues, nested);
             Some(engine::subtitles::Track {
                 id: t.id.clone(),
                 name: t.display_name(),
@@ -730,7 +730,7 @@ fn burn_track(
             name: String::new(),
             language: None,
             shown: true,
-            style: vidcut_core::model::SubtitleStyle::default(),
+            style: vidcut_project::model::SubtitleStyle::default(),
             cues: export_cues(p, &nested, range, rates),
         }),
         None => None,
@@ -939,7 +939,7 @@ struct NameTags<'a> {
     timeline: &'a str,
     width: u32,
     height: u32,
-    fps: vidcut_core::time::Rational,
+    fps: vidcut_project::time::Rational,
     codec: &'a str,
     format: &'a str,
     source: Option<&'a str>,
@@ -1289,7 +1289,7 @@ pub fn resolved_job_target(
         (None, None) => (
             1920,
             1080,
-            vidcut_core::time::Rational::new(24, 1).expect("24/1"),
+            vidcut_project::time::Rational::new(24, 1).expect("24/1"),
         ),
     };
     let tl_title = timeline_name
@@ -1488,7 +1488,7 @@ pub fn refuse_written_twice(params: &ExportParams) -> Result<()> {
     } else {
         params.output.clone()
     };
-    match vidcut_core::export::written_twice_in(
+    match vidcut_project::export::written_twice_in(
         &base,
         params.subfolder.as_deref(),
         &params.more_outputs,
@@ -1521,7 +1521,7 @@ impl MoreRefused {
 }
 
 pub fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused> {
-    use vidcut_core::export::EncoderChoice;
+    use vidcut_project::export::EncoderChoice;
     if per_clip {
         return Some(MoreRefused::PerClip);
     }
@@ -1619,7 +1619,7 @@ fn chosen_clips(
         return Err(Error::usage("give clips or clip_filter, not both"));
     }
     if let Some(f) = &params.clip_filter {
-        return vidcut_core::ops::clip_filter::met(p, f, range).map(Some);
+        return vidcut_edit::ops::clip_filter::met(p, f, range).map(Some);
     }
     for id in &params.clips {
         let c = p
@@ -1729,7 +1729,7 @@ pub fn prepare(
         let tracks = audio.tracks();
         let mut first = None;
         for t in tracks.iter() {
-            let k = vidcut_core::model::Bus::position(&buses, &t.bus)
+            let k = vidcut_project::model::Bus::position(&buses, &t.bus)
                 .ok_or_else(|| Error::not_found(format!("no bus {}", t.bus)))?;
             let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
             let channels = t.channels.unwrap_or(all);
@@ -1986,7 +1986,7 @@ pub fn prepare(
     let mut proxies_used = Vec::new();
     if settings.video.as_ref().is_some_and(|v| v.use_proxy_media) {
         for o in &mut outputs {
-            for id in vidcut_core::preview::use_proxies(
+            for id in vidcut_plan::preview::use_proxies(
                 &mut o.plan,
                 &proj,
                 proxies,
@@ -2127,7 +2127,7 @@ fn primary_shots(p: &Project, range: (i64, i64)) -> Vec<(i64, i64)> {
     let len = end - start;
     let mut cuts = vec![0i64, len];
     for t in &p.tracks {
-        if t.kind != vidcut_core::model::TrackKind::Video || !t.video_enabled {
+        if t.kind != vidcut_project::model::TrackKind::Video || !t.video_enabled {
             continue;
         }
         for c in &t.clips {
@@ -2165,9 +2165,9 @@ fn measure_outputs(
             .as_ref()
             .is_some_and(|v| engine::needs_output_light(plan, v))
     };
-    let needs_shots = |meta: Option<&vidcut_core::export::metadata::MetadataChoice>| {
+    let needs_shots = |meta: Option<&vidcut_project::export::metadata::MetadataChoice>| {
         meta.is_some_and(|c| {
-            c.values == vidcut_core::export::HdrValues::Manual && c.mode.hdr10plus()
+            c.values == vidcut_project::export::HdrValues::Manual && c.mode.hdr10plus()
         })
     };
     let mut todo: Vec<(usize, Option<usize>, Work)> = Vec::new();
@@ -2282,7 +2282,7 @@ fn filled_project(prepared: &Prepared, p: &Project) -> Project {
 struct Chosen {
     settings: ExportSettings,
     color: Option<ColorChoice>,
-    metadata: Option<vidcut_core::export::metadata::MetadataChoice>,
+    metadata: Option<vidcut_project::export::metadata::MetadataChoice>,
 }
 
 fn choose_piece_kind(
@@ -2461,9 +2461,9 @@ fn choose_once(
             continue;
         }
         let fps = o.plan.fps;
-        let is_manual = |meta: &Option<vidcut_core::export::metadata::MetadataChoice>| {
+        let is_manual = |meta: &Option<vidcut_project::export::metadata::MetadataChoice>| {
             meta.as_ref()
-                .is_some_and(|c| c.values == vidcut_core::export::HdrValues::Manual)
+                .is_some_and(|c| c.values == vidcut_project::export::HdrValues::Manual)
         };
         let videos: Vec<&VideoSettings> = std::iter::once((&o.settings, &o.metadata))
             .chain(o.more.iter().map(|m| (&m.settings, &m.metadata)))
@@ -2605,16 +2605,16 @@ fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
 pub fn metadata_words(m: &Value) -> String {
     let mut parts = Vec::new();
     if let Ok(d) =
-        serde_json::from_value::<vidcut_core::model::MasteringDisplay>(m["mastering"].clone())
+        serde_json::from_value::<vidcut_project::model::MasteringDisplay>(m["mastering"].clone())
     {
-        parts.push(vidcut_core::export::metadata::describe_mastering(&d));
+        parts.push(vidcut_project::export::metadata::describe_mastering(&d));
     }
     if m["light"].is_object() {
         parts.push(format!(
             "MaxCLL {}, MaxFALL {}",
             m["light"]["max_cll"], m["light"]["max_fall"]
         ));
-    } else if says(m, vidcut_core::export::metadata::FROM_OUTPUT) {
+    } else if says(m, vidcut_project::export::metadata::FROM_OUTPUT) {
         parts.push("MaxCLL and MaxFALL from the output frames".into());
     }
     let mut words = if parts.is_empty() {
@@ -2647,11 +2647,11 @@ fn says(m: &Value, line: &str) -> bool {
 }
 
 fn graded(m: &Value) -> bool {
-    says(m, vidcut_core::export::metadata::GRADED)
+    says(m, vidcut_project::export::metadata::GRADED)
 }
 
 pub fn graded_drops(m: &Value) -> Vec<&'static str> {
-    (vidcut_core::export::metadata::GRADED_DROPS.into_iter())
+    (vidcut_project::export::metadata::GRADED_DROPS.into_iter())
         .filter(|line| says(m, line))
         .collect()
 }
@@ -2698,7 +2698,7 @@ fn output_audio_channels(o: &Output, settings: &ExportSettings) -> Vec<u16> {
 fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64) {
     let timeline = (o.plan.width, o.plan.height);
     let ch = output_audio_channels(o, &m.settings);
-    let est = vidcut_core::export::estimated_size_bytes(
+    let est = vidcut_project::export::estimated_size_bytes(
         &m.settings,
         timeline,
         o.plan.fps,
@@ -2715,7 +2715,7 @@ fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64)
         "metadata": m.metadata,
         "estimated_bytes": est,
     });
-    if m.data_burn_in == vidcut_core::export::DataBurnIn::SameAsProject
+    if m.data_burn_in == vidcut_project::export::DataBurnIn::SameAsProject
         && let Some(t) = &o.subtitles.burn
     {
         out["burned_in"] = json!({ "track": t.id, "cues": t.cues.len() });
@@ -2740,7 +2740,7 @@ pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
         .iter()
         .map(|o| {
             let ch = output_audio_channels(o, &o.settings);
-            let est = vidcut_core::export::estimated_size_bytes(
+            let est = vidcut_project::export::estimated_size_bytes(
                 &o.settings,
                 (o.plan.width, o.plan.height),
                 o.plan.fps,
@@ -2846,12 +2846,12 @@ pub fn detected(refresh: bool) -> Availability {
         .is_some_and(|pid| !crate::ipc::registry::alive(pid));
     let dir = std::fs::create_dir_all(cache_dir()).is_ok();
     if dir {
-        let _ = vidcut_core::temp::write(&testing, std::process::id().to_string().as_bytes());
+        let _ = vidcut_project::temp::write(&testing, std::process::id().to_string().as_bytes());
     }
     let a = vidcut_av::export::encode::detect(!crashed);
     if dir {
         let text = json!({ "key": key, "availability": a }).to_string();
-        let _ = vidcut_core::temp::write(&path, text.as_bytes());
+        let _ = vidcut_project::temp::write(&path, text.as_bytes());
         let _ = std::fs::remove_file(&testing);
     }
     a
@@ -2881,7 +2881,7 @@ pub fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
         return found;
     }
     let found = vidcut_av::hw::GpuDecoder::best().map(|d| {
-        let clips = vidcut_core::disk_cache::Kind::DecoderTests.dir();
+        let clips = vidcut_project::disk_cache::Kind::DecoderTests.dir();
         vidcut_av::hw::plays(&d, &clips)
             .into_iter()
             .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
@@ -2890,7 +2890,7 @@ pub fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
     cached.retain(|k, _| k.starts_with(&tested));
     cached.insert(key, json!({ "found": found, "codecs": codecs }));
     if std::fs::create_dir_all(cache_dir()).is_ok() {
-        let _ = vidcut_core::temp::write(&path, Value::Object(cached).to_string().as_bytes());
+        let _ = vidcut_project::temp::write(&path, Value::Object(cached).to_string().as_bytes());
     }
     found
 }
@@ -2943,7 +2943,7 @@ pub fn unavailable(
 }
 
 fn video_unavailable(
-    v: &vidcut_core::export::VideoSettings,
+    v: &vidcut_project::export::VideoSettings,
     available: &Availability,
     gpu: bool,
 ) -> Option<String> {
@@ -2957,7 +2957,7 @@ fn video_unavailable(
 }
 
 pub fn encodable(available: &Availability, gpu: bool) -> Value {
-    use vidcut_core::export::{AudioCodec, AudioSettings, VideoCodec, VideoSettings};
+    use vidcut_project::export::{AudioCodec, AudioSettings, VideoCodec, VideoSettings};
     let key = |v: Value| v.as_str().unwrap_or_default().to_string();
     let video: serde_json::Map<String, Value> = VideoCodec::ALL
         .iter()
@@ -3201,7 +3201,7 @@ pub fn frame(
                 render::media_clip_frame(p, m, t),
                 v.display_size(),
                 t,
-                vidcut_core::model::TimelineSpace::Sdr,
+                vidcut_project::model::TimelineSpace::Sdr,
                 None,
                 None,
                 p.resize_filter(),
@@ -3255,7 +3255,7 @@ pub fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use vidcut_av::export::encode::EncoderStatus;
-    use vidcut_core::model::{Clip, Media, Settings};
+    use vidcut_project::model::{Clip, Media, Settings};
 
     struct TempDir(PathBuf);
 
@@ -3505,8 +3505,8 @@ mod tests {
 
     fn named_24fps_project(title: &str) -> Project {
         let mut p = proxy_project(false, false, false);
-        p.settings.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
-        let tl: vidcut_core::model::Timeline = serde_json::from_value(json!({
+        p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+        let tl: vidcut_project::model::Timeline = serde_json::from_value(json!({
             "id": "t1",
             "name": title,
             "start_tc": 86400,
@@ -3891,12 +3891,12 @@ mod tests {
 
     fn trailing_subtitle_project(with_clip: bool, shown: bool) -> Project {
         let mut p = proxy_project(false, false, false);
-        p.settings.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
+        p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
         if !with_clip {
             p.tracks.clips_mut(0).retain(|_| false);
         }
-        vidcut_core::ops::subtitles::add_track(&mut p, None);
-        vidcut_core::ops::subtitles::add_cue(
+        vidcut_edit::ops::subtitles::add_track(&mut p, None);
+        vidcut_edit::ops::subtitles::add_cue(
             &mut p,
             0,
             168,
@@ -4009,7 +4009,7 @@ mod tests {
 
     #[test]
     fn choose_once_skips_hdr10plus_analysis_on_sdr_range_timelines() {
-        use vidcut_core::model::TimelineColors;
+        use vidcut_project::model::TimelineColors;
 
         let dir = TempDir::new("sdr-range-hdr10plus");
         let lights = Lights::default();
@@ -4197,8 +4197,9 @@ mod tests {
             duration: 30,
             ..base
         };
-        title.title = Some(vidcut_core::model::Title::new("Hi"));
-        let mut v2 = vidcut_core::model::Track::new("V2", vidcut_core::model::TrackKind::Video);
+        title.title = Some(vidcut_project::model::Title::new("Hi"));
+        let mut v2 =
+            vidcut_project::model::Track::new("V2", vidcut_project::model::TrackKind::Video);
         v2.clips.push(title);
         p.tracks.push(v2);
 
@@ -4222,7 +4223,7 @@ mod tests {
         let t1 = t1_tl.id.clone();
         p.add_timeline(t1_tl);
         let mut host = p.new_timeline("Host".into(), String::new());
-        let nested: vidcut_core::model::Clip = serde_json::from_value(json!({
+        let nested: vidcut_project::model::Clip = serde_json::from_value(json!({
             "id": "c99",
             "media": "",
             "compound": t1,
@@ -4235,7 +4236,7 @@ mod tests {
         .unwrap();
         host.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
-        vidcut_core::nesting::synced(&mut p);
+        vidcut_project::nesting::synced(&mut p);
         assert!(p.subtitles.is_empty());
 
         let off_params: ExportParams = serde_json::from_value(json!({

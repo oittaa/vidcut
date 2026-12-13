@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use vidcut_core::lens;
-use vidcut_core::render::RenderPlan;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::lens;
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::frame;
@@ -474,7 +474,7 @@ fn chain_reproj_px(uvs: &[[f64; 2]], size: (f64, f64), d: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::estimate_luma;
-    use vidcut_core::lens::undistort_uv;
+    use vidcut_project::lens::undistort_uv;
 
     fn synthetic_grid(w: usize, h: usize, distortion: f64) -> Vec<f32> {
         let size = (w as f64, h as f64);

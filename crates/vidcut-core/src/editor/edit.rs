@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{PowerGrades, Project};
-use crate::ops::{self};
-use crate::request::Request;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::Request;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{PowerGrades, Project};
 
 use super::diff::label_of;
 use super::resolve::{need_timeline, subtitle_mutation, uses_powergrades};
@@ -86,7 +86,7 @@ pub(super) fn batch(
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
                 .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
-            crate::nesting::synced(p);
+            vidcut_project::nesting::synced(p);
             r
         } else {
             let dry_run = pass != Pass::Edit;
@@ -130,7 +130,7 @@ pub(super) fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
-    crate::values::requested(request)?;
+    vidcut_edit::values::requested(request)?;
     let before = match request {
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
@@ -144,7 +144,7 @@ pub(super) fn mutate(
     if let Some(before) = before {
         ops::automation::follow(&before, p);
     }
-    crate::values::reached(p)?;
+    vidcut_edit::values::reached(p)?;
     Ok(out)
 }
 

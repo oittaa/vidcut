@@ -191,28 +191,28 @@ fn plain_one_to_one_rejects_scaled_shifted_or_rotated_levels() {
 
 #[test]
 fn has_alpha_output_is_false_without_alpha_output() {
-    use vidcut_core::model::{Grade, GradeTool};
-    use vidcut_core::place::Working;
+    use vidcut_plan::place::Working;
+    use vidcut_project::model::{Grade, GradeTool};
 
     let mut plain = Grade::usual([16.0, 16.0]);
     if let GradeTool::Corrector(c) = &mut plain.nodes[0].tool {
         c.gain = [1.2, 1.2, 1.2, 1.0];
     }
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let on = vidcut_core::place::OnFrame::plain((16.0, 16.0), 0);
+    let on = vidcut_plan::place::OnFrame::plain((16.0, 16.0), 0);
     let w_plain = Working::graded(&plain, back, on).expect("plain grade");
     assert!(!super::has_alpha_output(&[w_plain]));
 }
 
 #[test]
 fn has_alpha_output_is_true_with_alpha_output() {
-    use vidcut_core::model::{AlphaOutput, Grade};
-    use vidcut_core::place::Working;
+    use vidcut_plan::place::Working;
+    use vidcut_project::model::{AlphaOutput, Grade};
 
     let mut with_alpha = Grade::usual([16.0, 16.0]);
     with_alpha.alpha = Some(AlphaOutput { link: None });
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let on = vidcut_core::place::OnFrame::plain((16.0, 16.0), 0);
+    let on = vidcut_plan::place::OnFrame::plain((16.0, 16.0), 0);
     let w_alpha = Working::graded(&with_alpha, back, on).expect("alpha grade");
     assert!(super::has_alpha_output(&[w_alpha]));
 }
@@ -251,12 +251,12 @@ fn read_rgba(f: &crate::ffmpeg::frame::Video, x: usize, y: usize) -> [f32; 4] {
     ]
 }
 
-fn placed_with_grade(grade: Option<vidcut_core::model::Grade>) -> vidcut_core::render::Placed {
-    let picture = vidcut_core::model::Picture {
+fn placed_with_grade(grade: Option<vidcut_project::model::Grade>) -> vidcut_plan::render::Placed {
+    let picture = vidcut_project::model::Picture {
         grade,
         ..Default::default()
     };
-    vidcut_core::render::Placed {
+    vidcut_plan::render::Placed {
         clip: "c1".into(),
         picture,
         mapped: None,
@@ -268,7 +268,7 @@ fn placed_with_grade(grade: Option<vidcut_core::model::Grade>) -> vidcut_core::r
         ramp: None,
         crossing: false,
         moving: None,
-        clock: vidcut_core::render::FileClock::default(),
+        clock: vidcut_plan::render::FileClock::default(),
         adjustment: false,
         overlay: None,
         mattes: Vec::new(),
@@ -282,7 +282,7 @@ fn layer_kernel_sets_alpha_out_flag() {
     assert_eq!(
         super::layer_kernel(
             0,
-            vidcut_core::model::ResizeFilter::Sharper,
+            vidcut_project::model::ResizeFilter::Sharper,
             true,
             true,
             true
@@ -296,7 +296,7 @@ fn layer_kernel_leaves_alpha_out_clear_when_disabled() {
     assert_eq!(
         super::layer_kernel(
             0,
-            vidcut_core::model::ResizeFilter::Sharper,
+            vidcut_project::model::ResizeFilter::Sharper,
             true,
             true,
             false
@@ -307,7 +307,7 @@ fn layer_kernel_leaves_alpha_out_clear_when_disabled() {
 
 #[test]
 fn slot_converted_matches_when_alpha_out_is_unchanged() {
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let pic = Arc::new(crate::player::Picture::new(
         exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
@@ -338,7 +338,7 @@ fn slot_converted_matches_when_alpha_out_is_unchanged() {
 
 #[test]
 fn slot_converted_misses_when_alpha_out_changes() {
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let pic = Arc::new(crate::player::Picture::new(
         exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
@@ -369,7 +369,7 @@ fn slot_converted_misses_when_alpha_out_changes() {
 
 #[test]
 fn plain_one_to_one_rejects_lens_distortion() {
-    let mut level = vidcut_core::place::Level::centered((64, 64), (64, 64));
+    let mut level = vidcut_plan::place::Level::centered((64, 64), (64, 64));
     assert!(super::plain_one_to_one(
         Some(&level),
         [0.0, 0.0, 64.0, 64.0],
@@ -433,7 +433,7 @@ fn params_of_same_requires_matching_gamma26() {
     use ffi::AVColorRange as R;
     use ffi::AVColorSpace as S;
     use ffi::AVColorTransferCharacteristic as T;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     for (pri, mat, trc, timeline, want_same) in [
         (
@@ -512,7 +512,7 @@ fn params_of_same_requires_matching_gamma26() {
 
 #[test]
 fn filter_kernel_packs_all_ten_resize_filters_without_flag_collision() {
-    use vidcut_core::model::ResizeFilter as F;
+    use vidcut_project::model::ResizeFilter as F;
 
     let flags = super::WIDENS
         | super::ALPHA

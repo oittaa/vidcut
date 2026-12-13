@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
-use vidcut_core::lru::{ByBytes, Uncapped};
+use vidcut_project::lru::{ByBytes, Uncapped};
 
 use super::frame::{Picture, TitlePicture};
 use super::plan::Id;

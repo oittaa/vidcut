@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
-use vidcut_core::model::{Cue, Picture, Place, SubtitleStyle};
-use vidcut_core::render::Placed;
-use vidcut_core::subtitles::Shown as Words;
+use vidcut_plan::render::Placed;
+use vidcut_project::model::{Cue, Picture, Place, SubtitleStyle};
+use vidcut_project::subtitles::Shown as Words;
 
 use super::frame::{TitleOver, TitlePicture};
 use super::lock;
@@ -432,7 +432,7 @@ fn drawn_at(timed: &[Timed], canvas: &Canvas, t: i64) -> Drawn {
     let mut plain = Vec::new();
     let mut alone = Vec::new();
     for c in timed.iter().filter(|c| c.start <= t && t < c.end) {
-        let words = vidcut_core::subtitles::shown(
+        let words = vidcut_project::subtitles::shown(
             &c.text,
             &c.times,
             &c.styles,
@@ -663,7 +663,7 @@ fn timed_from_burn(cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::{Picture, Place, SubtitleStyle, SubtitleWords, WordsShow};
+    use vidcut_project::model::{Picture, Place, SubtitleStyle, SubtitleWords, WordsShow};
 
     use super::{BURN_AHEAD, Canvas, Subtitles, lock};
     use crate::export::subtitles::Cue;

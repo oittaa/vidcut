@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
-use vidcut_core::export::AlphaOut;
-use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
-use vidcut_core::render::{Over, RenderPlan, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{Over, RenderPlan, VideoPiece};
+use vidcut_project::export::AlphaOut;
+use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
+use vidcut_project::time::Rational;
 
 use super::RenderControl;
 use super::subtitles::Cue;

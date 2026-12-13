@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Stroke, pos2,
 };
 use vidcut_av::waveform::Waveform;
-use vidcut_core::request::{Page, ViewerMode};
+use vidcut_edit::request::{Page, ViewerMode};
 
 use super::theme;
 use super::timeline::paint::wave_columns;
@@ -185,7 +185,7 @@ fn paint_overview(
     rect: Rect,
     s: &Sound,
     (from, to): (f64, f64),
-    style: vidcut_core::request::WaveformStyle,
+    style: vidcut_edit::request::WaveformStyle,
 ) {
     painter.rect_filled(rect, CornerRadius::same(2), theme::colors().audio);
     let per_px = s.frames as f64 / f64::from(rect.width().max(1.0));
@@ -213,7 +213,7 @@ fn paint_lanes(
     rect: Rect,
     s: &Sound,
     (start, span): (f64, f64),
-    style: vidcut_core::request::WaveformStyle,
+    style: vidcut_edit::request::WaveformStyle,
 ) {
     let lanes = s.lanes();
     let n = lanes.len().max(1) as f32;

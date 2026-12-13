@@ -8,9 +8,9 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
-use vidcut_core::model::{Project, TrackClip, TrackView};
-use vidcut_core::ops;
-use vidcut_core::request::{GuiPanel, Page, StackedTimelineAction};
+use vidcut_edit::ops;
+use vidcut_edit::request::{GuiPanel, Page, StackedTimelineAction};
+use vidcut_project::model::{Project, TrackClip, TrackView};
 
 use super::board::Shown;
 use super::cues;
@@ -574,13 +574,13 @@ pub fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to_lead: 
 
 pub(crate) fn rescale_frames(
     frames: i64,
-    from: vidcut_core::time::Rational,
-    to: vidcut_core::time::Rational,
+    from: vidcut_project::time::Rational,
+    to: vidcut_project::time::Rational,
 ) -> i64 {
     if from == to {
         frames
     } else {
-        vidcut_core::time::rescale(frames, from, to)
+        vidcut_project::time::rescale(frames, from, to)
     }
 }
 
@@ -1050,8 +1050,8 @@ impl Workspace {
         dst_pane: usize,
         dst_id: &str,
         copied: Vec<TrackClip>,
-        compounds: Vec<vidcut_core::model::Compound>,
-        src_fps: vidcut_core::time::Rational,
+        compounds: Vec<vidcut_project::model::Compound>,
+        src_fps: vidcut_project::time::Rational,
         dst_at: i64,
     ) {
         let prev = self.timeline.stacked.active_pane;
@@ -1985,7 +1985,7 @@ impl Workspace {
                     let end = clips
                         .iter()
                         .filter_map(|x| view.clip(x))
-                        .map(vidcut_core::model::Clip::end)
+                        .map(vidcut_project::model::Clip::end)
                         .max()
                         .unwrap_or(c.end());
                     out.started_drag = Some(CrossDrag {
@@ -2280,7 +2280,7 @@ struct SecondaryOut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Clip, Settings};
+    use vidcut_project::model::{Clip, Settings};
 
     fn two_timeline_project() -> (Project, String, String) {
         let mut p = Project::new(Settings::default());
@@ -2493,7 +2493,7 @@ mod tests {
             from: Some(t1.clone()),
             want: t2,
             answer: Some(crate::live::Answer::settled(Err(
-                vidcut_core::Error::invalid("track V1 is locked"),
+                vidcut_project::Error::invalid("track V1 is locked"),
             ))),
         });
 
@@ -2539,8 +2539,8 @@ mod tests {
 
     #[test]
     fn rescale_frames_converts_between_mixed_timeline_rates() {
-        let fps24 = vidcut_core::time::Rational::new(24, 1).expect("24");
-        let fps60 = vidcut_core::time::Rational::new(60, 1).expect("60");
+        let fps24 = vidcut_project::time::Rational::new(24, 1).expect("24");
+        let fps60 = vidcut_project::time::Rational::new(60, 1).expect("60");
         assert_eq!(rescale_frames(24, fps24, fps60), 60);
         assert_eq!(rescale_frames(24, fps24, fps24), 24);
     }

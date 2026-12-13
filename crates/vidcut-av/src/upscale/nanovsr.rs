@@ -5,14 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use vidcut_core::lru::Lru;
-use vidcut_core::model::Upscaler;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::Upscaler;
 
 use crate::compute::{self, bytes, group, halves, words};
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
 use crate::screen::held::Held;
-use vidcut_core::catalog::{self, NANOVSR_WEIGHTS as WEIGHTS};
+use vidcut_project::catalog::{self, NANOVSR_WEIGHTS as WEIGHTS};
 
 pub const SCALE: u32 = catalog::NANOVSR_SCALE;
 pub const FRAMES: usize = catalog::NANOVSR_FRAMES;
@@ -1751,7 +1751,7 @@ impl Engine {
         if self.net.is_some() {
             return Ok(());
         }
-        let dir = vidcut_core::dirs::models();
+        let dir = vidcut_project::dirs::models();
         get_ready(&dir, false)?;
         let net = read(&dir.join(WEIGHTS.name))?;
         self.load_net(&net);

@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{Words, db};
-use crate::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
-use crate::model::{
+use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
+use vidcut_project::model::{
     Clip, DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
 };
-use crate::time::{Rational, TimeSpec};
+use vidcut_project::time::{Rational, TimeSpec};
 
 type Show<'a> = &'a dyn Fn(&Value) -> String;
 
@@ -319,7 +319,7 @@ fn text(v: &Value) -> String {
     let Some(s) = v.as_str() else {
         return raw(v);
     };
-    let plain = crate::cue_text::plain(s).replace('\n', " ");
+    let plain = vidcut_project::cue_text::plain(s).replace('\n', " ");
     let short: String = plain.chars().take(24).collect();
     if short.len() < plain.len() {
         format!("\u{201c}{}\u{2026}\u{201d}", short.trim_end())
@@ -346,26 +346,26 @@ fn upscaler(v: &Value) -> String {
 }
 
 fn retime(v: &Value) -> String {
-    if let Ok(r) = serde_json::from_value::<crate::model::ClipRetime>(v.clone()) {
+    if let Ok(r) = serde_json::from_value::<vidcut_project::model::ClipRetime>(v.clone()) {
         return r.title().to_string();
     }
-    serde_json::from_value::<crate::model::ProjectRetime>(v.clone())
+    serde_json::from_value::<vidcut_project::model::ProjectRetime>(v.clone())
         .map_or_else(|_| word(v), |r| r.title().to_string())
 }
 
 fn scaling(v: &Value) -> String {
-    if let Ok(s) = serde_json::from_value::<crate::model::ClipScaling>(v.clone()) {
+    if let Ok(s) = serde_json::from_value::<vidcut_project::model::ClipScaling>(v.clone()) {
         return s.title().to_string();
     }
-    serde_json::from_value::<crate::model::Scaling>(v.clone())
+    serde_json::from_value::<vidcut_project::model::Scaling>(v.clone())
         .map_or_else(|_| word(v), |s| s.title().to_string())
 }
 
 fn resize_filter(v: &Value) -> String {
-    if let Ok(f) = serde_json::from_value::<crate::model::ClipResizeFilter>(v.clone()) {
+    if let Ok(f) = serde_json::from_value::<vidcut_project::model::ClipResizeFilter>(v.clone()) {
         return f.title().to_string();
     }
-    serde_json::from_value::<crate::model::ResizeFilter>(v.clone())
+    serde_json::from_value::<vidcut_project::model::ResizeFilter>(v.clone())
         .map_or_else(|_| word(v), |f| f.title().to_string())
 }
 
@@ -568,7 +568,7 @@ impl Words<'_> {
             json!(Title::usual_anchor(
                 t.kind,
                 t.align(),
-                crate::model::TitlePart::Lower
+                vidcut_project::model::TitlePart::Lower
             ))
         });
         s.usual("anchor", "Anchor", &word, anchor, |t| json!(t.anchor));
@@ -809,7 +809,7 @@ impl Words<'_> {
                     "outputs": t.outputs,
                     "sync_lock": t.sync_lock,
                     "auto_select": t.auto_select,
-                    "color": crate::ops::track_color(t),
+                    "color": vidcut_edit::ops::track_color(t),
                     "position_lock": t.position_lock,
                     "effects_in": t.effects_in,
                     "effects_order": t.effects_order,
@@ -840,7 +840,7 @@ impl Words<'_> {
             t["auto_select"].clone()
         });
         let usual = (self.project.and_then(|pr| pr.track(&id))).map_or(Value::Null, |t| {
-            json!(crate::ops::usual_track_color(t.kind))
+            json!(vidcut_edit::ops::usual_track_color(t.kind))
         });
         s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());
@@ -907,7 +907,7 @@ impl Words<'_> {
         let id = self.text("bus");
         let old = self.project.and_then(|pr| {
             let buses = pr.buses();
-            let b = &buses[crate::model::Bus::position(&buses, &id)?];
+            let b = &buses[vidcut_project::model::Bus::position(&buses, &id)?];
             Some(json!({
                 "name": b.name,
                 "format": b.format,
@@ -945,7 +945,7 @@ impl Words<'_> {
         let id = self.text("vca");
         let old = self.project.and_then(|pr| {
             let vcas = pr.vcas();
-            let v = &vcas[crate::model::Vca::position(vcas, &id)?];
+            let v = &vcas[vidcut_project::model::Vca::position(vcas, &id)?];
             Some(json!({
                 "volume_db": v.volume_db,
                 "muted": v.muted,
@@ -968,7 +968,7 @@ impl Words<'_> {
         let named =
             matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
         let mut s = Set::new(Fields::new(self.clips("clips"), "Clip"), clips, self.params);
-        let audio = |c: &Clip, get: fn(&crate::model::ClipAudio) -> Value| {
+        let audio = |c: &Clip, get: fn(&vidcut_project::model::ClipAudio) -> Value| {
             c.audio.as_ref().map_or(Value::Null, get)
         };
         s.put("enabled", "Enabled", &raw, |c| json!(c.enabled));
@@ -1089,7 +1089,7 @@ impl Words<'_> {
         let media = self.marker_media(&id);
         let clip_at = self.project.and_then(|pr| {
             pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
-                crate::ops::clip_markers::placed(pr, c)
+                vidcut_edit::ops::clip_markers::placed(pr, c)
                     .find(|(k, _)| k.id == id)
                     .map(|(_, on)| on.start)
             })
@@ -1221,15 +1221,17 @@ impl Words<'_> {
             json!(x.video_monitor_lut)
         });
         let monitor = |(lut, follows): (&str, &str)| match (&p[lut], &p[follows]) {
-            (_, Value::Bool(true)) => json!(crate::model::MonitorLut::VideoMonitor),
-            (Value::String(path), _) if path.is_empty() => json!(crate::model::MonitorLut::None),
-            (Value::String(path), _) => json!(crate::model::MonitorLut::File(path.into())),
+            (_, Value::Bool(true)) => json!(vidcut_project::model::MonitorLut::VideoMonitor),
+            (Value::String(path), _) if path.is_empty() => {
+                json!(vidcut_project::model::MonitorLut::None)
+            }
+            (Value::String(path), _) => json!(vidcut_project::model::MonitorLut::File(path.into())),
             _ => Value::Null,
         };
         let show = |v: &Value| match serde_json::from_value(v.clone()) {
-            Ok(crate::model::MonitorLut::VideoMonitor) => "Video Monitor LUT".to_string(),
-            Ok(crate::model::MonitorLut::None) => "none".to_string(),
-            Ok(crate::model::MonitorLut::File(path)) => text(&json!(path)),
+            Ok(vidcut_project::model::MonitorLut::VideoMonitor) => "Video Monitor LUT".to_string(),
+            Ok(vidcut_project::model::MonitorLut::None) => "none".to_string(),
+            Ok(vidcut_project::model::MonitorLut::File(path)) => text(&json!(path)),
             Err(_) => raw(v),
         };
         let viewer = monitor(("color_viewer_lut", "color_viewer_follows"));

@@ -3,12 +3,12 @@ use eframe::egui::{
     StrokeKind, TextStyle, TextureHandle, TextureOptions, pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::generators::{Pattern, RGBA_F32, draw};
-use vidcut_core::model::{Generator, GeneratorKind};
-use vidcut_core::ops::generators::made;
-use vidcut_core::ops::titles::default_length;
-use vidcut_core::render::Generated;
-use vidcut_core::request::GeneratorSettings;
+use vidcut_edit::ops::generators::made;
+use vidcut_edit::ops::titles::default_length;
+use vidcut_edit::request::GeneratorSettings;
+use vidcut_plan::render::Generated;
+use vidcut_project::generators::{Pattern, RGBA_F32, draw};
+use vidcut_project::model::{Generator, GeneratorKind};
 
 use super::library::{cards_area, favorite_star, generator_key};
 use super::theme;
@@ -55,7 +55,7 @@ fn card_image(pattern: Pattern) -> ColorImage {
     draw(
         pattern,
         CARD_DRAWN,
-        vidcut_core::model::TimelineSpace::Sdr,
+        vidcut_project::model::TimelineSpace::Sdr,
         &mut deep,
         stride,
     );

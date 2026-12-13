@@ -5,15 +5,15 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
-use vidcut_core::Envelope;
-use vidcut_core::Project;
-use vidcut_core::Request;
-use vidcut_core::lru::Uncapped;
-use vidcut_core::model::Title;
-use vidcut_core::render;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render::ducking::Unmeasured;
-use vidcut_core::time::TimeContext;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_plan::render;
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Project;
+use vidcut_project::lru::Uncapped;
+use vidcut_project::model::Title;
+use vidcut_project::time::TimeContext;
 
 use super::helpers::*;
 
@@ -29,7 +29,7 @@ fn a_measured_edit_stops_when_another_project_opened() {
         Some(PathBuf::from("a.vidcut")),
         Some(PathBuf::from("b.vidcut")),
     );
-    assert_eq!(got.unwrap_err().code, vidcut_core::ErrorCode::Conflict);
+    assert_eq!(got.unwrap_err().code, vidcut_project::ErrorCode::Conflict);
 }
 
 #[test]
@@ -37,12 +37,12 @@ fn a_failed_duck_source_does_not_fail_the_others() {
     let good = Unmeasured {
         media: "good".into(),
         stream: 0,
-        detect: vidcut_core::model::DuckDetect::Level,
+        detect: vidcut_project::model::DuckDetect::Level,
     };
     let bad = Unmeasured {
         media: "bad".into(),
         stream: 0,
-        detect: vidcut_core::model::DuckDetect::Level,
+        detect: vidcut_project::model::DuckDetect::Level,
     };
     let mut measuring = HashSet::from([good.clone(), bad.clone()]);
     let mut failed = HashSet::new();
@@ -66,12 +66,15 @@ fn duck_entry(
     tag: &str,
 ) -> (
     crate::env::MeasureKey,
-    vidcut_core::render::ducking::Measured,
+    vidcut_plan::render::ducking::Measured,
 ) {
     let path = PathBuf::from(tag);
-    let key = (path.clone(), vidcut_core::fingerprint::origin(&path, 1, 0));
-    let value = vidcut_core::render::ducking::Measured::Levels(Arc::new(
-        vidcut_core::analysis::AudioLevels {
+    let key = (
+        path.clone(),
+        vidcut_project::fingerprint::origin(&path, 1, 0),
+    );
+    let value = vidcut_plan::render::ducking::Measured::Levels(Arc::new(
+        vidcut_project::analysis::AudioLevels {
             per_second: 100,
             start: 0.0,
             peaks: vec![0.1],
@@ -219,7 +222,7 @@ fn time_words_binds_playhead_in_a_cue_reference() {
     }))
     .unwrap();
     let ctx = TimeContext {
-        fps: vidcut_core::time::Rational::new(25, 1).unwrap(),
+        fps: vidcut_project::time::Rational::new(25, 1).unwrap(),
         start_tc: 0,
         drop_frame: false,
         end: 250,
@@ -235,9 +238,9 @@ fn time_words_binds_playhead_in_a_cue_reference() {
 }
 
 fn preview_test_project() -> Project {
-    let mut p = Project::new(vidcut_core::model::Settings::default());
+    let mut p = Project::new(vidcut_project::model::Settings::default());
     for (id, path) in [("m1", "/media/a.mp4"), ("m2", "/media/b.mp4")] {
-        let m: vidcut_core::model::Media = serde_json::from_value(json!({
+        let m: vidcut_project::model::Media = serde_json::from_value(json!({
             "id": id,
             "path": path,
             "name": id,
@@ -266,7 +269,7 @@ fn preview_test_project() -> Project {
         p.media.push(m);
     }
     for (id, media, start) in [("c1", "m1", 0), ("c2", "m2", 60), ("c3", "m1", 120)] {
-        let c: vidcut_core::model::Clip = serde_json::from_value(json!({
+        let c: vidcut_project::model::Clip = serde_json::from_value(json!({
             "id": id,
             "media": media,
             "start": start,
@@ -282,7 +285,7 @@ fn preview_test_project() -> Project {
     p.tracks
         .head_mut(0)
         .transitions
-        .push(vidcut_core::model::Transition {
+        .push(vidcut_project::model::Transition {
             id: "x1".into(),
             from: Some("c1".into()),
             to: Some("c2".into()),
@@ -298,14 +301,14 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
     let mut p = preview_test_project();
     let title = Title::new("Hello");
     let (tid, _) =
-        vidcut_core::ops::titles::add(&mut p, None, 80, 20, &title, None, false).unwrap();
+        vidcut_edit::ops::titles::add(&mut p, None, 80, 20, &title, None, false).unwrap();
     let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
     let mut base = TimelineBase {
         prepared: p.clone(),
         plan,
         lanes,
     };
-    let pic = vidcut_core::model::Picture {
+    let pic = vidcut_project::model::Picture {
         zoom: Some([1.4, 1.4]),
         ..Default::default()
     };
@@ -334,17 +337,17 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
     full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
     let (t, c) = full_p.find_clip(&tid).unwrap();
     full_p.tracks.clip_mut(t, c).title = Some(edited_title);
-    let len = vidcut_core::ops::titles::default_length(&full_p);
-    vidcut_core::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
+    let len = vidcut_edit::ops::titles::default_length(&full_p);
+    vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
     assert_eq!(patched, full);
 }
 
-fn grade_following(frame: [f64; 2], clip: &str) -> vidcut_core::model::Grade {
-    let mut g = vidcut_core::model::Grade::usual(frame);
+fn grade_following(frame: [f64; 2], clip: &str) -> vidcut_project::model::Grade {
+    let mut g = vidcut_project::model::Grade::usual(frame);
     g.nodes[0].windows[0].on = true;
-    g.nodes[0].windows[0].follow = Some(vidcut_core::model::PathFollow::new(
+    g.nodes[0].windows[0].follow = Some(vidcut_project::model::PathFollow::new(
         clip.into(),
         "Tracker1".into(),
         1,
@@ -355,14 +358,14 @@ fn grade_following(frame: [f64; 2], clip: &str) -> vidcut_core::model::Grade {
 #[test]
 fn preview_patch_falls_back_when_render_cache_is_on() {
     let mut p = preview_test_project();
-    p.settings.render_cache = vidcut_core::model::RenderCache::Smart;
+    p.settings.render_cache = vidcut_project::model::RenderCache::Smart;
     let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
     let mut base = TimelineBase {
         prepared: p.clone(),
         plan,
         lanes,
     };
-    let pic = vidcut_core::model::Picture {
+    let pic = vidcut_project::model::Picture {
         zoom: Some([1.3, 1.3]),
         ..Default::default()
     };
@@ -381,8 +384,8 @@ fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
         plan,
         lanes,
     };
-    let mut grade = vidcut_core::model::Grade::usual(p.frame_size());
-    grade.nodes[0].magic_mask = Some(vidcut_core::model::MagicMask {
+    let mut grade = vidcut_project::model::Grade::usual(p.frame_size());
+    grade.nodes[0].magic_mask = Some(vidcut_project::model::MagicMask {
         clicks: Vec::new(),
         invert: false,
         quality: Default::default(),
@@ -390,7 +393,7 @@ fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
         reference: None,
         tracked: None,
         current: None,
-        maps: vec![vidcut_core::model::MaskMap {
+        maps: vec![vidcut_project::model::MaskMap {
             frame: 20,
             subject: 1,
             name: "missing-map-id".into(),
@@ -398,7 +401,7 @@ fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
         }],
         strokes: Vec::new(),
     });
-    let pic = vidcut_core::model::Picture {
+    let pic = vidcut_project::model::Picture {
         zoom: Some([1.2, 1.2]),
         grade: Some(grade),
         ..Default::default()
@@ -424,16 +427,18 @@ fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
 #[test]
 fn preview_patch_expands_for_transitive_follow_chain() {
     let mut p = preview_test_project();
-    vidcut_core::ops::comp::add(&mut p, "c1", vidcut_core::model::ToolType::Tracker, None).unwrap();
-    vidcut_core::ops::comp::add(&mut p, "c2", vidcut_core::model::ToolType::Tracker, None).unwrap();
+    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
+        .unwrap();
+    vidcut_edit::ops::comp::add(&mut p, "c2", vidcut_project::model::ToolType::Tracker, None)
+        .unwrap();
     let (t2, i2) = p.find_clip("c2").unwrap();
     p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
-        vidcut_core::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
+        vidcut_project::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
     );
     let (t3, i3) = p.find_clip("c3").unwrap();
     p.tracks.clip_mut(t3, i3).picture = Some(
-        vidcut_core::model::Picture {
-            follow: Some(vidcut_core::model::PathFollow::new(
+        vidcut_project::model::Picture {
+            follow: Some(vidcut_project::model::PathFollow::new(
                 "c2".into(),
                 "Tracker1".into(),
                 1,
@@ -471,14 +476,16 @@ fn preview_patch_expands_for_transitive_follow_chain() {
 #[test]
 fn preview_patch_falls_back_when_timeline_grade_follows_transitive_follower() {
     let mut p = preview_test_project();
-    vidcut_core::ops::comp::add(&mut p, "c1", vidcut_core::model::ToolType::Tracker, None).unwrap();
-    vidcut_core::ops::comp::add(&mut p, "c2", vidcut_core::model::ToolType::Tracker, None).unwrap();
+    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
+        .unwrap();
+    vidcut_edit::ops::comp::add(&mut p, "c2", vidcut_project::model::ToolType::Tracker, None)
+        .unwrap();
     let (t2, i2) = p.find_clip("c2").unwrap();
     p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
-        vidcut_core::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
+        vidcut_project::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
     );
     let frame = p.frame_size();
-    let mut tl: vidcut_core::model::Timeline = serde_json::from_value(json!({
+    let mut tl: vidcut_project::model::Timeline = serde_json::from_value(json!({
         "id": "t1",
         "name": "Timeline 1",
         "start_tc": 0,
@@ -506,12 +513,13 @@ fn preview_patch_falls_back_when_timeline_grade_follows_transitive_follower() {
 #[test]
 fn preview_patch_expands_for_color_group_window_follow() {
     let mut p = preview_test_project();
-    vidcut_core::ops::comp::add(&mut p, "c1", vidcut_core::model::ToolType::Tracker, None).unwrap();
+    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
+        .unwrap();
     let frame = p.frame_size();
-    p.color_groups.push(vidcut_core::model::ColorGroup {
+    p.color_groups.push(vidcut_project::model::ColorGroup {
         id: "cg1".into(),
         name: "Group 1".into(),
-        pre: Some(vidcut_core::model::Copied::new(
+        pre: Some(vidcut_project::model::Copied::new(
             grade_following(frame, "c1"),
             p.fps(),
         )),
@@ -549,11 +557,11 @@ fn preview_patch_expands_for_color_group_window_follow() {
 #[test]
 fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
     let mut p = preview_test_project();
-    let len = vidcut_core::ops::titles::default_length(&p);
+    let len = vidcut_edit::ops::titles::default_length(&p);
     p.tracks.clips_mut(0).retain(|c| c.id != "c2");
     p.tracks.clip_mut(0, 1).start = 60 + len;
     p.tracks.head_mut(0).transitions = vec![
-        vidcut_core::model::Transition {
+        vidcut_project::model::Transition {
             id: "x1".into(),
             from: Some("c1".into()),
             to: None,
@@ -561,7 +569,7 @@ fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
             after: 0,
             otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
         },
-        vidcut_core::model::Transition {
+        vidcut_project::model::Transition {
             id: "x2".into(),
             from: None,
             to: Some("c3".into()),
@@ -597,8 +605,8 @@ fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
         .unwrap();
     assert_eq!(base.prepared, p);
     let mut full_p = p.clone();
-    let len = vidcut_core::ops::titles::default_length(&full_p);
-    vidcut_core::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
+    let len = vidcut_edit::ops::titles::default_length(&full_p);
+    vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();
     let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
     assert_eq!(patched, full);
@@ -609,7 +617,7 @@ fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
 fn source_refresh_skips_timeline_clip_picture_edit() {
     let before = preview_test_project();
     let mut after = before.clone();
-    let pic = vidcut_core::model::Picture {
+    let pic = vidcut_project::model::Picture {
         zoom: Some([1.2, 1.2]),
         ..Default::default()
     };
@@ -725,7 +733,7 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
         .unwrap();
         match req {
             Request::GuiShow {
-                panel: vidcut_core::request::GuiPanel::Inspector,
+                panel: vidcut_edit::request::GuiPanel::Inspector,
                 track,
                 ..
             } => dispatch::inspector_track_target(track),
@@ -747,10 +755,10 @@ impl Renderer for NoRenderer {
         done(None);
     }
     fn capture_viewer(&self, done: Capture) {
-        done(Err(vidcut_core::Error::internal("headless")));
+        done(Err(vidcut_project::Error::internal("headless")));
     }
     fn capture_window(&self, done: Capture) {
-        done(Err(vidcut_core::Error::internal("headless")));
+        done(Err(vidcut_project::Error::internal("headless")));
     }
     fn window(&self, _: WindowChange) {}
     fn quit(&self) {}
@@ -776,20 +784,20 @@ fn start_nested_live(
     let t2_tl = p.new_timeline("Selects".into(), String::new());
     let t2 = t2_tl.id.clone();
     p.add_timeline(t2_tl);
-    let c_sel: vidcut_core::model::Clip = serde_json::from_value(json!({
+    let c_sel: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c21", "media": "m1", "start": 0, "duration": 80,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
     p.tracks.clips_mut(0).push(c_sel);
     p.open_timeline(&t1).unwrap();
-    let c_nest: vidcut_core::model::Clip = serde_json::from_value(json!({
+    let c_nest: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
     p.tracks.clips_mut(0).push(c_nest);
-    vidcut_core::nesting::synced(&mut p);
+    vidcut_project::nesting::synced(&mut p);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
         project: Some(path),
@@ -892,7 +900,7 @@ fn layout_list_and_invalid_preset_name_work() {
     let err = handle
         .call(Envelope::new(bad), Origin::Ipc, None, &mut |_| true)
         .unwrap_err();
-    assert_eq!(err.code, vidcut_core::ErrorCode::Usage);
+    assert_eq!(err.code, vidcut_project::ErrorCode::Usage);
     handle.shutdown();
     thread.join().unwrap();
 }
@@ -906,10 +914,10 @@ fn gui_changes_preserve_fifo_enqueue_order() {
             done(None);
         }
         fn capture_viewer(&self, done: Capture) {
-            done(Err(vidcut_core::Error::internal("headless")));
+            done(Err(vidcut_project::Error::internal("headless")));
         }
         fn capture_window(&self, done: Capture) {
-            done(Err(vidcut_core::Error::internal("headless")));
+            done(Err(vidcut_project::Error::internal("headless")));
         }
         fn window(&self, _: WindowChange) {}
         fn gui(&self, changes: Vec<GuiChange>, done: GuiDone) {
@@ -929,7 +937,7 @@ fn gui_changes_preserve_fifo_enqueue_order() {
     let r = OrderRenderer(log.clone());
     let _ = crate::live::viewer::enqueue_gui(
         &r,
-        vec![GuiChange::Page(vidcut_core::request::Page::Edit)],
+        vec![GuiChange::Page(vidcut_edit::request::Page::Edit)],
     );
     let _ = crate::live::viewer::enqueue_gui(&r, vec![GuiChange::LayoutLock(Some(true))]);
     assert_eq!(*log.lock().unwrap(), vec!["Edit", "lock:true"]);
@@ -959,7 +967,7 @@ fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
     let err = handle
         .call(Envelope::new(missing), Origin::Ipc, None, &mut |_| true)
         .unwrap_err();
-    assert_eq!(err.code, vidcut_core::ErrorCode::NotFound);
+    assert_eq!(err.code, vidcut_project::ErrorCode::NotFound);
     handle.shutdown();
     thread.join().unwrap();
 }

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use tract_onnx::pb;
 use tract_onnx::prelude::Framework;
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use super::bad;
 use crate::compute::ops::{self, Act, Conv, Kernels, Layer, Ops, Shape, View};

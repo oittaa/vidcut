@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vidcut_core::model::{Project, RenderCache as Mode};
-use vidcut_core::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render_cache::{Cache, Index, Key, Look, Part, Setup};
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render_cache::{Cache, Index, Key, Look, Part, Setup};
+use vidcut_project::model::{Project, RenderCache as Mode};
+use vidcut_project::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
 
 use super::Msg;
 use crate::threads::Work;
@@ -546,7 +546,7 @@ pub(crate) fn render_all(
     show_upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
-) -> vidcut_core::Result<Value> {
+) -> vidcut_project::Result<Value> {
     let prefs = crate::preferences::load().unwrap_or_default();
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut background = Background::new(tx, &prefs);
@@ -557,7 +557,7 @@ pub(crate) fn render_all(
     }
     let end = project.end();
     if end > 0 && project.settings.render_cache != Mode::Off {
-        let (plan, _) = vidcut_core::render::flatten_lanes(project, 0, end)?;
+        let (plan, _) = vidcut_plan::render::flatten_lanes(project, 0, end)?;
         let base = Arc::new(super::shown(plan, show_upscale));
         let start = base.range.0;
         background.base = Some(base.clone());
@@ -572,7 +572,12 @@ pub(crate) fn render_all(
             match work.render() {
                 Ok(true) => {}
                 Ok(false) => return Err(super::cancelled()),
-                Err(e) => return Err(vidcut_core::Error::new(vidcut_core::ErrorCode::Media, e)),
+                Err(e) => {
+                    return Err(vidcut_project::Error::new(
+                        vidcut_project::ErrorCode::Media,
+                        e,
+                    ));
+                }
             }
         }
     }
@@ -738,7 +743,7 @@ impl Render {
 }
 
 fn full(dir: &Path) -> Result<(), String> {
-    let keep = vidcut_core::disk_cache::KEEP_FREE_PERCENT;
+    let keep = vidcut_project::disk_cache::KEEP_FREE_PERCENT;
     if dir.starts_with(crate::paths::cache_dir()) {
         return Ok(());
     }
@@ -757,10 +762,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
 
-    use vidcut_core::model::{Project, RenderCache as Mode, Settings};
-    use vidcut_core::preferences::Preferences;
-    use vidcut_core::render::{RenderPlan, VideoPiece};
-    use vidcut_core::time::Rational;
+    use vidcut_plan::render::{RenderPlan, VideoPiece};
+    use vidcut_project::model::{Project, RenderCache as Mode, Settings};
+    use vidcut_project::preferences::Preferences;
+    use vidcut_project::time::Rational;
 
     use super::{Background, Event, Scan};
 
@@ -785,7 +790,7 @@ mod tests {
             range: (0, frames),
             lead: 0,
             name: "plan".into(),
-            colors: vidcut_core::model::TimelineSpace::Sdr,
+            colors: vidcut_project::model::TimelineSpace::Sdr,
             output_colors: None,
             resize_filter: Default::default(),
         }
@@ -899,7 +904,7 @@ mod tests {
         let mut first = plan(1);
         bg.base = Some(Arc::new(first.clone()));
         bg.done = true;
-        first.fonts = vec![vidcut_core::model::ProjectFont {
+        first.fonts = vec![vidcut_project::model::ProjectFont {
             path: "a.ttf".into(),
             size: 1,
             mtime_ns: 1,

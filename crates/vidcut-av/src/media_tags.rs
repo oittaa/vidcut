@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use vidcut_core::model::MediaTags;
+use vidcut_project::model::MediaTags;
 
 use crate::sound_header::{be32, boxes, child, moov};
 

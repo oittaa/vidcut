@@ -10,15 +10,15 @@ use egui::Stroke;
 use egui::Ui;
 use egui::Vec2;
 use egui_phosphor::regular as icon;
-use vidcut_core::model::Corrector;
-use vidcut_core::model::KeyInput;
-use vidcut_core::model::KeyMix;
-use vidcut_core::model::KeyOutput;
-use vidcut_core::model::Qualifier;
-use vidcut_core::model::Settings;
-use vidcut_core::request::GradeLevel;
-use vidcut_core::request::GradePalette;
-use vidcut_core::request::PrinterColor;
+use vidcut_edit::request::GradeLevel;
+use vidcut_edit::request::GradePalette;
+use vidcut_edit::request::PrinterColor;
+use vidcut_project::model::Corrector;
+use vidcut_project::model::KeyInput;
+use vidcut_project::model::KeyMix;
+use vidcut_project::model::KeyOutput;
+use vidcut_project::model::Qualifier;
+use vidcut_project::model::Settings;
 
 use super::model::{
     BLUE_AXIS, Change, ChangeValue, DIAL, INNER, LUMA, OUTER, PRINTED, RED_AXIS, RING, TICK, WHEEL,
@@ -80,7 +80,7 @@ pub(super) fn layer_menu(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLeve
         };
         let (state, to) = group(GradeLevel::PreClip);
         item(ui, state, PRE_CLIP.into(), to);
-        for n in 1..=vidcut_core::ops::grade::NODE_STACK_LAYERS {
+        for n in 1..=vidcut_edit::ops::grade::NODE_STACK_LAYERS {
             let name =
                 (choice.names.get(n - 1).cloned()).unwrap_or_else(|| Settings::layer_name(n));
             let on = choice.level == GradeLevel::Clip && choice.layer == n;

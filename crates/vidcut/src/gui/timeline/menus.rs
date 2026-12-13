@@ -17,13 +17,13 @@ use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashSet;
-use vidcut_core::model::ClipCache;
-use vidcut_core::model::ElasticWave;
-use vidcut_core::model::PictureTool;
-use vidcut_core::model::Project;
-use vidcut_core::ops;
-use vidcut_core::request::Page;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops;
+use vidcut_edit::request::Page;
+use vidcut_project::model::ClipCache;
+use vidcut_project::model::ElasticWave;
+use vidcut_project::model::PictureTool;
+use vidcut_project::model::Project;
+use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
 use super::geometry;
@@ -108,7 +108,7 @@ impl Workspace {
             let Some(params) = join(&q, e) else { continue };
             let clips: Vec<String> =
                 serde_json::from_value(params["clips"].clone()).unwrap_or_default();
-            if vidcut_core::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+            if vidcut_edit::ops::join(&mut q, Some(e.at), &clips).is_ok() {
                 joins.push(params);
             }
         }
@@ -235,7 +235,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_core::model::Clip) {
+    pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_project::model::Clip) {
         if !self.snap.selection.ranges.is_empty() {
             self.range_menu(ui);
             ui.separator();
@@ -248,7 +248,7 @@ impl Workspace {
         let sounding: Vec<String> = self
             .project()
             .map(|p| {
-                vidcut_core::ops::linked::sounds(p, &clips)
+                vidcut_edit::ops::linked::sounds(p, &clips)
                     .into_iter()
                     .filter(|id| p.clip(id).is_some_and(|x| x.audio.is_some()))
                     .collect()
@@ -393,7 +393,7 @@ impl Workspace {
             }
             self.clip_angle_menu(ui, c);
         }
-        let able = (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok());
+        let able = (self.project()).is_some_and(|p| vidcut_edit::ops::takes::able(p, c).is_ok());
         if self.effects_page.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
@@ -414,7 +414,7 @@ impl Workspace {
         ui.separator();
         let nestable = self
             .project()
-            .is_some_and(|p| !vidcut_core::ops::compound::nestable(p, &clips).is_empty());
+            .is_some_and(|p| !vidcut_edit::ops::compound::nestable(p, &clips).is_empty());
         if ui
             .add_enabled(nestable, egui::Button::new("New Compound Clip…"))
             .clicked()
@@ -423,7 +423,7 @@ impl Workspace {
             self.new_compound = Some(NewCompound::new(clips.clone(), fps, drop));
             ui.close();
         }
-        if vidcut_core::ops::picture::has_picture(c) {
+        if vidcut_edit::ops::picture::has_picture(c) {
             ui.separator();
             let at = self.snap.player(crate::live::PlayerId::Timeline).position;
             for (label, action, tool) in [
@@ -625,7 +625,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let pictured: Vec<&vidcut_core::model::Clip> = clips
+        let pictured: Vec<&vidcut_project::model::Clip> = clips
             .iter()
             .filter_map(|id| p.clip(id))
             .filter(|c| c.video && !c.media.is_empty())
@@ -651,7 +651,11 @@ impl Workspace {
         });
     }
 
-    pub(super) fn cached_effects_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_core::model::Clip) {
+    pub(super) fn cached_effects_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: &vidcut_project::model::Clip,
+    ) {
         let effects = c.picture.as_ref().map_or(&[][..], |x| &x.effects);
         if effects.is_empty() {
             return;
@@ -795,7 +799,7 @@ impl Workspace {
         let Some(m) = p.media(media) else { return };
         let read = std::fs::read(&m.path)
             .map_err(|e| e.to_string())
-            .and_then(|b| vidcut_core::subtitles::parse(&b, &m.path).map_err(|e| e.message));
+            .and_then(|b| vidcut_project::subtitles::parse(&b, &m.path).map_err(|e| e.message));
         let read = match read {
             Ok((read, ..)) => read,
             Err(e) => {
@@ -842,7 +846,7 @@ impl Workspace {
             Drag::new(
                 Gesture::Title {
                     template: Box::new(template),
-                    len: vidcut_core::ops::titles::default_length(p),
+                    len: vidcut_edit::ops::titles::default_length(p),
                 },
                 press,
             ),
@@ -853,8 +857,8 @@ impl Workspace {
     pub(crate) fn start_generator_drag(
         &mut self,
         (kind, settings, label): (
-            vidcut_core::model::GeneratorKind,
-            vidcut_core::request::GeneratorSettings,
+            vidcut_project::model::GeneratorKind,
+            vidcut_edit::request::GeneratorSettings,
             String,
         ),
         len: i64,
@@ -885,7 +889,7 @@ impl Workspace {
 
     pub(crate) fn start_transition_drag(
         &mut self,
-        (kind, label): (vidcut_core::model::PictureTransition, &'static str),
+        (kind, label): (vidcut_project::model::PictureTransition, &'static str),
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
@@ -897,7 +901,7 @@ impl Workspace {
 
     pub(crate) fn start_audio_transition_drag(
         &mut self,
-        (kind, label): (vidcut_core::model::AudioTransition, &'static str),
+        (kind, label): (vidcut_project::model::AudioTransition, &'static str),
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
@@ -909,7 +913,7 @@ impl Workspace {
 
     pub(crate) fn start_effect_drag(
         &mut self,
-        (kind, label): (vidcut_core::model::EffectType, &'static str),
+        (kind, label): (vidcut_project::model::EffectType, &'static str),
         press: Pos2,
     ) {
         self.timeline.snap_flipped = false;
@@ -921,7 +925,7 @@ impl Workspace {
 
     pub(crate) fn start_audio_plugin_drag(
         &mut self,
-        format: vidcut_core::model::PluginFormat,
+        format: vidcut_project::model::PluginFormat,
         id: String,
         label: String,
         press: Pos2,
@@ -977,7 +981,7 @@ impl Workspace {
             Gesture::Title { template, len } => (template.label.clone(), Some((0, *len))),
             Gesture::Generator { label, len, .. } => (label.clone(), Some((0, *len))),
             Gesture::Adjustment { len } => (
-                vidcut_core::model::Clip::ADJUSTMENT_CLIP.to_string(),
+                vidcut_project::model::Clip::ADJUSTMENT_CLIP.to_string(),
                 Some((0, *len)),
             ),
             Gesture::Transition { label, kind } => (
@@ -985,7 +989,7 @@ impl Workspace {
                 Some((
                     0,
                     self.project()
-                        .map_or(0, |p| vidcut_core::ops::default_transition_length(p, kind)),
+                        .map_or(0, |p| vidcut_edit::ops::default_transition_length(p, kind)),
                 )),
             ),
             Gesture::AudioTransition { label, .. } => (
@@ -993,7 +997,7 @@ impl Workspace {
                 Some((
                     0,
                     self.project()
-                        .map_or(0, vidcut_core::ops::default_audio_transition_length),
+                        .map_or(0, vidcut_edit::ops::default_audio_transition_length),
                 )),
             ),
             Gesture::Effect { label, .. } => ((*label).to_string(), None),

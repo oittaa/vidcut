@@ -1,7 +1,7 @@
 use std::os::raw::{c_int, c_void};
 use std::ptr;
 
-use vidcut_core::model::{DolbyVision, Hdr, MasteringDisplay};
+use vidcut_project::model::{DolbyVision, Hdr, MasteringDisplay};
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};

@@ -6,10 +6,10 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{Compound, CompoundTarget, Media, Project};
-use vidcut_core::ops::compound;
-use vidcut_core::request::{Page, PoolMode, PoolSort, ViewerMode};
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops::compound;
+use vidcut_edit::request::{Page, PoolMode, PoolSort, ViewerMode};
+use vidcut_project::model::{Compound, CompoundTarget, Media, Project};
+use vidcut_project::shortcuts::Action;
 
 use super::clip_info::scene_shot_take;
 use super::theme;
@@ -538,7 +538,7 @@ fn font_card(painter: &egui::Painter, rect: Rect, m: &Media) {
 
 fn font_template(m: &Media) -> Option<crate::gui::title_browser::Template> {
     let f = m.font.as_ref()?;
-    let mut title = vidcut_core::model::Title::new("Title");
+    let mut title = vidcut_project::model::Title::new("Title");
     title.style.font = Some(f.family.clone());
     Some(crate::gui::title_browser::Template {
         label: f.family.clone(),
@@ -1010,7 +1010,7 @@ impl Workspace {
                     ui.separator();
                     if ui.button("Starting Timecode…").clicked() {
                         let drop = k.counts_drop_frame();
-                        let tc = vidcut_core::time::format_timecode(0, k.fps, k.start_tc, drop);
+                        let tc = vidcut_project::time::format_timecode(0, k.fps, k.start_tc, drop);
                         self.compound_tc = Some(super::compound::CompoundStartTc::new(
                             &k.id, &k.name, tc, k.fps, drop,
                         ));
@@ -1119,7 +1119,7 @@ impl Workspace {
             && std::fs::create_dir_all(dir).is_ok()
         {
             let text = json!({ "metadata": on }).to_string();
-            let _ = vidcut_core::temp::write(&strip_path(), text.as_bytes());
+            let _ = vidcut_project::temp::write(&strip_path(), text.as_bytes());
         }
     }
 
@@ -2627,7 +2627,7 @@ impl Workspace {
             .then_some(first.alpha_mode);
         let ids: Vec<&str> = alpha.iter().map(|m| m.id.as_str()).collect();
         ui.menu_button("Alpha Mode", |ui| {
-            for mode in vidcut_core::model::AlphaMode::ALL {
+            for mode in vidcut_project::model::AlphaMode::ALL {
                 if ui.radio(current == Some(mode), mode.title()).clicked() {
                     self.send("media.set", json!({ "media": ids, "alpha_mode": mode }));
                     ui.close();
@@ -2694,7 +2694,7 @@ impl Workspace {
             }
         });
         if let Some(v) = &m.info.video {
-            use vidcut_core::model::{ColorSpace, Hdr};
+            use vidcut_project::model::{ColorSpace, Hdr};
             self.alpha_mode_menu(ui, &ids);
             let tagged = match v.hdr {
                 Some(Hdr::Pq) => "As Tagged (BT.2100 PQ)",
@@ -2727,14 +2727,14 @@ impl Workspace {
             let mut put = None;
             ui.menu_button("Upscale", |ui| {
                 use super::upscale::{SHARPNESS, UPSCALERS};
-                use vidcut_core::model::Upscaler;
+                use vidcut_project::model::Upscaler;
                 let now = m.upscale;
                 let settings = self.project_shared().map(|p| p.settings.clone());
                 let project = settings
                     .as_ref()
                     .map_or_else(Default::default, |s| s.upscaler);
                 let shown = settings.as_ref().map_or_else(Default::default, |s| {
-                    vidcut_core::render::upscale_of(now, s)
+                    vidcut_plan::render::upscale_of(now, s)
                 });
                 for (on, label) in [(false, "Off"), (true, "On")] {
                     if ui.radio(now.on == on, label).clicked() {
@@ -2952,7 +2952,7 @@ impl Workspace {
                                 let len = p
                                     .compound(&t.id)
                                     .map(|k| {
-                                        let (a, b) = vidcut_core::ops::nested::span(p, k);
+                                        let (a, b) = vidcut_edit::ops::nested::span(p, k);
                                         let (a, b) = compound::host_span(p, k, (a, b));
                                         (b - a).max(0)
                                     })
@@ -3022,7 +3022,7 @@ pub(super) fn elide(s: &str, n: usize) -> String {
 mod tests {
 
     use super::*;
-    use vidcut_core::model::Settings;
+    use vidcut_project::model::Settings;
 
     fn media(id: &str, name: &str, bin: &str) -> Media {
         serde_json::from_value(json!({
@@ -3168,7 +3168,7 @@ mod tests {
 
     #[test]
     fn media_usage_counts_active_timeline_clips() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
+        let mut p = Project::new(vidcut_project::model::Settings::default());
         p.tracks.clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c1", "media": "m1", "start": 0, "duration": 24,

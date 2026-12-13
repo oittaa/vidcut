@@ -30,14 +30,14 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Project;
-use vidcut_core::request::KeyParam;
-use vidcut_core::request::KeyframeFilter;
-use vidcut_core::request::Page;
-use vidcut_core::request::TimeRulerUnit;
-use vidcut_core::shortcuts::Action;
-use vidcut_core::shortcuts::Panel;
+use vidcut_edit::request::KeyParam;
+use vidcut_edit::request::KeyframeFilter;
+use vidcut_edit::request::Page;
+use vidcut_edit::request::TimeRulerUnit;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Project;
+use vidcut_project::shortcuts::Action;
+use vidcut_project::shortcuts::Panel;
 
 use super::curves::{
     CurveActs, curve_buttons, curve_menu, curve_state, filter_menu, height_zoom, hue, lead, listed,
@@ -824,7 +824,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn key_menu_why(&self) -> Option<&'static str> {
-        if self.effects_page.page == vidcut_core::request::Page::Color {
+        if self.effects_page.page == vidcut_edit::request::Page::Color {
             return None;
         }
         if self.keys_in_view() {
@@ -861,7 +861,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
-        use vidcut_core::request::Page;
+        use vidcut_edit::request::Page;
         let on =
             self.snap.project.is_some() && matches!(self.effects_page.page, Page::Cut | Page::Edit);
         if ui
@@ -930,7 +930,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn key_cmd_why(&self, cmd: KeyCmd) -> Option<&'static str> {
-        if self.effects_page.page == vidcut_core::request::Page::Color {
+        if self.effects_page.page == vidcut_edit::request::Page::Color {
             return self.grade_key_cmd_why(cmd);
         }
         if !self.keys_in_view() {
@@ -983,7 +983,7 @@ impl Workspace {
     }
 
     pub(in crate::gui) fn key_cmd(&mut self, cmd: KeyCmd) {
-        if self.effects_page.page == vidcut_core::request::Page::Color {
+        if self.effects_page.page == vidcut_edit::request::Page::Color {
             self.grade_key_cmd(cmd);
             return;
         }

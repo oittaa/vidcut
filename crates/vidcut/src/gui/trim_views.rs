@@ -1,7 +1,7 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
-use vidcut_core::model::{Clip, Project};
-use vidcut_core::ops::Edge;
-use vidcut_core::request::{Page, Request};
+use vidcut_edit::ops::Edge;
+use vidcut_edit::request::{Page, Request};
+use vidcut_project::model::{Clip, Project};
 
 use super::timeline::gesture::Gesture;
 use super::timeline::tools::first_clip;

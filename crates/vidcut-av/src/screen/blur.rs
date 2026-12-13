@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vidcut_core::lru::Lru;
-use vidcut_core::place::{Level, Placing, Program, Work, Working};
+use vidcut_plan::place::{Level, Placing, Program, Work, Working};
+use vidcut_project::lru::Lru;
 
 use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, sharpen, vignette};
 use crate::burn::FontSet;
@@ -1447,7 +1447,7 @@ fn effects_into<'b>(
         } = &effect.work
         {
             let free =
-                vidcut_core::place::frame_back((f64::from(size.width), f64::from(size.height)));
+                vidcut_plan::place::frame_back((f64::from(size.width), f64::from(size.height)));
             let spot = Spot::of(back, free, worked.frame);
             let all_mattes = std::mem::take(&mut worked.mattes);
             let mattes = all_mattes.get(worked.layer).map_or(&[][..], Vec::as_slice);

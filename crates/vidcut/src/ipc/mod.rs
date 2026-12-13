@@ -7,7 +7,8 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use vidcut_core::{Envelope, Error, ErrorCode, Request, Result};
+use vidcut_edit::{Envelope, Request};
+use vidcut_project::{Error, ErrorCode, Result};
 
 pub use registry::Instance;
 
@@ -29,7 +30,7 @@ pub fn run(
     envelope: Envelope,
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     progress: &mut dyn FnMut(&Value),
-) -> Result<vidcut_core::Response> {
+) -> Result<vidcut_edit::Response> {
     match route(project, options, &envelope.request)? {
         Route::Headless => crate::session::run_with(
             project,
@@ -49,7 +50,7 @@ pub fn run(
             },
         ),
         Route::Instance(instance) => {
-            let project = project.and_then(|p| vidcut_core::dirs::canonical(p).ok());
+            let project = project.and_then(|p| vidcut_project::dirs::canonical(p).ok());
             client::call(
                 &instance.socket,
                 &envelope,
@@ -88,7 +89,7 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
     let live = request.is_live();
     let instances = registry::list();
     if let Some(project) = project {
-        let want = vidcut_core::dirs::canonical(project).ok();
+        let want = vidcut_project::dirs::canonical(project).ok();
         if let Some(i) = instances
             .iter()
             .find(|i| i.project.is_some() && i.project.as_deref() == want.as_deref())
@@ -130,14 +131,14 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
 fn registers_route(
     project: Option<&Path>,
     options: &RouteOptions,
-    scope: Option<vidcut_core::registers::RegisterScope>,
+    scope: Option<vidcut_edit::registers::RegisterScope>,
 ) -> Result<Route> {
     if let Some(which) = &options.instance {
         return find_explicit(which).map(Route::Instance);
     }
     let instances = registry::list();
     if let Some(project) = project {
-        let want = vidcut_core::dirs::canonical(project).ok();
+        let want = vidcut_project::dirs::canonical(project).ok();
         return match instances
             .iter()
             .find(|i| i.project.is_some() && i.project.as_deref() == want.as_deref())
@@ -147,7 +148,7 @@ fn registers_route(
         };
     }
     let candidates: Vec<&Instance> = match scope {
-        Some(vidcut_core::registers::RegisterScope::Project) => {
+        Some(vidcut_edit::registers::RegisterScope::Project) => {
             instances.iter().filter(|i| i.project.is_some()).collect()
         }
         _ => instances.iter().collect(),

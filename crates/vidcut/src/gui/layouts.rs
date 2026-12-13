@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::layouts::{self, LayoutPreset};
+use vidcut_edit::layouts::{self, LayoutPreset};
 
 use super::edit_page::EditLeft;
 use super::title_browser::LeftTab;

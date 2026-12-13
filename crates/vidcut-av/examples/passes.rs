@@ -8,9 +8,9 @@ use vidcut_av::export::{
 };
 use vidcut_av::ffmpeg::format::Pixel;
 use vidcut_av::ffmpeg::frame;
-use vidcut_core::export::{ExportSettings, apply_overrides, builtin_presets};
-use vidcut_core::render::{RenderPlan, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{RenderPlan, VideoPiece};
+use vidcut_project::export::{ExportSettings, apply_overrides, builtin_presets};
+use vidcut_project::time::Rational;
 
 fn psnr_y(a: &frame::Video, b: &frame::Video) -> f64 {
     let (w, h) = (a.width() as usize, a.height() as usize);
@@ -57,7 +57,7 @@ fn main() {
         color_space: Default::default(),
         alpha_mode: Default::default(),
         upscale: Default::default(),
-        retime: vidcut_core::model::Retime::Nearest,
+        retime: vidcut_project::model::Retime::Nearest,
         placed: Vec::new(),
         cache: Default::default(),
         excluded: false,
@@ -85,7 +85,7 @@ fn main() {
         range: (0, frames),
         lead: 0,
         name: "passes".into(),
-        colors: vidcut_core::model::TimelineSpace::Sdr,
+        colors: vidcut_project::model::TimelineSpace::Sdr,
         output_colors: None,
     };
     let mut settings: ExportSettings = builtin_presets()
@@ -93,7 +93,7 @@ fn main() {
         .find(|p| p.name == "h264-master")
         .unwrap()
         .settings;
-    settings.container = vidcut_core::export::Container::Mkv;
+    settings.container = vidcut_project::export::Container::Mkv;
     settings.audio = None;
     let rate = match mbps.strip_prefix('q') {
         Some(q) => vec![format!("video.quality={q}"), "video.bitrate=null".into()],
@@ -137,7 +137,7 @@ fn main() {
         fps,
         Sizes::whole((v.width, v.height)),
         Pixel::YUV420P,
-        vidcut_core::model::TimelineSpace::Sdr,
+        vidcut_project::model::TimelineSpace::Sdr,
     );
     let mut reader = VideoReader::open(&out).unwrap();
     let (mut sum, mut worst, mut n) = (0.0, f64::MAX, 0);

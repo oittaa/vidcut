@@ -3,9 +3,9 @@ use eframe::egui::{
     Stroke, pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{Media, Project, WipeParams, WipeStyle};
-use vidcut_core::render::VideoPiece;
-use vidcut_core::request::{OfflineCompare, Page, ViewerMode};
+use vidcut_edit::request::{OfflineCompare, Page, ViewerMode};
+use vidcut_plan::render::VideoPiece;
+use vidcut_project::model::{Media, Project, WipeParams, WipeStyle};
 
 use super::theme;
 use super::video::{OfflineWipeFrame, OfflineWipeKey, WipeSource};
@@ -66,7 +66,7 @@ pub(super) fn offline_ref_piece(p: &Project, m: &Media, frame: i64) -> (VideoPie
     let total = p.media_frames(m);
     let in_range = frame >= 0 && frame < total;
     let piece = match in_range {
-        true => vidcut_core::render::media_frame(p, m, frame),
+        true => vidcut_plan::render::media_frame(p, m, frame),
         false => VideoPiece::black(1),
     };
     (piece, in_range)
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn edit_page_offline_and_audio_track_modes_are_mutually_exclusive() {
         use crate::gui::edit_page::EditPage;
-        use vidcut_core::request::GuiPanel;
+        use vidcut_edit::request::GuiPanel;
 
         let mut e = EditPage::default();
         assert_eq!(e.open(GuiPanel::Offline), Some(false));
@@ -596,8 +596,8 @@ mod tests {
 
     #[test]
     fn offline_ref_piece_uses_timeline_fps_bounds_without_double_scaling() {
-        use vidcut_core::model::{Project, Settings};
-        use vidcut_core::time::Rational;
+        use vidcut_project::model::{Project, Settings};
+        use vidcut_project::time::Rational;
 
         let p = Project::new(Settings {
             fps: Rational::new(24, 1).unwrap(),

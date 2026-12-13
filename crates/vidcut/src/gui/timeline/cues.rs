@@ -2,11 +2,11 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_core::looks::{LookKind, Styled};
-use vidcut_core::model::{Cue, Place, Project, SubtitleTrack};
-use vidcut_core::ops::Edge;
-use vidcut_core::shared::SharedVec;
-use vidcut_core::speakers::Speakers;
+use vidcut_edit::ops::Edge;
+use vidcut_project::looks::{LookKind, Styled};
+use vidcut_project::model::{Cue, Place, Project, SubtitleTrack};
+use vidcut_project::shared::SharedVec;
+use vidcut_project::speakers::Speakers;
 
 use super::board::{Font, Item, Lane, Of, Spot, Stage};
 use super::geometry::{Row, Rows, Scale, TrackRect, header_parts, is_subtitle};
@@ -17,7 +17,7 @@ use crate::gui::subtitles::new_cue;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use crate::live::Picked;
-use vidcut_core::shortcuts::Action;
+use vidcut_project::shortcuts::Action;
 
 const DESTINATION: f32 = 26.0;
 const EDGE: f32 = 8.0;
@@ -119,7 +119,7 @@ impl CuesFrom {
             let (span, lane) = ((c.start, c.end()), Lane { at, of });
             items.push(Item::cue(span, lane, fill));
             let color = self.speakers.color_of(c);
-            if let Some([r, g, b]) = color.as_deref().and_then(vidcut_core::subtitles::rgb) {
+            if let Some([r, g, b]) = color.as_deref().and_then(vidcut_project::subtitles::rgb) {
                 items.push(Item::speaker(span, lane, Color32::from_rgb(r, g, b)));
             }
             if self.picked.contains(&c.id) {
@@ -186,7 +186,7 @@ fn unlocked_clips(p: &Project, clips: &[String], at: Option<i64>) -> Vec<String>
 }
 
 pub fn one_line(text: &str) -> String {
-    vidcut_core::subtitles::plain(text)
+    vidcut_project::subtitles::plain(text)
         .lines()
         .collect::<Vec<_>>()
         .join(" / ")

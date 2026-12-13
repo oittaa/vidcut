@@ -1,8 +1,8 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
-use vidcut_core::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
-use vidcut_core::model::{OpenCompound, Project, TrackView, Vca};
-use vidcut_core::ops::recording::{self, Pass};
+use vidcut_edit::ops::recording::{self, Pass};
+use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
+use vidcut_project::model::{OpenCompound, Project, TrackView, Vca};
 
 use super::theme;
 use super::workspace::Workspace;
@@ -227,7 +227,7 @@ impl Workspace {
         let at = now as f64;
         let mut levels = Vec::new();
         for track in tracks {
-            let silent = *vidcut_core::fader::FADER.start();
+            let silent = *vidcut_project::fader::FADER.start();
             if let Some(t) = p.track(&track) {
                 let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
                 let written = (self.written_line(&p, t, Param::Fader, now))
@@ -236,7 +236,7 @@ impl Workspace {
                 let muted = (self.written_line(&p, t, Param::Mute, now))
                     .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
                     .is_some_and(|v| v == 1.0);
-                let level = match muted || vidcut_core::fader::fader_silent(written) {
+                let level = match muted || vidcut_project::fader::fader_silent(written) {
                     true => silent,
                     false => written - fader + p.fader_db(t),
                 };
@@ -253,7 +253,7 @@ impl Workspace {
                     .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
                     .is_some_and(|m| m == 1.0);
                 let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
-                let level = match muted || vidcut_core::fader::fader_silent(written) {
+                let level = match muted || vidcut_project::fader::fader_silent(written) {
                     true => silent,
                     false => written + above,
                 };
@@ -290,7 +290,7 @@ impl Workspace {
             true => (&[][..], 0.0),
             false => (
                 t.automation.points(param),
-                vidcut_core::ops::automation::own_value(t.head, param),
+                vidcut_edit::ops::automation::own_value(t.head, param),
             ),
         };
         let (points, (a, z)) =
@@ -330,7 +330,7 @@ impl Workspace {
             true => (&[][..], 0.0),
             false => (
                 v.automation.points(param),
-                vidcut_core::ops::automation::vca_own_value(v, param),
+                vidcut_edit::ops::automation::vca_own_value(v, param),
             ),
         };
         let (points, (a, z)) =

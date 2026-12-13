@@ -1,9 +1,9 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_core::model::{Clip, GradeVersion, Project, VersionKind};
-use vidcut_core::ops::grade_versions::{fresh_name, remote};
-use vidcut_core::ops::group_versions;
+use vidcut_edit::ops::grade_versions::{fresh_name, remote};
+use vidcut_edit::ops::group_versions;
+use vidcut_project::model::{Clip, GradeVersion, Project, VersionKind};
 
 use super::dialog;
 use super::workspace::Workspace;
@@ -355,7 +355,7 @@ impl Workspace {
     }
 
     pub(super) fn grade_version_menu(&mut self, ui: &mut egui::Ui) {
-        use vidcut_core::shortcuts::Action;
+        use vidcut_project::shortcuts::Action;
         for (action, text) in [
             (Action::GradeVersionPrevious, "Previous Version"),
             (Action::GradeVersionNext, "Next Version"),
@@ -371,8 +371,8 @@ impl Workspace {
         }
     }
 
-    pub(super) fn grade_version_key(&mut self, action: vidcut_core::shortcuts::Action) {
-        use vidcut_core::shortcuts::Action;
+    pub(super) fn grade_version_key(&mut self, action: vidcut_project::shortcuts::Action) {
+        use vidcut_project::shortcuts::Action;
         if let Some(group) = (self.shown_level().group()).and_then(|_| self.color_group()) {
             match action {
                 Action::GradeVersionPrevious => {

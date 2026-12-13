@@ -1,7 +1,7 @@
 use crate::gui::number::Number;
 use egui::Ui;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{Picture, Sizing};
+use vidcut_project::model::{Picture, Sizing};
 
 fn field(
     ui: &mut Ui,

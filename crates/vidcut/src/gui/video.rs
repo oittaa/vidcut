@@ -10,8 +10,8 @@ use eframe::wgpu;
 use eframe::wgpu::FilterMode::{Linear, Nearest};
 use vidcut_av::export::renderer::Finish;
 use vidcut_av::player::Player;
-use vidcut_core::Error;
-use vidcut_core::lru::{ByBytes, Lru};
+use vidcut_project::Error;
+use vidcut_project::lru::{ByBytes, Lru};
 
 use super::workspace::{NodeShots, ScopePictures};
 use crate::live::stats::{PlayerStats, ViewerStats};
@@ -22,9 +22,9 @@ use vidcut_av::screen::{
     CurveHistWanted, CurveHistogramBins, Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted,
     WipeOverlay, WipeStill, wipe_still_from_floats,
 };
-use vidcut_core::model::WipeParams;
-use vidcut_core::preferences::{Scope, Scopes};
-use vidcut_core::request::ViewerBackground;
+use vidcut_edit::request::ViewerBackground;
+use vidcut_project::model::WipeParams;
+use vidcut_project::preferences::{Scope, Scopes};
 
 type Engine = Arc<Player>;
 
@@ -46,17 +46,17 @@ pub struct OfflineWipeKey {
     pub frame: i64,
     pub width: u32,
     pub height: u32,
-    pub colors: vidcut_core::model::TimelineSpace,
+    pub colors: vidcut_project::model::TimelineSpace,
 }
 
 #[derive(Clone, PartialEq)]
 pub struct OfflineWipeFrame {
     pub key: OfflineWipeKey,
-    pub piece: vidcut_core::render::VideoPiece,
-    pub fps: vidcut_core::time::Rational,
+    pub piece: vidcut_plan::render::VideoPiece,
+    pub fps: vidcut_project::time::Rational,
     pub size: (u32, u32),
-    pub colors: vidcut_core::model::TimelineSpace,
-    pub resize_filter: vidcut_core::model::ResizeFilter,
+    pub colors: vidcut_project::model::TimelineSpace,
+    pub resize_filter: vidcut_project::model::ResizeFilter,
 }
 
 #[derive(Clone, PartialEq)]
@@ -93,7 +93,7 @@ struct State {
     background: ViewerBackground,
     luts: Asked,
     lut_why: Option<String>,
-    colors: vidcut_core::model::TimelineSpace,
+    colors: vidcut_project::model::TimelineSpace,
     has_frame: bool,
     stats: ViewerStats,
     woken: bool,
@@ -527,7 +527,7 @@ impl MonitorLuts {
         for ((path, shown), name) in asked.0.iter().zip(&mut self.shown).zip(names) {
             *shown = None;
             let Some(path) = path else { continue };
-            let stamp = vidcut_core::cube::stamp(path);
+            let stamp = vidcut_project::cube::stamp(path);
             if let Some(lut) = self.kept.get(&stamp) {
                 *shown = Some(lut.clone());
                 continue;
@@ -626,7 +626,7 @@ impl WipeStills {
                 None
             }
             WipeSource::Frame(f) => {
-                if matches!(f.piece, vidcut_core::render::VideoPiece::Black { .. }) {
+                if matches!(f.piece, vidcut_plan::render::VideoPiece::Black { .. }) {
                     let black = self.black_still(gpu);
                     self.last_frame = Some((f.key.media.clone(), Arc::clone(&black)));
                     return Some(black);
@@ -778,7 +778,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         let placed = shown.as_ref().map_or(&[][..], |s| &s.placed[..]);
         let overlaid = overlay.and_then(|(clip, node)| {
             (placed.iter().flatten().any(|p| p.clip == clip)).then(|| {
-                let marked = |p: &vidcut_core::render::Placed| vidcut_core::render::Placed {
+                let marked = |p: &vidcut_plan::render::Placed| vidcut_plan::render::Placed {
                     overlay: (p.clip == clip).then_some(node),
                     ..p.clone()
                 };
@@ -796,7 +796,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 &kernels,
                 shown
                     .as_ref()
-                    .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors),
+                    .map_or(vidcut_project::model::TimelineSpace::Sdr, |s| s.colors),
             ),
             w.max(2) as u32,
             h.max(2) as u32,
@@ -849,7 +849,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         let curve_hist_bins = screen.curve_histogram();
         let colors = shown
             .as_ref()
-            .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors);
+            .map_or(vidcut_project::model::TimelineSpace::Sdr, |s| s.colors);
         let has_frame = shown.is_some();
         let shown_how = shown.as_ref().map(|s| how(s, &screen));
         let presented = shown.filter(|s| s.exact).map(|s| s.frame);
@@ -879,7 +879,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                     });
                     done(image.ok_or_else(|| {
                         Error::new(
-                            vidcut_core::ErrorCode::Internal,
+                            vidcut_project::ErrorCode::Internal,
                             "the viewer has no picture",
                         )
                     }));

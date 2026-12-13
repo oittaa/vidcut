@@ -1,9 +1,9 @@
 use serde_json::json;
 
 use crate::editor::{Editor, History};
-use crate::model::{Project, Settings};
 use crate::test_support::{Fixture, media_info, row, still_info};
-use crate::time::Rational;
+use vidcut_project::model::{Project, Settings};
+use vidcut_project::time::Rational;
 
 fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
     json!({ "method": method, "params": params })

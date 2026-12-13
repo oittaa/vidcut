@@ -6,7 +6,7 @@ use super::{assert_rgba, exr_split, offscreen_test_lock, placed_with_grade, read
 #[ignore]
 fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -55,7 +55,7 @@ fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
 fn alpha_output_composites_zero_alpha_rgb_over_background() {
     use crate::ffmpeg::format::Pixel;
     use crate::player::Over;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -78,7 +78,7 @@ fn alpha_output_composites_zero_alpha_rgb_over_background() {
     );
     let base = Arc::new(bg.with_over(vec![Over {
         picture: fg,
-        weight: vidcut_core::render::WHOLE,
+        weight: vidcut_plan::render::WHOLE,
     }]));
     let mut grade = Grade::usual([16.0, 16.0]);
     grade.nodes[0].key.gain = 0.5;
@@ -113,7 +113,7 @@ fn alpha_output_composites_zero_alpha_rgb_over_background() {
 #[ignore]
 fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -158,7 +158,7 @@ fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
 #[ignore]
 fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -205,7 +205,7 @@ fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
 #[ignore]
 fn alpha_output_grades_zero_alpha_rgb() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeTool, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -252,7 +252,7 @@ fn alpha_output_grades_zero_alpha_rgb() {
 #[ignore]
 fn alpha_output_keeps_cropped_region_black() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Crop, Grade, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Crop, Grade, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -301,7 +301,7 @@ fn alpha_output_keeps_cropped_region_black() {
 #[ignore]
 fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -348,7 +348,7 @@ fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
 #[ignore]
 fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -397,7 +397,7 @@ fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
 #[test]
 #[ignore]
 fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {

@@ -6,14 +6,14 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
     vec2,
 };
-use vidcut_core::model::{
+use vidcut_edit::request::ClipView;
+use vidcut_plan::render_cache::Part;
+use vidcut_project::model::{
     Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
     Transition, Transitions,
 };
-use vidcut_core::render_cache::Part;
-use vidcut_core::request::ClipView;
-use vidcut_core::shared::SharedVec;
-use vidcut_core::transitions::placed_in;
+use vidcut_project::shared::SharedVec;
+use vidcut_project::transitions::placed_in;
 
 use super::board::{self, How, Item, Keyed, Kind, Of, Pen, Place, Spot, Spread, Stage};
 use super::details::{Detail, Placed, is_keyed};
@@ -50,7 +50,7 @@ pub struct Wave {
     pub full: bool,
     pub borders: bool,
     pub zoom: f32,
-    pub style: vidcut_core::request::WaveformStyle,
+    pub style: vidcut_edit::request::WaveformStyle,
 }
 
 impl Default for Wave {
@@ -60,7 +60,7 @@ impl Default for Wave {
             full: true,
             borders: false,
             zoom: 1.0,
-            style: vidcut_core::request::WaveformStyle::Spectral,
+            style: vidcut_edit::request::WaveformStyle::Spectral,
         }
     }
 }
@@ -701,7 +701,7 @@ impl<'a> Drawn<'a> {
     fn part_keys(&self, stage: &mut Stage<'_>) {
         let rows: Vec<&Order> = self.t.rows().map(|r| r.order()).collect();
         let spans = || {
-            let parts = vidcut_core::layers::raised(self.t, i64::MIN, i64::MAX);
+            let parts = vidcut_project::layers::raised(self.t, i64::MIN, i64::MAX);
             parts
                 .into_iter()
                 .map(|(c, a, b)| (c.no(), (a, b)))
@@ -994,7 +994,7 @@ fn marker_pips(
     for mk in markers {
         draw_pip(mk.at, &mk.color);
     }
-    for (mk, on) in vidcut_core::ops::clip_markers::placed(p, c) {
+    for (mk, on) in vidcut_edit::ops::clip_markers::placed(p, c) {
         draw_pip(on.start, &mk.color);
     }
 }
@@ -1038,7 +1038,7 @@ fn filmstrip(
 pub fn wave_columns(
     painter: &Painter,
     rect: Rect,
-    style: vidcut_core::request::WaveformStyle,
+    style: vidcut_edit::request::WaveformStyle,
     column_at: impl Fn(f32) -> Option<vidcut_av::waveform::Column>,
 ) {
     let visible = painter.clip_rect().intersect(rect);
@@ -1156,7 +1156,7 @@ pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Colo
 }
 
 pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
-    let track = pv.row.as_deref().unwrap_or(vidcut_core::model::MAIN);
+    let track = pv.row.as_deref().unwrap_or(vidcut_project::model::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
     let new_track = rows.get(track).is_none();
@@ -1250,7 +1250,7 @@ pub fn selection_ranges(
     painter: &Painter,
     rows: &Rows,
     scale: &Scale,
-    ranges: &[vidcut_core::request::FrameRange],
+    ranges: &[vidcut_edit::request::FrameRange],
     live: Option<(i64, i64)>,
 ) {
     let accent = theme::colors().accent;

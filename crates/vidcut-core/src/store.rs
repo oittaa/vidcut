@@ -9,22 +9,22 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::change::Change;
-use crate::dirs::windows_absolute;
 use crate::editor::{Editor, Entry, History, Moved};
-use crate::error::{Error, Result};
 use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
-use crate::lru::Lru;
-use crate::model::MediaPool;
-use crate::model::TrackView;
-use crate::model::Tracks;
-use crate::model::{
+use vidcut_project::change::Change;
+use vidcut_project::dirs::windows_absolute;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::MediaPool;
+use vidcut_project::model::TrackView;
+use vidcut_project::model::Tracks;
+use vidcut_project::model::{
     Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media, Memory,
     NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode,
     Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks, Timeline,
     TimelineSettings, Tool, Track, TrackKind, Transition, VoiceIsolation,
 };
-use crate::shared::SharedVec;
+use vidcut_project::shared::SharedVec;
 
 const APP_ID: i32 = 0x5643_5554;
 const SCHEMA_VERSION: i32 = 1;
@@ -163,7 +163,7 @@ CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_met
 ";
 
 pub fn state_dir() -> PathBuf {
-    crate::dirs::state()
+    vidcut_project::dirs::state()
 }
 
 #[derive(Debug, Clone)]
@@ -295,12 +295,12 @@ struct TimelineRow<'a> {
     grade: Cow<'a, Option<Grade>>,
     render: RenderRange,
     clip_filter: Cow<'a, ClipFilter>,
-    buses: Cow<'a, Option<Vec<crate::model::Bus>>>,
+    buses: Cow<'a, Option<Vec<vidcut_project::model::Bus>>>,
     monitor: Cow<'a, Option<String>>,
-    vcas: Cow<'a, [crate::model::Vca]>,
+    vcas: Cow<'a, [vidcut_project::model::Vca]>,
     automation: bool,
     nested_end: Option<i64>,
-    offline_ref: Cow<'a, Option<crate::model::OfflineRef>>,
+    offline_ref: Cow<'a, Option<vidcut_project::model::OfflineRef>>,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
 }
@@ -356,7 +356,7 @@ struct CompoundRow<'a> {
     bin: Cow<'a, str>,
     removed: bool,
     sequence_id: Cow<'a, str>,
-    fps: crate::time::Rational,
+    fps: vidcut_project::time::Rational,
     drop_frame: bool,
     start_tc: i64,
     frames: i64,
@@ -367,9 +367,9 @@ struct CompoundRow<'a> {
     multicam: bool,
     #[serde(
         default,
-        skip_serializing_if = "crate::model::MulticamAudio::is_source"
+        skip_serializing_if = "vidcut_project::model::MulticamAudio::is_source"
     )]
-    multicam_audio: crate::model::MulticamAudio,
+    multicam_audio: vidcut_project::model::MulticamAudio,
 }
 
 impl<'a> CompoundRow<'a> {
@@ -421,23 +421,23 @@ struct TrackRow<'a> {
     solo_safe: bool,
     volume_db: f64,
     voice_isolation: Option<VoiceIsolation>,
-    dialogue_leveler: Option<crate::model::DialogueLeveler>,
-    duck: Cow<'a, Option<crate::model::Duck>>,
-    inserts: Cow<'a, [crate::model::Insert]>,
+    dialogue_leveler: Option<vidcut_project::model::DialogueLeveler>,
+    duck: Cow<'a, Option<vidcut_project::model::Duck>>,
+    inserts: Cow<'a, [vidcut_project::model::Insert]>,
     effects_in: bool,
-    effects_order: crate::model::EffectsOrder,
+    effects_order: vidcut_project::model::EffectsOrder,
     trim_db: f64,
     polarity: bool,
-    equalizer: Cow<'a, Option<crate::model::TrackEqualizer>>,
-    dynamics: Cow<'a, Option<crate::model::TrackDynamics>>,
+    equalizer: Cow<'a, Option<vidcut_project::model::TrackEqualizer>>,
+    dynamics: Cow<'a, Option<vidcut_project::model::TrackDynamics>>,
     pan: f64,
     pan_on: bool,
     video_enabled: bool,
-    format: crate::model::TrackFormat,
+    format: vidcut_project::model::TrackFormat,
     outputs: Cow<'a, [String]>,
-    sends: Cow<'a, [crate::model::BusSend]>,
+    sends: Cow<'a, [vidcut_project::model::BusSend]>,
     vca: Cow<'a, Option<String>>,
-    automation: Cow<'a, crate::automation::Automation>,
+    automation: Cow<'a, vidcut_project::automation::Automation>,
     automation_armed: bool,
     name: Cow<'a, Option<String>>,
     sync_lock: bool,
@@ -587,7 +587,7 @@ pub(crate) fn settle(conn: &Connection) {
 }
 
 fn configure_conn(conn: &Connection, path: &Path, writable: bool) -> rusqlite::Result<()> {
-    configure_journal(conn, crate::dirs::on_network(path), writable)
+    configure_journal(conn, vidcut_project::dirs::on_network(path), writable)
 }
 
 fn verify_db(conn: &Connection, path: &Path) -> Result<()> {
@@ -684,8 +684,8 @@ impl Store {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
-        let dir = crate::dirs::canonical(parent).map_err(|e| io(path, e))?;
-        let (temp, handle) = crate::temp::file(path).map_err(|e| io(path, e))?;
+        let dir = vidcut_project::dirs::canonical(parent).map_err(|e| io(path, e))?;
+        let (temp, handle) = vidcut_project::temp::file(path).map_err(|e| io(path, e))?;
         drop(handle);
         {
             let mut conn = Connection::open_with_flags(
@@ -707,7 +707,7 @@ impl Store {
             HistoryDb::init_meta_in(&tx, &rel)?;
             clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
-            if !crate::dirs::on_network(temp.path()) {
+            if !vidcut_project::dirs::on_network(temp.path()) {
                 conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                     .map_err(|e| sqlite_err(temp.path(), e))?;
             }
@@ -721,7 +721,7 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let path = crate::dirs::canonical(path).map_err(|e| {
+        let path = vidcut_project::dirs::canonical(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 Error::not_found(format!("no project file {}", path.display()))
             } else {
@@ -906,7 +906,7 @@ impl Store {
                 job.status.clone_from(&now.status);
             }
         }
-        crate::ops::clip_filter::copy_rendered(&project, &mut last);
+        vidcut_edit::ops::clip_filter::copy_rendered(&project, &mut last);
         let mut editor = Editor::on_db(
             last,
             self.history_db(),
@@ -1123,10 +1123,10 @@ impl Store {
         self.history_db().compact()
     }
 
-    pub fn registers(&self) -> Result<crate::registers::Slots> {
+    pub fn registers(&self) -> Result<vidcut_edit::registers::Slots> {
         self.with_conn(|conn| {
             read_tx(conn, &self.path, |tx| {
-                let mut slots = crate::registers::empty_slots();
+                let mut slots = vidcut_edit::registers::empty_slots();
                 let mut stmt = tx
                     .prepare_cached("SELECT slot, data FROM registers ORDER BY slot ASC")
                     .map_err(|e| sqlite_err(&self.path, e))?;
@@ -1136,9 +1136,9 @@ impl Store {
                 for row in rows {
                     let (slot, data) = row.map_err(|e| sqlite_err(&self.path, e))?;
                     if let Ok(slot_u8) = u8::try_from(slot)
-                        && let Ok(idx) = crate::registers::check_slot(slot_u8)
+                        && let Ok(idx) = vidcut_edit::registers::check_slot(slot_u8)
                     {
-                        slots[idx] = crate::registers::Slot::parse(&data);
+                        slots[idx] = vidcut_edit::registers::Slot::parse(&data);
                     }
                 }
                 Ok(slots)
@@ -1149,9 +1149,9 @@ impl Store {
     pub fn set_register(
         &self,
         slot: u8,
-        reg: Option<&crate::registers::Register>,
-    ) -> Result<crate::registers::Slots> {
-        crate::registers::check_slot(slot)?;
+        reg: Option<&vidcut_edit::registers::Register>,
+    ) -> Result<vidcut_edit::registers::Slots> {
+        vidcut_edit::registers::check_slot(slot)?;
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -1457,9 +1457,9 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned(),
     };
     project.check_out();
-    crate::nesting::synced(&mut project);
+    vidcut_project::nesting::synced(&mut project);
     resolve_paths(&mut project, dir);
-    let problems = crate::validate::violations(&project);
+    let problems = vidcut_edit::validate::violations(&project);
     if !problems.is_empty() {
         return Err(Error::invalid(format!(
             "{} is inconsistent: {}",
@@ -2084,7 +2084,7 @@ fn cached_blob_hash(
 }
 
 fn write_blob(tx: &Transaction<'_>, raw: &[u8]) -> Result<String> {
-    let hash = crate::fingerprint::digest(raw);
+    let hash = vidcut_project::fingerprint::digest(raw);
     let compressed = compress_bytes(raw)?;
     tx.prepare_cached("INSERT OR IGNORE INTO blobs (hash, data) VALUES (?1, ?2)")
         .map_err(|e| Error::internal(e.to_string()))?
@@ -2634,7 +2634,7 @@ fn relativize_settings(settings: &mut Settings, dir: &Path) {
         relativize_path(p, dir);
     }
     for lut in [&mut settings.color_viewer_lut, &mut settings.scopes_lut] {
-        if let crate::model::MonitorLut::File(path) = lut {
+        if let vidcut_project::model::MonitorLut::File(path) = lut {
             relativize_path(path, dir);
         }
     }
@@ -2660,7 +2660,7 @@ pub(crate) fn resolve_paths(project: &mut Project, dir: &Path) {
         resolve_path(p, dir);
     }
     for lut in [&mut settings.color_viewer_lut, &mut settings.scopes_lut] {
-        if let crate::model::MonitorLut::File(path) = lut {
+        if let vidcut_project::model::MonitorLut::File(path) = lut {
             resolve_path(path, dir);
         }
     }
@@ -2696,12 +2696,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{
+    use crate::test_support::FakeEnv;
+    use vidcut_edit::request::Envelope;
+    use vidcut_project::model::{
         ClipCache, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
         Settings, Stabilization, Stabilized, Stabilizing, Tracker,
     };
-    use crate::request::Envelope;
-    use crate::test_support::FakeEnv;
 
     fn project_in(dir: &Path) -> Store {
         let path = dir.join("p.vidcut");
@@ -2868,7 +2868,7 @@ mod tests {
     #[test]
     fn a_saved_project_keeps_its_paths_absolute() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = crate::dirs::canonical(tmp.path()).unwrap();
+        let dir = vidcut_project::dirs::canonical(tmp.path()).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut project = fixture.editor.project().clone();
         project.media.get_mut("m1").unwrap().path = dir.join("1.mp4");
@@ -2929,7 +2929,7 @@ mod tests {
         let path = dir.path().join("p.vidcut");
         std::fs::write(&path, "{}").unwrap();
         let err = Store::open(&path).unwrap().load().err().unwrap();
-        assert_eq!(err.code, crate::error::ErrorCode::InvalidEdit);
+        assert_eq!(err.code, vidcut_project::error::ErrorCode::InvalidEdit);
     }
 
     #[test]
@@ -3009,8 +3009,12 @@ mod tests {
     #[test]
     fn moving_a_project_file_keeps_its_history_and_relative_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let a = crate::dirs::canonical(dir.path()).unwrap().join("a");
-        let b = crate::dirs::canonical(dir.path()).unwrap().join("b");
+        let a = vidcut_project::dirs::canonical(dir.path())
+            .unwrap()
+            .join("a");
+        let b = vidcut_project::dirs::canonical(dir.path())
+            .unwrap()
+            .join("b");
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
@@ -3161,7 +3165,7 @@ mod tests {
     #[test]
     fn external_edit_after_moving_folder_has_no_spurious_path_diff() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         std::fs::create_dir_all(&a).unwrap();
@@ -3191,7 +3195,7 @@ mod tests {
     #[test]
     fn undoing_media_relink_after_moving_folder_uses_new_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         std::fs::create_dir_all(&a).unwrap();
@@ -3203,7 +3207,11 @@ mod tests {
         let mut env = FakeEnv::default();
         env.files.insert(
             a.join("sub").join("clip.mp4"),
-            crate::test_support::media_info(4.0, crate::time::Rational::new(25, 1).unwrap(), true),
+            crate::test_support::media_info(
+                4.0,
+                vidcut_project::time::Rational::new(25, 1).unwrap(),
+                true,
+            ),
         );
         let relink = Envelope::from_json(json!({
             "method": "media.relink",
@@ -3230,7 +3238,7 @@ mod tests {
     #[test]
     fn lut_paths_in_change_relativize_and_resolve_across_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let root = crate::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         let mut c: Change = serde_json::from_value(json!({
@@ -3394,12 +3402,12 @@ mod tests {
         let path = dir.path().join("p.vidcut");
         let project = Project::new(Settings::default());
         let store = Store::create(&path, &project).unwrap();
-        let reg = crate::registers::Register {
+        let reg = vidcut_edit::registers::Register {
             name: "Color Pass".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,
-            attributes: vec![crate::request::ClipAttribute::Opacity],
-            keyframes: crate::request::PasteKeyTiming::None,
+            attributes: vec![vidcut_edit::request::ClipAttribute::Opacity],
+            keyframes: vidcut_edit::request::PasteKeyTiming::None,
             ripple: false,
             flags: vec!["blue".into()],
             saved_at: Some(42),
@@ -3424,22 +3432,22 @@ mod tests {
         let replaced = Store::replace(&path, &project).unwrap();
         assert_eq!(
             replaced.registers().unwrap(),
-            crate::registers::empty_slots()
+            vidcut_edit::registers::empty_slots()
         );
     }
 
     #[test]
     fn unreadable_project_register_does_not_hide_others_and_can_be_cleared() {
-        use crate::registers::Slot;
+        use vidcut_edit::registers::Slot;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &Project::new(Settings::default())).unwrap();
-        let reg = crate::registers::Register {
+        let reg = vidcut_edit::registers::Register {
             name: "Look".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,
-            attributes: vec![crate::request::ClipAttribute::Opacity],
-            keyframes: crate::request::PasteKeyTiming::Maintain,
+            attributes: vec![vidcut_edit::request::ClipAttribute::Opacity],
+            keyframes: vidcut_edit::request::PasteKeyTiming::Maintain,
             ripple: false,
             flags: Vec::new(),
             saved_at: None,

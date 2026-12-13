@@ -4,7 +4,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::Color32;
 use eframe::wgpu;
-use vidcut_core::model::{ClipNo, RowNo};
+use vidcut_project::model::{ClipNo, RowNo};
 
 use super::gpu::{Gpu, Store};
 use super::scene::{NONE, frame};

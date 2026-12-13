@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
-use vidcut_core::looks::{LookKind, Styled, SubtitleLook};
-use vidcut_core::model::{
+use vidcut_edit::ops::subtitles as subtitle_ops;
+use vidcut_project::looks::{LookKind, Styled, SubtitleLook};
+use vidcut_project::model::{
     Cue, LetterCase, Place, Project, Settings, SpeakerPaint, Speakers, SubtitleAlign,
     SubtitleStyle, SubtitleTrack, SubtitleWords, Title, TitleAnchor, WordsShow,
 };
-use vidcut_core::ops::subtitles as subtitle_ops;
-use vidcut_core::time::{Rational, TimeSpec};
+use vidcut_project::time::{Rational, TimeSpec};
 
 use super::dialog;
 use super::export::{Ask, Picked};
@@ -161,7 +161,7 @@ impl CueDialog {
 
     fn own_style(&self) -> Result<Option<SubtitleStyle>, String> {
         let style = self.cue_style()?;
-        let checked = vidcut_core::ops::subtitles::checked_style(&style).map_err(|e| e.message)?;
+        let checked = vidcut_edit::ops::subtitles::checked_style(&style).map_err(|e| e.message)?;
         Ok((!checked.is_empty()).then_some(checked))
     }
 
@@ -486,7 +486,7 @@ const PAD: f32 = 6.0;
 const GAP: f32 = 10.0;
 
 fn shown_text(text: &str) -> String {
-    vidcut_core::subtitles::plain(&vidcut_core::subtitles::normalize(text))
+    vidcut_project::subtitles::plain(&vidcut_project::subtitles::normalize(text))
 }
 
 fn per_second(characters: usize, frames: i64, fps: Rational) -> u64 {
@@ -673,12 +673,12 @@ const PAINTS: [(Option<SpeakerPaint>, &str); 4] = [
 
 pub(crate) type SubtitlesKey = (u64, Option<String>, Vec<Typing>, Option<SubtitleStyle>);
 
-pub(super) fn format_name(f: vidcut_core::model::SubtitleFileFormat) -> &'static str {
+pub(super) fn format_name(f: vidcut_project::model::SubtitleFileFormat) -> &'static str {
     match f {
-        vidcut_core::model::SubtitleFileFormat::Srt => "SRT",
-        vidcut_core::model::SubtitleFileFormat::Srtx => "SRTX",
-        vidcut_core::model::SubtitleFileFormat::Vtt => "WebVTT",
-        vidcut_core::model::SubtitleFileFormat::Ttml => "TTML",
+        vidcut_project::model::SubtitleFileFormat::Srt => "SRT",
+        vidcut_project::model::SubtitleFileFormat::Srtx => "SRTX",
+        vidcut_project::model::SubtitleFileFormat::Vtt => "WebVTT",
+        vidcut_project::model::SubtitleFileFormat::Ttml => "TTML",
     }
 }
 
@@ -812,12 +812,12 @@ fn style_of(d: &TrackDialog) -> Result<SubtitleStyle, String> {
     };
     let usual = style.usual_position(Place::Bottom);
     style.position = position_of([&across, &down], stored.position, usual, d.frame)?;
-    vidcut_core::ops::subtitles::checked_style(&style).map_err(|e| e.message)
+    vidcut_edit::ops::subtitles::checked_style(&style).map_err(|e| e.message)
 }
 
 pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bool {
-    let mut rgb = vidcut_core::subtitles::color(text)
-        .and_then(|c| vidcut_core::subtitles::rgb(&c))
+    let mut rgb = vidcut_project::subtitles::color(text)
+        .and_then(|c| vidcut_project::subtitles::rgb(&c))
         .unwrap_or(usual);
     let changed = ui.color_edit_button_srgb(&mut rgb).changed();
     if changed {
@@ -927,7 +927,7 @@ impl Workspace {
             .and_then(|p| p.cue(&d.cue).cloned())
             .ok_or_else(String::new)?;
         let mut params = json!({ "cue": d.cue });
-        if vidcut_core::subtitles::normalize(&d.text) != cue.text {
+        if vidcut_project::subtitles::normalize(&d.text) != cue.text {
             params["text"] = json!(d.text);
         }
         if d.place != cue.place {
@@ -1185,7 +1185,7 @@ impl Workspace {
         if self.timeline.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
-        let nested = vidcut_core::ops::nested::nested_subtitles(p);
+        let nested = vidcut_edit::ops::nested::nested_subtitles(p);
         let view = match track {
             Some(t) => {
                 let mut cues = t.cues.to_vec();
@@ -1193,12 +1193,12 @@ impl Workspace {
                     let Some(c) = cues.iter_mut().find(|c| c.id == ty.cue) else {
                         continue;
                     };
-                    let text = vidcut_core::subtitles::normalize(&ty.text);
+                    let text = vidcut_project::subtitles::normalize(&ty.text);
                     if c.has_times()
-                        && vidcut_core::subtitles::words(&text).len() != c.times().len()
+                        && vidcut_project::subtitles::words(&text).len() != c.times().len()
                     {
-                        c.words = vidcut_core::model::CueWord::from_times(
-                            &vidcut_core::subtitles::spread_words(&text, c.duration),
+                        c.words = vidcut_project::model::CueWord::from_times(
+                            &vidcut_project::subtitles::spread_words(&text, c.duration),
                         );
                     }
                     c.text = text;
@@ -1214,7 +1214,7 @@ impl Workspace {
                         && !c.has_times()
                     {
                         c.words
-                            .resize(i + 1, vidcut_core::model::CueWord::default());
+                            .resize(i + 1, vidcut_project::model::CueWord::default());
                         if let Some(slot) = c.words.get_mut(i) {
                             slot.style = ty.word_style.clone();
                         }
@@ -1222,7 +1222,7 @@ impl Workspace {
                 }
                 let base = styling.unwrap_or_else(|| t.style.clone());
                 let (style, cues) =
-                    vidcut_core::ops::nested::merge_subtitles(p, &base, &cues, nested);
+                    vidcut_edit::ops::nested::merge_subtitles(p, &base, &cues, nested);
                 Some(vidcut_av::player::SubtitleView { style, cues })
             }
             None if !nested.is_empty() => Some(vidcut_av::player::SubtitleView {
@@ -1322,7 +1322,7 @@ impl Workspace {
             ui,
             "<i>, <b>, <u> and <font color=\"#ffcc00\"> around words style them",
         );
-        let words = vidcut_core::subtitles::words(&d.text);
+        let words = vidcut_project::subtitles::words(&d.text);
         let locked = found.is_some_and(|(t, _)| t.locked);
         let can_time = found.is_some() && !locked && !words.is_empty();
         if ui
@@ -1398,7 +1398,7 @@ impl Workspace {
                 dialog::row(ui, "Name", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut d.person_name)
-                            .hint_text(vidcut_core::speakers::Speakers::default().name(k))
+                            .hint_text(vidcut_project::speakers::Speakers::default().name(k))
                             .desired_width(200.0),
                     );
                 });
@@ -1409,7 +1409,7 @@ impl Workspace {
                         (SpeakerPaint::Spoken, Some(w)) => w
                             .color
                             .as_deref()
-                            .and_then(vidcut_core::subtitles::rgb)
+                            .and_then(vidcut_project::subtitles::rgb)
                             .unwrap_or([255, 212, 0]),
                         _ => style.ink(),
                     };
@@ -1417,7 +1417,7 @@ impl Workspace {
                         .speaker
                         .as_ref()
                         .and_then(|k| p.speakers.colors.get(k))
-                        .and_then(|c| vidcut_core::subtitles::rgb(c))
+                        .and_then(|c| vidcut_project::subtitles::rgb(c))
                         .unwrap_or(track);
                     swatch(ui, &mut d.color, usual);
                     if ui
@@ -1993,7 +1993,7 @@ impl Workspace {
             dialogs.pick_file(
                 "Import Subtitle",
                 &folder,
-                vidcut_core::folder::SUBTITLE_TYPES,
+                vidcut_project::folder::SUBTITLE_TYPES,
             )
         })));
     }
@@ -2004,7 +2004,7 @@ impl Workspace {
         };
         let ti = match track {
             Some(t) => p.subtitle_index(t),
-            None => vidcut_core::ops::subtitles::shown(p).ok(),
+            None => vidcut_edit::ops::subtitles::shown(p).ok(),
         };
         let Some(t) = ti.map(|i| &p.subtitles[i]) else {
             self.say("Show a subtitle track first, or export from its header's menu");

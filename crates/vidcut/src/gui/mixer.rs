@@ -4,15 +4,15 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vidcut_core::automation::Param;
-pub(crate) use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{
+use vidcut_edit::ops::buses::send_count;
+use vidcut_edit::request::{Page, ViewerMode};
+use vidcut_project::automation::Param;
+pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{
     Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, TrackFormat, TrackView, VCAS_MOST,
     Vca, VcaLevel,
 };
-use vidcut_core::ops::buses::send_count;
-use vidcut_core::request::{Page, ViewerMode};
 
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
 use super::theme;
@@ -49,8 +49,10 @@ impl MixerOptions {
         if let Some(dir) = mixer_options_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
         {
-            let _ =
-                vidcut_core::temp::write(&mixer_options_path(), json!(self).to_string().as_bytes());
+            let _ = vidcut_project::temp::write(
+                &mixer_options_path(),
+                json!(self).to_string().as_bytes(),
+            );
         }
     }
 }
@@ -127,7 +129,7 @@ fn position(level: f32) -> f32 {
 }
 
 pub(crate) fn fader_text(db: f64) -> String {
-    if vidcut_core::fader::fader_silent(db) {
+    if vidcut_project::fader::fader_silent(db) {
         "-∞ dB".into()
     } else {
         format!("{db:+.1} dB")
@@ -198,7 +200,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
     let n = project_channels(p);
     let fps = p.fps().as_f64();
     let mut level = vec![0.0; n];
-    let fades = vidcut_core::transitions::cross_fades_at(p, t, at);
+    let fades = vidcut_project::transitions::cross_fades_at(p, t, at);
     let (from, to) = (fades.iter().map(|f| f.frames))
         .filter(|f| f.0 <= at && at < f.1)
         .fold((at, at + 1), |a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -206,7 +208,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let Some(audio) = c.audio.as_ref().filter(|a| !a.muted) else {
             continue;
         };
-        let Some(share) = vidcut_core::transitions::heard_at(&fades, c, at) else {
+        let Some(share) = vidcut_project::transitions::heard_at(&fades, c, at) else {
             continue;
         };
         let Some(w) = waveforms.get(&c.media) else {
@@ -490,7 +492,7 @@ impl Workspace {
         let r = ui.put(
             at,
             Number::new(&mut value)
-                .range(vidcut_core::fader::FADER)
+                .range(vidcut_project::fader::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
                 .custom_parser(|text| {
@@ -538,7 +540,7 @@ impl Workspace {
         let r = ui.put(
             at,
             Number::new(&mut value)
-                .range(vidcut_core::fader::FADER)
+                .range(vidcut_project::fader::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
                 .custom_parser(|text| {
@@ -728,9 +730,9 @@ impl Workspace {
         let n = level.len().max(1);
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
         let vca = p.vca_level_at(t.vca.as_deref(), now);
-        let auto = |param: vidcut_core::automation::Param| {
+        let auto = |param: vidcut_project::automation::Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_core::ops::automation::value_at(t.head, param, now))
+                .then(|| vidcut_edit::ops::automation::value_at(t.head, param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1081,7 +1083,7 @@ impl Workspace {
         let above = p.vca_level_at(v.vca.as_deref(), now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
-                .then(|| vidcut_core::ops::automation::vca_value_at(v, param, now))
+                .then(|| vidcut_edit::ops::automation::vca_value_at(v, param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1423,7 +1425,7 @@ impl Workspace {
             can: true,
             key: format!("{} {target} level", owner.id),
             now: s.level_db,
-            range: vidcut_core::fader::FADER,
+            range: vidcut_project::fader::FADER,
             text: send_text,
             typed: send_level,
         };
@@ -1435,7 +1437,7 @@ impl Workspace {
             can: owner.format == TrackFormat::Mono && !s.mute,
             key: format!("{} {target} pan", owner.id),
             now: s.pan,
-            range: vidcut_core::fader::PAN,
+            range: vidcut_project::fader::PAN,
             text: super::track_pan::pan_text,
             typed: super::track_pan::typed_pan,
         };
@@ -1591,12 +1593,12 @@ impl Fader<'_> {
 }
 
 pub(super) fn shown_fader(own: f64, above: f64) -> f64 {
-    let range = vidcut_core::fader::FADER;
+    let range = vidcut_project::fader::FADER;
     (own + above).clamp(*range.start(), *range.end())
 }
 
 pub(super) fn own_fader(shown: f64, above: f64) -> f64 {
-    let range = vidcut_core::fader::FADER;
+    let range = vidcut_project::fader::FADER;
     ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }
 
@@ -1733,7 +1735,7 @@ struct Field {
 }
 
 pub(super) fn send_text(db: f64) -> String {
-    if vidcut_core::fader::fader_silent(db) {
+    if vidcut_project::fader::fader_silent(db) {
         "-inf".into()
     } else {
         format!("{db:+.1} dB")
@@ -1745,13 +1747,13 @@ fn send_button_text(name: &str, db: f64) -> String {
 }
 
 fn bus_accent(b: &Bus) -> Color32 {
-    theme::clip_color(vidcut_core::ops::bus_color(b)).unwrap_or(theme::colors().accent)
+    theme::clip_color(vidcut_edit::ops::bus_color(b)).unwrap_or(theme::colors().accent)
 }
 
 pub(super) fn send_level(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("-inf") {
-        return Some(*vidcut_core::fader::FADER.start());
+        return Some(*vidcut_project::fader::FADER.start());
     }
     text.trim_end_matches("dB").trim().parse().ok()
 }
@@ -1891,7 +1893,7 @@ fn paint_meters(painter: &egui::Painter, rect: Rect, levels: &[f32], held: &[f32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::Track;
+    use vidcut_project::model::Track;
 
     #[test]
     fn channels_map_onto_the_project() {
@@ -1968,16 +1970,16 @@ mod tests {
 
     #[test]
     fn vca_assign_targets_and_commands_cover_plain_alt_and_ctrl_alt() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        let mut p = Project::new(vidcut_project::model::Settings::default());
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
             p.tracks
-                .push(Track::new("A1", vidcut_core::model::TrackKind::Audio));
+                .push(Track::new("A1", vidcut_project::model::TrackKind::Audio));
         }
         p.tracks
-            .push(Track::new("A2", vidcut_core::model::TrackKind::Audio));
-        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
-        vidcut_core::ops::vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
+            .push(Track::new("A2", vidcut_project::model::TrackKind::Audio));
+        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Stereo), None, None).unwrap();
+        vidcut_edit::ops::vcas::assign(&mut p, "A1", Some("VCA1")).unwrap();
 
         let plain = vca_assign_targets(&p, "A2", &[], Some("VCA1"), false, false);
         assert_eq!(plain, vec!["A2"]);

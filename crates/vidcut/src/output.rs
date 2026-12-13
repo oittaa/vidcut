@@ -1,5 +1,5 @@
 use serde_json::Value;
-use vidcut_core::Response;
+use vidcut_edit::Response;
 
 pub fn print(method: &str, r: &Response, json: bool) {
     if json {
@@ -1698,7 +1698,7 @@ fn loudness_line(v: &Value) -> String {
     let absolute = v["absolute"] == true;
     let target = v["target"]
         .as_f64()
-        .unwrap_or(vidcut_core::loudness::TARGET);
+        .unwrap_or(vidcut_project::loudness::TARGET);
     let unit = if absolute { "LUFS" } else { "LU" };
     let shown = |k: &str| match v[k].as_f64() {
         Some(x) if absolute => format!("{x:.1}"),
@@ -2365,7 +2365,7 @@ fn clip_line(c: &Value) -> String {
     };
     let speed = match c["speed"].as_f64() {
         Some(0.0) => ", freeze".to_string(),
-        Some(x) => format!(", {}%", vidcut_core::model::Speed::percent(x)),
+        Some(x) => format!(", {}%", vidcut_project::model::Speed::percent(x)),
         None => String::new(),
     };
     format!(
@@ -2390,7 +2390,7 @@ fn clip_line(c: &Value) -> String {
 
 fn rate(v: &Value) -> String {
     let text = v.as_str().unwrap_or_default();
-    text.parse::<vidcut_core::time::Rational>()
+    text.parse::<vidcut_project::time::Rational>()
         .map_or_else(|_| text.to_string(), |r| r.decimal())
 }
 

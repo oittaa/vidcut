@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, RichText};
 use serde_json::{Value, json};
-use vidcut_core::leveler::{OUTPUT_DB, PRESETS, label as preset_label};
-use vidcut_core::model::{DialogueLeveler, Project};
+use vidcut_project::leveler::{OUTPUT_DB, PRESETS, label as preset_label};
+use vidcut_project::model::{DialogueLeveler, Project};
 
 use super::inspector::{label, reset, switched_group};
 use super::workspace::{Workspace, dim};
@@ -168,8 +168,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::leveler::switched_on;
-    use vidcut_core::model::{Clip, ClipAudio, Settings, Track, TrackKind};
+    use vidcut_project::leveler::switched_on;
+    use vidcut_project::model::{Clip, ClipAudio, Settings, Track, TrackKind};
 
     #[test]
     fn reset_targets_selects_only_clips_with_stored_dialogue_leveler() {

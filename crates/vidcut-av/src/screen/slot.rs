@@ -6,8 +6,8 @@ use crate::burn::FontSet;
 use crate::cuda::PlaneCopy;
 use crate::hw::Kind;
 use crate::player::{Layout, Picture, Sampling};
-use vidcut_core::model::TimelineSpace;
-use vidcut_core::place::{Placing, Program};
+use vidcut_plan::place::{Placing, Program};
+use vidcut_project::model::TimelineSpace;
 
 #[cfg(any(target_os = "linux", windows))]
 use super::acquire;

@@ -3,7 +3,7 @@ use eframe::egui::{
     TextStyle, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_core::model::{
+use vidcut_project::model::{
     AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
     SlidePreset, SmoothMode, SmoothProcess, TrackKind,
 };

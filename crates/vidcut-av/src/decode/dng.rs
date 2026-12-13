@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vidcut_core::camera_raw::{
+use vidcut_project::camera_raw::{
     CinemaDngSettings, DNG_DEFAULT_KELVIN, DngColorSpace, DngGamma, KELVIN_RANGE, RawColorScience,
     RawDecodeQuality, RawFormat, RawInfo, TINT_RANGE,
 };
-use vidcut_core::color_spaces::{self, Xy};
-use vidcut_core::lru::ByBytes;
-use vidcut_core::time::Rational;
+use vidcut_project::color_spaces::{self, Xy};
+use vidcut_project::lru::ByBytes;
+use vidcut_project::time::Rational;
 
 use crate::ffmpeg::{ffi, format, frame};
 
@@ -959,7 +959,7 @@ pub fn build_color_pipeline(
     let xyz_to_cam = mat_mul(ab_cc, cm);
     let wb_xyz = xy_to_xyz(wb_xy);
     let (cam_neutral, wb_xy) = if settings.white_balance
-        == vidcut_core::camera_raw::WhiteBalancePreset::AsShot
+        == vidcut_project::camera_raw::WhiteBalancePreset::AsShot
         && let Some(asn) = meta.as_shot_neutral
     {
         let inv = mat_inv(xyz_to_cam).unwrap_or(IDENTITY);

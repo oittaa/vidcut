@@ -3,10 +3,10 @@ use std::path::Path;
 use serde_json::{Value, json};
 use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::export::video::Sizes;
-use vidcut_core::model::{Project, TrackKind};
-use vidcut_core::render::{self, VideoPiece};
-use vidcut_core::time::{RangeSpec, Rational, TimeSpec};
-use vidcut_core::{Error, ErrorCode, Result};
+use vidcut_plan::render::{self, VideoPiece};
+use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_project::{Error, ErrorCode, Result};
 
 use crate::threads::Work;
 
@@ -143,7 +143,7 @@ pub fn render(
     }
     let png = vidcut_av::export::still::png_rgba(cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
-    vidcut_core::temp::write(out, &png)
+    vidcut_project::temp::write(out, &png)
         .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
     Ok(json!({
         "path": out, "width": cw, "height": ch, "columns": columns,

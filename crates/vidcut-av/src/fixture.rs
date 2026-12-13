@@ -226,7 +226,7 @@ pub struct FixtureSpec {
     pub sound: Sound,
     pub rotation: u16,
     pub top_field_first: Option<bool>,
-    pub hdr: Option<vidcut_core::model::Hdr>,
+    pub hdr: Option<vidcut_project::model::Hdr>,
     pub timecode: Option<String>,
     pub hdr_meta: Option<HdrMeta>,
 }
@@ -245,13 +245,13 @@ impl HdrMeta {
             mastering: Some(mastering(self.max_nits)),
             light: self
                 .light
-                .map(|(max_cll, max_fall)| vidcut_core::model::LightLevel { max_cll, max_fall }),
+                .map(|(max_cll, max_fall)| vidcut_project::model::LightLevel { max_cll, max_fall }),
         }
     }
 }
 
-pub fn mastering(max_nits: u32) -> vidcut_core::model::MasteringDisplay {
-    vidcut_core::model::MasteringDisplay {
+pub fn mastering(max_nits: u32) -> vidcut_project::model::MasteringDisplay {
+    vidcut_project::model::MasteringDisplay {
         primaries: [[0.68, 0.32], [0.265, 0.69], [0.15, 0.06]],
         white: [0.3127, 0.329],
         min_nits: 0.0001,
@@ -334,7 +334,7 @@ impl FixtureSpec {
         self
     }
 
-    pub fn hdr(mut self, hdr: vidcut_core::model::Hdr) -> Self {
+    pub fn hdr(mut self, hdr: vidcut_project::model::Hdr) -> Self {
         self.hdr = Some(hdr);
         self
     }
@@ -431,8 +431,8 @@ impl FixtureSpec {
             Some(false) => "ibff",
         } + match self.hdr {
             None => "",
-            Some(vidcut_core::model::Hdr::Pq) => "pq",
-            Some(vidcut_core::model::Hdr::Hlg) => "hlg",
+            Some(vidcut_project::model::Hdr::Pq) => "pq",
+            Some(vidcut_project::model::Hdr::Hlg) => "hlg",
         } + &self
             .hdr_meta
             .map(|m| {
@@ -506,7 +506,7 @@ pub fn ensure_in(dir: &Path, spec: &FixtureSpec) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(spec.file_name());
     if !path.exists() {
-        let (tmp, file) = vidcut_core::temp::file(&path)?;
+        let (tmp, file) = vidcut_project::temp::file(&path)?;
         drop(file);
         generate(spec, tmp.path())?;
         match tmp.keep(&path) {
@@ -651,7 +651,7 @@ impl VideoTrack {
         if spec.hdr.is_some() {
             crate::color::tag(
                 unsafe { enc.as_mut_ptr() },
-                vidcut_core::model::TimelineSpace::from_hdr(spec.hdr),
+                vidcut_project::model::TimelineSpace::from_hdr(spec.hdr),
             );
         }
         if let Some(meta) = spec.hdr_meta {
@@ -820,8 +820,8 @@ impl VideoTrack {
             let stride = frame.stride(0);
             let plane = frame.data_mut(0);
             let white = match spec.hdr {
-                Some(vidcut_core::model::Hdr::Pq) => PQ_WHITE,
-                Some(vidcut_core::model::Hdr::Hlg) => HLG_WHITE,
+                Some(vidcut_project::model::Hdr::Pq) => PQ_WHITE,
+                Some(vidcut_project::model::Hdr::Hlg) => HLG_WHITE,
                 None => 940,
             };
             for y in 0..h {

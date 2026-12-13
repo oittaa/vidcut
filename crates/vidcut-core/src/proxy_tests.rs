@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::render::{VideoPiece, flatten};
 use crate::test_support::Fixture;
+use vidcut_plan::render::{VideoPiece, flatten};
 
 fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
     json!({ "method": method, "params": params })
@@ -56,7 +56,7 @@ fn dry_run_reports_the_path_without_saving_it() {
 
 #[test]
 fn proxy_size_keeps_aspect_and_does_not_enlarge() {
-    use crate::model::proxy_size;
+    use vidcut_project::model::proxy_size;
     assert_eq!(proxy_size(1920, 1080, 960), (960, 540));
     assert_eq!(proxy_size(320, 180, 960), (320, 180));
     assert_eq!(proxy_size(1080, 1920, 960), (540, 960));
@@ -108,7 +108,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
     let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
-    let used = crate::preview::use_proxies(
+    let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
         Path::new("/proxies"),
@@ -125,7 +125,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
         } => {
             assert_eq!(**path, *proxy_path("m1"));
             assert!(image.is_none());
-            assert_eq!(*color_space, crate::model::ColorSpace::Tagged);
+            assert_eq!(*color_space, vidcut_project::model::ColorSpace::Tagged);
         }
         other => panic!("video piece {other:?}"),
     }
@@ -139,7 +139,7 @@ fn use_proxies_keeps_original_when_proxy_file_is_missing() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
     let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
-    let used = crate::preview::use_proxies(
+    let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
         Path::new("/proxies"),
@@ -161,8 +161,13 @@ fn use_proxies_skips_stale_proxy() {
     let mut p = f.editor.project().clone();
     p.media.get_mut("m1").unwrap().size += 1;
     let mut plan = flatten(&p, 0, 25).unwrap();
-    let used =
-        crate::preview::use_proxies(&mut plan, &p, Path::new("/proxies"), |_| true, |_, _| false);
+    let used = vidcut_plan::preview::use_proxies(
+        &mut plan,
+        &p,
+        Path::new("/proxies"),
+        |_| true,
+        |_, _| false,
+    );
     assert!(used.is_empty());
     match &plan.video[0] {
         VideoPiece::Source { path, .. } => assert_eq!(**path, *PathBuf::from("/media/1.mp4")),
@@ -177,7 +182,7 @@ fn use_proxies_replaces_sources_inside_compound_clip() {
     let c = f.append("m1", 0, 25);
     f.ok(req("edit.compound", json!({"clips": [c]})));
     let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
-    let used = crate::preview::use_proxies(
+    let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
         Path::new("/proxies"),

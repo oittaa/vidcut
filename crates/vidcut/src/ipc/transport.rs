@@ -164,7 +164,7 @@ mod imp {
         }
         let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let key = absolute.to_string_lossy().to_lowercase();
-        let name = vidcut_core::fingerprint::short_digest(key.as_bytes());
+        let name = vidcut_project::fingerprint::short_digest(key.as_bytes());
         wide(&format!(r"{PREFIX}vidcut-{name}"))
     }
 

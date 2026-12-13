@@ -617,7 +617,7 @@ pub fn decoders(dir: &std::path::Path) -> Vec<DecoderStatus> {
     }
     for (_, _, clip) in &clips {
         if let Ok(path) = clip {
-            vidcut_core::disk_cache::added(path);
+            vidcut_project::disk_cache::added(path);
         }
     }
     out
@@ -657,7 +657,7 @@ pub fn plays(gpu: &GpuDecoder, dir: &std::path::Path) -> Vec<(&'static str, Kind
             let spec = FixtureSpec::new(video, container, 640, 360, (30, 1), 8).no_audio();
             crate::fixture::ensure_in(dir, &spec).is_ok_and(|clip| {
                 let plays = gpu.why_not(id, || false).is_none() && decodes_all(gpu, &clip).is_ok();
-                vidcut_core::disk_cache::added(&clip);
+                vidcut_project::disk_cache::added(&clip);
                 plays
             })
         })

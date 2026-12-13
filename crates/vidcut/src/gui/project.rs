@@ -3,13 +3,13 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
-use vidcut_core::Project;
-use vidcut_core::luts::LutList;
-use vidcut_core::model::{
+use vidcut_project::Project;
+use vidcut_project::luts::LutList;
+use vidcut_project::model::{
     DynamicsProfile, LoudnessScale, MonitorLut, OutputColors, ProjectRetime, ProjectUpscaler,
     ResizeFilter, Scaling, TimelineColors, TimelineSettings, TimelineSpace,
 };
-use vidcut_core::time::{Rational, STANDARD_RATES, TimeSpec};
+use vidcut_project::time::{Rational, STANDARD_RATES, TimeSpec};
 
 use super::export::{Ask, Picked, near_center};
 use super::theme;
@@ -57,7 +57,7 @@ pub(super) struct Format {
     loudness_scale: LoudnessScale,
     version_names: Vec<String>,
     remote_versions: bool,
-    camera_raw: vidcut_core::camera_raw::ProjectCameraRaw,
+    camera_raw: vidcut_project::camera_raw::ProjectCameraRaw,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,12 +104,12 @@ impl Default for Format {
             color_viewer_lut: MonitorLut::VideoMonitor,
             scopes_lut: MonitorLut::None,
             dynamics: DynamicsProfile::default(),
-            layers: vidcut_core::model::Settings::one_layer(),
-            target_loudness: vidcut_core::loudness::TARGET,
+            layers: vidcut_project::model::Settings::one_layer(),
+            target_loudness: vidcut_project::loudness::TARGET,
             loudness_scale: LoudnessScale::Ebu9,
             version_names: version_fields(&[]),
             remote_versions: false,
-            camera_raw: vidcut_core::camera_raw::ProjectCameraRaw::default(),
+            camera_raw: vidcut_project::camera_raw::ProjectCameraRaw::default(),
         }
     }
 }
@@ -156,7 +156,7 @@ impl Format {
             output_colors: s.output_colors,
             scaling: s.scaling,
             resize_filter: s.resize_filter,
-            auto: vidcut_core::render::auto_colors(p),
+            auto: vidcut_plan::render::auto_colors(p),
             retime: p.settings.retime,
             upscaler: p.settings.upscaler,
             input_lut: p.settings.input_lut.clone(),
@@ -177,7 +177,7 @@ impl Format {
     pub(super) fn of_timeline(p: &Project, own: TimelineSettings, start_tc: Option<i64>) -> Self {
         let drop = own.counts_drop_frame();
         let tc = match start_tc {
-            Some(tc) => vidcut_core::time::format_timecode(0, own.fps, tc, drop),
+            Some(tc) => vidcut_project::time::format_timecode(0, own.fps, tc, drop),
             None => {
                 let (sep, digits) = (if drop { ';' } else { ':' }, own.fps.frame_digits());
                 format!("01:00:00{sep}{:0digits$}", 0)
@@ -320,7 +320,7 @@ impl Format {
             .show(ui, |ui| {
                 ui.label("Dynamics Profile");
                 ui.horizontal(|ui| {
-                    let last = vidcut_core::grade_keys::LAST_PROFILE;
+                    let last = vidcut_project::grade_keys::LAST_PROFILE;
                     for (v, name) in [
                         (&mut self.dynamics.start, "Start"),
                         (&mut self.dynamics.end, "End"),
@@ -344,7 +344,7 @@ impl Format {
                 let label = ui.label("Target Loudness Level");
                 ui.add(
                     Number::new(&mut self.target_loudness)
-                        .range(vidcut_core::loudness::LOUDNESS)
+                        .range(vidcut_project::loudness::LOUDNESS)
                         .speed(0.1)
                         .fixed_decimals(1)
                         .suffix(" LUFS"),
@@ -395,14 +395,14 @@ impl Format {
                 egui::ComboBox::from_id_salt("node-stack-layers")
                     .selected_text(count.to_string())
                     .show_ui(ui, |ui| {
-                        for n in 1..=vidcut_core::ops::grade::NODE_STACK_LAYERS {
+                        for n in 1..=vidcut_edit::ops::grade::NODE_STACK_LAYERS {
                             ui.selectable_value(&mut count, n, n.to_string());
                         }
                     })
                     .response
                     .labelled_by(label.id);
                 ui.end_row();
-                let named = |n: usize| vidcut_core::model::Settings::layer_name(n + 1);
+                let named = |n: usize| vidcut_project::model::Settings::layer_name(n + 1);
                 while self.layers.len() < count {
                     self.layers.push(named(self.layers.len()));
                 }
@@ -756,7 +756,7 @@ enum OpenOtio {
 pub(super) struct ProjectUi {
     new: Option<NewProject>,
     settings: Option<(Format, Format)>,
-    raw_profile: Option<vidcut_core::camera_raw::RawFormat>,
+    raw_profile: Option<vidcut_project::camera_raw::RawFormat>,
     pub(super) found: Found,
     otio: Option<OpenOtio>,
 }
@@ -992,7 +992,7 @@ impl Workspace {
         let mut raw_profile = self
             .project_ui
             .raw_profile
-            .unwrap_or(vidcut_core::camera_raw::RawFormat::CinemaDng);
+            .unwrap_or(vidcut_project::camera_raw::RawFormat::CinemaDng);
         egui::Window::new("Project Settings")
             .collapsible(false)
             .resizable(false)
@@ -1049,7 +1049,7 @@ impl Workspace {
 fn version_fields(names: &[String]) -> Vec<String> {
     let mut out = names.to_vec();
     out.resize(
-        vidcut_core::ops::grade_versions::VERSION_NAMES,
+        vidcut_edit::ops::grade_versions::VERSION_NAMES,
         String::new(),
     );
     out

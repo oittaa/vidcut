@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use vidcut_core::editor::Copied;
-use vidcut_core::export::EncoderChoice;
+use vidcut_project::export::Copied;
+use vidcut_project::export::EncoderChoice;
 
 use crate::ffmpeg::{ffi, frame};
 

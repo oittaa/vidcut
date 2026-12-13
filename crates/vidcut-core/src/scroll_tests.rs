@@ -1,5 +1,5 @@
-use crate::model::Title;
-use crate::render::Run;
+use vidcut_plan::render::Run;
+use vidcut_project::model::Title;
 
 #[test]
 fn a_scroll_travels_one_line_past_the_whole_lines_that_fit_and_its_own_lines() {
@@ -61,13 +61,13 @@ fn scroll_metrics_em_matches_pixel_mode_for_same_raw_size() {
 fn checked_title_rejects_size_in_points_on_text_title() {
     let mut t = Title::new("Hello");
     t.style.size_in_points = true;
-    assert!(crate::ops::titles::checked(&t).is_err());
+    assert!(vidcut_edit::ops::titles::checked(&t).is_err());
 }
 
 #[test]
 fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
-    use crate::model::{Project, Settings, TitleKind, TitleStyle};
     use crate::otio::{Locations, export, import};
+    use vidcut_project::model::{Project, Settings, TitleKind, TitleStyle};
 
     let mut p = Project::new(Settings::default());
     let tl = p.new_timeline("T1".into(), String::new());
@@ -80,7 +80,16 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
         size_in_points: true,
         ..TitleStyle::default()
     };
-    crate::ops::titles::add(&mut p, Some(crate::model::MAIN), 0, 120, &t, None, false).unwrap();
+    vidcut_edit::ops::titles::add(
+        &mut p,
+        Some(vidcut_project::model::MAIN),
+        0,
+        120,
+        &t,
+        None,
+        false,
+    )
+    .unwrap();
     let exported = export(&p, "T1", None, Locations::Absolute).unwrap();
     let imported = import(&exported, None).unwrap();
     let clip = imported.clips[0].clip.title.as_ref().unwrap();
@@ -90,9 +99,9 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
 
 #[test]
 fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
-    use crate::model::{Project, Settings, TitleKind, TitleStyle};
     use crate::otio::{Locations, export, import};
     use serde_json::Value;
+    use vidcut_project::model::{Project, Settings, TitleKind, TitleStyle};
 
     fn strip_vidcut(v: &mut Value) {
         match v {
@@ -123,7 +132,16 @@ fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
             size_in_points: in_points,
             ..TitleStyle::default()
         };
-        crate::ops::titles::add(&mut p, Some(crate::model::MAIN), 0, 120, &t, None, false).unwrap();
+        vidcut_edit::ops::titles::add(
+            &mut p,
+            Some(vidcut_project::model::MAIN),
+            0,
+            120,
+            &t,
+            None,
+            false,
+        )
+        .unwrap();
         let mut exported = export(&p, "T1", None, Locations::Absolute).unwrap();
         strip_vidcut(&mut exported);
         let imported = import(&exported, None).unwrap();

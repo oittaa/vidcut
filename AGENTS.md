@@ -10,4 +10,4 @@
 6. **Pass encoder settings as given.** Ask before converting a user preference, and report any conversion in the UI and export report.
 7. **Short GUI controls.** Use Title Case labels and `gui/dialog.rs` layouts without intro paragraphs. Add tooltips only when labels clip.
 8. **No backwards compatibility.** Read and write only the current format without migrations or legacy fallbacks.
-9. **Bounded caches.** Store recomputable values in `vidcut_core::lru::Lru` (`ByBytes` or `Uncapped`) with a named limit.
+9. **Bounded caches.** Store recomputable values in `vidcut_project::lru::Lru` (`ByBytes` or `Uncapped`) with a named limit.

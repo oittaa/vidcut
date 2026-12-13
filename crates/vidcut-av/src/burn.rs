@@ -10,14 +10,14 @@ use cosmic_text::{
 };
 use unicode_properties::{EmojiStatus, UnicodeEmoji};
 use unicode_script::{Script, UnicodeScript};
-use vidcut_core::lru::{ByBytes, Lru};
-use vidcut_core::model::{
+use vidcut_project::lru::{ByBytes, Lru};
+use vidcut_project::model::{
     Place, ProjectFont, SubtitleAlign, SubtitleStyle, TextStroke, Title, TitleAlign, TitleBlock,
     TitleCase, TitleKind, TitlePart, TitleShadow, TitleStyle,
 };
-use vidcut_core::rich::Shift;
-use vidcut_core::slate::Coverage;
-use vidcut_core::subtitles::{Piece, Shown, rgb};
+use vidcut_project::rich::Shift;
+use vidcut_project::slate::Coverage;
+use vidcut_project::subtitles::{Piece, Shown, rgb};
 
 mod near;
 mod text_plus;
@@ -656,7 +656,7 @@ impl FontSet {
     }
 }
 
-pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
+pub fn probe_font(path: &Path) -> Result<vidcut_project::model::FontFile, String> {
     use skrifa::{MetadataProvider, string::StringId};
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let font = skrifa::FontRef::from_index(&bytes, 0)
@@ -690,7 +690,7 @@ pub fn probe_font(path: &Path) -> Result<vidcut_core::model::FontFile, String> {
         .collect();
     families.sort_by_cached_key(|n| n.to_lowercase());
     families.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
-    Ok(vidcut_core::model::FontFile {
+    Ok(vidcut_project::model::FontFile {
         family,
         families,
         weight: attrs.weight.value().round().clamp(100.0, 1000.0) as u16,
@@ -2667,7 +2667,7 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(Some(wrap), None);
     let runs = match look.markup {
-        Markup::Rich(text, _) => vidcut_core::rich::spans(text),
+        Markup::Rich(text, _) => vidcut_project::rich::spans(text),
         Markup::Pieces(..) => Vec::new(),
     };
     let faces: Vec<Option<String>> = runs
@@ -2781,10 +2781,11 @@ fn lay_out(fonts: &FontSet, look: &Typeset) -> Option<Laid> {
         return None;
     }
     let below: Vec<f32> = match look.markup {
-        Markup::Rich(text, _) => vidcut_core::rich::lines(text)
+        Markup::Rich(text, _) => vidcut_project::rich::lines(text)
             .iter()
             .map(|l| {
-                let own = vidcut_core::rich::spacing(l).map_or(look.rules.spacing(), |s| s as f32);
+                let own =
+                    vidcut_project::rich::spacing(l).map_or(look.rules.spacing(), |s| s as f32);
                 own * look.rules.scale()
             })
             .collect(),
@@ -3439,7 +3440,7 @@ pub fn title_letters(
     if t.text.trim().is_empty() {
         return Vec::new();
     }
-    let plain = vidcut_core::rich::plain(&t.text);
+    let plain = vidcut_project::rich::plain(&t.text);
     let last = plain.rfind('\n').map_or(0, |i| plain[..=i].chars().count());
     let (w, h) = (f64::from(width), f64::from(height));
     t.blocks()
@@ -3712,8 +3713,8 @@ impl Sprite {
 #[cfg(test)]
 mod tests {
     use super::{Drawing, FontSet, draw};
-    use vidcut_core::model::{Place, ProjectFont, SubtitleBackground, SubtitleStyle};
-    use vidcut_core::subtitles::{Piece, Shown};
+    use vidcut_project::model::{Place, ProjectFont, SubtitleBackground, SubtitleStyle};
+    use vidcut_project::subtitles::{Piece, Shown};
 
     fn title(t: &super::Title, width: u32, height: u32, timeline: u32) -> Vec<super::Sprite> {
         super::title(&FontSet::default(), t, width, height, timeline)
@@ -3728,7 +3729,7 @@ mod tests {
         super::title_letters(&FontSet::default(), t, width, height, timeline)
     }
 
-    fn letters(t: &vidcut_core::model::TextPlus, size: (u32, u32)) -> Option<super::Letters> {
+    fn letters(t: &vidcut_project::model::TextPlus, size: (u32, u32)) -> Option<super::Letters> {
         super::text_plus_letters(&FontSet::default(), &super::Arrangement::of(t, size))
     }
 
@@ -3872,7 +3873,7 @@ mod tests {
 
     #[test]
     fn missing_title_font_draws_tahoma_when_tahoma_is_installed() {
-        use vidcut_core::model::{Title, TitleStyle};
+        use vidcut_project::model::{Title, TitleStyle};
         let has_tahoma = {
             let f = FontSet::default();
             f.has_family(super::MISSING_FONT)
@@ -3898,7 +3899,7 @@ mod tests {
 
     #[test]
     fn scroll_in_points_keeps_travel_and_shifts_start_down() {
-        use vidcut_core::model::{Title, TitleKind, TitleStyle};
+        use vidcut_project::model::{Title, TitleKind, TitleStyle};
         let mut px = Title::new("HHHH\nHHHH\nHHHH");
         px.kind = TitleKind::Scroll;
         px.style = TitleStyle {
@@ -3917,7 +3918,7 @@ mod tests {
 
     #[test]
     fn text_plus_uninstalled_font_draws_nothing_and_empty_draws_default() {
-        use vidcut_core::model::TextPlus;
+        use vidcut_project::model::TextPlus;
         let ok = TextPlus {
             text: "Hi".into(),
             font: None,
@@ -3963,7 +3964,7 @@ mod tests {
 
     #[test]
     fn variable_font_optical_size_draws_distinct_width_from_default() {
-        use vidcut_core::model::{Title, TitleStyle};
+        use vidcut_project::model::{Title, TitleStyle};
         let has_sitka = {
             let f = FontSet::default();
             f.has_family("Sitka Small") && f.has_family("Sitka Text")
@@ -3987,7 +3988,7 @@ mod tests {
 
     #[test]
     fn variable_font_width_face_is_narrower_than_default() {
-        use vidcut_core::model::{Title, TitleStyle};
+        use vidcut_project::model::{Title, TitleStyle};
         let has_bahn = {
             let f = FontSet::default();
             f.has_family("Bahnschrift Condensed") && f.has_family("Bahnschrift")
@@ -4010,7 +4011,7 @@ mod tests {
 
     #[test]
     fn variable_font_scroll_hinted_face_draws_distinct_width() {
-        use vidcut_core::model::{Title, TitleKind, TitleStyle};
+        use vidcut_project::model::{Title, TitleKind, TitleStyle};
         let has_bahn = {
             let f = FontSet::default();
             f.has_family("Bahnschrift Condensed") && f.has_family("Bahnschrift")
@@ -4055,7 +4056,7 @@ mod tests {
 
     #[test]
     fn tab_character_advances_title_width_and_letter_box() {
-        use vidcut_core::model::Title;
+        use vidcut_project::model::Title;
         let plain = Title::new("AB");
         let tabbed = Title::new("A\tB");
         let s_plain = &title(&plain, 1280, 720, 720)[0];
@@ -4072,7 +4073,7 @@ mod tests {
 
     #[test]
     fn lower_third_letters_tag_upper_and_lower_parts() {
-        use vidcut_core::model::{Title, TitleKind, TitlePart};
+        use vidcut_project::model::{Title, TitleKind, TitlePart};
         let mut t = Title::new("TITLE\nSample");
         t.kind = TitleKind::LowerThird;
         let blocks = title_letters(&t, 1280, 720, 720);

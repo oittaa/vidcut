@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::Project;
-use crate::ops::{self};
-use crate::render::RenderPlan;
-use crate::request::Request;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::Request;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::Project;
 
 use super::looks::{solo_plan, track_start};
 use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
@@ -43,11 +43,11 @@ pub(super) fn mask_plan(
 }
 
 pub(super) fn upstream(
-    g: &crate::model::Grade,
-    from: Option<crate::model::GradeLink>,
+    g: &vidcut_project::model::Grade,
+    from: Option<vidcut_project::model::GradeLink>,
 ) -> (
-    Option<crate::model::GradeLink>,
-    Vec<crate::model::GradeNode>,
+    Option<vidcut_project::model::GradeLink>,
+    Vec<vidcut_project::model::GradeNode>,
 ) {
     let mut order: Vec<u32> = Vec::new();
     let mut queue: std::collections::VecDeque<u32> = from
@@ -65,14 +65,14 @@ pub(super) fn upstream(
             queue.extend(links.map(|l| l.node).filter(|v| *v > 0));
         }
     }
-    let renamed = |l: crate::model::GradeLink| crate::model::GradeLink {
+    let renamed = |l: vidcut_project::model::GradeLink| vidcut_project::model::GradeLink {
         node: (order.iter().position(|v| *v == l.node)).map_or(0, |i| i as u32 + 1),
         made: 0,
         ..l
     };
     let nodes = (order.iter().filter_map(|k| g.node(*k)))
         .map(|d| {
-            let crate::model::GradeNode {
+            let vidcut_project::model::GradeNode {
                 tool,
                 mut inputs,
                 on,
@@ -94,7 +94,7 @@ pub(super) fn upstream(
             for v in inputs.iter_mut().chain([&mut key_from]) {
                 *v = v.map(renamed);
             }
-            crate::model::GradeNode {
+            vidcut_project::model::GradeNode {
                 tool,
                 inputs,
                 on,
@@ -175,12 +175,12 @@ pub(super) fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Resul
         "input": from,
         "nodes": nodes,
     });
-    Ok(crate::fingerprint::digest(
+    Ok(vidcut_project::fingerprint::digest(
         &serde_json::to_vec(&view).unwrap_or_default(),
     ))
 }
 
-pub(super) fn media_seen(m: &crate::model::Media) -> crate::model::Media {
+pub(super) fn media_seen(m: &vidcut_project::model::Media) -> vidcut_project::model::Media {
     let mut m = m.clone();
     (m.name, m.bin, m.proxy) = (String::new(), String::new(), None);
     (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
@@ -190,11 +190,11 @@ pub(super) fn media_seen(m: &crate::model::Media) -> crate::model::Media {
     m
 }
 
-pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
-    let mut found: Vec<&crate::model::Compound> = Vec::new();
-    let mut media: Vec<crate::model::Media> = Vec::new();
-    let mut groups: Vec<&crate::model::ColorGroup> = Vec::new();
-    let mut next: Vec<&crate::model::Compound> = p.clip_compound(c).into_iter().collect();
+pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Value {
+    let mut found: Vec<&vidcut_project::model::Compound> = Vec::new();
+    let mut media: Vec<vidcut_project::model::Media> = Vec::new();
+    let mut groups: Vec<&vidcut_project::model::ColorGroup> = Vec::new();
+    let mut next: Vec<&vidcut_project::model::Compound> = p.clip_compound(c).into_iter().collect();
     while let Some(k) = next.pop() {
         if found.iter().any(|f| f.id == k.id) {
             continue;
@@ -209,7 +209,7 @@ pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
                 media.push(media_seen(m));
             }
             if let Some(g) =
-                crate::grade::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
+                vidcut_project::grade::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
             {
                 groups.push(g);
             }
@@ -233,26 +233,26 @@ pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
 pub(super) fn mask_names(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
-    mask: &crate::model::MagicMask,
+    mask: &vidcut_project::model::MagicMask,
 ) -> Option<Vec<String>> {
     let input = mask_input(p, of, n).ok()?;
-    let model = crate::masks::Size::of(mask.quality).model().id;
+    let model = vidcut_project::masks::Size::of(mask.quality).model().id;
     let names = (mask.maps.iter()).map(|m| {
         let (seen, clicks) = match m.from {
             None => (format!("{input}\nframe {}", m.frame), m.frame),
             Some(f) => (format!("{input}\ntrack {f} {}", m.frame), f),
         };
         let points = ops::grade_masks::points(mask, clicks, m.subject);
-        crate::masks::name(model, &seen, &points)
+        vidcut_project::masks::name(model, &seen, &points)
     });
     Some(names.collect())
 }
 
-pub(super) fn graded(c: &crate::model::Clip) -> Option<&crate::model::Grade> {
+pub(super) fn graded(c: &vidcut_project::model::Clip) -> Option<&vidcut_project::model::Grade> {
     c.picture.as_ref().and_then(|v| v.grade.as_ref())
 }
 
-pub(super) fn mask_count(tracks: &crate::model::Tracks) -> usize {
+pub(super) fn mask_count(tracks: &vidcut_project::model::Tracks) -> usize {
     let clips = tracks.every_clip();
     let nodes = clips.filter_map(graded).flat_map(|g| g.every_node());
     nodes.filter(|d| d.magic_mask.is_some()).count()
@@ -260,7 +260,7 @@ pub(super) fn mask_count(tracks: &crate::model::Tracks) -> usize {
 
 pub fn masked(p: &Project) -> bool {
     let mut sheets = std::iter::once(&p.tracks).chain(p.compounds.iter().map(|k| &k.tracks));
-    sheets.any(crate::model::Tracks::may_be_masked)
+    sheets.any(vidcut_project::model::Tracks::may_be_masked)
 }
 
 pub fn masks_refreshed(p: &mut Project) -> bool {
@@ -276,7 +276,7 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             {
                 continue;
             }
-            let fresh: HashMap<&str, &crate::model::Clip> = (inside.tracks.every_clip())
+            let fresh: HashMap<&str, &vidcut_project::model::Clip> = (inside.tracks.every_clip())
                 .map(|f| (f.id.as_str(), f))
                 .collect();
             if let Some(k) = p.compound_mut(&id) {
@@ -321,7 +321,7 @@ pub(super) fn sheet_refreshed(p: &mut Project) -> bool {
 pub(super) type StaleMask = (
     ops::grade::GradeOf,
     u32,
-    crate::model::MagicMask,
+    vidcut_project::model::MagicMask,
     Vec<String>,
 );
 
@@ -353,13 +353,18 @@ pub(super) fn stale_mask(p: &Project, failed: &[(ops::grade::GradeOf, u32)]) -> 
 }
 
 pub fn masks_made_only(p: &mut Project) {
-    let unmade = |d: &crate::model::GradeNode, _| {
-        (d.magic_mask.as_ref()).is_some_and(|m| m.maps.iter().any(|v| !crate::masks::has(&v.name)))
+    let unmade = |d: &vidcut_project::model::GradeNode, _| {
+        (d.magic_mask.as_ref())
+            .is_some_and(|m| m.maps.iter().any(|v| !vidcut_project::masks::has(&v.name)))
     };
     ops::shared::each_node(p, unmade, |d, _| {
         if let Some(m) = &mut d.magic_mask {
-            for v in m.maps.iter_mut().filter(|v| !crate::masks::has(&v.name)) {
-                v.name = crate::masks::UNMADE.to_string();
+            for v in m
+                .maps
+                .iter_mut()
+                .filter(|v| !vidcut_project::masks::has(&v.name))
+            {
+                v.name = vidcut_project::masks::UNMADE.to_string();
             }
         }
     });
@@ -389,22 +394,22 @@ pub(super) fn mask_track_plan(
 #[derive(Debug, Clone)]
 pub struct MaskNeed {
     pub plan: RenderPlan,
-    pub size: crate::masks::Size,
-    pub subjects: Vec<(String, Vec<crate::masks::Point>)>,
+    pub size: vidcut_project::masks::Size,
+    pub subjects: Vec<(String, Vec<vidcut_project::masks::Point>)>,
     pub download: bool,
 }
 
 pub(super) struct MaskEdit {
     pub(super) of: ops::grade::GradeOf,
     pub(super) n: u32,
-    pub(super) mask: crate::model::MagicMask,
+    pub(super) mask: vidcut_project::model::MagicMask,
     pub(super) needs: Vec<MaskNeed>,
     pub(super) out: Value,
 }
 
 pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
-    let opened = |target: &crate::request::GradeMaskTarget| {
+    let opened = |target: &vidcut_edit::request::GradeMaskTarget| {
         let of = target_of(p, target, playhead)?;
         let n = target.node.unwrap_or(1);
         let mask = mask_of(p, &of, n)?;
@@ -445,17 +450,17 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
                 return Err(Error::usage("a stroke needs at least one point"));
             }
             ops::grade_masks::stroked(points, *width)?;
-            if mask.strokes.len() >= crate::masks::MOST_STROKES {
+            if mask.strokes.len() >= vidcut_project::masks::MOST_STROKES {
                 return Err(Error::invalid(format!(
                     "a Magic Mask takes {} strokes at most",
-                    crate::masks::MOST_STROKES
+                    vidcut_project::masks::MOST_STROKES
                 )));
             }
             let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")
             })?;
             let frame = ops::grade::frame_of(p, &of, t)?;
-            mask.strokes.push(crate::model::MaskStroke {
+            mask.strokes.push(vidcut_project::model::MaskStroke {
                 frame,
                 points: points.clone(),
                 width: *width,
@@ -494,7 +499,7 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
                 )));
             }
             if *reset {
-                mask.finesse = crate::model::MaskFinesse::default();
+                mask.finesse = vidcut_project::model::MaskFinesse::default();
                 mask.current = None;
                 mask.maps.clear();
             }
@@ -504,7 +509,7 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             mask.finesse = ops::grade_masks::finessed(mask.finesse, &finesse)?;
             let quality = set
                 .quality
-                .or(reset.then_some(crate::model::MaskQuality::Faster));
+                .or(reset.then_some(vidcut_project::model::MaskQuality::Faster));
             let other = quality.filter(|q| *q != mask.quality);
             let mut touched = match set.click {
                 Some(k) => vec![click_changed(&mut mask, k, &change)?],
@@ -608,7 +613,7 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
 pub(super) fn mask_maps(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
-    mask: &mut crate::model::MagicMask,
+    mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
     download: bool,
 ) -> Result<Vec<MaskNeed>> {
@@ -624,11 +629,11 @@ pub(super) fn mask_maps(
 pub(super) fn click_maps(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
-    mask: &mut crate::model::MagicMask,
+    mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
     download: bool,
 ) -> Result<Vec<MaskNeed>> {
-    let size = crate::masks::Size::of(mask.quality);
+    let size = vidcut_project::masks::Size::of(mask.quality);
     let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
     frames.sort_unstable();
     frames.dedup();
@@ -643,18 +648,18 @@ pub(super) fn click_maps(
         };
         let plan = mask_plan(p, of, n, t)?;
         let seen = format!("{input}\nframe {frame}");
-        let mut subjects: Vec<(String, Vec<crate::masks::Point>)> = Vec::new();
+        let mut subjects: Vec<(String, Vec<vidcut_project::masks::Point>)> = Vec::new();
         for &(_, s) in touched.iter().filter(|v| v.0 == frame) {
             mask.maps.retain(|m| m.frame != frame || m.subject != s);
             let points = ops::grade_masks::points(mask, frame, s);
             if points.is_empty() {
                 continue;
             }
-            let name = crate::masks::name(size.model().id, &seen, &points);
-            if !crate::masks::has(&name) && !subjects.iter().any(|(v, _)| *v == name) {
+            let name = vidcut_project::masks::name(size.model().id, &seen, &points);
+            if !vidcut_project::masks::has(&name) && !subjects.iter().any(|(v, _)| *v == name) {
                 subjects.push((name.clone(), points));
             }
-            mask.maps.push(crate::model::MaskMap {
+            mask.maps.push(vidcut_project::model::MaskMap {
                 frame,
                 subject: s,
                 name,
@@ -677,14 +682,14 @@ pub(super) fn click_maps(
 #[derive(Debug, Clone)]
 pub struct TrackNeed {
     pub plan: RenderPlan,
-    pub size: crate::masks::Size,
+    pub size: vidcut_project::masks::Size,
     pub source: std::path::PathBuf,
     pub at: i64,
     pub clip: usize,
     pub backward: bool,
     pub forward: bool,
-    pub subjects: Vec<Vec<crate::masks::Point>>,
-    pub later: Vec<(i64, usize, Vec<crate::masks::Point>)>,
+    pub subjects: Vec<Vec<vidcut_project::masks::Point>>,
+    pub later: Vec<(i64, usize, Vec<vidcut_project::masks::Point>)>,
     pub names: Vec<(i64, usize, String)>,
     pub download: bool,
 }
@@ -692,7 +697,7 @@ pub struct TrackNeed {
 pub(super) struct TrackEdit {
     pub(super) of: ops::grade::GradeOf,
     pub(super) n: u32,
-    pub(super) mask: crate::model::MagicMask,
+    pub(super) mask: vidcut_project::model::MagicMask,
     pub(super) needs: Vec<MaskNeed>,
     pub(super) need: Option<TrackNeed>,
     pub(super) out: Value,
@@ -715,7 +720,7 @@ pub(super) fn mask_track(
     let of = target_of(p, target, playhead)?;
     let n = target.node.unwrap_or(1);
     let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
-    let size = crate::masks::Size::of(mask.quality);
+    let size = vidcut_project::masks::Size::of(mask.quality);
     let frame = mask.reference.ok_or_else(|| {
         Error::invalid(format!(
             "the Magic Mask of node {n} has no click: click first"
@@ -760,7 +765,7 @@ pub(super) fn mask_track(
             reached.push((u - t0, f));
         }
     }
-    let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
+    let clicked: Vec<Vec<vidcut_project::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(&mask, frame, *s))
         .collect();
     let mut bare: Vec<(i64, u32)> = (std::iter::once(frame).chain(reached.iter().map(|v| v.1)))
@@ -784,15 +789,15 @@ pub(super) fn mask_track(
             if stays {
                 later.push((i, k, points));
             }
-            if stays && crate::masks::RULES.clicked_stays {
+            if stays && vidcut_project::masks::RULES.clicked_stays {
                 continue;
             }
             let start = ops::grade_masks::track_start(&mask, frame, f, s);
             let looked = format!("{input}\ntrack {start} {f}");
             let carried = ops::grade_masks::points(&mask, start, s);
-            let name = crate::masks::name(size.model().id, &looked, &carried);
+            let name = vidcut_project::masks::name(size.model().id, &looked, &carried);
             names.push((i, k, name.clone()));
-            made.push(crate::model::MaskMap {
+            made.push(vidcut_project::model::MaskMap {
                 frame: f,
                 subject: s,
                 name,
@@ -872,11 +877,11 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
         let before = mask.stale().count();
         let ways = [
             (
-                crate::model::TrackWay::Forward,
+                vidcut_project::model::TrackWay::Forward,
                 mask.stale().filter(|f| *f >= r).max().map(|f| f - r),
             ),
             (
-                crate::model::TrackWay::Backward,
+                vidcut_project::model::TrackWay::Backward,
                 mask.stale().filter(|f| *f < r).min().map(|f| r - f),
             ),
         ];
@@ -885,7 +890,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
                 continue;
             };
             let request = Request::GradeMaskTrack {
-                target: crate::request::GradeMaskTarget {
+                target: vidcut_edit::request::GradeMaskTarget {
                     clip: Some(id.clone()),
                     layer: Some(layer),
                     node: Some(node),
@@ -914,14 +919,14 @@ pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
     if need
         .names
         .iter()
-        .all(|(_, _, name)| crate::masks::has(name))
+        .all(|(_, _, name)| vidcut_project::masks::has(name))
     {
         return Ok(());
     }
     env.subject_tracks(need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
-                crate::masks::put(name, map.clone());
+                vidcut_project::masks::put(name, map.clone());
             }
         }
         Ok(())
@@ -937,18 +942,18 @@ pub fn mask_track_looks(p: &Project, request: &Request, playhead: Option<i64>) -
 }
 
 pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
-    let points: Vec<Vec<crate::masks::Point>> =
+    let points: Vec<Vec<vidcut_project::masks::Point>> =
         need.subjects.iter().map(|(_, p)| p.clone()).collect();
     let maps = env.subject_masks(&need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
-        crate::masks::put(name, map);
+        vidcut_project::masks::put(name, map);
     }
     Ok(())
 }
 
 pub(super) fn played_compounds(p: &Project) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut sheets: Vec<&crate::model::Tracks> = vec![&p.tracks];
+    let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![&p.tracks];
     while let Some(tracks) = sheets.pop() {
         let clips = tracks.every_clip().filter(|c| c.enabled);
         for k in clips.filter_map(|c| p.clip_compound(c)) {
@@ -977,16 +982,16 @@ pub fn mask_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNee
 pub(super) fn track_remake(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
-    mask: &crate::model::MagicMask,
+    mask: &vidcut_project::model::MagicMask,
     (from, download): (i64, bool),
 ) -> Option<TrackNeed> {
     let ops::grade::GradeOf::Clip(id, _) = of else {
         return None;
     };
-    let ours: Vec<&crate::model::MaskMap> =
+    let ours: Vec<&vidcut_project::model::MaskMap> =
         (mask.maps.iter().filter(|m| m.from == Some(from))).collect();
-    let missing: Vec<&crate::model::MaskMap> = (ours.iter().copied())
-        .filter(|m| !crate::masks::has(&m.name))
+    let missing: Vec<&vidcut_project::model::MaskMap> = (ours.iter().copied())
+        .filter(|m| !vidcut_project::masks::has(&m.name))
         .collect();
     if !(missing.iter()).any(|m| ops::grade_masks::time_at(p, of, m.frame).is_ok()) {
         return None;
@@ -998,7 +1003,7 @@ pub(super) fn track_remake(
     let c = wide.clip(id)?;
     let plan = mask_track_plan(&wide, of, n, (c.start, c.end())).ok()?;
     let subjects = ops::grade_masks::clicked_subjects(mask, from);
-    let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
+    let clicked: Vec<Vec<vidcut_project::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(mask, from, *s))
         .collect();
     let names: Vec<(i64, usize, String)> = (missing.iter())
@@ -1019,7 +1024,7 @@ pub(super) fn track_remake(
     let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
-        size: crate::masks::Size::of(mask.quality),
+        size: vidcut_project::masks::Size::of(mask.quality),
         source,
         at: from - lo,
         clip: usize::try_from(whole).unwrap_or(0),
@@ -1067,7 +1072,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                     .collect();
                 let mask = &mask;
                 let mut froms: Vec<i64> = (mask.maps.iter())
-                    .filter(|m| !crate::masks::has(&m.name))
+                    .filter(|m| !vidcut_project::masks::has(&m.name))
                     .filter_map(|m| m.from)
                     .collect();
                 froms.sort_unstable();
@@ -1076,8 +1081,8 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                     .into_iter()
                     .filter_map(|f| track_remake(p, on, mask, (f, download)));
                 tracks.extend(remade);
-                let missing: Vec<&crate::model::MaskMap> = (mask.maps.iter())
-                    .filter(|m| m.from.is_none() && !crate::masks::has(&m.name))
+                let missing: Vec<&vidcut_project::model::MaskMap> = (mask.maps.iter())
+                    .filter(|m| m.from.is_none() && !vidcut_project::masks::has(&m.name))
                     .collect();
                 let mut frames: Vec<i64> = missing.iter().map(|m| m.frame).collect();
                 frames.sort_unstable();
@@ -1089,7 +1094,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                     let Ok(plan) = mask_plan(p, &of, k as u32 + 1, t) else {
                         continue;
                     };
-                    let mut subjects: Vec<(String, Vec<crate::masks::Point>)> = Vec::new();
+                    let mut subjects: Vec<(String, Vec<vidcut_project::masks::Point>)> = Vec::new();
                     for m in missing.iter().filter(|m| m.frame == frame) {
                         let points = ops::grade_masks::points(mask, frame, m.subject);
                         if !points.is_empty() && !subjects.iter().any(|(v, _)| *v == m.name) {
@@ -1099,7 +1104,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                     if !subjects.is_empty() {
                         needs.push(MaskNeed {
                             plan,
-                            size: crate::masks::Size::of(mask.quality),
+                            size: vidcut_project::masks::Size::of(mask.quality),
                             subjects,
                             download,
                         });

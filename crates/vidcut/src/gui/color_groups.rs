@@ -1,9 +1,9 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_core::model::Project;
-use vidcut_core::ops::color_groups::proposed_name;
-use vidcut_core::ops::group_versions;
+use vidcut_edit::ops::color_groups::proposed_name;
+use vidcut_edit::ops::group_versions;
+use vidcut_project::model::Project;
 
 use super::dialog;
 use super::workspace::Workspace;

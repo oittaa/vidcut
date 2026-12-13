@@ -1,7 +1,7 @@
-use vidcut_core::equalizer::graphic::Graphic;
-use vidcut_core::equalizer::{Biquad, Filter, flushed};
-use vidcut_core::model::Reverb;
-use vidcut_core::reverb::{self, Echo, Tone};
+use vidcut_project::equalizer::graphic::Graphic;
+use vidcut_project::equalizer::{Biquad, Filter, flushed};
+use vidcut_project::model::Reverb;
+use vidcut_project::reverb::{self, Echo, Tone};
 
 pub(crate) struct Reverberator {
     channels: usize,

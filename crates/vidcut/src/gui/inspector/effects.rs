@@ -18,44 +18,44 @@ use egui_phosphor::regular::TRASH;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
-use vidcut_core::color_spaces::auto_ootf;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::model::BlendMode;
-use vidcut_core::model::Border;
-use vidcut_core::model::CellShape;
-use vidcut_core::model::Clip;
-use vidcut_core::model::ClipRetime;
-use vidcut_core::model::ColorSpaceTransform;
-use vidcut_core::model::Composition;
-use vidcut_core::model::Ease;
-use vidcut_core::model::Effect;
-use vidcut_core::model::EffectKind;
-use vidcut_core::model::EffectMask;
-use vidcut_core::model::EffectMaskShape;
-use vidcut_core::model::EffectValue;
-use vidcut_core::model::FilmGrain;
-use vidcut_core::model::FindValues;
-use vidcut_core::model::GaussianBlur;
-use vidcut_core::model::Glow;
-use vidcut_core::model::GlowAlpha;
-use vidcut_core::model::GlowFraming;
-use vidcut_core::model::GlowOutput;
-use vidcut_core::model::GrainComposite;
-use vidcut_core::model::GrainPreset;
-use vidcut_core::model::MosaicBlur;
-use vidcut_core::model::Node;
-use vidcut_core::model::Project;
-use vidcut_core::model::Speed;
-use vidcut_core::model::Subject;
-use vidcut_core::model::ToolType;
-use vidcut_core::model::TransformGamma;
-use vidcut_core::model::TransformGamutMapping;
-use vidcut_core::model::TransformSpace;
-use vidcut_core::model::TransformToneMapping;
-use vidcut_core::model::Vignette;
-use vidcut_core::model::VignetteMode;
-use vidcut_core::model::VignetteShape;
-use vidcut_core::ops::motion::available_paths;
+use vidcut_edit::ops::motion::available_paths;
+use vidcut_project::color_spaces::auto_ootf;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::BlendMode;
+use vidcut_project::model::Border;
+use vidcut_project::model::CellShape;
+use vidcut_project::model::Clip;
+use vidcut_project::model::ClipRetime;
+use vidcut_project::model::ColorSpaceTransform;
+use vidcut_project::model::Composition;
+use vidcut_project::model::Ease;
+use vidcut_project::model::Effect;
+use vidcut_project::model::EffectKind;
+use vidcut_project::model::EffectMask;
+use vidcut_project::model::EffectMaskShape;
+use vidcut_project::model::EffectValue;
+use vidcut_project::model::FilmGrain;
+use vidcut_project::model::FindValues;
+use vidcut_project::model::GaussianBlur;
+use vidcut_project::model::Glow;
+use vidcut_project::model::GlowAlpha;
+use vidcut_project::model::GlowFraming;
+use vidcut_project::model::GlowOutput;
+use vidcut_project::model::GrainComposite;
+use vidcut_project::model::GrainPreset;
+use vidcut_project::model::MosaicBlur;
+use vidcut_project::model::Node;
+use vidcut_project::model::Project;
+use vidcut_project::model::Speed;
+use vidcut_project::model::Subject;
+use vidcut_project::model::ToolType;
+use vidcut_project::model::TransformGamma;
+use vidcut_project::model::TransformGamutMapping;
+use vidcut_project::model::TransformSpace;
+use vidcut_project::model::TransformToneMapping;
+use vidcut_project::model::Vignette;
+use vidcut_project::model::VignetteMode;
+use vidcut_project::model::VignetteShape;
 
 use super::controls::{
     Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, Wanted, drag,
@@ -1045,10 +1045,10 @@ pub(super) fn find_rows(
     (subject, side): (Subject, u32),
     find: &mut FindValues,
 ) {
-    let usual = vidcut_core::motion::Join::of(subject);
-    let sides = vidcut_core::analysis::SIDES;
+    let usual = vidcut_project::motion::Join::of(subject);
+    let sides = vidcut_project::analysis::SIDES;
     let pixels = (f64::from(sides.0), f64::from(sides.1));
-    let secs = (0.0, vidcut_core::motion::Join::MOST_SECS);
+    let secs = (0.0, vidcut_project::motion::Join::MOST_SECS);
     let share = (0.0, 1.0);
     let scores = usual.with(find);
     let (start, keep) = (f64::from(scores.start), f64::from(scores.keep));
@@ -1487,7 +1487,7 @@ pub(in crate::gui) fn node_effect_controls(
     (stored, effect): (Option<&Effect>, &Effect),
     frame: i64,
     can_key: bool,
-    timeline: vidcut_core::model::TimelineSpace,
+    timeline: vidcut_project::model::TimelineSpace,
 ) -> Vec<NodeEffectAct> {
     let mut out = Vec::new();
     let shown = effect.adopted(frame as f64);
@@ -1741,7 +1741,7 @@ pub(super) fn speed_section(
     let rate = paced[0].rate;
     let frozen = speed == 0.0;
     let ids: Vec<String> = paced.iter().map(|c| c.id.clone()).collect();
-    let count = vidcut_core::ops::linked::leads(p, &ids).len();
+    let count = vidcut_edit::ops::linked::leads(p, &ids).len();
     let turned = paced.iter().any(|c| c.shown.0 <= 0.0);
     let sped = paced
         .iter()
@@ -1789,7 +1789,7 @@ pub(super) fn speed_section(
         ui.end_row();
         let eases = p
             .clip(&paced[0].id)
-            .and_then(|c| vidcut_core::ops::speed::section_eases(c, paced[0].at));
+            .and_then(|c| vidcut_edit::ops::speed::section_eases(c, paced[0].at));
         if let Some((now, options)) = eases {
             label(ui, "Ease", !now.is_linear());
             ui.add_enabled_ui(options.len() > 1, |ui| {

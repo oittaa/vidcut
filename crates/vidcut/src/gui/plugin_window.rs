@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use serde_json::json;
 use vidcut_av::plugins::{EditorPoll, HostedPlugin};
-use vidcut_core::model::{AudioPlugin, Insert, PluginFormat, Project};
-use vidcut_core::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
-use vidcut_core::preferences::AudioPluginPrefs;
+use vidcut_project::model::{AudioPlugin, Insert, PluginFormat, Project};
+use vidcut_project::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
+use vidcut_project::preferences::AudioPluginPrefs;
 
 use super::inserts::CopiedEffect;
 use super::theme;

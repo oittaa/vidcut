@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
-use vidcut_core::model::{Clip, Media, Project, RenderRange};
-use vidcut_core::ops::clip_filter;
-use vidcut_core::render::VideoPiece;
-use vidcut_core::request::{ClipLabel, Page};
+use vidcut_edit::ops::clip_filter;
+use vidcut_edit::request::{ClipLabel, Page};
+use vidcut_plan::render::VideoPiece;
+use vidcut_project::model::{Clip, Media, Project, RenderRange};
 
 use super::color_groups::group_items;
 use super::theme;
@@ -163,11 +163,11 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
         let lut = m.input_lut_in(&p.settings);
         bytes.extend(crate::thumbcache::look(m, lut).as_bytes());
     }
-    vidcut_core::fingerprint::short_digest(&bytes)
+    vidcut_project::fingerprint::short_digest(&bytes)
 }
 
 pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    vidcut_core::ops::index::source_timecode(p, c, frame)
+    vidcut_edit::ops::index::source_timecode(p, c, frame)
 }
 
 fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
@@ -211,7 +211,7 @@ impl Workspace {
         let Some(project) = self.project_shared() else {
             return;
         };
-        let export = self.effects_page.page == vidcut_core::request::Page::Export;
+        let export = self.effects_page.page == vidcut_edit::request::Page::Export;
         let filtered = !export || self.export.render.as_ref().is_some_and(|d| d.per_clip);
         let now = crate::when::now_ms();
         let strip = match self.export.strip.take() {
@@ -455,7 +455,7 @@ impl Workspace {
         kept.want(&key, || {
             let piece = t
                 .piece
-                .get_or_init(|| vidcut_core::render::graded_frame(p, &t.clip, t.start).ok());
+                .get_or_init(|| vidcut_plan::render::graded_frame(p, &t.clip, t.start).ok());
             Some(kept.clip_job(p, m, piece.clone()?, &key, width))
         })
     }
@@ -594,7 +594,7 @@ enum Mark {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{GradeVersion, GradeVersions, MediaInfo, Settings};
+    use vidcut_project::model::{GradeVersion, GradeVersions, MediaInfo, Settings};
 
     #[test]
     fn number_outline_distinguishes_ungraded_single_and_multi_version() {
@@ -629,7 +629,7 @@ mod tests {
                 name: name.into(),
                 ..Default::default()
             })
-            .map(|v| vidcut_core::model::Copied::new(v, p.fps()))
+            .map(|v| vidcut_project::model::Copied::new(v, p.fps()))
             .into();
         p.media.push(m);
         let mut c: Clip = serde_json::from_value(json!({

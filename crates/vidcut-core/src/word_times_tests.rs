@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::retime::{Spoken, word_starts};
-use crate::subtitles::{fill_times, parse};
 use crate::test_support::Fixture;
-use crate::time::Rational;
-use crate::transcript::{Layout, Said, Speech, Timing, Word, cues};
+use vidcut_project::retime::{Spoken, word_starts};
+use vidcut_project::subtitles::{fill_times, parse};
+use vidcut_project::time::Rational;
+use vidcut_project::transcript::{Layout, Said, Speech, Timing, Word, cues};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })

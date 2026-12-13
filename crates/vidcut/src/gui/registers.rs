@@ -1,7 +1,7 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::registers::RegisterScope;
-use vidcut_core::request::{Page, PasteKeyTiming};
+use vidcut_edit::registers::RegisterScope;
+use vidcut_edit::request::{Page, PasteKeyTiming};
 
 use super::dialog;
 use super::workspace::{Workspace, dim};

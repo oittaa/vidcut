@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use vidcut_core::export::color::Abilities;
-use vidcut_core::export::{
+use vidcut_project::export::color::Abilities;
+use vidcut_project::export::{
     AudioCodec, AudioSettings, EncoderChoice, FirstPass, Multipass, VideoCodec, VideoSettings,
 };
 
@@ -14,8 +14,8 @@ pub struct VideoEncoder {
     pub pixel: format::Pixel,
     pub device: Option<String>,
     pub options: Vec<(String, String)>,
-    pub hdr: Option<vidcut_core::model::Hdr>,
-    pub output_space: vidcut_core::model::TimelineSpace,
+    pub hdr: Option<vidcut_project::model::Hdr>,
+    pub output_space: vidcut_project::model::TimelineSpace,
     pub passes: Passes,
     pub metadata: crate::hdr::Static,
     pub dynamic: crate::hdr::Dynamic,
@@ -45,14 +45,14 @@ impl Chosen {
 }
 
 pub fn hdr_metadata(v: &VideoSettings) -> (crate::hdr::Static, crate::hdr::Dynamic) {
-    use vidcut_core::export::{HdrMetadata, metadata};
+    use vidcut_project::export::{HdrMetadata, metadata};
     let Some(transfer) = v.hdr.transfer() else {
         return Default::default();
     };
     if v.hdr_metadata == HdrMetadata::None {
         return Default::default();
     }
-    let pq = transfer == vidcut_core::model::Hdr::Pq;
+    let pq = transfer == vidcut_project::model::Hdr::Pq;
     let dynamic = crate::hdr::Dynamic {
         hdr10plus: pq && v.hdr_metadata.hdr10plus(),
         dolby_vision: v.hdr_metadata.dolby_vision(),
@@ -70,7 +70,7 @@ pub fn hdr_metadata(v: &VideoSettings) -> (crate::hdr::Static, crate::hdr::Dynam
             .and_then(|l| metadata::parse_light(l).ok()),
     };
     if pq && dynamic.dolby_vision && stat.mastering.is_none() {
-        stat.mastering = Some(vidcut_core::model::MasteringDisplay {
+        stat.mastering = Some(vidcut_project::model::MasteringDisplay {
             primaries: [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
             white: [0.3127, 0.3290],
             min_nits: 0.0001,
@@ -495,7 +495,7 @@ fn video_encoder(
         device: status.device.clone(),
         options,
         hdr: v.hdr.transfer(),
-        output_space: vidcut_core::model::TimelineSpace::from_hdr(v.hdr.transfer()),
+        output_space: vidcut_project::model::TimelineSpace::from_hdr(v.hdr.transfer()),
         passes,
         metadata,
         dynamic,
@@ -525,7 +525,7 @@ fn nvenc_options(
     }
     let lookahead = v
         .lookahead
-        .unwrap_or(vidcut_core::export::DEFAULT_LOOKAHEAD);
+        .unwrap_or(vidcut_project::export::DEFAULT_LOOKAHEAD);
     if lookahead > 0 {
         options.push(opt("rc-lookahead", lookahead));
     }
@@ -650,7 +650,7 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
         if !metadata.is_empty() || dynamic.hdr10plus || dynamic.dolby_vision {
             params += ":repeat-headers=1";
         }
-        if v.hdr.transfer() == Some(vidcut_core::model::Hdr::Pq) {
+        if v.hdr.transfer() == Some(vidcut_project::model::Hdr::Pq) {
             params += ":hdr10-opt=1";
         }
         if dynamic.dolby_vision {
@@ -833,7 +833,7 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
         device: None,
         options,
         hdr: v.hdr.transfer(),
-        output_space: vidcut_core::model::TimelineSpace::from_hdr(v.hdr.transfer()),
+        output_space: vidcut_project::model::TimelineSpace::from_hdr(v.hdr.transfer()),
         passes: passes(v, name, ffmpeg::codec::version())?,
         metadata,
         dynamic,
@@ -848,25 +848,25 @@ pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<Audi
         AudioCodec::Aac => (
             "aac",
             Sample::F32(Planar),
-            Some(vidcut_core::export::AAC_BITRATE / 1000),
+            Some(vidcut_project::export::AAC_BITRATE / 1000),
         ),
         AudioCodec::Opus => match crate::parts::first(&crate::parts::OPUS) {
             Some("opus") => (
                 "opus",
                 Sample::F32(Planar),
-                Some(vidcut_core::export::OPUS_BITRATE / 1000),
+                Some(vidcut_project::export::OPUS_BITRATE / 1000),
             ),
             Some(_) => (
                 "libopus",
                 Sample::F32(Packed),
-                Some(vidcut_core::export::OPUS_BITRATE / 1000),
+                Some(vidcut_project::export::OPUS_BITRATE / 1000),
             ),
             None => return Err(crate::parts::part_missing(&crate::parts::OPUS)),
         },
         AudioCodec::Mp3 => (
             "libmp3lame",
             Sample::F32(Planar),
-            Some(vidcut_core::export::MP3_BITRATE / 1000),
+            Some(vidcut_project::export::MP3_BITRATE / 1000),
         ),
         AudioCodec::Flac => ("flac", Sample::I32(Packed), None),
         AudioCodec::PcmS16 => ("pcm_s16le", Sample::I16(Packed), None),
@@ -1368,7 +1368,7 @@ fn try_gpu(
         device: device.map(String::from),
         options: Vec::new(),
         hdr: None,
-        output_space: vidcut_core::model::TimelineSpace::Sdr,
+        output_space: vidcut_project::model::TimelineSpace::Sdr,
         passes: Passes::One,
         metadata: Default::default(),
         dynamic: Default::default(),
@@ -1565,7 +1565,7 @@ mod tests {
     use crate::ffmpeg::codec::Flags;
     use crate::ffmpeg::format::Pixel;
     use crate::hw::Kind;
-    use vidcut_core::export::{EncoderChoice, FirstPass, VideoCodec, VideoSettings};
+    use vidcut_project::export::{EncoderChoice, FirstPass, VideoCodec, VideoSettings};
 
     fn av1_at_a_bitrate() -> VideoSettings {
         let mut v = VideoSettings::new(VideoCodec::Av1, EncoderChoice::Cpu);
@@ -1651,7 +1651,7 @@ mod tests {
             device: None,
             options: vec![("preset".into(), "medium".into())],
             hdr: None,
-            output_space: vidcut_core::model::TimelineSpace::Sdr,
+            output_space: vidcut_project::model::TimelineSpace::Sdr,
             passes: Passes::One,
             metadata: Default::default(),
             dynamic: Default::default(),

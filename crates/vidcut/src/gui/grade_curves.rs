@@ -4,12 +4,12 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use vidcut_av::screen::{CURVE_HIST_BINS, CurveHistogramBins};
-use vidcut_core::curves;
-use vidcut_core::model::{
+use vidcut_edit::request::{CurveEdit, CurveHistogram, CurveMode, SoftClipEdit};
+use vidcut_project::curves;
+use vidcut_project::model::{
     CustomCurveHandles, CustomCurves, FULL_INTENSITY, HslCurve, MOST_CURVE_POINTS, NEUTRAL_CURVE,
     SoftClip,
 };
-use vidcut_core::request::{CurveEdit, CurveHistogram, CurveMode, SoftClipEdit};
 
 const EDITOR: f32 = 240.0;
 

@@ -1,12 +1,12 @@
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiBuilder, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
-use vidcut_core::equalizer::track as equalizer;
-use vidcut_core::model::{
+use vidcut_edit::ops::inserts::INSERTS_MOST;
+use vidcut_project::equalizer::track as equalizer;
+use vidcut_project::model::{
     AudioPlugin, Bus, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
     Sidechain, TrackDynamics, TrackEqualizer, TrackView,
 };
-use vidcut_core::ops::inserts::INSERTS_MOST;
 
 use super::theme;
 use super::track_leveler::ON;
@@ -103,12 +103,12 @@ fn dynamics_request(
     if let Some(p) = p {
         let valid = match bus {
             false => {
-                vidcut_core::dynamics::checked_source(p, target, to.sidechain.source.as_deref())
+                vidcut_project::dynamics::checked_source(p, target, to.sidechain.source.as_deref())
                     .is_ok()
             }
             true => {
                 let mut buses = p.buses().into_owned();
-                let ok = vidcut_core::dynamics::checked_bus_source(
+                let ok = vidcut_project::dynamics::checked_bus_source(
                     p,
                     &buses,
                     target,
@@ -117,7 +117,7 @@ fn dynamics_request(
                 .is_ok();
                 if ok && let Some(i) = Bus::position(&buses, target) {
                     buses[i].dynamics = Some(to.clone());
-                    vidcut_core::ops::buses::order(&buses).is_some()
+                    vidcut_edit::ops::buses::order(&buses).is_some()
                 } else {
                     ok
                 }
@@ -295,7 +295,7 @@ impl<'a> StripInserts<'a> {
     }
 
     fn takes(&self, e: InsertEffect) -> bool {
-        e != InsertEffect::Reverb || self.channels <= vidcut_core::reverb::MOST_CHANNELS
+        e != InsertEffect::Reverb || self.channels <= vidcut_project::reverb::MOST_CHANNELS
     }
 }
 
@@ -678,7 +678,7 @@ impl Workspace {
 mod tests {
     use super::Copied;
     use serde_json::json;
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind, Tracks,
     };
 
@@ -688,14 +688,14 @@ mod tests {
         p.tracks.push(Track::new("A1", TrackKind::Audio));
         p.tracks.push(Track::new("A2", TrackKind::Audio));
         let mut src = Track::new("A1", TrackKind::Audio);
-        src.dynamics = Some(vidcut_core::dynamics::first());
+        src.dynamics = Some(vidcut_project::dynamics::first());
         let mut dst = Track::new("A2", TrackKind::Audio);
         dst.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
                 on: true,
                 source: Some("A1".into()),
             },
-            ..vidcut_core::dynamics::first()
+            ..vidcut_project::dynamics::first()
         });
         let req = Copied::of_track(Tracks::from(vec![src]).at(0))
             .track_request(Some(&p), Tracks::from(vec![dst]).at(0))
@@ -717,7 +717,7 @@ mod tests {
                 on: true,
                 source: Some("A2".into()),
             },
-            ..vidcut_core::dynamics::first()
+            ..vidcut_project::dynamics::first()
         });
         let dst = Track::new("A2", TrackKind::Audio);
         let req = Copied::of_track(Tracks::from(vec![src]).at(0))
@@ -741,7 +741,7 @@ mod tests {
                 on: true,
                 source: Some("B1".into()),
             },
-            ..vidcut_core::dynamics::first()
+            ..vidcut_project::dynamics::first()
         });
         let mut tl = p.new_timeline("Timeline 1".into(), String::new());
         tl.buses = Some(vec![b1, b2.clone(), b3.clone()]);
@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn paste_to_selected_batches_selected_tracks_and_skips_buses() {
         let mut p = Project::new(Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn paste_to_selected_batches_selected_buses_and_skips_tracks() {
         let mut p = Project::new(Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         let mut b1 = Bus::first();
         b1.volume_db = -3.5;
         let b2 = Bus::new(2, TrackFormat::Stereo);

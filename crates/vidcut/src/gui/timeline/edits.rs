@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use vidcut_core::model::Project;
-use vidcut_core::ops::{self, Edge};
+use vidcut_edit::ops::{self, Edge};
+use vidcut_project::model::Project;
 
 use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};
 
@@ -31,7 +31,7 @@ impl Ripple {
         }
     }
 
-    fn trim(self, p: &mut Project, id: &str, edge: Edge, by: i64) -> vidcut_core::Result<()> {
+    fn trim(self, p: &mut Project, id: &str, edge: Edge, by: i64) -> vidcut_project::Result<()> {
         match self {
             Self::Setting => ops::trim(p, id, edge, by, None),
             Self::Off => ops::trim(p, id, edge, by, Some(false)),
@@ -128,7 +128,7 @@ impl Cut {
         by: i64,
         alone: bool,
         ripple: Ripple,
-    ) -> vidcut_core::Result<()> {
+    ) -> vidcut_project::Result<()> {
         if let Some(c) = self.as_trim(ripple) {
             return c.apply(p, by, alone, ripple);
         }
@@ -201,9 +201,9 @@ impl Plan {
         edits: &[EditSel],
         lead: EditSel,
         alone: bool,
-    ) -> vidcut_core::Result<Self> {
+    ) -> vidcut_project::Result<Self> {
         let resolved = |e: &EditSel| {
-            Cut::of(p, e).ok_or_else(|| vidcut_core::Error::not_found("no clip at the edit"))
+            Cut::of(p, e).ok_or_else(|| vidcut_project::Error::not_found("no clip at the edit"))
         };
         let first = resolved(&lead)?;
         let mut cuts = Vec::new();
@@ -211,7 +211,7 @@ impl Plan {
         for e in edits {
             let c = resolved(e)?;
             if c.rolls() != first.rolls() && !c.by_gap() && !first.by_gap() {
-                return Err(vidcut_core::Error::usage(
+                return Err(vidcut_project::Error::usage(
                     "a roll and a trim cannot move together",
                 ));
             }
@@ -300,7 +300,7 @@ pub fn applied(
     trims: &[Trim],
     alone: bool,
     ripple: Ripple,
-) -> vidcut_core::Result<Project> {
+) -> vidcut_project::Result<Project> {
     let mut q = p.clone();
     apply_all(&mut q, trims, alone, ripple)?;
     Ok(q)
@@ -334,7 +334,7 @@ pub fn apply_all(
     trims: &[Trim],
     alone: bool,
     ripple: Ripple,
-) -> vidcut_core::Result<()> {
+) -> vidcut_project::Result<()> {
     let Some(groups) = frames(trims, ripple) else {
         for (_, c, by) in trims {
             c.apply(p, *by, alone, ripple)?;

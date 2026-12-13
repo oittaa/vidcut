@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
 use serde_json::json;
-use vidcut_core::automation::{Automation, Param, Point};
-use vidcut_core::model::{Project, Vca};
-use vidcut_core::ops::automation::{
+use vidcut_edit::ops::automation::{
     Lift, VCA_PARAMS, shift_range, trimmed_points, vca_own_value, vca_value_at, with_drawn_points,
 };
-use vidcut_core::request::AutomationRow;
+use vidcut_edit::request::AutomationRow;
+use vidcut_project::automation::{Automation, Param, Point};
+use vidcut_project::model::{Project, Vca};
 
 use super::dialog;
 use super::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text, own_fader, shown_fader};
@@ -477,7 +477,7 @@ impl Workspace {
                     ui.put(
                         fader_rect,
                         Number::new(&mut value)
-                            .range(vidcut_core::fader::FADER)
+                            .range(vidcut_project::fader::FADER)
                             .speed(0.1)
                             .custom_formatter(|val, _| fader_text(val))
                             .custom_parser(|text| {

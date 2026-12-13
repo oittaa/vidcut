@@ -2,9 +2,9 @@ use std::path::Path;
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
-use vidcut_core::analysis::{AudioLevels, Loudness, PictureStats, SoundEnvelope, SoundMatch};
-use vidcut_core::loudness::Meter;
-use vidcut_core::render::RenderPlan;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats, SoundEnvelope, SoundMatch};
+use vidcut_project::loudness::Meter;
 
 use crate::decode::{Decoder, decode_stream};
 use crate::error::{Context, Error, Result};

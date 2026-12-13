@@ -5,7 +5,7 @@ use super::params::chroma_site;
 use super::{Gpu, Slot};
 use crate::ffmpeg::{format, frame};
 use crate::player::{Layout, Picture};
-use vidcut_core::model::TimelineSpace;
+use vidcut_project::model::TimelineSpace;
 
 pub(super) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     crate::compute::pipeline(

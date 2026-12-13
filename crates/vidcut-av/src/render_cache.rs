@@ -4,10 +4,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use vidcut_core::disk_cache::{KEYS, MADE};
-use vidcut_core::preferences::CacheCodec;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render_cache::{FILE, Key, name_of, write_keys};
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render_cache::{FILE, Key, name_of, write_keys};
+use vidcut_project::disk_cache::{KEYS, MADE};
+use vidcut_project::preferences::CacheCodec;
 
 use crate::decode::Input;
 use crate::error::{Error, Result};
@@ -72,7 +72,7 @@ pub fn write(
     std::fs::create_dir_all(dir)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dir.display())))?;
     let dest = dir.join(format!("{}.{FILE}", name_of(keys)));
-    let (part, file) = vidcut_core::temp::file(&dest)
+    let (part, file) = vidcut_project::temp::file(&dest)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest.display())))?;
     drop(file);
     let mut errors = Vec::new();
@@ -94,7 +94,7 @@ pub fn write(
                         let _ = std::fs::remove_file(dest.with_extension(KEYS));
                         Error::Invalid(format!("writing the names of {}: {e}", dest.display()))
                     })?;
-                if !vidcut_core::disk_cache::added(&dest) {
+                if !vidcut_project::disk_cache::added(&dest) {
                     let _ = std::fs::remove_file(dest.with_extension(KEYS));
                     let _ = std::fs::remove_file(dest.with_extension(MADE));
                     return Err(Error::Invalid(
@@ -136,7 +136,7 @@ fn write_made(file: &Path, made: Vec<Origins>) -> std::io::Result<()> {
             .collect(),
     };
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
-    vidcut_core::temp::write(&file.with_extension(MADE), &bytes)
+    vidcut_project::temp::write(&file.with_extension(MADE), &bytes)
 }
 
 pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {

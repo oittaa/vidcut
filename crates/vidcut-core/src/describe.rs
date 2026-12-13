@@ -1,7 +1,7 @@
 use serde_json::Value;
 
-use crate::model::{Compound, GeneratorKind, Media, Project};
-use crate::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
+use vidcut_project::model::{Compound, GeneratorKind, Media, Project};
+use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
 
@@ -50,7 +50,7 @@ pub fn describe_at(
         "media.marks.set" if params["timeline"].is_string() => {
             let marks = params["timeline"].as_str().and_then(|q| {
                 let p = project?;
-                let id = crate::ops::timelines::find(p, q).ok()?;
+                let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
                 p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.marks)
             });
             d.marks_set(format!("Source marks of {}", d.source_name()), marks, None)
@@ -313,7 +313,7 @@ pub fn describe_at(
             d.clips("clips"),
             match d.params["speed"].as_f64() {
                 Some(0.0) => "a freeze frame".to_string(),
-                Some(x) => format!("{}%", crate::model::Speed::percent(x)),
+                Some(x) => format!("{}%", vidcut_project::model::Speed::percent(x)),
                 None => "?".to_string(),
             }
         ),
@@ -323,8 +323,8 @@ pub fn describe_at(
             d.clips("clips"),
             d.time("at"),
             match d.params["speed"].as_f64() {
-                Some(x) if crate::model::Speed::freezes(x) => "a freeze frame".to_string(),
-                Some(x) => format!("{}%", crate::model::Speed::percent(x)),
+                Some(x) if vidcut_project::model::Speed::freezes(x) => "a freeze frame".to_string(),
+                Some(x) => format!("{}%", vidcut_project::model::Speed::percent(x)),
                 None => "?".to_string(),
             }
         ),
@@ -1338,7 +1338,7 @@ fn compact(params: &Value) -> String {
 }
 
 fn quoted(text: &str) -> String {
-    let plain = crate::cue_text::plain(text).replace('\n', " ");
+    let plain = vidcut_project::cue_text::plain(text).replace('\n', " ");
     let short: String = plain.chars().take(40).collect();
     if short.len() < plain.len() {
         format!("\u{201c}{}\u{2026}\u{201d}", short.trim_end())
@@ -1486,7 +1486,7 @@ impl Words<'_> {
         let name = |id: &String| {
             (self.project)
                 .and_then(|p| {
-                    crate::ops::timelines::find(p, id)
+                    vidcut_edit::ops::timelines::find(p, id)
                         .ok()
                         .and_then(|t| p.find_timeline(&t).map(|t| t.name.clone()))
                 })
@@ -1529,7 +1529,7 @@ impl Words<'_> {
             },
             None => p.cue(id).map_or_else(
                 || id.to_string(),
-                |q| quoted(&crate::cue_text::plain(&q.text).replace('\n', " ")),
+                |q| quoted(&vidcut_project::cue_text::plain(&q.text).replace('\n', " ")),
             ),
         }
     }
@@ -1698,13 +1698,14 @@ impl Words<'_> {
 
     fn pooled_compound(&self) -> Option<&Compound> {
         let p = self.project?;
-        let id = crate::ops::compound::pooled_id(p, self.params["compound"].as_str()?).ok()?;
+        let id =
+            vidcut_edit::ops::compound::pooled_id(p, self.params["compound"].as_str()?).ok()?;
         p.pooled_compound(&id)
     }
 
     fn source_name(&self) -> String {
         if self.params["adjustment"].as_bool() == Some(true) {
-            return crate::model::Clip::ADJUSTMENT_CLIP.to_string();
+            return vidcut_project::model::Clip::ADJUSTMENT_CLIP.to_string();
         }
         if let Some(q) = self.params["timeline"].as_str() {
             return self
@@ -1723,9 +1724,9 @@ impl Words<'_> {
         }
         let made = serde_json::from_value::<GeneratorKind>(self.params["generator"].clone())
             .ok()
-            .and_then(|kind| crate::ops::generators::made(kind, &Default::default()).ok());
+            .and_then(|kind| vidcut_edit::ops::generators::made(kind, &Default::default()).ok());
         match made {
-            Some(g) => crate::generators::name(&g).to_string(),
+            Some(g) => vidcut_project::generators::name(&g).to_string(),
             None => self.media("media"),
         }
     }
@@ -1806,7 +1807,7 @@ impl Words<'_> {
 
     fn by(&self) -> String {
         let n = match &self.params["by"] {
-            Value::String(s) => match (crate::time::TimeSpec::parse(s), self.project) {
+            Value::String(s) => match (vidcut_project::time::TimeSpec::parse(s), self.project) {
                 (Ok(t), Some(p)) => p.time_context(None).duration(&t).ok(),
                 _ => return format!("by {s}"),
             },
@@ -1820,8 +1821,8 @@ impl Words<'_> {
     }
 
     fn effect_name(&self) -> &'static str {
-        serde_json::from_value::<crate::model::EffectType>(self.params["kind"].clone())
-            .map_or("an effect", crate::model::EffectType::name)
+        serde_json::from_value::<vidcut_project::model::EffectType>(self.params["kind"].clone())
+            .map_or("an effect", vidcut_project::model::EffectType::name)
     }
 
     fn effect(&self) -> u64 {
@@ -1979,8 +1980,8 @@ fn param_title(params: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::describe_at;
-    use crate::model::{Project, Settings};
     use serde_json::json;
+    use vidcut_project::model::{Project, Settings};
 
     #[test]
     fn media_marks_describe_names_timeline_target() {

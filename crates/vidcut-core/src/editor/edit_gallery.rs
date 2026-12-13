@@ -1,9 +1,9 @@
 use serde_json::Value;
 
-use crate::error::Result;
-use crate::model::{PowerGrades, Project};
-use crate::ops;
-use crate::request::Request;
+use vidcut_edit::ops;
+use vidcut_edit::request::Request;
+use vidcut_project::error::Result;
+use vidcut_project::model::{PowerGrades, Project};
 
 use super::Env;
 

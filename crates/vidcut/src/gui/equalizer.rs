@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::equalizer::{self, Curve, FREQUENCY, GAIN, Q, kinds, label, response_db};
-use vidcut_core::model::{EqBand, EqKind, Equalizer, Project, TrackEqualizer};
+use vidcut_project::equalizer::{self, Curve, FREQUENCY, GAIN, Q, kinds, label, response_db};
+use vidcut_project::model::{EqBand, EqKind, Equalizer, Project, TrackEqualizer};
 
 use super::inspector::switched_fold;
 use super::theme;
@@ -404,7 +404,7 @@ mod tests {
         let copied = CopiedEqualizer::Clip(clip_eq.clone());
         assert_eq!(copied.for_clip(), clip_eq);
         let payload = full_clip(&copied.for_clip());
-        let set: vidcut_core::request::EqualizerSet = serde_json::from_value(payload).unwrap();
+        let set: vidcut_edit::request::EqualizerSet = serde_json::from_value(payload).unwrap();
         assert!(equalizer::check(&set).is_ok());
 
         let tr = copied.for_track(&equalizer::track::first());

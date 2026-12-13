@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
-use vidcut_core::model::NoiseReduction;
-use vidcut_core::noise_reduction::{ATTACK_TO_RISE, NOISE_RISE_DB, gain_of};
+use vidcut_project::model::NoiseReduction;
+use vidcut_project::noise_reduction::{ATTACK_TO_RISE, NOISE_RISE_DB, gain_of};
 
 use crate::error::Result;
 
@@ -280,7 +280,7 @@ mod tests {
     }
 
     fn first() -> NoiseReduction {
-        vidcut_core::noise_reduction::first()
+        vidcut_project::noise_reduction::first()
     }
 
     #[test]

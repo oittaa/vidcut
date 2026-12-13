@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::time::Instant;
 
-use vidcut_core::analysis::{WindowFlow, WindowLook};
-use vidcut_core::model::WindowFind;
-use vidcut_core::render::RenderPlan;
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::analysis::{WindowFlow, WindowLook};
+use vidcut_project::model::WindowFind;
 
-use vidcut_core::stabilize::{inverse, times};
+use vidcut_project::stabilize::{inverse, times};
 
 use super::{
     Fit, Gray, INLIER, Matrix, Pairs, Region, SAME, Seen, fitted, gpu, pairs_from, pyramid,

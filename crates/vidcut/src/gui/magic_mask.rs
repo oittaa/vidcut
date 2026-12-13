@@ -5,13 +5,13 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::ops::grade_masks::time_at;
+use vidcut_edit::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS};
+use vidcut_edit::request::{Envelope, GradePalette, Page, Request};
+use vidcut_project::model::{
     Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
 };
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::ops::grade_masks::time_at;
-use vidcut_core::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS};
-use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 
 use super::inspector::Wanted;
 use super::theme;

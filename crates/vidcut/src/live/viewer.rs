@@ -5,34 +5,34 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::channel;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Request;
-use vidcut_core::Response;
-use vidcut_core::Result;
 use vidcut_core::editor::compound_context;
 use vidcut_core::editor::media_context;
 use vidcut_core::editor::resolve_any_clip;
 use vidcut_core::editor::resolve_clip;
 use vidcut_core::editor::resolve_cue;
 use vidcut_core::editor::source_context;
-use vidcut_core::model::Generator;
-use vidcut_core::model::GeneratorKind;
-use vidcut_core::model::Marks;
-use vidcut_core::ops::Edge;
-use vidcut_core::ops::filmstrip;
-use vidcut_core::ops::match_frame;
-use vidcut_core::render;
-use vidcut_core::request::GeneratorSettings;
-use vidcut_core::request::OneOrMany;
-use vidcut_core::request::TimecodeDisplay;
-use vidcut_core::request::TrimEdge;
-use vidcut_core::request::ViewerMode;
-use vidcut_core::time::DurationSpec;
-use vidcut_core::time::Rational;
-use vidcut_core::time::TimeContext;
-use vidcut_core::time::TimeSpec;
-use vidcut_core::time::format_timecode;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_edit::Response;
+use vidcut_edit::ops::Edge;
+use vidcut_edit::ops::filmstrip;
+use vidcut_edit::ops::match_frame;
+use vidcut_edit::request::GeneratorSettings;
+use vidcut_edit::request::OneOrMany;
+use vidcut_edit::request::TimecodeDisplay;
+use vidcut_edit::request::TrimEdge;
+use vidcut_edit::request::ViewerMode;
+use vidcut_plan::render;
+use vidcut_project::Error;
+use vidcut_project::Result;
+use vidcut_project::model::Generator;
+use vidcut_project::model::GeneratorKind;
+use vidcut_project::model::Marks;
+use vidcut_project::time::DurationSpec;
+use vidcut_project::time::Rational;
+use vidcut_project::time::TimeContext;
+use vidcut_project::time::TimeSpec;
+use vidcut_project::time::format_timecode;
 
 use super::helpers::*;
 use super::player;
@@ -64,7 +64,7 @@ impl Live {
             let list = all.as_deref().unwrap_or(&[]);
             let tape = render::tape(p, list).map(|(_, e)| e).unwrap_or_default();
             self.tape = Arc::new(tape);
-            self.source_grid = Arc::new(vidcut_core::multicam::source_grid(p, list));
+            self.source_grid = Arc::new(vidcut_edit::multicam::source_grid(p, list));
             self.source_cache = Some(SourceCache {
                 project: project.clone(),
                 pool: self.pool.clone(),
@@ -83,7 +83,7 @@ impl Live {
             }
         }
         if let Some(g) = &mut self.source_generator {
-            g.frames = vidcut_core::ops::titles::default_length(p);
+            g.frames = vidcut_edit::ops::titles::default_length(p);
             g.marks.mark_in = g.marks.mark_in.filter(|&i| i < g.frames);
             g.marks.mark_out = g.marks.mark_out.filter(|&o| o <= g.frames);
         }
@@ -201,7 +201,7 @@ impl Live {
         };
         let source_subs = match &want {
             SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
-                vidcut_core::ops::nested::shown_subtitles_of(p, id)
+                vidcut_edit::ops::nested::shown_subtitles_of(p, id)
                     .map(|(style, cues)| vidcut_av::player::SubtitleView { style, cues })
             }
             _ => None,
@@ -419,7 +419,7 @@ impl Live {
             let k = p
                 .compound(tid)
                 .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
-            let to = |x: i64| vidcut_core::time::rescale(x, p.fps(), k.fps);
+            let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.fps);
             let whole = Marks {
                 mark_in: Some(to(lo)),
                 mark_out: Some(to(hi)),
@@ -432,7 +432,7 @@ impl Live {
                 )));
             }
             let first_at = |f: i64| {
-                let b = vidcut_core::time::rescale(f, k.fps, p.fps());
+                let b = vidcut_project::time::rescale(f, k.fps, p.fps());
                 (b - 2..=b + 2).find(|&x| to(x) >= f).unwrap_or(b)
             };
             (
@@ -716,7 +716,7 @@ impl Live {
     pub(super) fn pick_angle(&mut self, angle: Option<&str>) -> Result<()> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let grid = vidcut_core::multicam::source_grid(p, &self.pool.media(p));
+        let grid = vidcut_edit::multicam::source_grid(p, &self.pool.media(p));
         if let Some(a) = angle {
             if grid.camera_of(a).is_none() {
                 return Err(Error::invalid(format!("{a} is not in this bin")));
@@ -827,14 +827,14 @@ impl Live {
         if let Some(tid) = c
             .compound
             .as_deref()
-            .filter(|cid| vidcut_core::nesting::is_nested(p, cid))
+            .filter(|cid| vidcut_project::nesting::is_nested(p, cid))
         {
             let k = p
                 .compound(tid)
                 .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
             let marks = nested_timeline_marks(p, c, k);
             let mark_in = marks.mark_in.unwrap_or(0);
-            let lined = vidcut_core::time::rescale(c.source_at(playhead), p.fps(), k.fps);
+            let lined = vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.fps);
             let position = match at {
                 Some(t) => {
                     let base = vidcut_core::editor::timeline_context(p, tid, Some(lined))
@@ -1009,7 +1009,7 @@ impl Live {
             }
             return self.load_compound(k, at);
         }
-        let made = vidcut_core::ops::generators::source_of(generator, settings)?;
+        let made = vidcut_edit::ops::generators::source_of(generator, settings)?;
         match (generator.zip(made), media.is_empty()) {
             (Some(_), false) => Err(Error::usage("give media or generator, not both")),
             (Some((kind, made)), true) => self.load_generator(kind, made, settings, at),
@@ -1055,7 +1055,10 @@ impl Live {
         self.show_match(source)
     }
 
-    fn open_source_compound<'a>(&self, p: &'a Project) -> Option<&'a vidcut_core::model::Compound> {
+    fn open_source_compound<'a>(
+        &self,
+        p: &'a Project,
+    ) -> Option<&'a vidcut_project::model::Compound> {
         self.open_compound()
             .and_then(|k| p.pooled_compound(k))
             .or_else(|| {
@@ -1137,7 +1140,7 @@ impl Live {
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let id = vidcut_core::ops::compound::pooled_id(p, query)?;
+        let id = vidcut_edit::ops::compound::pooled_id(p, query)?;
         let k = p.pooled_compound(&id).expect("pooled_id finds it");
         let position = match at {
             Some(t) => {
@@ -1189,7 +1192,7 @@ impl Live {
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let id = vidcut_core::ops::timelines::find(p, query)?;
+        let id = vidcut_edit::ops::timelines::find(p, query)?;
         let key = format!("tl:{id}");
         let position = match at {
             Some(t) => {
@@ -1230,7 +1233,7 @@ impl Live {
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let frames = vidcut_core::ops::titles::default_length(p);
+        let frames = vidcut_edit::ops::titles::default_length(p);
         let marks = Marks::default();
         let position = match at {
             Some(t) => Some(source_context(p, frames, &marks, Some(0)).resolve_from(t, 0)?),
@@ -1320,7 +1323,7 @@ impl Live {
                 let marks = if self.multi_alone {
                     snapshot::source_entry(self.viewer, &self.tape, position)
                         .and_then(|e| Some((e, p.media(&e.media)?)))
-                        .map(|(e, m)| vidcut_core::model::Marks {
+                        .map(|(e, m)| vidcut_project::model::Marks {
                             mark_in: m.marks.mark_in.map(|i| e.start + p.tape_frame(m, i)),
                             mark_out: m.marks.mark_out.map(|o| e.start + p.tape_frame(m, o)),
                             audio: None,
@@ -1411,7 +1414,7 @@ impl Live {
         cues: Option<OneOrMany<String>>,
         media: Option<OneOrMany<String>>,
         (thumbnails, stills): (Option<OneOrMany<String>>, Option<OneOrMany<String>>),
-        ranges: Option<Vec<vidcut_core::time::RangeSpec>>,
+        ranges: Option<Vec<vidcut_project::time::RangeSpec>>,
     ) -> Result<()> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
@@ -1458,9 +1461,9 @@ impl Live {
                 let mut out = Vec::with_capacity(list.len());
                 for r in list {
                     let (a, b) = tc.range(&r)?;
-                    out.push(vidcut_core::request::FrameRange { start: a, end: b });
+                    out.push(vidcut_edit::request::FrameRange { start: a, end: b });
                 }
-                Ok::<_, Error>(vidcut_core::request::FrameRange::coalesce(out))
+                Ok::<_, Error>(vidcut_edit::request::FrameRange::coalesce(out))
             })
             .transpose()?;
         let clear_ranges = ranges.is_none() && (clips.is_some() || cues.is_some());
@@ -1544,7 +1547,7 @@ impl Live {
                 let png =
                     vidcut_av::export::still::png_rgba(image.width, image.height, &image.rgba)
                         .map_err(|e| Error::internal(e.to_string()))?;
-                vidcut_core::temp::write(&out, &png)
+                vidcut_project::temp::write(&out, &png)
                     .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
                 let mut r = state;
                 r.result = json!({
@@ -1578,7 +1581,7 @@ impl Live {
             .unwrap_or_else(|e| e.into_inner())
             .reading();
         let settings = self.project.as_ref().map(|o| &o.project().settings);
-        let target = settings.map_or(vidcut_core::loudness::TARGET, |s| s.target_loudness);
+        let target = settings.map_or(vidcut_project::loudness::TARGET, |s| s.target_loudness);
         let scale = settings.map(|s| s.loudness_scale).unwrap_or_default();
         let mut v = serde_json::to_value(reading).unwrap_or_default();
         v["absolute"] = json!(self.loudness_absolute);
@@ -1590,8 +1593,8 @@ impl Live {
     pub(super) fn grid_angles(&self) -> u32 {
         self.project.as_ref().map_or(0, |o| {
             let p = o.project();
-            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
-                .and_then(|c| vidcut_core::multicam::angle_count(p, c))
+            vidcut_edit::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| vidcut_edit::multicam::angle_count(p, c))
                 .unwrap_or(0)
         })
     }
@@ -1603,7 +1606,7 @@ impl Live {
     pub(super) fn held_now(&self) -> Option<String> {
         self.project.as_ref().and_then(|o| {
             let p = o.project();
-            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
+            vidcut_edit::multicam::multicam_at(p, self.player.position(TIMELINE))
                 .and_then(|c| c.compound.clone())
         })
     }
@@ -1693,7 +1696,7 @@ impl Live {
             (None, None, Some(t), Some(p)) => {
                 let own = t
                     .own
-                    .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
+                    .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
                 (own.fps, own.counts_drop_frame(), t.start_tc)
             }
             _ => (fps, drop, 0),

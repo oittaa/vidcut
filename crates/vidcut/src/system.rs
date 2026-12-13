@@ -54,7 +54,7 @@ pub fn gpus() -> Vec<Value> {
     }
 }
 
-pub fn disk(path: &std::path::Path) -> Option<vidcut_core::disk_cache::Disk> {
+pub fn disk(path: &std::path::Path) -> Option<vidcut_project::disk_cache::Disk> {
     let path = path.ancestors().find(|p| p.exists())?;
     #[cfg(unix)]
     {
@@ -67,7 +67,7 @@ pub fn disk(path: &std::path::Path) -> Option<vidcut_core::disk_cache::Disk> {
             return None;
         }
         let unit = s.f_frsize as u64;
-        Some(vidcut_core::disk_cache::Disk {
+        Some(vidcut_project::disk_cache::Disk {
             size: (s.f_blocks as u64).saturating_mul(unit),
             free: (s.f_bavail as u64).saturating_mul(unit),
         })
@@ -86,12 +86,12 @@ pub fn disk(path: &std::path::Path) -> Option<vidcut_core::disk_cache::Disk> {
                 std::ptr::null_mut(),
             )
         };
-        (ok != 0).then_some(vidcut_core::disk_cache::Disk { size, free })
+        (ok != 0).then_some(vidcut_project::disk_cache::Disk { size, free })
     }
 }
 
 pub fn network(path: &std::path::Path) -> bool {
-    vidcut_core::dirs::on_network(path)
+    vidcut_project::dirs::on_network(path)
 }
 
 #[cfg(windows)]

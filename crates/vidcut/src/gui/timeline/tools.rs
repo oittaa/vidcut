@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::{Value, json};
-use vidcut_core::analysis;
-use vidcut_core::model::{Project, TrackKind};
-use vidcut_core::ops::{self, Edge, furthest};
-use vidcut_core::request::{Detect, Page};
-use vidcut_core::shared::SharedVec;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops::{self, Edge, furthest};
+use vidcut_edit::request::{Detect, Page};
+use vidcut_project::analysis;
+use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::shared::SharedVec;
+use vidcut_project::shortcuts::Action;
 
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side, TrackRef};
@@ -422,7 +422,7 @@ pub fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     }
 }
 
-pub fn first_clip<'a>(p: &'a Project, ids: &[String]) -> Option<&'a vidcut_core::model::Clip> {
+pub fn first_clip<'a>(p: &'a Project, ids: &[String]) -> Option<&'a vidcut_project::model::Clip> {
     ids.iter()
         .filter_map(|id| p.clip(id))
         .min_by_key(|c| c.start)
@@ -502,7 +502,7 @@ pub fn heard(
     })
 }
 
-fn frame_hearing(c: &vidcut_core::model::Clip, heard: f64) -> Option<i64> {
+fn frame_hearing(c: &vidcut_project::model::Clip, heard: f64) -> Option<i64> {
     let (mut lo, mut hi) = (c.start, c.end().checked_sub(1)?);
     let h = c.heard();
     let at = |x: i64| h.sound_at(x as f64);
@@ -531,7 +531,7 @@ pub fn slip_room(media_frames: i64, speed: f64, duration: i64) -> i64 {
 
 fn slip_heard(
     p: &Project,
-    c: &vidcut_core::model::Clip,
+    c: &vidcut_project::model::Clip,
     end_edge: bool,
     speed: f64,
 ) -> Option<Audition> {
@@ -569,12 +569,12 @@ pub fn dynamic_preview(
     target: &DynamicTarget,
     (mode, alone, ripple): (DynamicMode, bool, super::edits::Ripple),
     by: i64,
-) -> vidcut_core::Result<i64> {
+) -> vidcut_project::Result<i64> {
     match target {
         DynamicTarget::Edits(all) => {
             let lead = *all
                 .last()
-                .ok_or_else(|| vidcut_core::Error::not_found("no edit"))?;
+                .ok_or_else(|| vidcut_project::Error::not_found("no edit"))?;
             let trims = super::edits::Plan::new(p, all, lead, alone)?.each(by);
             super::edits::apply_all(p, &trims, alone, ripple)?;
             Ok(trims
@@ -601,7 +601,7 @@ pub fn dynamic_preview(
             }
             first_clip(p, ids)
                 .map(|c| c.start)
-                .ok_or_else(|| vidcut_core::Error::usage("no clip"))
+                .ok_or_else(|| vidcut_project::Error::usage("no clip"))
         }
     }
 }
@@ -1226,7 +1226,7 @@ impl Workspace {
     }
 
     pub fn dynamic_trim_request(&mut self, r: crate::live::DynamicTrim, now: f64) {
-        use vidcut_core::request::DynamicTrimMode;
+        use vidcut_edit::request::DynamicTrimMode;
         if let Some(mode) = r.mode {
             self.timeline.options.dynamic_mode = match mode {
                 DynamicTrimMode::Slip => DynamicMode::Slip,

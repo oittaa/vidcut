@@ -4,14 +4,14 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use vidcut_core::disk_cache::{self, Policy};
-use vidcut_core::key_sets::{self, OWN};
-use vidcut_core::preferences::{IndexColumnLayout, Preferences, PreferencesPatch};
-use vidcut_core::request::IndexColumn;
-use vidcut_core::shortcuts::{
+use vidcut_edit::key_sets::{self, OWN};
+use vidcut_edit::request::IndexColumn;
+use vidcut_project::disk_cache::{self, Policy};
+use vidcut_project::preferences::{IndexColumnLayout, Preferences, PreferencesPatch};
+use vidcut_project::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
-use vidcut_core::{Error, Result};
+use vidcut_project::{Error, Result};
 
 use crate::{paths, themes, thumbcache};
 
@@ -37,7 +37,7 @@ fn setting(dry_run: bool) -> Result<Setting> {
     let last = last_write();
     let path = path();
     let file = (!dry_run)
-        .then(|| vidcut_core::temp::lock(&path))
+        .then(|| vidcut_project::temp::lock(&path))
         .transpose()
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     Ok(Setting { last, _file: file })
@@ -326,7 +326,7 @@ pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
     Ok(describe(&p))
 }
 
-pub fn set_guides(patch: vidcut_core::preferences::GuidesPatch, dry_run: bool) -> Result<Value> {
+pub fn set_guides(patch: vidcut_project::preferences::GuidesPatch, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.guides = p.viewer.guides.applied(&patch);
@@ -338,7 +338,7 @@ pub fn set_guides(patch: vidcut_core::preferences::GuidesPatch, dry_run: bool) -
     Ok(json!({ "guides": p.viewer.guides }))
 }
 
-pub fn set_scopes(patch: vidcut_core::preferences::ScopesPatch, dry_run: bool) -> Result<Value> {
+pub fn set_scopes(patch: vidcut_project::preferences::ScopesPatch, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.scopes = p.viewer.scopes.patched(&patch);
@@ -724,7 +724,7 @@ fn write_toml_to(path: &std::path::Path, text: &str) -> Result<()> {
         std::fs::create_dir_all(dir)
             .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     }
-    vidcut_core::temp::write(path, text.as_bytes())
+    vidcut_project::temp::write(path, text.as_bytes())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }
 
@@ -870,7 +870,7 @@ fn folder_usage(dir: &std::path::Path) -> Value {
 }
 
 fn describe(p: &Preferences) -> Value {
-    use vidcut_core::preferences::{CacheCodec, ProxyCodec};
+    use vidcut_project::preferences::{CacheCodec, ProxyCodec};
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);
     let codecs: Vec<Value> = std::iter::once(ProxyCodec::Auto)

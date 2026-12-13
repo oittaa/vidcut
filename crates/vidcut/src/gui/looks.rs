@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_core::looks::{Look, LookKind, Styled, SubtitleLook};
-use vidcut_core::model::{
+use vidcut_project::looks::{Look, LookKind, Styled, SubtitleLook};
+use vidcut_project::model::{
     EffectValue, Picture, SubtitleBackground, SubtitleOutline, SubtitleStyle, Title, TitleShadow,
     TitleShape, TitleStyle,
 };
@@ -36,8 +36,8 @@ impl Looks {
 
     pub(super) fn reread(&mut self) {
         let env = crate::env::AvEnv::new();
-        self.subtitles = vidcut_core::ops::looks::all(&env, LookKind::Subtitles).looks;
-        self.titles = vidcut_core::ops::looks::all(&env, LookKind::Titles).looks;
+        self.subtitles = vidcut_edit::ops::looks::all(&env, LookKind::Subtitles).looks;
+        self.titles = vidcut_edit::ops::looks::all(&env, LookKind::Titles).looks;
         self.read = Some(Instant::now());
     }
 }

@@ -7,16 +7,16 @@ mod suite {
     use super::super::qualifiers::{qualified, qualifier_changes};
     use super::super::wheels::usual;
     use serde_json::json;
-    use vidcut_core::model::Corrector;
-    use vidcut_core::model::Grade;
-    use vidcut_core::model::GradeLink;
-    use vidcut_core::model::GradeNode;
-    use vidcut_core::model::GradeTool;
-    use vidcut_core::model::Qualifier;
-    use vidcut_core::model::QualifierMode;
-    use vidcut_core::model::QualifierStroke;
+    use vidcut_project::model::Corrector;
+    use vidcut_project::model::Grade;
+    use vidcut_project::model::GradeLink;
+    use vidcut_project::model::GradeNode;
+    use vidcut_project::model::GradeTool;
+    use vidcut_project::model::Qualifier;
+    use vidcut_project::model::QualifierMode;
+    use vidcut_project::model::QualifierStroke;
 
-    use vidcut_core::model::AutoColor;
+    use vidcut_project::model::AutoColor;
 
     #[test]
     fn usual_returns_expected_defaults_across_palettes() {
@@ -113,7 +113,7 @@ mod suite {
 
     #[test]
     fn qualified_and_qualifier_changes_handle_matte_finesse_fields() {
-        use vidcut_core::model::MorphMode;
+        use vidcut_project::model::MorphMode;
 
         let from = Qualifier::default();
         let changes = [
@@ -255,8 +255,8 @@ mod suite {
     #[test]
     fn curves_badge_differences_and_reset_cover_soft_clip_and_handles() {
         use super::super::model::curves_reset;
-        use vidcut_core::model::SoftClip;
-        use vidcut_core::request::CurveMode;
+        use vidcut_edit::request::CurveMode;
+        use vidcut_project::model::SoftClip;
 
         let base = Corrector::default();
         let mut with_sc = base.clone();
@@ -287,8 +287,8 @@ mod suite {
         use super::super::model::{Graded, LANDING};
         use super::super::palettes::graded_is_stale;
         use std::time::{Duration, Instant};
-        use vidcut_core::model::{GradeKey, GradeKeyKind, KeyInput, KeyOutput};
-        use vidcut_core::ops::grade::GradeOf;
+        use vidcut_edit::ops::grade::GradeOf;
+        use vidcut_project::model::{GradeKey, GradeKeyKind, KeyInput, KeyOutput};
 
         let mut stored = Grade::usual([1920.0, 1080.0]);
         stored.node_mut(1).unwrap().keys.push(GradeKey {
@@ -344,7 +344,7 @@ mod suite {
     #[test]
     fn corrector_with_effect_shows_fx_badge() {
         use super::super::model::badges;
-        use vidcut_core::model::EffectType;
+        use vidcut_project::model::EffectType;
 
         let mut node = GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]);
         assert!(!badges(&node).iter().any(|b| b.icon == "fx"));

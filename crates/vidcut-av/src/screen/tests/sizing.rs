@@ -8,7 +8,7 @@ fn planar_rgba_frame(
     pixel: impl Fn(usize, usize) -> [f32; 4],
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
     crate::screen::held::tag(&mut f, TimelineSpace::Sdr);
@@ -29,12 +29,12 @@ fn planar_rgba_frame(
 fn render_export_filter(
     gpu: &super::super::Gpu,
     frame: crate::ffmpeg::frame::Video,
-    item: vidcut_core::render::Placed,
-    filter: vidcut_core::model::ResizeFilter,
+    item: vidcut_plan::render::Placed,
+    filter: vidcut_project::model::ResizeFilter,
     (w, h): (u32, u32),
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, TimelineSpace};
 
     let pic = Arc::new(
         crate::player::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
@@ -64,7 +64,7 @@ fn render_export_filter(
 #[test]
 #[ignore]
 fn gpu_sizing_filter_input_sizing_homography_and_order() {
-    use vidcut_core::model::{InputSizing, ResizeFilter, Sizing};
+    use vidcut_project::model::{InputSizing, ResizeFilter, Sizing};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -136,7 +136,7 @@ fn gpu_sizing_filter_input_sizing_homography_and_order() {
 #[test]
 #[ignore]
 fn gpu_sizing_filter_step_overshoot_across_all_ten_modes() {
-    use vidcut_core::model::{ClipResizeFilter, ResizeFilter as F};
+    use vidcut_project::model::{ClipResizeFilter, ResizeFilter as F};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -214,7 +214,7 @@ fn gpu_sizing_filter_step_overshoot_across_all_ten_modes() {
 #[test]
 #[ignore]
 fn gpu_sizing_filter_downscale_impulse_weights() {
-    use vidcut_core::model::ResizeFilter as F;
+    use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -247,7 +247,7 @@ fn gpu_sizing_filter_downscale_impulse_weights() {
 #[test]
 #[ignore]
 fn gpu_sizing_filter_rotated_inline_kernels() {
-    use vidcut_core::model::ResizeFilter as F;
+    use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -282,7 +282,7 @@ fn gpu_sizing_filter_rotated_inline_kernels() {
 #[ignore]
 fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaMode, ResizeFilter as F, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, ResizeFilter as F, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -421,8 +421,8 @@ fn render_resample_pair(
     scratch: &mut super::super::blur::ResampleScratch,
     src: &super::super::blur::Texture,
     (src_sz, dst_sz): ((u32, u32), (u32, u32)),
-    level: vidcut_core::place::Level,
-    filter: vidcut_core::model::ResizeFilter,
+    level: vidcut_plan::place::Level,
+    filter: vidcut_project::model::ResizeFilter,
 ) -> (Vec<f32>, Vec<f32>) {
     let max_tex = gpu.device.limits().max_texture_dimension_2d;
     let kernel = super::super::filter_kernel(filter) | super::super::WIDENS;
@@ -464,8 +464,8 @@ fn render_resample_pair(
 #[test]
 #[ignore]
 fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns() {
-    use vidcut_core::model::ResizeFilter as F;
-    use vidcut_core::place::Level;
+    use vidcut_plan::place::Level;
+    use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -577,8 +577,8 @@ fn make_mip_texture(gpu: &super::super::Gpu, (sw, sh): (u32, u32)) -> wgpu::Text
 #[test]
 #[ignore]
 fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
-    use vidcut_core::model::ResizeFilter as F;
-    use vidcut_core::place::Level;
+    use vidcut_plan::place::Level;
+    use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -670,8 +670,8 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
 #[test]
 #[ignore]
 fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
-    use vidcut_core::model::ResizeFilter as F;
-    use vidcut_core::place::Level;
+    use vidcut_plan::place::Level;
+    use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");

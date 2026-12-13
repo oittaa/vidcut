@@ -2,11 +2,11 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_core::Project;
-use vidcut_core::model::{TimelineSettings, TrackKind};
-use vidcut_core::ops::{AUDIO_TRACKS, VIDEO_TRACKS};
-use vidcut_core::request::PoolMode;
-use vidcut_core::time::format_timecode;
+use vidcut_edit::ops::{AUDIO_TRACKS, VIDEO_TRACKS};
+use vidcut_edit::request::PoolMode;
+use vidcut_project::Project;
+use vidcut_project::model::{TimelineSettings, TrackKind};
+use vidcut_project::time::format_timecode;
 
 use super::dialog;
 use super::project::Format;
@@ -291,7 +291,7 @@ impl Workspace {
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
                 {
-                    let len = vidcut_core::ops::nested::placeable(p, &id)
+                    let len = vidcut_edit::ops::nested::placeable(p, &id)
                         .unwrap_or_else(|_| length_frames(p, &id).max(1));
                     self.start_compound_drag((&id, true), &name, len, press);
                 }
@@ -434,7 +434,7 @@ impl Workspace {
         if resp.drag_started()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            let len = vidcut_core::ops::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
+            let len = vidcut_edit::ops::nested::placeable(p, id).unwrap_or_else(|_| frames.max(1));
             self.start_compound_drag((id, true), name, len, press);
         }
         resp.context_menu(|ui| self.timeline_menu(ui, id));
@@ -450,7 +450,7 @@ impl Workspace {
         };
         let open = p.open_id().map(str::to_string);
         let recent: Vec<(String, String)> = (p.recent.iter())
-            .take(vidcut_core::ops::timelines::RECENT_SHOWN)
+            .take(vidcut_edit::ops::timelines::RECENT_SHOWN)
             .filter_map(|id| Some((id.clone(), name_of(p, id)?)))
             .collect();
         let title = timeline_title(p);
@@ -674,10 +674,10 @@ fn changes(e: &EditTimeline) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::Project;
-    use vidcut_core::model::Settings;
-    use vidcut_core::ops::subtitles::{add_cue, add_track};
-    use vidcut_core::time::Rational;
+    use vidcut_edit::ops::subtitles::{add_cue, add_track};
+    use vidcut_project::Project;
+    use vidcut_project::model::Settings;
+    use vidcut_project::time::Rational;
 
     #[test]
     fn media_pool_timeline_length_includes_trailing_subtitle_cues() {

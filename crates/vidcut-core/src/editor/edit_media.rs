@@ -2,13 +2,13 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{Media, Project, TrackView, WordsChange};
-use crate::ops::{self};
-use crate::request::Request;
-use crate::time::TimeContext;
-use crate::transcript::{self};
 use crate::transcripts;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::Request;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Media, Project, TrackView, WordsChange};
+use vidcut_project::time::TimeContext;
+use vidcut_project::transcript::{self};
 
 use super::import::*;
 use super::media::*;
@@ -18,7 +18,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    _pg: &mut crate::model::PowerGrades,
+    _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -208,7 +208,7 @@ pub(super) fn try_edit(
                 bin,
                 rows,
             } => {
-                let new = crate::multicam::NewGroup {
+                let new = vidcut_edit::multicam::NewGroup {
                     sync: *sync,
                     rows: rows.as_deref(),
                     name: name
@@ -216,9 +216,9 @@ pub(super) fn try_edit(
                         .unwrap_or_else(|| format!("Media Sync {}", env.local_stamp())),
                     bin: bin.as_deref().unwrap_or_default(),
                 };
-                let made = crate::multicam::create(p, env, &media.to_vec(), new)?;
+                let made = vidcut_edit::multicam::create(p, env, &media.to_vec(), new)?;
                 let g = p.group(&made.id).expect("just made");
-                let mut v = crate::multicam::group_json(p, g);
+                let mut v = vidcut_edit::multicam::group_json(p, g);
                 if !made.unmatched.is_empty() {
                     v["unmatched"] = json!(made.unmatched);
                 }
@@ -232,14 +232,14 @@ pub(super) fn try_edit(
                 bin,
                 audio,
             } => {
-                let new = crate::multicam::NewClip {
+                let new = vidcut_edit::multicam::NewClip {
                     sync: *sync,
                     full_extents: *full_extents,
                     name: name.as_deref(),
                     bin: bin.as_deref().unwrap_or_default(),
                     audio: *audio,
                 };
-                let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
+                let made = vidcut_edit::multicam::new_clip(p, env, &media.to_vec(), new)?;
                 let mut v = json!({ "compound": made.id });
                 if !made.unmatched.is_empty() {
                     v["unmatched"] = json!(made.unmatched);
@@ -248,7 +248,7 @@ pub(super) fn try_edit(
             }
             Request::MulticamCut { angle, at, tracks } => {
                 let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
-                json!({ "clips": crate::multicam::cut(p, *angle, at, *tracks)? })
+                json!({ "clips": vidcut_edit::multicam::cut(p, *angle, at, *tracks)? })
             }
             Request::MulticamSwitch {
                 angle,
@@ -260,10 +260,10 @@ pub(super) fn try_edit(
                     false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
                     true => {
                         let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
-                        crate::multicam::parts_at(p, at, *tracks)
+                        vidcut_edit::multicam::parts_at(p, at, *tracks)
                     }
                 };
-                json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
+                json!({ "clips": vidcut_edit::multicam::switch(p, *angle, ids, *tracks)? })
             }
             Request::MulticamSmartSwitch {
                 clips,
@@ -306,25 +306,25 @@ pub(super) fn try_edit(
                 json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
             }
             Request::MulticamSet { group, rows } => {
-                crate::multicam::set_rows(p, group, rows)?;
+                vidcut_edit::multicam::set_rows(p, group, rows)?;
                 let g = p.group(group).expect("just set");
-                crate::multicam::group_json(p, g)
+                vidcut_edit::multicam::group_json(p, g)
             }
             Request::MulticamPlace { group, media, at } => {
-                crate::multicam::place(p, group, media, *at)?;
+                vidcut_edit::multicam::place(p, group, media, *at)?;
                 let g = p.group(group).expect("just placed");
-                crate::multicam::group_json(p, g)
+                vidcut_edit::multicam::group_json(p, g)
             }
             Request::MulticamRemove { group } => {
-                crate::multicam::remove(p, group)?;
+                vidcut_edit::multicam::remove(p, group)?;
                 Value::Null
             }
             Request::MulticamRename { group, name } => {
-                crate::multicam::group_mut(p, group)?.name = name.clone();
+                vidcut_edit::multicam::group_mut(p, group)?.name = name.clone();
                 Value::Null
             }
             Request::MulticamMove { group, bin } => {
-                crate::multicam::move_to_bin(p, group, bin)?;
+                vidcut_edit::multicam::move_to_bin(p, group, bin)?;
                 Value::Null
             }
             Request::MulticamPick { media, at } => {
@@ -332,7 +332,7 @@ pub(super) fn try_edit(
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
                 };
-                json!(crate::multicam::pick(p, media, need(at, "at")?)?)
+                json!(vidcut_edit::multicam::pick(p, media, need(at, "at")?)?)
             }
             Request::MediaRemove { media } => {
                 let media = media.to_vec();
@@ -462,7 +462,7 @@ pub(super) fn try_edit(
                         "tape.marks.set needs the tape's media, in order",
                     ));
                 }
-                let entries = crate::render::tape(p, order)?.1;
+                let entries = vidcut_plan::render::tape(p, order)?.1;
                 let end = entries.last().map(|e| e.start + e.frames).unwrap_or(0);
                 let (cur_in, cur_out) = if p.tape_marks.order == *order {
                     (p.tape_marks.mark_in, p.tape_marks.mark_out)

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use vidcut_core::automation::CopiedLine;
-use vidcut_core::model::{Compound, Copied, Grade, GradeWindow, TrackClip, TrackCue};
-use vidcut_core::request::{CopiedKey, CopiedNode};
+use vidcut_edit::request::{CopiedKey, CopiedNode};
+use vidcut_project::automation::CopiedLine;
+use vidcut_project::model::{Compound, Copied, Grade, GradeWindow, TrackClip, TrackCue};
 
 use super::snapshot::CopiedClip;
 

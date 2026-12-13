@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::cuda::CudaDevice;
 use crate::hw::Kind;
 use crate::player::Layout;
-use vidcut_core::lru::Lru;
+use vidcut_project::lru::Lru;
 
 #[cfg(any(target_os = "linux", windows))]
 use super::acquire;

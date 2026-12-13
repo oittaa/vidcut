@@ -57,14 +57,14 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
-use vidcut_core::model::ClipRetime;
-use vidcut_core::model::PictureTransition;
-use vidcut_core::model::Project;
-use vidcut_core::model::Speed;
-use vidcut_core::ops;
-use vidcut_core::request::ClipView;
-use vidcut_core::request::EditTool;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops;
+use vidcut_edit::request::ClipView;
+use vidcut_edit::request::EditTool;
+use vidcut_project::model::ClipRetime;
+use vidcut_project::model::PictureTransition;
+use vidcut_project::model::Project;
+use vidcut_project::model::Speed;
+use vidcut_project::shortcuts::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrackRef {
@@ -117,7 +117,7 @@ pub struct Options {
     pub non_rectified: bool,
     pub full_waveforms: bool,
     pub waveform_borders: bool,
-    pub waveform_style: vidcut_core::request::WaveformStyle,
+    pub waveform_style: vidcut_edit::request::WaveformStyle,
     pub waveform_zoom: f32,
     pub ppf: f64,
     pub boring: bool,
@@ -134,8 +134,8 @@ pub struct Options {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
-    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
-    pub offline_compare: vidcut_core::request::OfflineCompare,
+    pub scrollbar_mode: vidcut_edit::request::ScrollbarMode,
+    pub offline_compare: vidcut_edit::request::OfflineCompare,
 }
 
 impl Default for Options {
@@ -158,7 +158,7 @@ impl Default for Options {
             non_rectified: true,
             full_waveforms: true,
             waveform_borders: false,
-            waveform_style: vidcut_core::request::WaveformStyle::Spectral,
+            waveform_style: vidcut_edit::request::WaveformStyle::Spectral,
             waveform_zoom: 1.0,
             ppf: 4.0,
             boring: false,
@@ -175,8 +175,8 @@ impl Default for Options {
             selection_follows_playhead: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
-            scrollbar_mode: vidcut_core::request::ScrollbarMode::Standard,
-            offline_compare: vidcut_core::request::OfflineCompare::Off,
+            scrollbar_mode: vidcut_edit::request::ScrollbarMode::Standard,
+            offline_compare: vidcut_edit::request::OfflineCompare::Off,
         }
     }
 }
@@ -644,7 +644,8 @@ impl Options {
         if let Some(dir) = options_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
         {
-            let _ = vidcut_core::temp::write(&options_path(), json!(self).to_string().as_bytes());
+            let _ =
+                vidcut_project::temp::write(&options_path(), json!(self).to_string().as_bytes());
         }
     }
 }

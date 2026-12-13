@@ -7,8 +7,8 @@ use eframe::egui::{
 };
 use egui::text_selection::text_cursor_state::is_word_char;
 use vidcut_av::burn::Letters;
-use vidcut_core::model::TitlePart;
-use vidcut_core::rich;
+use vidcut_project::model::TitlePart;
+use vidcut_project::rich;
 
 const UNDO_KEPT: usize = 100;
 const MERGE: Duration = Duration::from_secs(1);
@@ -773,7 +773,7 @@ impl Typing {
 mod tests {
     use super::{Laid, Typing, part_bounds};
     use eframe::egui::{Key, Modifiers, Pos2, Rect, pos2};
-    use vidcut_core::model::TitlePart;
+    use vidcut_project::model::TitlePart;
 
     fn empty_laid() -> Laid {
         Laid::new(

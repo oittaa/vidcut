@@ -3,9 +3,10 @@ use std::path::Path;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
-use vidcut_core::fingerprint;
-use vidcut_core::model::{Project, TrackKind};
-use vidcut_core::{Editor, Envelope, History};
+use vidcut_core::{Editor, History};
+use vidcut_edit::Envelope;
+use vidcut_project::fingerprint;
+use vidcut_project::model::{Project, TrackKind};
 
 use super::{CLIPS, Dice};
 
@@ -311,8 +312,9 @@ pub fn checksum(p: &Project) -> Result<String> {
 pub fn parts(p: &Project) -> String {
     let clips = || p.tracks.iter().flat_map(|t| t.every_clip());
     let transitions: usize = p.tracks.iter().map(|t| t.transitions.len()).sum();
-    let count = |of: &dyn Fn(&vidcut_core::model::Clip) -> bool| clips().filter(|c| of(c)).count();
-    let sound = |of: &dyn Fn(&vidcut_core::model::ClipAudio) -> bool| {
+    let count =
+        |of: &dyn Fn(&vidcut_project::model::Clip) -> bool| clips().filter(|c| of(c)).count();
+    let sound = |of: &dyn Fn(&vidcut_project::model::ClipAudio) -> bool| {
         count(&|c| c.audio.as_ref().is_some_and(of))
     };
     format!(

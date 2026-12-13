@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vidcut_core::catalog::{self, Measure};
-use vidcut_core::render::RenderPlan;
-use vidcut_core::request::{FindSpeech, SpeechModel};
-use vidcut_core::transcript::{Asked, RATE, Said, Speech, Timing, Word};
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::catalog::{self, Measure};
+use vidcut_project::speech::{FindSpeech, SpeechModel};
+use vidcut_project::transcript::{Asked, RATE, Said, Speech, Timing, Word};
 
 use crate::error::{Context, Error, Result};
 use crate::export::{CANCELLED, Progress, Stage};
@@ -370,7 +370,7 @@ fn key_variable(model: SpeechModel) -> &'static str {
 }
 
 fn clock(secs: f64) -> String {
-    vidcut_core::subtitles::clock(secs, '.')
+    vidcut_project::subtitles::clock(secs, '.')
 }
 
 fn write_flac(samples: &[f32], channels: u16, path: &Path) -> Result<()> {
@@ -889,11 +889,11 @@ fn google_words(text: &str) -> Result<Got> {
 }
 
 pub fn upload_folder() -> PathBuf {
-    vidcut_core::dirs::cache().join("uploads")
+    vidcut_project::dirs::cache().join("uploads")
 }
 
 pub fn replies_folder() -> PathBuf {
-    vidcut_core::dirs::cache().join("speech-replies")
+    vidcut_project::dirs::cache().join("speech-replies")
 }
 
 fn sorted(v: &Value) -> Value {
@@ -929,8 +929,9 @@ fn kept_reply(key: &str) -> Option<String> {
 
 fn keep_reply(key: &str, text: &str) {
     let dir = replies_folder();
-    let _ = std::fs::create_dir_all(&dir)
-        .and_then(|()| vidcut_core::temp::write(&dir.join(format!("{key}.json")), text.as_bytes()));
+    let _ = std::fs::create_dir_all(&dir).and_then(|()| {
+        vidcut_project::temp::write(&dir.join(format!("{key}.json")), text.as_bytes())
+    });
 }
 
 #[cfg(test)]

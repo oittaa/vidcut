@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Mutex;
 
-use vidcut_core::model::PluginFormat;
-use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
+use vidcut_project::model::PluginFormat;
+use vidcut_project::plugins::{PluginInfo, PluginParamInfo};
 
 use super::instance::{Abi, Planes, Ports, Setup, Told};
 use crate::error::{Error, Result};

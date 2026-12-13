@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, RichText};
-use vidcut_core::shortcuts::{Bindings, Group, SHORTCUTS, Shortcut, key_name};
+use vidcut_project::shortcuts::{Bindings, Group, SHORTCUTS, Shortcut, key_name};
 
 use super::export::near_center;
 use super::theme;

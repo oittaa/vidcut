@@ -7,21 +7,21 @@ use eframe::egui::Shape;
 use eframe::egui::Stroke;
 use eframe::egui::pos2;
 use std::borrow::Borrow;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::generators;
-use vidcut_core::keyframes::PictureValue;
-use vidcut_core::keyframes::keep_repeats;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Generator;
-use vidcut_core::model::KeyRepeat;
-use vidcut_core::model::Keyframe;
-use vidcut_core::model::LowerThirdLine;
-use vidcut_core::model::Picture;
-use vidcut_core::model::Project;
-use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::EffectParam;
-use vidcut_core::request::KeyParam;
-use vidcut_core::request::KeyframeFilter;
+use vidcut_edit::ops::picture::has_picture;
+use vidcut_edit::request::EffectParam;
+use vidcut_edit::request::KeyParam;
+use vidcut_edit::request::KeyframeFilter;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::generators;
+use vidcut_project::keyframes::PictureValue;
+use vidcut_project::keyframes::keep_repeats;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Generator;
+use vidcut_project::model::KeyRepeat;
+use vidcut_project::model::Keyframe;
+use vidcut_project::model::LowerThirdLine;
+use vidcut_project::model::Picture;
+use vidcut_project::model::Project;
 
 use super::model::{
     Axis, GROUPS, Group, HIT, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of, is_cue,

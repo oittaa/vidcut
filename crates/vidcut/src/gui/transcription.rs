@@ -7,10 +7,10 @@ use eframe::egui::{
     text::{CCursor, LayoutJob, TextFormat},
 };
 use serde_json::{Value, json};
-use vidcut_core::lru::Lru;
-use vidcut_core::model::Project;
-use vidcut_core::request::{Page, ViewerMode};
-use vidcut_core::shortcuts::{Action, Bindings, Panel};
+use vidcut_edit::request::{Page, ViewerMode};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::Project;
+use vidcut_project::shortcuts::{Action, Bindings, Panel};
 
 use super::export::Ask;
 use super::fillers::{FillerEditor, Lists, Scope};
@@ -754,7 +754,7 @@ fn speaker_name(
             });
         }
         if ui.button("Separate").clicked() {
-            let voice = vidcut_core::speakers::voice(&heard.media, heard.stream, w.speaker);
+            let voice = vidcut_project::speakers::voice(&heard.media, heard.stream, w.speaker);
             acts.push(Act::Link(heard.clone(), w.speaker, voice));
             ui.close();
         }
@@ -1128,7 +1128,7 @@ impl Workspace {
                         .height(320.0)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut t.fillers_in, None, auto.clone());
-                            for code in vidcut_core::transcript::FILLER_LANGUAGES {
+                            for code in vidcut_project::transcript::FILLER_LANGUAGES {
                                 ui.selectable_value(
                                     &mut t.fillers_in,
                                     Some(code.to_string()),

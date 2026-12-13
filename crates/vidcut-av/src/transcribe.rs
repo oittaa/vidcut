@@ -4,19 +4,19 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use transcribe_cpp as tc;
-use vidcut_core::analysis::VoiceActivity;
-use vidcut_core::model::Media;
-use vidcut_core::render::{AudioPiece, RenderPlan, SoundFile, SoundSource};
-use vidcut_core::request::{FindSpeech, SpeakerModel, SpeechModel};
-use vidcut_core::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
+use vidcut_plan::render::{AudioPiece, RenderPlan, SoundFile, SoundSource};
+use vidcut_project::analysis::VoiceActivity;
+use vidcut_project::model::Media;
+use vidcut_project::speech::{FindSpeech, SpeakerModel, SpeechModel};
+use vidcut_project::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
 
 use crate::error::{Error, Result};
 use crate::export::audio::AudioMix;
 use crate::export::{CANCELLED, DECLICK_MS, Note, Progress, SpeechNote, Stage};
 use crate::models::{Fetch, File, Need, fetch, listed, network, present, size};
 
-use vidcut_core::catalog::{self, Measure};
-pub use vidcut_core::catalog::{
+use vidcut_project::catalog::{self, Measure};
+pub use vidcut_project::catalog::{
     MOSS_GGUF as MOSS, PARAKEET_ULTRA_GGUF as PARAKEET_ULTRA, QWEN3_ASR_GGUF as QWEN3_ASR, RUNTIME,
     Runtime, SILERO_VAD_GGUF as SILERO_VAD, SORTFORMER_GGUF as SORTFORMER,
     WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3,
@@ -299,11 +299,11 @@ pub fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog::Found
 
 fn unpack(archive: &Path, runtime: &Runtime, dir: &Path) -> Result<()> {
     let home = runtime.home(dir);
-    let _held = vidcut_core::temp::lock(&home)?;
+    let _held = vidcut_project::temp::lock(&home)?;
     if runtime.present(dir) {
         return Ok(());
     }
-    let part = vidcut_core::temp::dir(&home)?;
+    let part = vidcut_project::temp::dir(&home)?;
     let gz = flate2::read::GzDecoder::new(std::fs::File::open(archive)?);
     tar::Archive::new(gz).unpack(part.path())?;
     let inner = std::iter::once(part.path().to_path_buf())
@@ -678,7 +678,7 @@ pub fn voice_activity(
         silent: false,
         speed: 1.0,
         joined: false,
-        elastic_wave: vidcut_core::model::ElasticWave::Off,
+        elastic_wave: vidcut_project::model::ElasticWave::Off,
         opens: true,
         fade: None,
         edges: Box::default(),
@@ -1105,7 +1105,7 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
                 &mut warnings,
             )?;
             transcript::give_speakers(&mut said, &turns);
-            let spans = vidcut_core::voices::speaker_spans(&said);
+            let spans = vidcut_project::voices::speaker_spans(&said);
             let signatures =
                 match crate::voices::extract_from_pcm(options.models, &pcm, &spans, asked.download)
                 {
@@ -1138,13 +1138,13 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
 }
 
 fn transcript_clock(secs: f64) -> String {
-    vidcut_core::subtitles::clock(secs, '.')
+    vidcut_project::subtitles::clock(secs, '.')
 }
 
 #[cfg(test)]
 mod tests {
     use super::full;
-    use vidcut_core::transcript::Turn;
+    use vidcut_project::transcript::Turn;
 
     fn turn(speaker: u32) -> Turn {
         Turn {

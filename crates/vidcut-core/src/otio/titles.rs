@@ -1,16 +1,18 @@
 use serde_json::{Value, json};
 
 use super::picture::{file_curve, merge, read_keys};
-use crate::clip_effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
-use crate::effect_keys::Keyed;
-use crate::model::hex;
-use crate::model::{
+use vidcut_project::clip_effects::{
+    group, handle_point, handle_value, keyed, plain, ranged, rounded,
+};
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::hex;
+use vidcut_project::model::{
     EffectValue, Keyframe, Picture, PositionHandles, SubtitleBackground, SubtitleOutline,
     TextStroke, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
     TitleShadow, TitleShape, TitleStyle, size_fits,
 };
-use crate::otio_json::EDITOR;
-use crate::rich::{self, Look, Shift, Span};
+use vidcut_project::otio_json::EDITOR;
+use vidcut_project::rich::{self, Look, Shift, Span};
 
 pub const UNKNOWN_HEIGHT: u32 = 1080;
 const USUAL_FAMILY: &str = "Open Sans";
@@ -168,7 +170,7 @@ fn read_style_keys(t: &mut Title, all: &[&Value], origin: i64) {
 }
 
 fn fitted(keys: &[Keyframe], by: f64, low: f64, high: f64) -> Vec<Keyframe> {
-    let scaled = |h: crate::model::Handle| crate::model::Handle {
+    let scaled = |h: vidcut_project::model::Handle| vidcut_project::model::Handle {
         frames: h.frames,
         value: rounded(h.value * by),
     };
@@ -953,12 +955,12 @@ fn markup(
                     .color
                     .as_deref()
                     .filter(|c| Some(*c) != color)
-                    .and_then(crate::cue_text::color),
+                    .and_then(vidcut_project::cue_text::color),
                 face: st
                     .family
                     .as_deref()
                     .filter(|f| Some(*f) != family)
-                    .filter(|f| crate::ops::subtitles::checked_font(Some(f), "title").is_ok())
+                    .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok())
                     .map(str::to_string),
                 size: st
                     .points
@@ -1129,7 +1131,7 @@ fn shape_of(all: &[&Value]) -> Option<TitleShape> {
         outline_color: (width > 0)
             .then(|| value(g, "backgroundOutlineColor").as_str())
             .flatten()
-            .filter(|c| crate::ops::subtitles::checked_color(Some(c), "outline").is_ok())
+            .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "outline").is_ok())
             .map(str::to_string),
         outline_width: (width > 0).then_some(width),
     })
@@ -1156,7 +1158,7 @@ fn shadow_of(all: &[&Value]) -> Option<TitleShadow> {
         (dx != 0.0 || dy != 0.0 || has_frames(g, "shadow offset")).then(|| TitleShadow {
             color: value(g, "shadow color")
                 .as_str()
-                .filter(|c| crate::ops::subtitles::checked_color(Some(c), "shadow").is_ok())
+                .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "shadow").is_ok())
                 .map(str::to_string),
             opacity: value(g, "shadow opacity")
                 .as_f64()
@@ -1193,7 +1195,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
     let font = font_string
         .and_then(|f| f.split(',').next())
         .map(str::to_string)
-        .filter(|f| crate::ops::subtitles::checked_font(Some(f), "title").is_ok());
+        .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok());
     let in_points = font_string
         .and_then(|f| f.split(',').nth(1))
         .and_then(|p| p.trim().parse::<f64>().ok())
@@ -1205,7 +1207,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
     let color = look("color")
         .as_str()
         .map(str::to_string)
-        .filter(|c| crate::ops::subtitles::checked_color(Some(c), "title").is_ok());
+        .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "title").is_ok());
     let title = Title {
         kind: TitleKind::Scroll,
         align: Some(align),
@@ -1241,7 +1243,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
         upper: None,
         keys: Vec::new(),
     };
-    crate::ops::titles::checked(&title).ok()
+    vidcut_edit::ops::titles::checked(&title).ok()
 }
 
 fn point(v: &Value) -> Option<[f64; 2]> {
@@ -1364,7 +1366,7 @@ pub fn read(reference: &Value, height: u32, origin: i64) -> Option<Title> {
         read_rich_keys(&mut t, &all, origin);
     }
     read_style_keys(&mut t, &all, origin);
-    crate::ops::titles::checked(&t).ok()
+    vidcut_edit::ops::titles::checked(&t).ok()
 }
 
 pub fn with_keys_of(mut t: Title, read: &Title) -> Title {
@@ -1489,10 +1491,10 @@ pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
         .filter(|s| size_fits(*s, Title::MOST_SIZE));
     let font = style_from
         .family
-        .filter(|f| crate::ops::subtitles::checked_font(Some(f), "title").is_ok());
+        .filter(|f| vidcut_edit::ops::subtitles::checked_font(Some(f), "title").is_ok());
     let color = style_from
         .color
-        .filter(|c| crate::ops::subtitles::checked_color(Some(c), "title").is_ok());
+        .filter(|c| vidcut_edit::ops::subtitles::checked_color(Some(c), "title").is_ok());
     let stroke = named(&all, "Stroke").first().copied();
     let outline = stroke.map(|g| {
         let steps = value(g, "strokeSize").as_f64().unwrap_or(0.0);
@@ -1561,5 +1563,5 @@ pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
         };
         title.upper = Some(line).filter(|u| *u != title.upper_with_lower());
     }
-    crate::ops::titles::checked(&title).ok()
+    vidcut_edit::ops::titles::checked(&title).ok()
 }

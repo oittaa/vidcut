@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use vidcut_core::lru::{ByBytes, Lru};
-use vidcut_core::model::{BrushImage, ClipExtend, Hdr, ImageEdges, ImageSampling, TimelineSpace};
+use vidcut_project::lru::{ByBytes, Lru};
+use vidcut_project::model::{
+    BrushImage, ClipExtend, Hdr, ImageEdges, ImageSampling, TimelineSpace,
+};
 
 use crate::color::{Colors, ShaderColors};
 use crate::decode::{Input, Reading, VideoReader};
@@ -724,7 +726,9 @@ pub(super) fn blur_alpha(
 mod tests {
     use super::{PictureBuffer, brush_picture, clip_frame_index, sample_picture};
     use crate::burn::Imaged;
-    use vidcut_core::model::{BrushImage, ClipExtend, ImageEdges, ImageSampling, ShadingMapping};
+    use vidcut_project::model::{
+        BrushImage, ClipExtend, ImageEdges, ImageSampling, ShadingMapping,
+    };
 
     #[test]
     fn clip_frame_index_maps_hold_loop_ping_pong_and_black() {
@@ -857,7 +861,7 @@ mod tests {
     fn half_float_and_gray_float_frames_preserve_hdr_without_clamping() {
         use super::frame_to_picture;
         use crate::ffmpeg::{format, frame};
-        use vidcut_core::model::TimelineSpace;
+        use vidcut_project::model::TimelineSpace;
 
         let h_2_5: u16 = 0x4100;
         let h_neg_q: u16 = 0xb400;
@@ -921,7 +925,7 @@ mod tests {
     fn yuv_colorspace_matrix_and_timeline_space_convert_before_premultiply() {
         use super::frame_to_picture;
         use crate::ffmpeg::{ffi, format, frame};
-        use vidcut_core::model::TimelineSpace;
+        use vidcut_project::model::TimelineSpace;
 
         let make_yuv = |space: ffi::AVColorSpace, pri: ffi::AVColorPrimaries| {
             let mut f = frame::Video::new(format::Pixel::YUV420P, 2, 2);

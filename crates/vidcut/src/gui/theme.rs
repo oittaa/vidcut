@@ -35,16 +35,16 @@ pub fn colors() -> Colors {
 }
 
 pub fn waveform_bands(
-    style: vidcut_core::request::WaveformStyle,
+    style: vidcut_edit::request::WaveformStyle,
     bg: Color32,
 ) -> Option<[Color32; 3]> {
     let c = colors();
     match style {
-        vidcut_core::request::WaveformStyle::Classic => None,
-        vidcut_core::request::WaveformStyle::Spectral => {
+        vidcut_edit::request::WaveformStyle::Classic => None,
+        vidcut_edit::request::WaveformStyle::Spectral => {
             Some([c.waveform_low, c.waveform_mid, c.waveform_high])
         }
-        vidcut_core::request::WaveformStyle::Tonal => Some(tonal_bands(bg)),
+        vidcut_edit::request::WaveformStyle::Tonal => Some(tonal_bands(bg)),
     }
 }
 
@@ -675,7 +675,7 @@ fn marks(r: Rect, color: Color32, out: &mut Vec<Shape>) {
 }
 
 pub fn clip_color(name: &str) -> Option<Color32> {
-    vidcut_core::ops::CLIP_COLORS
+    vidcut_edit::ops::CLIP_COLORS
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, [r, g, b])| Color32::from_rgb(*r, *g, *b))
@@ -696,7 +696,7 @@ pub fn same_color<'a>(mut colors: impl Iterator<Item = Option<&'a str>>) -> Opti
 
 pub fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
-    for (name, [r, g, b]) in vidcut_core::ops::CLIP_COLORS {
+    for (name, [r, g, b]) in vidcut_edit::ops::CLIP_COLORS {
         let title = color_title(name);
         let clicked = ui
             .horizontal(|ui| {
@@ -730,7 +730,7 @@ pub fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<Stri
     {
         picked = Some(String::new());
     }
-    for (name, [r, g, b]) in vidcut_core::ops::track_colors() {
+    for (name, [r, g, b]) in vidcut_edit::ops::track_colors() {
         let title = color_title(name);
         let clicked = ui
             .horizontal(|ui| {
@@ -816,7 +816,7 @@ mod tests {
 
     #[test]
     fn waveform_bands_follow_style_and_surface_luminance() {
-        use vidcut_core::request::WaveformStyle;
+        use vidcut_edit::request::WaveformStyle;
 
         let dark = Color32::from_rgb(20, 20, 22);
         let light = Color32::from_rgb(230, 230, 230);
