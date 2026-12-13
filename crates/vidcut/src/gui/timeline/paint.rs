@@ -1,28 +1,30 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
     vec2,
 };
 use vidcut_core::model::{
-    Clip, Media, MediaPool, Project, Speed, TrackKind, TrackView, Transition,
+    Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
+    Transition, Transitions,
 };
 use vidcut_core::ops;
 use vidcut_core::otio::transitions::placed_in;
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::ClipView;
-use vidcut_core::time::Rational;
+use vidcut_core::shared::SharedVec;
 
-use super::board::{How, Kind, Place, Spread, Stage};
+use super::board::{self, How, Item, Keyed, Kind, Of, Pen, Place, Spot, Spread, Stage};
+use super::details::{Detail, Placed, is_keyed};
 use super::geometry::{
-    Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, chosen_on, covered, curve_y,
-    elastic_close, elastic_strip, fade_handle, fade_point, handle_point, heard_on, in_band,
-    key_point, layer_row, sound_band, sound_of, speed_keyframes, speed_labels, speed_strip,
+    ALL, Bands, Rows, Scale, TrackRect, chosen_on, elastic, handle_point, heard_on, in_band,
+    key_point, layer_row, sound_of, volume_level,
 };
 use super::gesture::{Preview, Target};
-use crate::gui::pool::elide;
 use crate::gui::theme;
-use crate::gui::tiles::{self, TileKey, Tiles};
+use crate::gui::tiles::{self, Picture, TileKey, Tiles};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
@@ -118,7 +120,7 @@ fn darker(c: Color32, k: f32) -> Color32 {
     Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
 }
 
-fn ink_on(fill: Color32) -> Color32 {
+pub fn ink_on(fill: Color32) -> Color32 {
     let luma = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
     match luma > 140.0 {
         true => Color32::from_gray(16),
@@ -157,30 +159,33 @@ fn step(scale: &Scale, fps: f64, min_px: f64) -> f64 {
 const CACHE_LINE: f32 = 3.0;
 const TO_CACHE: Color32 = Color32::from_rgb(225, 60, 60);
 const CACHED: Color32 = Color32::from_rgb(60, 130, 235);
-const HATCH: f32 = 5.0;
-const HATCH_UNDER: f32 = 0.35;
 
-pub fn cache_line(painter: &Painter, rect: Rect, scale: &Scale, line: &[Part]) {
-    let band = egui::Rangef::new(rect.bottom() - CACHE_LINE, rect.bottom());
-    let (a, b) = scale.visible(rect.left(), rect.right());
-    let span = |from: i64, to: i64| {
-        let x0 = scale.xf(from).max(rect.left());
-        let x1 = scale.xf(to).min(rect.right());
-        (x1 > x0).then(|| Rect::from_x_y_ranges(x0..=x1, band))
-    };
-    for p in line
-        .iter()
-        .filter(|p| p.start < b && p.start + p.frames > a)
-    {
-        if let Some(r) = span(p.start, p.start + p.frames) {
-            hatch(painter, r, scale.xf(0));
-        }
-        for &(from, to) in &p.cached {
-            if let Some(r) = span(from, to) {
-                painter.rect_filled(r, CornerRadius::ZERO, CACHED);
-            }
-        }
+pub fn cache_line(
+    painter: &Painter,
+    rect: Rect,
+    scale: &Scale,
+    line: &Arc<Vec<Part>>,
+    stage: &mut Stage<'_>,
+) {
+    if line.is_empty() {
+        return;
     }
+    let band = TrackRect::new(rect.with_min_y(rect.bottom() - CACHE_LINE), 1.0);
+    let spot = Spot {
+        painter: &painter.with_clip_rect(rect.intersect(painter.clip_rect())),
+        tr: &band,
+        scale,
+        trims: false,
+        flags: 0,
+    };
+    let same = |was: &Arc<Vec<Part>>| Arc::ptr_eq(was, line);
+    stage.items(spot, Of::CacheLine, same, || {
+        let items = line.iter().flat_map(|p| {
+            let cached = (p.cached.iter()).map(|&span| Item::filled(span, 0.0, CACHED));
+            std::iter::once(Item::hatched((p.start, p.start + p.frames), TO_CACHE)).chain(cached)
+        });
+        (line.clone(), items.collect())
+    });
 }
 
 pub fn export_bar(painter: &Painter, rect: Rect, scale: &Scale, a: i64, done: i64, paused: bool) {
@@ -202,43 +207,6 @@ pub fn export_bar(painter: &Painter, rect: Rect, scale: &Scale, a: i64, done: i6
         CornerRadius::ZERO,
         color,
     );
-}
-
-fn hatch_mesh(r: Rect, phase: f32) -> egui::Mesh {
-    let h = r.height();
-    let start = phase + ((r.left() - h - phase) / HATCH).floor() * HATCH;
-    let mut mesh = egui::Mesh::default();
-    if !(r.width() > 0.0
-        && h > 0.0
-        && start.is_finite()
-        && r.right().is_finite()
-        && start < r.right())
-    {
-        return mesh;
-    }
-    let count = ((r.right() - start) / HATCH).ceil() as usize + 1;
-    mesh.vertices.reserve(count * 4);
-    mesh.indices.reserve(count * 6);
-    let mut k = start;
-    while k < r.right() {
-        let base = mesh.vertices.len() as u32;
-        mesh.colored_vertex(pos2(k + h, r.top()), TO_CACHE);
-        mesh.colored_vertex(pos2(k + 2.0 + h, r.top()), TO_CACHE);
-        mesh.colored_vertex(pos2(k + 2.0, r.bottom()), TO_CACHE);
-        mesh.colored_vertex(pos2(k, r.bottom()), TO_CACHE);
-        mesh.add_triangle(base, base + 1, base + 2);
-        mesh.add_triangle(base, base + 2, base + 3);
-        k += HATCH;
-    }
-    mesh
-}
-
-fn hatch(painter: &Painter, r: Rect, phase: f32) {
-    painter.rect_filled(r, CornerRadius::ZERO, TO_CACHE.gamma_multiply(HATCH_UNDER));
-    let mesh = hatch_mesh(r, phase);
-    if !mesh.is_empty() {
-        painter.with_clip_rect(r).add(egui::Shape::mesh(mesh));
-    }
 }
 
 pub fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2) -> Option<String> {
@@ -273,6 +241,7 @@ pub fn ruler(
     smart: Option<&super::smart::Smart>,
     preview: Option<i64>,
     compact: bool,
+    stage: Option<&mut Stage<'_>>,
 ) {
     profiling::function_scope!();
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
@@ -356,40 +325,47 @@ pub fn ruler(
         let top = rect.bottom() - super::geometry::MARK_BAND;
         preview_mark(painter, scale.xf(f), top, rect.bottom() - 1.0);
     }
-    let (w, h, shoulder, tip, dot) = match compact {
-        true => (4.0, 11.0, 5.5, 1.5, 1.4),
-        false => (5.0, 14.0, 7.0, 2.0, 1.7),
-    };
-    let base = rect.bottom();
-    for k in &p.markers {
-        let x = scale.xf(k.at);
-        if x < rect.left() - 6.0 || x > rect.right() + 6.0 {
-            continue;
-        }
-        let color = marker_color(&k.color);
-        let flag = vec![
-            pos2(x - w, base - h),
-            pos2(x + w, base - h),
-            pos2(x + w, base - shoulder),
-            pos2(x, base - tip),
-            pos2(x - w, base - shoulder),
-        ];
-        painter.add(egui::Shape::convex_polygon(
-            flag,
-            color,
-            Stroke::new(1.0, darker(color, 0.55)),
-        ));
-        if !k.note.is_empty() {
-            let y = base - h + (h - shoulder) * 0.65;
-            painter.circle_filled(pos2(x, y), dot, Color32::from_white_alpha(240));
-        }
+    if let Some(stage) = stage.filter(|_| !p.markers.is_empty()) {
+        let spot = Spot {
+            painter,
+            tr: &TrackRect::new(rect, 1.0),
+            scale,
+            trims: false,
+            flags: if compact { board::COMPACT } else { 0 },
+        };
+        let same = |was: &SharedVec<Marker>| SharedVec::ptr_eq(was, &p.markers);
+        stage.items(spot, Of::Markers, same, || {
+            let items = (p.markers.iter())
+                .map(|k| Item::marker(k.at, marker_color(&k.color), !k.note.is_empty()));
+            (p.markers.clone(), items.collect())
+        });
     }
     if let Some(s) = smart {
         super::smart::mark(painter, scale.xf(s.at), rect.bottom(), s);
     }
 }
 
-const LEAST_DETAIL: f64 = 3.0;
+const LEAST_DETAIL: f64 = 12.0;
+const LEAST_STRIP: f64 = 3.0;
+const CUT_LEAST: f32 = 4.0;
+
+type CutsFrom = (u64, Transitions);
+
+struct KeysFrom {
+    rows: Vec<RowNo>,
+    edition: u64,
+    bent: Option<String>,
+}
+
+struct SoundCutsFrom {
+    edition: u64,
+    under: Option<String>,
+    cuts: Vec<Transitions>,
+}
+
+fn cut((at, x): (i64, &Transition)) -> Item {
+    Item::cut((at - x.before, at + x.after), at)
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn track(
@@ -432,7 +408,7 @@ pub fn track(
         trims: assets.audio_trim.is_some(),
         hovered: assets.hovered_media,
     };
-    let least = (LEAST_DETAIL / scale.ppf).ceil() as i32;
+    let least = least(scale, look);
     if look.layers && t.kind == TrackKind::Audio {
         let drop = layer_row(t, tr, 0).rect;
         painter.rect_filled(drop, CornerRadius::ZERO, darker(fill, 0.85));
@@ -453,7 +429,11 @@ pub fn track(
                 heard: false,
                 ..drawn
             };
-            drawn.clips(wide(p, stage.clips_in(list, (a, b)), least));
+            let seen = wide(stage.clips_in(list, (a, b)), least);
+            let laid = drawn.lay(stage, seen);
+            drawn.pictures(stage, &laid);
+            drawn.keys(stage, list);
+            drawn.details(stage, &laid);
             stage.outlines(spread, t, list, how);
         }
         return;
@@ -461,49 +441,61 @@ pub fn track(
     if tr.audio_top > rect.top() && bands.paired {
         let under = bands.alone_under(&t.id);
         stage.sounds(spread, t, t, Kind::Sounds);
-        sound_details(
-            painter,
-            tr,
-            scale,
-            p,
-            stage.sounds_in(t, Kind::Sounds, (a, b)),
-            assets,
-            look,
-        );
+        let sounds = heard(stage.sounds_in(t, Kind::Sounds, (a, b)), least);
+        drawn.sounds(stage, &sounds);
         if let Some(under) = under.and_then(|id| p.track(id)) {
             stage.sounds(spread, t, under, Kind::Alone);
-            let alone = stage.sounds_in(under, Kind::Alone, (a, b));
-            sound_details(painter, tr, scale, p, alone, assets, look);
+            let alone = heard(stage.sounds_in(under, Kind::Alone, (a, b)), least);
+            drawn.sounds(stage, &alone);
         }
-        sound_cuts(painter, tr, scale, p, t, under, (a, b));
+        sound_cuts(&drawn, under, stage);
     }
     let how = How {
         merged: true,
         linked: true,
     };
     stage.clips(spread, t, t.clips, how);
-    drawn.clips(wide(p, stage.clips_in(t.clips, (a, b)), least));
+    let seen = wide(stage.clips_in(t.clips, (a, b)), least);
+    let laid = drawn.lay(stage, seen);
+    drawn.pictures(stage, &laid);
+    drawn.keys(stage, t.clips);
+    drawn.details(stage, &laid);
     stage.outlines(spread, t, t.clips, how);
-    let mut cuts = placed_in(p, t, (a, b));
-    cuts.sort_by_key(|&(at, _)| at);
-    let reach = |&(at, x): &(i64, &Transition)| (at - x.before, at + x.after);
-    for (k, cut) in cuts.iter().enumerate() {
-        if !covered(scale, reach(cut), cuts.get(k + 1).map(reach)) {
-            transition(painter, tr, scale, cut.0, cut.1);
-        }
+    if !t.transitions.is_empty() && rect.height() >= CUT_LEAST {
+        let spot = drawn.spot();
+        let edition = stage.edition(t.clips.order());
+        let same = |was: &CutsFrom| was.0 == edition && was.1 == t.transitions;
+        stage.items(spot, Of::Cuts(t.clips.order().row()), same, || {
+            let cuts = placed_in(p, t, ALL).into_iter().map(cut);
+            ((edition, t.transitions.clone()), cuts.collect())
+        });
     }
     if !t.layers.is_empty() {
         stage.parts(spread, t);
         let parts = stage.parts_in(t, (a, b)).iter().map(|[_, part]| part);
-        for part in parts.filter(|x| x.end - x.start >= least) {
-            let ends = [part.start, part.end].map(|at| scale.xf(i64::from(at)));
-            let seen = Rect::from_x_y_ranges(ends[0]..=ends[1], rect.y_range());
-            let shown = Drawn {
-                painter: &painter.with_clip_rect(seen),
-                heard: false,
-                ..drawn
-            };
-            shown.clips(p.tracks.numbered(part.clip()).into_iter());
+        let cut: Vec<(Painter, usize)> = (parts.filter(|x| x.end - x.start >= least))
+            .map(|part| {
+                let ends = [part.start, part.end].map(|at| scale.xf(i64::from(at)));
+                let seen = Rect::from_x_y_ranges(ends[0]..=ends[1], rect.y_range());
+                (painter.with_clip_rect(seen), part.clip())
+            })
+            .collect();
+        let laid: Vec<(Drawn<'_>, Vec<Laid<'_>>)> = (cut.iter())
+            .map(|(painter, clip)| {
+                let shown = Drawn {
+                    painter,
+                    heard: false,
+                    ..drawn
+                };
+                (shown, shown.lay(stage, vec![*clip]))
+            })
+            .collect();
+        for (shown, laid) in &laid {
+            shown.pictures(stage, laid);
+        }
+        drawn.part_keys(stage);
+        for (shown, laid) in &laid {
+            shown.details(stage, laid);
         }
         stage.part_outlines(spread, t);
     }
@@ -519,163 +511,75 @@ pub fn track(
     }
 }
 
-struct Ink<'a> {
-    row: &'a Painter,
-    own: Painter,
+fn least(scale: &Scale, look: Look) -> i32 {
+    let strips = look.speed_keyframes || look.clip_view == ClipView::ColorStrip;
+    let least = if strips { LEAST_STRIP } else { LEAST_DETAIL };
+    (least / scale.ppf).ceil() as i32
 }
 
-impl<'a> Ink<'a> {
-    fn over(row: &'a Painter, own: Rect) -> Self {
-        let own = row.with_clip_rect(own);
-        Self { row, own }
-    }
-
-    fn around(&self, drawn: Rect) -> &Painter {
-        match self.own.clip_rect().contains_rect(drawn) {
-            true => self.row,
-            false => &self.own,
-        }
-    }
+fn wide(places: &[Place], least: i32) -> Vec<usize> {
+    let wide = places.iter().filter(|x| x.end - x.start >= least);
+    wide.map(Place::clip).collect()
 }
 
-impl std::ops::Deref for Ink<'_> {
-    type Target = Painter;
-
-    fn deref(&self) -> &Painter {
-        &self.own
-    }
+fn heard(places: &[Place], least: i32) -> Vec<(usize, bool)> {
+    let wide = places.iter().filter(|x| x.end - x.start >= least);
+    wide.map(|x| (x.clip(), x.silent())).collect()
 }
 
-fn wide<'a>(p: &'a Project, places: &'a [Place], least: i32) -> impl Iterator<Item = &'a Clip> {
-    let wide = places.iter().filter(move |x| x.end - x.start >= least);
-    wide.filter_map(|x| p.tracks.numbered(x.clip()))
-}
-
-fn sound_details(
-    painter: &Painter,
-    tr: &TrackRect,
-    scale: &Scale,
-    p: &Project,
-    sounds: &[Place],
-    assets: &Assets,
-    look: Look,
-) {
-    if !look.status {
+fn sound_cuts(drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
+    let Drawn { tr, p, t, .. } = *drawn;
+    let strip = TrackRect::new(tr.rect.with_min_y(tr.audio_top), 1.0);
+    if strip.rect.height() < CUT_LEAST {
         return;
     }
-    let least = (LEAST_DETAIL / scale.ppf).ceil() as i32;
-    for place in sounds.iter().filter(|x| x.end - x.start >= least) {
-        if let Some(c) = p.tracks.numbered(place.clip()) {
-            sound(painter, tr, scale, c, place.silent(), assets, look, None);
-        }
-    }
-}
-
-fn sound_cuts(
-    painter: &Painter,
-    tr: &TrackRect,
-    scale: &Scale,
-    p: &Project,
-    t: TrackView<'_>,
-    under: Option<&str>,
-    shown: (i64, i64),
-) {
-    let rect = tr.rect;
-    let strip = TrackRect::new(
-        Rect::from_min_max(pos2(rect.left(), tr.audio_top), rect.max),
-        1.0,
-    );
     let mut tracks = heard_on(p, t);
     let below = under.and_then(|id| p.track(id));
     if let Some(below) = below.filter(|x| tracks.iter().all(|t| t.id != x.id)) {
         tracks.push(below);
     }
-    tracks.sort_by(|x, y| x.id.cmp(&y.id));
-    for on in tracks {
-        let heard = |id: &Option<String>| {
-            let sound = id.as_deref().and_then(|id| on.clip(id));
-            sound.is_some_and(|c| in_band(p, t, under, on, c))
-        };
-        let near = placed_in(p, on, shown).into_iter();
-        for (cut, x) in near.filter(|(_, x)| heard(&x.from) || heard(&x.to)) {
-            transition(painter, &strip, scale, cut, x);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sound(
-    painter: &Painter,
-    tr: &TrackRect,
-    scale: &Scale,
-    c: &Clip,
-    silent: bool,
-    assets: &Assets,
-    look: Look,
-    locked: Option<bool>,
-) {
-    profiling::function_scope!();
-    let Some(audio) = sound_band(tr, scale, c) else {
+    let rows = tracks.iter().chain([&t]);
+    let edition = rows.map(|on| stage.edition(on.clips.order())).max();
+    let edition = edition.unwrap_or(0);
+    tracks.retain(|on| !on.transitions.is_empty());
+    if tracks.is_empty() {
         return;
+    }
+    tracks.sort_by(|x, y| x.id.cmp(&y.id));
+    let same = |was: &SoundCutsFrom| {
+        was.edition == edition
+            && was.under.as_deref() == under
+            && was.cuts.iter().eq(tracks.iter().map(|on| &on.transitions))
     };
-    let muted = c.audio.as_ref().is_some_and(|x| x.muted) || silent;
-    let ap = Ink::over(painter, tr.rect.intersect(audio.expand(1.0)));
-    if look.volume && locked.is_some() {
-        volume_keys(&ap, audio, scale, c, assets.keys);
-    }
-    let near = assets.fading == Some(c.id.as_str())
-        || assets
-            .pointer
-            .is_some_and(|q| audio.expand(KEY_GRAB).contains(q));
-    if look.fades && near && locked == Some(false) && audio.height() >= VOLUME_BAND {
-        fade_handles(&ap, audio, scale, c);
-    }
-    if muted && look.status {
-        ap.text(
-            audio.left_center() + vec2(4.0, 0.0),
-            Align2::LEFT_CENTER,
-            "muted",
-            FontId::proportional(9.0),
-            theme::colors().text_dim,
-        );
-    }
-    if look.status
-        && let Some(a) = c.audio.as_ref()
-    {
-        let mut names: Vec<String> = a
-            .plugins
-            .iter()
-            .map(|p| p.display_name().to_string())
-            .collect();
-        if let Some(e) = &a.effects {
-            names.extend(e.names());
-        }
-        if !names.is_empty() {
-            effects_badge(&ap, audio, &names);
-        }
-    }
-    if look.status
-        && !c.video
-        && (!look.speed_keyframes || speed_strip(tr, scale, c).is_none())
-        && let Some(speed) = &c.speed
-    {
-        speed_badge(&ap, audio, speed);
-    }
+    let spot = Spot {
+        tr: &strip,
+        ..drawn.spot()
+    };
+    stage.items(spot, Of::SoundCuts(t.clips.order().row()), same, || {
+        let cuts = tracks.iter().flat_map(|&on| {
+            let heard = move |id: &Option<String>| {
+                let sound = id.as_deref().and_then(|id| on.clip(id));
+                sound.is_some_and(|c| in_band(p, t, under, on, c))
+            };
+            let all = placed_in(p, on, ALL).into_iter();
+            all.filter(move |(_, x)| heard(&x.from) || heard(&x.to))
+                .map(cut)
+        });
+        let from = SoundCutsFrom {
+            edition,
+            under: under.map(str::to_string),
+            cuts: tracks.iter().map(|on| on.transitions.clone()).collect(),
+        };
+        (from, cuts.collect())
+    });
 }
 
 struct Laid<'a> {
     c: &'a Clip,
-    media: Option<&'a Media>,
+    detail: Rc<Detail>,
     tr: TrackRect,
     video: Rect,
-    ink: Ink<'a>,
-    offline: bool,
-}
-
-impl Laid<'_> {
-    fn has_picture(&self) -> bool {
-        self.c.video && self.video.height() > 2.0
-    }
+    own: Rect,
 }
 
 #[derive(Clone, Copy)]
@@ -691,15 +595,148 @@ struct Drawn<'a> {
 }
 
 impl<'a> Drawn<'a> {
-    fn clips(&self, clips: impl Iterator<Item = &'a Clip>) {
-        let laid: Vec<Laid<'a>> = clips.map(|c| self.laid(c)).collect();
-        if self.look.clip_view != ClipView::None && self.t.video_enabled {
-            laid.iter().for_each(|x| self.picture(x));
-        }
-        laid.iter().for_each(|x| self.details(x));
+    fn lay(&self, stage: &mut Stage<'_>, clips: Vec<usize>) -> Vec<Laid<'a>> {
+        let found = |no| Some((no, self.p.tracks.numbered(no)?));
+        let clips = clips.into_iter().filter_map(found);
+        clips.map(|(no, c)| self.laid(stage, no, c)).collect()
     }
 
-    fn laid(&self, c: &'a Clip) -> Laid<'a> {
+    fn detail(&self, stage: &mut Stage<'_>, no: usize, c: &Clip) -> Rc<Detail> {
+        stage.detail(no, |texts| Detail::of(self.p, c, self.assets, texts))
+    }
+
+    fn pictures(&self, stage: &mut Stage<'_>, laid: &[Laid<'_>]) {
+        profiling::function_scope!();
+        let view = self.look.clip_view;
+        if view == ClipView::None || !self.t.video_enabled {
+            return;
+        }
+        let enough = |video: Rect| match view {
+            ClipView::ColorStrip => video.height() >= 6.0 && video.width() >= 4.0,
+            _ => video.height() >= 24.0 && video.width() > 24.0,
+        };
+        let shown =
+            |x: &&Laid<'_>| x.c.enabled && x.c.video && !x.detail.offline && enough(x.video);
+        let laid: Vec<_> = laid.iter().filter(shown).collect();
+        let (a, b) = self.scale.visible(
+            self.painter.clip_rect().left(),
+            self.painter.clip_rect().right(),
+        );
+        let near = |k: &&Marker| (a..=b).contains(&k.at);
+        let markers: Vec<&Marker> = match view {
+            ClipView::ColorStrip => self.p.markers.iter().filter(near).collect(),
+            _ => Vec::new(),
+        };
+        stage.written(self.painter, |pen| {
+            laid.iter().for_each(|x| self.picture(x, &markers, pen));
+        });
+        if view != ClipView::ColorStrip && !self.assets.titles.is_empty() {
+            laid.iter().for_each(|x| self.title(x));
+        }
+    }
+
+    fn placed<'b>(&'b self, tr: &'b TrackRect, locked: Option<bool>, silent: bool) -> Placed<'b> {
+        Placed {
+            painter: self.painter,
+            tr,
+            scale: self.scale,
+            assets: self.assets,
+            look: self.look,
+            locked,
+            silent,
+        }
+    }
+
+    fn details(&self, stage: &mut Stage<'_>, laid: &[Laid<'_>]) {
+        profiling::function_scope!();
+        stage.written(self.painter, |pen| {
+            for x in laid {
+                let at = self.placed(&x.tr, Some(self.t.locked), self.t.muted);
+                x.detail.written(&at, x.c, x.video, x.own, pen);
+            }
+        });
+    }
+
+    fn sounds(&self, stage: &mut Stage<'_>, sounds: &[(usize, bool)]) {
+        if !self.look.status {
+            return;
+        }
+        let found = |&(no, silent)| Some((no, silent, self.p.tracks.numbered(no)?));
+        let sounds: Vec<_> = (sounds.iter().filter_map(found))
+            .map(|(no, silent, c)| (self.detail(stage, no, c), silent, c))
+            .collect();
+        stage.written(self.painter, |pen| {
+            for (detail, silent, c) in &sounds {
+                detail.heard(&self.placed(self.tr, None, *silent), c, pen);
+            }
+        });
+    }
+
+    fn spot(&self) -> Spot<'_> {
+        let flags = [
+            (self.look.speed_keyframes, board::SPEEDS),
+            (self.look.elastic, board::ELASTIC),
+            (self.look.volume, board::VOLUMES),
+        ];
+        Spot {
+            painter: self.painter,
+            tr: self.tr,
+            scale: self.scale,
+            trims: self.assets.audio_trim.is_some(),
+            flags: flags.iter().filter(|f| f.0).fold(0, |all, f| all | f.1),
+        }
+    }
+
+    fn keys(&self, stage: &mut Stage<'_>, row: Clips<'_>) {
+        let spans = || {
+            (row.placed())
+                .map(|c| (c.no(), (c.start, c.end())))
+                .collect()
+        };
+        self.keys_of(stage, Of::Keys(row.order().row()), vec![row.order()], spans);
+    }
+
+    fn part_keys(&self, stage: &mut Stage<'_>) {
+        let rows: Vec<&Order> = self.t.rows().map(|r| r.order()).collect();
+        let spans = || {
+            let parts = ops::layers::raised(self.t, i64::MIN, i64::MAX);
+            parts
+                .into_iter()
+                .map(|(c, a, b)| (c.no(), (a, b)))
+                .collect()
+        };
+        let of = Of::PartKeys(self.t.clips.order().row());
+        self.keys_of(stage, of, rows, spans);
+    }
+
+    fn keys_of(
+        &self,
+        stage: &mut Stage<'_>,
+        of: Of,
+        rows: Vec<&Order>,
+        spans: impl FnOnce() -> Vec<(ClipNo, (i64, i64))>,
+    ) {
+        let edition = rows.iter().map(|o| stage.edition(o)).max().unwrap_or(0);
+        let rows: Vec<RowNo> = rows.iter().map(|o| o.row()).collect();
+        let bent = self.assets.elastic_view;
+        let same = |was: &KeysFrom| {
+            was.edition == edition && was.bent.as_deref() == bent && was.rows == rows
+        };
+        stage.items(self.spot(), of, same, || {
+            let clips = spans().into_iter();
+            let items = clips
+                .flat_map(|(no, span)| key_items(self.p.tracks.by_no(no), no, span, bent))
+                .collect();
+            let from = KeysFrom {
+                rows: rows.clone(),
+                edition,
+                bent: bent.map(str::to_string),
+            };
+            (from, items)
+        });
+    }
+
+    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
         let (rect, scale) = (self.tr.rect, self.scale);
         let heard = || c.audio.is_some() || self.heard && sound_of(self.p, c).is_some();
         let sound_only = self.assets.trims_sound(c) && heard();
@@ -710,261 +747,49 @@ impl<'a> Drawn<'a> {
         let x0 = scale.xf(c.start);
         let x1 = scale.xf(c.end()).max(x0 + 1.0);
         let seen = Rect::from_x_y_ranges((x0 - 1.0)..=(x1 + 1.0), rect.y_range());
-        let media = self.assets.pool.get(c.media.as_str());
         Laid {
             c,
-            media,
+            detail: self.detail(stage, no, c),
             tr: TrackRect { rect, audio_top },
             video: Rect::from_x_y_ranges(x0..=x1, rect.top()..=audio_top - 1.0),
-            ink: Ink::over(self.painter, rect.intersect(seen)),
-            offline: self.assets.missing.contains(&c.media)
-                || media.is_some_and(|m| m.removed)
-                || c.is_offline(),
+            own: self.painter.clip_rect().intersect(rect).intersect(seen),
         }
     }
 
-    fn picture(&self, x: &Laid<'_>) {
-        profiling::function_scope!();
+    fn picture(&self, x: &Laid<'_>, markers: &[&Marker], pen: &mut Pen<'_>) {
         let Self {
-            scale,
-            p,
-            assets,
-            look,
-            ..
+            p, assets, scale, ..
         } = *self;
-        let Laid { c, video, .. } = *x;
-        let painter: &Painter = &x.ink;
-        let enough = match look.clip_view {
-            ClipView::ColorStrip => video.height() >= 6.0 && video.width() >= 4.0,
-            _ => video.height() >= 24.0 && video.width() > 24.0,
-        };
-        if !c.enabled || x.offline || !x.has_picture() || !enough {
+        let (c, own) = (x.c, x.own);
+        let inner = x.video.shrink2(vec2(1.0, 1.0));
+        match self.look.clip_view {
+            ClipView::Thumbnail => thumbnails(pen, own, inner, p, c, assets),
+            ClipView::ColorStrip => {
+                color_strip(pen, own, inner, scale, p, c, assets);
+                marker_pips(pen, own, inner, scale, p, c, markers);
+            }
+            _ => filmstrip(pen, own, inner, scale, p, c, assets),
+        }
+        let media = assets.pool.get(c.media.as_str());
+        if let Some(tint) = c.shown_color(media).and_then(theme::clip_color) {
+            let round = f32::from(theme::clip_corners().nw);
+            pen.fill(own, parted(x.video), round, tint.gamma_multiply(0.35));
+        }
+    }
+
+    fn title(&self, x: &Laid<'_>) {
+        let Some(&texture) = self.assets.titles.get(x.c.id.as_str()) else {
             return;
-        }
-        let inner = video.shrink2(vec2(1.0, 1.0));
-        match look.clip_view {
-            ClipView::Thumbnail => thumbnails(painter, inner, p, c, assets),
-            ClipView::ColorStrip => color_strip(painter, inner, scale, p, c, assets),
-            _ => filmstrip(painter, inner, scale, p, c, assets),
-        }
-        if let Some(tint) = c.shown_color(x.media).and_then(theme::clip_color) {
-            let corners = theme::clip_corners();
-            painter.rect_filled(parted(video), corners, tint.gamma_multiply(0.35));
-        }
-        if look.clip_view != ClipView::ColorStrip
-            && let Some(tex) = assets.titles.get(c.id.as_str())
-        {
-            let inner = video.shrink2(vec2(1.0, 1.0));
-            let aspect = p.width() as f32 / p.height().max(1) as f32;
-            let w = (inner.height() * aspect).min(inner.width());
-            painter.with_clip_rect(inner).image(
-                *tex,
-                Rect::from_min_size(inner.min, vec2(w, inner.height())),
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-    }
-
-    fn details(&self, x: &Laid<'_>) {
-        profiling::function_scope!();
-        let Self {
-            scale,
-            p,
-            t,
-            assets,
-            look,
-            ..
-        } = *self;
-        let Laid {
-            c,
-            media,
-            tr,
-            video,
-            ref ink,
-            offline,
-        } = *x;
-        let (painter, tr): (&Painter, _) = (ink, &tr);
-        let (rect, has_picture) = (tr.rect, x.has_picture());
-        let (x0, x1, width) = (video.left(), video.right(), video.width());
-        let locked = Some(t.locked);
-        sound(self.painter, tr, scale, c, t.muted, assets, look, locked);
-        let controls = (look.elastic && assets.elastic_view == Some(c.id.as_str()))
-            .then(|| elastic_strip(tr, scale, c))
-            .flatten();
-        let strip = look
-            .speed_keyframes
-            .then(|| speed_strip(tr, scale, c))
-            .flatten()
-            .or(controls);
-        if let Some(strip) = strip {
-            let bottom = if c.audio.is_some() {
-                rect.bottom()
-            } else {
-                video.bottom()
-            };
-            speed_marks(painter, tr, scale, c, strip, bottom);
-        }
-        if let Some(strip) = controls {
-            let close = elastic_close(strip);
-            painter.rect_filled(close, CornerRadius::same(2), theme::colors().clip);
-            painter.text(
-                close.center(),
-                Align2::CENTER_CENTER,
-                "×",
-                FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-        }
-        let keyed = c
-            .audio
-            .as_ref()
-            .is_some_and(|a| a.is_keyed() || a.is_pan_keyed())
-            || c.picture.as_ref().is_some_and(|p| p.is_keyed())
-            || c.title.as_ref().is_some_and(|t| t.is_keyed());
-        if keyed {
-            let band = if has_picture { video } else { rect };
-            let top = strip.map_or(band.top(), |s| s.bottom());
-            let at = pos2(x0.max(painter.clip_rect().left()) + 8.0, top + 8.0);
-            let diamond = vec![
-                at + vec2(0.0, -3.5),
-                at + vec2(3.5, 0.0),
-                at + vec2(0.0, 3.5),
-                at + vec2(-3.5, 0.0),
-            ];
-            painter.add(egui::Shape::convex_polygon(
-                diamond,
-                theme::KEY_ON,
-                Stroke::new(1.0, Color32::from_black_alpha(180)),
-            ));
-        }
-        let mut left = x0.max(painter.clip_rect().left()) + if keyed { 12.0 } else { 0.0 };
-        let top = strip.map_or(video.top().min(tr.audio_top), |s| s.bottom());
-        if look.status
-            && width > 30.0
-            && let Some(d) = (assets.sync).then(|| ops::linked::offset(p, c)).flatten()
-        {
-            let galley = painter.layout_no_wrap(
-                sync_text(d, p.fps()),
-                FontId::proportional(10.0),
-                Color32::WHITE,
-            );
-            let badge =
-                Rect::from_min_size(pos2(left + 2.0, top + 2.0), galley.size() + vec2(4.0, 1.0));
-            painter.rect_filled(badge, CornerRadius::same(2), theme::colors().error);
-            painter.galley(badge.min + vec2(2.0, 0.0), galley, Color32::WHITE);
-            left = badge.right();
-        }
-        let below = look.below && has_picture;
-        let mut after_name = x0.max(painter.clip_rect().left()) + 4.0;
-        let mut bar = left;
-        let mut bar_top = match below {
-            true => video.bottom() - 16.0,
-            false => top + 2.0,
         };
-        let flagged = flag_colors(media, look.flags);
-        let flag_room = match flagged.len() {
-            0 => 0.0,
-            n => FLAG * n as f32 + 4.0,
-        };
-        if look.names && width > 30.0 {
-            profiling::scope!("clip_name");
-            let name = p
-                .clip_name(c)
-                .or_else(|| c.title.as_ref().map(vidcut_core::model::Title::label))
-                .or_else(|| {
-                    c.generator
-                        .as_ref()
-                        .map(|g| vidcut_core::generators::name(g).to_string())
-                })
-                .or_else(|| (p.clip_compound(c)).map(|k| vidcut_core::otio::compound_kind(p, k)))
-                .unwrap_or_default();
-            let told = c.audio.is_some() && assets.transcribed.contains(&c.media);
-            let multicam = c.angle.is_some() && p.clip_compound(c).is_some_and(|k| k.multicam);
-            let selector = c.takes.is_some();
-            let nested = (c.compound.as_deref())
-                .is_some_and(|id| vidcut_core::ops::nested::is_nested(p, id));
-            let badges = f32::from(
-                u8::from(told) + u8::from(multicam) + u8::from(selector) + u8::from(nested),
-            );
-            let room = x1 - left - 16.0 * badges - flag_room;
-            let mut label = elide(&name, ((room - 8.0) / 6.5).max(3.0) as usize);
-            if multicam {
-                label = format!("{} {label}", egui_phosphor::regular::SQUARES_FOUR);
-            }
-            if nested {
-                label = format!("{} {label}", egui_phosphor::regular::FILM_STRIP);
-            }
-            if told {
-                label = format!("{} {label}", egui_phosphor::regular::CHAT_TEXT);
-            }
-            if selector {
-                label = format!("{} {label}", egui_phosphor::regular::STACK);
-            }
-            let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
-            let pos = match below {
-                true => pos2(left + 4.0, video.bottom() - 3.0 - galley.size().y),
-                false => pos2(left + 4.0, top + 2.0),
-            };
-            let back = Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0));
-            let painter = ink.around(back);
-            painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
-            painter.galley(pos, galley, Color32::WHITE);
-            bar = back.right();
-            bar_top = pos.y;
-            if below {
-                after_name = bar + 4.0;
-            }
-        }
-        if width > 30.0 {
-            let x = (bar + 2.0).min(x1 - flag_room);
-            let end = flags(painter, &flagged, pos2(x, bar_top), x1 - 2.0);
-            if let Some(end) = end.filter(|_| below) {
-                after_name = after_name.max(end + 4.0);
-            }
-        }
-        if look.durations && width > 70.0 && video.height() > 30.0 {
-            let f = p.fps().as_f64().round().max(1.0) as i64;
-            let text = format!("{}:{:02}", c.duration / f, c.duration % f);
-            let colors = theme::colors();
-            let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), colors.text);
-            let at = pos2(after_name, video.bottom() - 3.0 - galley.size().y);
-            let back = Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0));
-            let painter = ink.around(back);
-            painter.rect_filled(
-                back,
-                CornerRadius::same(3),
-                colors.panel_dark.gamma_multiply(0.92),
-            );
-            painter.galley(at, galley, colors.text);
-        }
-        if look.status && has_picture {
-            effects_badge(ink, video, &picture_effects(c));
-        }
-        if look.status
-            && has_picture
-            && strip.is_none()
-            && let Some(speed) = &c.speed
-        {
-            speed_badge(ink, video, speed);
-        }
-        if look.status && width > 40.0 {
-            let status = if offline {
-                Some(("offline", Color32::WHITE))
-            } else {
-                (!c.enabled).then_some(("disabled", theme::colors().text_dim))
-            };
-            let band = if has_picture { Some(video) } else { None };
-            if let (Some((text, color)), Some(band)) = (status, band) {
-                painter.text(
-                    band.center(),
-                    Align2::CENTER_CENTER,
-                    text,
-                    FontId::proportional(10.0),
-                    color,
-                );
-            }
-        }
+        let inner = x.video.shrink2(vec2(1.0, 1.0));
+        let aspect = self.p.width() as f32 / self.p.height().max(1) as f32;
+        let w = (inner.height() * aspect).min(inner.width());
+        self.painter.with_clip_rect(x.own.intersect(inner)).image(
+            texture,
+            Rect::from_min_size(inner.min, vec2(w, inner.height())),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
 }
 
@@ -976,67 +801,44 @@ fn parted(r: Rect) -> Rect {
     }
 }
 
-fn transition(painter: &Painter, tr: &TrackRect, scale: &Scale, at: i64, x: &Transition) {
-    profiling::function_scope!();
-    let rect = tr.rect;
-    let band = rect.top()..=rect.bottom();
-    let (x0, x1) = (scale.xf(at - x.before), scale.xf(at + x.after));
-    let r = Rect::from_x_y_ranges(
-        x0.min(scale.xf(at) - 2.0)..=x1.max(scale.xf(at) + 2.0),
-        band,
-    );
-    if r.height() < 4.0 {
-        return;
-    }
-    let painter = painter.with_clip_rect(rect);
-    painter.rect_filled(r, CornerRadius::same(2), Color32::from_white_alpha(70));
-    painter.line_segment(
-        [r.left_bottom(), r.right_top()],
-        Stroke::new(1.0, Color32::from_black_alpha(160)),
-    );
-    painter.rect_stroke(
-        r,
-        CornerRadius::same(2),
-        Stroke::new(1.0, Color32::from_white_alpha(170)),
-        StrokeKind::Inside,
-    );
+fn key_items<'a>(
+    c: &'a Clip,
+    no: ClipNo,
+    span: (i64, i64),
+    bent: Option<&str>,
+) -> impl Iterator<Item = Item> + 'a {
+    let how = Keyed {
+        pictured: c.video,
+        retimed: c.speed.as_ref().is_some_and(|s| s.sections.len() > 1),
+        bent: bent == Some(c.id.as_str()) && elastic(c),
+    };
+    let clip = is_keyed(c).then(|| Item::keyed(span, no, how, theme::KEY_ON));
+    let keys = c.audio.iter().flat_map(|a| a.gain_keys.iter());
+    let keys =
+        keys.map(move |k| Item::volume_key(span, no, c.key_time(k.frame), volume_level(k.value)));
+    clip.into_iter().chain(keys)
 }
 
-fn volume_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(String, i64)]) {
+pub fn chosen_keys(
+    painter: &Painter,
+    band: Rect,
+    scale: &Scale,
+    c: &Clip,
+    chosen: &[(String, i64)],
+) {
     let Some(a) = c.audio.as_ref().filter(|a| a.is_keyed()) else {
         return;
     };
-    profiling::function_scope!();
-    let shadow = Stroke::new(1.0, Color32::from_black_alpha(140));
-    let line = Stroke::new(1.0, Color32::from_white_alpha(230));
-    let shown = band.intersect(painter.clip_rect());
-    let (x0, x1) = (shown.left().floor(), shown.right().ceil());
-    let mut points = Vec::new();
-    let mut x = x0;
-    while x <= x1 {
-        if let Some(y) = curve_y(band, c, scale.frame(x)) {
-            points.push(pos2(x, y));
-        }
-        x += 2.0;
-    }
-    if points.len() < 2 {
-        return;
-    }
-    let lowered: Vec<Pos2> = points.iter().map(|p| *p + vec2(0.0, 1.0)).collect();
-    painter.add(egui::Shape::line(lowered, shadow));
-    painter.add(egui::Shape::line(points, line));
     let accent = theme::colors().accent;
     for (i, k) in a.gain_keys.iter().enumerate() {
-        let Some(at) = key_point(band, scale, c, k) else {
+        let Some(at) = key_point(band, scale, c, k).filter(|_| chosen_on(chosen, c, k.frame))
+        else {
             continue;
         };
-        let picked = chosen_on(chosen, c, k.frame);
-        if picked {
-            for out in [false, true] {
-                if let Some(h) = handle_point(band, scale, c, i, out) {
-                    painter.line_segment([at, h], Stroke::new(1.0, accent));
-                    painter.circle_filled(h, 2.5, accent);
-                }
+        for out in [false, true] {
+            if let Some(h) = handle_point(band, scale, c, i, out) {
+                painter.line_segment([at, h], Stroke::new(1.0, accent));
+                painter.circle_filled(h, 2.5, accent);
             }
         }
         let diamond = vec![
@@ -1045,171 +847,12 @@ fn volume_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &
             at + vec2(0.0, 4.0),
             at + vec2(-4.0, 0.0),
         ];
-        let fill = if picked { accent } else { Color32::WHITE };
         painter.add(egui::Shape::convex_polygon(
             diamond,
-            fill,
+            accent,
             Stroke::new(1.0, Color32::from_black_alpha(180)),
         ));
     }
-}
-
-const FLAG: f32 = 9.0;
-
-fn flag_colors(media: Option<&Media>, shown: u16) -> Vec<&'static str> {
-    (ops::MARKER_COLORS.iter().enumerate())
-        .filter(|(i, c)| {
-            shown & (1 << i) != 0 && media.is_some_and(|m| m.flags.iter().any(|f| f == *c))
-        })
-        .map(|(_, c)| *c)
-        .collect()
-}
-
-fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) -> Option<f32> {
-    let fit = ((right - at.x - 2.0) / FLAG).max(0.0) as usize;
-    let colors = &colors[..colors.len().min(fit)];
-    if colors.is_empty() {
-        return None;
-    }
-    let back = Rect::from_min_size(at, vec2(FLAG * colors.len() as f32 + 2.0, 13.0));
-    painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
-    for (i, c) in colors.iter().enumerate() {
-        let pole = at + vec2(2.0 + FLAG * i as f32, 1.0);
-        painter.line_segment(
-            [pole, pole + vec2(0.0, 11.0)],
-            Stroke::new(1.0, Color32::WHITE),
-        );
-        let cloth = Rect::from_min_size(pole + vec2(1.0, 0.0), vec2(6.0, 6.0));
-        painter.rect_filled(cloth, CornerRadius::ZERO, marker_color(c));
-    }
-    Some(back.right())
-}
-
-fn sync_text(d: i64, fps: Rational) -> String {
-    let base = fps.timecode_base().max(1);
-    let n = d.abs();
-    let sign = if d < 0 { '-' } else { '+' };
-    format!(
-        "{sign}{:02}:{:0w$}",
-        n / base,
-        n % base,
-        w = fps.frame_digits()
-    )
-}
-
-fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
-    if band.width() < 4.0 * FADE_HANDLE {
-        return;
-    }
-    let edge = Stroke::new(1.0, Color32::from_black_alpha(180));
-    for falling in [false, true] {
-        let at = fade_handle(band, scale, c, falling);
-        let r = Rect::from_center_size(at, vec2(FADE_HANDLE * 1.5, FADE_HANDLE * 1.5));
-        painter.rect_filled(r, CornerRadius::same(1), Color32::WHITE);
-        painter.rect_stroke(r, CornerRadius::same(1), edge, StrokeKind::Outside);
-        if let Some(q) = fade_point(band, scale, c, falling) {
-            painter.circle(q, 3.0, theme::colors().accent, edge);
-        }
-    }
-}
-
-fn picture_effects(c: &Clip) -> Vec<String> {
-    let own = c.picture.iter().flat_map(|p| &p.effects);
-    let kept = c.effects.iter().flat_map(|e| e.names());
-    let mut names: Vec<String> = Vec::new();
-    for n in own.map(|e| e.kind().name().to_string()).chain(kept) {
-        if !names.contains(&n) {
-            names.push(n);
-        }
-    }
-    names
-}
-
-fn effects_badge(painter: &Ink<'_>, band: Rect, names: &[String]) {
-    let right = band.right().min(painter.clip_rect().right());
-    let room = right - band.left().max(painter.clip_rect().left()) - 40.0;
-    if names.is_empty() || room < 16.0 || band.height() < 13.0 {
-        return;
-    }
-    let names = format!("fx {}", names.join(", "));
-    let fits = (room / 5.5) as usize;
-    let text = if fits >= 6 {
-        elide(&names, fits)
-    } else {
-        "fx".to_string()
-    };
-    tag(painter, text, |size| {
-        pos2(right - size.x - 4.0, band.bottom() - size.y - 2.0)
-    });
-}
-
-fn speed_badge(painter: &Ink<'_>, band: Rect, speed: &Speed) {
-    let right = band.right().min(painter.clip_rect().right());
-    if right - band.left().max(painter.clip_rect().left()) < 40.0 || band.height() < 17.0 {
-        return;
-    }
-    let accent = theme::colors().accent;
-    let ink = ink_on(accent);
-    let galley = painter.layout_no_wrap(speed.label(), FontId::proportional(10.0), ink);
-    let pill = Rect::from_min_max(
-        pos2(right - 11.0 - galley.size().x, band.top() + 3.0),
-        pos2(right - 3.0, band.top() + 16.0),
-    );
-    let painter = painter.around(pill.expand(1.0));
-    painter.rect_filled(
-        pill.expand(1.0),
-        CornerRadius::same(4),
-        Color32::from_black_alpha(120),
-    );
-    painter.rect_filled(pill, CornerRadius::same(3), accent);
-    painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
-}
-
-fn speed_marks(
-    painter: &Painter,
-    tr: &TrackRect,
-    scale: &Scale,
-    c: &Clip,
-    strip: Rect,
-    bottom: f32,
-) {
-    painter.rect_filled(strip, CornerRadius::ZERO, Color32::BLACK);
-    let line = Stroke::new(2.0, Color32::WHITE);
-    for t in speed_keyframes(c) {
-        let x = scale.xf(t);
-        painter.line_segment([pos2(x, strip.top()), pos2(x, bottom)], line);
-        painter.rect_filled(
-            Rect::from_center_size(pos2(x, strip.top() + 4.0), vec2(9.0, 8.0)),
-            CornerRadius::same(1),
-            Color32::WHITE,
-        );
-    }
-    for l in speed_labels(tr, scale, c) {
-        let color = if l.speed > 0.0 {
-            Color32::WHITE
-        } else {
-            theme::colors().text_dim
-        };
-        let text = format!("{}%", Speed::percent(l.speed));
-        for dx in [0.0, 1.0] {
-            painter.text(
-                l.rect.center() + vec2(dx, 0.0),
-                Align2::CENTER_CENTER,
-                &text,
-                FontId::proportional(12.0),
-                color,
-            );
-        }
-    }
-}
-
-fn tag(painter: &Ink<'_>, text: String, at: impl FnOnce(egui::Vec2) -> Pos2) {
-    let galley = painter.layout_no_wrap(text, FontId::proportional(9.0), theme::colors().accent);
-    let pos = at(galley.size());
-    let back = Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0));
-    let painter = painter.around(back);
-    painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(140));
-    painter.galley(pos, galley, theme::colors().accent);
 }
 
 struct Strip<'a> {
@@ -1220,10 +863,10 @@ struct Strip<'a> {
 }
 
 impl<'a> Strip<'a> {
-    fn of(painter: &Painter, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
+    fn of(ppp: f32, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
         let media = assets.pool.get(c.media.as_str())?;
         let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
-        let height = tiles::tile_height(rect.height() * painter.ctx().pixels_per_point());
+        let height = tiles::tile_height(rect.height() * ppp);
         Some(Self {
             media,
             tile_w: (rect.height() * aspect).max(8.0),
@@ -1232,30 +875,30 @@ impl<'a> Strip<'a> {
         })
     }
 
-    fn texture(
+    fn picture(
         &self,
         p: &Project,
         c: &Clip,
         assets: &Assets,
         frame: i64,
         span: i64,
-    ) -> Option<egui::TextureId> {
-        let key = TileKey {
-            media: c.media.clone(),
-            frame,
-            height: self.height,
-        };
-        assets.tiles.and_then(|t| {
-            t.want(&key, || t.job(p, self.media, &key, self.width))
-                .or_else(|| t.nearest(&c.media, self.height, frame, span))
-                .or_else(|| t.nearest_any_height(&c.media, frame))
+    ) -> Option<Picture> {
+        let (tiles, height) = (assets.tiles?, self.height);
+        tiles.held(&c.media, height, frame).or_else(|| {
+            let key = TileKey {
+                media: c.media.clone(),
+                frame,
+                height,
+            };
+            (tiles.want(&key, || tiles.job(p, self.media, &key, self.width)))
+                .or_else(|| tiles.nearest(&c.media, height, frame, span))
+                .or_else(|| tiles.nearest_any_height(&c.media, frame))
         })
     }
 }
 
-fn thumbnails(painter: &Painter, rect: Rect, p: &Project, c: &Clip, assets: &Assets) {
-    profiling::function_scope!();
-    let Some(s) = Strip::of(painter, rect, c, assets) else {
+fn thumbnails(pen: &mut Pen<'_>, own: Rect, rect: Rect, p: &Project, c: &Clip, assets: &Assets) {
+    let Some(s) = Strip::of(pen.ppp, rect, c, assets) else {
         return;
     };
     let pace = c.pace();
@@ -1266,31 +909,27 @@ fn thumbnails(painter: &Painter, rect: Rect, p: &Project, c: &Clip, assets: &Ass
             continue;
         }
         let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-        if let Some(texture) = s.texture(p, c, assets, frame, 1) {
-            painter.image(
-                texture,
-                Rect::from_min_size(pos2(x, rect.top()), vec2(s.tile_w, rect.height())),
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::from_white_alpha(225),
-            );
+        if let Some(picture) = s.picture(p, c, assets, frame, 1) {
+            let tile = Rect::from_min_size(pos2(x, rect.top()), vec2(s.tile_w, rect.height()));
+            pen.picture(own, tile, &picture, Color32::from_white_alpha(225));
         }
     }
 }
 
 fn color_strip(
-    painter: &Painter,
+    pen: &mut Pen<'_>,
+    own: Rect,
     rect: Rect,
     scale: &Scale,
     p: &Project,
     c: &Clip,
     assets: &Assets,
 ) {
-    profiling::function_scope!();
     if let Some(tiles) = assets.tiles
         && let Some(media) = assets.pool.get(c.media.as_str())
         && let Some(strip) = tiles.color_strip(p, media)
     {
-        let clip_rect = painter.clip_rect().intersect(rect);
+        let clip_rect = own.intersect(rect);
         let step = 3.0f32;
         let mut x = rect.left().max(clip_rect.left());
         let right = rect.right().min(clip_rect.right());
@@ -1302,22 +941,33 @@ fn color_strip(
             let src_frame = c.source_in + pace.offset(t_frame - c.start);
             if let Some([r, g, b]) = strip.sample_color(src_frame) {
                 let band = Rect::from_x_y_ranges(x..=x_end, rect.y_range());
-                painter.rect_filled(band, CornerRadius::ZERO, Color32::from_rgb(r, g, b));
+                pen.fill(own, band, 0.0, Color32::from_rgb(r, g, b));
             }
             x += step;
         }
     }
+}
+
+fn marker_pips(
+    pen: &mut Pen<'_>,
+    own: Rect,
+    rect: Rect,
+    scale: &Scale,
+    p: &Project,
+    c: &Clip,
+    markers: &[&Marker],
+) {
     let marker_h = (rect.height() * 0.25).clamp(2.0, 4.0);
-    let draw_pip = |at_frame: i64, color_name: &str| {
+    let mut draw_pip = |at_frame: i64, color_name: &str| {
         if at_frame >= c.start && at_frame < c.end() {
             let mx = scale.xf(at_frame);
             if mx >= rect.left() && mx <= rect.right() {
                 let pip = Rect::from_min_size(pos2(mx - 1.0, rect.top()), vec2(2.0, marker_h));
-                painter.rect_filled(pip, CornerRadius::ZERO, marker_color(color_name));
+                pen.fill(own, pip, 0.0, marker_color(color_name));
             }
         }
     };
-    for mk in &p.markers {
+    for mk in markers {
         draw_pip(mk.at, &mk.color);
     }
     for (mk, tl_at, _, _) in vidcut_core::ops::index::clip_marker_instances(p, c) {
@@ -1325,16 +975,23 @@ fn color_strip(
     }
 }
 
-fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip, assets: &Assets) {
-    profiling::function_scope!();
-    let Some(s) = Strip::of(painter, rect, c, assets) else {
+fn filmstrip(
+    pen: &mut Pen<'_>,
+    own: Rect,
+    rect: Rect,
+    scale: &Scale,
+    p: &Project,
+    c: &Clip,
+    assets: &Assets,
+) {
+    let Some(s) = Strip::of(pen.ppp, rect, c, assets) else {
         return;
     };
     let tile_w = s.tile_w;
     let pace = c.pace();
     let fastest = pace.map.iter().map(|s| s.speed.abs()).fold(0.0, f64::max);
     let span = (f64::from(tile_w) / scale.ppf * fastest).ceil().max(1.0) as i64;
-    let clip_rect = painter.clip_rect().intersect(rect);
+    let clip_rect = own.intersect(rect);
     let mut x = rect.left();
     if clip_rect.left() > x {
         x += ((clip_rect.left() - x) / tile_w).floor() * tile_w;
@@ -1346,14 +1003,9 @@ fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip
             scale.frame(x) - c.start as f64
         };
         let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-        if let Some(texture) = s.texture(p, c, assets, frame, span) {
+        if let Some(picture) = s.picture(p, c, assets, frame, span) {
             let tile = Rect::from_min_size(pos2(x, rect.top()), vec2(tile_w, rect.height()));
-            painter.image(
-                texture,
-                tile,
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::from_white_alpha(225),
-            );
+            pen.picture(own, tile, &picture, Color32::from_white_alpha(225));
         }
         x += tile_w;
     }
@@ -1702,34 +1354,6 @@ mod tests {
     #[test]
     fn a_selected_edits_glow_is_strongest_at_the_start_of_each_pulse() {
         assert_eq!((super::pulse(super::PULSE) * 100.0).round(), 72.0);
-    }
-
-    #[test]
-    fn hatch_mesh_batches_every_stripe_into_one_quad_mesh() {
-        let r = Rect::from_min_max(pos2(0.0, 10.0), pos2(12.0, 13.0));
-        let mesh = hatch_mesh(r, 0.0);
-        assert_eq!((mesh.vertices.len(), mesh.indices.len()), (16, 24));
-        assert_eq!(
-            [
-                mesh.vertices[0].pos,
-                mesh.vertices[1].pos,
-                mesh.vertices[2].pos,
-                mesh.vertices[3].pos,
-            ],
-            [
-                pos2(-2.0, 10.0),
-                pos2(0.0, 10.0),
-                pos2(-3.0, 13.0),
-                pos2(-5.0, 13.0),
-            ]
-        );
-        assert_eq!(&mesh.indices[..6], &[0, 1, 2, 0, 2, 3]);
-    }
-
-    #[test]
-    fn hatch_mesh_is_empty_for_zero_width_rect() {
-        let r = Rect::from_min_max(pos2(10.0, 0.0), pos2(10.0, 3.0));
-        assert!(hatch_mesh(r, 10.0).is_empty());
     }
 
     #[test]

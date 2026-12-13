@@ -65,7 +65,7 @@ fn marker_thumb(
     p: &Project,
     row: &MarkerRow,
     px: f32,
-) -> Option<egui::TextureId> {
+) -> Option<super::tiles::Picture> {
     let tiles = tiles?;
     let mid = row.media.as_deref()?;
     let frame = row.source_frame?;
@@ -1348,12 +1348,7 @@ impl Workspace {
                     1 => {
                         let (rect, _) = ui.allocate_exact_size(vec2(32.0, 18.0), Sense::hover());
                         if let Some(tex) = marker_thumb(tiles, &ctx, p, k, 20.0) {
-                            ui.painter().image(
-                                tex,
-                                rect,
-                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
+                            tex.paint(ui.painter(), rect, Color32::WHITE);
                         } else {
                             ui.painter()
                                 .rect_filled(rect, 2.0, theme::colors().panel_dark);
@@ -1474,12 +1469,7 @@ impl Workspace {
                                 .then(|| marker_thumb(tiles, &ctx, p, k, 90.0))
                                 .flatten();
                             if let Some(tex) = tex {
-                                ui.painter().image(
-                                    tex,
-                                    pic,
-                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                                    Color32::WHITE,
-                                );
+                                tex.paint(ui.painter(), pic, Color32::WHITE);
                             } else {
                                 ui.painter().rect_filled(pic, 2.0, colors.track);
                                 ui.painter().text(

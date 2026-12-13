@@ -1,16 +1,20 @@
-use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2};
+use std::collections::HashMap;
+
+use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::{Value, json};
 use vidcut_core::analysis;
-use vidcut_core::model::Project;
+use vidcut_core::model::{Project, TrackKind};
 use vidcut_core::ops::{self, Edge, furthest};
 use vidcut_core::request::{Detect, Page};
+use vidcut_core::shared::SharedVec;
 use vidcut_core::shortcuts::Action;
 
+use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side, TrackRef};
 use crate::gui::export::Ask;
 use crate::gui::shortcuts::Fired;
 use crate::gui::shuttle::Jkl;
-use crate::gui::timeline::geometry::{Rows, Scale};
+use crate::gui::timeline::geometry::{Rows, Scale, TrackRect};
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::{Audition, MAX_SPEED, PlayerId};
 
@@ -36,8 +40,8 @@ struct Shot {
     pre_frames: i64,
     post_frames: i64,
     min_frames: i64,
-    stripes: Vec<Stripe>,
-    found: Vec<Stripe>,
+    stripes: SharedVec<Stripe>,
+    found: SharedVec<Stripe>,
     found_for: Option<Value>,
     error: Option<String>,
 }
@@ -55,13 +59,13 @@ pub struct SilenceDialog {
     pub pre_frames: i64,
     pub post_frames: i64,
     pub min_frames: i64,
-    pub stripes: Vec<Stripe>,
-    found: Vec<Stripe>,
+    pub stripes: SharedVec<Stripe>,
+    found: SharedVec<Stripe>,
     pub error: Option<String>,
     asked: Option<(Value, Ask)>,
     found_for: Option<Value>,
     held: Option<(usize, Edge)>,
-    skipped: Option<Vec<Stripe>>,
+    skipped: Option<SharedVec<Stripe>>,
     undone: Vec<Shot>,
     redone: Vec<Shot>,
     download: bool,
@@ -84,8 +88,8 @@ impl SilenceDialog {
             pre_frames: 0,
             post_frames: 0,
             min_frames: analysis::SILENCE_MIN,
-            stripes: Vec::new(),
-            found: Vec::new(),
+            stripes: SharedVec::new(),
+            found: SharedVec::new(),
             error: None,
             asked: None,
             found_for: None,
@@ -295,20 +299,13 @@ fn stripe_row<'a>(p: &'a Project, rows: &'a Rows, s: &Stripe) -> Option<&'a str>
     rows.bands.row(p, &s.clip).or_else(on)
 }
 
-fn hatch(painter: &Painter, rect: Rect, color: Color32) {
-    let shown = rect.intersect(painter.clip_rect());
-    if !shown.is_positive() {
-        return;
-    }
-    let p = painter.with_clip_rect(shown);
-    let (h, step) = (rect.height(), 6.0);
-    let mut x = rect.left() + ((shown.left() - h - rect.left()) / step).floor() * step;
-    while x < shown.right() {
-        p.line_segment(
-            [pos2(x, rect.bottom()), pos2(x + h, rect.top())],
-            Stroke::new(1.0, color),
-        );
-        x += step;
+fn spot<'a>(painter: &'a Painter, tr: &'a TrackRect, scale: &'a Scale) -> Spot<'a> {
+    Spot {
+        painter,
+        tr,
+        scale,
+        trims: false,
+        flags: 0,
     }
 }
 
@@ -1006,7 +1003,14 @@ impl Workspace {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
 
-    pub(super) fn paint_silence(&self, painter: &Painter, rows: &Rows, scale: &Scale, p: &Project) {
+    pub(super) fn paint_silence(
+        &self,
+        painter: &Painter,
+        rows: &Rows,
+        scale: &Scale,
+        p: &Project,
+        stage: &mut Stage<'_>,
+    ) {
         profiling::function_scope!();
         let Some(d) = &self.timeline.silence else {
             return;
@@ -1014,56 +1018,88 @@ impl Workspace {
         let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
         let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
         let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
-        for (i, s) in d.stripes.iter().enumerate() {
-            let Some(row) = stripe_row(p, rows, s).and_then(|t| rows.get(t)) else {
+        let mut found: Option<HashMap<&str, Vec<Item>>> = None;
+        let mut on_row = |row: &str| {
+            let found = found.get_or_insert_with(|| {
+                let mut all: HashMap<&str, Vec<Item>> = HashMap::new();
+                for s in d.stripes.iter() {
+                    let Some(track) = stripe_row(p, rows, s) else {
+                        continue;
+                    };
+                    let (items, span) = (all.entry(track).or_default(), (s.start, s.end));
+                    if s.keep {
+                        items.push(Item::filled(span, 0.0, kept));
+                        items.push(Item::striped(span, lines));
+                    } else {
+                        items.push(Item::filled(span, 0.0, cut));
+                    }
+                }
+                all
+            });
+            found.remove(row).unwrap_or_default()
+        };
+        for row in &rows.rows {
+            let Some(t) = p.track(&row.track) else {
                 continue;
             };
-            let rect =
-                Rect::from_x_y_ranges(scale.xf(s.start)..=scale.xf(s.end), row.rect.rect.y_range());
-            if !painter.clip_rect().intersects(rect) {
-                continue;
-            }
-            if s.keep {
-                painter.rect_filled(rect, CornerRadius::ZERO, kept);
-                hatch(painter, rect, lines);
-            } else {
-                painter.rect_filled(rect, CornerRadius::ZERO, cut);
-            }
-            if let Some((h, edge)) = d.held
-                && h == i
-            {
-                let x = match edge {
-                    Edge::Head => rect.left(),
-                    Edge::Tail => rect.right(),
-                };
-                painter.vline(x, rect.y_range(), Stroke::new(2.0, Color32::WHITE));
-            }
+            let version = stage.version();
+            let same = |was: &(u64, SharedVec<Stripe>)| {
+                was.0 == version && SharedVec::ptr_eq(&was.1, &d.stripes)
+            };
+            let of = Of::Silence(t.clips.order().row());
+            stage.items(spot(painter, &row.rect, scale), of, same, || {
+                ((version, d.stripes.clone()), on_row(&row.track))
+            });
+        }
+        if let Some((held, edge)) = d.held
+            && let Some(s) = d.stripes.get(held)
+            && let Some(row) = stripe_row(p, rows, s).and_then(|t| rows.get(t))
+        {
+            let x = match edge {
+                Edge::Head => scale.xf(s.start),
+                Edge::Tail => scale.xf(s.end),
+            };
+            let line = Stroke::new(2.0, Color32::WHITE);
+            painter.vline(x, row.rect.rect.y_range(), line);
         }
     }
 
-    pub(super) fn paint_boring(&self, painter: &Painter, rows: &Rows, scale: &Scale, p: &Project) {
+    pub(super) fn paint_boring(
+        &self,
+        painter: &Painter,
+        rows: &Rows,
+        scale: &Scale,
+        p: &Project,
+        stage: &mut Stage<'_>,
+    ) {
         profiling::function_scope!();
         let o = &self.timeline.options;
         if !o.boring {
             return;
         }
         let boring = (o.boring_secs * p.fps().as_f64()).round() as i64;
-        let (long, short) = vidcut_core::analysis::boring(p, boring, o.jump_frames);
-        for (clips, color) in [
-            (long, Color32::from_rgba_unmultiplied(220, 220, 225, 90)),
-            (short, Color32::from_rgba_unmultiplied(230, 50, 45, 150)),
-        ] {
-            for c in clips {
-                let track = p.find_clip(&c.id).map(|(ti, _)| p.tracks.at(ti));
-                let Some(row) = track.and_then(|t| rows.get(&t.id)) else {
-                    continue;
-                };
-                let rect = Rect::from_x_y_ranges(
-                    scale.xf(c.start)..=scale.xf(c.end()).max(scale.xf(c.start) + 2.0),
-                    row.rect.rect.y_range(),
-                );
-                painter.rect_filled(rect, CornerRadius::ZERO, color);
-            }
+        let (long, short) = (
+            Color32::from_rgba_unmultiplied(220, 220, 225, 90),
+            Color32::from_rgba_unmultiplied(230, 50, 45, 150),
+        );
+        for row in &rows.rows {
+            let video = p.track(&row.track).filter(|t| t.kind == TrackKind::Video);
+            let Some(t) = video else {
+                continue;
+            };
+            let from = (stage.edition(t.clips.order()), boring, o.jump_frames);
+            let same = |was: &(u64, i64, i64)| *was == from;
+            let of = Of::Boring(t.clips.order().row());
+            stage.items(spot(painter, &row.rect, scale), of, same, || {
+                let items = t.clips.iter().filter_map(|c| {
+                    let color = match analysis::shot(c, boring, o.jump_frames)? {
+                        analysis::Shot::Long => long,
+                        analysis::Shot::Short => short,
+                    };
+                    Some(Item::filled((c.start, c.end()), 2.0, color))
+                });
+                (from, items.collect())
+            });
         }
     }
 

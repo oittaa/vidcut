@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
-    pos2, vec2,
+    self, Color32, CornerRadius, CursorIcon, Painter, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
+    vec2,
 };
 use vidcut_core::model::{Clip, Project, TrackKind};
 use vidcut_core::request::{Page, ScrollbarMode};
@@ -132,7 +132,7 @@ fn fetch_tile(
     frame: i64,
     span: i64,
     tile_h: f32,
-) -> Option<egui::TextureId> {
+) -> Option<tiles::Picture> {
     let media = assets.pool.get(c.media.as_str())?;
     let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
     let height = tiles::tile_height(tile_h * painter.ctx().pixels_per_point());
@@ -188,12 +188,8 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
                         .unwrap_or(16.0 / 9.0);
                     let w = (tile_h * aspect).min(rect.width());
                     let img = Rect::from_min_size(rect.min, vec2(w, tile_h));
-                    painter.with_clip_rect(rect).image(
-                        tex,
-                        img,
-                        Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                        Color32::from_white_alpha(230),
-                    );
+                    let painter = painter.with_clip_rect(rect);
+                    tex.paint(&painter, img, Color32::from_white_alpha(230));
                 }
             }
         }
@@ -242,12 +238,8 @@ fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64,
                 let tf = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
                 if let Some(tex) = fetch_tile(painter, p, c, assets, tf, span, tile_h) {
                     let full_tile = Rect::from_min_size(pos2(x, inner.top()), vec2(tile_w, tile_h));
-                    painter.with_clip_rect(cell).image(
-                        tex,
-                        full_tile,
-                        Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                        Color32::from_white_alpha(230),
-                    );
+                    let painter = painter.with_clip_rect(cell);
+                    tex.paint(&painter, full_tile, Color32::from_white_alpha(230));
                 }
             }
         }
