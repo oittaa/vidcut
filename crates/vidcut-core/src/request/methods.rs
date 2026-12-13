@@ -1617,9 +1617,9 @@ pub enum Request {
     /// (the next new track is made). Each linked clip moves by the same count
     /// of tracks of its own kind. A linked clip on a locked track stays. Only
     /// V1 inserts; elsewhere clips overwrite. With Ripple On, V1 closes where
-    /// its clips were, and a move past the end of V1 goes to that end. An
-    /// `overwrite` stops where the first linked clip comes to frame 0. An
-    /// `insert` cuts that clip there.
+    /// its clips were, and a move past the end of V1 goes to that end. A move
+    /// stops where the first linked clip comes to frame 0. An insert on V1
+    /// cuts that clip there, and `to` is where its first picture starts.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,

@@ -2124,10 +2124,13 @@ pub fn move_clips(
         leads: parts.leads,
         rest,
     };
+    let stays = shift.is_none_or(|n| n == 0);
+    let on_main = |id: &String| p.tracks.at(main_index(p)).index_of(id).is_some();
+    let inserts = lead_track.as_deref() == Some(MAIN) || stays && parts.leads.iter().any(on_main);
+    let mode = if inserts { mode } else { MoveMode::Overwrite };
     let to = match mode {
         MoveMode::Insert => to,
         MoveMode::Overwrite => {
-            let stays = shift.is_none_or(|n| n == 0);
             let by = to - first_start(p, ids, true);
             first_start(p, &parts.leads, true) + by.max(least_move(p, &parts, stays, gap))
         }
