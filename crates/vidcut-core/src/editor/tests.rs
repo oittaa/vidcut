@@ -604,7 +604,8 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     let exported =
         otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
     let imported = otio::import(&exported, None).unwrap();
-    let or = imported.offline_ref.as_ref().unwrap();
+    let project = imported.project.unwrap();
+    let or = project.offline_ref().unwrap();
     assert_eq!((or.offset, or.offset_locked), (-12, true));
 
     let dir = std::env::temp_dir().join(format!("vidcut-offline-ref-{}", std::process::id()));
@@ -712,12 +713,12 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     assert_eq!(info.result["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
-    assert!(f.editor.project().is_used("m1"));
+    assert!(f.editor.project().files_used().contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
     assert!(crate::validate::everywhere(f.editor.project()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
-    assert!(f.editor.project().is_used("m1"));
+    assert!(f.editor.project().files_used().contains("m1"));
     assert!(crate::validate::everywhere(f.editor.project()).is_empty());
 
     send_req(

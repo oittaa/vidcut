@@ -198,6 +198,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 "{verb} {}",
                 r.result["project"].as_str().unwrap_or_default()
             );
+            warnings(&r.result);
         }
         "track.list" => {
             for t in r.result.as_array().into_iter().flatten() {
@@ -416,9 +417,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     size(b["bytes"].as_u64().unwrap_or(0))
                 );
             }
-            for w in r.result["warnings"].as_array().into_iter().flatten() {
-                println!("  warning: {}", w.as_str().unwrap_or_default());
-            }
+            warnings(&r.result);
         }
         "export.start" if r.result.get("id").is_some() => {
             println!("{}", job_line(&r.result));
@@ -2159,6 +2158,12 @@ fn live(method: &str, r: &Response) -> Option<()> {
         _ => return None,
     }
     Some(())
+}
+
+fn warnings(result: &Value) {
+    for w in result["warnings"].as_array().into_iter().flatten() {
+        println!("  warning: {}", w.as_str().unwrap_or_default());
+    }
 }
 
 fn found_paths(result: &Value) {

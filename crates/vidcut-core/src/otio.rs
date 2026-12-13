@@ -6,15 +6,15 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::TrackView;
-use crate::model::Tracks;
 use crate::model::{
-    Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
-    Project, Section, Settings, Speed, Title, TrackKind,
+    Clip, ClipFilter, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
+    MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
+    TrackKind, TrackView, Tracks, Vca,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
 
+mod clip;
 pub mod effects;
 pub mod generators;
 pub mod picture;
@@ -22,6 +22,8 @@ pub mod picture;
 mod tests;
 pub mod titles;
 pub mod transitions;
+
+pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
 
 const VIDCUT: &str = "vidcut";
 const EDITOR: &str = "Resolve_OTIO";
@@ -237,11 +239,9 @@ fn written_compound(p: &Project, k: &Compound, locations: Locations) -> Compound
     };
     let mut out = k.clone();
     if let Some(kept) = out.kept_otio.as_mut() {
-        let used: HashSet<String> = played_by(p, k).into_iter().collect();
-        let bundled: Vec<&Media> = p
-            .media
-            .iter()
-            .filter(|m| names.contains_key(&m.id) && used.contains(&m.id))
+        let bundled: Vec<&Media> = (p.compound_files(k).into_iter())
+            .filter(|id| names.contains_key(*id))
+            .filter_map(|id| p.media(id))
             .collect();
         bundle_nested(kept.make_mut(), &bundled, names, k.fps);
     }
@@ -270,38 +270,6 @@ fn written(m: &Media, locations: Locations) -> Media {
     }
 }
 
-fn played<'a>(
-    p: &'a Project,
-    c: &'a Clip,
-    used: &mut Vec<String>,
-    seen: &mut HashSet<&'a str>,
-    visiting: &mut HashSet<&'a str>,
-) {
-    match p.clip_compound(c) {
-        Some(k) => {
-            if !visiting.insert(k.id.as_str()) {
-                return;
-            }
-            for c in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
-                played(p, c, used, seen, visiting);
-            }
-            visiting.remove(k.id.as_str());
-        }
-        None if !c.is_block() && seen.insert(&c.media) => used.push(c.media.clone()),
-        None => {}
-    }
-}
-
-pub fn played_by(p: &Project, k: &Compound) -> Vec<String> {
-    let (mut used, mut seen, mut visiting) = (Vec::new(), HashSet::new(), HashSet::new());
-    if visiting.insert(k.id.as_str()) {
-        for c in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
-            played(p, c, &mut used, &mut seen, &mut visiting);
-        }
-    }
-    used
-}
-
 pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
     c.start.max(a) < c.end().min(b)
 }
@@ -325,7 +293,7 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
     picture::with_retime(out, c.retime)
 }
 
-pub(crate) fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
+fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
     for span in crate::rich::spans(text) {
         if let Some(face) = span
             .look
@@ -339,7 +307,7 @@ pub(crate) fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
     }
 }
 
-pub(crate) fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<String>) {
+fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<String>) {
     if let Some(font) = t
         .style
         .font
@@ -352,7 +320,7 @@ pub(crate) fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<Str
     collect_text_fonts(&t.text, out);
 }
 
-pub(crate) fn collect_subtitle_track_fonts(
+fn collect_subtitle_track_fonts(
     st: &crate::model::SubtitleTrack,
     span: Option<(i64, i64)>,
     out: &mut HashSet<String>,
@@ -386,7 +354,7 @@ pub(crate) fn collect_subtitle_track_fonts(
     }
 }
 
-pub(crate) fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>) {
+fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>) {
     if let Some(comp) = &pic.composition {
         for n in &comp.nodes {
             if let crate::model::Tool::TextPlus(t) = &n.tool {
@@ -416,8 +384,9 @@ pub(crate) fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashS
 fn collect_clip_fonts<'a>(
     p: &'a Project,
     c: &'a Clip,
+    files: Files,
     out: &mut HashSet<String>,
-    visiting: &mut HashSet<&'a str>,
+    seen: &mut HashSet<&'a str>,
 ) {
     if let Some(t) = &c.title {
         collect_title_fonts(t, out);
@@ -426,45 +395,83 @@ fn collect_clip_fonts<'a>(
         collect_picture_fonts(pic, out);
     }
     if let Some(k) = p.clip_compound(c)
-        && visiting.insert(k.id.as_str())
+        && seen.insert(k.id.as_str())
     {
-        for child in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
-            collect_clip_fonts(p, child, out, visiting);
+        for child in clips_for(files, p.compound_tracks(k)) {
+            collect_clip_fonts(p, child, files, out, seen);
         }
-        visiting.remove(k.id.as_str());
+    }
+}
+
+fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
+    match files {
+        Files::Held => tracks.iter().flat_map(TrackView::every_clip).collect(),
+        Files::Played => tracks.iter().flat_map(TrackView::playing).collect(),
     }
 }
 
 pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, Files::Held, span)
+}
+
+pub fn played_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, Files::Played, span)
+}
+
+fn media_for(p: &Project, files: Files, span: Option<(i64, i64)>) -> Vec<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
-    let mut used: Vec<String> = Vec::new();
-    let (mut seen, mut visiting) = (HashSet::new(), HashSet::new());
-    let mut font_families = HashSet::new();
-    for c in p.tracks.iter().flat_map(TrackView::every_clip) {
-        if exported(c, a, b) {
-            played(p, c, &mut used, &mut seen, &mut visiting);
-            collect_clip_fonts(p, c, &mut font_families, &mut HashSet::new());
-        }
+    let mut clips = clips_for(files, &p.tracks);
+    clips.retain(|c| exported(c, a, b));
+    files_of(p, files, &clips, span)
+}
+
+fn files_of<'a>(
+    p: &'a Project,
+    files: Files,
+    clips: &[&'a Clip],
+    span: Option<(i64, i64)>,
+) -> Vec<String> {
+    let mut families = HashSet::new();
+    let mut seen = HashSet::new();
+    for c in clips {
+        collect_clip_fonts(p, c, files, &mut families, &mut seen);
     }
     for st in p.subtitles.iter() {
-        collect_subtitle_track_fonts(st, span, &mut font_families);
+        collect_subtitle_track_fonts(st, span, &mut families);
     }
-    for m in &p.media {
-        if !m.removed
-            && let Some(font) = &m.font
-            && font_families.iter().any(|name| font.matches_family(name))
-            && seen.insert(m.id.as_str())
-        {
-            used.push(m.id.clone());
-        }
-    }
-    if let Some(r) = p.offline_ref()
-        && p.media(&r.media).is_some_and(|m| !m.removed)
-        && seen.insert(r.media.as_str())
-    {
-        used.push(r.media.clone());
-    }
-    used
+    let named = |m: &&Media| {
+        (m.font.as_ref()).is_some_and(|f| families.iter().any(|name| f.matches_family(name)))
+    };
+    let fonts = (p.media.iter().filter(|m| !m.removed))
+        .filter(named)
+        .map(|m| m.id.as_str());
+    let nested = p.compounds_held(clips.iter().copied());
+    let offline = (p.timelines.iter())
+        .filter(|t| nested.contains(t.id.as_str()))
+        .filter_map(|t| t.offline_ref.as_ref())
+        .chain(p.offline_ref())
+        .filter(|_| files == Files::Held)
+        .map(|r| r.media.as_str());
+    let mut listed = HashSet::new();
+    (p.files_for(files, clips.iter().copied()).into_iter())
+        .chain(fonts)
+        .chain(offline)
+        .filter(|id| listed.insert(*id))
+        .map(str::to_string)
+        .collect()
+}
+
+pub(crate) fn pool_of<'a>(
+    p: &'a Project,
+    clips: &[&'a Clip],
+    span: Option<(i64, i64)>,
+) -> HashSet<String> {
+    let mut pool: HashSet<String> = files_of(p, Files::Held, clips, span).into_iter().collect();
+    let owners: Vec<String> = (p.media.iter().filter(|m| pool.contains(&m.id)))
+        .filter_map(|m| m.matte.as_ref()?.of.clone())
+        .collect();
+    pool.extend(owners);
+    pool
 }
 
 pub fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
@@ -533,36 +540,18 @@ fn bundle_nested(
     }
 }
 
-#[derive(Default)]
-struct SpeedNotes {
-    unplayed: Vec<String>,
-}
-
-impl SpeedNotes {
-    fn add(list: &mut Vec<String>, name: String) {
-        if !list.contains(&name) {
-            list.push(name);
-        }
-    }
-}
-
 fn speed_of(
-    effect: Option<Value>,
+    effect: Value,
     item: &Value,
     fps: Rational,
     ramps: bool,
-    notes: &mut SpeedNotes,
-) -> Option<Speed> {
-    let effect = effect?;
-    let ours =
-        read_json::<Vec<Section>>(&item["metadata"][VIDCUT]["sections"]).filter(|s| !s.is_empty());
+    unplayed: &mut Vec<String>,
+) -> Speed {
     let mut speed = Speed {
         effect: None,
         ..Speed::constant(1.0)
     };
-    if let Some(sections) = ours.filter(|_| ramps) {
-        speed.sections = sections.into();
-    } else if let Some(x) = effect["time_scalar"].as_f64() {
+    if let Some(x) = effect["time_scalar"].as_f64() {
         speed = Speed::constant(x);
     } else {
         let placed = ramp(&effect, fps.as_f64())
@@ -576,19 +565,15 @@ fn speed_of(
                 speed.sections = sections.into();
                 speed.skip = skip;
             }
-            None => SpeedNotes::add(
-                &mut notes.unplayed,
-                schema(&effect)
-                    .split('.')
-                    .next()
-                    .unwrap_or("speed")
-                    .to_string(),
+            None => warn(
+                unplayed,
+                schema(&effect).split('.').next().unwrap_or("speed"),
             ),
         }
     }
     let plain = speed.scalar().map(|x| crate::ops::time_effect(None, x));
     speed.effect = (plain.as_ref() != Some(&effect)).then(|| effect.into());
-    Some(speed)
+    speed
 }
 
 fn ramp(effect: &Value, fps: f64) -> Option<Vec<Section>> {
@@ -678,8 +663,10 @@ fn ramp_effect(c: &Clip, end: Option<i64>, fps: f64) -> Value {
     let lo = pace.skip.min(map[0].at) as f64;
     let mut keys = vec![(0.0, 0.0, None)];
     let first = map[0];
-    let origin = if first.speed > 0.0 && abs(lo) >= 0.0 {
-        first.at as f64 - (d + first.from) / first.speed
+    let zero = first.at as f64 - (d + first.from) / first.speed;
+    let shown = map.get(1).map_or(pace.skip, |s| pace.skip.min(s.at)) as f64;
+    let origin = if first.speed > 0.0 && zero <= shown {
+        zero
     } else {
         keys.push((1.0, abs(lo), None));
         lo - 1.0
@@ -688,7 +675,10 @@ fn ramp_effect(c: &Clip, end: Option<i64>, fps: f64) -> Value {
         let ease = pace
             .bend(i)
             .map(|[a, c]| [a, a * map[i - 1].speed, c, c * s.speed]);
-        keys.push((s.at as f64 - origin, d + s.from, ease));
+        let (u, source) = (s.at as f64 - origin, d + s.from);
+        if (u, source) != (0.0, 0.0) {
+            keys.push((u, source, ease));
+        }
     }
     let last = map[map.len() - 1];
     let clip_end = (pace.skip + c.duration) as f64;
@@ -757,21 +747,6 @@ fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
     }
 }
 
-fn source_start(
-    meta: &Value,
-    (at, counted): (f64, Counted),
-    first: i64,
-    speed: Option<&Speed>,
-) -> (i64, f64, Counted) {
-    if let Some(x) = meta["source_in"].as_i64() {
-        return (x, meta["phase"].as_f64().unwrap_or(0.0), Counted::InItem);
-    }
-    match speed.map_or(Some(1.0), Speed::scalar) {
-        Some(x) if x >= 0.0 => (first, at - first as f64, counted),
-        _ => (first, 0.0, counted),
-    }
-}
-
 fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
     let x = c.constant_speed()?;
     if x >= 0.0 {
@@ -780,103 +755,6 @@ fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
     let top = c.source_at(s) as f64 + c.pace().after(s - c.start).sound(0.0);
     let frames = p.media_limit(m?) as f64;
     Some((frames - top) / -x / p.fps().as_f64())
-}
-
-fn own_pace(meta: &mut Value, c: &Clip, s: i64) {
-    if let Some(speed) = &c.speed {
-        meta["source_in"] = json!(c.heard().source_at(s));
-        if c.phase != 0.0 {
-            meta["phase"] = json!(c.phase);
-        }
-        meta["skip"] = json!(speed.skip + s - c.start);
-        if !matches!(&*speed.sections, [one] if one.at == 0 && one.from == 0.0) {
-            meta["sections"] = json!(speed.sections);
-        }
-    }
-}
-
-fn our_skip(speed: &mut Option<Speed>, item: &Value) {
-    if let (Some(s), Some(skip)) = (speed.as_mut(), item["metadata"][VIDCUT]["skip"].as_i64()) {
-        s.skip = skip;
-    }
-}
-
-fn our_keys(meta: &Value, key: &str) -> Option<Vec<Keyframe>> {
-    read_json(meta.get(key)?)
-}
-
-fn our_pan_keys(meta: &Value) -> Option<Vec<Keyframe>> {
-    our_keys(meta, "pan_keys")
-        .and_then(|keys| {
-            keys.into_iter()
-                .map(|k| {
-                    crate::keyframes::clamped_pan(k.value).map(|value| Keyframe { value, ..k })
-                })
-                .collect::<Result<Vec<_>>>()
-                .ok()
-        })
-        .filter(|keys| crate::keyframes::pan_problem(keys).is_none())
-}
-
-fn write_sound_meta(meta: &mut Value, au: &ClipAudio, c: &Clip, s: i64) {
-    let origin = c.content_at(s);
-    meta["gain_db"] = json!(au.gain_db);
-    if au.is_keyed() {
-        meta["gain_keys"] = json!(effects::relative(&au.gain_keys, origin));
-    }
-    if au.pan != 0.0 || au.is_pan_keyed() {
-        meta["pan"] = json!(au.pan);
-    }
-    if !au.pan_on {
-        meta["pan_on"] = json!(false);
-    }
-    if au.is_pan_keyed() {
-        meta["pan_keys"] = json!(effects::relative(&au.pan_keys, origin));
-    }
-    if let Some(eq) = &au.equalizer {
-        meta["equalizer"] = json!(eq);
-    }
-    if let Some(l) = &au.dialogue_leveler {
-        meta["dialogue_leveler"] = json!(l);
-    }
-    if let Some(k) = &au.compressor {
-        meta["compressor"] = json!(k);
-    }
-    if let Some(n) = &au.noise_reduction {
-        meta["noise_reduction"] = json!(n);
-    }
-    if let Some(r) = &au.reverb {
-        meta["reverb"] = json!(r);
-    }
-    if !au.plugins.is_empty() {
-        meta["audio_plugins"] = json!(au.plugins);
-    }
-    if let Some(v) = au.voice_isolation {
-        meta["voice_isolation"] = json!(v);
-    }
-    if !au.elastic_wave.is_off() || c.speed.as_ref().is_some_and(|s| s.sections.len() > 1) {
-        meta["elastic_wave"] = json!(au.elastic_wave);
-    }
-}
-
-fn sound_effects(
-    p: &Project,
-    c: &Clip,
-    au: &ClipAudio,
-    (s, e): (i64, i64),
-    rate: f64,
-) -> Vec<Value> {
-    with_speed(
-        c,
-        p.media(&c.media).map(|m| p.media_limit(m)),
-        rate,
-        effects::sound(
-            au,
-            c.source_at(s),
-            (s > c.start, e < c.end()),
-            c.content_at(s),
-        ),
-    )
 }
 
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
@@ -919,485 +797,236 @@ fn export_with(
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let heard = crate::ops::layers::heard(p);
-    let (whole, p) = (p, heard.as_ref().unwrap_or(p));
-    let fps = p.fps();
-    let rate = fps.as_f64();
     let (a, b) = span.unwrap_or((0, p.end()));
     if b <= a {
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
-    let g = p.start_tc() + a;
-    let item = |label: &str,
-                c: &Clip,
-                m: Option<&Media>,
-                source: f64,
-                frames: i64,
-                enabled: bool,
-                meta: Value,
-                effects: Vec<Value>| {
-        let tc_base = match m {
-            Some(m) if m.is_still() => 0.0,
-            Some(m) if m.sequence.is_some() => m.skipped_at(fps),
-            Some(m) => start_tc(m, fps) + m.skipped_at(fps),
-            None => 0.0,
-        };
-        let (start, reference) = match m {
-            Some(m) if m.is_still() => (0.0, media_reference(p, m, locations, rate)),
-            Some(m) => (tc_base + source, media_reference(p, m, locations, rate)),
-            None => (
-                source,
-                match (&c.title, &c.generator) {
-                    (Some(t), _) => {
-                        titles::reference(t, p.height(), &drawn(t), source.round() as i64)
-                    }
-                    (None, Some(g)) => generators::reference(g, source.round() as i64),
-                    (None, None) if c.adjustment => generators::adjustment_reference(),
-                    (None, None) => Value::Null,
-                },
-            ),
-        };
-        let item_markers: Vec<Value> = c
-            .markers
-            .iter()
-            .map(|k| otio_marker(k, tc_base + k.at as f64, k.duration.max(1), rate))
-            .collect();
-        with(
-            json!({
-                "OTIO_SCHEMA": "Clip.2",
-                "name": label,
-                "active_media_reference_key": "DEFAULT_MEDIA",
-                "markers": item_markers,
-                "enabled": enabled,
-            }),
-            [
-                ("source_range", range(start, frames as f64, rate)),
-                (
-                    "media_references",
-                    with(json!({}), [("DEFAULT_MEDIA", reference)]),
+    let project = match span {
+        None if p.compound_path.is_empty() => whole(p, locations),
+        _ => part(p, name, (a, b), locations)?,
+    };
+    let tracks = tracks_of(p, (a, b), span, locations, drawn, stacks)?;
+    let ours = json!({ "fps": p.fps(), "project": project });
+    Ok(with(
+        json!({
+            "OTIO_SCHEMA": "Timeline.1",
+            "name": name,
+            "global_start_time": rt((p.start_tc() + a) as f64, p.fps().as_f64()),
+        }),
+        [
+            ("tracks", tracks),
+            (
+                "metadata",
+                with(
+                    json!({ EDITOR: { "Resolve OTIO Meta Version": "1.0" } }),
+                    [(VIDCUT, ours)],
                 ),
-                ("effects", Value::Array(effects)),
-                ("metadata", meta),
-            ],
-        )
+            ),
+        ],
+    ))
+}
+
+fn whole(p: &Project, locations: Locations) -> Project {
+    let mut out = p.clone();
+    (out.rev, out.edited) = (0, None);
+    out.tracks = Tracks::default();
+    out.markers.clear();
+    out.media
+        .iter_mut()
+        .for_each(|m| *m = written(m, locations));
+    out.compounds = (p.compounds.iter())
+        .map(|k| written_compound(p, k, locations))
+        .collect();
+    out
+}
+
+fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Result<Project> {
+    let clips: Vec<&Clip> = (p.tracks.iter())
+        .flat_map(TrackView::every_clip)
+        .filter(|c| exported(c, a, b))
+        .collect();
+    let compounds = p.compounds_held(clips.iter().copied());
+    let pool = pool_of(p, &clips, Some((a, b)));
+    let inner = (compounds.iter())
+        .filter_map(|id| p.compound(id))
+        .flat_map(|k| p.compound_tracks(k).iter().flat_map(TrackView::every_clip));
+    let open = p.timeline().filter(|_| p.compound_path.is_empty());
+    let nested: Vec<&Timeline> = (p.timelines.iter())
+        .filter(|t| compounds.contains(t.id.as_str()))
+        .collect();
+    let filters = (nested.iter().copied().chain(open)).filter_map(|t| match &t.clip_filter {
+        ClipFilter::Grouped { group } => Some(group.as_str()),
+        _ => None,
+    });
+    let groups: HashSet<&str> = (clips.iter().copied())
+        .chain(inner)
+        .filter_map(|c| c.color_group.as_deref())
+        .chain(filters)
+        .collect();
+    let media = (p.media.iter())
+        .filter(|m| pool.contains(&m.id))
+        .map(|m| written(m, locations))
+        .collect();
+    let mut next_id = p.next_id.clone();
+    let id = open.map_or_else(
+        || {
+            next_id.timeline += 1;
+            format!("t{}", next_id.timeline - 1)
+        },
+        |t| t.id.clone(),
+    );
+    let mut grade = p.timeline_grade().cloned();
+    grade.iter_mut().for_each(|g| g.map_key_frames(|f| f - a));
+    let timeline = Timeline {
+        id: id.clone(),
+        name: name.to_string(),
+        bin: open.map(|t| t.bin.clone()).unwrap_or_default(),
+        start_tc: p.start_tc() + a,
+        own: (p.format() != TimelineSettings::of(&p.settings)).then(|| p.format()),
+        grade,
+        render: open.map(|t| t.render).unwrap_or_default(),
+        clip_filter: open.map(|t| t.clip_filter.clone()).unwrap_or_default(),
+        buses: open.and_then(|t| t.buses.clone()),
+        monitor: open.and_then(|t| t.monitor.clone()),
+        vcas: (p.vcas().iter())
+            .map(|v| Vca {
+                automation: v.automation.cut((a, b)),
+                ..v.clone()
+            })
+            .collect(),
+        automation: open.is_some_and(|t| t.automation),
+        nested_end: None,
+        offline_ref: p.offline_ref().cloned(),
+        tracks: Tracks::default(),
+        marks: Marks::default(),
+        markers: Default::default(),
+        subtitles: Default::default(),
     };
-    let track = |name: &str, kind: &str, children: Vec<Value>, enabled: bool, meta: Value| {
-        with(
-            json!({
-                "OTIO_SCHEMA": "Track.1",
-                "name": name,
-                "kind": kind,
-                "source_range": null,
-                "effects": [],
-                "markers": [],
-                "enabled": enabled,
-            }),
-            [("children", Value::Array(children)), ("metadata", meta)],
-        )
-    };
+    let timelines: Vec<Timeline> = std::iter::once(timeline)
+        .chain(nested.into_iter().cloned())
+        .collect();
+    Ok(Project {
+        rev: 0,
+        edited: None,
+        media: MediaPool::of(media).map_err(Error::internal)?,
+        tracks: Tracks::default(),
+        compounds: (p.compounds.iter())
+            .filter(|k| compounds.contains(k.id.as_str()))
+            .map(|k| written_compound(p, k, locations))
+            .collect(),
+        nested: Default::default(),
+        compound_path: Vec::new(),
+        marks: p.marks.within((a, b)),
+        tape_marks: Default::default(),
+        markers: Default::default(),
+        subtitles: crate::ops::subtitles::within(&p.subtitles, (a, b)),
+        recent: timelines.iter().map(|t| t.id.clone()).collect(),
+        timelines: timelines.into(),
+        next_id,
+        bins: p.bins.clone(),
+        groups: Vec::new(),
+        speakers: p.speakers.clone(),
+        queue: Vec::new(),
+        stills: Vec::new(),
+        shared_nodes: p.shared_nodes.clone(),
+        albums: Project::new(p.settings.clone()).albums,
+        color_groups: (p.color_groups.iter())
+            .filter(|g| groups.contains(g.id.as_str()))
+            .cloned()
+            .collect(),
+        memories: Vec::new(),
+        settings: p.settings.clone(),
+    })
+}
+
+fn tracks_of(
+    p: &Project,
+    (a, b): (i64, i64),
+    span: Option<(i64, i64)>,
+    locations: Locations,
+    drawn: &dyn Fn(&Title) -> titles::Drawn,
+    stacks: &mut HashMap<String, Value>,
+) -> Result<Value> {
+    let heard = crate::ops::layers::heard(p);
+    let (whole, p) = (p, heard.as_ref().unwrap_or(p));
+    let rate = p.fps().as_f64();
     let bundled: Vec<&Media> = match locations {
         Locations::Bundle(names) => {
-            let nested: HashSet<String> = (whole.tracks.iter())
-                .flat_map(|t| t.every_clip())
-                .filter(|c| exported(c, a, b))
-                .filter_map(|c| p.clip_compound(c))
-                .flat_map(|k| played_by(p, k))
-                .collect();
-            p.media
-                .iter()
-                .filter(|m| names.contains_key(&m.id) && nested.contains(&m.id))
+            let clips = (whole.tracks.iter())
+                .flat_map(TrackView::every_clip)
+                .filter(|c| c.compound.is_some() && exported(c, a, b));
+            (p.files_held(clips).into_iter())
+                .filter(|id| names.contains_key(*id))
+                .filter_map(|id| p.media(id))
                 .collect()
         }
         Locations::Absolute => Vec::new(),
     };
-    let mut block = |c: &Clip,
-                     m: Option<&Media>,
-                     k: &Compound,
-                     label: &str,
-                     source: i64,
-                     frames: i64,
-                     effects: Vec<Value>|
-     -> Result<Value> {
-        let mut it = compound_item(
-            p,
-            c,
-            m,
-            k,
-            label,
-            (source, frames),
-            effects,
-            rate,
-            drawn,
-            stacks,
-        )?;
-        if let Locations::Bundle(names) = locations {
-            bundle_nested(&mut it["children"], &bundled, names, k.fps);
-        }
-        Ok(it)
-    };
-    let shown_color = |c: &Clip| {
-        c.color
-            .as_deref()
-            .or_else(|| p.media(&c.media).and_then(|m| m.color.as_deref()))
-            .and_then(otio_clip_color)
+    let items = clip::Items {
+        project: p,
+        from: a,
+        rate,
+        locations,
+        bundled,
+        drawn,
+        links: ties(p, a, b),
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
-    let ties = ties(p, a, b);
+    let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
     let over: Vec<(&str, Tracks)> = (whole.tracks.iter())
         .map(|t| (t.head.id.as_str(), crate::ops::layers::rows(t)))
         .collect();
-    let rows: Vec<(Option<&str>, TrackView<'_>)> = (p.tracks.iter().map(|t| (None, t)))
-        .chain((over.iter()).flat_map(|(id, rows)| rows.iter().map(|r| (Some(*id), r))))
-        .collect();
-    let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
-    for &(under, t) in &rows {
-        let (mut video, mut audio) = (Vec::new(), Vec::new());
-        let (mut tv, mut ta) = (a, a);
+    let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
         let edits = transitions::Edits::of(t);
+        let mut row = Vec::new();
+        let mut end = a;
         for c in &t.clips {
-            let m = p.media(&c.media);
-            if m.is_none() && !c.is_block() {
-                return Err(Error::internal(format!("no media {}", c.media)));
+            let (s, e) = (c.start.max(end), c.end().min(b));
+            if e <= s {
+                continue;
             }
-            let label = c
-                .name
-                .as_deref()
-                .filter(|n| !n.is_empty())
-                .map(str::to_string)
-                .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
-                .or_else(|| c.compound.is_some().then(|| p.clip_name(c)).flatten())
-                .or_else(|| m.map(|m| m.name.clone()))
-                .or_else(|| c.title.as_ref().map(|t| titles::name(t).to_string()))
-                .or_else(|| {
-                    c.generator
-                        .as_ref()
-                        .map(|g| crate::generators::name(g).to_string())
-                })
-                .unwrap_or_default();
-            let (s, e) = (c.start.max(a), c.end().min(b));
-            let shows = c.video && e > s;
-            let sounds = c.audio.as_ref().map(|_| (s.max(ta), e));
-            let sounds = sounds.filter(|(s, e)| e > s);
-            let group = ties.get(c.id.as_str()).copied();
-            if shows {
-                if s > tv {
-                    video.push(gap(s - tv, rate));
-                }
-                if let Some(x) = transitions::head(p, &edits, c, s, &video, rate) {
-                    video.push(x);
-                }
-                let mut meta = json!({ "clip": c.id, "media": c.media, "color": c.color });
-                if let Some(t) = &c.title {
-                    meta["title"] = json!(t);
-                }
-                if let Some(x) = &c.picture {
-                    meta["picture"] = json!(x);
-                }
-                if let Some(g) = &c.color_group {
-                    meta["color_group"] = json!(g);
-                }
-                if let Some(v) = &c.versions {
-                    meta["versions"] = json!(v);
-                }
-                if let Some(t) = &c.takes {
-                    meta["takes"] = json!(t);
-                }
-                if let Some(r) = m.map(|m| &m.remote_versions).filter(|r| !r.is_empty()) {
-                    meta["remote_versions"] = json!(r);
-                }
-                if m.is_some_and(Media::is_still) {
-                    meta["source_in"] = json!(c.source_at(s));
-                }
-                own_pace(&mut meta, c, s);
-                if let Some(x) = c.linked_at {
-                    meta["linked_at"] = json!(x);
-                }
-                let mut metadata = with(json!({}), [(VIDCUT, meta)]);
-                if let Some(g) = group {
-                    metadata[EDITOR] = json!({ "Link Group ID": g });
-                }
-                if let Some(x) = media_in(p, c, m, s) {
-                    metadata[EDITOR]["Media In"] = json!(x);
-                }
-                let effects = with_speed(
-                    c,
-                    m.map(|m| p.media_limit(m)),
-                    rate,
-                    c.effects.as_ref().map_or_else(Vec::new, |x| {
-                        x.written(c.source_at(s), s > c.start, e < c.end())
-                    }),
-                );
-                let effects = with_picture(c, effects, g, c.content_at(s));
-                let compound = p.clip_compound(c);
-                let mut it = match compound {
-                    Some(k) => block(c, m, k, &label, c.source_at(s), e - s, effects)?,
-                    None => item(
-                        &label,
-                        c,
-                        m,
-                        written_start(c, s, e - s),
-                        e - s,
-                        c.enabled,
-                        metadata,
-                        effects,
-                    ),
-                };
-                if let Some(x) = shown_color(c) {
-                    it["color"] = x;
-                }
-                if let Some(k) = compound {
-                    tie(&mut it, k, group);
-                    own_pace(&mut it["metadata"][VIDCUT], c, s);
-                }
-                video.push(it);
-                if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
-                    video.push(x);
-                }
-                tv = e;
+            if s > end {
+                row.push(gap(s - end, rate));
             }
-            if c.is_sound_block() && c.is_offline() && e > s.max(ta) {
-                let s = s.max(ta);
-                if s > ta {
-                    audio.push(gap(s - ta, rate));
-                }
-                if let Some(x) = transitions::head(p, &edits, c, s, &audio, rate) {
-                    audio.push(x);
-                }
-                let mut editor = json!({});
-                if let Some(kept) = c.generator.as_ref().and_then(generators::kept_channels) {
-                    editor["Channels"] = json!(kept);
-                }
-                if let Some(g) = group {
-                    editor["Link Group ID"] = json!(g);
-                }
-                let mut meta = json!({ "clip": c.id, "media": c.media, "color": c.color });
-                if let Some(x) = c.linked_at {
-                    meta["linked_at"] = json!(x);
-                }
-                let effects = c.effects.as_ref().map_or_else(Vec::new, |x| {
-                    x.written(c.source_at(s), s > c.start, e < c.end())
-                });
-                let mut it = item(
-                    &label,
-                    c,
-                    m,
-                    written_start(c, s, e - s),
-                    e - s,
-                    c.enabled,
-                    with(json!({}), [(VIDCUT, meta), (EDITOR, editor)]),
-                    with_speed(c, None, rate, effects),
-                );
-                if let Some(x) = shown_color(c) {
-                    it["color"] = x;
-                }
-                audio.push(it);
-                if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
-                    audio.push(x);
-                }
-                ta = e;
-            }
-            if let (Some(au), Some((s, e))) = (&c.audio, sounds) {
-                if s > ta {
-                    audio.push(gap(s - ta, rate));
-                }
-                if let Some(x) = transitions::head(p, &edits, c, s, &audio, rate) {
-                    audio.push(x);
-                }
-                let it = match p.clip_compound(c) {
-                    Some(k) => {
-                        let effects = sound_effects(p, c, au, (s, e), rate);
-                        let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
-                        tie(&mut it, k, group);
-                        if !c.sound_channels.is_empty() {
-                            it["metadata"][EDITOR]["Channels"] = json!(
-                                c.sound_channels
-                                    .iter()
-                                    .map(|&ch| {
-                                        json!({ "Source Channel ID": ch, "Source Track ID": 0 })
-                                    })
-                                    .collect::<Vec<_>>()
-                            );
-                        }
-                        it["enabled"] = json!(c.enabled && !au.muted);
-                        let meta = &mut it["metadata"][VIDCUT];
-                        if au.muted {
-                            meta["muted"] = json!(true);
-                            meta["enabled"] = json!(c.enabled);
-                        }
-                        write_sound_meta(meta, au, c, s);
-                        own_pace(meta, c, s);
-                        it
-                    }
-                    None => {
-                        let mut meta = json!({
-                            "clip": c.id, "media": c.media, "color": c.color, "stream": au.stream,
-                        });
-                        if !au.channels.is_empty() {
-                            meta["channels"] = json!(au.channels);
-                        }
-                        if let Some(t) = &c.takes {
-                            meta["takes"] = json!(t);
-                        }
-                        write_sound_meta(&mut meta, au, c, s);
-                        own_pace(&mut meta, c, s);
-                        if let Some(x) = c.linked_at {
-                            meta["linked_at"] = json!(x);
-                        }
-                        let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
-                        let mut editor = json!({
-                            "Channels": held
-                                .iter()
-                                .map(|&ch| {
-                                    let (track, ch) = m
-                                        .and_then(|m| m.info.sound_track_of(au.stream, ch))
-                                        .unwrap_or((au.stream as usize, ch));
-                                    json!({ "Source Channel ID": ch, "Source Track ID": track })
-                                })
-                                .collect::<Vec<_>>(),
-                        });
-                        if let Some(g) = group {
-                            editor["Link Group ID"] = json!(g);
-                        }
-                        if let Some(x) = media_in(p, c, m, s) {
-                            editor["Media In"] = json!(x);
-                        }
-                        let mut it = item(
-                            &label,
-                            c,
-                            m,
-                            written_start(c, s, e - s),
-                            e - s,
-                            !au.muted,
-                            with(json!({}), [(VIDCUT, meta), (EDITOR, editor)]),
-                            sound_effects(p, c, au, (s, e), rate),
-                        );
-                        if let Some(x) = shown_color(c) {
-                            it["color"] = x;
-                        }
-                        it
-                    }
-                };
-                audio.push(it);
-                if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
-                    audio.push(x);
-                }
-                ta = e;
-            }
+            row.extend(transitions::head(p, &edits, c, s, &row, rate));
+            row.push(items.item(c, (s, e), stacks)?);
+            row.extend(transitions::tail(p, &edits, c, e, rate));
+            end = e;
         }
-        transitions::close(&mut video, rate);
-        transitions::close(&mut audio, rate);
-        let mut meta = json!({
-            "track": t.id, "locked": t.locked, "muted": t.muted, "solo": t.solo,
-            "volume_db": t.volume_db, "video_enabled": t.video_enabled, "name": t.name,
-        });
-        if let Some(v) = t.voice_isolation {
-            meta["voice_isolation"] = json!(v);
-        }
-        if let Some(l) = &t.dialogue_leveler {
-            meta["dialogue_leveler"] = json!(l);
-        }
-        if let Some(d) = &t.duck {
-            meta["duck"] = json!(d);
-        }
-        if t.kind == TrackKind::Audio && !t.inserts.is_empty() {
-            meta["inserts"] = json!(t.inserts);
-        }
-        if !t.effects_in {
-            meta["effects_in"] = json!(false);
-        }
-        if t.kind == TrackKind::Audio && !t.effects_order.is_default() {
-            meta["effects_order"] = json!(t.effects_order);
-        }
-        if t.kind == TrackKind::Audio && t.trim_db != 0.0 {
-            meta["trim_db"] = json!(t.trim_db);
-        }
-        if t.kind == TrackKind::Audio && t.polarity {
-            meta["polarity"] = json!(true);
-        }
-        if t.kind == TrackKind::Audio && t.automation_armed {
-            meta["automation_armed"] = json!(true);
-        }
-        if let Some(d) = &t.dynamics {
-            meta["dynamics"] = json!(d);
-        }
-        if let Some(e) = &t.equalizer {
-            meta["equalizer"] = json!(e);
-        }
-        if t.solo_safe {
-            meta["solo_safe"] = json!(true);
-        }
-        if t.kind == TrackKind::Audio && t.outputs != [crate::model::FIRST_BUS] {
-            meta["outputs"] = json!(t.outputs);
-        }
-        if t.kind == TrackKind::Audio && !t.sends.is_empty() {
-            meta["sends"] = json!(t.sends);
-        }
-        if let Some(vca) = t.vca.as_ref().filter(|_| t.kind == TrackKind::Audio) {
-            meta["vca"] = json!(vca);
-        }
-        if t.kind == TrackKind::Audio && !t.automation.is_empty() {
-            meta["automation"] = match span {
-                Some(s) => json!(t.automation.cut(s)),
-                None => json!(t.automation),
-            };
-        }
-        if t.pan != 0.0 {
-            meta["pan"] = json!(t.pan);
-        }
-        if !t.pan_on {
-            meta["pan_on"] = json!(false);
-        }
-        if !t.render_cache {
-            meta["render_cache"] = json!(false);
-        }
-        if !t.sync_lock {
-            meta["sync_lock"] = json!(false);
-        }
-        if !t.auto_select {
-            meta["auto_select"] = json!(false);
-        }
-        if let Some(c) = &t.color {
-            meta["color"] = json!(c);
-        }
-        if t.position_lock {
-            meta["position_lock"] = json!(true);
-        }
-        if t.monitor {
-            meta["monitor"] = json!(true);
-        }
-        if !t.adc {
-            meta["adc"] = json!(false);
-        }
-        let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
-        if t.kind == TrackKind::Audio {
-            let written = audio_type(t.format);
-            if written == UNSUPPORTED {
-                meta["format"] = json!(t.format.name());
-            }
-            sound["Audio Type"] = json!(written);
-        }
-        let sound = json!({ VIDCUT: meta, EDITOR: sound });
-        let named = |kind: &str, n: usize| t.name.clone().unwrap_or(format!("{kind} {n}"));
-        if t.kind == TrackKind::Video {
-            let picture = json!({ VIDCUT: meta, EDITOR: { "Locked": t.locked } });
-            let name = named("Video", video_tracks.len() + 1);
-            video_tracks.push(track(&name, "Video", video, t.video_enabled, picture));
-        } else if let Some(id) = under {
-            let row = track("", "Audio", audio, true, json!({}));
-            layered.entry(id).or_default().push(row);
-        } else {
-            let name = named("Audio", audio_tracks.len() + 1);
-            audio_tracks.push(track(&name, "Audio", audio, !t.muted, sound));
+        transitions::close(&mut row, rate);
+        Ok(row)
+    };
+    for (id, rows) in &over {
+        for t in rows.iter() {
+            let made = otio_track("", TrackKind::Audio, row(t)?, true, json!({}));
+            layered.entry(id).or_default().push(made);
         }
     }
-    for t in &mut audio_tracks {
-        let id = t["metadata"][VIDCUT]["track"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        if let Some(rows) = layered.remove(id.as_str()) {
-            t["metadata"][VIDCUT]["layers"] = Value::Array(rows);
+    for t in &p.tracks {
+        let mut own = t.bare();
+        own.transitions.clear();
+        if span.is_some() {
+            own.automation = own.automation.cut((a, b));
         }
+        let mut meta = with(json!({}), [("track", json!(own))]);
+        if let Some(rows) = layered.remove(t.head.id.as_str()) {
+            meta["layers"] = Value::Array(rows);
+        }
+        let (into, kind, on) = match t.kind {
+            TrackKind::Video => (&mut video_tracks, "Video", t.video_enabled),
+            TrackKind::Audio => (&mut audio_tracks, "Audio", !t.muted),
+        };
+        let editor = match t.kind {
+            TrackKind::Video => json!({ "Locked": t.locked }),
+            TrackKind::Audio => json!({
+                "Locked": t.locked,
+                "SoloOn": t.solo,
+                "Audio Type": audio_type(t.format),
+            }),
+        };
+        let name = (t.name.clone()).unwrap_or_else(|| format!("{kind} {}", into.len() + 1));
+        let meta = with(json!({}), [(VIDCUT, meta), (EDITOR, editor)]);
+        into.push(otio_track(&name, t.kind, row(t)?, on, meta));
     }
     let markers: Vec<Value> = p
         .markers
@@ -1411,93 +1040,7 @@ fn export_with(
             otio_marker(k, (k.at - a) as f64, length, rate)
         })
         .collect();
-    let marks = Marks {
-        mark_in: p
-            .marks
-            .mark_in
-            .filter(|i| (a..b).contains(i))
-            .map(|i| i - a),
-        mark_out: p
-            .marks
-            .mark_out
-            .filter(|o| *o > a && *o <= b)
-            .map(|o| o - a),
-        audio: None,
-    };
-    let mut ours = json!({ "fps": p.fps(), "marks": marks });
-    if let Some(grade) = p.timeline_grade() {
-        ours["grade"] = json!(grade);
-    }
-    if let Some(buses) = (p.timeline())
-        .filter(|_| p.compound_path.is_empty())
-        .and_then(|t| t.buses.as_ref())
-    {
-        ours["buses"] = json!(buses);
-    }
-    if let Some(m) = (p.timeline())
-        .filter(|_| p.compound_path.is_empty())
-        .and_then(|t| t.monitor.as_deref())
-    {
-        ours["monitor"] = json!(m);
-    }
-    if !p.vcas().is_empty() {
-        let vcas: Vec<crate::model::Vca> = match span {
-            Some(s) => p
-                .vcas()
-                .iter()
-                .map(|v| {
-                    let mut v = v.clone();
-                    v.automation = v.automation.cut(s);
-                    v
-                })
-                .collect(),
-            None => p.vcas().to_vec(),
-        };
-        ours["vcas"] = json!(vcas);
-    }
-    if p.automation_on() && p.compound_path.is_empty() {
-        ours["automation"] = json!(true);
-    }
-    if let Some(r) = p.offline_ref()
-        && let Some(m) = p.media(&r.media)
-    {
-        let target_url = match locations {
-            Locations::Bundle(names) => names
-                .get(&m.id)
-                .cloned()
-                .unwrap_or_else(|| m.path.to_string_lossy().into_owned()),
-            Locations::Absolute => m.path.to_string_lossy().into_owned(),
-        };
-        let mut entry = json!({
-            "media": r.media,
-            "media_url": target_url,
-        });
-        if r.offset != 0 {
-            entry["offset"] = json!(r.offset);
-        }
-        if r.offset_locked {
-            entry["offset_locked"] = json!(true);
-        }
-        ours["offline_ref"] = entry;
-    }
-    if span.is_none() && p.compound_path.is_empty() {
-        ours["project"] = json!(ProjectMeta {
-            settings: p.settings.clone(),
-            media: p.media.iter().map(|m| written(m, locations)).collect(),
-            bins: p.bins.clone(),
-            groups: p.groups.clone(),
-            tape_marks: p.tape_marks.clone(),
-            next_id: p.next_id.clone(),
-            subtitles: p.subtitles.to_vec(),
-            timelines: p.timelines.to_vec(),
-            recent: p.recent.clone(),
-            compounds: (p.compounds.iter())
-                .map(|k| written_compound(p, k, locations))
-                .collect(),
-            color_groups: p.color_groups.clone(),
-        });
-    }
-    let tracks = with(
+    Ok(with(
         json!({
             "OTIO_SCHEMA": "Stack.1",
             "name": "tracks",
@@ -1513,31 +1056,28 @@ fn export_with(
             ),
             ("markers", Value::Array(markers)),
         ],
-    );
-    Ok(with(
-        json!({
-            "OTIO_SCHEMA": "Timeline.1",
-            "name": name,
-            "global_start_time": rt(g as f64, rate),
-        }),
-        [
-            ("tracks", tracks),
-            (
-                "metadata",
-                with(
-                    json!({ EDITOR: { "Resolve OTIO Meta Version": "1.0" } }),
-                    [(VIDCUT, ours)],
-                ),
-            ),
-        ],
     ))
 }
 
-fn otio_marker(k: &crate::model::Marker, at: f64, length: i64, rate: f64) -> Value {
-    let mut vc = json!({ "marker": k.id, "color": k.color });
-    if !k.keywords.is_empty() {
-        vc["keywords"] = json!(k.keywords);
-    }
+fn otio_track(name: &str, kind: TrackKind, children: Vec<Value>, on: bool, meta: Value) -> Value {
+    with(
+        json!({
+            "OTIO_SCHEMA": "Track.1",
+            "name": name,
+            "kind": match kind {
+                TrackKind::Video => "Video",
+                TrackKind::Audio => "Audio",
+            },
+            "source_range": null,
+            "effects": [],
+            "markers": [],
+            "enabled": on,
+        }),
+        [("children", Value::Array(children)), ("metadata", meta)],
+    )
+}
+
+fn otio_marker(k: &Marker, at: f64, length: i64, rate: f64) -> Value {
     json!({
         "OTIO_SCHEMA": "Marker.2",
         "name": k.name,
@@ -1545,7 +1085,7 @@ fn otio_marker(k: &crate::model::Marker, at: f64, length: i64, rate: f64) -> Val
         "color": otio_color(&k.color),
         "marked_range": range(at, length as f64, rate),
         "metadata": {
-            VIDCUT: vc,
+            VIDCUT: { "marker": k },
             EDITOR: { "Note": k.note },
         },
     })
@@ -1572,9 +1112,8 @@ fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
 }
 
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
-    let fps = item["metadata"][VIDCUT]["fps"]
-        .as_str()
-        .and_then(|s| s.parse::<Rational>().ok())
+    let own: Option<Compound> = read_json(&item["metadata"][VIDCUT]["compound"]);
+    let fps = (own.as_ref().map(|k| k.fps))
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
                 .as_f64()
@@ -1603,36 +1142,17 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         (Some((sv, sr)), Some((dv, dr))) => frames(sv, sr, fps) + frames(dv, dr, fps),
         _ => 0,
     };
-    let frames = inner.max(source_end);
-    let markers: Vec<crate::model::Marker> =
-        read_json(&item["metadata"][VIDCUT]["markers"]).unwrap_or_default();
-    let start_tc = item["metadata"][VIDCUT]["start_tc"]
-        .as_i64()
-        .filter(|&n| n >= 0)
-        .unwrap_or(0);
-    let drop_frame =
-        item["metadata"][VIDCUT]["drop_frame"].as_bool() == Some(true) && fps.has_drop_frame();
     let sequence_id = item["metadata"][EDITOR]["Sequence ID"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string);
-    let compound_id = item["metadata"][VIDCUT]["compound"]
-        .as_str()
-        .map(str::to_string);
-    let multicam_audio = read_json(&item["metadata"][VIDCUT]["multicam_audio"]).unwrap_or_default();
     let stack = clean_stack(item);
-    let sequence_id = sequence_id.unwrap_or_else(|| stack_id(&stack));
     ImportedCompound {
-        angle: angle_of(item),
-        stack: stack.into(),
         fps,
-        frames,
-        markers,
-        start_tc,
-        sequence_id,
-        compound_id,
-        drop_frame,
-        multicam_audio,
+        frames: inner.max(source_end),
+        sequence_id: sequence_id.unwrap_or_else(|| stack_id(&stack)),
+        stack: stack.into(),
+        own,
     }
 }
 
@@ -1650,21 +1170,8 @@ fn clean_stack(item: &Value) -> Value {
         m.remove("Link Group ID");
         m.remove("Channels");
     }
-    if let Some(m) = stack
-        .pointer_mut(&format!("/metadata/{VIDCUT}"))
-        .and_then(Value::as_object_mut)
-    {
-        for key in [
-            "markers",
-            "start_tc",
-            "drop_frame",
-            "compound",
-            "fps",
-            "multicam_audio",
-            "sound_channels",
-        ] {
-            m.remove(key);
-        }
+    if let Some(m) = stack["metadata"].as_object_mut() {
+        m.remove(VIDCUT);
     }
     stack
 }
@@ -1699,15 +1206,14 @@ fn stack_for(
         .collect();
     inner.nested = p.nested.clone();
     let mut stack = if !tracks.is_empty() && frames > 0 {
-        export_with(
+        tracks_of(
             &inner,
-            &k.name,
+            (0, frames),
             Some((0, frames)),
             Locations::Absolute,
             drawn,
             stacks,
-        )?["tracks"]
-            .clone()
+        )?
     } else {
         json!({
             "OTIO_SCHEMA": "Stack.1",
@@ -1737,81 +1243,18 @@ fn stack_for(
     Ok(stack)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compound_item(
+fn stacked(
     p: &Project,
-    c: &Clip,
-    m: Option<&Media>,
     k: &Compound,
-    label: &str,
-    (source, frames): (i64, i64),
-    effects: Vec<Value>,
-    rate: f64,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let mut v = match stacks.get(&k.id) {
-        Some(cached) => cached.clone(),
-        None => {
-            let made = stack_for(p, k, drawn, stacks)?;
-            stacks.insert(k.id.clone(), made.clone());
-            made
-        }
-    };
-    v["name"] = json!(label);
-    v["source_range"] = range(source as f64, frames as f64, rate);
-    v["effects"] = Value::Array(effects);
-    v["markers"] = Value::Array(
-        c.markers
-            .iter()
-            .map(|k| otio_marker(k, k.at as f64, k.duration.max(1), rate))
-            .collect(),
-    );
-    v["enabled"] = json!(c.enabled);
-    v["metadata"][VIDCUT] = json!({
-        "clip": c.id,
-        "color": c.color,
-        "compound": k.id,
-        "fps": k.fps,
-    });
-    if let Some(x) = &c.picture {
-        v["metadata"][VIDCUT]["picture"] = json!(x);
+    if let Some(made) = stacks.get(&k.id) {
+        return Ok(made.clone());
     }
-    if let Some(g) = &c.color_group {
-        v["metadata"][VIDCUT]["color_group"] = json!(g);
-    }
-    if let Some(x) = &c.versions {
-        v["metadata"][VIDCUT]["versions"] = json!(x);
-    }
-    if let Some(x) = &c.takes {
-        v["metadata"][VIDCUT]["takes"] = json!(x);
-    }
-    let remote = m.map(|m| &m.remote_versions);
-    if let Some(r) = remote.filter(|r| !r.is_empty()) {
-        v["metadata"][VIDCUT]["remote_versions"] = json!(r);
-    }
-    if let Some(n) = c.angle {
-        v["metadata"][VIDCUT]["angle"] = json!(n);
-    }
-    if k.multicam && k.multicam_audio != crate::model::MulticamAudio::Source {
-        v["metadata"][VIDCUT]["multicam_audio"] = json!(k.multicam_audio);
-    }
-    if !c.sound_channels.is_empty() {
-        v["metadata"][VIDCUT]["sound_channels"] = json!(c.sound_channels);
-    }
-    if let Some(x) = c.linked_at {
-        v["metadata"][VIDCUT]["linked_at"] = json!(x);
-    }
-    if !k.markers.is_empty() {
-        v["metadata"][VIDCUT]["markers"] = json!(k.markers);
-    }
-    if k.start_tc != 0 {
-        v["metadata"][VIDCUT]["start_tc"] = json!(k.start_tc);
-    }
-    if k.counts_drop_frame() {
-        v["metadata"][VIDCUT]["drop_frame"] = json!(true);
-    }
-    Ok(v)
+    let made = stack_for(p, k, drawn, stacks)?;
+    stacks.insert(k.id.clone(), made.clone());
+    Ok(made)
 }
 
 fn is_multicam(item: &Value) -> bool {
@@ -1821,7 +1264,7 @@ fn is_multicam(item: &Value) -> bool {
 }
 
 fn angle_of(item: &Value) -> Option<u32> {
-    let n = item["metadata"][VIDCUT]["angle"].as_u64()?;
+    let n = item["metadata"][VIDCUT]["clip"]["angle"].as_u64()?;
     let multicam = item["metadata"][EDITOR]["Sequence Type"] == MULTICAM;
     u32::try_from(n).ok().filter(|n| multicam && *n > 0)
 }
@@ -1906,14 +1349,6 @@ pub(crate) fn stack_id(stack: &Value) -> String {
     )
 }
 
-fn tie(it: &mut Value, k: &Compound, group: Option<i64>) {
-    let editor = &mut it["metadata"][EDITOR];
-    editor["Sequence ID"] = json!(&k.sequence_id);
-    if let Some(g) = group {
-        editor["Link Group ID"] = json!(g);
-    }
-}
-
 pub(crate) fn is_timeline_stack(v: &Value) -> bool {
     v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
 }
@@ -1932,250 +1367,6 @@ pub fn compound_kind(p: &Project, k: &Compound) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ImportedCompound {
-    pub angle: Option<u32>,
-    pub stack: Kept,
-    pub fps: Rational,
-    pub frames: i64,
-    pub markers: Vec<crate::model::Marker>,
-    pub start_tc: i64,
-    pub sequence_id: String,
-    pub compound_id: Option<String>,
-    pub drop_frame: bool,
-    pub multicam_audio: crate::model::MulticamAudio,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct MediaRef {
-    pub url: String,
-    pub shown: String,
-    pub paths: Vec<PathBuf>,
-    pub file_name: String,
-    pub sequence: Option<Rational>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Counted {
-    InItem,
-    InFile,
-    ByTimecode,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImportedClip {
-    pub key: usize,
-    pub id: Option<String>,
-    pub media_id: Option<String>,
-    pub track: String,
-    pub media: MediaRef,
-    pub name: String,
-    pub start: i64,
-    pub duration: i64,
-    pub source_in: i64,
-    pub source_rest: f64,
-    pub counted: Counted,
-    pub video: bool,
-    pub enabled: bool,
-    pub audio: bool,
-    pub stream: Option<u32>,
-    pub channels: Vec<u32>,
-    pub sound_channels: Vec<u32>,
-    pub sources: Vec<(u32, u32)>,
-    pub gain_db: f64,
-    pub gain_keys: Vec<Keyframe>,
-    pub muted: bool,
-    pub pan: f64,
-    pub pan_on: bool,
-    pub pan_keys: Vec<Keyframe>,
-    pub equalizer: Option<crate::model::Equalizer>,
-    pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
-    pub compressor: Option<crate::model::ClipCompressor>,
-    pub noise_reduction: Option<crate::model::NoiseReduction>,
-    pub reverb: Option<crate::model::Reverb>,
-    pub audio_plugins: Vec<crate::model::AudioPlugin>,
-    pub voice_isolation: Option<crate::model::VoiceIsolation>,
-    pub fade_in: Option<crate::model::SoundFade>,
-    pub fade_out: Option<crate::model::SoundFade>,
-    pub elastic_wave: crate::model::ElasticWave,
-    pub link: Option<i64>,
-    pub linked_at: Option<i64>,
-    pub color_group: Option<String>,
-    pub versions: Option<crate::model::GradeVersions>,
-    pub takes: Option<crate::model::Takes>,
-    pub remote_versions: Vec<crate::model::GradeVersion>,
-    pub effects: Vec<Value>,
-    pub audio_effects: Vec<Value>,
-    pub generator: Option<Value>,
-    pub title: Option<Title>,
-    pub title_from: Option<Value>,
-    pub adjustment: bool,
-    pub picture: Option<Picture>,
-    pub compound: Option<ImportedCompound>,
-    pub speed: Option<Speed>,
-    pub retime: crate::model::ClipRetime,
-    pub color: Option<String>,
-    pub own_color: Option<Option<String>>,
-    pub layer: usize,
-    pub markers: Vec<ImportedMarker>,
-}
-
-impl ImportedClip {
-    pub fn end(&self) -> i64 {
-        self.start + self.duration
-    }
-
-    pub fn pace(&self) -> crate::render::Pace {
-        self.speed
-            .as_ref()
-            .map_or_else(crate::render::Pace::default, |s| {
-                crate::render::Pace::mapped(s.sections.clone(), s.skip)
-            })
-    }
-
-    pub fn key_origin(&self) -> i64 {
-        self.speed.as_ref().map_or(self.source_in, |s| s.skip)
-    }
-
-    pub fn walk(&mut self, k: i64) {
-        self.source_in += self.pace().offset(k);
-        if let Some(s) = self.speed.as_mut() {
-            s.skip += k;
-        }
-    }
-
-    pub fn is_block(&self) -> bool {
-        self.generator.is_some()
-            || self.title.is_some()
-            || self.compound.is_some()
-            || self.adjustment
-    }
-
-    pub fn has_picture(&self) -> bool {
-        self.video
-            && (self.adjustment
-                || self
-                    .generator
-                    .as_ref()
-                    .is_none_or(|r| generators::read(r, 0).is_some()))
-    }
-
-    pub fn has_no_media(&self) -> bool {
-        self.generator
-            .as_ref()
-            .is_some_and(|r| schema(r).starts_with("MissingReference"))
-    }
-
-    fn read_sound(&mut self, item: &Value, mut effects: Vec<Value>) {
-        let meta = &item["metadata"][VIDCUT];
-        self.audio = true;
-        self.gain_db = (meta["gain_db"].as_f64())
-            .or_else(|| effects::gain(item))
-            .unwrap_or(0.0);
-        self.gain_keys = our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));
-        self.pan = (meta["pan"].as_f64())
-            .or_else(|| effects::pan(item))
-            .unwrap_or(0.0);
-        self.pan_on = (meta["pan_on"].as_bool())
-            .or_else(|| effects::pan_on(item))
-            .unwrap_or(true);
-        self.pan_keys = our_pan_keys(meta).unwrap_or_else(|| effects::pan_keys(item));
-        self.equalizer = read_json(&meta["equalizer"])
-            .filter(|e| crate::equalizer::problem(e).is_none())
-            .or_else(|| effects::equalizer(item));
-        self.dialogue_leveler = read_json(&meta["dialogue_leveler"]);
-        self.compressor = read_json(&meta["compressor"]);
-        self.noise_reduction = read_json(&meta["noise_reduction"]);
-        self.reverb = read_json(&meta["reverb"]);
-        self.audio_plugins = read_json::<Vec<crate::model::AudioPlugin>>(&meta["audio_plugins"])
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p| crate::plugins::problem(p).is_none())
-            .take(crate::ops::plugins::CLIP_PLUGINS_MOST)
-            .collect();
-        self.voice_isolation = read_json(&meta["voice_isolation"]);
-        self.fade_in = effects::sound_fade(item, true);
-        self.fade_out = effects::sound_fade(item, false);
-        let keyed = (self.speed.as_ref()).is_some_and(|s| s.sections.len() > 1);
-        self.elastic_wave = read_json(&meta["elastic_wave"]).unwrap_or(match keyed {
-            true => crate::model::ElasticWave::Voice,
-            false => crate::model::ElasticWave::Off,
-        });
-        effects::drop_gain_keys(&mut effects);
-        effects::drop_fades(&mut effects);
-        effects::drop_pan(&mut effects);
-        effects::drop_equalizer(&mut effects, self.equalizer.is_some());
-        self.audio_effects = effects;
-    }
-
-    fn block(
-        key: usize,
-        track: &str,
-        item: &Value,
-        (start, len): (i64, i64),
-        fps: Rational,
-    ) -> Self {
-        Self {
-            layer: 0,
-            key,
-            id: our_str(item, "clip"),
-            media_id: None,
-            track: track.to_string(),
-            media: MediaRef::default(),
-            name: item["name"].as_str().unwrap_or("").to_string(),
-            start,
-            duration: len,
-            source_in: time(&item["source_range"]["start_time"])
-                .map_or(0, |(v, r)| frames(v, r, fps)),
-            source_rest: 0.0,
-            counted: Counted::InItem,
-            video: true,
-            enabled: item["enabled"].as_bool().unwrap_or(true),
-            audio: false,
-            stream: None,
-            channels: Vec::new(),
-            sound_channels: read_json(&item["metadata"][VIDCUT]["sound_channels"])
-                .unwrap_or_default(),
-            sources: Vec::new(),
-            gain_db: 0.0,
-            gain_keys: Vec::new(),
-            muted: false,
-            pan: 0.0,
-            pan_on: true,
-            pan_keys: Vec::new(),
-            equalizer: None,
-            dialogue_leveler: None,
-            compressor: None,
-            noise_reduction: None,
-            reverb: None,
-            audio_plugins: Vec::new(),
-            voice_isolation: None,
-            fade_in: None,
-            fade_out: None,
-            elastic_wave: crate::model::ElasticWave::Off,
-            link: link_group(item),
-            linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
-            color_group: our_str(item, "color_group"),
-            versions: our_versions(item),
-            takes: read_json(&item["metadata"][VIDCUT]["takes"]),
-            remote_versions: our_remote_versions(item),
-            effects: Vec::new(),
-            audio_effects: Vec::new(),
-            generator: None,
-            title: None,
-            title_from: None,
-            adjustment: false,
-            picture: None,
-            compound: None,
-            speed: None,
-            retime: crate::model::ClipRetime::Project,
-            color: clip_color(item),
-            own_color: kept_color(item),
-            markers: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct ImportedTransition {
     pub id: Option<String>,
     pub sound: bool,
@@ -2186,134 +1377,41 @@ pub struct ImportedTransition {
     pub otio: Value,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImportedTrack {
-    pub id: String,
-    pub locked: bool,
-    pub muted: bool,
-    pub solo: bool,
-    pub solo_safe: bool,
-    pub volume_db: f64,
-    pub voice_isolation: Option<crate::model::VoiceIsolation>,
-    pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
-    pub duck: Option<crate::model::Duck>,
-    pub inserts: Vec<crate::model::Insert>,
-    pub effects_in: bool,
-    pub effects_order: crate::model::EffectsOrder,
-    pub trim_db: f64,
-    pub polarity: bool,
-    pub dynamics: Option<crate::model::TrackDynamics>,
-    pub equalizer: Option<crate::model::TrackEqualizer>,
-    pub pan: f64,
-    pub pan_on: bool,
-    pub video_enabled: bool,
-    pub render_cache: bool,
-    pub sync_lock: bool,
-    pub auto_select: bool,
-    pub color: Option<String>,
-    pub position_lock: bool,
-    pub format: crate::model::TrackFormat,
-    pub outputs: Vec<String>,
-    pub sends: Vec<crate::model::BusSend>,
-    pub vca: Option<String>,
-    pub automation: crate::automation::Automation,
-    pub automation_armed: bool,
-    pub name: Option<String>,
-    pub monitor: bool,
-    pub adc: bool,
-}
-
-impl ImportedTrack {
-    fn of(otio: &Value, id: &str, audio: bool) -> Self {
-        let meta = &otio["metadata"][VIDCUT];
-        let editor = &otio["metadata"][EDITOR];
-        let enabled = otio["enabled"].as_bool().unwrap_or(true);
-        Self {
-            id: id.to_string(),
-            locked: meta["locked"]
-                .as_bool()
-                .or(editor["Locked"].as_bool())
-                .unwrap_or(false),
-            muted: audio && meta["muted"].as_bool().unwrap_or(!enabled),
-            solo: audio
-                && meta["solo"]
-                    .as_bool()
-                    .or(editor["SoloOn"].as_bool())
-                    .unwrap_or(false),
-            solo_safe: audio && meta["solo_safe"].as_bool().unwrap_or(false),
-            volume_db: meta["volume_db"].as_f64().filter(|_| audio).unwrap_or(0.0),
-            voice_isolation: read_json(&meta["voice_isolation"]).filter(|_| audio),
-            dialogue_leveler: read_json(&meta["dialogue_leveler"])
-                .filter(|l| audio && crate::leveler::problem(l).is_none()),
-            duck: read_json(&meta["duck"])
-                .filter(|_| audio)
-                .map(crate::model::Duck::clamped),
-            inserts: read_json::<Vec<crate::model::Insert>>(&meta["inserts"])
-                .filter(|_| audio)
-                .map(|list| {
-                    (list.into_iter())
-                        .filter(|i| i.problem().is_none())
-                        .take(crate::ops::inserts::INSERTS_MOST)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            effects_in: !audio || meta["effects_in"].as_bool().unwrap_or(true),
-            effects_order: read_json(&meta["effects_order"])
-                .filter(|_| audio)
-                .unwrap_or_default(),
-            trim_db: meta["trim_db"]
-                .as_f64()
-                .filter(|v| audio && crate::validate::TRIM_DB.contains(v))
-                .unwrap_or(0.0),
-            polarity: audio && meta["polarity"] == json!(true),
-            dynamics: read_json(&meta["dynamics"])
-                .filter(|d| audio && crate::dynamics::problem(d).is_none()),
-            equalizer: read_json(&meta["equalizer"])
-                .map(crate::model::TrackEqualizer::clamped)
-                .filter(|e| audio && crate::equalizer::track::problem(e).is_none()),
-            pan: meta["pan"]
-                .as_f64()
-                .filter(|_| audio)
-                .and_then(|v| crate::keyframes::clamped_pan(v).ok())
-                .unwrap_or(0.0),
-            pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
-            video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),
-            render_cache: meta["render_cache"].as_bool().unwrap_or(true),
-            sync_lock: meta["sync_lock"].as_bool().unwrap_or(true),
-            auto_select: meta["auto_select"].as_bool().unwrap_or(true),
-            color: meta["color"]
-                .as_str()
-                .filter(|c| crate::ops::track_colors().iter().any(|(x, _)| x == c))
-                .map(String::from),
-            position_lock: meta["position_lock"].as_bool().unwrap_or(false),
-            format: meta["format"]
-                .as_str()
-                .and_then(crate::model::TrackFormat::parse)
-                .or_else(|| editor["Audio Type"].as_str().and_then(audio_type_read))
-                .filter(|_| audio)
-                .unwrap_or_default(),
-            outputs: read_json(&meta["outputs"])
-                .filter(|_| audio)
-                .unwrap_or_else(|| vec![crate::model::FIRST_BUS.to_string()]),
-            sends: read_json(&meta["sends"])
-                .filter(|_| audio)
-                .unwrap_or_default(),
-            vca: meta["vca"].as_str().filter(|_| audio).map(String::from),
-            automation: read_json(&meta["automation"])
-                .filter(|a: &crate::automation::Automation| audio && a.problem().is_none())
-                .unwrap_or_default(),
-            automation_armed: audio && meta["automation_armed"] == json!(true),
-            name: match meta.get("name") {
-                Some(name) => name.as_str().map(String::from),
-                None => otio["name"]
-                    .as_str()
-                    .filter(|n| !default_track_name(n))
-                    .map(String::from),
-            },
-            monitor: audio && meta["monitor"] == json!(true),
-            adc: !audio || meta["adc"].as_bool().unwrap_or(true),
+fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String>) -> Track {
+    let editor = &otio["metadata"][EDITOR];
+    let enabled = otio["enabled"].as_bool().unwrap_or(true);
+    let shown = otio["name"].as_str().filter(|n| !default_track_name(n));
+    let own = otio["metadata"][VIDCUT].get("track").and_then(|v| {
+        let read = Track::deserialize(v);
+        if let Err(e) = &read {
+            warn(
+                warnings,
+                &format!("what vidcut wrote on track {id} couldn't be read ({e})"),
+            );
         }
+        read.ok().filter(|t| t.kind == kind)
+    });
+    let mut t = own.unwrap_or_else(|| {
+        let mut t = Track::new(id, kind);
+        t.locked = editor["Locked"].as_bool().unwrap_or(false);
+        t.name = shown.map(str::to_string);
+        if kind == TrackKind::Audio {
+            t.solo = editor["SoloOn"].as_bool().unwrap_or(false);
+            t.format = (editor["Audio Type"].as_str())
+                .and_then(audio_type_read)
+                .unwrap_or_default();
+        }
+        t
+    });
+    t.id = id.to_string();
+    if t.name.as_deref() != otio["name"].as_str() {
+        t.name = shown.map(str::to_string);
     }
+    match kind {
+        TrackKind::Video => t.video_enabled = enabled,
+        TrackKind::Audio => t.muted = !enabled,
+    }
+    t
 }
 
 fn default_track_name(name: &str) -> bool {
@@ -2325,46 +1423,6 @@ fn default_track_name(name: &str) -> bool {
     name.is_empty() || ["Video", "Audio", "V", "A"].into_iter().any(numbered)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ImportedMarker {
-    pub at: i64,
-    pub duration: i64,
-    pub name: String,
-    pub note: String,
-    pub color: String,
-    pub keywords: Vec<String>,
-    pub id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ProjectMeta {
-    pub settings: crate::model::Settings,
-    pub media: Vec<Media>,
-    pub bins: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub groups: Vec<crate::model::SyncGroup>,
-    pub tape_marks: crate::model::TapeMarks,
-    pub next_id: crate::model::NextIds,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subtitles: Vec<crate::model::SubtitleTrack>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub timelines: Vec<crate::model::Timeline>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub recent: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub compounds: Vec<Compound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub color_groups: Vec<crate::model::ColorGroup>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportedOfflineRef {
-    pub paths: Vec<PathBuf>,
-    pub file_name: String,
-    pub offset: i64,
-    pub offset_locked: bool,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Imported {
     pub name: String,
@@ -2372,17 +1430,11 @@ pub struct Imported {
     pub start_tc: i64,
     pub clips: Vec<ImportedClip>,
     pub transitions: Vec<ImportedTransition>,
-    pub tracks: Vec<ImportedTrack>,
-    pub markers: Vec<ImportedMarker>,
-    pub marks: Marks,
-    pub grade: Option<Grade>,
-    pub buses: Option<Vec<Bus>>,
-    pub monitor: Option<String>,
-    pub vcas: Vec<crate::model::Vca>,
-    pub automation: bool,
-    pub offline_ref: Option<ImportedOfflineRef>,
+    pub tracks: Vec<Track>,
+    pub markers: Vec<Marker>,
+    pub own: bool,
     pub has_audio_tracks: bool,
-    pub project: Option<ProjectMeta>,
+    pub project: Option<Project>,
     pub warnings: Vec<String>,
 }
 
@@ -2419,10 +1471,6 @@ fn exact_frames(value: f64, rate: f64, fps: Rational) -> f64 {
         Ok(r) if r == fps => value,
         _ => value * fps.as_f64() / rate,
     }
-}
-
-fn between(from: (f64, f64), to: (f64, f64), fps: Rational) -> i64 {
-    exact_between(from, to, fps).round() as i64
 }
 
 fn exact_between(from: (f64, f64), to: (f64, f64), fps: Rational) -> f64 {
@@ -2687,7 +1735,11 @@ fn clip_source(
     let available = time(&reference["available_range"]["start_time"]);
     Ok(
         match (time(&item["source_range"]["start_time"]), available) {
-            (Some(start), Some(base)) => (media, exact_between(base, start, fps), Counted::InFile),
+            (Some(start), Some(base)) => (
+                media,
+                exact_between(base, start, fps),
+                Counted::InFile { skipped: 0.0 },
+            ),
             (Some((v, r)), None) => (media, exact_frames(v, r, fps), Counted::ByTimecode),
             (None, _) => (media, 0.0, Counted::InItem),
         },
@@ -2760,8 +1812,13 @@ fn transitions_of(
         if from.is_none() && to.is_none() {
             continue;
         }
-        let offset = |k: &str| time(&b.item[k]).map_or(0, |(v, r)| frames(v, r, fps));
         let mut otio = b.item.clone();
+        let mut offset = |k: &str| {
+            let read = otio.as_object_mut().and_then(|o| o.remove(k));
+            read.and_then(|x| time(&x))
+                .map_or(0, |(v, r)| frames(v, r, fps))
+        };
+        let (before, after) = (offset("in_offset"), offset("out_offset"));
         if let Some(metadata) = otio.get_mut("metadata").and_then(Value::as_object_mut)
             && let Some(ours) = metadata.get_mut(VIDCUT).and_then(Value::as_object_mut)
         {
@@ -2775,8 +1832,8 @@ fn transitions_of(
             sound,
             from,
             to,
-            before: offset("in_offset"),
-            after: offset("out_offset"),
+            before,
+            after,
             otio,
         });
     }
@@ -2803,12 +1860,6 @@ fn timeline_rate(tl: &Value, tracks: &[&Value]) -> Option<f64> {
     }
     let most = counts.iter().max_by_key(|(_, n)| *n).map(|(r, _)| *r);
     most.or_else(|| time(&tl["global_start_time"]).map(|(_, r)| r))
-}
-
-fn kept_color(item: &Value) -> Option<Option<String>> {
-    item["metadata"][VIDCUT]["clip"]
-        .is_string()
-        .then(|| our_str(item, "color"))
 }
 
 pub fn as_compound(doc: &Value, name: &str) -> Result<Value> {
@@ -2864,81 +1915,6 @@ fn our_str(item: &Value, key: &str) -> Option<String> {
     item["metadata"][VIDCUT][key].as_str().map(String::from)
 }
 
-fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
-    let mut v: crate::model::GradeVersions = read_json(item["metadata"][VIDCUT].get("versions")?)?;
-    for x in &mut v.local {
-        x.grade.iter_mut().for_each(Grade::unshared);
-    }
-    let held = our_remote_versions(item).len();
-    let fits = !v.remote || (1..=held).contains(&v.current);
-    let fine = crate::ops::grade_versions::local_problem(&v).is_none();
-    (fits && fine).then_some(v)
-}
-
-fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
-    let Some(v) = item["metadata"][VIDCUT].get("remote_versions") else {
-        return Vec::new();
-    };
-    let mut v: Vec<crate::model::GradeVersion> = read_json(v).unwrap_or_default();
-    for x in &mut v {
-        x.grade.iter_mut().for_each(Grade::unshared);
-    }
-    match crate::ops::grade_versions::store_problem(&v) {
-        None => v,
-        Some(_) => Vec::new(),
-    }
-}
-
-fn our_picture(item: &Value) -> Option<Picture> {
-    let mut p: Picture = read_json(item["metadata"][VIDCUT].get("picture")?)?;
-    p.grade.iter_mut().for_each(Grade::unshared);
-    crate::ops::picture::checked(&p)
-        .ok()
-        .flatten()
-        .map(crate::shared::Shared::into_inner)
-}
-
-fn marker(k: &Value, at: i64, fps: Rational) -> ImportedMarker {
-    let color = match k["metadata"][VIDCUT]["color"].as_str() {
-        Some(c) if crate::ops::MARKER_COLORS.contains(&c) => c.to_string(),
-        _ => our_color(k["color"].as_str().unwrap_or("")).to_string(),
-    };
-    let note = k["comment"]
-        .as_str()
-        .filter(|c| !c.is_empty())
-        .or(k["metadata"][EDITOR]["Note"].as_str())
-        .unwrap_or("");
-    let duration = time(&k["marked_range"]["duration"]).map_or(1, |(v, r)| frames(v, r, fps));
-    let keywords: Vec<String> = read_json(&k["metadata"][VIDCUT]["keywords"]).unwrap_or_default();
-    ImportedMarker {
-        at,
-        duration: duration.max(1),
-        name: k["name"].as_str().unwrap_or("").to_string(),
-        note: note.to_string(),
-        color,
-        keywords,
-        id: our_str(k, "marker"),
-    }
-}
-
-fn clip_markers(item: &Value, base_source: i64, fps: Rational) -> Vec<ImportedMarker> {
-    let source = time(&item["source_range"]["start_time"]);
-    let mut out = Vec::new();
-    for k in item["markers"].as_array().into_iter().flatten() {
-        let Some(t) = time(&k["marked_range"]["start_time"]) else {
-            continue;
-        };
-        let at = match source {
-            Some(s) => base_source + between(s, t, fps),
-            None => frames(t.0, t.1, fps),
-        };
-        if at >= 0 {
-            out.push(marker(k, at, fps));
-        }
-    }
-    out
-}
-
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
@@ -2946,256 +1922,93 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .into_iter()
         .flatten()
         .collect();
-    let of_kind = |kind: &str| -> Vec<&Value> {
-        tracks
-            .iter()
-            .copied()
-            .filter(|t| t["kind"] == kind)
-            .collect()
-    };
-    let (video_tracks, audio_tracks) = (of_kind("Video"), of_kind("Audio"));
-    let mut warnings = Vec::new();
-    let mut read_titles: Vec<String> = Vec::new();
     let fps = file_rate(tl, &tracks)?;
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
-    let mut markers = Vec::new();
-    let mut notes = SpeedNotes::default();
+    let mut reader = clip::Reader {
+        fps,
+        base,
+        unplayed: Vec::new(),
+        titles: Vec::new(),
+        warnings: Vec::new(),
+    };
 
     let mut clips: Vec<ImportedClip> = Vec::new();
     let mut found = Vec::new();
-    let mut settings: Vec<ImportedTrack> = Vec::new();
-    for (k, v) in video_tracks.iter().enumerate() {
-        let id = format!("V{}", k + 1);
-        settings.push(ImportedTrack::of(v, &id, false));
-        let (items, between) = walk(v, fps, &mut warnings);
-        let mut keys = vec![None; items.len()];
-        for (i, (start, len, item)) in items.into_iter().enumerate() {
-            let plain = plain_reference(item);
-            let stack = is_compound_stack(item);
-            if !(is_clip(item) || stack || plain.is_some()) || len <= 0 {
-                continue;
-            }
-            let (mut effects, speed) = effects::read(item);
-            let reference = media_reference_of(item);
-            let adjustment = generators::is_adjustment(item, reference);
-            let block = stack
-                || adjustment
-                || plain.is_some()
-                || schema(reference).starts_with("GeneratorReference");
-            let mut speed = speed_of(speed, item, fps, !block || stack, &mut notes);
-            if stack {
-                our_skip(&mut speed, item);
-            }
-            if block {
-                keys[i] = Some(clips.len());
-                let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
-                c.markers = clip_markers(item, c.source_in, fps);
-                c.effects = effects;
-                c.speed = speed;
-                if stack {
-                    c.compound = Some(compound_of(item, fps));
-                    if let Some(name) = multicam_name(item) {
-                        c.name = name;
-                    }
-                    c.picture = our_picture(item);
-                } else if adjustment {
-                    c.adjustment = true;
-                    c.picture = our_picture(item);
-                    if c.name == crate::model::Clip::ADJUSTMENT_CLIP {
-                        c.name.clear();
-                    }
-                } else if plain.is_some() {
-                    c.generator = plain;
-                } else if let Some(t) =
-                    titles::read(item, reference, titles::UNKNOWN_HEIGHT, c.source_in)
-                {
-                    c.picture = our_picture(item);
-                    if c.name == reference["name"].as_str().unwrap_or_default()
-                        || c.name == t.label()
-                    {
-                        c.name.clear();
-                    }
-                    if item["metadata"][VIDCUT].get("title").is_none() {
-                        read_titles.push(item["name"].as_str().unwrap_or("title").to_string());
-                        c.title_from = Some(reference.clone());
-                    }
-                    c.title = Some(t);
-                } else {
-                    if generators::read(reference, 0).is_some() {
-                        c.picture = our_picture(item);
-                        if c.name == reference["name"].as_str().unwrap_or_default() {
-                            c.name.clear();
-                        }
-                    }
-                    c.generator = Some(reference.clone());
-                }
-                clips.push(c);
-                continue;
-            }
-            match clip_source(item, fps, base) {
-                Ok((media, at, counted)) => {
-                    let meta = &item["metadata"][VIDCUT];
-                    let (first, skip) = first_shown(at.round() as i64, len, speed.as_ref());
-                    if let Some(s) = speed.as_mut() {
-                        s.skip = meta["skip"].as_i64().unwrap_or(skip);
-                    }
-                    let (source_in, source_rest, counted) =
-                        source_start(meta, (at, counted), first, speed.as_ref());
-                    let retime = picture::take_retime(&mut effects);
-                    let cm = clip_markers(item, at.round() as i64, fps);
-                    keys[i] = Some(clips.len());
-                    let c = ImportedClip {
-                        media_id: our_str(item, "media"),
-                        media,
-                        source_in,
-                        source_rest,
-                        counted,
-                        effects,
-                        picture: our_picture(item),
-                        speed,
-                        retime,
-                        markers: cm,
-                        ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
+    let mut heads: Vec<Track> = Vec::new();
+    for (kind, named, short) in [
+        (TrackKind::Video, "Video", "V"),
+        (TrackKind::Audio, "Audio", "A"),
+    ] {
+        for (n, t) in tracks.iter().filter(|t| t["kind"] == named).enumerate() {
+            let id = format!("{short}{}", n + 1);
+            heads.push(track_head(t, &id, kind, &mut reader.warnings));
+            let rows: Vec<&Value> = match t["metadata"][VIDCUT]["layers"].as_array() {
+                Some(rows) if !rows.is_empty() => rows.iter().collect(),
+                _ => vec![t],
+            };
+            for (layer, row) in rows.into_iter().enumerate() {
+                let (items, between) = walk(row, fps, &mut reader.warnings);
+                let mut keys = vec![None; items.len()];
+                for (i, (start, len, item)) in items.into_iter().enumerate() {
+                    let place = clip::Place {
+                        key: clips.len(),
+                        track: &id,
+                        layer,
+                        video: kind == TrackKind::Video,
+                        start,
+                        len,
                     };
-                    clips.push(c);
+                    match reader.item(item, &place) {
+                        Ok(Some(c)) => {
+                            keys[i] = Some(clips.len());
+                            clips.push(c);
+                        }
+                        Ok(None) => {}
+                        Err(e) => (reader.warnings).push(format!("{}; left as a gap", e.message)),
+                    }
                 }
-                Err(e) => warnings.push(format!("{}; left as a gap", e.message)),
+                transitions_of(between, &keys, kind == TrackKind::Audio, fps, &mut found);
             }
         }
-        transitions_of(between, &keys, false, fps, &mut found);
     }
-    for (n, a) in audio_tracks.iter().enumerate() {
-        let id = format!("A{}", n + 1);
-        settings.push(ImportedTrack::of(a, &id, true));
-        let rows: Vec<&Value> = match a["metadata"][VIDCUT]["layers"].as_array() {
-            Some(rows) if !rows.is_empty() => rows.iter().collect(),
-            _ => vec![a],
-        };
-        for (layer, a) in rows.into_iter().enumerate() {
-            let first = clips.len();
-            let (items, between) = walk(a, fps, &mut warnings);
-            let mut keys = vec![None; items.len()];
-            for (i, (start, len, item)) in items.into_iter().enumerate() {
-                let plain = plain_reference(item);
-                let stack = is_compound_stack(item);
-                if !(is_clip(item) || stack || plain.is_some()) || len <= 0 {
-                    continue;
-                }
-                let (effects, speed) = effects::read(item);
-                let block = stack || plain.is_some();
-                let mut speed = speed_of(speed, item, fps, !block || stack, &mut notes);
-                if stack {
-                    our_skip(&mut speed, item);
-                }
-                if block {
-                    keys[i] = Some(clips.len());
-                    let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
-                    c.markers = clip_markers(item, c.source_in, fps);
-                    c.video = false;
-                    c.speed = speed;
-                    if stack {
-                        c.compound = Some(compound_of(item, fps));
-                        if let Some(name) = multicam_name(item) {
-                            c.name = name;
-                        }
-                        let meta = &item["metadata"][VIDCUT];
-                        c.muted = meta["muted"] == true;
-                        if c.muted {
-                            c.enabled = meta["enabled"] != false;
-                        }
-                        let own = meta["source_in"].as_i64();
-                        c.source_in = own.unwrap_or(c.source_in);
-                        c.read_sound(item, effects);
-                    } else {
-                        c.effects = effects;
-                        c.generator = plain;
-                    }
-                    clips.push(c);
-                    continue;
-                }
-                let (media, marker_base, (source_in, source_rest, counted)) =
-                    match clip_source(item, fps, base) {
-                        Ok((media, at, counted)) => {
-                            let meta = &item["metadata"][VIDCUT];
-                            let (first, skip) = first_shown(at.round() as i64, len, speed.as_ref());
-                            if let Some(s) = speed.as_mut() {
-                                s.skip = meta["skip"].as_i64().unwrap_or(skip);
-                            }
-                            (
-                                media,
-                                at.round() as i64,
-                                source_start(meta, (at, counted), first, speed.as_ref()),
-                            )
-                        }
-                        Err(e) => {
-                            warnings.push(format!("{}; left as a gap", e.message));
-                            continue;
-                        }
-                    };
-                let cm = clip_markers(item, marker_base, fps);
-                let meta = &item["metadata"][VIDCUT];
-                let mut c = ImportedClip {
-                    media_id: our_str(item, "media"),
-                    media,
-                    source_in,
-                    source_rest,
-                    counted,
-                    video: false,
-                    enabled: true,
-                    stream: meta["stream"].as_u64().map(|s| s as u32),
-                    channels: meta["channels"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v.as_u64().map(|v| v as u32))
-                        .collect(),
-                    sources: editor_sources(item),
-                    markers: cm,
-                    muted: item["enabled"].as_bool() == Some(false),
-                    speed,
-                    ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
-                };
-                c.read_sound(item, effects);
-                keys[i] = Some(clips.len());
-                clips.push(c);
-            }
-            for c in &mut clips[first..] {
-                c.layer = layer;
-            }
-            transitions_of(between, &keys, true, fps, &mut found);
-        }
-    }
-    clips.sort_by(|x, y| (&x.track, x.layer, x.start).cmp(&(&y.track, y.layer, y.start)));
+    let clip::Reader {
+        unplayed,
+        titles: mut read_titles,
+        mut warnings,
+        ..
+    } = reader;
+    clips.sort_by(|x, y| (&x.track, x.layer, x.clip.start).cmp(&(&y.track, y.layer, y.clip.start)));
     let mut gone = 0;
     let mut kept: Vec<ImportedClip> = Vec::new();
     for c in clips {
-        if kept
-            .last()
-            .is_some_and(|k| (&k.track, k.layer) == (&c.track, c.layer) && k.end() > c.start)
-        {
+        if kept.last().is_some_and(|k| {
+            (&k.track, k.layer) == (&c.track, c.layer) && k.clip.end() > c.clip.start
+        }) {
             gone += 1;
             continue;
         }
         kept.push(c);
     }
     let mut clips = kept;
-    clips.sort_by_key(|c| c.start);
+    clips.sort_by_key(|c| c.clip.start);
     if gone > 0 {
         warnings.push(format!(
             "{gone} clip(s) that overlapped others on their track were left out"
         ));
     }
-    if clips.iter().all(|c| c.link.is_none()) {
+    let own = clips.iter().any(|c| c.own);
+    if !own && clips.iter().all(|c| c.link.is_none()) {
         let mut next = 0;
         for i in 0..clips.len() {
-            if !clips[i].audio || clips[i].is_block() {
+            if clips[i].clip.video || clips[i].is_block() {
                 continue;
             }
             let Some(j) = clips.iter().position(|v| {
-                v.video
+                v.clip.video
                     && !v.is_block()
                     && v.media.url == clips[i].media.url
-                    && (v.start, v.duration) == (clips[i].start, clips[i].duration)
+                    && (v.clip.start, v.clip.duration)
+                        == (clips[i].clip.start, clips[i].clip.duration)
             }) else {
                 continue;
             };
@@ -3206,34 +2019,18 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             clips[i].link = Some(link);
         }
     }
-    let mut kept: Vec<String> = Vec::new();
-    for c in &clips {
-        let placed = c.has_picture() && picture::taken(&c.effects, c.picture.is_some());
-        let shown = c
-            .effects
-            .iter()
-            .filter(|e| !(placed && picture::is_placing(e)));
-        for e in shown.chain(&c.audio_effects) {
-            let name = effects::name(e);
-            if !kept.contains(&name) {
-                kept.push(name);
-            }
-        }
-    }
-    note_kept(&mut warnings, &kept);
-    let (mut made, mut no_media): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    for c in clips
-        .iter()
-        .filter(|c| c.generator.is_some() && !c.has_picture())
-    {
-        let list = if c.has_no_media() {
-            &mut no_media
-        } else {
-            &mut made
+    let carried = clips.iter().flat_map(|c| {
+        let sound = c.clip.audio.as_ref().and_then(|a| a.effects.as_ref());
+        (c.clip.effects.iter()).chain(sound).flat_map(|e| e.names())
+    });
+    note_kept(&mut warnings, &carried.collect::<Vec<_>>());
+    let (mut made, mut no_media): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for c in (clips.iter()).filter(|c| c.clip.generator.is_some() && !c.has_picture()) {
+        let list = match c.clip.is_offline() {
+            true => &mut no_media,
+            false => &mut made,
         };
-        if !list.contains(&c.name.as_str()) {
-            list.push(&c.name);
-        }
+        warn(list, c.label());
     }
     read_titles.sort();
     read_titles.dedup();
@@ -3256,22 +2053,22 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             no_media.join(", ")
         ));
     }
-    if !notes.unplayed.is_empty() {
+    if !unplayed.is_empty() {
         warnings.push(format!(
             "time effects kept on their clips but played at normal speed: {}",
-            notes.unplayed.join(", ")
+            unplayed.join(", ")
         ));
     }
-    let mut nested: Vec<&str> = Vec::new();
-    for c in clips.iter().filter(|c| c.compound.is_some()) {
-        if !nested.contains(&c.name.as_str()) {
-            nested.push(&c.name);
+    let mut nested: Vec<String> = Vec::new();
+    for c in &clips {
+        if let Some(k) = &c.compound {
+            warn(&mut nested, k.name(c));
         }
     }
     if !nested.is_empty() {
         warnings.push(format!("{COMPOUNDS_KEPT}: {}", nested.join(", ")));
     }
-    let have: std::collections::HashSet<usize> = clips.iter().map(|c| c.key).collect();
+    let have: HashSet<usize> = clips.iter().map(|c| c.key).collect();
     found.retain(|t| {
         [t.from, t.to]
             .into_iter()
@@ -3279,14 +2076,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             .any(|k| have.contains(&k))
     });
     let mut names: Vec<String> = Vec::new();
-    for t in found
-        .iter()
-        .filter(|t| !transitions::plays_in(&t.otio, t.sound))
-    {
-        let name = transitions::otio_name(&t.otio);
-        if !names.contains(&name) {
-            names.push(name);
-        }
+    for t in (found.iter()).filter(|t| !transitions::plays_in(&t.otio, t.sound)) {
+        warn(&mut names, &transitions::otio_name(&t.otio));
     }
     if !names.is_empty() {
         warnings.push(format!(
@@ -3295,61 +2086,27 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         ));
     }
 
-    for list in
-        std::iter::once(&tl["tracks"]["markers"]).chain(tracks.iter().map(|t| &t["markers"]))
-    {
-        for k in list.as_array().into_iter().flatten() {
-            if let Some((v, r)) = time(&k["marked_range"]["start_time"]) {
-                markers.push(marker(k, frames(v, r, fps), fps));
-            }
-        }
-    }
-    markers.retain(|k| k.at >= 0);
-    markers.sort();
-    markers.dedup();
-    let marks: Marks = read_json(&tl["metadata"][VIDCUT]["marks"]).unwrap_or_default();
-    let grade = tl["metadata"][VIDCUT]
-        .get("grade")
-        .and_then(read_json::<Grade>)
-        .filter(|g| crate::ops::grade::checked(g).is_ok());
-    let mut buses = tl["metadata"][VIDCUT]
-        .get("buses")
-        .and_then(read_json::<Vec<Bus>>)
-        .filter(|b| crate::ops::buses::problem(b).is_none());
-    let monitor = (tl["metadata"][VIDCUT]["monitor"].as_str())
-        .filter(|m| {
-            let is_track = settings
-                .iter()
-                .any(|t| t.id == *m && t.id.starts_with('A') && t.monitor);
-            is_track
-                || match &buses {
-                    Some(all) => {
-                        crate::ops::buses::monitor_problem(all, &Tracks::default(), Some(m))
-                            .is_none()
-                    }
-                    None => crate::ops::buses::monitor_problem(
-                        &[Bus::first()],
-                        &Tracks::default(),
-                        Some(m),
-                    )
-                    .is_none(),
-                }
+    let listed =
+        std::iter::once(&tl["tracks"]["markers"]).chain(tracks.iter().map(|t| &t["markers"]));
+    let mut read: Vec<Marker> = (listed.flat_map(|list| list.as_array().into_iter().flatten()))
+        .filter_map(|k| {
+            let (v, r) = time(&k["marked_range"]["start_time"])?;
+            Some(clip::marker(k, frames(v, r, fps), fps))
         })
-        .map(str::to_string);
-    let vcas: Vec<crate::model::Vca> = tl["metadata"][VIDCUT]
-        .get("vcas")
-        .and_then(read_json)
-        .filter(|v: &Vec<crate::model::Vca>| crate::ops::vcas::problem(v, &[]).is_none())
-        .unwrap_or_default();
-    for b in buses.iter_mut().flatten() {
-        if (b.vca.as_deref()).is_some_and(|id| crate::model::Vca::position(&vcas, id).is_none()) {
-            b.vca = None;
+        .filter(|k| k.at >= 0)
+        .collect();
+    read.sort_by_key(|k| k.at);
+    let mut markers: Vec<Marker> = Vec::new();
+    for k in read {
+        let beside = markers.iter().rev().take_while(|x| x.at == k.at);
+        if !beside.into_iter().any(|x| *x == k) {
+            markers.push(k);
         }
     }
     let project = tl["metadata"][VIDCUT]
         .get("project")
-        .and_then(|v| match ProjectMeta::deserialize(v) {
-            Ok(meta) => Some(meta),
+        .and_then(|v| match Project::deserialize(v) {
+            Ok(p) => Some(p),
             Err(e) => {
                 warnings.push(format!(
                     "the vidcut project in the file couldn't be read ({e}): only its timeline was"
@@ -3357,42 +2114,24 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 None
             }
         })
-        .map(|mut meta| {
+        .map(|mut p| {
             if let Some(base) = base {
-                for m in &mut meta.media {
-                    if m.path.is_relative() {
-                        m.path = base.join(native(&m.path.to_string_lossy()));
-                    }
+                for m in p.media.iter_mut().filter(|m| m.path.is_relative()) {
+                    m.path = base.join(native(&m.path.to_string_lossy()));
                 }
             }
-            meta
+            p
         });
-    let offline_ref = tl["metadata"][VIDCUT].get("offline_ref").and_then(|v| {
-        let url = v["media_url"].as_str()?;
-        let found = locate(url, base, fps)?;
-        Some(ImportedOfflineRef {
-            paths: found.paths,
-            file_name: found.file_name,
-            offset: v["offset"].as_i64().unwrap_or(0),
-            offset_locked: v["offset_locked"].as_bool().unwrap_or(false),
-        })
-    });
     Ok(Imported {
         name: tl["name"].as_str().unwrap_or("").to_string(),
         fps,
         start_tc,
         clips,
         transitions: found,
-        tracks: settings,
+        own,
+        has_audio_tracks: own || heads.iter().any(|t| t.kind == TrackKind::Audio),
+        tracks: heads,
         markers,
-        marks,
-        grade,
-        buses,
-        monitor,
-        vcas,
-        automation: tl["metadata"][VIDCUT]["automation"] == json!(true),
-        offline_ref,
-        has_audio_tracks: !audio_tracks.is_empty(),
         project,
         warnings,
     })
