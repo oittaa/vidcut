@@ -9,7 +9,7 @@ use crate::model::{Clip, Marks, Media, Project, TrackKind};
 use crate::ops::{self};
 use crate::otio;
 use crate::request::{Detect, Request};
-use crate::time::{TimeSpec, format_timecode};
+use crate::time::{TimeSpec, format_timecode, now_ms};
 use crate::transcript::{self};
 use crate::transcripts;
 
@@ -145,7 +145,7 @@ pub fn query(
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
                     if ops::motion::takes(c) {
-                        let clock = crate::render::FileClock::of(p, c);
+                        let clock = crate::pace::FileClock::of(p, c);
                         v["file_frame"] = json!(clock.frame(c.content_at(at)));
                     }
                     v
@@ -177,7 +177,7 @@ pub fn query(
         }
         Request::TimelineEditPoints {} => {
             let points = p
-                .track(ops::MAIN)
+                .track(crate::model::MAIN)
                 .map(|t| t.edit_points())
                 .unwrap_or_default();
             json!(
@@ -993,7 +993,7 @@ pub fn query(
         Request::AnalyzeLoudness { range } => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
             let mut plan = crate::render::flatten(p, a, b)?;
-            crate::duck::hear_with(&mut plan, p, env, false)?;
+            crate::render::ducking::hear_with(&mut plan, p, env, false)?;
             let l = env.loudness(&plan)?;
             json!({
                 "integrated": finite(l.integrated), "range": l.range,
@@ -1005,10 +1005,10 @@ pub fn query(
         Request::AnalyzeDucking { track, range, duck } => {
             let (a, b) = measured_range(p, playhead, range.as_ref())?;
             let d = crate::duck::patched(p, track, &duck.clone().unwrap_or_default())?;
-            let g = crate::duck::graph(p, track, &d, (a, b), env)?;
+            let g = crate::render::ducking::graph(p, track, &d, (a, b), env)?;
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
-                "per_second": crate::duck::GRAPH_POINTS_PER_SECOND,
+                "per_second": crate::render::ducking::GRAPH_POINTS_PER_SECOND,
                 "duck": d.shown(), "source_db": g.source_db, "duck_db": g.duck_db,
             })
         }
@@ -1656,9 +1656,9 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                 .transitions
                 .iter()
                 .filter_map(|x| {
-                    let at = otio::transitions::place(p, t, x)?;
+                    let at = crate::transitions::place(p, t, x)?;
                     (at >= a && at <= b).then(|| {
-                        json!({ "id": x.id, "name": otio::transitions::name(x), "at": at, "before": x.before,
+                        json!({ "id": x.id, "name": crate::transitions::name(x), "at": at, "before": x.before,
                             "after": x.after, "from": x.from, "to": x.to })
                     })
                 })

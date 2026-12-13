@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 
+use crate::clip_effects::rounded;
 use crate::effect_keys::Keyed;
+use crate::fader::{GAIN, PAN};
 use crate::model::{
     Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep, Keyframe,
     Node, Picture, PositionHandles, Title, TitleKind,
 };
-use crate::otio::effects::rounded;
-use crate::validate::{GAIN, PAN};
 
 const FLAT: Handle = Handle {
     frames: 0.0,
@@ -654,7 +654,7 @@ impl<'a> Gain<'a> {
         }
     }
 
-    pub fn retimed(self, pace: &crate::render::Pace, source_in: i64, key: i64) -> Self {
+    pub fn retimed(self, pace: &crate::pace::Pace, source_in: i64, key: i64) -> Self {
         let v = pace.speed();
         if v == 0.0 {
             return self;
@@ -1809,6 +1809,25 @@ pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
             "a picture's crop is a fraction of it on each side, from 0 to 1"
         }
     })
+}
+
+pub fn put_value(keys: &mut Vec<Keyframe>, frame: i64, value: f64) {
+    reshape(keys, |marked| {
+        match marked.iter_mut().find(|(k, _)| k.frame == frame) {
+            Some((k, _)) => k.value = value,
+            None => marked.push((
+                Keyframe {
+                    frame,
+                    value,
+                    in_handle: None,
+                    out_handle: None,
+                    step: None,
+                    repeat: None,
+                },
+                None,
+            )),
+        }
+    });
 }
 
 #[cfg(test)]

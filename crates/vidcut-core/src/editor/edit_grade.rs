@@ -277,7 +277,8 @@ pub(super) fn try_edit(
             } => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
-                ops::grade::effect_set(p, &of, node.unwrap_or(1), change, at)?;
+                let timeline = crate::render::timeline_colors(p);
+                ops::grade::effect_set(p, &of, node.unwrap_or(1), change, at, timeline)?;
                 Value::Null
             }
             Request::GradeEffectKey {

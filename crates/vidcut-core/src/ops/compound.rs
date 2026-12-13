@@ -2,15 +2,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::{Source, block_clip, clear_range, linked, locate, split_at, tracks, unlocked};
+use super::{Source, clear_range, linked, locate, split_at, tracks, unlocked};
 use crate::error::{Error, Result};
-use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
     Clip, ClipAudio, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks, OpenCompound,
-    Project, Settings, Track, TrackClip, TrackKind, Transition,
+    Project, Settings, Track, TrackClip, TrackKind,
 };
-use crate::otio;
+use crate::model::{TrackView, block_clip};
+use crate::nesting::{end_of, kept, length, plays_track};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeSpec, format_timecode, rescale};
 
@@ -74,48 +74,12 @@ fn lift(p: &mut Project, ids: &HashSet<String>, kind: TrackKind, first: i64) -> 
     lifted
 }
 
-fn kept(whole: &Tracks, kind: TrackKind) -> Tracks {
-    let mut out = whole.clone();
-    out.retain(|t| t.kind == kind && !t.clips.is_empty());
-    out
-}
-
 pub(crate) fn picture_tracks(whole: &Tracks) -> Tracks {
     kept(whole, TrackKind::Video)
 }
 
 pub(crate) fn sound_tracks(whole: &Tracks) -> Tracks {
     kept(whole, TrackKind::Audio)
-}
-
-pub(crate) fn plays_track(k: &Compound, c: &Clip, t: TrackView<'_>) -> bool {
-    let Some(n) = c.angle.filter(|_| k.multicam) else {
-        return true;
-    };
-    let kind = match c.video {
-        true => TrackKind::Video,
-        false => TrackKind::Audio,
-    };
-    t.kind == kind && t.number() == n as usize
-}
-
-pub(crate) fn played_tracks(k: &Compound, c: &Clip, kind: TrackKind) -> Tracks {
-    let mut out = kept(&k.tracks, kind);
-    out.retain(|t| plays_track(k, c, t));
-    out
-}
-
-pub fn end_of(whole: &Tracks) -> i64 {
-    let last = whole.iter().map(TrackView::end).max().unwrap_or(0);
-    let fades = whole.iter().flat_map(|t| {
-        let list = &t.head.transitions;
-        let near = t.clips.within(last - list.reach(), i64::MAX);
-        near.into_iter().flat_map(|c| {
-            let out = |x: &&Transition| x.to.is_none() && x.from.as_ref() == Some(&c.id);
-            list.on(&c.id).filter(out).map(|x| c.end() + x.after)
-        })
-    });
-    fades.fold(last, i64::max)
 }
 
 fn picture_target(p: &mut Project, lowest: usize, span: (i64, i64)) -> String {
@@ -260,7 +224,7 @@ pub(crate) fn spread_blocks(
             &src.inner_tracks,
         )?);
     }
-    otio::transitions::prune(p);
+    crate::transitions::prune(p);
     while p.tracks_of(TrackKind::Audio).len() > audio
         && (p.tracks.last()).is_some_and(|t| t.kind == TrackKind::Audio && t.clips.is_empty())
     {
@@ -301,13 +265,6 @@ pub fn set_marks(
         false => p.compound_mut(id).expect("found above").marks = marks.clone(),
     }
     Ok(marks)
-}
-
-pub fn length(p: &Project, k: &Compound) -> i64 {
-    match p.checked_out_compound() == Some(k.id.as_str()) {
-        true => k.frames.max(p.end()),
-        false => k.frames,
-    }
 }
 
 pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
@@ -424,7 +381,7 @@ fn build(
     whole.append(lift(p, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
     let cid = p.alloc_compound_id();
-    let seq_id = otio::stack_id(&json!({
+    let seq_id = crate::otio_json::stack_id(&json!({
         "id": cid,
         "name": name,
         "frames": frames,
@@ -472,9 +429,9 @@ fn build(
         multicam_audio: Default::default(),
     });
     let mut warnings = Vec::new();
-    let dropped = otio::transitions::prune(p);
+    let dropped = crate::transitions::prune(p);
     if dropped > 0 {
-        warnings.push(otio::transitions::dropped(dropped));
+        warnings.push(crate::transitions::dropped(dropped));
     }
     Ok(Nested { clips, warnings })
 }
@@ -561,7 +518,7 @@ fn target(
 }
 
 fn pieces(block: &Clip) -> Vec<Clip> {
-    let cut = crate::render::stretches(block, TrackKind::Audio);
+    let cut = crate::nesting::stretches(block, TrackKind::Audio);
     match cut.is_empty() {
         true => vec![block.clone()],
         false => cut,
@@ -570,7 +527,7 @@ fn pieces(block: &Clip) -> Vec<Clip> {
 
 fn shows(inner: TrackView<'_>, parts: &[Clip]) -> bool {
     (inner.clips.iter())
-        .any(|x| (parts.iter()).any(|part| crate::render::inside(x, part).is_some()))
+        .any(|x| (parts.iter()).any(|part| crate::nesting::inside(x, part).is_some()))
 }
 
 fn put_back(
@@ -583,13 +540,13 @@ fn put_back(
 ) {
     let mut renamed = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound.as_deref()))
-        .is_some_and(|id| super::nested::is_nested(p, id));
+        .is_some_and(|id| crate::nesting::is_nested(p, id));
     for (x, part) in inner
         .clips
         .iter()
         .flat_map(|x| parts.iter().map(move |part| (x, part)))
     {
-        let Some((mut y, _)) = crate::render::inside(x, part) else {
+        let Some((mut y, _)) = crate::nesting::inside(x, part) else {
             continue;
         };
         if fresh || p.clip(&y.id).is_some() {
@@ -677,9 +634,9 @@ pub(crate) fn unnest(
         lay,
         &BTreeMap::new(),
     )?;
-    let dropped = otio::transitions::prune(p);
+    let dropped = crate::transitions::prune(p);
     if dropped > 0 {
-        warnings.push(otio::transitions::dropped(dropped));
+        warnings.push(crate::transitions::dropped(dropped));
     }
     Ok((block, made))
 }
@@ -706,7 +663,7 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
             passes[0].0.push(y.clone());
             continue;
         };
-        let streams = crate::multicam::streams_of(&m.info, chs);
+        let streams = crate::model::streams_of(&m.info, chs);
         for (pi, (stream, chs, _)) in streams.into_iter().enumerate() {
             let width = chs.len();
             if passes.len() <= pi {
@@ -743,9 +700,9 @@ fn spread(
 ) -> Result<Vec<String>> {
     let cid = block.compound.as_deref().expect("a compound clip");
     let mut k = p.compound(cid).expect("compound exists").clone();
-    if let Some(r) = super::conform::Rates::new(k.fps, p.fps()) {
+    if let Some(r) = crate::conform::Rates::new(k.fps, p.fps()) {
         for ti in 0..k.tracks.len() {
-            super::conform::track(p, k.tracks.track_mut(ti), r);
+            crate::conform::track(p, k.tracks.track_mut(ti), r);
         }
     }
     let mut links = linked::Relink::new(p);
@@ -851,7 +808,7 @@ fn spread(
             }
         }
     }
-    if super::nested::is_nested(p, cid) && p.compound_path.is_empty() {
+    if crate::nesting::is_nested(p, cid) && p.compound_path.is_empty() {
         spread_subtitles(p, cid, k.fps, block, lay)?;
     }
     Ok(made)
@@ -871,10 +828,10 @@ fn spread_subtitles(
     if inner_subs.is_empty() {
         return Ok(());
     }
-    if let Some(r) = super::conform::Rates::new(inner_fps, p.fps()) {
+    if let Some(r) = crate::conform::Rates::new(inner_fps, p.fps()) {
         for sub in &mut inner_subs {
             for cue in &mut sub.cues {
-                super::conform::cue(cue, r);
+                crate::conform::cue(cue, r);
             }
         }
     }
@@ -949,7 +906,7 @@ fn spread_subtitles(
     Ok(())
 }
 
-fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
     p.compound_path.iter().map(|c| c.compound.clone())
 }
 
@@ -979,7 +936,7 @@ fn holds_compound_inner(
     if open_seq.contains(&k.sequence_id)
         || k.kept_otio
             .as_ref()
-            .is_some_and(|s| otio::stack_holds_any(s, open_seq))
+            .is_some_and(|s| crate::otio_json::stack_holds_any(s, open_seq))
     {
         return true;
     }
@@ -1030,23 +987,6 @@ pub(crate) fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<(
     }
     let clips = clip_ids.iter().filter_map(|id| p.clip(id));
     if any_holds(p, clips.flat_map(Clip::compound_refs), &open_ids, &open_seq) {
-        return Err(Error::invalid("a compound clip cannot hold itself"));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
-    let open_ids: HashSet<String> = path_ids(p).collect();
-    let open_seq = open_sequence_ids(p);
-    if open_ids.is_empty() && open_seq.is_empty() {
-        return Ok(());
-    }
-    let hit = clips.iter().filter_map(|c| c.compound.as_ref()).any(|k| {
-        (k.own.as_ref()).is_some_and(|own| open_ids.contains(&own.id))
-            || open_seq.contains(&k.sequence_id)
-            || otio::stack_holds_any(&k.stack, &open_seq)
-    });
-    if hit {
         return Err(Error::invalid("a compound clip cannot hold itself"));
     }
     Ok(())
@@ -1397,7 +1337,7 @@ pub fn open_clip(p: &mut Project, id: &str) -> Result<Value> {
     let Some(held) = p.tracks.at(ti).clips[ci].compound.clone() else {
         return Err(Error::invalid(format!("{id} isn't a compound clip")));
     };
-    if super::nested::is_nested(p, &held) {
+    if crate::nesting::is_nested(p, &held) {
         super::timelines::open(p, &held)?;
         return Ok(path_json(p));
     }
@@ -1552,7 +1492,7 @@ pub fn set(
                 .ok_or_else(|| Error::invalid(format!("{query_id} isn't a compound clip")))?
         }
     };
-    if super::nested::is_nested(p, &cid) {
+    if crate::nesting::is_nested(p, &cid) {
         return Err(Error::invalid(
             "a nested timeline takes its name and timecode from its timeline",
         ));

@@ -428,17 +428,17 @@ impl ColorGroup {
             .flatten()
     }
 
-    pub fn grade(&self, side: crate::request::GroupGrade) -> Option<&Grade> {
+    pub fn grade(&self, side: crate::grade::GroupGrade) -> Option<&Grade> {
         match side {
-            crate::request::GroupGrade::Pre => self.pre.as_ref(),
-            crate::request::GroupGrade::Post => self.post.as_ref(),
+            crate::grade::GroupGrade::Pre => self.pre.as_ref(),
+            crate::grade::GroupGrade::Post => self.post.as_ref(),
         }
     }
 
-    pub fn grade_mut(&mut self, side: crate::request::GroupGrade) -> &mut Option<Grade> {
+    pub fn grade_mut(&mut self, side: crate::grade::GroupGrade) -> &mut Option<Grade> {
         match side {
-            crate::request::GroupGrade::Pre => &mut self.pre,
-            crate::request::GroupGrade::Post => &mut self.post,
+            crate::grade::GroupGrade::Pre => &mut self.pre,
+            crate::grade::GroupGrade::Post => &mut self.post,
         }
     }
 

@@ -3,18 +3,10 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use crate::edited;
+use crate::fader::{FADER, GAIN, PAN, TRIM_DB};
 use crate::model::TrackView;
 use crate::model::{Clip, ClipAudio, Clips, Generator, Grade, Project, StillSource, TrackKind};
 use crate::time::Rational;
-
-pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
-pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
-pub const TRIM_DB: std::ops::RangeInclusive<f64> = -18.0..=24.0;
-pub const PAN: std::ops::RangeInclusive<f64> = -100.0..=100.0;
-
-pub fn fader_silent(volume_db: f64) -> bool {
-    volume_db <= *FADER.start()
-}
 
 fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     if t.kind != TrackKind::Video {
@@ -1068,7 +1060,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         return;
     }
     for t in &p.timelines {
-        if !t.tracks.iter().any(|x| x.id == crate::ops::MAIN) {
+        if !t.tracks.iter().any(|x| x.id == crate::model::MAIN) {
             v.push(format!("timeline {} has no V1 track", t.id));
         }
     }

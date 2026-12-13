@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Media;
-use crate::request::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
+use crate::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 use crate::time::Rational;
 use crate::voices::Signature;
 

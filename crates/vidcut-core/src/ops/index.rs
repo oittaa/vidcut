@@ -270,8 +270,8 @@ pub fn clip_marker_instances<'a>(p: &'a Project, c: &'a Clip) -> Vec<(&'a Marker
 
 fn media_frame_of(p: &Project, c: &Clip, frame: i64) -> Option<i64> {
     let m = p.media(&c.media)?;
-    let per = crate::render::per_frame(m, p.settings.fps, p.fps());
-    Some(crate::render::shown_frame(per, frame as f64 + c.phase))
+    let per = crate::pace::per_frame(m, p.settings.fps, p.fps());
+    Some(crate::pace::shown_frame(per, frame as f64 + c.phase))
 }
 
 fn clip_timeline_frame(c: &Clip, source: i64) -> i64 {
@@ -328,7 +328,7 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str
         IndexFilter::Composite => picture
             .is_some_and(|x| !x.mode().is_normal() || (x.opaque() - 1.0).abs() > f64::EPSILON),
         IndexFilter::Transform => {
-            picture.is_some_and(|x| super::picture::cleared(x, PictureTool::Transform) != **x)
+            picture.is_some_and(|x| crate::model::cleared(x, PictureTool::Transform) != **x)
         }
         IndexFilter::Filters => filtered(ClipFilter::Effects),
         IndexFilter::Stills => c.is_frozen() || media.is_some_and(|m| m.is_still()),
@@ -360,9 +360,9 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     };
     let source_rate = p.settings.fps;
     let rate = m.rate(source_rate);
-    let per = crate::render::per_frame(m, source_rate, p.fps());
+    let per = crate::pace::per_frame(m, source_rate, p.fps());
     let start = m.timecode_at(rate).round() as i64;
-    let first = crate::render::shown_frame(per, frame as f64 + c.phase);
+    let first = crate::pace::shown_frame(per, frame as f64 + c.phase);
     let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
     crate::time::format_timecode(first, rate, start, drop)
 }
@@ -522,7 +522,7 @@ fn transition_row(p: &Project, t: TrackView<'_>, x: &Transition) -> IndexRow {
         record_duration: p.length_timecode(b - a),
         record_in,
         record_out,
-        name: crate::otio::transitions::name(x),
+        name: crate::transitions::name(x),
         source_fps: "0.000".to_string(),
         ..IndexRow::default()
     }

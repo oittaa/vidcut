@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 
-use super::EDITOR;
-use super::effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use super::picture::{file_curve, merge, read_keys};
+use crate::clip_effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use crate::effect_keys::Keyed;
 use crate::model::hex;
 use crate::model::{
@@ -10,6 +9,7 @@ use crate::model::{
     TextStroke, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
     TitleShadow, TitleShape, TitleStyle, size_fits,
 };
+use crate::otio_json::EDITOR;
 use crate::rich::{self, Look, Shift, Span};
 
 pub const UNKNOWN_HEIGHT: u32 = 1080;
@@ -953,7 +953,7 @@ fn markup(
                     .color
                     .as_deref()
                     .filter(|c| Some(*c) != color)
-                    .and_then(crate::subtitles::color),
+                    .and_then(crate::cue_text::color),
                 face: st
                     .family
                     .as_deref()

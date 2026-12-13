@@ -1,32 +1,20 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-
+use crate::composition::composition_size;
 use crate::error::{Error, Result};
 use crate::model::{
     Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSettings, TimelineSpace, Tool,
-    TrackKind,
+    TrackKind, upscale_of,
 };
 use crate::shared::Shared;
+use crate::tape::TapeEntry;
 use crate::time::Rational;
 
 use super::audio::{AudioPiece, SoundFile, SoundMix, SoundSource, push_audio};
-use super::pace::{per_frame, shown_frame};
 use super::plan::{RenderPlan, flatten, output_colors, timeline_colors};
-use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for, upscale_of};
-
-pub fn composition_size(p: &Project, c: &Clip) -> (u32, u32) {
-    let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
-    own.map_or_else(
-        || {
-            let f = p.format();
-            (f.width, f.height)
-        },
-        crate::model::VideoInfo::display_size,
-    )
-}
+use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for};
+use crate::pace::{per_frame, shown_frame};
 
 pub fn composition_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     alone(p, clip, None, true)
@@ -228,7 +216,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     Ok(plan)
 }
 
-fn own_rates(p: &Project, c: &Clip) -> Option<(Option<crate::ops::conform::Rates>, bool)> {
+fn own_rates(p: &Project, c: &Clip) -> Option<(Option<crate::conform::Rates>, bool)> {
     let m = p.media(&c.media).filter(|m| !m.is_still())?;
     let fields = m.info.video.as_ref()?.fields.is_some();
     let rate = m.rate(p.settings.fps);
@@ -236,10 +224,10 @@ fn own_rates(p: &Project, c: &Clip) -> Option<(Option<crate::ops::conform::Rates
         true => Rational::new(rate.num() * 2, rate.den()).ok()?,
         false => rate,
     };
-    Some((crate::ops::conform::Rates::new(p.fps(), rate), fields))
+    Some((crate::conform::Rates::new(p.fps(), rate), fields))
 }
 
-fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::conform::Rates) {
+fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::conform::Rates) {
     let per = r.to.over(r.from);
     let x = c.source_in as f64 + c.phase;
     let lead = x - shown_frame(per, x) as f64 / per.as_f64();
@@ -255,7 +243,7 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::confor
                 }
             },
         );
-        crate::ops::conform::track(p, t, r);
+        crate::conform::track(p, t, r);
     }
 }
 
@@ -267,7 +255,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         t.transitions.clear();
         t.video_enabled = true;
     }
-    let clip = crate::ops::block_clip(
+    let clip = crate::model::block_clip(
         String::from("generator"),
         (0, b),
         None,
@@ -275,7 +263,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         false,
     );
     alone
-        .rows_mut(crate::ops::MAIN)
+        .rows_mut(crate::model::MAIN)
         .expect("every project has V1")
         .clips()
         .push(clip);
@@ -286,34 +274,6 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     plan.resize_filter = p.resize_filter();
     plan.timeline_grade = None;
     plan.name = crate::generators::name(generator).to_string();
-    Ok(plan)
-}
-
-pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
-    let mut alone = p.clone();
-    crate::ops::compound::open_pooled(&mut alone, id)?;
-    let k = alone
-        .pooled_compound(id)
-        .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
-    let (frames, name) = (crate::ops::compound::length(&alone, k), k.name.clone());
-    if k.multicam {
-        alone.tracks.retain(|t| t.number() == 1);
-    }
-    let mut plan = flatten(&alone, 0, frames)?;
-    plan.timeline_grade = None;
-    plan.name = name;
-    Ok(plan)
-}
-
-pub fn timeline_tape(p: &Project, id: &str) -> Result<RenderPlan> {
-    let mut alone = p.clone();
-    let tid = crate::ops::timelines::open(&mut alone, id)?;
-    let name = alone
-        .find_timeline(&tid)
-        .map_or_else(|| tid.clone(), |t| t.name.clone());
-    let frames = alone.end();
-    let mut plan = flatten(&alone, 0, frames)?;
-    plan.name = name;
     Ok(plan)
 }
 
@@ -468,15 +428,6 @@ pub fn media_clip_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
     piece
 }
 
-/// A media item's place on a source tape.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TapeEntry {
-    pub media: String,
-    /// First tape frame.
-    pub start: i64,
-    pub frames: i64,
-}
-
 pub fn tape(p: &Project, media: &[String]) -> Result<(RenderPlan, Vec<TapeEntry>)> {
     laid_out(p, media, p.fps())
 }
@@ -488,7 +439,7 @@ pub fn clip_tape(p: &Project, media: &str) -> Result<(RenderPlan, Vec<TapeEntry>
 
 pub fn camera_tape(
     p: &Project,
-    camera: &crate::multicam::GridCamera,
+    camera: &crate::tape::GridCamera,
     end: i64,
 ) -> Result<(RenderPlan, Vec<TapeEntry>)> {
     let (fps, rate) = (p.fps(), p.settings.sample_rate);
@@ -593,7 +544,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
     let end = rows
         .iter()
         .flat_map(|r| &r.clips)
-        .map(|c| c.at + crate::multicam::visible(p, c))
+        .map(|c| c.at + crate::tape::visible(p, c))
         .max()
         .unwrap_or(0);
     let mut audio = Vec::with_capacity(rows.len());
@@ -609,7 +560,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
                 },
             );
             let next = row.clips.get(i + 1).map_or(i64::MAX, |n| n.at);
-            t = (c.at + crate::multicam::visible(p, c)).min(next);
+            t = (c.at + crate::tape::visible(p, c)).min(next);
             let samples = sample(t) - sample(c.at);
             push_audio(&mut lane, sound_of(p, m, c.head, s.fps, samples));
         }
@@ -692,14 +643,11 @@ pub(crate) fn sound_of_media(p: &Project, m: &Media) -> SoundMix {
 fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan, Vec<TapeEntry>)> {
     let s = &p.settings;
     let sample = |t: i64| fps.frame_to_sample(t, s.sample_rate);
-    let (mut video, mut lane, mut entries) = (Vec::new(), Vec::new(), Vec::new());
-    let mut t = 0;
-    for id in media {
+    let (mut video, mut lane) = (Vec::new(), Vec::new());
+    let entries = crate::tape::entries(p, media, fps)?;
+    for e in &entries {
+        let (id, t, frames) = (&e.media, e.start, e.frames);
         let m = found(p.media(id), id)?;
-        let frames = p.frames_of(m, fps);
-        if frames <= 0 {
-            continue;
-        }
         let (path, origin) = origin_of(m);
         if m.info.video.is_some() {
             push_video(
@@ -731,74 +679,9 @@ fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan,
         }
         let samples = sample(t + frames) - sample(t);
         push_audio(&mut lane, sound_of(p, m, 0, fps, samples));
-        entries.push(TapeEntry {
-            media: id.to_string(),
-            start: t,
-            frames,
-        });
-        t += frames;
     }
-    if entries.is_empty() {
-        return Err(Error::invalid("no media to show"));
-    }
-    Ok((tape_plan(p, fps, t, video, lane), entries))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpanPiece {
-    pub media: String,
-    pub range: (i64, i64),
-}
-
-pub fn span_pieces(entries: &[TapeEntry], mark_in: i64, mark_out: i64) -> Vec<SpanPiece> {
-    let mut out = Vec::new();
-    for e in entries {
-        let end = e.start + e.frames;
-        let a = mark_in.max(e.start);
-        let b = mark_out.min(end);
-        if b > a {
-            out.push(SpanPiece {
-                media: e.media.clone(),
-                range: (a - e.start, b - e.start),
-            });
-        }
-    }
-    out
-}
-
-pub fn active_span(
-    entries: &[TapeEntry],
-    mark_in: Option<i64>,
-    mark_out: Option<i64>,
-) -> Option<(i64, i64)> {
-    match (mark_in, mark_out) {
-        (None, None) => None,
-        (Some(i), Some(o)) => (o > i).then_some((i, o)),
-        (Some(i), None) => {
-            let end = entries
-                .iter()
-                .find(|e| e.start <= i && i < e.start + e.frames)
-                .map(|e| e.start + e.frames)?;
-            (end > i).then_some((i, end))
-        }
-        (None, Some(o)) => {
-            let frame = o - 1;
-            let start = entries
-                .iter()
-                .find(|e| e.start <= frame && frame < e.start + e.frames)
-                .map(|e| e.start)?;
-            (o > start).then_some((start, o))
-        }
-    }
-}
-
-pub fn crossing_span(
-    entries: &[TapeEntry],
-    mark_in: Option<i64>,
-    mark_out: Option<i64>,
-) -> Option<(i64, i64)> {
-    let (i, o) = (mark_in?, mark_out?);
-    (span_pieces(entries, i, o).len() > 1).then_some((i, o))
+    let end = entries.last().map_or(0, |e| e.start + e.frames);
+    Ok((tape_plan(p, fps, end, video, lane), entries))
 }
 
 fn stem(name: &str) -> String {

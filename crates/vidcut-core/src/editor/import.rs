@@ -140,7 +140,7 @@ pub(super) fn faster(
     ratio: f64,
 ) -> (crate::model::Speed, i64, i64) {
     use crate::model::{Section, Speed};
-    use crate::render::Pace;
+    use crate::pace::Pace;
     let old = speed.cloned().unwrap_or_else(|| Speed::constant(1.0));
     let sections: Vec<Section> = (old.sections.iter())
         .map(|s| Section {
@@ -182,7 +182,7 @@ pub(super) fn exact_parts(exact: f64, den: i64) -> (i64, f64) {
 pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
     let pool: HashMap<&str, &Media> = p.media.iter().map(|m| (m.id.as_str(), m)).collect();
     let (from, to) = (t.fps, p.fps());
-    let scaled = ops::conform::Rates::new(from, to).filter(|_| !keep);
+    let scaled = crate::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
     let ratio = to.as_f64() / from.as_f64();
     for c in &mut t.clips {
@@ -223,10 +223,10 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
-            ops::conform::keys(clip, |f| f + by, 1.0);
+            crate::conform::keys(clip, |f| f + by, 1.0);
         }
         if let Some(r) = scaled {
-            ops::conform::clip(p, clip, r);
+            crate::conform::clip(p, clip, r);
         }
         if let Some(ic) = c.compound.as_mut() {
             let shown = match keep {
@@ -239,11 +239,11 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     if let Some(r) = scaled {
         for x in &mut t.transitions {
             (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-            otio::transitions::scale_curve(&mut x.otio, |f| r.frame(f), ratio);
+            crate::transitions::scale_curve(&mut x.otio, |f| r.frame(f), ratio);
         }
         t.markers
             .iter_mut()
-            .for_each(|k| ops::conform::marker(k, r));
+            .for_each(|k| crate::conform::marker(k, r));
         for track in &mut t.tracks {
             track.automation.retimed(|f| r.frame(f));
         }
@@ -667,7 +667,7 @@ impl<'a> Joined<'a> {
                 self.filter(t);
             }
         }
-        ops::nested::synced(p);
+        crate::nesting::synced(p);
     }
 }
 
@@ -903,9 +903,9 @@ pub(super) fn place_imported(
                 otio: x.otio.clone().into(),
             });
     }
-    let dropped = otio::transitions::prune(p);
+    let dropped = crate::transitions::prune(p);
     if dropped > 0 {
-        warnings.push(otio::transitions::dropped(dropped));
+        warnings.push(crate::transitions::dropped(dropped));
     }
     let markers = (t.markers.iter().cloned())
         .map(|mut k| {
@@ -1045,7 +1045,7 @@ pub(super) fn unpack_compound(
     let mut tracks = std::mem::take(&mut inner.tracks);
     let written = |id: &str| t.own && t.tracks.iter().any(|x| x.id == id);
     tracks.retain(|tr| k.multicam || written(&tr.id) || !tr.clips.is_empty());
-    let inner_end = ops::compound::end_of(&tracks);
+    let inner_end = crate::nesting::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
         target.frames = target.frames.max(inner_end);
@@ -1402,7 +1402,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     if t.fps != p.fps() {
         warnings.push(kept_frames_note(t.fps, p.fps()));
     }
-    ops::compound::check_imported_no_cycle(p, &t.clips)?;
+    check_imported_no_cycle(p, &t.clips)?;
     let file_fps = t.fps;
     frames_kept(p, &mut t, &ids);
     let offset = if empty { 0 } else { p.end() };
@@ -1611,7 +1611,7 @@ pub fn open_otio(
         p.recent.insert(0, timeline.id.clone());
         p.timelines.push(timeline);
         p.check_out();
-        ops::nested::synced(&mut p);
+        crate::nesting::synced(&mut p);
     }
     p.set_start_tc(t.start_tc);
     let mut warnings = t.warnings.clone();
@@ -1640,7 +1640,7 @@ pub fn open_otio(
     fill_contents(&mut p, &clips, env, at, &mut joined, &mut warnings);
     warnings.extend(joined.notes());
     ops::nested::adopted(&mut p, "");
-    ops::nested::synced(&mut p);
+    crate::nesting::synced(&mut p);
     ops::takes::kept(&mut p, &mut warnings);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
@@ -1695,11 +1695,11 @@ pub fn project_from_otio(
     }
     let mut warnings: Vec<String> =
         serde_json::from_value(result["warnings"].clone()).unwrap_or_default();
-    let dropped = otio::transitions::prune(&mut p);
+    let dropped = crate::transitions::prune(&mut p);
     if dropped > 0 {
-        warnings.push(otio::transitions::dropped(dropped));
+        warnings.push(crate::transitions::dropped(dropped));
     }
-    ops::nested::synced(&mut p);
+    crate::nesting::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::internal(format!(
@@ -1708,6 +1708,23 @@ pub fn project_from_otio(
         )));
     }
     Ok((p, warnings))
+}
+
+fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
+    let open_ids: HashSet<String> = ops::compound::path_ids(p).collect();
+    let open_seq = ops::compound::open_sequence_ids(p);
+    if open_ids.is_empty() && open_seq.is_empty() {
+        return Ok(());
+    }
+    let hit = clips.iter().filter_map(|c| c.compound.as_ref()).any(|k| {
+        (k.own.as_ref()).is_some_and(|own| open_ids.contains(&own.id))
+            || open_seq.contains(&k.sequence_id)
+            || crate::otio_json::stack_holds_any(&k.stack, &open_seq)
+    });
+    if hit {
+        return Err(Error::invalid("a compound clip cannot hold itself"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

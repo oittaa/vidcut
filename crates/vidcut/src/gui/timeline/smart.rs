@@ -2,8 +2,9 @@ use std::f64::consts::PI;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, Painter, Stroke, pos2};
+use vidcut_core::model::MAIN;
 use vidcut_core::model::Project;
-use vidcut_core::ops::{self, MAIN};
+use vidcut_core::ops;
 
 use super::geometry::{Rows, Scale};
 use crate::gui::theme;

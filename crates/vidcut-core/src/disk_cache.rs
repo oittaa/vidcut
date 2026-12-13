@@ -51,9 +51,9 @@ impl Kind {
             Kind::Analysis => ext.is_some_and(|e| e.starts_with("words")),
             Kind::Render => ext.is_some_and(|e| {
                 [
-                    crate::render_cache::KEYS,
-                    crate::render_cache::MADE,
-                    crate::render_cache::MARKS,
+                    crate::disk_cache::KEYS,
+                    crate::disk_cache::MADE,
+                    crate::disk_cache::MARKS,
                 ]
                 .contains(&&*e)
             }),
@@ -505,6 +505,12 @@ fn listed(dir: &Path, counts: &dyn Fn(&str) -> bool, found: &mut Found, left: &m
         }
     }
 }
+
+pub const KEYS: &str = "keys";
+
+pub const MADE: &str = "made";
+
+pub const MARKS: &str = "marks";
 
 #[cfg(test)]
 mod tests {

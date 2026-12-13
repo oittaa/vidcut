@@ -280,7 +280,15 @@ mod tests {
         let before = grade::copy(&p, &g1, 1).unwrap();
         let mut blur_change = crate::request::EffectChange::default();
         blur_change.values.strength = Some(0.8);
-        grade::effect_set(&mut p, &g1, 1, &blur_change, None).unwrap();
+        grade::effect_set(
+            &mut p,
+            &g1,
+            1,
+            &blur_change,
+            None,
+            crate::model::TimelineSpace::Sdr,
+        )
+        .unwrap();
         ripple(&mut p, &g1, 1, &before, &[g2.clone(), g3.clone()]).unwrap();
         let e2 = grade::stored(&p, &g2)
             .unwrap()

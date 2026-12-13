@@ -75,7 +75,7 @@ pub fn marker(k: &mut Marker, r: Rates) {
 
 fn transition(x: &mut Transition, r: Rates) {
     (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-    crate::otio::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.ratio());
+    crate::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.ratio());
 }
 
 fn effects(e: &mut Effects, conv: impl Fn(i64) -> i64, ratio: f64) {

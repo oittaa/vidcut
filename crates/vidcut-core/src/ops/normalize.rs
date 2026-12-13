@@ -2,10 +2,10 @@ use std::ops::RangeInclusive;
 
 use crate::analysis::Loudness;
 use crate::error::{Error, Result};
+use crate::fader::GAIN;
+use crate::loudness::LOUDNESS;
 use crate::request::NormalizeMode;
-use crate::validate::GAIN;
 
-pub const LOUDNESS: RangeInclusive<f64> = -30.0..=0.0;
 pub const PEAKS: RangeInclusive<f64> = -20.0..=0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

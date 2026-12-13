@@ -5,7 +5,7 @@ use crate::model::{
     ResolvedChar, RotationOrder, ShadingElement, TextModifier, TextPlus, TextScrambleModifier,
     TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier,
 };
-use crate::render::FileClock;
+use crate::pace::FileClock;
 
 type Range = (f64, f64);
 

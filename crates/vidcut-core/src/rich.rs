@@ -1,5 +1,5 @@
+use crate::cue_text::color;
 use crate::model::{Title, TitleCase, size_fits};
-use crate::subtitles::color;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shift {

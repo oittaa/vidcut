@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use super::text::{self, Tag, Token, escape_xml};
 use super::{Read, Timed, clock};
+use crate::cue_text::{self as text, Tag, Token, escape_xml};
 use crate::error::{Error, Result};
 use crate::model::hex;
 use crate::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};

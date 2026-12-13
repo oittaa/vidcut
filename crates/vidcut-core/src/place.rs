@@ -24,7 +24,6 @@ pub use nodes::{
     Escaping, Fold, FoldStep, GeneratorPost, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising,
     Op, Painting, Program, Ring, Rippling, Skying, Stage,
 };
-pub use tracker::{number_output, point_output};
 pub use transform::{
     Areas, Extent, Level, Placing, SAME, Soft, ahead, anchored, apply, chain, flipped, frame_back,
     lettered, sized_back, window_back,

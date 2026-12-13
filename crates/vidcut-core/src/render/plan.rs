@@ -135,7 +135,7 @@ pub fn auto_colors(p: &Project) -> TimelineSpace {
 }
 
 pub(super) fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
-    let share = crate::export::color::picture_share(video, |piece| {
+    let share = crate::render::picture_share(video, |piece| {
         let hdr = match piece {
             VideoPiece::Source {
                 media,
@@ -458,9 +458,9 @@ pub(super) fn colored(
 }
 
 pub(crate) fn with_prepared<T>(p: &Project, f: impl FnOnce(&Project) -> Result<T>) -> Result<T> {
-    let lowered = crate::ops::nested::lowered(p);
+    let lowered = crate::nesting::lowered(p);
     let p = lowered.as_ref().unwrap_or(p);
-    let flat = crate::ops::layers::flattened(p);
+    let flat = crate::layers::flattened(p);
     let p = flat.as_ref().unwrap_or(p);
     let offline = offline(p);
     let p = offline.as_ref().unwrap_or(p);
@@ -503,7 +503,7 @@ pub(super) fn sound_mix(p: &Project, a: i64, b: i64) -> Result<(SoundMix, i64)> 
             audio,
             strips,
             buses: planned_buses(p, span)?,
-            ducking: crate::duck::planned(p, &lanes, span)?,
+            ducking: crate::render::ducking::planned(p, &lanes, span)?,
             lead: s.fps.frame_to_sample(a, s.sample_rate)
                 - s.fps.frame_to_sample(a - lead, s.sample_rate),
         };
@@ -554,7 +554,7 @@ fn plan_lanes(
             }
             None => p.monitor(),
         };
-        let ducking = crate::duck::planned(p, &lanes, span)?;
+        let ducking = crate::render::ducking::planned(p, &lanes, span)?;
         let plan = RenderPlan {
             fps: s.fps,
             width: s.width,

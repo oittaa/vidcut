@@ -2,10 +2,11 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
+use vidcut_core::fader::GAIN;
+use vidcut_core::model::MAIN;
 use vidcut_core::model::{Clip, Clips, Keyframe, Project, RowAt, TrackKind, TrackView, Transition};
-use vidcut_core::ops::{Edge, MAIN};
-use vidcut_core::otio::transitions::placed_in;
-use vidcut_core::validate::GAIN;
+use vidcut_core::ops::Edge;
+use vidcut_core::transitions::placed_in;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
@@ -1169,7 +1170,7 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
 
 fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
-    let up = vidcut_core::ops::layers::raised(t, f, f + 1);
+    let up = vidcut_core::layers::raised(t, f, f + 1);
     let top = up.first().map(|(c, ..)| p.tracks.by_no(c.no()));
     top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }

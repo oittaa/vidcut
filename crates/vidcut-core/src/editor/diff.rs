@@ -8,7 +8,6 @@ use crate::model::{
     Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot, SubtitleTrack,
     Timeline, TrackMut, TrackView, Tracks,
 };
-use crate::ops::{self};
 use crate::request::{Changes, Request};
 use crate::shared::{Shared, SharedVec};
 
@@ -65,10 +64,7 @@ pub(super) fn what(p: &Project, path: &[String]) -> String {
             return part.clone();
         }
         if let Some(c) = p.cue(part) {
-            return format!(
-                "\"{}\"",
-                crate::subtitles::plain(&c.text).replace('\n', " ")
-            );
+            return format!("\"{}\"", crate::cue_text::plain(&c.text).replace('\n', " "));
         }
         if let Some(t) = p.subtitle_track(part) {
             return t.display_name();
@@ -566,7 +562,7 @@ pub(super) fn undo_step(
         };
     }
     p.put_sheets(timelines, compounds);
-    ops::nested::synced(p);
+    crate::nesting::synced(p);
     stepped
 }
 

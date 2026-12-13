@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::disk_cache::{KEYS, MADE, MARKS};
 use crate::lru::ByBytes;
 use crate::model::{
     AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
@@ -14,10 +15,6 @@ use crate::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
 
 pub type Key = [u8; 16];
-
-pub const KEYS: &str = "keys";
-pub const MADE: &str = "made";
-pub const MARKS: &str = "marks";
 
 pub const FILE: &str = "mkv";
 

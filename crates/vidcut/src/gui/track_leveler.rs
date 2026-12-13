@@ -1,9 +1,9 @@
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec2};
 use serde_json::{Map, Value, json};
 use vidcut_core::automation::Param;
+use vidcut_core::fader::{FADER, PAN};
 use vidcut_core::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
 use vidcut_core::model::{DialogueLeveler, Project, TrackView};
-use vidcut_core::validate::{FADER, PAN};
 
 use super::dialog;
 use super::inspector::{group, label as row_label, reset as reset_arrow, switched_group};

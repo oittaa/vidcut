@@ -142,7 +142,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
                 .ok_or_else(|| Error::not_found(format!("no compound clip or timeline {cid}")))?;
             (
                 k.has_picture(),
-                k.has_sound() || super::nested::is_nested(p, cid),
+                k.has_sound() || crate::nesting::is_nested(p, cid),
             )
         }
         (None, false) => {

@@ -1336,10 +1336,10 @@ impl Clip {
         self.start + self.duration
     }
 
-    pub fn pace(&self) -> crate::render::Pace {
+    pub fn pace(&self) -> crate::pace::Pace {
         match &self.speed {
-            None => crate::render::Pace::default(),
-            Some(s) => crate::render::Pace::mapped(s.sections.clone(), s.skip),
+            None => crate::pace::Pace::default(),
+            Some(s) => crate::pace::Pace::mapped(s.sections.clone(), s.skip),
         }
     }
 
@@ -1527,5 +1527,49 @@ impl Clip {
 
     pub fn is_frozen(&self) -> bool {
         self.constant_speed() == Some(0.0)
+    }
+}
+
+pub const MAIN: &str = "V1";
+
+pub fn block_clip(
+    id: String,
+    (start, duration): (i64, i64),
+    title: Option<Title>,
+    generator: Option<Generator>,
+    adjustment: bool,
+) -> Clip {
+    Clip {
+        id,
+        media: String::new(),
+        start,
+        duration,
+        source_in: 0,
+        phase: 0.0,
+        video: true,
+        audio: None,
+        enabled: true,
+        name: None,
+        effects: None,
+        generator,
+        title,
+        adjustment,
+        picture: None,
+        compound: None,
+        speed: None,
+        retime: crate::model::ClipRetime::Project,
+        color: None,
+        render_cache: crate::model::ClipCache::Auto,
+        link: None,
+        linked_at: None,
+        color_group: None,
+        angle: None,
+        versions: None,
+        takes: None,
+        camera_raw: None,
+        rendered: false,
+        grade_modified: None,
+        sound_channels: Vec::new(),
+        markers: Vec::new(),
     }
 }

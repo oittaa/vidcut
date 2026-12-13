@@ -227,7 +227,7 @@ impl Workspace {
         let at = now as f64;
         let mut levels = Vec::new();
         for track in tracks {
-            let silent = *vidcut_core::validate::FADER.start();
+            let silent = *vidcut_core::fader::FADER.start();
             if let Some(t) = p.track(&track) {
                 let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
                 let written = (self.written_line(&p, t, Param::Fader, now))
@@ -236,7 +236,7 @@ impl Workspace {
                 let muted = (self.written_line(&p, t, Param::Mute, now))
                     .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
                     .is_some_and(|v| v == 1.0);
-                let level = match muted || vidcut_core::validate::fader_silent(written) {
+                let level = match muted || vidcut_core::fader::fader_silent(written) {
                     true => silent,
                     false => written - fader + p.fader_db(t),
                 };
@@ -253,7 +253,7 @@ impl Workspace {
                     .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
                     .is_some_and(|m| m == 1.0);
                 let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
-                let level = match muted || vidcut_core::validate::fader_silent(written) {
+                let level = match muted || vidcut_core::fader::fader_silent(written) {
                     true => silent,
                     false => written + above,
                 };

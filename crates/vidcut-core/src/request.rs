@@ -1,71 +1,29 @@
-use serde::Deserialize;
-
 use crate::ops::MoveMode;
+use crate::patch::{given, patch_struct};
 use crate::time::TimeSpec;
 
 pub type ClipRef = String;
 
-macro_rules! patch_struct {
-    (
-        @emit [$serde_opt:meta]
-        $(
-            $(#[$meta:meta])*
-            pub struct $name:ident {
-                $(
-                    $(#[$fmeta:meta])*
-                    $field:ident: $ty:ty,
-                )*
-                $(;
-                    $(
-                        $(#[$emeta:meta])*
-                        $efield:ident: $ety:ty,
-                    )*
-                )?
-            }
-        )+
-    ) => {
-        $(
-            #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-            $(#[$meta])*
-            pub struct $name {
-                $(
-                    $(#[$fmeta])*
-                    #[$serde_opt]
-                    pub $field: Option<$ty>,
-                )*
-                $($(
-                    $(#[$emeta])*
-                    pub $efield: $ety,
-                )*)?
-            }
-        )+
-    };
-    (default: $($body:tt)+) => {
-        patch_struct! { @emit [serde(default)] $($body)+ }
-    };
-    ($($body:tt)+) => {
-        patch_struct! { @emit [serde(default, skip_serializing_if = "Option::is_none")] $($body)+ }
-    };
-}
-
-mod audio;
 mod effects;
 mod grade;
 mod gui;
 mod keyframes;
 mod methods;
 mod protocol;
-mod speech;
 mod timeline;
 
-pub use audio::*;
+pub use crate::composition::NodeInput;
+pub use crate::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
+pub use crate::grade::{GradeLevel, GroupGrade};
+pub use crate::preferences::IndexColumn;
+pub use crate::sound_sets::*;
+pub use crate::speech::*;
 pub use effects::*;
 pub use grade::*;
 pub use gui::*;
 pub use keyframes::*;
 pub use methods::*;
 pub use protocol::*;
-pub use speech::*;
 pub use timeline::*;
 
 fn yes() -> bool {
@@ -130,12 +88,6 @@ fn storyboard_columns() -> u32 {
 
 fn storyboard_width() -> u32 {
     320
-}
-
-fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
 }
 
 #[cfg(test)]

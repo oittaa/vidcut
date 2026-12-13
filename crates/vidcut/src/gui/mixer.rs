@@ -127,7 +127,7 @@ fn position(level: f32) -> f32 {
 }
 
 pub(crate) fn fader_text(db: f64) -> String {
-    if vidcut_core::validate::fader_silent(db) {
+    if vidcut_core::fader::fader_silent(db) {
         "-∞ dB".into()
     } else {
         format!("{db:+.1} dB")
@@ -198,7 +198,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
     let n = project_channels(p);
     let fps = p.fps().as_f64();
     let mut level = vec![0.0; n];
-    let fades = vidcut_core::otio::transitions::cross_fades_at(p, t, at);
+    let fades = vidcut_core::transitions::cross_fades_at(p, t, at);
     let (from, to) = (fades.iter().map(|f| f.frames))
         .filter(|f| f.0 <= at && at < f.1)
         .fold((at, at + 1), |a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -206,7 +206,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let Some(audio) = c.audio.as_ref().filter(|a| !a.muted) else {
             continue;
         };
-        let Some(share) = vidcut_core::otio::transitions::heard_at(&fades, c, at) else {
+        let Some(share) = vidcut_core::transitions::heard_at(&fades, c, at) else {
             continue;
         };
         let Some(w) = waveforms.get(&c.media) else {
@@ -490,7 +490,7 @@ impl Workspace {
         let r = ui.put(
             at,
             Number::new(&mut value)
-                .range(vidcut_core::validate::FADER)
+                .range(vidcut_core::fader::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
                 .custom_parser(|text| {
@@ -538,7 +538,7 @@ impl Workspace {
         let r = ui.put(
             at,
             Number::new(&mut value)
-                .range(vidcut_core::validate::FADER)
+                .range(vidcut_core::fader::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
                 .custom_parser(|text| {
@@ -1423,7 +1423,7 @@ impl Workspace {
             can: true,
             key: format!("{} {target} level", owner.id),
             now: s.level_db,
-            range: vidcut_core::validate::FADER,
+            range: vidcut_core::fader::FADER,
             text: send_text,
             typed: send_level,
         };
@@ -1435,7 +1435,7 @@ impl Workspace {
             can: owner.format == TrackFormat::Mono && !s.mute,
             key: format!("{} {target} pan", owner.id),
             now: s.pan,
-            range: vidcut_core::validate::PAN,
+            range: vidcut_core::fader::PAN,
             text: super::track_pan::pan_text,
             typed: super::track_pan::typed_pan,
         };
@@ -1591,12 +1591,12 @@ impl Fader<'_> {
 }
 
 pub(super) fn shown_fader(own: f64, above: f64) -> f64 {
-    let range = vidcut_core::validate::FADER;
+    let range = vidcut_core::fader::FADER;
     (own + above).clamp(*range.start(), *range.end())
 }
 
 pub(super) fn own_fader(shown: f64, above: f64) -> f64 {
-    let range = vidcut_core::validate::FADER;
+    let range = vidcut_core::fader::FADER;
     ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }
 
@@ -1733,7 +1733,7 @@ struct Field {
 }
 
 pub(super) fn send_text(db: f64) -> String {
-    if vidcut_core::validate::fader_silent(db) {
+    if vidcut_core::fader::fader_silent(db) {
         "-inf".into()
     } else {
         format!("{db:+.1} dB")
@@ -1751,7 +1751,7 @@ fn bus_accent(b: &Bus) -> Color32 {
 pub(super) fn send_level(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("-inf") {
-        return Some(*vidcut_core::validate::FADER.start());
+        return Some(*vidcut_core::fader::FADER.start());
     }
     text.trim_end_matches("dB").trim().parse().ok()
 }

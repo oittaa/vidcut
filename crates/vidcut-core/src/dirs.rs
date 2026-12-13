@@ -188,3 +188,53 @@ pub fn on_network(path: &Path) -> bool {
         false
     }
 }
+
+pub fn from_another_system(path: &Path) -> bool {
+    path.to_str().is_some_and(absolute_elsewhere)
+}
+
+#[cfg(windows)]
+pub fn absolute_elsewhere(s: &str) -> bool {
+    s.starts_with('/') && !s.starts_with("//")
+}
+
+#[cfg(not(windows))]
+pub fn absolute_elsewhere(s: &str) -> bool {
+    windows_absolute(s)
+}
+
+pub fn windows_absolute(s: &str) -> bool {
+    s.starts_with("\\\\")
+        || (s.get(..2).is_some_and(is_drive) && matches!(s.as_bytes().get(2), Some(b'\\' | b'/')))
+}
+
+pub fn is_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_starting_with_a_wide_character_is_relative() {
+        assert!(!windows_absolute("日本/a.mp4"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_from_the_root_names_nothing_on_windows() {
+        assert!(absolute_elsewhere("/Users/x/a.mp4"));
+        assert!(!absolute_elsewhere("//server/share/a.mp4"));
+        assert!(!absolute_elsewhere(r"C:\x\a.mp4"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_drive_or_server_path_names_nothing_elsewhere() {
+        assert!(absolute_elsewhere(r"C:\x\a.mp4"));
+        assert!(absolute_elsewhere(r"\\server\share\a.mp4"));
+        assert!(!absolute_elsewhere("/Users/x/a.mp4"));
+    }
+}

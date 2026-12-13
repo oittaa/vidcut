@@ -215,7 +215,7 @@ pub struct TrackProps {
     pub volume_db: Option<f64>,
     pub voice_isolation: Option<f64>,
     pub voice_isolation_on: Option<bool>,
-    pub dialogue_leveler: Option<Option<crate::request::DialogueLevelerSet>>,
+    pub dialogue_leveler: Option<Option<crate::sound_sets::DialogueLevelerSet>>,
     pub duck: Option<Option<crate::model::Duck>>,
     pub dynamics: Option<Option<Box<crate::request::TrackDynamicsSet>>>,
     pub equalizer: Option<Option<crate::request::TrackEqualizerSet>>,
@@ -241,12 +241,12 @@ pub struct TrackProps {
 
 pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     if let Some(v) = props.volume_db
-        && !crate::validate::FADER.contains(&v)
+        && !crate::fader::FADER.contains(&v)
     {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
     }
     if let Some(v) = props.trim_db
-        && !crate::validate::TRIM_DB.contains(&v)
+        && !crate::fader::TRIM_DB.contains(&v)
     {
         return Err(Error::invalid(format!("trim {v} dB outside -18..24 dB")));
     }

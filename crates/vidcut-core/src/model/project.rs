@@ -220,7 +220,7 @@ impl From<ProjectFile> for Project {
             memories: f.memories,
         };
         p.check_out();
-        crate::ops::nested::synced(&mut p);
+        crate::nesting::synced(&mut p);
         p
     }
 }
@@ -436,7 +436,7 @@ pub struct RenderJob {
     pub timeline: String,
     /// What it renders and how. Its `range` is in frames of the timeline,
     /// as the range was when the job was added.
-    pub export: crate::request::ExportParams,
+    pub export: crate::export::ExportParams,
     /// What its last render gave. Left out before its first render and
     /// after `render.clear_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -577,7 +577,7 @@ pub struct Sheet<'a> {
 
 impl Sheet<'_> {
     pub fn end(&self) -> i64 {
-        crate::ops::compound::end_of(self.tracks).max(subtitles_end(self.subtitles))
+        crate::nesting::end_of(self.tracks).max(subtitles_end(self.subtitles))
     }
 }
 
@@ -1239,7 +1239,7 @@ impl Project {
         let angle = self
             .compound_tracks(k)
             .iter()
-            .find(|t| crate::ops::compound::plays_track(k, c, *t) && c.angle.is_some())
+            .find(|t| crate::nesting::plays_track(k, c, *t) && c.angle.is_some())
             .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
         match angle.filter(|_| k.multicam) {
             Some(angle) => format!("{} - {angle}", k.name),
@@ -1817,7 +1817,7 @@ impl Project {
         self.in_mix(t, any_solo)
             && !muted
             && !vca.muted
-            && !crate::validate::fader_silent(self.fader_db_at(t, frame))
+            && !crate::fader::fader_silent(self.fader_db_at(t, frame))
     }
 
     pub fn fader_silent(&self, t: TrackView<'_>) -> bool {
@@ -1826,8 +1826,8 @@ impl Project {
             return false;
         }
         match self.followed(t).fader.is_empty() {
-            true => crate::validate::fader_silent(t.volume_db + vca.volume_db),
-            false => crate::validate::fader_silent(vca.volume_db),
+            true => crate::fader::fader_silent(t.volume_db + vca.volume_db),
+            false => crate::fader::fader_silent(vca.volume_db),
         }
     }
 
@@ -1853,7 +1853,7 @@ impl Project {
         if b.muted || vca.muted {
             return false;
         }
-        has_fader || !crate::validate::fader_silent(b.volume_db + vca.volume_db)
+        has_fader || !crate::fader::fader_silent(b.volume_db + vca.volume_db)
     }
 
     pub fn track(&self, id: &str) -> Option<TrackView<'_>> {
@@ -2045,7 +2045,7 @@ impl Project {
 
     pub fn left_out_frames(&self, media: &Media, phase: f64) -> Vec<(i64, i64)> {
         let per = self.fps().over(media.rate(self.settings.fps));
-        let slack = crate::render::grid_slack(per);
+        let slack = crate::pace::grid_slack(per);
         let at = |x: i64| (x as f64 * per.as_f64() - phase - slack).ceil() as i64;
         (media.left_out.iter())
             .map(|&(x, y)| (at(x), at(y)))
@@ -2066,7 +2066,7 @@ impl Project {
 
     pub fn clip_frame_at(&self, media: &Media, source: f64) -> i64 {
         let per = media.rate(self.settings.fps).over(self.fps());
-        crate::render::shown_frame(per, source)
+        crate::pace::shown_frame(per, source)
     }
 
     pub fn marker(&self, id: &str) -> Option<&Marker> {

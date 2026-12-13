@@ -1,3 +1,12 @@
+pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
+pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
+pub const TRIM_DB: std::ops::RangeInclusive<f64> = -18.0..=24.0;
+pub const PAN: std::ops::RangeInclusive<f64> = -100.0..=100.0;
+
+pub fn fader_silent(volume_db: f64) -> bool {
+    volume_db <= *FADER.start()
+}
+
 pub const FADER_TRAVEL: f64 = 66.0;
 
 const FADER_LAW: [(f64, f64); 23] = [

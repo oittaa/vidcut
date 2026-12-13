@@ -10,11 +10,10 @@ use vidcut_core::model::{
     Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
     Transition, Transitions,
 };
-use vidcut_core::ops;
-use vidcut_core::otio::transitions::placed_in;
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::ClipView;
 use vidcut_core::shared::SharedVec;
+use vidcut_core::transitions::placed_in;
 
 use super::board::{self, How, Item, Keyed, Kind, Of, Pen, Place, Spot, Spread, Stage};
 use super::details::{Detail, Placed, is_keyed};
@@ -702,7 +701,7 @@ impl<'a> Drawn<'a> {
     fn part_keys(&self, stage: &mut Stage<'_>) {
         let rows: Vec<&Order> = self.t.rows().map(|r| r.order()).collect();
         let spans = || {
-            let parts = ops::layers::raised(self.t, i64::MIN, i64::MAX);
+            let parts = vidcut_core::layers::raised(self.t, i64::MIN, i64::MAX);
             parts
                 .into_iter()
                 .map(|(c, a, b)| (c.no(), (a, b)))
@@ -1157,7 +1156,7 @@ pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Colo
 }
 
 pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
-    let track = pv.row.as_deref().unwrap_or(ops::MAIN);
+    let track = pv.row.as_deref().unwrap_or(vidcut_core::model::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
     let new_track = rows.get(track).is_none();

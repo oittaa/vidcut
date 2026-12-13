@@ -13,7 +13,7 @@ use crate::model::{
     Project, Subject, Tracker,
 };
 use crate::motion::{self, Area};
-use crate::render::FileClock;
+use crate::pace::FileClock;
 
 use super::locate;
 
@@ -339,7 +339,7 @@ fn outputs_of(
             output: Some(output),
             size: false,
         };
-        crate::place::point_output(t, &k, size, at)
+        crate::tracker::point_output(t, &k, size, at)
     };
     let points = match pattern {
         Some(_) => &[
@@ -368,7 +368,7 @@ fn outputs_of(
     ];
     for o in numbers {
         v[json!(o).as_str().unwrap_or_default()] =
-            json!(crate::place::number_output(t, o, size, at));
+            json!(crate::tracker::number_output(t, o, size, at));
     }
 }
 
@@ -391,7 +391,7 @@ pub fn list(p: &Project, ids: Option<&[String]>, at: Option<i64>, samples: bool)
             }
             let clock = FileClock::of(p, c);
             let frame = at.map(|t| clock.frame(c.content_at(t)));
-            let (w, h) = crate::render::composition_size(p, c);
+            let (w, h) = crate::composition::composition_size(p, c);
             let size = (f64::from(w), f64::from(h));
             let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
             let seen = frame.zip(comp).map(|(f, k)| {

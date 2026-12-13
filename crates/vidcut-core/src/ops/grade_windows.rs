@@ -6,6 +6,7 @@ use crate::model::{
     CurvePoint, DynamicsProfile, Grade, GradeKeyKind, GradeNode, GradeWindow, Project, WindowKey,
     WindowKind, WindowMove, WindowShape, WindowTrack,
 };
+use crate::motion::{MATRICES_KEPT, POLYGON_LEAST, POLYGON_MOST};
 use crate::stabilize::invertible;
 use crate::window_key::{
     CIRCLE_RADIUS, CURVE_HANDLE, PAN_STEP, aspect_shrink, circle_scale, linear_scale, linear_scales,
@@ -14,9 +15,6 @@ use crate::window_key::{
 use super::grade::{GradeOf, edited, frame_of, key_frame, no_node, stored, unlocked};
 use super::locate;
 
-pub const POLYGON_LEAST: usize = 3;
-pub const POLYGON_MOST: usize = 128;
-pub const MATRICES_KEPT: usize = 1_000_000;
 pub const MOVES_KEPT: usize = 10_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]

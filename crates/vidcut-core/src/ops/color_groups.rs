@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::grade::GroupGrade;
 use crate::model::Tracks;
 use crate::model::{Clip, ColorGroup, Grade, Project};
-use crate::request::GroupGrade;
 
 use super::grade::{self, GradeOf};
 use super::locate;
@@ -46,44 +46,6 @@ pub fn grades_of(p: &Project, clips: &[String], side: GroupGrade) -> Result<Vec<
         }
     }
     Ok(out)
-}
-
-pub fn around(
-    pre: Option<&Grade>,
-    clip: Option<&Grade>,
-    post: Option<&Grade>,
-    frame: [f64; 2],
-) -> Option<Grade> {
-    if pre.is_none() && post.is_none() {
-        return clip.cloned();
-    }
-    let usual = Grade::usual(frame);
-    let clip = clip.unwrap_or(&usual);
-    let mut layers: Vec<Grade> = std::iter::once(clip.layer(1, frame))
-        .chain(clip.layers.iter().cloned())
-        .collect();
-    let base = match pre {
-        Some(pre) => pre.layer(1, frame),
-        None => layers.remove(0),
-    };
-    layers.extend(post.map(|g| g.layer(1, frame)));
-    Some(Grade {
-        layers,
-        kept_layers: Vec::new(),
-        ..base
-    })
-}
-
-pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
-    p.color_group(c.color_group.as_deref()?)
-        .filter(|g| g.acts())
-}
-
-pub fn graded(p: &Project, c: &Clip) -> Option<(Option<Grade>, Option<Grade>)> {
-    let g = acting(p, c)?;
-    let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-    let after = around(None, own, g.post.as_ref(), p.frame_size());
-    Some((g.pre.clone(), after))
 }
 
 fn named(name: &str) -> Result<String> {

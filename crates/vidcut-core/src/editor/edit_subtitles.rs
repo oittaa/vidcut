@@ -165,7 +165,7 @@ pub(super) fn try_edit(
             } => {
                 let looked = look
                     .as_deref()
-                    .map(|l| crate::looks::subtitle_look(env, l))
+                    .map(|l| crate::ops::looks::subtitle_look(env, l))
                     .transpose()?;
                 let chars = &chars
                     .or(looked.as_ref().and_then(|l| l.chars))

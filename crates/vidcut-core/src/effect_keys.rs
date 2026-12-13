@@ -714,14 +714,14 @@ pub trait Keyed: Clone {
 
     fn put(&mut self, value: EffectValue, frame: i64, to: f64) {
         if let Some(keys) = self.keys_mut(value) {
-            crate::ops::keyframes::put_value(keys, frame, to);
+            crate::keyframes::put_value(keys, frame, to);
         }
     }
 
     fn put_point(&mut self, value: EffectValue, frame: i64, to: [f64; 2]) {
         match self.channel_mut(value) {
             Some((keys, Some(y))) => put_pair(keys, y, frame, to),
-            Some((keys, None)) => crate::ops::keyframes::put_value(keys, frame, to[0]),
+            Some((keys, None)) => crate::keyframes::put_value(keys, frame, to[0]),
             None => {}
         }
     }

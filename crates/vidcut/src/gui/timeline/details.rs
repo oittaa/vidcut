@@ -57,7 +57,7 @@ impl Detail {
             .or_else(|| c.title.as_ref().map(Title::label))
             .or_else(generator)
             .or_else(|| compound.map(|k| vidcut_core::otio::compound_kind(p, k)));
-        let nested = |id: &str| ops::nested::is_nested(p, id);
+        let nested = |id: &str| vidcut_core::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
             (

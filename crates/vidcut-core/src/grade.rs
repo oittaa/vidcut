@@ -1,7 +1,10 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::model::{
-    BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
-    KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
-    SoftClip, custom_handles_empty,
+    BlendMode, Clip, ColorGroup, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool,
+    HslCurve, KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Project,
+    Qualifier, SPLIT_OUTPUTS, SoftClip, custom_handles_empty,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -1879,6 +1882,88 @@ impl Grading {
             soft_clip: SoftClipGrading::of(&g.soft_clip),
         }
     }
+}
+
+/// Which grade the Color page shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GradeLevel {
+    /// The grade of the topmost clip at the playhead that takes one.
+    #[default]
+    Clip,
+    /// The Pre-Clip grade of the color group of that clip.
+    PreClip,
+    /// The Post-Clip grade of the color group of that clip.
+    PostClip,
+    /// The timeline grade, on the picture of all tracks.
+    Timeline,
+}
+
+impl GradeLevel {
+    pub fn group(self) -> Option<GroupGrade> {
+        match self {
+            Self::PreClip => Some(GroupGrade::Pre),
+            Self::PostClip => Some(GroupGrade::Post),
+            Self::Clip | Self::Timeline => None,
+        }
+    }
+}
+
+/// A grade of a color group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupGrade {
+    /// The Pre-Clip grade: before the clip grade.
+    Pre,
+    /// The Post-Clip grade: after the clip grade.
+    Post,
+}
+
+impl GroupGrade {
+    pub fn level(self) -> GradeLevel {
+        match self {
+            Self::Pre => GradeLevel::PreClip,
+            Self::Post => GradeLevel::PostClip,
+        }
+    }
+}
+
+pub fn around(
+    pre: Option<&Grade>,
+    clip: Option<&Grade>,
+    post: Option<&Grade>,
+    frame: [f64; 2],
+) -> Option<Grade> {
+    if pre.is_none() && post.is_none() {
+        return clip.cloned();
+    }
+    let usual = Grade::usual(frame);
+    let clip = clip.unwrap_or(&usual);
+    let mut layers: Vec<Grade> = std::iter::once(clip.layer(1, frame))
+        .chain(clip.layers.iter().cloned())
+        .collect();
+    let base = match pre {
+        Some(pre) => pre.layer(1, frame),
+        None => layers.remove(0),
+    };
+    layers.extend(post.map(|g| g.layer(1, frame)));
+    Some(Grade {
+        layers,
+        kept_layers: Vec::new(),
+        ..base
+    })
+}
+
+pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
+    p.color_group(c.color_group.as_deref()?)
+        .filter(|g| g.acts())
+}
+
+pub fn graded(p: &Project, c: &Clip) -> Option<(Option<Grade>, Option<Grade>)> {
+    let g = acting(p, c)?;
+    let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
+    let after = around(None, own, g.post.as_ref(), p.frame_size());
+    Some((g.pre.clone(), after))
 }
 
 #[cfg(test)]

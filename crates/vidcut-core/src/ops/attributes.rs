@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, scaled};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
-use crate::render::FileClock;
+use crate::pace::FileClock;
 use crate::request::{ClipAttribute, KeyTiming, PasteKeyTiming};
 
 use super::picture::takes;

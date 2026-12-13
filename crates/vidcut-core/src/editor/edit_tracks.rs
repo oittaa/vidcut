@@ -250,7 +250,7 @@ pub(super) fn try_edit(
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
                     (Some(s), None) => Some(ops::subtitles::checked_style(s)?),
-                    (None, Some(l)) => Some(crate::looks::subtitle_look(env, l)?.style),
+                    (None, Some(l)) => Some(crate::ops::looks::subtitle_look(env, l)?.style),
                     (None, None) => None,
                 };
                 let props = ops::subtitles::TrackProps {
@@ -331,7 +331,7 @@ pub(super) fn try_edit(
                     Some(Some(set)) => {
                         let d = crate::duck::patched(p, track, set)?;
                         if d.on && !dry_run {
-                            crate::duck::measure(p, track, &d, env, *download)?;
+                            crate::render::ducking::measure(p, track, &d, env, *download)?;
                         }
                         Some(Some(d))
                     }
@@ -795,7 +795,7 @@ pub(super) fn try_edit(
                 };
                 let look = look
                     .as_deref()
-                    .map(|l| crate::looks::title_look(env, l))
+                    .map(|l| crate::ops::looks::title_look(env, l))
                     .transpose()?;
                 let base = match &look {
                     Some(l) => l.on(text),
@@ -849,7 +849,7 @@ pub(super) fn try_edit(
                     look: change
                         .look
                         .as_deref()
-                        .map(|l| crate::looks::title_look(env, l))
+                        .map(|l| crate::ops::looks::title_look(env, l))
                         .transpose()?,
                     line: change.line,
                 };

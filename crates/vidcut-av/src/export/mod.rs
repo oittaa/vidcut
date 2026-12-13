@@ -26,7 +26,7 @@ use vidcut_core::export::{
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
 use vidcut_core::model::{Grade, Hdr, MediaFile, SubtitleStyle};
-use vidcut_core::render::{RenderPlan, Shown, VideoPiece};
+use vidcut_core::render::{RenderPlan, Shown, VideoPiece, shown_metas};
 use vidcut_core::temp::Temp;
 use vidcut_core::time::Rational;
 
@@ -376,10 +376,11 @@ pub fn choose_metadata(
     let sdr = plan.colors.is_sdr_range();
     Some(metadata::choose(
         v,
-        &plan.video,
-        |piece| match sdr {
-            true => PieceMeta::default(),
-            false => meta(piece),
+        || {
+            shown_metas(&plan.video, |piece| match sdr {
+                true => PieceMeta::default(),
+                false => meta(piece),
+            })
         },
         encode::writes_dolby_vision(v),
     ))
@@ -619,7 +620,7 @@ pub fn choose_color(
     kind: impl FnMut(&VideoPiece) -> PictureKind,
 ) -> Option<ColorChoice> {
     let v = settings.video.as_ref()?;
-    let share = color::picture_share(&plan.video, kind);
+    let share = vidcut_core::render::picture_share(&plan.video, kind);
     Some(color::choose_output(
         v,
         &share,

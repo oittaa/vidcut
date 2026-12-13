@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::editor::Env;
 use crate::effect_keys::Keyed as _;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -11,6 +10,7 @@ use crate::model::{
     PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
+use crate::sources::Sources;
 
 use super::grade::{self, GradeOf};
 use super::locate;
@@ -935,7 +935,7 @@ pub struct StillExportParams<'a> {
 pub fn export_stills(
     p: &Project,
     pg: &PowerGrades,
-    env: &dyn Env,
+    env: &dyn Sources,
     params: StillExportParams<'_>,
     dry_run: bool,
 ) -> Result<Value> {
@@ -1041,7 +1041,7 @@ struct ImportGroup {
     drx: Option<PathBuf>,
 }
 
-fn find_sibling_image(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> {
+fn find_sibling_image(env: &dyn Sources, dir: &Path, stem: &str) -> Option<PathBuf> {
     for ext in StillFormat::IMAGE_EXTENSIONS {
         let cand = dir.join(format!("{stem}.{ext}"));
         if env.exists(&cand) {
@@ -1055,7 +1055,7 @@ fn find_sibling_image(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> 
     None
 }
 
-fn find_sibling_lut(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> {
+fn find_sibling_lut(env: &dyn Sources, dir: &Path, stem: &str) -> Option<PathBuf> {
     for ext in crate::cube::EXTENSIONS {
         let cand = dir.join(format!("{stem}.{ext}"));
         if env.exists(&cand) {
@@ -1123,7 +1123,7 @@ pub struct StillImportParams<'a> {
 pub fn import_stills(
     p: &mut Project,
     pg: &mut PowerGrades,
-    env: &dyn Env,
+    env: &dyn Sources,
     params: StillImportParams<'_>,
     dry_run: bool,
 ) -> Result<Value> {

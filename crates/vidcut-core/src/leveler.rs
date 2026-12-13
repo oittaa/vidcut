@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use crate::error::{Error, Result};
 use crate::model::{DialogueLeveler, LevelerPreset, TrackFormat};
-use crate::request::DialogueLevelerSet;
+use crate::sound_sets::DialogueLevelerSet;
 
 mod track;
 

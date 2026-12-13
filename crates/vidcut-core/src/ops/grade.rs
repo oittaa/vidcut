@@ -3,13 +3,13 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
-use crate::model::Tracks;
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Ease, Effect,
     EffectType, FULL_INTENSITY, Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow,
     HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
     MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
 };
+use crate::model::{TimelineSpace, Tracks};
 use crate::preferences::ColorPrefs;
 use crate::request::{
     CopiedNode, EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
@@ -2861,6 +2861,7 @@ pub fn effect_set(
     n: u32,
     change: &EffectChange,
     at: Option<i64>,
+    timeline: TimelineSpace,
 ) -> Result<()> {
     if *change == EffectChange::default() {
         return Err(Error::usage("grade.effect.set needs a value to change"));
@@ -2871,7 +2872,6 @@ pub fn effect_set(
         ));
     }
     let frame = key_frame(p, of, at)?;
-    let timeline = crate::render::timeline_colors(p);
     edited(p, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;

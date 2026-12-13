@@ -1,8 +1,11 @@
 use std::ops::RangeInclusive;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::error::{Error, Result};
 use crate::model::{ClipAudio, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
-use crate::request::SoundFadeSet;
+use crate::sound_sets::SoundFadeSet;
 
 pub const X_LEVEL: RangeInclusive<f64> = -120.0..=-10.0;
 
@@ -122,7 +125,7 @@ impl ClipAudio {
     }
 
     pub fn cut(&mut self, head: bool, tail: bool) {
-        crate::otio::effects::cut(&mut self.effects, head, tail);
+        crate::clip_effects::cut(&mut self.effects, head, tail);
         if head {
             self.fade_in = None;
         }
@@ -139,4 +142,43 @@ pub fn fitted(id: &str, a: &ClipAudio, duration: i64) -> Result<()> {
     Err(Error::invalid(format!(
         "the fades of {id} are longer than its {duration} frames"
     )))
+}
+
+/// How a fade's gain goes with its share `x` of the way (0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub enum Curve {
+    /// Cross Fade +3 dB: the square root of `x`, so the two sounds keep
+    /// their power together.
+    #[serde(rename = "+3 dB")]
+    Plus3Db,
+    /// Cross Fade 0 dB: `x`.
+    #[serde(rename = "0 dB")]
+    ZeroDb,
+    /// Cross Fade -3 dB: `x` to the power of 1.5.
+    #[serde(rename = "-3 dB")]
+    Minus3Db,
+    /// A clip's fade: `x` to this power.
+    #[serde(rename = "power")]
+    Power(f64),
+    /// Under a clip's fade on a layer above: one less `x` to this power.
+    /// The second value tells the clip above. Its fades act together: one
+    /// less the product of their gains.
+    #[serde(rename = "under")]
+    Under(f64, u32),
+}
+
+impl Curve {
+    pub fn gain(self, x: f64) -> f64 {
+        match self {
+            Self::Plus3Db => x.sqrt(),
+            Self::ZeroDb => x,
+            Self::Minus3Db => x * x.sqrt(),
+            Self::Power(_) if x >= 1.0 => 1.0,
+            Self::Power(_) if x <= 0.0 => 0.0,
+            Self::Power(k) => x.powf(k),
+            Self::Under(..) if x >= 1.0 => 0.0,
+            Self::Under(..) if x <= 0.0 => 1.0,
+            Self::Under(k, _) => 1.0 - x.powf(k),
+        }
+    }
 }

@@ -9,9 +9,9 @@ use crate::history::{Added, EntryCache, HistoryDb};
 use crate::lru::ByBytes;
 use crate::model::{PowerGradesDelta, Project};
 use crate::ops::{self};
-use crate::otio;
 use crate::request::{Changes, Client, ClientKind, Envelope, Request, Response};
 use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
+use crate::time::now_ms;
 use crate::validate;
 
 use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
@@ -119,12 +119,6 @@ pub struct Editor {
     saved: Option<Project>,
     entry_cache: EntryCache,
     opened: Option<u64>,
-}
-
-pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub(super) type PgDeltaOp = (crate::model::PowerGradesDelta, bool);
@@ -544,12 +538,12 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = otio::transitions::prune(&mut working);
+        let dropped = crate::transitions::prune(&mut working);
         if dropped > 0 {
-            warnings.push(otio::transitions::dropped(dropped));
+            warnings.push(crate::transitions::dropped(dropped));
         }
         ops::nested::ends_kept(&mut working);
-        ops::nested::synced(&mut working);
+        crate::nesting::synced(&mut working);
         ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
@@ -863,11 +857,11 @@ impl Editor {
         }
         working.next_id = self.project.next_id.clone();
         let mut warnings = Vec::new();
-        let dropped = otio::transitions::prune(&mut working);
+        let dropped = crate::transitions::prune(&mut working);
         if dropped > 0 {
-            warnings.push(otio::transitions::dropped(dropped));
+            warnings.push(crate::transitions::dropped(dropped));
         }
-        ops::nested::synced(&mut working);
+        crate::nesting::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::everywhere(&working);
         if !problems.is_empty() {

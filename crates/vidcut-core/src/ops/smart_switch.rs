@@ -7,13 +7,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Detections, Look, SoundEnvelope};
-use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind};
 use crate::multicam::{angle_count, angle_names, multicam_at};
 use crate::ops;
+use crate::sources::Sources;
 
 pub const MIN_DURATION_RANGE: RangeInclusive<f64> = 0.5..=10.0;
 pub const DEFAULT_MIN_DURATION: f64 = 1.0;
@@ -753,7 +753,7 @@ fn face_look_for(
 
 fn sample_angles(
     p: &Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     k: &Compound,
     piece_clips: &[Clip],
     span_start: i64,
@@ -824,7 +824,7 @@ fn sample_angles(
 
 fn sample_faces(
     p: &Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     k: &Compound,
     piece_clips: &[Clip],
     span_start: i64,
@@ -1281,7 +1281,7 @@ pub fn looks(
 
 pub fn apply(
     p: &mut Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     ids: &[String],
     at: Option<i64>,
     settings: &SmartSwitchSettings,

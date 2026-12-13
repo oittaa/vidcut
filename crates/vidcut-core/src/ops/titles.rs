@@ -2,15 +2,15 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel, title_keys_problem};
 use crate::looks::TitleLook;
-use crate::model::TrackView;
 use crate::model::{
     EffectKeys, Generator, Keyframe, LowerThirdLine, Picture, PositionHandles, Project,
     SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
     TitleShape, TitleStyle, TrackKind,
 };
+use crate::model::{TrackView, block_clip};
 
 use super::subtitles::{checked_background, checked_color, checked_font, checked_outline};
-use super::{block_clip, clear_range, is_main, locate, place, tracks, unlocked};
+use super::{clear_range, is_main, locate, place, tracks, unlocked};
 
 pub const DEFAULT_SECS: f64 = 5.0;
 

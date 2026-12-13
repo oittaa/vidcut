@@ -398,7 +398,7 @@ pub(super) fn try_edit(
                     return Err(Error::invalid("a dissolve lasts a frame at least"));
                 }
                 let made = if clips.is_empty() {
-                    let track = track.as_deref().unwrap_or(ops::MAIN);
+                    let track = track.as_deref().unwrap_or(crate::model::MAIN);
                     ops::dissolve(
                         p,
                         track,
@@ -444,7 +444,7 @@ pub(super) fn try_edit(
                 };
                 let made = match (transition, audio_transition) {
                     (Some(transition), None) => {
-                        let track = track.as_deref().unwrap_or(ops::MAIN);
+                        let track = track.as_deref().unwrap_or(crate::model::MAIN);
                         let made = ops::set_transition(p, track, at, transition)?;
                         if *download && !dry_run {
                             ready_smooth(env, transition)?;
@@ -479,7 +479,7 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
                 };
-                let track = track.as_deref().unwrap_or(ops::MAIN);
+                let track = track.as_deref().unwrap_or(crate::model::MAIN);
                 json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
             }
             Request::EditDelete {
@@ -1484,7 +1484,7 @@ pub(super) fn try_edit(
                     p.marks.mark_in = None;
                     p.marks.mark_out = None;
                 }
-                let rates = fps.and_then(|f| ops::conform::Rates::new(f, p.fps()));
+                let rates = fps.and_then(|f| crate::conform::Rates::new(f, p.fps()));
                 if let Some(cues) = cues {
                     if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {
                         return Err(Error::usage(
@@ -1493,7 +1493,7 @@ pub(super) fn try_edit(
                     }
                     let mut cues = cues.clone();
                     if let Some(r) = rates {
-                        ops::conform::cues(&mut cues, r);
+                        crate::conform::cues(&mut cues, r);
                     }
                     let ids = ops::subtitles::paste_cues(p, &cues, at)?;
                     return Ok(json!({ "cues": ids }));
@@ -1506,7 +1506,7 @@ pub(super) fn try_edit(
                 let mut clips = clips.clone();
                 ops::compound::restore_copied(p, &mut clips, compounds)?;
                 if let Some(r) = rates {
-                    ops::conform::clips(p, &mut clips, r);
+                    crate::conform::clips(p, &mut clips, r);
                 }
                 let mut clips = match duration {
                     Some(d) => ops::cut_to(&clips, length(p, d)?),
@@ -1515,7 +1515,7 @@ pub(super) fn try_edit(
                 if !*exact_tracks && (!*insert || *across) {
                     ops::auto_select_tracks(p, &mut clips);
                 }
-                let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+                let from_main = clips.iter().any(|c| c.track == crate::model::MAIN);
                 let before = ops::automation::Before::of(p);
                 let ids = match (*insert, from_main, *all_tracks) {
                     (true, _, _) if *across => ops::paste_across(p, &clips, at)?,

@@ -16,6 +16,7 @@ mod query;
 mod resolve;
 mod speech;
 mod state;
+mod tapes;
 
 pub(crate) use diff::climb;
 pub use diff::{Chain, moved_to};
@@ -42,10 +43,10 @@ pub use resolve::{
 };
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
-pub(crate) use state::now_ms;
 pub use state::{
     EXTERNAL, Editor, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Labels, Moved,
 };
+pub use tapes::{compound_tape, timeline_tape};
 
 #[cfg(test)]
 mod tests;

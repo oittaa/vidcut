@@ -344,7 +344,7 @@ impl Format {
                 let label = ui.label("Target Loudness Level");
                 ui.add(
                     Number::new(&mut self.target_loudness)
-                        .range(vidcut_core::ops::normalize::LOUDNESS)
+                        .range(vidcut_core::loudness::LOUDNESS)
                         .speed(0.1)
                         .fixed_decimals(1)
                         .suffix(" LUFS"),

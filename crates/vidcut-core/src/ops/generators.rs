@@ -1,9 +1,9 @@
 use crate::error::{Error, Result};
 use crate::generators::{Axis, checked_center, name};
+use crate::keyframes::put_value;
 use crate::model::{Generator, GeneratorKind, Gradient, Project};
 use crate::request::GeneratorSettings;
 
-use super::keyframes::put_value;
 use super::subtitles::checked_color;
 use super::titles::add_block;
 use super::{locate, unlocked};
@@ -19,7 +19,7 @@ const GRADIENT_TAKES: [&str; 6] = [
 
 fn rgb_of(color: &str) -> Result<[u8; 3]> {
     let shown = checked_color(Some(color), "generator")?.unwrap_or_default();
-    crate::subtitles::rgb(&shown).ok_or_else(|| Error::invalid("a color is #rrggbb"))
+    crate::cue_text::rgb(&shown).ok_or_else(|| Error::invalid("a color is #rrggbb"))
 }
 
 fn refuse(given: &GeneratorSettings, kind: &str, takes: &[&str]) -> Result<()> {

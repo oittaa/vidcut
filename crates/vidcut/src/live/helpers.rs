@@ -14,13 +14,13 @@ use vidcut_core::Project;
 use vidcut_core::Request;
 use vidcut_core::Response;
 use vidcut_core::Result;
-use vidcut_core::duck::Unmeasured;
 use vidcut_core::lru::Uncapped;
 use vidcut_core::model::Format;
 use vidcut_core::model::Title;
 use vidcut_core::model::TrackView;
 use vidcut_core::render;
 use vidcut_core::render::RenderPlan;
+use vidcut_core::render::ducking::Unmeasured;
 use vidcut_core::time::Keyword;
 use vidcut_core::time::TimeContext;
 use vidcut_core::time::TimeSpec;
@@ -238,7 +238,7 @@ pub(super) fn no_project() -> Error {
 
 pub(super) fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
     let (_, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
-    Some(vidcut_core::ops::compound::end_of(sheet.tracks))
+    Some(vidcut_core::nesting::end_of(sheet.tracks))
 }
 
 pub(super) fn request_opens_timeline(r: &Request) -> bool {
@@ -307,7 +307,7 @@ pub(super) fn clip_follows_any(
                 .as_ref()
                 .is_some_and(|g| grade_follows_any(g, targets))
     });
-    let group = vidcut_core::ops::color_groups::acting(p, c).is_some_and(|g| {
+    let group = vidcut_core::grade::acting(p, c).is_some_and(|g| {
         g.pre
             .as_ref()
             .is_some_and(|gr| grade_follows_any(gr, targets))
@@ -817,7 +817,7 @@ pub(super) struct DuckHeardUpdate {
 }
 
 pub(super) fn trim_duck_kept(
-    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
     active: &HashSet<crate::env::MeasureKey>,
     limit: usize,
 ) {
@@ -829,9 +829,12 @@ pub(super) fn trim_duck_kept(
 pub(super) fn apply_duck_heard(
     measuring: &mut HashSet<Unmeasured>,
     failed: &mut HashSet<Unmeasured>,
-    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
     measured: Vec<Unmeasured>,
-    got: Vec<(crate::env::MeasureKey, vidcut_core::duck::Measured)>,
+    got: Vec<(
+        crate::env::MeasureKey,
+        vidcut_core::render::ducking::Measured,
+    )>,
     error: Option<String>,
     failed_ids: Vec<Unmeasured>,
 ) -> DuckHeardUpdate {

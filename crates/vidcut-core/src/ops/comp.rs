@@ -1112,6 +1112,7 @@ pub fn set(
     name: &str,
     change: &NodeChange,
     frame: Option<i64>,
+    timeline: TimelineSpace,
 ) -> Result<()> {
     if *change == NodeChange::default() {
         return Err(Error::usage("comp.set needs a value to change"));
@@ -1131,10 +1132,11 @@ pub fn set(
     let cleared = trimmed(p, id, name, &mut change, frame)?;
     moved_path(p, id, name, &mut change, frame)?;
     left_point(p, id, name, &mut change, frame)?;
-    let left = left_numbers(p, id, name, &change, frame)?;
+    let left = left_numbers(p, id, name, &change, frame, timeline)?;
     let pattern = change.pattern.unwrap_or(1);
-    let size = p.clip(id).map(|c| crate::render::composition_size(p, c));
-    let timeline = crate::render::timeline_colors(p);
+    let size = p
+        .clip(id)
+        .map(|c| crate::composition::composition_size(p, c));
     let c = kept(p, id)?;
     let i = found(c, id, name)?;
     let n = &mut c.nodes[i];
@@ -1375,7 +1377,7 @@ fn shown_at(p: &Project, id: &str, name: &str, frame: i64) -> Option<Node> {
     let mut comp = c.picture.as_ref()?.composition.as_ref()?.clone();
     crate::text_modifiers::tag_clip_context(&mut comp, p, c);
     let at = Frames::of(p, c).file(frame) as f64;
-    let (w, h) = crate::render::composition_size(p, c);
+    let (w, h) = crate::composition::composition_size(p, c);
     let size = (f64::from(w), f64::from(h));
     comp.sampled(frame as f64, at, size).node(name).cloned()
 }
@@ -1412,11 +1414,12 @@ fn left_numbers(
     name: &str,
     change: &NodeChange,
     frame: Option<i64>,
+    timeline: TimelineSpace,
 ) -> Result<Vec<(EffectValue, f64)>> {
     let (Some(numbers), Some(n)) = (&change.connect_numbers, node_of(p, id, name)) else {
         return Ok(Vec::new());
     };
-    let (named, _, _) = named_values(n, change, crate::render::timeline_colors(p), frame)?;
+    let (named, _, _) = named_values(n, change, timeline, frame)?;
     let gone: Vec<EffectValue> = (n.connect_numbers.iter())
         .map(|k| k.value)
         .filter(|v| !numbers.iter().any(|k| k.value == *v) && !named.contains(v))

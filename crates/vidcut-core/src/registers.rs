@@ -240,8 +240,8 @@ pub fn capture(
     }
     for tc in &mut clips {
         let raw_open = tc.clip.content_at(tc.clip.start);
-        let file_open = crate::render::FileClock::of(p, &tc.clip).frame(raw_open);
-        let plain_open = crate::render::FileClock::plain(&tc.clip).frame(raw_open);
+        let file_open = crate::pace::FileClock::of(p, &tc.clip).frame(raw_open);
+        let plain_open = crate::pace::FileClock::plain(&tc.clip).frame(raw_open);
         if let Some(pic) = tc.clip.picture.as_mut() {
             if let Some(g) = &mut pic.grade {
                 g.unshared();

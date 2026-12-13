@@ -8,13 +8,14 @@ use crate::model::{
     Clip, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track, TrackKind,
     Transition, Transitions,
 };
-use crate::otio::transitions;
+use crate::nesting::{NESTED, Run, inside, seen, stretches};
 use crate::shared::Shared;
+use crate::transitions;
 
 use super::follow::attach_follows;
-use super::pace::{FRAME_SLACK, Pace, paced, paced_keys, shown_between};
-use super::video::{Move, Placed, Ramp, Run, VideoPiece, plays_inside};
+use super::video::{Move, Placed, Ramp, VideoPiece, plays_inside};
 use super::video_plan::{middle, planned_video};
+use crate::pace::{FRAME_SLACK, Pace};
 
 #[derive(Debug, Clone)]
 pub(super) struct Edge {
@@ -141,15 +142,13 @@ pub(super) struct Inner {
 
 pub(super) type Within = Vec<Inner>;
 
-pub const NESTED: usize = 8;
-
 pub(super) type Nesting<'a> = (Option<&'a Nest>, &'a [Placed]);
 
 pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
     c.video
         && c.compound
             .as_deref()
-            .is_some_and(|id| crate::ops::nested::active_grade(p, id).is_some())
+            .is_some_and(|id| crate::nesting::active_grade(p, id).is_some())
         && p.clip_compound(c)
             .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
 }
@@ -170,7 +169,7 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
         .flat_map(|k| {
             p.compound_tracks(k)
                 .iter()
-                .filter(move |n| crate::ops::compound::plays_track(k, c, *n))
+                .filter(move |n| crate::nesting::plays_track(k, c, *n))
         })
         .filter(|n| n.kind == TrackKind::Video)
         .filter_map(|n| {
@@ -192,7 +191,7 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
         .flat_map(|k| {
             p.compound_tracks(k)
                 .iter()
-                .filter(move |n| crate::ops::compound::plays_track(k, c, *n))
+                .filter(move |n| crate::nesting::plays_track(k, c, *n))
         })
         .filter(|n| n.kind == TrackKind::Video && !n.transitions.is_empty())
         .any(|n| {
@@ -377,7 +376,7 @@ pub(super) fn grouped(p: &Project) -> Option<Project> {
             .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
             .flat_map(|t| t.clips.iter())
     };
-    let acts = |c: &Clip| crate::ops::color_groups::graded(p, c).is_some();
+    let acts = |c: &Clip| crate::grade::graded(p, c).is_some();
     if !tracks().any(acts) {
         return None;
     }
@@ -390,7 +389,7 @@ pub(super) fn grouped(p: &Project) -> Option<Project> {
 }
 
 pub(super) fn joined(p: &Project, tracks: &mut Tracks) {
-    let graded = |c: &Clip| crate::ops::color_groups::graded(p, c);
+    let graded = |c: &Clip| crate::grade::graded(p, c);
     tracks.each_clip(
         |c| graded(c).is_some(),
         |c| {
@@ -437,9 +436,9 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let host_fps = out.fps();
     let mut compounds = std::mem::take(&mut out.compounds);
     for k in &mut compounds {
-        if let Some(r) = crate::ops::conform::Rates::new(k.fps, host_fps) {
+        if let Some(r) = crate::conform::Rates::new(k.fps, host_fps) {
             for ti in 0..k.tracks.len() {
-                crate::ops::conform::track(p, k.tracks.track_mut(ti), r);
+                crate::conform::track(p, k.tracks.track_mut(ti), r);
             }
             k.frames = r.frame(k.frames);
             k.fps = host_fps;
@@ -538,14 +537,14 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                     },
                 });
                 let k = out.clip_compound(c).expect("plays inside");
-                let height = crate::ops::nested::height(&out, &k.id).or(nest.height);
+                let height = crate::nesting::height(&out, &k.id).or(nest.height);
                 let cut = stretches(wide, TrackKind::Video);
                 let parts = if cut.is_empty() {
                     std::slice::from_ref(wide)
                 } else {
                     cut.as_slice()
                 };
-                let derived = crate::ops::compound::played_tracks(k, c, TrackKind::Video);
+                let derived = crate::nesting::played_tracks(k, c, TrackKind::Video);
                 let playing = parts
                     .iter()
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
@@ -598,37 +597,6 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
         within = placed;
     }
     Some((out, within))
-}
-
-pub(crate) fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
-    if c.constant_speed().is_some() {
-        return Vec::new();
-    }
-    let pace = c.pace();
-    let mut spans: Vec<(i64, i64)> = Vec::new();
-    let mut way = 0.0;
-    for (a, b) in c.runs(c.start, c.end()) {
-        let v = pace.rate(a - c.start);
-        match spans.last_mut() {
-            Some((_, end)) if kind == TrackKind::Audio && v * way >= 0.0 => *end = b,
-            _ => {
-                spans.push((a, b));
-                way = 0.0;
-            }
-        }
-        if v != 0.0 {
-            way = v;
-        }
-    }
-    spans
-        .into_iter()
-        .map(|(a, b)| {
-            let mut part = c.clone();
-            part.move_head(a - c.start);
-            part.duration = b - a;
-            part
-        })
-        .collect()
 }
 
 struct Laid {
@@ -785,11 +753,11 @@ pub(super) fn nested_flat_pieces(
 ) -> Result<(Arc<[VideoPiece]>, crate::model::Grade, i64, Pace)> {
     let cid = whole.compound.as_deref().expect("nested timeline clip");
     let (mut grade, inner_fps) =
-        crate::ops::nested::active_grade(p, cid).expect("active timeline grade");
+        crate::nesting::active_grade(p, cid).expect("active timeline grade");
     let mut clip = widened(whole, frames);
     clip.audio = None;
     clip.picture = None;
-    let mut track = Track::new(crate::ops::MAIN, TrackKind::Video);
+    let mut track = Track::new(crate::model::MAIN, TrackKind::Video);
     track.clips = vec![clip.clone()].into();
     let mut alone = p.clone();
     alone.tracks = vec![track].into();
@@ -797,7 +765,7 @@ pub(super) fn nested_flat_pieces(
         t.grade = None;
     }
     let pieces = super::plan::video_span(&alone, frames.0, frames.1)?;
-    if let Some(r) = crate::ops::conform::Rates::new(inner_fps, p.fps()) {
+    if let Some(r) = crate::conform::Rates::new(inner_fps, p.fps()) {
         grade.map_key_frames(|f| r.frame(f));
         grade.visit_nodes_mut(&mut |d| {
             for w in &mut d.windows {
@@ -821,13 +789,13 @@ pub(super) fn nested_flat_pieces(
             .clip_compound(&clip)
             .map(|k| (p.compound_tracks(k).clone(), k.fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
-        if let Some(r) = crate::ops::conform::Rates::new(tracks_fps, p.fps()) {
+        if let Some(r) = crate::conform::Rates::new(tracks_fps, p.fps()) {
             for ti in 0..inner_tracks.len() {
-                crate::ops::conform::track(p, inner_tracks.track_mut(ti), r);
+                crate::conform::track(p, inner_tracks.track_mut(ti), r);
             }
         }
         inner_p.tracks = inner_tracks;
-        let flat = crate::ops::layers::flattened(&inner_p);
+        let flat = crate::layers::flattened(&inner_p);
         let target = flat.as_ref().unwrap_or(&inner_p);
         super::follow::resolve_grade_follows(target, &mut grade, (lo, hi + 1), lo, None);
     }
@@ -880,53 +848,4 @@ pub(super) fn placed_of(
         .chain(crossed.iter().cloned())
         .chain(outer)
         .collect()
-}
-
-pub(crate) fn inside(x: &Clip, c: &Clip) -> Option<(Clip, Run)> {
-    seen(x, c, (x.start, x.end()))
-}
-
-pub(super) fn seen(x: &Clip, c: &Clip, (lo, hi): (i64, i64)) -> Option<(Clip, Run)> {
-    if c.speed.is_some() {
-        let speed = c.pace().rate(0);
-        let (k0, k1) = shown_between(c, lo, hi)?;
-        let mut y = x.clone();
-        let walked = c.source_at(c.start + k0) - x.start;
-        y.walk(walked);
-        let first_key = y.content_at(y.start);
-        (y.start, y.duration) = (c.start + k0, k1 - k0);
-        let own = y.speed.take();
-        y.speed = paced(c, own.as_ref(), k0);
-        paced_keys(&mut y, c, k0, first_key);
-        let run = if speed == 0.0 {
-            Run {
-                at: walked,
-                of: x.duration,
-                held: true,
-            }
-        } else {
-            let of = (x.duration as f64 / speed).round() as i64;
-            Run {
-                at: (walked as f64 / speed).round() as i64 - y.start,
-                of: if of == 0 { speed.signum() as i64 } else { of },
-                held: false,
-            }
-        };
-        return Some((y, run));
-    }
-    let (first, last) = (c.source_in, c.source_in + c.duration);
-    let (s, e) = (lo.max(first), hi.min(last));
-    if e <= s {
-        return None;
-    }
-    let mut y = x.clone();
-    y.walk(s - x.start);
-    y.start = c.start + s - first;
-    y.duration = e - s;
-    let run = Run {
-        at: s - x.start - y.start,
-        of: x.duration,
-        held: false,
-    };
-    Some((y, run))
 }

@@ -14,6 +14,7 @@ use crate::model::{
 };
 use crate::render::{AudioPiece, RenderPlan};
 use crate::request::{Envelope, Response};
+use crate::sources::Sources;
 use crate::time::Rational;
 
 pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
@@ -174,6 +175,83 @@ fn tree(dir: &Path, paths: &[PathBuf]) -> Folder {
     }
 }
 
+impl Sources for FakeEnv {
+    fn present(&self, m: &Media) -> bool {
+        self.files.contains_key(&m.path) || self.sequences.contains_key(&m.path)
+    }
+
+    fn audio_levels(&self, media: &Media, _stream: u32) -> Result<Arc<AudioLevels>> {
+        Ok(Arc::new(
+            self.levels
+                .get(&media.path)
+                .cloned()
+                .unwrap_or_else(|| levels(media.info.duration, &[(0.0, media.info.duration)])),
+        ))
+    }
+
+    fn sound_match(
+        &self,
+        _a: &Media,
+        _b: &Media,
+        _listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>> {
+        Ok(None)
+    }
+
+    fn subjects(
+        &self,
+        media: &Media,
+        _subject: crate::model::Subject,
+        _look: crate::analysis::Look,
+        _download: bool,
+    ) -> Result<Arc<crate::analysis::Detections>> {
+        Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
+    }
+
+    fn looks(&self, kind: crate::looks::LookKind) -> crate::looks::Listing {
+        self.looks
+            .as_deref()
+            .map(|dir| crate::ops::looks::read(dir, kind))
+            .unwrap_or_default()
+    }
+
+    fn proxy_dir(&self) -> PathBuf {
+        PathBuf::from("/proxies")
+    }
+
+    fn export_still_image(
+        &self,
+        _src_exr: &Path,
+        format: crate::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let tag = match display_lut {
+            Some(l) => format!("still:{}:lut={}", format.ext(), l.display()),
+            None => format!("still:{}", format.ext()),
+        };
+        self.write_file(out, tag.as_bytes())
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        _dest_dir: &Path,
+    ) -> Result<String> {
+        let mut seed = Vec::new();
+        if let Some(p) = src_image {
+            seed.extend_from_slice(&self.read_file(p)?);
+        } else {
+            seed.extend_from_slice(b"placeholder");
+        }
+        if let Some(l) = output_lut {
+            seed.extend_from_slice(l.to_string_lossy().as_bytes());
+        }
+        Ok(format!("{}.exr", crate::fingerprint::digest(&seed)))
+    }
+}
+
 impl Env for FakeEnv {
     fn transcripts(&self, media: &Media, _stream: u32) -> Result<Vec<crate::transcripts::Kept>> {
         Ok(self
@@ -282,15 +360,6 @@ impl Env for FakeEnv {
         })
     }
 
-    fn audio_levels(&self, media: &Media, _stream: u32) -> Result<Arc<AudioLevels>> {
-        Ok(Arc::new(
-            self.levels
-                .get(&media.path)
-                .cloned()
-                .unwrap_or_else(|| levels(media.info.duration, &[(0.0, media.info.duration)])),
-        ))
-    }
-
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>> {
         let fps = media.info.video.as_ref().map_or(25.0, |v| v.fps.as_f64());
         Ok(Arc::new(
@@ -299,16 +368,6 @@ impl Env for FakeEnv {
                 .cloned()
                 .unwrap_or_else(|| pictures(media.info.duration, fps, &[], &[])),
         ))
-    }
-
-    fn subjects(
-        &self,
-        media: &Media,
-        _subject: crate::model::Subject,
-        _look: crate::analysis::Look,
-        _download: bool,
-    ) -> Result<Arc<crate::analysis::Detections>> {
-        Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
 
     fn lens_distortion(&self, media: &[Media], _plan: &RenderPlan, _frame: i64) -> Result<f64> {
@@ -343,38 +402,6 @@ impl Env for FakeEnv {
         Ok(())
     }
 
-    fn export_still_image(
-        &self,
-        _src_exr: &Path,
-        format: crate::model::StillFormat,
-        display_lut: Option<&Path>,
-        out: &Path,
-    ) -> Result<()> {
-        let tag = match display_lut {
-            Some(l) => format!("still:{}:lut={}", format.ext(), l.display()),
-            None => format!("still:{}", format.ext()),
-        };
-        self.write_file(out, tag.as_bytes())
-    }
-
-    fn import_still_image(
-        &self,
-        src_image: Option<&Path>,
-        output_lut: Option<&Path>,
-        _dest_dir: &Path,
-    ) -> Result<String> {
-        let mut seed = Vec::new();
-        if let Some(p) = src_image {
-            seed.extend_from_slice(&self.read_file(p)?);
-        } else {
-            seed.extend_from_slice(b"placeholder");
-        }
-        if let Some(l) = output_lut {
-            seed.extend_from_slice(l.to_string_lossy().as_bytes());
-        }
-        Ok(format!("{}.exr", crate::fingerprint::digest(&seed)))
-    }
-
     fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {
         let gains: Vec<f64> = plan
             .audio
@@ -397,19 +424,6 @@ impl Env for FakeEnv {
             momentary_max: integrated + 2.0,
             short_max: integrated + 1.0,
         })
-    }
-
-    fn sound_match(
-        &self,
-        _a: &Media,
-        _b: &Media,
-        _listen: crate::analysis::Listen,
-    ) -> Result<Option<crate::analysis::SoundMatch>> {
-        Ok(None)
-    }
-
-    fn proxy_dir(&self) -> PathBuf {
-        PathBuf::from("/proxies")
     }
 
     fn local_stamp(&self) -> String {
@@ -487,19 +501,8 @@ impl Env for FakeEnv {
         Ok(tree(dir, &paths))
     }
 
-    fn present(&self, m: &Media) -> bool {
-        self.files.contains_key(&m.path) || self.sequences.contains_key(&m.path)
-    }
-
     fn proxy_present(&self, path: &Path) -> bool {
         !self.lost_proxies.contains(path)
-    }
-
-    fn looks(&self, kind: crate::looks::LookKind) -> crate::looks::Listing {
-        self.looks
-            .as_deref()
-            .map(|dir| crate::looks::read(dir, kind))
-            .unwrap_or_default()
     }
 }
 

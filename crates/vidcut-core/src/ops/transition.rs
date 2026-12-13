@@ -9,7 +9,7 @@ use crate::model::{
     AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
     PictureTransition, Project, TrackKind, Transition,
 };
-use crate::otio::transitions::{self, place};
+use crate::transitions::{self, place};
 
 /// Where a dissolve goes about its edit (decision D50).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -787,7 +787,7 @@ mod tests {
         let p = f.editor.project();
         let t = p.track("V1").unwrap().head.transitions.first();
         assert_eq!(
-            t.and_then(crate::otio::transitions::kind_of),
+            t.and_then(crate::transitions::kind_of),
             Some(crate::model::PictureTransition::Wipe {
                 wipe: crate::model::EdgeWipe {
                     angle: 90,
@@ -811,7 +811,7 @@ mod tests {
         let p = f.editor.project();
         let t = p.track("V1").unwrap().head.transitions.first();
         assert_eq!(
-            t.and_then(crate::otio::transitions::kind_of),
+            t.and_then(crate::transitions::kind_of),
             Some(crate::model::PictureTransition::DipToColor { color: [255, 0, 0] })
         );
     }
@@ -834,7 +834,7 @@ mod tests {
         let p = f.editor.project();
         let mut all = Vec::new();
         for t in &p.tracks {
-            all.extend(t.transitions.iter().map(crate::otio::transitions::kind_of));
+            all.extend(t.transitions.iter().map(crate::transitions::kind_of));
         }
         all
     }
@@ -1157,10 +1157,7 @@ mod tests {
         );
         let p = f.editor.project();
         let t = p.track("V1").unwrap().head.transitions.first().unwrap();
-        assert_eq!(
-            crate::otio::transitions::wipe_of(t).map(|w| w.angle),
-            Some(90)
-        );
+        assert_eq!(crate::transitions::wipe_of(t).map(|w| w.angle), Some(90));
     }
 
     #[test]
@@ -1185,7 +1182,7 @@ mod tests {
             (
                 t.before,
                 t.after,
-                crate::otio::transitions::wipe_of(t).map(|w| w.angle)
+                crate::transitions::wipe_of(t).map(|w| w.angle)
             ),
             (before, after, Some(90))
         );
@@ -1217,8 +1214,8 @@ mod tests {
             (
                 t.before,
                 t.after,
-                crate::otio::transitions::dissolves(t),
-                crate::otio::transitions::wipe_of(t)
+                crate::transitions::dissolves(t),
+                crate::transitions::wipe_of(t)
             ),
             (before, after, true, None)
         );
@@ -1258,7 +1255,7 @@ mod tests {
         assert!(p.track("V1").unwrap().transitions.is_empty());
         let t = &p.track("A1").unwrap().transitions[0];
         assert_eq!(
-            crate::otio::transitions::audio_kind_of(t),
+            crate::transitions::audio_kind_of(t),
             Some(crate::model::AudioTransition::cross_fade(
                 crate::model::FadeGain::Minus3Db
             ))
@@ -1295,8 +1292,8 @@ mod tests {
         let t = &f.editor.project().track("A1").unwrap().transitions[0];
         assert_eq!((t.before, t.after), (before, after));
         assert_eq!(
-            crate::otio::transitions::cross_fade_curves(t),
-            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+            crate::transitions::cross_fade_curves(t),
+            Some((crate::fades::Curve::Minus3Db, crate::fades::Curve::ZeroDb))
         );
     }
 
@@ -1359,8 +1356,8 @@ mod tests {
         let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
         assert_eq!((a1.before, a1.after), (8, 8));
         assert_eq!(
-            crate::otio::transitions::cross_fade_curves(a1),
-            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+            crate::transitions::cross_fade_curves(a1),
+            Some((crate::fades::Curve::Minus3Db, crate::fades::Curve::ZeroDb))
         );
         req(
             &mut f,
@@ -1377,8 +1374,8 @@ mod tests {
         let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
         assert_eq!((a1.before, a1.after), (0, 10));
         assert_eq!(
-            crate::otio::transitions::cross_fade_curves(a1),
-            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+            crate::transitions::cross_fade_curves(a1),
+            Some((crate::fades::Curve::Minus3Db, crate::fades::Curve::ZeroDb))
         );
     }
 

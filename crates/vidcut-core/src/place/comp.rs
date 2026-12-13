@@ -1,9 +1,9 @@
+use crate::composition::NodeInput;
 use crate::model::{
     Background, ColorType, Composition, Effect, EffectType, FilterMethod, ImageSource, Merge,
     MergeEdges, Node, Pattern, ShadingElement, SortBy, Tool, Tracker, TrackerMerge,
     TrackerOperation,
 };
-use crate::request::NodeInput;
 
 use super::effects::{OnFrame, Work, Working};
 use super::masks::{MaskBase, Masks, Picturing, Shaping};

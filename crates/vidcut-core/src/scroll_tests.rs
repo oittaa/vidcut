@@ -80,7 +80,7 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
         size_in_points: true,
         ..TitleStyle::default()
     };
-    crate::ops::titles::add(&mut p, Some(crate::ops::MAIN), 0, 120, &t, None, false).unwrap();
+    crate::ops::titles::add(&mut p, Some(crate::model::MAIN), 0, 120, &t, None, false).unwrap();
     let exported = export(&p, "T1", None, Locations::Absolute).unwrap();
     let imported = import(&exported, None).unwrap();
     let clip = imported.clips[0].clip.title.as_ref().unwrap();
@@ -123,7 +123,7 @@ fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
             size_in_points: in_points,
             ..TitleStyle::default()
         };
-        crate::ops::titles::add(&mut p, Some(crate::ops::MAIN), 0, 120, &t, None, false).unwrap();
+        crate::ops::titles::add(&mut p, Some(crate::model::MAIN), 0, 120, &t, None, false).unwrap();
         let mut exported = export(&p, "T1", None, Locations::Absolute).unwrap();
         strip_vidcut(&mut exported);
         let imported = import(&exported, None).unwrap();

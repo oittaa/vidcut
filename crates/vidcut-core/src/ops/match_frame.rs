@@ -2,7 +2,7 @@ use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{Clip, Compound, Marks, Media, Project, TrackKind};
-use crate::render::{per_frame, shown_frame};
+use crate::pace::{per_frame, shown_frame};
 use crate::time::{Rational, rescale};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +87,7 @@ fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     let mark_out = to(hi).clamp(mark_in + 1, end);
-    let (compound, timeline) = match super::nested::is_nested(p, &k.id) {
+    let (compound, timeline) = match crate::nesting::is_nested(p, &k.id) {
         true => (None, Some(k.id.clone())),
         false => (Some(k.id.clone()), None),
     };
@@ -115,7 +115,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
     let inner = rescale(c.source_at(at), fps, k.fps);
-    let tracks = (p.compound_tracks(k).iter()).filter(|t| super::compound::plays_track(k, c, *t));
+    let tracks = (p.compound_tracks(k).iter()).filter(|t| crate::nesting::plays_track(k, c, *t));
     let under = pick(p, tracks, inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
     source_in(p, under, k.fps, inner, depth + 1)
@@ -126,7 +126,7 @@ pub fn source_of(p: &Project, id: &str, at: i64, inner: bool) -> Result<Source> 
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let pooled = (p.clip_compound(c)).filter(|k| {
-        !inner && (p.pooled_compound(&k.id).is_some() || super::nested::is_nested(p, &k.id))
+        !inner && (p.pooled_compound(&k.id).is_some() || crate::nesting::is_nested(p, &k.id))
     });
     match pooled {
         Some(k) => Ok(compound_source(p, c, k, at)),

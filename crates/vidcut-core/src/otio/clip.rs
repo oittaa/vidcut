@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::clip_effects;
+use crate::fader::{GAIN, PAN};
 use crate::model::{ClipAudio, ClipCache, ClipRetime, Effects, ElasticWave, Generator, Marker};
-use crate::validate::{GAIN, PAN};
+use crate::otio_json::is_compound_stack;
 
 const SAME: f64 = 1e-6;
 
@@ -134,7 +136,7 @@ impl Items<'_> {
                 )],
             ),
         };
-        let mut own = crate::ops::layers::piece(c, s, e);
+        let mut own = crate::layers::piece(c, s, e);
         own.start -= self.from;
         own.linked_at = own.linked_at.map(|x| x - self.from);
         own.markers.clear();
@@ -202,7 +204,7 @@ impl Items<'_> {
         let p = self.project;
         let (cut, origin) = ((s > c.start, e < c.end()), c.content_at(s));
         let kept = match &c.audio {
-            Some(au) => effects::sound(au, cut, origin),
+            Some(au) => clip_effects::sound(au, cut, origin),
             None => (c.effects.as_ref()).map_or_else(Vec::new, |x| x.written(origin, cut.0, cut.1)),
         };
         let all = with_speed(c, m.map(|m| p.media_limit(m)), self.rate, kept);
@@ -289,7 +291,7 @@ impl Reader<'_> {
         let adjustment = place.video && generators::is_adjustment(item, reference);
         let generated = place.video && schema(reference).starts_with("GeneratorReference");
         let block = stack || adjustment || plain.is_some() || generated;
-        let (effects, time_effect) = effects::read(item);
+        let (effects, time_effect) = clip_effects::read(item);
         let speed = (time_effect.clone())
             .map(|e| speed_of(e, item, self.fps, !block || stack, &mut self.unplayed));
         let pace = match block {
@@ -453,20 +455,20 @@ impl Reader<'_> {
             };
             keys.into_iter().map(at).collect()
         };
-        let gain_db = effects::gain(item).unwrap_or(0.0);
+        let gain_db = clip_effects::gain(item).unwrap_or(0.0);
         if !GAIN.contains(&gain_db) {
             self.warnings.push(format!(
                 "{}: gain {gain_db:.1} dB set to the nearest of -100..30 dB",
                 c.name.as_deref().unwrap_or("a clip")
             ));
         }
-        let equalizer = effects::equalizer(item);
-        let gain_keys = absolute(effects::gain_keys(item));
-        let pan_keys = absolute(effects::pan_keys(item));
-        effects::drop_gain_keys(&mut effects);
-        effects::drop_fades(&mut effects);
-        effects::drop_pan(&mut effects);
-        effects::drop_equalizer(&mut effects, equalizer.is_some());
+        let equalizer = clip_effects::equalizer(item);
+        let gain_keys = absolute(clip_effects::gain_keys(item));
+        let pan_keys = absolute(clip_effects::pan_keys(item));
+        clip_effects::drop_gain_keys(&mut effects);
+        clip_effects::drop_fades(&mut effects);
+        clip_effects::drop_pan(&mut effects);
+        clip_effects::drop_equalizer(&mut effects, equalizer.is_some());
         let keyed = c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
         ClipAudio {
             stream: 0,
@@ -474,8 +476,8 @@ impl Reader<'_> {
             gain_db: gain_db.clamp(*GAIN.start(), *GAIN.end()),
             gain_keys,
             muted: false,
-            pan: (effects::pan(item).unwrap_or(0.0)).clamp(*PAN.start(), *PAN.end()),
-            pan_on: effects::pan_on(item).unwrap_or(true),
+            pan: (clip_effects::pan(item).unwrap_or(0.0)).clamp(*PAN.start(), *PAN.end()),
+            pan_on: clip_effects::pan_on(item).unwrap_or(true),
             pan_keys,
             equalizer,
             dialogue_leveler: None,
@@ -485,8 +487,8 @@ impl Reader<'_> {
             plugins: Vec::new(),
             effects: carried(effects, origin),
             voice_isolation: None,
-            fade_in: effects::sound_fade(item, true),
-            fade_out: effects::sound_fade(item, false),
+            fade_in: clip_effects::sound_fade(item, true),
+            fade_out: clip_effects::sound_fade(item, false),
             elastic_wave: match keyed {
                 true => ElasticWave::Voice,
                 false => ElasticWave::Off,
@@ -596,7 +598,7 @@ fn changed_speed(c: &mut Clip, pace: &Pace, len: i64) {
     c.duration = len;
     paced(c, pace, c.is_block());
     let by = c.content_at(c.start) - origin;
-    crate::ops::conform::keys(c, |f| f + by, 1.0);
+    crate::conform::keys(c, |f| f + by, 1.0);
 }
 
 fn turned(c: &mut Clip, on: bool) {

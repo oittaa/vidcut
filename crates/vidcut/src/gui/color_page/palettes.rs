@@ -95,7 +95,7 @@ impl Workspace {
             GradeOf::Timeline => return None,
         }
         let own = picture.grade.take();
-        picture.grade = color_groups::around(None, own.as_ref(), post.as_ref(), frame);
+        picture.grade = vidcut_core::grade::around(None, own.as_ref(), post.as_ref(), frame);
         picture.pre_clip_grade = pre;
         Some((id.to_string(), picture))
     }
@@ -105,10 +105,12 @@ impl Workspace {
         (id, mut picture): (String, Picture),
     ) -> (String, Picture) {
         let p = self.project();
-        if let Some((p, g)) = p.and_then(|p| Some((p, color_groups::acting(p, p.clip(&id)?)?))) {
+        if let Some((p, g)) =
+            p.and_then(|p| Some((p, vidcut_core::grade::acting(p, p.clip(&id)?)?)))
+        {
             let own = picture.grade.take();
             let post = g.post.as_ref();
-            picture.grade = color_groups::around(None, own.as_ref(), post, p.frame_size());
+            picture.grade = vidcut_core::grade::around(None, own.as_ref(), post, p.frame_size());
             picture.pre_clip_grade = g.pre.clone();
         }
         (id, picture)
@@ -160,11 +162,11 @@ impl Workspace {
         };
         let frame = p.frame_size();
         let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-        let group = color_groups::acting(p, c);
+        let group = vidcut_core::grade::acting(p, c);
         let pre = group.and_then(|g| g.pre.as_ref());
         let post = group.and_then(|g| g.post.as_ref());
         let made = |post| {
-            color_groups::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
+            vidcut_core::grade::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
         };
         let (before, whole) = (made(None), made(post));
         let layer = match of {

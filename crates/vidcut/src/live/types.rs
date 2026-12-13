@@ -13,9 +13,9 @@ use vidcut_core::Error;
 use vidcut_core::Project;
 use vidcut_core::Response;
 use vidcut_core::Result;
-use vidcut_core::duck::Unmeasured;
 use vidcut_core::model::Title;
 use vidcut_core::ops::ClipSpans;
+use vidcut_core::render::ducking::Unmeasured;
 use vidcut_core::request::DynamicTrimMode;
 use vidcut_core::request::GradeLevel;
 use vidcut_core::request::GradePalette;
@@ -585,7 +585,10 @@ pub(crate) enum Msg {
     },
     DuckHeard {
         measured: Vec<Unmeasured>,
-        kept: Vec<(crate::env::MeasureKey, vidcut_core::duck::Measured)>,
+        kept: Vec<(
+            crate::env::MeasureKey,
+            vidcut_core::render::ducking::Measured,
+        )>,
         failed: Option<String>,
         failed_ids: Vec<Unmeasured>,
     },

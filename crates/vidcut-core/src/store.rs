@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::change::Change;
+use crate::dirs::windows_absolute;
 use crate::editor::{Editor, Entry, History, Moved};
 use crate::error::{Error, Result};
 use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
@@ -1189,11 +1190,6 @@ fn clear_dirty(conn: &Connection, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
-}
-
 fn load_project_from_conn(
     conn: &Connection,
     path: &Path,
@@ -1461,7 +1457,7 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned(),
     };
     project.check_out();
-    crate::ops::nested::synced(&mut project);
+    crate::nesting::synced(&mut project);
     resolve_paths(&mut project, dir);
     let problems = crate::validate::violations(&project);
     if !problems.is_empty() {
@@ -2693,30 +2689,6 @@ fn absolute_anywhere(path: &Path) -> bool {
     s.starts_with(['/', '\\']) || windows_absolute(s)
 }
 
-pub fn from_another_system(path: &Path) -> bool {
-    path.to_str().is_some_and(absolute_elsewhere)
-}
-
-#[cfg(windows)]
-pub(crate) fn absolute_elsewhere(s: &str) -> bool {
-    s.starts_with('/') && !s.starts_with("//")
-}
-
-#[cfg(not(windows))]
-pub(crate) fn absolute_elsewhere(s: &str) -> bool {
-    windows_absolute(s)
-}
-
-pub(crate) fn windows_absolute(s: &str) -> bool {
-    s.starts_with("\\\\")
-        || (s.get(..2).is_some_and(is_drive) && matches!(s.as_bytes().get(2), Some(b'\\' | b'/')))
-}
-
-pub(crate) fn is_drive(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -3414,27 +3386,6 @@ mod tests {
         add_bin(&store, "remote-bin");
         assert!(!sidecar(&path, "-wal").exists());
         assert_eq!(store.load().unwrap().project().bins, vec!["remote-bin"]);
-    }
-
-    #[test]
-    fn a_name_starting_with_a_wide_character_is_relative() {
-        assert!(!windows_absolute("日本/a.mp4"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_path_from_the_root_names_nothing_on_windows() {
-        assert!(absolute_elsewhere("/Users/x/a.mp4"));
-        assert!(!absolute_elsewhere("//server/share/a.mp4"));
-        assert!(!absolute_elsewhere(r"C:\x\a.mp4"));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn a_drive_or_server_path_names_nothing_elsewhere() {
-        assert!(absolute_elsewhere(r"C:\x\a.mp4"));
-        assert!(absolute_elsewhere(r"\\server\share\a.mp4"));
-        assert!(!absolute_elsewhere("/Users/x/a.mp4"));
     }
 
     #[test]

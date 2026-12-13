@@ -209,7 +209,7 @@ pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
                 media.push(media_seen(m));
             }
             if let Some(g) =
-                ops::color_groups::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
+                crate::grade::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
             {
                 groups.push(g);
             }

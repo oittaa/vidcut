@@ -33,7 +33,7 @@ use project::OpenProject;
 pub use snapshot::*;
 pub use types::*;
 pub use vidcut_av::thumbs::Image;
-use vidcut_core::editor::Env;
+use vidcut_core::sources::Sources;
 use workers::Workers;
 
 use crate::env::AvEnv;
@@ -62,7 +62,6 @@ use vidcut_core::Request;
 use vidcut_core::Response;
 use vidcut_core::Result;
 use vidcut_core::disk_cache;
-use vidcut_core::duck::Unmeasured;
 use vidcut_core::lru::Lru;
 use vidcut_core::lru::Uncapped;
 use vidcut_core::model::Title;
@@ -70,6 +69,7 @@ use vidcut_core::ops::ClipSpans;
 use vidcut_core::render;
 use vidcut_core::render::RenderPlan;
 use vidcut_core::render::TapeEntry;
+use vidcut_core::render::ducking::Unmeasured;
 use vidcut_core::request::Client;
 use vidcut_core::request::ClientKind;
 use vidcut_core::request::TimecodeDisplay;
@@ -236,7 +236,7 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
     playheads: vidcut_core::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
     timeline_base: Option<TimelineBase>,

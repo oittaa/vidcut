@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
-use super::effects::{key_frames, keyed, plain, ranged};
 use super::picture::read_keys;
-use super::{EDITOR, VIDCUT};
+use crate::clip_effects::{key_frames, keyed, plain, ranged};
 use crate::generators::{CENTER, checked_center, name};
 use crate::model::{EbuLevel, Generator, Gradient, Keyframe, hex};
+use crate::otio_json::{EDITOR, VIDCUT};
 
 const COLOR: &str = "color";
 const BLACK: &str = "#000000";
@@ -28,16 +28,6 @@ const WITH_NO_VALUES: [Generator; 9] = [
     Generator::Bt2111PqNarrow,
     Generator::Window,
 ];
-
-pub fn no_media() -> Value {
-    json!({
-        "OTIO_SCHEMA": "MissingReference.1",
-        "metadata": {},
-        "name": "",
-        "available_range": null,
-        "available_image_bounds": null,
-    })
-}
 
 const ADJUSTMENT_TYPE: i64 = 74;
 
@@ -193,7 +183,7 @@ fn parameter<'a>(reference: &'a Value, effect: &str, id: &str) -> Option<&'a Val
 
 fn color_of(reference: &Value, effect: &str, id: &str, usual: [u8; 3]) -> Option<[u8; 3]> {
     match parameter(reference, effect, id).and_then(|p| p["Parameter Value"].as_str()) {
-        Some(color) => crate::subtitles::rgb(color),
+        Some(color) => crate::cue_text::rgb(color),
         None => Some(usual),
     }
 }

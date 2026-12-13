@@ -5,6 +5,8 @@ use serde::Serialize;
 
 use crate::analysis::Loudness;
 
+pub const LOUDNESS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
+
 pub const TARGET: f64 = -23.0;
 
 pub const NO_LEVEL: f64 = -70.0;

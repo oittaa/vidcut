@@ -19,6 +19,8 @@ use egui_phosphor::regular::TRASH;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
+use vidcut_core::fader::GAIN;
+use vidcut_core::fader::PAN;
 use vidcut_core::generators::Axis;
 use vidcut_core::generators::CENTER;
 use vidcut_core::model::Clip;
@@ -33,8 +35,6 @@ use vidcut_core::model::Picture;
 use vidcut_core::model::PictureTool;
 use vidcut_core::model::Project;
 use vidcut_core::model::Upscaler;
-use vidcut_core::validate::GAIN;
-use vidcut_core::validate::PAN;
 
 use super::controls::{
     Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted, Wanted,

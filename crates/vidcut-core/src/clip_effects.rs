@@ -1,11 +1,11 @@
 use serde_json::{Value, json};
 
-use super::{EDITOR, schema};
+use crate::fader::GAIN;
 use crate::model::{
     ClipAudio, Effects, EqKind, Equalizer, Handle, Kept, Keyframe, SoundFade, USUAL_X_LEVEL,
     USUAL_X_POINT,
 };
-use crate::validate::GAIN;
+use crate::otio_json::{EDITOR, schema};
 
 const VOLUME: &str = "Fairlight Clip Volume and Fades";
 const PAN: &str = "Fairlight Clip Pan";
@@ -100,8 +100,8 @@ fn pan_effect(au: &ClipAudio, origin: i64) -> Value {
     let value = au.pan_keys.first().map_or(au.pan, |k| k.value);
     let mut p = ranged(
         keyed("pan", json!(value), json!(0.0), "Double"),
-        *crate::validate::PAN.start(),
-        *crate::validate::PAN.end(),
+        *crate::fader::PAN.start(),
+        *crate::fader::PAN.end(),
     );
     if au.is_pan_keyed() {
         p["Key Frames"] = key_frames(&au.pan_keys, origin);
@@ -133,7 +133,7 @@ pub(super) fn pan(item: &Value) -> Option<f64> {
 }
 
 pub(super) fn pan_keys(item: &Value) -> Vec<Keyframe> {
-    read_keys(pan_node(item).and_then(pan_param), crate::validate::PAN)
+    read_keys(pan_node(item).and_then(pan_param), crate::fader::PAN)
 }
 
 pub(super) fn drop_pan(list: &mut Vec<Value>) {

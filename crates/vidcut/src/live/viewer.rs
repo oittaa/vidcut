@@ -160,10 +160,10 @@ impl Live {
                 .and_then(|g| render::generator_tape(p, &g.generator, 0, g.frames))
                 .map(|plan| (plan, Vec::new())),
             SourceContent::Compound(k) => {
-                render::compound_tape(p, k).map(|plan| (plan, Vec::new()))
+                vidcut_core::editor::compound_tape(p, k).map(|plan| (plan, Vec::new()))
             }
             SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
-                render::timeline_tape(p, id).map(|plan| (plan, Vec::new()))
+                vidcut_core::editor::timeline_tape(p, id).map(|plan| (plan, Vec::new()))
             }
         };
         let Ok((plan, entries)) = made else {
@@ -827,7 +827,7 @@ impl Live {
         if let Some(tid) = c
             .compound
             .as_deref()
-            .filter(|cid| vidcut_core::ops::nested::is_nested(p, cid))
+            .filter(|cid| vidcut_core::nesting::is_nested(p, cid))
         {
             let k = p
                 .compound(tid)

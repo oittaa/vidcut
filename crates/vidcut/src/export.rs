@@ -9,6 +9,7 @@ use vidcut_av::export::renderer::Finish;
 use vidcut_av::export::video::Sizes;
 use vidcut_av::export::{self as engine, Progress, Report};
 use vidcut_av::light::{Lights, Span};
+use vidcut_core::conform::Rates;
 use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::export::color::{self, ColorChoice, PictureKind, PictureShare};
 use vidcut_core::export::metadata::{Measured, PieceMeta};
@@ -19,7 +20,6 @@ use vidcut_core::export::{
 use vidcut_core::fingerprint::short_digest;
 use vidcut_core::looks::checked_name;
 use vidcut_core::model::{Clip, Cue, Generator, TrackView, padded_frame};
-use vidcut_core::ops::conform::Rates;
 use vidcut_core::ops::grade_versions;
 use vidcut_core::ops::titles::default_length;
 use vidcut_core::otio::{self, Locations};
@@ -661,7 +661,7 @@ fn export_cues(
     let at_rate = |c: &Cue| {
         let mut c = c.clone();
         if let Some(r) = rates {
-            vidcut_core::ops::conform::cue(&mut c, r);
+            vidcut_core::conform::cue(&mut c, r);
         }
         c
     };
@@ -4243,7 +4243,7 @@ mod tests {
         .unwrap();
         host.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
-        vidcut_core::ops::nested::synced(&mut p);
+        vidcut_core::nesting::synced(&mut p);
         assert!(p.subtitles.is_empty());
 
         let off_params: ExportParams = serde_json::from_value(json!({

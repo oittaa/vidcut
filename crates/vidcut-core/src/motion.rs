@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Detections, Found, Look, Tracked};
 use crate::model::{
-    EffectMask, EffectMaskShape, FindValues, MotionPath, PathBend, PathFollow, PathSample, Picture,
-    Subject,
+    EffectMask, EffectMaskShape, FindValues, Keyframe, MotionPath, PathBend, PathFollow,
+    PathSample, Picture, Subject,
 };
 
 pub const SAMPLES_KEPT: usize = 1_000_000;
@@ -18,6 +18,9 @@ pub const REACH: f64 = 10.0;
 pub const TURN: f64 = 100_000.0;
 pub const FOLLOW_SCALE_LEAST: f64 = 1e-4;
 pub const FOLLOW_SCALE_MOST: f64 = 1e4;
+pub const POLYGON_LEAST: usize = 3;
+pub const POLYGON_MOST: usize = 128;
+pub const MATRICES_KEPT: usize = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
@@ -309,8 +312,8 @@ pub fn mask_problem(m: &EffectMask) -> Option<String> {
         ));
     }
     if m.shape == EffectMaskShape::Polygon {
-        let lo = crate::ops::grade_windows::POLYGON_LEAST;
-        let hi = crate::ops::grade_windows::POLYGON_MOST;
+        let lo = crate::motion::POLYGON_LEAST;
+        let hi = crate::motion::POLYGON_MOST;
         if !(lo..=hi).contains(&m.points.len()) {
             return Some(format!("a polygon mask takes {lo} to {hi} points"));
         }
@@ -1136,6 +1139,14 @@ pub fn simplified(samples: &[PathSample]) -> Vec<PathSample> {
     }
     let kept = samples.iter().zip(&keep).filter(|(_, k)| **k);
     kept.map(|(s, _)| *s).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Reframed {
+    pub keys: Vec<Keyframe>,
+    pub y: Vec<f64>,
+    pub axes: [bool; 2],
+    pub seen: usize,
 }
 
 #[cfg(test)]
