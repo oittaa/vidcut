@@ -4,10 +4,12 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
+use vidcut_core::model::{Clip, TrackView};
 use vidcut_core::store::FileId;
 use vidcut_core::{Editor, Envelope, Store};
 
 const ROUNDS: usize = 9;
+const STEP: i64 = 12;
 
 struct Open {
     store: Store,
@@ -48,11 +50,21 @@ pub fn time(project: &Path) -> Result<()> {
     let (mut id, mut version) = (None, None);
     let editor = store.load_live(&mut id, &mut version).map_err(wrong)?;
     let tracks = editor.project().tracks.iter();
-    let all: Vec<String> = tracks
-        .flat_map(|t| t.every_clip())
-        .map(|c| c.id.clone())
-        .collect();
-    let one = all.get(all.len() / 4).context("no clips")?.clone();
+    let all: Vec<String> = tracks.flat_map(|t| t.clips).map(|c| c.id.clone()).collect();
+    let cut = |t: TrackView<'_>| {
+        let bare = |c: &Clip| {
+            let held = |end: &Option<String>| end.as_deref() == Some(c.id.as_str());
+            let joined = t.transitions.iter().any(|x| held(&x.from) || held(&x.to));
+            let graded = c.picture.as_ref().is_some_and(|p| p.grade.is_some());
+            graded && !joined && c.enabled && c.compound.is_none() && c.speed.is_none()
+        };
+        (t.clips.pairs().zip(t.clips.iter().skip(2)))
+            .skip(t.clips.len() / 2)
+            .find(|([a, b], c)| a.end() == b.start && c.start > b.end() + STEP && bare(b))
+            .map(|([_, b], _)| (b.id.clone(), b.start, b.duration))
+    };
+    let (one, start, length) =
+        cut(editor.project().tracks.at(0)).context("no clip on V1 fits the edits")?;
     let mut open = Open {
         store,
         editor,
@@ -67,6 +79,41 @@ pub fn time(project: &Path) -> Result<()> {
             json!({ "clips": [one], "enabled": false }),
         ),
         ("Add a marker", "markers.add", json!({ "at": 500 })),
+        (
+            "Add a dissolve",
+            "edit.dissolve",
+            json!({ "clips": [one], "length": 16 }),
+        ),
+        (
+            "Change the zoom of one clip",
+            "picture.set",
+            json!({ "clips": [one], "zoom": 1.4 }),
+        ),
+        (
+            "Change the grade of one clip",
+            "grade.set",
+            json!({ "clips": [one], "saturation": 70.0 }),
+        ),
+        (
+            "Split one clip",
+            "edit.split",
+            json!({ "clips": [one], "at": start + length / 2 }),
+        ),
+        (
+            "Move one clip",
+            "edit.move",
+            json!({ "clips": [one], "to": start + STEP, "mode": "overwrite", "gap": true }),
+        ),
+        (
+            "Make one clip shorter",
+            "edit.trim",
+            json!({ "clip": one, "edge": "tail", "by": -4, "ripple": false }),
+        ),
+        (
+            "Make one clip shorter, ripple",
+            "edit.trim",
+            json!({ "clip": one, "edge": "tail", "by": -4, "ripple": true }),
+        ),
         (
             "Delete one clip",
             "edit.delete",
