@@ -223,7 +223,7 @@ egui = { version = "0.38", default-features = false, features = ["monochrome_emo
 # wgpu-hal's textures, buffers and handles go into vidcut's own GPU calls,
 # so windows, ash, objc2, block2 and the objc2-* crates are the versions
 # wgpu-hal uses. They move by hand, with wgpu (.github/dependabot.yml).
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { version = "31", default-features = false, features = [
     "std",
     "wgsl",
     "vulkan",
