@@ -5,6 +5,7 @@ mod model;
 mod panel;
 mod rows;
 mod tests;
+mod tray;
 
 pub(super) use lanes::diamond;
 pub(super) use lanes::dot;

@@ -26,6 +26,7 @@ use egui_phosphor::regular::ROWS;
 use egui_phosphor::regular::SIDEBAR_SIMPLE;
 use serde_json::Value;
 use serde_json::json;
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use vidcut_core::model::Clip;
@@ -42,15 +43,16 @@ use super::curves::{
     live_marks, reset_ui_item, row, row_head, send_eases, send_parts, shift_of, tool_buttons,
     tray_display_menu,
 };
-use super::lanes::{clip_band, clip_span, filter_lanes, lanes_of, playhead, shown_lane};
+use super::lanes::{
+    clip_band, clip_span, filter_lanes, lanes_of, param_menu, playhead, shown_lane,
+};
 use super::model::{
     Axis, BAR_H, Boxing, DETAIL, Deleting, GROUP_H, KeyCmd, LABEL, LEAST_FRAMES, Lane, Mark, Nudge,
-    Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, TRAY_ROWS, Target, TimeMap,
-    ZOOM_W, active_tray_clip, add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta,
-    dedup_params, dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of,
-    handle_body, lane_name, locked, mark_groups, move_body, nudge_step, paired, retarget,
-    ruler_label, shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for,
-    unique_params,
+    Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, Target, TimeMap, ZOOM_W,
+    add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta, dedup_params,
+    dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of, handle_body,
+    lane_name, locked, mark_groups, move_body, nudge_step, paired, retarget, ruler_label,
+    shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for, unique_params,
 };
 
 impl Workspace {
@@ -123,36 +125,6 @@ impl Workspace {
         self.key_editor.grab = None;
     }
 
-    pub(super) fn tray_clips(&self, p: &Project) -> Vec<Clip> {
-        let order = &self.snap.selection.order;
-        order.iter().filter_map(|id| p.key_holder(id)).collect()
-    }
-
-    pub(in crate::gui) fn tray_height(&self, spacing: &egui::style::Spacing) -> f32 {
-        if !self.key_tray {
-            return 0.0;
-        }
-        let gap = spacing.item_spacing.y;
-        if self.key_editor.tray_graph {
-            return TRAY_ROWS as f32 * (TRACK_H + gap) + gap;
-        }
-        let filter = self.key_editor.tray_filter;
-        let picked = &self.key_editor.picked_params;
-        let rows: usize = self.project_shared().map_or(0, |p| {
-            (self.tray_clips(&p).iter())
-                .map(|c| {
-                    let lanes = filter_lanes(Some(&p), c, filter, picked);
-                    let groups = groups_of(c)
-                        .into_iter()
-                        .filter(|g| lanes.iter().any(|l| group_of(l.param) == *g))
-                        .count();
-                    1 + groups + lanes.len()
-                })
-                .sum()
-        });
-        (rows + 1).clamp(2, TRAY_ROWS) as f32 * (TRACK_H + gap) + gap
-    }
-
     pub(in crate::gui) fn keyframe_tray(
         &mut self,
         ui: &mut egui::Ui,
@@ -173,7 +145,6 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let clips = self.tray_clips(&p);
         let gap = ui.spacing().item_spacing.x;
         let base = Plot {
             lo,
@@ -186,8 +157,8 @@ impl Workspace {
         };
         self.key_editor.tray = true;
         self.key_editor.seen.clear();
-        let Some(clip) = active_tray_clip(&clips, self.key_editor.clip.as_deref()).cloned() else {
-            self.tray_header(ui, &p, &clips, base, None);
+        let Some(clip) = self.tray_clip(&p) else {
+            self.tray_header(ui, &p, base, None);
             ui.label(dim(SELECT_ONE));
             return;
         };
@@ -195,7 +166,7 @@ impl Workspace {
         let filter = self.key_editor.tray_filter;
         let picked = self.key_editor.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
-        self.tray_header(ui, &p, &clips, base, Some((&clip, &lanes)));
+        self.tray_header(ui, &p, base, Some((&clip, &lanes)));
         let filter = self.key_editor.tray_filter;
         let picked = self.key_editor.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
@@ -234,47 +205,29 @@ impl Workspace {
                 });
             });
         } else {
-            egui::ScrollArea::vertical()
-                .id_salt("keyframe-tray")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for c in &clips {
-                        let is_active = self.key_editor.clip.as_deref() == Some(c.id.as_str());
-                        let c_lanes = if c.id == clip.id {
-                            lanes.clone()
-                        } else {
-                            filter_lanes(Some(&p), c, filter, &picked)
-                        };
-                        let c_frame = shape(&p, c);
-                        let c_shift = is_active.then_some(shift.as_ref()).flatten();
-                        ui.push_id(&c.id, |ui| {
-                            self.name_row(ui, &p, c, plot);
-                            self.key_rows(ui, c, &c_lanes, plot, &c_frame, c_shift);
-                        });
-                    }
-                });
+            let tray = self.tray(&p);
+            self.tray_rows(ui, &p, &tray, (&clip, &lanes, shift.as_ref()), plot);
         }
-        let active_after =
-            active_tray_clip(&clips, self.key_editor.clip.as_deref()).unwrap_or(&clip);
+        let active_after = self.tray_clip(&p).unwrap_or_else(|| clip.clone());
         let (active_lanes, active_shift) = if active_after.id == clip.id {
             (all_lanes, shift)
         } else {
-            (lanes_of(Some(&p), active_after, false), None)
+            (lanes_of(Some(&p), &active_after, false), None)
         };
-        self.box_select(ui, rect, active_after);
+        self.box_select(ui, rect, &active_after);
         let live = live_marks(&active_lanes, active_shift.as_ref());
         self.key_editor.selected.retain(|m| live.contains(m));
-        self.finish_drag(ui, active_after, &active_lanes, p.rev);
+        self.finish_drag(ui, &active_after, &active_lanes, p.rev);
     }
 
     pub(super) fn tray_header(
         &mut self,
         ui: &mut egui::Ui,
-        p: &Project,
-        clips: &[Clip],
+        p: &Arc<Project>,
         plot: Plot,
         shown: Option<(&Clip, &[Lane])>,
     ) {
+        let tray = self.tray(p);
         let marks = self.key_editor.selected.clone();
         let state = shown.map(|(clip, lanes)| curve_state(clip, lanes, &marks));
         let mut acts = CurveActs::default();
@@ -301,7 +254,7 @@ impl Workspace {
                             ui.separator();
                             reset_ui_item(ui, editor);
                         }
-                        _ => tray_display_menu(ui, editor, Some(p), clips),
+                        _ => tray_display_menu(ui, editor, p, &tray),
                     });
                 });
             });
@@ -342,12 +295,10 @@ impl Workspace {
         };
         self.key_editor.tray = false;
         self.key_editor.seen.clear();
+        let order = &self.snap.selection.order;
         let tray_keeps = self.key_tray
-            && self
-                .key_editor
-                .clip
-                .as_deref()
-                .is_some_and(|id| self.tray_clips(&p).iter().any(|c| c.id == id));
+            && (self.key_editor.clip.as_deref())
+                .is_some_and(|id| order.contains(id) && p.key_holder(id).is_some());
         if !tray_keeps {
             self.switch_clip(&clip.id);
         }
@@ -802,13 +753,10 @@ impl Workspace {
 
     pub(super) fn key_target(&self) -> Result<Target, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let clips = self.tray_clips(&p);
-        let clip = if self.key_tray {
-            active_tray_clip(&clips, self.key_editor.clip.as_deref()).cloned()
-        } else {
-            None
+        let clip = match self.key_tray {
+            true => self.tray_clip(&p),
+            false => self.first_clip(&p),
         }
-        .or_else(|| self.first_clip(&p))
         .ok_or("Select a clip or a subtitle first")?;
         let e = &self.key_editor;
         let mine = e.clip.as_deref() == Some(clip.id.as_str());
@@ -1185,8 +1133,7 @@ impl Workspace {
                         ui,
                         &mut editor.tab_filter,
                         &mut editor.picked_params,
-                        Some(p),
-                        std::slice::from_ref(clip),
+                        &param_menu(Some(p), [clip]),
                     );
                     ui.separator();
                     if ui.button("Expand All Parameters").clicked() {

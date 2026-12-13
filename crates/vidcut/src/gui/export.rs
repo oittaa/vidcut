@@ -336,6 +336,7 @@ pub(super) struct StorageEntry {
 pub(super) struct MediaStorage {
     pub(super) folder: PathBuf,
     pub(super) selected: Option<PathBuf>,
+    ready: bool,
     pub(super) entries: Vec<StorageEntry>,
     pub(super) error: Option<String>,
 }
@@ -345,6 +346,7 @@ impl MediaStorage {
         let mut s = Self {
             folder,
             selected,
+            ready: false,
             entries: Vec::new(),
             error: None,
         };
@@ -377,12 +379,73 @@ impl MediaStorage {
                 size,
             });
         }
-        self.entries.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        self.entries
+            .sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
+        if let Some(path) = self.selected.take() {
+            let path = self.listed(&path).map_or(path, |e| e.path.clone());
+            self.select(path);
+        }
     }
+
+    fn listed(&self, path: &Path) -> Option<&StorageEntry> {
+        let same = self.entries.iter().find(|e| e.path == path);
+        same.or_else(|| {
+            let file = vidcut_core::dirs::canonical(path).ok()?;
+            (self.entries.iter())
+                .find(|e| vidcut_core::dirs::canonical(&e.path).is_ok_and(|p| p == file))
+        })
+    }
+
+    fn select(&mut self, path: PathBuf) {
+        self.ready = path.is_file();
+        self.selected = Some(path);
+    }
+
+    fn look_again(&mut self) {
+        if !self.ready && self.selected.as_ref().is_some_and(|p| p.is_file()) {
+            self.reload();
+        }
+    }
+}
+
+fn storage_row(ui: &mut egui::Ui, height: f32, e: &StorageEntry, on: bool) -> egui::Response {
+    let (name, size) = match e.is_dir {
+        true => (format!("{}/", e.name), String::new()),
+        false => (
+            e.name.clone(),
+            vidcut_core::export::format_file_size(e.size),
+        ),
+    };
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    resp.widget_info(|| {
+        let what = format!("{name} {size}").trim_end().to_string();
+        egui::WidgetInfo::selected(egui::Role::Button, true, on, what)
+    });
+    let c = theme::colors();
+    let (ink, faint) = if on {
+        ui.painter().rect_filled(rect, 3.0, c.selection);
+        (c.selected_text, c.selected_text)
+    } else {
+        if resp.hovered() {
+            let fill = c.text.gamma_multiply(0.07);
+            ui.painter().rect_filled(rect, 3.0, fill);
+        }
+        (c.text, c.text_dim)
+    };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let inner = rect.shrink2(egui::vec2(ui.spacing().button_padding.x, 0.0));
+    let gap = ui.spacing().item_spacing.x;
+    let mid = |g: &egui::Galley| rect.center().y - g.size().y / 2.0;
+    let size = ui.painter().layout_no_wrap(size, font.clone(), faint);
+    let room = inner.width() - size.size().x - gap;
+    let shown = super::history::one_line(ui, &name, room, font, ink);
+    super::history::full_on_hover(&resp, &shown, &name);
+    let at = egui::pos2(inner.right() - size.size().x, mid(&size));
+    ui.painter().galley(at, size, faint);
+    let at = egui::pos2(inner.left(), mid(&shown));
+    ui.painter().galley(at, shown, ink);
+    resp
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1421,9 +1484,8 @@ impl Workspace {
                 ui.add(egui::Label::new(dim(ms.folder.display().to_string())).truncate());
             });
             ui.separator();
-            if let Some(sel) = &ms.selected
-                && !sel.exists()
-            {
+            ms.look_again();
+            if ms.selected.is_some() && !ms.ready {
                 super::dialog::note(ui, "File not rendered yet");
             }
             if let Some(err) = &ms.error {
@@ -1432,35 +1494,20 @@ impl Workspace {
                 super::dialog::note(ui, "Empty folder");
             } else {
                 let mut open_dir: Option<PathBuf> = None;
-                let selected_key = ms
-                    .selected
-                    .as_ref()
-                    .map(|p| vidcut_core::dirs::canonical(p).unwrap_or_else(|_| p.clone()));
+                let mut picked: Option<PathBuf> = None;
+                let height = ui.spacing().interact_size.y;
                 egui::ScrollArea::vertical()
                     .max_height(310.0)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for e in &ms.entries {
-                            let is_sel = selected_key.as_ref().is_some_and(|k| {
-                                let ek = vidcut_core::dirs::canonical(&e.path)
-                                    .unwrap_or_else(|_| e.path.clone());
-                                &ek == k
-                            });
-                            let label = if e.is_dir {
-                                format!("{}/", e.name)
-                            } else {
-                                format!(
-                                    "{}  ({})",
-                                    e.name,
-                                    vidcut_core::export::format_file_size(e.size)
-                                )
-                            };
-                            let resp = ui.selectable_label(is_sel, label);
+                    .show_rows(ui, height, ms.entries.len(), |ui, range| {
+                        for e in &ms.entries[range] {
+                            let on = ms.selected.as_ref() == Some(&e.path);
+                            let resp = storage_row(ui, height, e, on);
                             if resp.clicked() {
                                 if e.is_dir {
                                     open_dir = Some(e.path.clone());
                                 } else {
-                                    ms.selected = Some(e.path.clone());
+                                    picked = Some(e.path.clone());
                                 }
                             }
                             if resp.double_clicked() && !e.is_dir {
@@ -1468,13 +1515,16 @@ impl Workspace {
                             }
                         }
                     });
+                if let Some(path) = picked {
+                    ms.select(path);
+                }
                 if let Some(dir) = open_dir {
                     ms.folder = dir;
                     ms.selected = None;
                     ms.reload();
                 }
             }
-            let file_ready = ms.selected.as_ref().is_some_and(|p| p.is_file());
+            let file_ready = ms.selected.is_some() && ms.ready;
             let has_project = self.project().is_some();
             super::dialog::footer(ui, |ui| {
                 if super::dialog::main_button(ui, "Add to Media Pool", file_ready && has_project) {
