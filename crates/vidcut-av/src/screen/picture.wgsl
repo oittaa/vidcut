@@ -1456,6 +1456,9 @@ struct Lettering {
     down: vec4<f32>,
     tilt: vec4<f32>,
     keep: vec4<f32>,
+    gamut0: vec4<f32>,
+    gamut1: vec4<f32>,
+    gamut2: vec4<f32>,
 };
 
 @group(0) @binding(5) var<uniform> lettering: Lettering;
@@ -1492,7 +1495,14 @@ fn fs_title(in: Out) -> @location(0) vec4<f32> {
             sum += textureSampleLevel(letters, bilinear, q, 0.0) * (e.x * e.y * kept.x * kept.y);
         }
     }
-    return sum / f32(taps.x * taps.y) * m.w;
+    var shown = sum / f32(taps.x * taps.y);
+    let transfer = u32(lettering.gamut0.w + 0.5);
+    if transfer != 0u && shown.a > 0.0 {
+        let c = decode(shown.rgb / shown.a, 0u, 1.0);
+        let moved = vec3<f32>(dot(lettering.gamut0.xyz, c), dot(lettering.gamut1.xyz, c), dot(lettering.gamut2.xyz, c));
+        shown = vec4<f32>(encode(moved, transfer) * shown.a, shown.a);
+    }
+    return shown * m.w;
 }
 
 struct Motion {

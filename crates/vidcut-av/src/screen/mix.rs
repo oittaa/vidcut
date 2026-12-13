@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use crate::player::{TitleOver, TitlePicture};
 use crate::thumbs::Image;
-use vidcut_core::color_spaces::sdr_picture_code;
 use vidcut_core::generators::timeline_code;
 use vidcut_core::model::{CompositeMode, TimelineSpace, WipeParams};
 use vidcut_core::place::{Mix, MixPart, Placing, Working, chain, lettered};
@@ -163,7 +162,6 @@ pub(crate) struct PendingDraw {
 pub(super) struct Letters {
     pub(super) picture: Arc<TitlePicture>,
     pub(super) nth: usize,
-    pub(super) colors: TimelineSpace,
     pub(super) tiles: Vec<LetterTile>,
 }
 
@@ -697,34 +695,30 @@ impl Letters {
         self.nth == t.nth && Arc::ptr_eq(&self.picture, &t.picture)
     }
 
-    pub(super) fn new(
-        gpu: &Gpu,
-        picture: &Arc<TitlePicture>,
-        nth: usize,
-        colors: TimelineSpace,
-    ) -> Self {
+    pub(super) fn new(gpu: &Gpu, picture: &Arc<TitlePicture>, nth: usize) -> Self {
         let (width, height) = (picture.width.max(1), picture.height.max(1));
-        let shown = match colors.is_sdr() {
-            true => picture.clone(),
-            false => Arc::new(picture.recolored(|c| sdr_picture_code(c, colors))),
-        };
         let most = gpu.device.limits().max_texture_dimension_2d;
         let mut tiles = Vec::new();
         for y in (0..height).step_by(most as usize) {
             for x in (0..width).step_by(most as usize) {
                 let size = (most.min(width - x), most.min(height - y));
-                tiles.push(LetterTile::new(gpu, &shown, (x, y), size));
+                tiles.push(LetterTile::new(gpu, picture, (x, y), size));
             }
         }
         Self {
             picture: picture.clone(),
             nth,
-            colors,
             tiles,
         }
     }
 
-    pub(super) fn place(&mut self, gpu: &Gpu, size: (u32, u32), t: &TitleOver) {
+    pub(super) fn place(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        t: &TitleOver,
+        colors: TimelineSpace,
+    ) {
         let p = &self.picture;
         let (fw, fh) = (f64::from(p.frame.0.max(1)), f64::from(p.frame.1.max(1)));
         let (sx, sy) = (f64::from(size.0) / fw, f64::from(size.1) / fh);
@@ -758,7 +752,7 @@ impl Letters {
             } else {
                 [-left / pw, -top / ph, (fw - left) / pw, (fh - top) / ph]
             };
-            let bytes = lettering_of(own, keep, f64::from(t.alpha));
+            let bytes = lettering_of(own, keep, f64::from(t.alpha), colors);
             tile.bind = Some(gpu.lettering_bind(&bytes, &tile.view));
         }
     }

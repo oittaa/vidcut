@@ -207,39 +207,16 @@ fn places(pictures: &TitlePictures, (t, (_, h), _, _): &Key, run: Option<Run>) -
         .collect()
 }
 
-impl TitlePicture {
-    pub(crate) fn recolored(&self, code: impl Fn([f64; 3]) -> [f64; 3]) -> Self {
-        let cells = self.width as usize * self.height as usize;
-        let mut cells: Vec<_> = (0..cells).map(|i| color(self, i)).collect();
-        recolored(cells.iter_mut(), code);
-        Self {
-            left: self.left,
-            top: self.top,
-            width: self.width,
-            height: self.height,
-            lift: self.lift,
-            travel: self.travel,
-            frame: self.frame,
-            float: true,
-            rgba: cells
-                .iter()
-                .flatten()
-                .flat_map(|v| v.to_le_bytes())
-                .collect(),
-        }
-    }
-}
-
-fn recolored<'a>(
-    cells: impl Iterator<Item = &'a mut [f32; 4]>,
-    code: impl Fn([f64; 3]) -> [f64; 3],
-) {
+fn recolored(cells: &mut [[f32; 4]], space: TimelineSpace) {
     let mut last = ([f32::NAN; 3], [0.0; 3]);
-    for cell in cells.filter(|c| c[3] > 0.0) {
+    for cell in cells.iter_mut().filter(|c| c[3] > 0.0) {
         let [r, g, b, a] = *cell;
         let color = [r / a, g / a, b / a];
         if color != last.0 {
-            last = (color, code(color.map(f64::from)).map(|v| v as f32));
+            last = (
+                color,
+                in_timeline(color.map(f64::from), space).map(|v| v as f32),
+            );
         }
         let [r, g, b] = last.1;
         *cell = [r * a, g * a, b * a, a];
@@ -293,7 +270,7 @@ pub(crate) fn frame(
             }
         }
         if !colors.is_sdr() {
-            recolored(row.iter_mut(), |c| in_timeline(c, *colors));
+            recolored(&mut row, *colors);
         }
         for (plane, c) in PLANES.into_iter().enumerate() {
             let start = y as usize * f.stride(plane);
