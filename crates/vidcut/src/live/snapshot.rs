@@ -59,6 +59,33 @@ pub struct PlayerSnap {
     pub glide: Option<vidcut_av::player::Glide>,
 }
 
+impl PlayerSnap {
+    fn settled(&self, now: &Self) -> bool {
+        let Self {
+            loaded,
+            muted,
+            frames,
+            playing,
+            speed,
+            hwdec,
+            error,
+            lanes,
+            position: _,
+            ready: _,
+            glide: _,
+        } = self;
+        (loaded, muted, frames, playing, speed)
+            == (
+                &now.loaded,
+                &now.muted,
+                &now.frames,
+                &now.playing,
+                &now.speed,
+            )
+            && (hwdec, error, lanes) == (&now.hwdec, &now.error, &now.lanes)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectSnap {
     pub path: PathBuf,
@@ -66,6 +93,20 @@ pub struct ProjectSnap {
     pub history: Arc<Steps>,
     pub colors: vidcut_core::model::TimelineSpace,
     pub fonts: vidcut_av::burn::FontSet,
+}
+
+impl ProjectSnap {
+    fn parts(&self) -> impl PartialEq + use<'_> {
+        let Self {
+            path,
+            project,
+            history,
+            colors,
+            fonts,
+        } = self;
+        let shared = (Arc::as_ptr(project), Arc::as_ptr(history));
+        (shared, path, colors, fonts)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,7 +500,56 @@ pub struct Snapshot {
     pub registers: Arc<RegistersSnapshot>,
 }
 
+macro_rules! unchanged {
+    ($a:ident, $b:ident, equal: [$($equal:ident),* $(,)?], shared: [$($shared:ident),* $(,)?]) => {{
+        let Snapshot {
+            $($equal,)*
+            $($shared,)*
+            project,
+            history_preview,
+            source,
+            timeline,
+            seq: _,
+            loudness: _,
+        } = $a;
+        project.as_ref().map(ProjectSnap::parts) == $b.project.as_ref().map(ProjectSnap::parts)
+            && history_preview.as_ref().map(Arc::as_ptr) == $b.history_preview.as_ref().map(Arc::as_ptr)
+            && source.settled(&$b.source)
+            && timeline.settled(&$b.timeline)
+            $(&& *$equal == $b.$equal)*
+            $(&& Arc::ptr_eq($shared, &$b.$shared))*
+    }};
+}
+
 impl Snapshot {
+    pub fn settled(&self, now: &Self) -> bool {
+        unchanged!(
+            self, now,
+            equal: [
+                pid, socket, viewer, viewer_frame, last_source, source_media, source_generator,
+                source_compound, source_loaded_timeline, timeline_open_seq, source_timeline,
+                playheads, multi_marks, multi_alone, multicam, angle_tracks, multicam_grid,
+                multicam_page, selection, pool, clipboard, copied_clip, key_clipboard,
+                automation_clipboard, node_clipboard, grade_clipboard, window_clipboard,
+                proxy_dir, still_dir, powergrades_dir, audio_scrubbing, playback_post_roll,
+                shuttle_audio, shuttle_ramp, shuttle_step, loudness_absolute, looping,
+                fast_review, video_only, audio_only, edit_only_rev, source_controls,
+                source_controls_rev, stats, timecode_display, timer1_origin, guides, scopes,
+                luts_read, show_upscale, decompose_on_edit, create_tracks_on_edit,
+                automation_glide_ms, fast_nudge_frames, pre_roll_secs, post_roll_secs,
+                show_playhead_shadow, pre_playhead_shadow_frames, post_playhead_shadow_frames,
+                trim_editor_single_viewer, prioritize_in_out_paste, switching_clips,
+                show_thumbnails, disable_thumbnail_refresh, index_layout, preview_error,
+                layout_locked, active_layout, layout_prefs_rev, flash,
+            ],
+            shared: [
+                source_grid, tape, notices, thumbs, missing, transcribed, fillers,
+                lost_proxies, render_cache, powergrades, waveforms, jobs, favorite_effects,
+                lut_folders, luts, bindings, index_layouts, theme, registers,
+            ]
+        )
+    }
+
     pub fn player(&self, id: PlayerId) -> &PlayerSnap {
         match id {
             PlayerId::Source => &self.source,

@@ -74,7 +74,7 @@ pub fn notes() -> Option<Notes> {
     NOTES.with(|slot| slot.borrow().clone())
 }
 
-pub(crate) fn note(note: Note) {
+pub fn note(note: Note) {
     if let Some(notes) = notes() {
         notes(note);
     }

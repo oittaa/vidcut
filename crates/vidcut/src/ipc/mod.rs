@@ -46,7 +46,6 @@ pub fn run(
                         "stage": p.stage, "elapsed": p.elapsed.as_secs_f64(),
                     }))
                 },
-                planned: None,
             },
         ),
         Route::Instance(instance) => {

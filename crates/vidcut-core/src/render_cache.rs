@@ -11,7 +11,7 @@ use crate::model::{
     Upscale, Upscaler,
 };
 use crate::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
-use crate::render::{CacheFrames, Image, Placed, RenderPlan, Shape, VideoPiece};
+use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
 
 pub type Key = [u8; 16];
 
@@ -481,6 +481,16 @@ fn layered(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<V
     out
 }
 
+pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
+    let mut part = piece.part(from, frames);
+    plain(
+        &mut part,
+        &|_, path| path.to_string_lossy().into_owned(),
+        false,
+    );
+    serde_json::to_vec(&part).unwrap_or_default()
+}
+
 fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) {
     match piece {
         VideoPiece::Source {
@@ -496,7 +506,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             *path = PathBuf::new();
             *cache = ClipCache::Auto;
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
             if let Some(lut) = input_lut {
                 *lut = PathBuf::from(crate::cube::stamp(lut));
             }
@@ -509,7 +519,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             placed, excluded, ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
         }
         VideoPiece::Flat {
             pieces,
@@ -518,7 +528,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
             let mut inner = pieces.to_vec();
             inner.iter_mut().for_each(|p| plain(p, name, one));
             *pieces = inner.into();
@@ -532,7 +542,10 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
     }
 }
 
-fn plain_placed(p: &mut Placed, one: bool) {
+fn plain_placed(p: &mut Placed, name: &dyn Fn(&str, &Path) -> String, one: bool) {
+    for piece in p.mattes.iter_mut().flat_map(MatteFile::pieces_mut) {
+        plain(piece, name, false);
+    }
     match p
         .picture
         .composition
@@ -547,7 +560,8 @@ fn plain_placed(p: &mut Placed, one: bool) {
         None => p.clip.clear(),
     }
     p.hold(one);
-    if p.ready {
+    let follows = !one && (p.follow.is_some() || !p.effect_follows.is_empty());
+    if p.ready && !follows {
         p.start = 0;
     }
     let moves = p.picture.effects.iter().any(Effect::moves_by_itself)
@@ -560,7 +574,7 @@ fn plain_placed(p: &mut Placed, one: bool) {
             .composition
             .as_ref()
             .is_some_and(|c| c.moves_by_itself());
-    if !moves {
+    if !moves && !follows {
         p.frame = 0;
     }
     p.picture

@@ -562,9 +562,15 @@ impl Workspace {
         panel: egui::Panel,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
+        let index = !self.edit_page.dual && self.edit_page.shows(EditLeft::Index);
         let rect = panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
+                theme::decorated(ui, Deco::Card, |ui| match id {
+                    "edit-mixer" => add(self, ui),
+                    "edit-library" => self.kept(ui, id, (), add),
+                    "edit-media" if !index => self.kept(ui, id, (), add),
+                    _ => self.kept(ui, id, self.positions(), add),
+                })
             })
             .response
             .rect;
@@ -710,6 +716,7 @@ impl Workspace {
     }
 
     fn edit_viewers(&mut self, ui: &mut egui::Ui) {
+        profiling::function_scope!();
         self.overlay_area = None;
         self.source_viewer_area = None;
         if !self.two_viewers()
@@ -742,6 +749,7 @@ impl Workspace {
     }
 
     fn idle_viewer(&mut self, ui: &mut egui::Ui, mode: ViewerMode, rect: Rect) {
+        profiling::function_scope!();
         let real = self.snap.clone();
         let typing = (self.timecode.take(), self.duration_text.take());
         self.snap = Arc::new(crate::live::Snapshot {

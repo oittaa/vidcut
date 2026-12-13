@@ -215,6 +215,7 @@ impl App {
             );
         }
         let mut ws = Workspace::new(handle);
+        ws.dress(&cc.egui_ctx);
         ws.screens = Some(super::cells::Screens::new(&render, viewer.gpu()));
         ws.timeline.board = super::timeline::Board::on(&render);
         let info = render.adapter.get_info();
@@ -251,6 +252,7 @@ impl eframe::App for App {
         let hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
         self.port.hidden.store(hidden, Ordering::Relaxed);
         for task in self.port.take() {
+            self.ws.kept.stir();
             match task {
                 UiTask::CaptureWindow(done) => {
                     let capturing = Capturing::start(&self.captures);

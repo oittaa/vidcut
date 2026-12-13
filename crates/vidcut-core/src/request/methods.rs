@@ -8336,7 +8336,8 @@ pub enum Request {
     #[serde(rename = "jobs.resume")]
     JobsResume { job: String },
     /// Rewind a running or paused single-file export job to `to` and re-render
-    /// from there using the current timeline.
+    /// from there using the current timeline. It goes back further when an
+    /// earlier picture changed.
     #[serde(rename = "jobs.rewind")]
     JobsRewind { job: String, to: TimeSpec },
     /// Wait until a job ends (or `timeout` seconds pass) and return it.

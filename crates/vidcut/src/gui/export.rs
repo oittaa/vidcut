@@ -3223,6 +3223,9 @@ fn detail_rows(j: &JobInfo, rate: Option<f64>) -> Vec<(&'static str, String)> {
             ),
         ));
     }
+    if let Some(why) = &d.not_rewound {
+        rows.push(("Not Rewound", why.clone()));
+    }
     if let Some(fps) = d.fps {
         rows.push((
             "Speed",

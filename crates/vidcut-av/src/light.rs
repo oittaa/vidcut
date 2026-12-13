@@ -12,6 +12,7 @@ use vidcut_core::time::Rational;
 
 use crate::decode::{Input, VideoReader};
 use crate::error::{Error, Result};
+use crate::export::RenderControl;
 use crate::ffmpeg::{format, frame};
 
 pub const PERCENTAGES: [u8; 9] = [1, 5, 10, 25, 50, 75, 90, 95, 99];
@@ -845,7 +846,7 @@ enum Taken {
 fn measure(
     span: &Span,
     decoder: Option<&crate::hw::GpuDecoder>,
-    cancel: Option<&AtomicBool>,
+    control: Option<&RenderControl>,
     progress: &mut dyn FnMut(f64),
 ) -> Result<(Vec<(f64, FrameLight)>, bool)> {
     crate::init();
@@ -869,8 +870,8 @@ fn measure(
         |give| {
             let mut gpu = OnGpu::default();
             while let Some(f) = reader.next_frame()? {
-                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                    return Err(Error::Invalid(crate::export::CANCELLED.into()));
+                if let Some(c) = control {
+                    c.wait_if_paused()?;
                 }
                 let t = f.pts().unwrap_or(0) as f64 * tick;
                 let taken = match gpu.read(&f) {
@@ -1106,7 +1107,7 @@ impl Lights {
         span: &Span,
         measure_now: bool,
         decoder: Option<&crate::hw::GpuDecoder>,
-        cancel: Option<&AtomicBool>,
+        control: Option<&RenderControl>,
         progress: &mut dyn FnMut(f64),
     ) -> Result<Option<Arc<LightAnalysis>>> {
         let origin = origin(&span.input, span.color_space);
@@ -1126,7 +1127,7 @@ impl Lights {
         if !measure_now {
             return Ok(None);
         }
-        let (frames, ended) = measure(span, decoder, cancel, progress)?;
+        let (frames, ended) = measure(span, decoder, control, progress)?;
         let to = if ended { f64::INFINITY } else { span.to };
         let mut a = known.map(|a| (*a).clone()).unwrap_or_default();
         a.add(span.from, to, frames);
@@ -1144,13 +1145,13 @@ impl Lights {
         fps: Rational,
         measure_now: bool,
         decoder: Option<&crate::hw::GpuDecoder>,
-        cancel: Option<&AtomicBool>,
+        control: Option<&RenderControl>,
         progress: &mut dyn FnMut(f64),
     ) -> Result<Option<LightLevel>> {
         let Some(span) = Span::of(piece, fps) else {
             return Ok(None);
         };
-        let a = self.analysis(&span, measure_now, decoder, cancel, progress)?;
+        let a = self.analysis(&span, measure_now, decoder, control, progress)?;
         Ok(a.and_then(|a| a.level(sampled(piece, fps))))
     }
 }

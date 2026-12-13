@@ -12,6 +12,7 @@ struct ControlState {
     rewind_to: Option<i64>,
 }
 
+#[derive(Default)]
 pub struct RenderControl {
     cancel: Arc<AtomicBool>,
     state: Mutex<ControlState>,
@@ -25,10 +26,6 @@ impl RenderControl {
             state: Mutex::new(ControlState::default()),
             wake: Condvar::new(),
         })
-    }
-
-    pub fn cancel_flag(&self) -> &AtomicBool {
-        &self.cancel
     }
 
     pub fn cancel(&self) {
@@ -132,6 +129,11 @@ impl RenderControl {
             return Err(Error::Invalid(super::CANCELLED.into()));
         }
         Ok(())
+    }
+
+    pub fn rewound(&self) -> Result<Option<i64>> {
+        self.wait_if_paused()?;
+        Ok(self.take_rewind())
     }
 }
 

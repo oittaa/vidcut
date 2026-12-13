@@ -2076,7 +2076,7 @@ pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
 
 pub struct Measuring<'a> {
     pub decoder: Option<&'a vidcut_av::hw::GpuDecoder>,
-    pub cancel: &'a AtomicBool,
+    pub control: &'a engine::RenderControl,
     pub progress: &'a mut dyn FnMut(f64),
 }
 
@@ -2198,7 +2198,7 @@ fn measure_outputs(
                     available,
                     m.decoder,
                     subtitles,
-                    m.cancel,
+                    m.control,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
                 .map_err(|e| match engine::is_cancelled(&e) {
@@ -2223,7 +2223,7 @@ fn measure_outputs(
                     available,
                     m.decoder,
                     subtitles,
-                    m.cancel,
+                    m.control,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
                 .map_err(|e| match engine::is_cancelled(&e) {
@@ -2482,7 +2482,7 @@ fn measure_spans(todo: &[Span], lights: &Lights, m: &mut Measuring<'_>) -> Resul
     let mut done = 0.0;
     for s in todo {
         let w = weight(s);
-        let measured = lights.analysis(s, true, m.decoder, Some(m.cancel), &mut |share| {
+        let measured = lights.analysis(s, true, m.decoder, Some(m.control), &mut |share| {
             (m.progress)((done + share * w) / total)
         });
         if let Err(e) = measured
@@ -3007,42 +3007,15 @@ pub fn run(
     prepared: &Prepared,
     available: &Availability,
     decoder: Option<&vidcut_av::hw::GpuDecoder>,
-    cancel: &AtomicBool,
+    control: &engine::RenderControl,
+    mut unfinished: Option<Box<engine::Unfinished>>,
     completed: &mut Vec<String>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
-) -> Result<Vec<Report>> {
-    run_controlled(
-        prepared, available, decoder, cancel, None, None, completed, progress,
-    )
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-pub fn run_controlled(
-    prepared: &Prepared,
-    available: &Availability,
-    decoder: Option<&vidcut_av::hw::GpuDecoder>,
-    cancel: &AtomicBool,
-    control: Option<&vidcut_av::export::RenderControl>,
-    mut reload: Option<
-        &mut dyn FnMut() -> std::result::Result<(RenderPlan, engine::subtitles::Subtitles), String>,
-    >,
-    completed: &mut Vec<String>,
-    progress: &mut dyn FnMut(usize, &Path, Progress),
-) -> Result<Vec<Report>> {
+) -> Result<engine::Ran> {
     check(prepared, available)?;
     let mut reports = Vec::new();
     let mut done = 0usize;
-    let can_reload = prepared.outputs.len() == 1;
     for (i, o) in prepared.outputs.iter().enumerate() {
-        if let Some(ctrl) = control {
-            ctrl.wait_if_paused().map_err(|e| {
-                if engine::is_cancelled(&e) {
-                    Error::new(ErrorCode::Cancelled, "export cancelled")
-                } else {
-                    av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
-                }
-            })?;
-        }
         let paths = std::iter::once(&o.path).chain(o.more.iter().map(|m| &m.path));
         for dir in paths.filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty())) {
             std::fs::create_dir_all(dir)
@@ -3059,38 +3032,23 @@ pub fn run_controlled(
                 hdr10plus_shots: m.hdr10plus_shots.clone(),
             })
             .collect();
-        let outcome = if let Some(ctrl) = control {
-            engine::run_controlled(
-                &o.plan,
-                &o.settings,
-                &o.path,
-                o.numbering.clone(),
-                o.hdr10plus_shots.as_deref(),
-                &more,
-                available,
-                decoder,
-                &o.subtitles,
-                ctrl,
-                if can_reload { reload.take() } else { None },
-                &mut |pr| progress(i, &o.written(), pr),
-            )
-        } else {
-            engine::run_decoding_on_with_shots(
-                &o.plan,
-                &o.settings,
-                &o.path,
-                o.numbering.clone(),
-                o.hdr10plus_shots.as_deref(),
-                &more,
-                available,
-                decoder,
-                &o.subtitles,
-                cancel,
-                &mut |pr| progress(i, &o.written(), pr),
-            )
-        };
+        let outcome = engine::run_controlled(
+            &o.plan,
+            &o.settings,
+            &o.path,
+            o.numbering.clone(),
+            o.hdr10plus_shots.as_deref(),
+            &more,
+            available,
+            decoder,
+            &o.subtitles,
+            control,
+            unfinished.take(),
+            &mut |pr| progress(i, &o.written(), pr),
+        );
         let made = match outcome {
-            Ok(made) => made,
+            Ok(engine::Ran::Done(made)) => made,
+            Ok(back) => return Ok(back),
             Err(e) => {
                 *completed = completed_clips(prepared, done);
                 return Err(if engine::is_cancelled(&e) {
@@ -3112,7 +3070,7 @@ pub fn run_controlled(
         }
     }
     *completed = completed_clips(prepared, done);
-    Ok(reports)
+    Ok(engine::Ran::Done(reports))
 }
 
 fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
@@ -3129,7 +3087,7 @@ fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
     Ok(())
 }
 
-fn from_av(e: vidcut_av::error::Error) -> Error {
+pub fn from_av(e: vidcut_av::error::Error) -> Error {
     if vidcut_av::export::is_cancelled(&e) {
         Error::new(ErrorCode::Cancelled, "cancelled")
     } else {
