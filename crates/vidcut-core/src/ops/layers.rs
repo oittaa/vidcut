@@ -578,6 +578,7 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
                 | Request::EditOverwrite { .. }
                 | Request::TimelineSet { .. }
                 | Request::CompoundOpen { .. }
+                | Request::TimelineImport { .. }
         )
     {
         return Ok(None);

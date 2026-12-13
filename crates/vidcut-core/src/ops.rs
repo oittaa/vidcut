@@ -64,6 +64,7 @@ use serde_json::json;
 pub use source_overwrite::{
     Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
 };
+pub(crate) use tracks::retain_tracks;
 pub use tracks::{
     TrackProps, add_track, denoise_latency_samples, last_of_kind, move_track, remove_track,
     set_track, track_latency_samples,

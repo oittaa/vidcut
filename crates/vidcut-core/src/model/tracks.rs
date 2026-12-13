@@ -348,6 +348,10 @@ impl<'a> TrackView<'a> {
         self.rows().flatten()
     }
 
+    pub fn clip_count(self) -> usize {
+        self.rows().map(|r| r.len()).sum()
+    }
+
     pub fn has_clips(self) -> bool {
         self.rows().any(|r| !r.is_empty())
     }

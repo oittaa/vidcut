@@ -1594,7 +1594,7 @@ fn chosen_clips(
     }
     for id in &params.clips {
         let c = p
-            .clip(id)
+            .any_clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         if c.start >= range.1 || c.end() <= range.0 {
             return Err(Error::invalid(format!(
@@ -1785,8 +1785,8 @@ pub fn prepare(
                     (Some((kind, n, _)), Some(base)) => {
                         let mut one = base.clone();
                         grade_versions::rendered_with(&mut one, &id, (*kind, *n))?;
-                        let on =
-                            (one.clip(&id)).is_some_and(|c| grade_versions::is_flat(&one, c, flat));
+                        let on = (one.any_clip(&id))
+                            .is_some_and(|c| grade_versions::is_flat(&one, c, flat));
                         grade_versions::flat_passed(&mut one, flat);
                         (std::borrow::Cow::Owned(one), on)
                     }

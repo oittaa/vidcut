@@ -330,14 +330,12 @@ pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
 }
 
 pub fn rendered_with(p: &mut Project, id: &str, (kind, n): (VersionKind, usize)) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    let v = p.tracks.at(ti).clips[ci]
-        .versions
-        .clone()
-        .unwrap_or_else(lone);
+    let c = (p.any_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let v = c.versions.clone().unwrap_or_else(lone);
     if kind_of(&v) == kind && v.current == n {
         return Ok(());
     }
+    p.tracks.heads_mut().for_each(|t| t.locked = false);
     load(p, &[id.to_string()], n, Some(kind))
 }
 

@@ -193,7 +193,7 @@ pub fn query(
                 .iter()
                 .map(|t| {
                     let mut v = json!({
-                        "id": t.id, "kind": t.kind, "clips": t.every_clip().count(),
+                        "id": t.id, "kind": t.kind, "clips": t.clip_count(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
                         "volume_db": t.volume_db, "sync_lock": t.sync_lock,
                         "auto_select": t.auto_select,

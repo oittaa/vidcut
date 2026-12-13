@@ -365,6 +365,14 @@ pub(super) fn imported_compound_name(
         .to_string()
 }
 
+fn with_new_ids(p: &mut Project, markers: &[Marker]) -> Vec<Marker> {
+    let new = |k: &Marker| Marker {
+        id: p.alloc_marker_id(),
+        ..k.clone()
+    };
+    markers.iter().map(new).collect()
+}
+
 pub(super) fn register_imported_compound(
     p: &mut Project,
     c: &otio::ImportedClip,
@@ -395,6 +403,7 @@ pub(super) fn register_imported_compound(
         return id;
     }
     let id = p.alloc_compound_id();
+    let markers = with_new_ids(p, &ic.markers);
     p.compounds.push(Compound {
         id: id.clone(),
         name: imported_compound_name(c, ic),
@@ -407,7 +416,7 @@ pub(super) fn register_imported_compound(
         frames,
         tracks: crate::model::Tracks::default(),
         marks: Marks::default(),
-        markers: ic.markers.clone(),
+        markers,
         kept_otio: Some(ic.stack.clone()),
         multicam: ic.angle.is_some(),
         multicam_audio: ic.multicam_audio,
@@ -992,6 +1001,9 @@ pub(super) fn unpack_compound(
             warnings,
         )
     });
+    if !k.multicam {
+        ops::retain_tracks(&mut inner, |t| t.has_clips());
+    }
     p.media = std::mem::take(&mut inner.media);
     p.compounds = std::mem::take(&mut inner.compounds);
     p.next_id = inner.next_id;
@@ -1001,8 +1013,7 @@ pub(super) fn unpack_compound(
         .every_clip()
         .filter_map(|c| c.compound.clone())
         .collect();
-    let mut tracks = std::mem::take(&mut inner.tracks);
-    tracks.retain(|tr| k.multicam || tr.has_clips());
+    let tracks = std::mem::take(&mut inner.tracks);
     let inner_end = ops::compound::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
@@ -1629,12 +1640,7 @@ pub(super) fn join_pool(
                 ops::add_bin(p, &bin)?;
                 first_video_sets_format(p, &m.info);
                 let id = p.alloc_media_id();
-                let markers = (m.markers.iter())
-                    .map(|k| Marker {
-                        id: p.alloc_marker_id(),
-                        ..k.clone()
-                    })
-                    .collect();
+                let markers = with_new_ids(p, &m.markers);
                 let no = p.media.push(Media {
                     id: id.clone(),
                     markers,

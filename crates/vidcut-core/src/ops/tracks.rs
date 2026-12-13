@@ -110,22 +110,22 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     if t.locked {
         return Err(Error::invalid(format!("track {id} is locked")));
     }
-    let held = t.every_clip().count();
+    let held = t.clip_count();
     if held > 0 && !force {
         return Err(Error::invalid(format!(
             "{id} has {held} clip(s); pass force to delete them too"
         )));
     }
+    retain_tracks(p, |t| t.id != id);
+    Ok(())
+}
+
+pub(crate) fn retain_tracks(p: &mut Project, keep: impl Fn(TrackView<'_>) -> bool) {
+    p.tracks.retain(keep);
     let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
-    p.tracks.remove(ti);
     renumber(p);
-    let names: std::collections::HashMap<String, String> = before
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| *i != ti)
-        .map(|(_, id)| id)
-        .zip(p.tracks.iter().map(|t| t.id.clone()))
-        .collect();
+    let now = p.tracks.iter().map(|t| t.id.clone());
+    let names: std::collections::HashMap<String, String> = before.into_iter().zip(now).collect();
     if p.compound_path.is_empty()
         && let Some(tl) = p.timeline_mut()
         && let Some(mon) = tl.monitor.as_deref()
@@ -135,7 +135,6 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     }
     crate::duck::renamed(p, &names);
     crate::dynamics::renamed(p, &names);
-    Ok(())
 }
 
 pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
