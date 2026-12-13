@@ -431,12 +431,6 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
     }
 }
 
-fn sized(what: &str, (width, height): (u32, u32), v: &mut Vec<String>) {
-    if crate::model::timeline_size(width, height) != (width, height) {
-        v.push(format!("{what} is {width}x{height}"));
-    }
-}
-
 fn apart_from_clips<'a>(p: &'a Project, ids: &mut HashSet<&'a str>, v: &mut Vec<String>) {
     let layers = &p.settings.node_stack_layers;
     let most = crate::ops::grade::NODE_STACK_LAYERS;
@@ -448,7 +442,6 @@ fn apart_from_clips<'a>(p: &'a Project, ids: &mut HashSet<&'a str>, v: &mut Vec<
     if p.settings.apply_keys == crate::model::ApplyKeys::CurrentFrame {
         v.push("apply_keys is `none`, `source_timecode` or `start_frames`".into());
     }
-    sized("the project", (p.settings.width, p.settings.height), v);
     let preserved = crate::ops::grade::PRESERVED_NODES;
     if p.settings.preserve_nodes > preserved {
         v.push(format!("preserve_nodes is from 0 to {preserved}"));
@@ -946,7 +939,9 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             if o.drop_frame && !o.fps.has_drop_frame() {
                 v.push(format!("timeline {} counts drop-frame at {}", t.id, o.fps));
             }
-            sized(&format!("timeline {}", t.id), (o.width, o.height), v);
+            if crate::model::timeline_size(o.width, o.height) != (o.width, o.height) {
+                v.push(format!("timeline {} is {}x{}", t.id, o.width, o.height));
+            }
         }
         if let Some(r) = &t.offline_ref
             && p.media(&r.media).is_none()
