@@ -244,6 +244,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A drop in the empty area above the top video track, or below the bottom audio track, makes a new track (p. 891).
   - Several clips from the Media Pool go in one after another, in the sort order of the Media Pool. Each clip has its own In and Out (p. 892).
   - Alt with the drag puts in only the picture. Shift puts in only the sound (p. 893).
+  - vidcut: of several clips, one without that part is left out.
   - Ctrl+Shift with the drag inserts at the drop point. The clips after it move right (p. 893).
   - vidcut: the insert opens the tracks as Insert (F9) does (§7.2).
   - A clip with picture and sound dropped on an audio track: the sound goes on that track. The picture goes on the video track with the same number. A missing video track is made.
