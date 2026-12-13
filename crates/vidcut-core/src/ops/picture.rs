@@ -89,12 +89,12 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
         input_sizing,
         ..p.clone()
     };
-    Ok((!out.is_usual()).then(|| Shared::new(out)))
+    Ok(out.stored())
 }
 
-pub fn ungraded_usual(mut p: Picture, frame: [f64; 2]) -> Option<Picture> {
+pub fn ungraded_usual(mut p: Picture, frame: [f64; 2]) -> Option<Shared<Picture>> {
     p.grade = p.grade.filter(|g| !g.is_usual(frame));
-    (!p.is_usual()).then_some(p)
+    p.stored()
 }
 
 fn within(v: Option<f64>, (low, high): (f64, f64), why: &str) -> Result<()> {
@@ -2685,6 +2685,7 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
         let kept = match tool {
             Some(t) => cleared(&old, t),
             None => Picture {
+                rate: old.rate,
                 effects: old.effects.clone(),
                 composition: old.composition.clone(),
                 grade: old.grade.clone(),
@@ -2694,7 +2695,7 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
                 ..Picture::default()
             },
         };
-        c.picture = (!kept.is_usual()).then(|| Shared::new(kept));
+        c.picture = kept.stored();
     }
     Ok(())
 }
@@ -2725,6 +2726,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             scaling: old.scaling,
             resize_filter: old.resize_filter,
             stabilization: old.stabilization,
+            rate: old.rate,
             input_sizing: old.input_sizing,
             follow: old.follow,
             ..Picture::default()

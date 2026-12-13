@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::edited;
+use crate::edited::{self, Held};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale};
 
@@ -494,6 +494,10 @@ impl TimelineSettings {
             scaling: s.scaling,
             resize_filter: s.resize_filter,
         }
+    }
+
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        (self.width, self.height) = timeline_size(width, height);
     }
 
     pub fn counts_drop_frame(&self) -> bool {
@@ -1006,10 +1010,14 @@ impl Settings {
             s.auto_format = false;
         }
         if let Some((w, h)) = size {
-            (s.width, s.height) = timeline_size(w, h);
-            s.auto_format = false;
+            s.set_size(w, h);
         }
         Ok(s)
+    }
+
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        (self.width, self.height) = timeline_size(width, height);
+        self.auto_format = false;
     }
 
     pub fn set_drop_frame(&mut self, on: bool) -> crate::error::Result<()> {
@@ -1083,6 +1091,23 @@ pub fn timeline_size(width: u32, height: u32) -> (u32, u32) {
     } else {
         (width, height)
     }
+}
+
+pub fn timeline_size_for(video: (u32, u32)) -> (u32, u32) {
+    let (least, most) = TIMELINE_SIDE;
+    let (short, long) = (video.0.min(video.1), video.0.max(video.1));
+    let scale = if short < least {
+        f64::from(least) / f64::from(short)
+    } else if long > most {
+        f64::from(most) / f64::from(long)
+    } else {
+        return video;
+    };
+    let scaled = |side: u32| {
+        let even = (f64::from(side) * scale / 2.0).round() * 2.0;
+        (even as u32).clamp(least, most)
+    };
+    (scaled(video.0), scaled(video.1))
 }
 
 pub const PROXY_LONGEST: u32 = 960;
@@ -1571,6 +1596,26 @@ impl Project {
 
     pub fn fps(&self) -> Rational {
         self.format().fps
+    }
+
+    pub fn sets(&self) -> impl Iterator<Item = (&Tracks, Rational)> {
+        edited::tracks(self).map(|(held, tracks)| (tracks, edited::rate(self, held)))
+    }
+
+    pub fn change_clips(
+        &mut self,
+        pick: impl Fn(&Clip, Rational) -> bool,
+        mut change: impl FnMut(&mut Clip, Rational),
+    ) {
+        let picked: Vec<(Held, Rational)> = (edited::tracks(self))
+            .map(|(held, tracks)| (held, tracks, edited::rate(self, held)))
+            .filter(|(_, tracks, fps)| tracks.every_clip().any(|c| pick(c, *fps)))
+            .map(|(held, _, fps)| (held, fps))
+            .collect();
+        for (held, fps) in picked {
+            let tracks = edited::tracks_mut(self, held);
+            tracks.each_clip(|c| pick(c, fps), |c| change(c, fps));
+        }
     }
 
     pub fn width(&self) -> u32 {

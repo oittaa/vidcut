@@ -622,9 +622,7 @@ impl Cue {
     }
 
     pub fn move_keys(&mut self, by: i64) {
-        if let Some(picture) = self.picture.as_mut() {
-            picture.retarget(|f| f + by);
-        }
+        self.renumber(&crate::renumber::Moved(by));
     }
 }
 

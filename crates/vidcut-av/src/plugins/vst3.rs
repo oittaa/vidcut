@@ -11,6 +11,8 @@ use vidcut_core::plugins::{
     PluginInfo, PluginParamInfo, canonical_hex_to_tuid, tuid_to_canonical_hex,
 };
 
+use super::instance::{Abi, Planes, Ports, Setup, Told};
+use super::native_ui::NativeEditor;
 use crate::error::{Error, Result};
 
 #[cfg(windows)]
@@ -86,6 +88,7 @@ const IID_IEDIT_CONTROLLER: Tuid = iid(0xDCD7_BBE3, 0x7742_448D, 0xA874_AACC, 0x
 const IID_ICONNECTION_POINT: Tuid = iid(0x70A4_156F, 0x6E6E_4026, 0x9891_48BF, 0xAA60_D8D1);
 const IID_IHOST_APPLICATION: Tuid = iid(0x58E5_95CC, 0xDB2D_4969, 0x8B6A_AF8C, 0x36A6_64E5);
 const IID_ICOMPONENT_HANDLER: Tuid = iid(0x93A0_BEA3, 0x0BD0_45DB, 0x8E89_0B0C, 0xC1E4_6AC6);
+const IID_ICOMPONENT_HANDLER2: Tuid = iid(0xF040_B4B3, 0xA360_45EC, 0xABCD_C045, 0xB4D5_A2CC);
 const IID_IBSTREAM: Tuid = iid(0xC3BF_6EA2, 0x3099_4EF5, 0x9B6B_F990, 0x1EE3_3E9B);
 const IID_IPARAMETER_CHANGES: Tuid = iid(0xA477_9663, 0x0BB6_4A56, 0xB443_84A8, 0x466F_EB9D);
 const IID_IPARAM_VALUE_QUEUE: Tuid = iid(0x0126_3A18, 0xED07_4F6F, 0x98C9_D356, 0x4686_F9FD);
@@ -100,6 +103,15 @@ const K_SAMPLE32: i32 = 0;
 const K_IS_READ_ONLY: i32 = 1 << 1;
 const K_IS_HIDDEN: i32 = 1 << 4;
 const K_IS_BYPASS: i32 = 1 << 16;
+const K_RELOAD_COMPONENT: i32 = 1 << 0;
+const K_IO_CHANGED: i32 = 1 << 1;
+const K_PARAM_VALUES_CHANGED: i32 = 1 << 2;
+const K_LATENCY_CHANGED: i32 = 1 << 3;
+const K_PARAM_TITLES_CHANGED: i32 = 1 << 4;
+const K_PLAYING: u32 = 1 << 1;
+const K_TEMPO_VALID: u32 = 1 << 10;
+const K_TIME_SIG_VALID: u32 = 1 << 13;
+const K_CONT_TIME_VALID: u32 = 1 << 17;
 const K_IB_SEEK_SET: i32 = 0;
 const K_IB_SEEK_CUR: i32 = 1;
 const K_IB_SEEK_END: i32 = 2;
@@ -360,6 +372,15 @@ struct IComponentHandlerVtbl {
 }
 
 #[repr(C)]
+struct IComponentHandler2Vtbl {
+    base: FUnknownVtbl,
+    set_dirty: unsafe extern "system" fn(*mut c_void, u8) -> TResult,
+    request_open_editor: unsafe extern "system" fn(*mut c_void, *const c_char) -> TResult,
+    start_group_edit: unsafe extern "system" fn(*mut c_void) -> TResult,
+    finish_group_edit: unsafe extern "system" fn(*mut c_void) -> TResult,
+}
+
+#[repr(C)]
 struct IBStreamVtbl {
     base: FUnknownVtbl,
     read: unsafe extern "system" fn(*mut c_void, *mut c_void, i32, *mut i32) -> TResult,
@@ -515,17 +536,12 @@ unsafe extern "system" fn host_app_create_instance(
     K_NOT_IMPLEMENTED
 }
 
-#[derive(Default)]
-pub(crate) struct HandlerInbox {
-    pub(crate) edits: Vec<(u32, f64)>,
-    pub(crate) restarted: bool,
-}
-
 #[repr(C)]
 struct ComponentHandler {
     vtbl: *const IComponentHandlerVtbl,
+    vtbl2: *const IComponentHandler2Vtbl,
     refs: AtomicU32,
-    inbox: Arc<Mutex<HandlerInbox>>,
+    inbox: Arc<Mutex<Told>>,
 }
 
 static HANDLER_VTBL: IComponentHandlerVtbl = IComponentHandlerVtbl {
@@ -540,10 +556,23 @@ static HANDLER_VTBL: IComponentHandlerVtbl = IComponentHandlerVtbl {
     restart_component: handler_restart_component,
 };
 
+static HANDLER2_VTBL: IComponentHandler2Vtbl = IComponentHandler2Vtbl {
+    base: FUnknownVtbl {
+        query_interface: handler2_qi,
+        add_ref: handler2_add_ref,
+        release: handler2_release,
+    },
+    set_dirty: handler2_set_dirty,
+    request_open_editor: handler2_request_open_editor,
+    start_group_edit: handler2_group_edit,
+    finish_group_edit: handler2_group_edit,
+};
+
 impl ComponentHandler {
-    fn new(inbox: Arc<Mutex<HandlerInbox>>) -> *mut ComponentHandler {
+    fn new(inbox: Arc<Mutex<Told>>) -> *mut ComponentHandler {
         Box::into_raw(Box::new(Self {
             vtbl: &HANDLER_VTBL,
+            vtbl2: &HANDLER2_VTBL,
             refs: AtomicU32::new(1),
             inbox,
         }))
@@ -565,6 +594,13 @@ unsafe extern "system" fn handler_qi(
         unsafe {
             handler_add_ref(this);
             *obj = this;
+        }
+        K_RESULT_OK
+    } else if target == IID_ICOMPONENT_HANDLER2 {
+        // SAFETY: `this` is a live `ComponentHandler` and `obj` is valid.
+        unsafe {
+            handler_add_ref(this);
+            *obj = (&raw mut (*(this as *mut ComponentHandler)).vtbl2).cast();
         }
         K_RESULT_OK
     } else {
@@ -608,12 +644,59 @@ unsafe extern "system" fn handler_end_edit(_this: *mut c_void, _id: u32) -> TRes
     K_RESULT_OK
 }
 
-unsafe extern "system" fn handler_restart_component(this: *mut c_void, _flags: i32) -> TResult {
+unsafe extern "system" fn handler_restart_component(this: *mut c_void, flags: i32) -> TResult {
     // SAFETY: `this` is a live `ComponentHandler`.
     let h = unsafe { &*(this as *const ComponentHandler) };
     if let Ok(mut inbox) = h.inbox.lock() {
-        inbox.restarted = true;
+        let told = |flag: i32| flags & flag != 0;
+        inbox.restart |= told(K_RELOAD_COMPONENT | K_IO_CHANGED | K_LATENCY_CHANGED);
+        inbox.params |= told(K_RELOAD_COMPONENT | K_PARAM_TITLES_CHANGED);
+        inbox.values |= told(K_PARAM_VALUES_CHANGED);
     }
+    K_RESULT_OK
+}
+
+unsafe fn handler_of(this2: *mut c_void) -> *mut c_void {
+    // SAFETY: `this2` points to the `vtbl2` field of a live `ComponentHandler`.
+    unsafe { this2.byte_sub(std::mem::offset_of!(ComponentHandler, vtbl2)) }
+}
+
+unsafe extern "system" fn handler2_qi(
+    this2: *mut c_void,
+    iid_ptr: *const Tuid,
+    obj: *mut *mut c_void,
+) -> TResult {
+    // SAFETY: `this2` is the second interface of a live `ComponentHandler`.
+    unsafe { handler_qi(handler_of(this2), iid_ptr, obj) }
+}
+
+unsafe extern "system" fn handler2_add_ref(this2: *mut c_void) -> u32 {
+    // SAFETY: `this2` is the second interface of a live `ComponentHandler`.
+    unsafe { handler_add_ref(handler_of(this2)) }
+}
+
+unsafe extern "system" fn handler2_release(this2: *mut c_void) -> u32 {
+    // SAFETY: `this2` is the second interface of a live `ComponentHandler`.
+    unsafe { handler_release(handler_of(this2)) }
+}
+
+unsafe extern "system" fn handler2_set_dirty(this2: *mut c_void, dirty: u8) -> TResult {
+    // SAFETY: `this2` is the second interface of a live `ComponentHandler`.
+    let h = unsafe { &*(handler_of(this2) as *const ComponentHandler) };
+    if let Ok(mut inbox) = h.inbox.lock() {
+        inbox.state |= dirty != 0;
+    }
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn handler2_request_open_editor(
+    _this2: *mut c_void,
+    _name: *const c_char,
+) -> TResult {
+    K_NOT_IMPLEMENTED
+}
+
+unsafe extern "system" fn handler2_group_edit(_this2: *mut c_void) -> TResult {
     K_RESULT_OK
 }
 
@@ -1574,11 +1657,10 @@ pub(crate) fn scan_module(path: &Path) -> Result<Vec<PluginInfo>> {
         } else {
             vendor
         };
-        let (parameters, has_editor) =
-            match Vst3Instance::open_from_module(&module, &cid, 48_000.0, 2, 512) {
-                Ok(inst) => (inst.parameters(), inst.has_editor()),
-                Err(_) => (Vec::new(), false),
-            };
+        let (parameters, has_editor) = match Vst3Instance::create(&module, &cid) {
+            Ok(inst) => (inst.params(), inst.has_editor()),
+            Err(_) => (Vec::new(), false),
+        };
         found.push(PluginInfo {
             format: PluginFormat::Vst3,
             id,
@@ -1684,11 +1766,10 @@ impl Drop for Vst3View {
     }
 }
 
-pub(crate) struct Vst3Instance {
-    _module: Option<Module>,
+struct Vst3Instance {
     host_app: *mut HostApp,
     handler: *mut ComponentHandler,
-    inbox: Arc<Mutex<HandlerInbox>>,
+    inbox: Arc<Mutex<Told>>,
     component: *mut c_void,
     processor: *mut c_void,
     controller: *mut c_void,
@@ -1696,47 +1777,27 @@ pub(crate) struct Vst3Instance {
     connected: bool,
     comp_cp: *mut c_void,
     ctrl_cp: *mut c_void,
-    sample_rate: f64,
-    channels: usize,
-    max_block: usize,
-    in_bufs: Vec<Vec<f32>>,
-    out_bufs: Vec<Vec<f32>>,
-    in_ptrs: Vec<*mut f32>,
-    out_ptrs: Vec<*mut f32>,
+    rate: f64,
     param_changes: Box<ParamChanges>,
     out_changes: Box<ParamChanges>,
     project_samples: i64,
     active: bool,
-    processing: bool,
+    _module: Option<Module>,
+}
+
+pub(crate) fn open(path: &Path, id: &str) -> Result<Box<dyn Abi>> {
+    let cid = canonical_hex_to_tuid(id, COM_COMPATIBLE)
+        .ok_or_else(|| Error::Invalid(format!("invalid VST3 id: {id}")))?;
+    let module = Module::open(path)?;
+    let mut inst = Vst3Instance::create(&module, &cid)?;
+    inst._module = Some(module);
+    Ok(Box::new(inst))
 }
 
 impl Vst3Instance {
-    pub(crate) fn open(
-        path: &Path,
-        id: &str,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        let cid = canonical_hex_to_tuid(id, COM_COMPATIBLE)
-            .ok_or_else(|| Error::Invalid(format!("invalid VST3 id: {id}")))?;
-        let module = Module::open(path)?;
-        let mut inst = Self::open_from_module(&module, &cid, sample_rate, channels, max_block)?;
-        inst._module = Some(module);
-        Ok(inst)
-    }
-
-    fn open_from_module(
-        module: &Module,
-        cid: &Tuid,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        let channels = usize::from(channels.max(1));
-        let max_block = max_block.max(64);
+    fn create(module: &Module, cid: &Tuid) -> Result<Self> {
         let host_app = HostApp::new();
-        let inbox = Arc::new(Mutex::new(HandlerInbox::default()));
+        let inbox = Arc::new(Mutex::new(Told::default()));
         let handler = ComponentHandler::new(Arc::clone(&inbox));
         // SAFETY: `module.factory` is a live `IPluginFactory`.
         let f_vtbl = unsafe { *(module.factory as *const *const IPluginFactoryVtbl) };
@@ -1857,8 +1918,7 @@ impl Vst3Instance {
                 }
             }
         }
-        let mut inst = Self {
-            _module: None,
+        let inst = Self {
             host_app,
             handler,
             inbox,
@@ -1869,144 +1929,85 @@ impl Vst3Instance {
             connected,
             comp_cp,
             ctrl_cp,
-            sample_rate,
-            channels,
-            max_block,
-            in_bufs: (0..channels).map(|_| vec![0.0f32; max_block]).collect(),
-            out_bufs: (0..channels).map(|_| vec![0.0f32; max_block]).collect(),
-            in_ptrs: vec![ptr::null_mut(); channels],
-            out_ptrs: vec![ptr::null_mut(); channels],
+            rate: 0.0,
             param_changes: Box::new(ParamChanges::new()),
             out_changes: Box::new(ParamChanges::new()),
             project_samples: 0,
             active: false,
-            processing: false,
+            _module: None,
         };
-        inst.activate()?;
-        Ok(inst)
-    }
-
-    fn activate(&mut self) -> Result<()> {
-        // SAFETY: `self.component` and `self.processor` are live COM interfaces.
-        let comp_vtbl = unsafe { *(self.component as *const *const IComponentVtbl) };
-        // SAFETY: `self.processor` is a live `IAudioProcessor`.
-        let proc_vtbl = unsafe { *(self.processor as *const *const IAudioProcessorVtbl) };
         // SAFETY: checking 32-bit float sample support.
-        if unsafe { ((*proc_vtbl).can_process_sample_size)(self.processor, K_SAMPLE32) }
-            != K_RESULT_OK
-        {
+        let floats = unsafe {
+            let vtbl = *(inst.processor as *const *const IAudioProcessorVtbl);
+            ((*vtbl).can_process_sample_size)(inst.processor, K_SAMPLE32)
+        };
+        if floats != K_RESULT_OK {
             return Err(Error::Invalid(
                 "VST3 plugin does not support 32-bit float audio".into(),
             ));
         }
-        let mut in_arr = speaker_arrangement(self.channels as u16);
-        let mut out_arr = in_arr;
-        // SAFETY: negotiating speaker arrangement; fallback to center speaker for mono if needed.
-        let mut arr_ok = unsafe {
-            ((*proc_vtbl).set_bus_arrangements)(self.processor, &mut in_arr, 1, &mut out_arr, 1)
-        } == K_RESULT_OK;
-        if !arr_ok && self.channels == 1 {
-            in_arr = 1 << 2;
-            out_arr = in_arr;
-            // SAFETY: retrying mono arrangement with center speaker flag.
-            arr_ok = unsafe {
-                ((*proc_vtbl).set_bus_arrangements)(self.processor, &mut in_arr, 1, &mut out_arr, 1)
-            } == K_RESULT_OK;
-        }
-        if !arr_ok {
-            let mut actual_in = 0u64;
-            let mut actual_out = 0u64;
-            // SAFETY: querying active bus arrangements after `setBusArrangements` refused.
-            let (in_ok, out_ok) = unsafe {
-                (
-                    ((*proc_vtbl).get_bus_arrangement)(self.processor, K_INPUT, 0, &mut actual_in)
-                        == K_RESULT_OK,
-                    ((*proc_vtbl).get_bus_arrangement)(
+        Ok(inst)
+    }
+
+    fn arrangements(&self, direction: i32) -> Vec<u64> {
+        // SAFETY: `self.component` and `self.processor` are live COM interfaces.
+        unsafe {
+            let comp_vtbl = *(self.component as *const *const IComponentVtbl);
+            let proc_vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
+            let buses = ((*comp_vtbl).get_bus_count)(self.component, K_AUDIO, direction);
+            (0..buses.max(0))
+                .map(|i| {
+                    let mut speakers = 0u64;
+                    let _ = ((*proc_vtbl).get_bus_arrangement)(
                         self.processor,
-                        K_OUTPUT,
-                        0,
-                        &mut actual_out,
-                    ) == K_RESULT_OK,
-                )
-            };
-            if !in_ok
-                || !out_ok
-                || actual_in.count_ones() as usize != self.channels
-                || actual_out.count_ones() as usize != self.channels
-            {
-                return Err(Error::Invalid(format!(
-                    "VST3 plugin does not support {} channel(s)",
-                    self.channels
-                )));
-            }
+                        direction,
+                        i,
+                        &mut speakers,
+                    );
+                    speakers
+                })
+                .collect()
         }
-        // SAFETY: querying audio input and output bus counts.
-        let in_buses = unsafe { ((*comp_vtbl).get_bus_count)(self.component, K_AUDIO, K_INPUT) };
-        // SAFETY: querying audio output bus count.
-        let out_buses = unsafe { ((*comp_vtbl).get_bus_count)(self.component, K_AUDIO, K_OUTPUT) };
-        for i in 0..in_buses.max(0) {
-            // SAFETY: activating main input bus 0 and deactivating auxiliary input buses.
-            unsafe {
-                ((*comp_vtbl).activate_bus)(self.component, K_AUDIO, K_INPUT, i, u8::from(i == 0));
-            }
-        }
-        for i in 0..out_buses.max(0) {
-            // SAFETY: activating main output bus 0 and deactivating auxiliary output buses.
-            unsafe {
-                ((*comp_vtbl).activate_bus)(self.component, K_AUDIO, K_OUTPUT, i, u8::from(i == 0));
-            }
-        }
-        let mut setup = ProcessSetup {
-            process_mode: K_REALTIME,
-            symbolic_sample_size: K_SAMPLE32,
-            max_samples_per_block: self.max_block as i32,
-            sample_rate: self.sample_rate,
-        };
-        // SAFETY: configuring processing parameters.
-        if unsafe { ((*proc_vtbl).setup_processing)(self.processor, &mut setup) } != K_RESULT_OK {
-            return Err(Error::Invalid("VST3 setupProcessing failed".into()));
-        }
-        // SAFETY: activating component.
-        if unsafe { ((*comp_vtbl).set_active)(self.component, 1) } != K_RESULT_OK {
-            return Err(Error::Invalid("VST3 setActive failed".into()));
-        }
-        self.active = true;
-        // SAFETY: enabling audio processing.
-        let _ = unsafe { ((*proc_vtbl).set_processing)(self.processor, 1) };
-        self.processing = true;
-        Ok(())
     }
 
-    pub(crate) fn latency_samples(&self) -> u32 {
-        // SAFETY: `self.processor` is a live `IAudioProcessor`.
+    fn arrange(&self, main: u64) -> bool {
+        let [mut ins, mut outs] = [K_INPUT, K_OUTPUT].map(|direction| {
+            let mut buses = self.arrangements(direction);
+            if let Some(first) = buses.first_mut() {
+                *first = main;
+            }
+            buses
+        });
+        // SAFETY: proposing one arrangement for each bus of the inactive processor.
         unsafe {
             let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
-            ((*vtbl).get_latency_samples)(self.processor)
+            ((*vtbl).set_bus_arrangements)(
+                self.processor,
+                ins.as_mut_ptr(),
+                ins.len() as i32,
+                outs.as_mut_ptr(),
+                outs.len() as i32,
+            ) == K_RESULT_OK
         }
     }
 
-    pub(crate) fn tail_samples(&self) -> u32 {
-        // SAFETY: `self.processor` is a live `IAudioProcessor`.
+    fn set_processing(&self, on: bool) {
+        // SAFETY: `self.processor` is a live `IAudioProcessor` of an active component.
         unsafe {
             let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
-            let raw = ((*vtbl).get_tail_samples)(self.processor);
-            if raw == u32::MAX { 0 } else { raw }
+            let _ = ((*vtbl).set_processing)(self.processor, u8::from(on));
         }
     }
 
-    pub(crate) fn has_editor(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.create_view()
-                .is_some_and(|v| v.is_platform_supported(c"HWND"))
-        }
-        #[cfg(not(windows))]
-        {
-            false
+    fn set_active(&self, on: bool) -> bool {
+        // SAFETY: `self.component` is a live `IComponent`.
+        unsafe {
+            let vtbl = *(self.component as *const *const IComponentVtbl);
+            ((*vtbl).set_active)(self.component, u8::from(on)) == K_RESULT_OK
         }
     }
 
-    pub(crate) fn create_view(&self) -> Option<Vst3View> {
+    fn create_view(&self) -> Option<Vst3View> {
         if self.controller.is_null() {
             return None;
         }
@@ -2018,7 +2019,143 @@ impl Vst3Instance {
         (!ptr.is_null()).then_some(Vst3View { ptr })
     }
 
-    pub(crate) fn parameters(&self) -> Vec<PluginParamInfo> {
+    fn run(
+        &mut self,
+        ins: &mut [AudioBusBuffers],
+        outs: &mut [AudioBusBuffers],
+        frames: usize,
+    ) -> bool {
+        let mut ctx = ProcessContext {
+            state: K_PLAYING | K_TEMPO_VALID | K_TIME_SIG_VALID | K_CONT_TIME_VALID,
+            sample_rate: self.rate,
+            project_time_samples: self.project_samples,
+            system_time: 0,
+            continuous_time_samples: self.project_samples,
+            project_time_music: 0.0,
+            bar_position_music: 0.0,
+            cycle_start_music: 0.0,
+            cycle_end_music: 0.0,
+            tempo: 120.0,
+            time_sig_numerator: 4,
+            time_sig_denominator: 4,
+            chord: Chord {
+                key_note: 0,
+                root_note: 0,
+                chord_mask: 0,
+            },
+            smpte_offset_subframes: 0,
+            frame_rate: FrameRate {
+                frames_per_second: 30,
+                flags: 0,
+            },
+            samples_to_next_clock: 0,
+        };
+        self.out_changes.clear();
+        let mut data = ProcessData {
+            process_mode: K_REALTIME,
+            symbolic_sample_size: K_SAMPLE32,
+            num_samples: frames as i32,
+            num_inputs: ins.len() as i32,
+            num_outputs: outs.len() as i32,
+            inputs: if ins.is_empty() {
+                ptr::null_mut()
+            } else {
+                ins.as_mut_ptr()
+            },
+            outputs: if outs.is_empty() {
+                ptr::null_mut()
+            } else {
+                outs.as_mut_ptr()
+            },
+            input_parameter_changes: self.param_changes.as_mut() as *mut ParamChanges
+                as *mut c_void,
+            output_parameter_changes: self.out_changes.as_mut() as *mut ParamChanges as *mut c_void,
+            input_events: ptr::null_mut(),
+            output_events: ptr::null_mut(),
+            process_context: &mut ctx,
+        };
+        // SAFETY: all buffers and parameter change queues live for the `process` call.
+        let ok = unsafe {
+            let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
+            ((*vtbl).process)(self.processor, &mut data) == K_RESULT_OK
+        };
+        self.param_changes.clear();
+        ok
+    }
+}
+
+impl Abi for Vst3Instance {
+    fn ports(&mut self, _setup: &Setup, channels: usize) -> Result<Ports> {
+        let taken = self.arrange(speaker_arrangement(channels as u16))
+            || (channels == 1 && self.arrange(1 << 2));
+        let [inputs, outputs] = [K_INPUT, K_OUTPUT].map(|direction| {
+            let buses = self.arrangements(direction);
+            for i in 0..buses.len() as i32 {
+                // SAFETY: switching on the main bus of the inactive component, and the others off.
+                unsafe {
+                    let vtbl = *(self.component as *const *const IComponentVtbl);
+                    let on = u8::from(i == 0);
+                    ((*vtbl).activate_bus)(self.component, K_AUDIO, direction, i, on);
+                }
+            }
+            (buses.into_iter().enumerate())
+                .map(|(i, speakers)| match i {
+                    0 if taken => channels,
+                    _ => speakers.count_ones() as usize,
+                })
+                .collect()
+        });
+        Ok(Ports { inputs, outputs })
+    }
+
+    fn activate(&mut self, setup: &Setup) -> Result<()> {
+        self.rate = setup.rate;
+        let mut setup = ProcessSetup {
+            process_mode: K_REALTIME,
+            symbolic_sample_size: K_SAMPLE32,
+            max_samples_per_block: setup.max_block as i32,
+            sample_rate: setup.rate,
+        };
+        // SAFETY: configuring processing parameters of the inactive component.
+        let ready = unsafe {
+            let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
+            ((*vtbl).setup_processing)(self.processor, &mut setup)
+        };
+        if ready != K_RESULT_OK {
+            return Err(Error::Invalid("VST3 setupProcessing failed".into()));
+        }
+        if !self.set_active(true) {
+            return Err(Error::Invalid("VST3 setActive failed".into()));
+        }
+        self.active = true;
+        self.set_processing(true);
+        Ok(())
+    }
+
+    fn deactivate(&mut self) {
+        if std::mem::take(&mut self.active) {
+            self.set_processing(false);
+            self.set_active(false);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.set_processing(false);
+        self.set_active(false);
+        self.set_active(true);
+        self.set_processing(true);
+        self.project_samples = 0;
+    }
+
+    fn latency(&self) -> u32 {
+        // SAFETY: `self.processor` is a live `IAudioProcessor`.
+        unsafe {
+            let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
+            ((*vtbl).get_latency_samples)(self.processor)
+        }
+    }
+
+    fn params(&self) -> Vec<PluginParamInfo> {
         if self.controller.is_null() {
             return Vec::new();
         }
@@ -2038,8 +2175,7 @@ impl Vst3Instance {
             if info.flags & K_IS_HIDDEN != 0 {
                 continue;
             }
-            let display = self.format_param(info.id, info.default_normalized_value);
-            out.push(PluginParamInfo {
+            let mut param = PluginParamInfo {
                 id: info.id,
                 name: utf16_str(&info.title),
                 units: utf16_str(&info.units),
@@ -2049,13 +2185,27 @@ impl Vst3Instance {
                 step_count: info.step_count.max(0) as u32,
                 read_only: info.flags & K_IS_READ_ONLY != 0,
                 bypass: info.flags & K_IS_BYPASS != 0,
-                display,
-            });
+                display: String::new(),
+            };
+            param.display = self.text(&param, info.default_normalized_value);
+            out.push(param);
         }
         out
     }
 
-    pub(crate) fn format_param(&self, id: u32, value: f64) -> String {
+    fn value(&self, id: u32) -> Option<f64> {
+        if self.controller.is_null() {
+            return None;
+        }
+        // SAFETY: reading current normalized value from controller.
+        let value = unsafe {
+            let vtbl = *(self.controller as *const *const IEditControllerVtbl);
+            ((*vtbl).get_param_normalized)(self.controller, id)
+        };
+        value.is_finite().then(|| value.clamp(0.0, 1.0))
+    }
+
+    fn text(&self, param: &PluginParamInfo, value: f64) -> String {
         if self.controller.is_null() {
             return format!("{value:.3}");
         }
@@ -2063,7 +2213,7 @@ impl Vst3Instance {
         // SAFETY: `self.controller` is a live `IEditController`.
         let ok = unsafe {
             let vtbl = *(self.controller as *const *const IEditControllerVtbl);
-            ((*vtbl).get_param_string_by_value)(self.controller, id, value, &mut text)
+            ((*vtbl).get_param_string_by_value)(self.controller, param.id, value, &mut text)
         };
         if ok == K_RESULT_OK {
             let s = utf16_str(&text);
@@ -2074,30 +2224,7 @@ impl Vst3Instance {
         format!("{value:.3}")
     }
 
-    pub(crate) fn param_values(&self) -> Vec<(u32, f64, String)> {
-        if self.controller.is_null() {
-            return Vec::new();
-        }
-        // SAFETY: `self.controller` is a live `IEditController`.
-        let vtbl = unsafe { *(self.controller as *const *const IEditControllerVtbl) };
-        let params = self.parameters();
-        params
-            .into_iter()
-            .map(|p| {
-                // SAFETY: reading current normalized value from controller.
-                let v = unsafe { ((*vtbl).get_param_normalized)(self.controller, p.id) };
-                let v = if v.is_finite() {
-                    v.clamp(0.0, 1.0)
-                } else {
-                    p.default
-                };
-                let text = self.format_param(p.id, v);
-                (p.id, v, text)
-            })
-            .collect()
-    }
-
-    pub(crate) fn set_param(&mut self, id: u32, value: f64) -> String {
+    fn write(&mut self, id: u32, value: f64) {
         let value = value.clamp(0.0, 1.0);
         if !self.controller.is_null() {
             // SAFETY: setting normalized parameter value on controller.
@@ -2107,37 +2234,15 @@ impl Vst3Instance {
             }
         }
         self.param_changes.push(id, value);
-        self.format_param(id, value)
     }
 
-    pub(crate) fn take_editor_edits(&mut self) -> (Vec<(u32, f64, String)>, bool) {
-        let (raw, restarted) = self
-            .inbox
-            .lock()
-            .map(|mut g| {
-                let edits = std::mem::take(&mut g.edits);
-                let restarted = std::mem::take(&mut g.restarted);
-                (edits, restarted)
-            })
-            .unwrap_or_default();
-        let mut out = Vec::new();
-        for (id, value) in raw {
-            let value = value.clamp(0.0, 1.0);
-            self.param_changes.push(id, value);
-            let display = self.format_param(id, value);
-            out.push((id, value, display));
+    fn deliver(&mut self) {
+        if self.active && !self.param_changes.queues.is_empty() {
+            self.run(&mut [], &mut [], 0);
         }
-        if restarted {
-            for (id, value, display) in self.param_values() {
-                let value = value.clamp(0.0, 1.0);
-                self.param_changes.push(id, value);
-                out.push((id, value, display));
-            }
-        }
-        (out, restarted)
     }
 
-    pub(crate) fn get_state(&self) -> Vec<u8> {
+    fn state(&self) -> Vec<u8> {
         // SAFETY: `self.component` is a live `IComponent`.
         let comp_vtbl = unsafe { *(self.component as *const *const IComponentVtbl) };
         let comp_stream = MemoryStream::new(Vec::new());
@@ -2181,10 +2286,7 @@ impl Vst3Instance {
         out
     }
 
-    pub(crate) fn set_state(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
+    fn load(&mut self, bytes: &[u8]) {
         let (comp_bytes, ctrl_bytes) = if bytes.len() >= 12 && &bytes[..4] == STATE_MAGIC {
             let clen = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
             let comp_end = (8 + clen).min(bytes.len());
@@ -2232,127 +2334,59 @@ impl Vst3Instance {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
-        // SAFETY: toggling processing and active state to flush plugin internal buffers.
-        unsafe {
-            let comp_vtbl = *(self.component as *const *const IComponentVtbl);
-            let proc_vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
-            if self.processing {
-                let _ = ((*proc_vtbl).set_processing)(self.processor, 0);
-            }
-            if self.active {
-                let _ = ((*comp_vtbl).set_active)(self.component, 0);
-                let _ = ((*comp_vtbl).set_active)(self.component, 1);
-            }
-            if self.processing {
-                let _ = ((*proc_vtbl).set_processing)(self.processor, 1);
-            }
-        }
-        self.project_samples = 0;
+    fn process(&mut self, ins: &mut Planes, outs: &mut Planes, frames: usize) -> bool {
+        let [mut ins, mut outs] = [ins, outs].map(|planes| {
+            (planes.ports().into_iter())
+                .map(|(channels, channel_buffers)| AudioBusBuffers {
+                    num_channels: channels as i32,
+                    silence_flags: 0,
+                    channel_buffers,
+                })
+                .collect::<Vec<_>>()
+        });
+        let ok = self.run(&mut ins, &mut outs, frames);
+        self.project_samples += frames as i64;
+        ok
     }
 
-    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
-        let ch = self.channels;
-        if ch == 0 || interleaved.is_empty() {
-            return;
+    fn told(&mut self) -> Told {
+        let told = self
+            .inbox
+            .lock()
+            .map(|mut inbox| std::mem::take(&mut *inbox))
+            .unwrap_or_default();
+        for &(id, value) in &told.edits {
+            self.param_changes.push(id, value.clamp(0.0, 1.0));
         }
-        let total_frames = interleaved.len() / ch;
-        let mut offset = 0;
-        while offset < total_frames {
-            let frames = (total_frames - offset).min(self.max_block);
-            for c in 0..ch {
-                let dst = &mut self.in_bufs[c][..frames];
-                for f in 0..frames {
-                    dst[f] = interleaved[(offset + f) * ch + c];
-                }
-                self.out_bufs[c][..frames].fill(0.0);
-                self.in_ptrs[c] = self.in_bufs[c].as_mut_ptr();
-                self.out_ptrs[c] = self.out_bufs[c].as_mut_ptr();
-            }
-            let mut in_bus = AudioBusBuffers {
-                num_channels: ch as i32,
-                silence_flags: 0,
-                channel_buffers: self.in_ptrs.as_mut_ptr(),
-            };
-            let mut out_bus = AudioBusBuffers {
-                num_channels: ch as i32,
-                silence_flags: 0,
-                channel_buffers: self.out_ptrs.as_mut_ptr(),
-            };
-            let mut ctx = ProcessContext {
-                state: (1 << 0) | (1 << 10) | (1 << 13),
-                sample_rate: self.sample_rate,
-                project_time_samples: self.project_samples,
-                system_time: 0,
-                continuous_time_samples: self.project_samples,
-                project_time_music: 0.0,
-                bar_position_music: 0.0,
-                cycle_start_music: 0.0,
-                cycle_end_music: 0.0,
-                tempo: 120.0,
-                time_sig_numerator: 4,
-                time_sig_denominator: 4,
-                chord: Chord {
-                    key_note: 0,
-                    root_note: 0,
-                    chord_mask: 0,
-                },
-                smpte_offset_subframes: 0,
-                frame_rate: FrameRate {
-                    frames_per_second: 30,
-                    flags: 0,
-                },
-                samples_to_next_clock: 0,
-            };
-            self.out_changes.clear();
-            let mut data = ProcessData {
-                process_mode: K_REALTIME,
-                symbolic_sample_size: K_SAMPLE32,
-                num_samples: frames as i32,
-                num_inputs: 1,
-                num_outputs: 1,
-                inputs: &mut in_bus,
-                outputs: &mut out_bus,
-                input_parameter_changes: self.param_changes.as_mut() as *mut ParamChanges
-                    as *mut c_void,
-                output_parameter_changes: self.out_changes.as_mut() as *mut ParamChanges
-                    as *mut c_void,
-                input_events: ptr::null_mut(),
-                output_events: ptr::null_mut(),
-                process_context: &mut ctx,
-            };
-            // SAFETY: all buffers and parameter change queues live for the `process` call.
-            let ok = unsafe {
-                let vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
-                ((*vtbl).process)(self.processor, &mut data)
-            };
-            self.param_changes.clear();
-            if ok == K_RESULT_OK {
-                for f in 0..frames {
-                    for c in 0..ch {
-                        let s = self.out_bufs[c][f];
-                        interleaved[(offset + f) * ch + c] = if s.is_finite() { s } else { 0.0 };
-                    }
-                }
-            }
-            self.project_samples += frames as i64;
-            offset += frames;
+        told
+    }
+
+    fn has_editor(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.create_view()
+                .is_some_and(|v| v.is_platform_supported(c"HWND"))
         }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    fn open_editor(&self, title: &str) -> std::result::Result<NativeEditor, String> {
+        let view = self
+            .create_view()
+            .ok_or_else(|| "plugin has no native editor view".to_string())?;
+        NativeEditor::open_vst3(view, title)
     }
 }
 
 impl Drop for Vst3Instance {
     fn drop(&mut self) {
-        // SAFETY: cleanly stopping, disconnecting, terminating, and releasing all COM objects.
+        self.deactivate();
+        // SAFETY: disconnecting, terminating, and releasing all COM objects of the inactive plugin.
         unsafe {
             let comp_vtbl = *(self.component as *const *const IComponentVtbl);
-            let proc_vtbl = *(self.processor as *const *const IAudioProcessorVtbl);
-            if self.processing {
-                let _ = ((*proc_vtbl).set_processing)(self.processor, 0);
-            }
-            if self.active {
-                let _ = ((*comp_vtbl).set_active)(self.component, 0);
-            }
             if self.connected {
                 let a = *(self.comp_cp as *const *const IConnectionPointVtbl);
                 let b = *(self.ctrl_cp as *const *const IConnectionPointVtbl);
@@ -2383,20 +2417,25 @@ mod tests {
     use std::ffi::c_void;
     use std::sync::{Arc, Mutex};
 
-    use super::{ComponentHandler, HandlerInbox, com_release, handler_restart_component};
+    use super::{
+        ComponentHandler, K_LATENCY_CHANGED, K_PARAM_VALUES_CHANGED, Told, com_release,
+        handler_restart_component,
+    };
 
     #[test]
-    fn restart_component_marks_handler_inbox_and_clears_on_take() {
-        let inbox = Arc::new(Mutex::new(HandlerInbox::default()));
-        let handler = ComponentHandler::new(Arc::clone(&inbox));
-        // SAFETY: invoking our own COM `IComponentHandler::restartComponent` on a live handler.
-        unsafe {
-            handler_restart_component(handler as *mut c_void, 0);
-            com_release(handler as *mut c_void);
-        }
-        let first = std::mem::take(&mut inbox.lock().unwrap().restarted);
-        let second = std::mem::take(&mut inbox.lock().unwrap().restarted);
-        assert!(first);
-        assert!(!second);
+    fn restart_component_tells_what_changed() {
+        let tell = |flags: i32| {
+            let inbox = Arc::new(Mutex::new(Told::default()));
+            let handler = ComponentHandler::new(Arc::clone(&inbox));
+            // SAFETY: invoking our own COM `IComponentHandler::restartComponent` on a live handler.
+            unsafe {
+                handler_restart_component(handler as *mut c_void, flags);
+                com_release(handler as *mut c_void);
+            }
+            let told = std::mem::take(&mut *inbox.lock().unwrap());
+            (told.restart, told.params, told.values)
+        };
+        assert_eq!(tell(K_LATENCY_CHANGED), (true, false, false));
+        assert_eq!(tell(K_PARAM_VALUES_CHANGED), (false, false, true));
     }
 }

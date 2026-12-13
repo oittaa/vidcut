@@ -21,6 +21,7 @@ pub struct RegistersDialog {
     save_ripple: bool,
     paste_keyframes: Option<PasteKeyTiming>,
     paste_ripple: Option<bool>,
+    struck: Option<u8>,
 }
 
 fn timing_label(timing: PasteKeyTiming) -> &'static str {
@@ -32,9 +33,6 @@ fn timing_label(timing: PasteKeyTiming) -> &'static str {
 }
 
 fn quick_digit(ctx: &egui::Context) -> Option<u8> {
-    if ctx.egui_wants_keyboard_input() {
-        return None;
-    }
     ctx.input(|i| {
         if i.modifiers.any() {
             return None;
@@ -65,7 +63,14 @@ impl Workspace {
             save_ripple: false,
             paste_keyframes: None,
             paste_ripple: None,
+            struck: None,
         });
+    }
+
+    pub(super) fn registers_keys(&mut self, ctx: &egui::Context) {
+        if let Some(d) = &mut self.registers_dialog {
+            d.struck = quick_digit(ctx);
+        }
     }
 
     pub(super) fn registers_window(&mut self, ctx: &egui::Context) {
@@ -101,7 +106,7 @@ impl Workspace {
         let can_save = can_apply && source_clip.is_some();
         let can_paste = can_apply && !targets.is_empty();
 
-        if !done && let Some(digit) = quick_digit(ctx) {
+        if let Some(digit) = d.struck.take().filter(|_| !done) {
             let filled = slots
                 .iter()
                 .find(|s| s.slot == digit)

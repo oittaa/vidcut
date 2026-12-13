@@ -10,7 +10,7 @@ use vidcut_core::store::{Store, state_dir};
 use vidcut_core::{Editor, Env, Envelope, Error, ErrorCode, Project, Request, Response, Result};
 
 use crate::env::AvEnv;
-use crate::live::{JobOutput, JobPlan};
+use crate::live::{JobDetails, JobOutput, JobPlan};
 use crate::threads::Work;
 
 use crate::export;
@@ -1151,14 +1151,11 @@ pub fn export_media(
     let control =
         (hooks.control.clone()).unwrap_or_else(|| RenderControl::new(hooks.cancel.clone()));
     let decoder = crate::preferences::gpu_decoding().own_decoder();
-    let upscaled = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (kept, before) = (upscaled.clone(), vidcut_av::progress::notes());
+    let told = Arc::new(std::sync::Mutex::new(JobDetails::default()));
+    let (kept, before) = (told.clone(), vidcut_av::progress::notes());
     let _noting = vidcut_av::progress::Noting::set(Arc::new(move |note| {
-        if let Note::Upscaled(u) = &note
-            && let Ok(mut kept) = kept.lock()
-            && !kept.contains(u)
-        {
-            kept.push(u.clone());
+        if let Ok(mut kept) = kept.lock() {
+            kept.note(note.clone());
         }
         if let Some(before) = &before {
             before(note);
@@ -1209,10 +1206,12 @@ pub fn export_media(
     export::write_subtitles(&subtitles)?;
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));
-    let upscaled = upscaled.lock().map(|u| u.clone()).unwrap_or_default();
+    let told = told.lock().map(|t| t.clone()).unwrap_or_default();
+    let not_heard = |message| json!({ "code": "effect_not_heard", "message": message });
+    notes.extend(told.not_heard.iter().map(not_heard));
     let mut r = answer(json!({
         "outputs": reports,
-        "upscaled": upscaled,
+        "upscaled": told.upscaled,
         "notes": notes,
         "subtitles": export::subtitle_files(&subtitles),
     }));

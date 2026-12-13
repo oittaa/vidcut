@@ -169,12 +169,16 @@ pub fn query(
         } => {
             let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
             let copied = ops::automation::copy(p, track, *param, &pick)?;
-            json!({ "track": track, "automation": copied })
+            let mut out = copied.reply("automation");
+            out["track"] = json!(track);
+            out
         }
         Request::KeyframesCopy { clip, keys } => {
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
-            json!({ "clip": id, "keyframes": ops::keyframes::copy(p, &id, &picks)? })
+            let mut out = ops::keyframes::copy(p, &id, &picks)?.reply("keyframes");
+            out["clip"] = json!(id);
+            out
         }
         Request::TimelineEditPoints {} => {
             let points = p
@@ -259,7 +263,7 @@ pub fn query(
         Request::GradeCopy { target, node } => match node {
             Some(n) => {
                 let of = target_of(p, target, playhead)?;
-                json!({ "settings": ops::grade::copy(p, &of, *n)? })
+                ops::grade::copy(p, &of, *n)?.reply("settings")
             }
             None => {
                 let r = match (&target.clip, target.timeline, target.layer, target.group) {
@@ -271,7 +275,9 @@ pub fn query(
                     }
                 };
                 let id = resolve_clip(p, r, playhead)?;
-                json!({ "clip": id, "grade": ops::grade::copy_whole(p, &id)? })
+                let mut out = ops::grade::copy_whole(p, &id)?.reply("grade");
+                out["clip"] = json!(id);
+                out
             }
         },
         Request::GradeWindowCopy {
@@ -876,7 +882,7 @@ pub fn query(
                 }
                 (None, None, Some(cues)) => {
                     let ids = resolve_cues(src, &cues.to_vec(), at)?;
-                    json!({ "cues": ops::subtitles::copy_cues(src, &ids)?, "fps": src.fps() })
+                    ops::subtitles::copy_cues(src, &ids)?.reply("cues")
                 }
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }

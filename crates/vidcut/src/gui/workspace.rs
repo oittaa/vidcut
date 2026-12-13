@@ -2640,6 +2640,7 @@ impl Workspace {
             self.transcription.take_keys(ctx, &bindings);
         }
         self.sync_clips_keys(ctx);
+        self.registers_keys(ctx);
         if self.asking() {
             self.cancel_shuttle_ramp();
             self.release_tool_holds();
@@ -4430,7 +4431,7 @@ pub(super) fn save_viewer_background(bg: vidcut_core::request::ViewerBackground)
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(&bg) {
-        let _ = std::fs::write(path, text);
+        let _ = vidcut_core::temp::write(&path, text.as_bytes());
     }
 }
 

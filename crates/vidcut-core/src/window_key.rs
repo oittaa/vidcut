@@ -341,6 +341,15 @@ impl WindowTrack {
         Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t))
     }
 
+    pub fn between(&self, frame: f64) -> Option<Matrix> {
+        let (a, b) = (
+            self.at(frame.floor() as i64)?,
+            self.at(frame.ceil() as i64)?,
+        );
+        let t = frame - frame.floor();
+        Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t))
+    }
+
     pub fn held(&self, frame: i64) -> Option<Self> {
         Some(Self {
             first: frame,

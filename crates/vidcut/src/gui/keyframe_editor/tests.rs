@@ -6,6 +6,7 @@ mod suite {
     use serde_json::json;
 
     use crate::gui::inspector::Shape as Frame;
+    use crate::live::Picked;
     use vidcut_core::model::Clip;
     use vidcut_core::model::Ease;
     use vidcut_core::model::EffectValue;
@@ -427,21 +428,11 @@ mod suite {
 
     #[test]
     fn active_tray_clip_keeps_later_selected_clip_until_deselected() {
-        let c1 = clip();
-        let mut c2 = clip();
-        c2.id = "c2".to_string();
-        assert_eq!(
-            active_tray_clip(&[c1.clone(), c2.clone()], Some("c2")).map(|c| c.id.as_str()),
-            Some("c2")
-        );
-        assert_eq!(
-            active_tray_clip(std::slice::from_ref(&c1), Some("c2")).map(|c| c.id.as_str()),
-            Some("c1")
-        );
-        assert_eq!(
-            active_tray_clip(&[c1, c2], None).map(|c| c.id.as_str()),
-            Some("c1")
-        );
+        let picked = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Picked>();
+        let (both, first) = (picked(&["c1", "c2"]), picked(&["c1"]));
+        assert_eq!(active_tray_clip(&both, Some("c2")).next(), Some("c2"));
+        assert_eq!(active_tray_clip(&first, Some("c2")).next(), Some("c1"));
+        assert_eq!(active_tray_clip(&both, None).next(), Some("c1"));
     }
 
     #[test]

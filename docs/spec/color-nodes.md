@@ -187,6 +187,7 @@
   - An Alt-drag gives the target all the values, the keyframes, the label and the on/off state of the dragged node.
   - Copy and Paste do the same as an Alt-drag, also into the grade of another clip. The keyframes keep their distance from the start of the clip.
   - vidcut: `grade.swap`, `grade.copy` and `grade.paste`. The drops act on correctors. A drop of a mixer only moves it.
+  - vidcut: into a timeline at another frame rate, the keyframes, the tracks and the mask of a copied node or grade go by time. `fps` gives the rate that they count at.
   - vidcut: a drop onto a connection is one undo step. A "+" shows above the node while it is over a connection.
   - vidcut: Ctrl+C and Ctrl+V on the Color page copy and paste the settings of the current node.
 - **View and layout** (pp. 3386–3388, 3398):
@@ -680,6 +681,7 @@
   - vidcut: each copy holds that number in `shared`. The settings of a copy are all but its links, its place and its Magic Mask.
   - vidcut: its windows, label and on state go to each copy. Its keyframes and its lock go to each copy too.
   - vidcut: a change of a copy changes the shared node. After each request, each copy takes the settings of its shared node. One undo step undoes the change in each copy.
+    - In timelines at other frame rates, the copies have their keyframes and tracks at the same times.
   - vidcut: an empty label and the label of another shared node are refused.
   - vidcut: a copied grade keeps the links of its copies. Each copy then takes the settings of its shared node.
     - A copied clip and a still do the same.

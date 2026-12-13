@@ -95,6 +95,7 @@
   - The ruler counts the frames of the file of the clip:
     - Frame 0 is the In of the clip when the composition is made. The frames of the head have negative numbers.
     - A later trim moves the In on the ruler. The numbers of the frames stay, and the keyframes stay on their frames.
+    - vidcut: a compound clip and an adjustment clip count the frames of the timeline where the composition was made. They keep that count in a timeline at another frame rate.
   - The page does not use a speed change of the clip (p. 1641). The ruler counts the frames of the file in their order.
   - The keyframes of the nodes are on these frames.
   - A click or a drag on the ruler moves the playhead. The playhead cannot leave the source (pp. 1293, 1295).

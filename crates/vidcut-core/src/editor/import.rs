@@ -11,6 +11,7 @@ use crate::model::{
 };
 use crate::ops;
 use crate::otio;
+use crate::renumber::Moved;
 use crate::request::{ImportMode, OneOrMany};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeSpec, rescale};
@@ -223,7 +224,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
-            ops::conform::keys(clip, |f| f + by, 1.0);
+            clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
             ops::conform::clip(p, clip, r);
@@ -437,7 +438,10 @@ impl<'a> Joined<'a> {
         }
         for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
             let mut versions = m.remote_versions.clone();
-            for g in versions.iter_mut().filter_map(|v| v.grade.as_mut()) {
+            for g in versions
+                .iter_mut()
+                .filter_map(|v| v.raw_mut().grade.as_mut())
+            {
                 joined.grade(g);
             }
             let x = p.media.get_mut(&joined.media[&m.id]).expect("joined");
@@ -494,7 +498,7 @@ impl<'a> Joined<'a> {
         }
         let mut g = self.from?.color_group(id)?.clone();
         g.id = p.alloc_color_group_id();
-        g.grades_mut().for_each(|g| self.grade(g));
+        g.grades_mut().for_each(|g| self.grade(g.raw_mut()));
         self.groups.insert(id.to_string(), g.id.clone());
         let made = g.id.clone();
         p.color_groups.push(g);
@@ -836,9 +840,8 @@ pub(super) fn place_imported(
             joined.clip(p, &mut clip);
         }
         let size = p.frame_size();
-        clip.picture = (clip.picture.take())
-            .and_then(|x| ops::picture::ungraded_usual(x.into_inner(), size))
-            .map(Into::into);
+        clip.picture =
+            (clip.picture.take()).and_then(|x| ops::picture::ungraded_usual(x.into_inner(), size));
         if !clip.takes_speed() {
             clip.speed = None;
         }

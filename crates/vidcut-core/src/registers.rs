@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::model::{Project, TrackClip};
 use crate::ops;
 use crate::request::{ClipAttribute, PasteKeyTiming};
+use crate::time::Rational;
 
 pub const SLOTS: usize = 5;
 
@@ -24,6 +25,7 @@ pub enum RegisterScope {
 pub struct Register {
     pub name: String,
     pub clips: Vec<TrackClip>,
+    pub fps: Rational,
     pub attributes: Vec<ClipAttribute>,
     #[serde(default)]
     pub keyframes: PasteKeyTiming,
@@ -239,9 +241,7 @@ pub fn capture(
         ));
     }
     for tc in &mut clips {
-        let raw_open = tc.clip.content_at(tc.clip.start);
-        let file_open = crate::render::FileClock::of(p, &tc.clip).frame(raw_open);
-        let plain_open = crate::render::FileClock::plain(&tc.clip).frame(raw_open);
+        let rates = crate::render::FileClock::of(p, &tc.clip).rates;
         if let Some(pic) = tc.clip.picture.as_mut() {
             if let Some(g) = &mut pic.grade {
                 g.unshared();
@@ -254,15 +254,14 @@ pub fn capture(
                     });
                 }
             }
-            if let Some(c) = &mut pic.composition {
-                c.start += plain_open - file_open;
-            }
+            pic.rate = rates.map(|[_, file]| file);
         }
         tc.clip.media.clear();
     }
     Ok(Register {
         name: label,
         clips,
+        fps: p.fps(),
         attributes: chosen,
         keyframes,
         ripple,
@@ -396,6 +395,7 @@ mod tests {
         Register {
             name: name.into(),
             clips: Vec::new(),
+            fps: crate::model::Settings::default().fps,
             attributes: vec![ClipAttribute::Opacity],
             keyframes: PasteKeyTiming::Maintain,
             ripple: false,

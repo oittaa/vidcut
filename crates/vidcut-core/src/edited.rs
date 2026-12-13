@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::model::{Clip, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
+use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
@@ -72,6 +73,14 @@ pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
         q.check_out();
         see(of, &q);
         q.check_in();
+    }
+}
+
+pub fn rate(p: &Project, held: Held) -> Rational {
+    match held {
+        Held::Open => p.fps(),
+        Held::Timeline(i) => p.timelines[i].own.map_or(p.settings.fps, |o| o.fps),
+        Held::Compound(i) => p.compounds[i].fps,
     }
 }
 
