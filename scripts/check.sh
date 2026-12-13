@@ -360,6 +360,36 @@ if [[ -n "$long" ]]; then
   exit 1
 fi
 
+step "docs: names and links"
+scripts/check-docs.sh
+
+step "rustfmt"
+cargo fmt --all --check
+
+step "clippy (warnings are errors)"
+cargo clippy --workspace --all-targets ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
+
+case "$mode" in
+  fast)
+    step "unit tests"
+    cargo test --workspace --lib ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    ;;
+  full)
+    step "unit tests"
+    cargo test --workspace --lib --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    step "dev-tools"
+    cargo clippy -p vidcut-av --all-targets --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
+    cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
+    cargo test -p vidcut-av --lib --examples --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    step "doc tests"
+    cargo test --workspace --doc ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    ;;
+  *)
+    echo "usage: $0 [fast|full] [cargo flags...]" >&2
+    exit 2
+    ;;
+esac
+
 step "the refactor plan keeps its steps"
 # docs/refactor-plan.md is compared with the one on master. Only the ticks, the
 # status column and the lines that start with "Results:" may change, and the
@@ -395,35 +425,5 @@ if [[ -n "$skipped" ]]; then
   echo "  $skipped" >&2
   exit 1
 fi
-
-step "docs: names and links"
-scripts/check-docs.sh
-
-step "rustfmt"
-cargo fmt --all --check
-
-step "clippy (warnings are errors)"
-cargo clippy --workspace --all-targets ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
-
-case "$mode" in
-  fast)
-    step "unit tests"
-    cargo test --workspace --lib ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
-    ;;
-  full)
-    step "unit tests"
-    cargo test --workspace --lib --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
-    step "dev-tools"
-    cargo clippy -p vidcut-av --all-targets --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
-    cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
-    cargo test -p vidcut-av --lib --examples --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
-    step "doc tests"
-    cargo test --workspace --doc ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
-    ;;
-  *)
-    echo "usage: $0 [fast|full] [cargo flags...]" >&2
-    exit 2
-    ;;
-esac
 
 printf '\n\033[1;32mcheck (%s): OK\033[0m\n' "$mode"

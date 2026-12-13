@@ -17,7 +17,7 @@ Speed is compared with `aa854ac90`, the last version before the split.
 3. A box gets its tick in the PR that does the step.
 4. If a step does not work as written, the work stops and the owner decides.
 5. Each decision goes into [Changes to this plan](#changes-to-this-plan) before the work goes on.
-6. No new macros, no speed tuning and no extra measurements.
+6. No new macros and no extra measurements. No speed tuning, except to win back time that the split cost.
 7. A speed test is one short run. A result more than 10 % slower is run once more. If it is slower again, there is no PR until it is fixed.
 8. A PR is merged when GitHub is green on Linux, Windows and macOS and both review bots agree.
 9. A real problem that a bot finds is fixed. If it does not block the merge, it gets a follow-up PR.
@@ -63,7 +63,7 @@ One run each, with 30,000 clips. The time is the usual CPU time of a frame. The 
 | Cut page, play | 0.63 ms | 4.05 ms |
 | Edit page, move, all selected | 0.73 ms | 1.87 ms |
 
-The Mac reached 31 to 58 frames a second. The Mac misses the goal. That is work for after this plan, and the Mac may not get slower through it.
+The Mac reached 31 to 58 frames a second, so it misses the goal. The speed work starts again after this plan, and these numbers are its baseline.
 
 ## PR 1: Fast build profile
 
@@ -82,7 +82,7 @@ Done when:
 - [x] The window test is as fast as before the split (0.61 to 0.79 ms per frame, one run).
 - [x] The edits test is as fast as before the split.
 
-Results: window change 48 s, rules change 20 s, both with one run. Window 0.62 to 0.80 ms per frame. Edits: no row more than 10 % slower in two runs. "Switch all clips off" went from 189 to 200 ms since the split, which is to be won back.
+Results: window change 48 s, rules change 20 s, both with one run. Window 0.62 to 0.80 ms per frame. Edits: no row more than 10 % slower in both runs. "Switch all clips off" went from 189 to 200 ms since the split. PR 9 has a box to win it back.
 
 Good to know:
 
@@ -126,7 +126,11 @@ Done when:
 
 Results: none yet.
 
-The commands need six types of the editing rules and one of the registers. Those types move into `vidcut-commands`.
+What the commands need from the editing rules moves into `vidcut-commands`:
+
+- six types of the editing rules and one of the registers
+- the constants `DEFAULT_MIN_DURATION` and `DEFAULT_DELAY` of `smart_switch`
+- the functions of `GradeChange`, `GradeNodeChange` and `PrinterColor`, because Rust wants them in the crate of their type
 
 ## PR 3: The window stops using the editing rules and project handling
 
@@ -220,16 +224,23 @@ A change in the project data, commands or bridge still rebuilds the window, beca
 | Reading files | `error cancel progress pool first turns ending barcode beep testdata sound_header npy parts buffers copies gpus cuda hw color hdr dovi decode media_tags probe fixture route metal surface frame_processor waveform analysis compute` | none of the others |
 | AI | `models weights upscale interpolate subjects salience transcribe speech_api voices isolate denoise bicubic smart_switch` | reading files |
 | Drawing | `screen burn lens thumbs auto_color codes light` | reading files |
-| Playback and export | `player export proxy render_cache plugins reverb stretch hdr_check debug mask tracking stabilize` | the other three |
+| Playback and export | `player export proxy render_cache plugins reverb stretch hdr_check mask tracking stabilize` | the other three |
+
+`lib.rs` belongs to reading files. It starts FFmpeg, tells the versions and has `debug`, and all four parts use it.
 
 Steps:
 
-- [ ] The holders for pictures on the graphics card move from `screen` to reading files.
+- [ ] The holders for pictures on the graphics card move from `screen` to reading files. So does the code that opens the graphics card without a window (`offscreen`, `start_on_offscreen`, `Started`).
+- [ ] What Dolby Vision needs moves to reading files: `FrameLight` from `light`, `Reshaper` and `chroma_site` from `screen`.
+- [ ] `taps` from `bicubic` and the `kernels` from `mask` move to reading files.
+- [ ] `inspect` moves from `tracking` to AI.
+- [ ] `render_nodes` and `EncoderStatus` move from `export` to reading files.
 - [ ] Progress, cancelling and notes move from `export` to reading files.
 - [ ] The sound and picture helpers that others use move from `export` to reading files.
 - [ ] The functions that lend graphics memory move from `player` to reading files.
 - [ ] The types that describe a picture's layout move from `player` to drawing or reading files.
 - [ ] The part of `lens` that follows the picture moves to `tracking`.
+- [ ] Each other link that the table forbids goes too. What is used moves to the lowest part that needs it, or the code that uses it moves up.
 - [ ] The test program `player_load` moves to `vidcut`, so the video block no longer needs project handling.
 - [ ] Add a rule to `scripts/check.sh` with the table above: red on a link against the direction.
 
@@ -298,6 +309,7 @@ Done when:
 - [ ] Program code without tests has fewer lines than today's 472,786.
 - [ ] No test is lost.
 - [ ] The window test, the edits test and one playback run are as fast as before the split.
+- [ ] "Switch all clips off" in the edits test takes 189 ms again, or less.
 
 Results: none yet.
 
@@ -322,3 +334,12 @@ When the owner wants a different plan, that PR is red on purpose, and only the o
 - The next PR may start on top of an open one, because the owner is away and the work should go on.
 - The owner allows merging when both review bots agree. Real problems get fixed, small ones in a follow-up PR.
 - PR 2 compares the schema entry by entry. The order of the list changes, because today it jumps between the areas 49 times.
+
+2026-12-13, in PR 1, after the first review on GitHub:
+
+- `debug` was in the wrong part of the table in PR 6. `lib.rs` has a place now.
+- PR 6 has steps for all links against the direction. Six groups of links had none.
+- PR 2 names everything that moves with the commands.
+- PR 9 has a box for the time that the split cost, and rule 6 allows that work.
+- The speed on the Mac is a baseline for later, not a condition of this plan.
+- The check of this file runs last, so a changed plan does not hide other errors.
