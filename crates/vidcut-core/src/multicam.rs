@@ -123,14 +123,15 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
-fn file_rate(p: &Project, m: &Media) -> Rational {
-    per_frame(m, p.settings.fps, p.settings.fps)
+fn marked(p: &Project, m: &Media, k: &Marker) -> Range<i64> {
+    let per = per_frame(m, p.settings.fps, p.settings.fps);
+    in_whole_file(per, file_frames(p, m), k)
 }
 
 fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
     m.markers
         .iter()
-        .map(|k| in_whole_file(file_rate(p, m), k).start)
+        .map(|k| marked(p, m, k).start)
         .filter(|at| part.contains(at))
         .min()
         .unwrap_or(part.start)
@@ -667,7 +668,7 @@ fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
     m.markers
         .iter()
         .map(|k| {
-            let on = in_whole_file(file_rate(p, m), k);
+            let on = marked(p, m, k);
             Marker {
                 id: p.alloc_marker_id(),
                 at: on.start,

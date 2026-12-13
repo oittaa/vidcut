@@ -107,7 +107,7 @@ pub fn placed<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = (&'a Mark
     })
 }
 
-pub fn in_whole_file(per: Rational, k: &Marker) -> Range<i64> {
+pub fn in_whole_file(per: Rational, frames: i64, k: &Marker) -> Range<i64> {
     let shows = |t: i64| shown_frame(per, t as f64);
     let first = |frame: i64| {
         let mut t = (frame as f64 / per.as_f64()).floor() as i64;
@@ -120,11 +120,9 @@ pub fn in_whole_file(per: Rational, k: &Marker) -> Range<i64> {
         t
     };
     let (a, b) = (first(k.at), first(k.at + k.duration.max(1)));
-    match a < b {
-        true => a..b,
-        false if k.at - shows(a - 1) <= shows(a) - k.at => a - 1..a,
-        false => a..a + 1,
-    }
+    let nearer = a == b && k.at - shows(a - 1) <= shows(a) - k.at;
+    let start = (a - i64::from(nearer)).min(frames - 1);
+    start..b.min(frames).max(start + 1)
 }
 
 pub fn media_frame(p: &Project, c: &Clip, t: i64) -> Option<i64> {
