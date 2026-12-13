@@ -3,7 +3,7 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 use vidcut_core::model::{Clip, Project};
-use vidcut_core::ops::filmstrip;
+use vidcut_core::ops::{Edge, filmstrip};
 
 use super::theme;
 use super::tiles::{self, TileKey};
@@ -102,15 +102,6 @@ pub(super) fn ends(p: &Project, e: EditSel) -> Ends<'_> {
     })
 }
 
-pub(super) fn reach(p: &Project, side: Side, (out, inc): Ends) -> Option<(i64, i64)> {
-    match (side, out, inc) {
-        (Side::Out, Some(o), _) => Some(filmstrip::out_reach(p, o)),
-        (Side::In, _, Some(i)) => Some(filmstrip::in_reach(p, i)),
-        (Side::Both, Some(o), Some(i)) => Some(filmstrip::roll_reach(p, o, i)),
-        _ => None,
-    }
-}
-
 pub(super) fn shift_of(held: Held, side: Side) -> i64 {
     match held {
         Some((s, by, _)) if s == side || s == Side::Both => by,
@@ -119,6 +110,20 @@ pub(super) fn shift_of(held: Held, side: Side) -> i64 {
 }
 
 impl Workspace {
+    fn reach(&self, p: &Project, side: Side, (out, inc): Ends) -> Option<(i64, i64)> {
+        let alone = !self.linked_selection();
+        let trim = |c: &Clip, edge| {
+            let ripple = self.trim_ripple().rippling(p, &c.id);
+            filmstrip::trim_reach(p, std::slice::from_ref(&c.id), edge, alone, ripple)
+        };
+        match (side, out, inc) {
+            (Side::Out, Some(o), _) => Some(trim(o, Edge::Tail)),
+            (Side::In, _, Some(i)) => Some(trim(i, Edge::Head)),
+            (Side::Both, Some(o), Some(_)) => Some(filmstrip::roll_reach(p, &o.id, alone)),
+            _ => None,
+        }
+    }
+
     pub(super) fn anchored(&mut self, track: TrackRef, (out, inc): Ends) -> (i64, i64) {
         if !self
             .trim_anchor
@@ -142,10 +147,10 @@ impl Workspace {
         let ppf = self.timeline.options.ppf.max(0.01) as f32;
         let held = handles.iter().find_map(|(side, r)| {
             let r = r.as_ref().filter(|r| r.dragged() || r.drag_stopped())?;
-            let (lo, hi) = reach(p, *side, ends(p, e))?;
+            let (lo, hi) = self.reach(p, *side, ends(p, e))?;
             let by = match r.total_drag_delta() {
                 Some(d) => {
-                    let by = ((d.x / ppf).round() as i64).clamp(lo, hi.max(lo));
+                    let by = ((d.x / ppf).round() as i64).clamp(lo, hi);
                     ui.data_mut(|m| m.insert_temp(r.id, by));
                     by
                 }
@@ -212,8 +217,8 @@ impl Workspace {
                 out.and(inc).map(|_| grab(gap, ROLL_GRAB, "Roll the edit")),
             ),
         ];
-        let reach = |side: Side| reach(p, side, (out, inc));
         let active = self.trim_held(ui, p, e, &handles);
+        let reach = |side: Side| self.reach(p, side, (out, inc));
         let shift = |side: Side| shift_of(active, side);
         let painter = ui.painter_at(band);
         let ppp = ui.ctx().pixels_per_point();

@@ -21,6 +21,7 @@ pub(super) struct Taken {
     pub track: String,
     pub clip: Clip,
     pub lead: String,
+    pub beside: [Option<String>; 2],
 }
 
 pub(crate) struct Relink {
@@ -172,6 +173,22 @@ fn linked_on(p: &Project, link: u32, ti: usize) -> Vec<&Clip> {
     there
 }
 
+fn home_of(p: &Project, link: u32, own: usize) -> usize {
+    let pictures = || {
+        (p.tracks.linked(link))
+            .filter(|(at, _)| at.layer == 0 && p.tracks.at(at.track).kind == TrackKind::Video)
+            .map(|(at, _)| at.track)
+    };
+    let main = main_index(p);
+    if pictures().any(|ti| ti == main) {
+        return main;
+    }
+    match p.tracks.at(own).kind {
+        TrackKind::Video => own,
+        _ => pictures().min().unwrap_or(own),
+    }
+}
+
 fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
     let from = there.partition_point(|x| x.end() <= c.start);
     let to = there.partition_point(|x| x.start < c.end());
@@ -193,13 +210,10 @@ pub(super) fn anchors(p: &Project, ids: &[String]) -> Vec<String> {
         if let (Some((ti, _)), Some(c)) = (p.find_clip(id), p.clip(id))
             && let Some(link) = c.link.filter(|_| ti != main)
         {
-            let (home, there) =
-                homes
-                    .entry(link)
-                    .or_insert_with(|| match linked_on(p, link, main) {
-                        none if none.is_empty() => (ti, linked_on(p, link, ti)),
-                        there => (main, there),
-                    });
+            let (home, there) = homes.entry(link).or_insert_with(|| {
+                let home = home_of(p, link, ti);
+                (home, linked_on(p, link, home))
+            });
             if ti != *home {
                 anchor = &most_under(c, beside(c, there)).unwrap_or(there[0]).id;
             }
@@ -260,14 +274,19 @@ pub(super) fn lead_of<'a>(c: &Clip, leads: &[Vec<&'a Clip>]) -> Option<&'a Clip>
 
 pub(super) fn take(p: &mut Project, rest: &[(String, String)]) -> Result<Vec<Taken>> {
     let mut taken = Vec::new();
-    for (id, lead) in rest {
+    for (id, lead) in rest.iter().rev() {
         let (ti, ci) = locate(p, id)?;
+        let clips = p.tracks.at(ti).clips;
+        let beside = [ci.checked_sub(1), Some(ci + 1)];
+        let beside = beside.map(|ci| Some(clips.get(ci?)?.id.clone()));
         taken.push(Taken {
             track: p.tracks.at(ti).id.clone(),
             clip: p.tracks.clips_mut(ti).remove(ci),
             lead: lead.clone(),
+            beside,
         });
     }
+    taken.reverse();
     Ok(taken)
 }
 
@@ -292,14 +311,13 @@ pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
     split_at(p, main, t);
 }
 
-pub(super) fn put(p: &mut Project, track: &str, c: Clip) -> Result<()> {
-    if c.start < 0 {
-        return Err(Error::invalid(format!("{} would start before 0", c.id)));
-    }
+pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
+    let Some(c) = c.from_zero() else {
+        return;
+    };
     let ti = p.track_index(track).expect("tracks stay");
     clear_range(p, ti, c.start, c.end());
     place(p, ti, c);
-    Ok(())
 }
 
 fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
@@ -574,6 +592,13 @@ pub fn alone<T>(
         aside.push((t.id.clone(), t.kind, c));
     }
     let out = edit(p);
+    let mut edited = Vec::new();
+    for id in ids {
+        if let Some((ti, ci)) = p.find_clip(id).filter(|&(ti, _)| ti != main_index(p)) {
+            let track = p.tracks.at(ti).id.clone();
+            edited.push((track, p.tracks.clips_mut(ti).remove(ci)));
+        }
+    }
     let mut back = HashSet::new();
     for (track, kind, c) in aside.into_iter().rev() {
         let ti = p
@@ -583,6 +608,9 @@ pub fn alone<T>(
         place(p, ti, c);
     }
     super::follow::settle(p, &back);
+    for (track, c) in edited {
+        put(p, &track, c);
+    }
     for (id, l) in &kept {
         if let Some((ti, ci)) = p.find_clip(id) {
             p.tracks.clip_mut(ti, ci).link = Some(*l);

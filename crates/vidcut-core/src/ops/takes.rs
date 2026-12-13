@@ -272,7 +272,7 @@ fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
         trim_across(p, &[(id.to_string(), Edge::Tail)], by)?;
     } else if by != 0 {
         for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {
-            trim_one(p, &x, Edge::Tail, by, Some(false))?;
+            trim_one(p, &x, Edge::Tail, by, Some(false), &[])?;
         }
     }
     for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {

@@ -1361,6 +1361,11 @@ impl Clip {
         }
     }
 
+    pub fn from_zero(mut self) -> Option<Self> {
+        self.move_head((-self.start).max(0));
+        (self.duration > 0).then_some(self)
+    }
+
     pub fn move_head(&mut self, k: i64) {
         self.start += k;
         self.duration -= k;

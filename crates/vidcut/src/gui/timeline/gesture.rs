@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
@@ -10,7 +9,8 @@ use vidcut_core::model::{
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
-use vidcut_core::ops::{Edge, MAIN};
+use vidcut_core::ops::speed::{Stretch, paced};
+use vidcut_core::ops::{Edge, MAIN, filmstrip};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
@@ -400,12 +400,6 @@ impl Ctx<'_> {
             .map(|(ti, _)| self.project.tracks.at(ti))
     }
 
-    fn source_range(&self, c: &Clip) -> Range<i64> {
-        self.project
-            .media(&c.media)
-            .map_or(0..i64::MAX / 4, |m| self.project.media_range(m, c))
-    }
-
     fn snapped(&self, frame: i64) -> (i64, Option<i64>) {
         match self.snap.and_then(|s| s.snap(frame, &self.scale, SNAP_PX)) {
             Some(t) => (t, Some(t)),
@@ -786,16 +780,9 @@ impl Drag {
         let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
-        let mut delta = target - from;
-        let have = ctx.source_range(c);
-        let (lo, hi) = match edge {
-            Edge::Head => (-c.room(false, have), c.duration - 1),
-            Edge::Tail => (1 - c.duration, c.room(true, have)),
-        };
-        delta = delta.clamp(lo, hi);
-        if edge == Edge::Head && !ripple {
-            delta = delta.max(-c.start);
-        }
+        let one = [id.to_string()];
+        let (lo, hi) = filmstrip::trim_reach(ctx.project, &one, edge, ctx.alone, ripple);
+        let mut delta = (target - from).clamp(lo, hi);
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
             let i = t.index_of(&c.id).unwrap_or(0);
@@ -863,16 +850,16 @@ impl Drag {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
-        if !can_rate_stretch(ctx.project, c) {
-            return Preview::default();
-        }
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
         let ripple = how.rippling(ctx.project, id);
+        let stretch = Stretch::of(ctx.project, id, edge, (ctx.alone, ripple)).ok();
+        let Some(stretch) = stretch.filter(|_| paced(ctx.project, c)) else {
+            return Preview::default();
+        };
         let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
         let mut raw_target = match edge {
-            Edge::Tail => raw.max(c.start + 1),
-            Edge::Head if ripple => raw.min(c.end() - 1),
-            Edge::Head => raw.clamp(0, c.end() - 1),
+            Edge::Head if !ripple => raw.max(0),
+            _ => raw,
         };
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
@@ -899,30 +886,27 @@ impl Drag {
                 None => self.blocked_since = None,
             }
         }
-        let (min_dur, max_dur) = rate_stretch_bounds(c);
-        let max_dur = if edge == Edge::Head && !ripple {
-            max_dur.min(c.end()).max(1)
-        } else {
-            max_dur
+        let lead = &stretch.lead;
+        let (least, most) = rate_stretch_bounds(lead);
+        let most = match edge {
+            Edge::Head if !ripple => most.min(lead.end()).max(1),
+            _ => most,
         };
-        let min_dur = min_dur.min(max_dur);
-        let (start, duration, target) = match edge {
-            Edge::Tail => {
-                let dur = (raw_target - c.start).clamp(min_dur, max_dur);
-                (c.start, dur, c.start + dur)
-            }
-            Edge::Head => {
-                let dur = (c.end() - raw_target).clamp(min_dur, max_dur);
-                let target = c.end() - dur;
-                (target, dur, target)
-            }
+        let length = stretch.length(raw_target).clamp(least.min(most), most);
+        let (start, end) = (
+            stretch.place(c.start, length),
+            stretch.place(c.end(), length),
+        );
+        let (target, duration) = match edge {
+            Edge::Head => (start, end - start),
+            Edge::Tail => (end, end - start),
         };
         let ghost = match (edge, ripple) {
             (Edge::Head, true) => (c.start, c.start + duration),
-            _ => (start, start + duration),
+            _ => (start, end),
         };
-        let cur_pct = c.constant_speed().unwrap_or(1.0).abs() * 100.0;
-        let pct = cur_pct * (c.duration.max(1) as f64 / duration.max(1) as f64);
+        let cur_pct = lead.constant_speed().unwrap_or(1.0).abs() * 100.0;
+        let pct = cur_pct * (lead.duration as f64 / length as f64);
         let mut params = json!({
             "clip": id,
             "edge": if edge == Edge::Head { "head" } else { "tail" },
@@ -935,7 +919,7 @@ impl Drag {
             _ => how.param(&mut params),
         }
         Preview {
-            request: (duration != c.duration)
+            request: (length != lead.duration)
                 .then(|| request("edit.rate_stretch", params))
                 .flatten(),
             ghost: Some(ghost),
@@ -978,13 +962,6 @@ fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
         .floor()
         .clamp(min_dur as f64, (i64::MAX / 4) as f64) as i64;
     (min_dur, max_dur)
-}
-
-pub(super) fn can_rate_stretch(p: &Project, c: &vidcut_core::model::Clip) -> bool {
-    c.takes_speed()
-        && !p
-            .media(&c.media)
-            .is_some_and(vidcut_core::model::Media::is_still)
 }
 
 pub(crate) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
@@ -2282,13 +2259,12 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
     let (Some(t), Some(a)) = (ctx.track_of(outgoing), ctx.clip(outgoing)) else {
         return Preview::default();
     };
-    let Some(b) = t.clips.starting(a.end()) else {
+    if t.clips.starting(a.end()).is_none() {
         return Preview::default();
-    };
+    }
     let (target, snapped) = ctx.snapped(target);
-    let lo = (1 - a.duration).max(-b.room(false, ctx.source_range(b)));
-    let hi = (b.duration - 1).min(a.room(true, ctx.source_range(a)));
-    let delta = (target - from).clamp(lo.min(0), hi.max(0));
+    let (lo, hi) = filmstrip::roll_reach(ctx.project, outgoing, ctx.alone);
+    let delta = (target - from).clamp(lo, hi);
     Preview {
         request: (delta != 0)
             .then(|| {
@@ -2347,18 +2323,12 @@ fn edits_preview(
 
 fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview {
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
-    let mut by = -moved;
     let clips = match ctx.alone {
         true => clips.to_vec(),
         false => vidcut_core::ops::linked::leads(ctx.project, clips),
     };
-    for id in &clips {
-        if let Some(c) = ctx.clip(id) {
-            let have = ctx.source_range(c);
-            let lo = -c.room(false, have.clone());
-            by = by.clamp(lo, c.room(true, have).max(lo));
-        }
-    }
+    let (lo, hi) = filmstrip::slip_reach(ctx.project, &clips, ctx.alone);
+    let by = (-moved).clamp(lo, hi);
     let req = match clips.as_slice() {
         [] => None,
         _ if by == 0 => None,
