@@ -136,7 +136,7 @@ pub struct JobDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speech: Option<SpeechNote>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub plugins: Vec<String>,
+    pub not_heard: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_rewound: Option<String>,
     pub gpu_frames: i64,
@@ -175,9 +175,9 @@ impl JobDetails {
             Note::Downloading { name } => self.downloading = Some(name),
             Note::Speech(s) => self.speech = Some(s),
             Note::NotRewound { why } => self.not_rewound = Some(why),
-            Note::Plugin { message } => {
-                if !self.plugins.contains(&message) {
-                    self.plugins.push(message);
+            Note::NotHeard { message } => {
+                if !self.not_heard.contains(&message) {
+                    self.not_heard.push(message);
                 }
             }
         }

@@ -8,7 +8,7 @@ use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::Head;
 use crate::model::TrackView;
 use crate::model::Tracks;
-use crate::model::{Clip, Project, TrackClip, TrackKind, Vca};
+use crate::model::{Clip, Copied, Project, TrackClip, TrackKind, Vca};
 
 pub const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
@@ -372,7 +372,7 @@ pub enum Pick {
     At(Vec<i64>),
 }
 
-pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
+pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copied<CopiedLine>> {
     let t = shown_target(p, track)?;
     t.check_param(param)?;
     if let Pick::Range((a, b)) = *pick {
@@ -408,7 +408,7 @@ pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copie
         if lines.is_empty() {
             return Err(Error::invalid(format!("{track} has no points to copy")));
         }
-        return Ok(CopiedLine { param, lines });
+        return Ok(Copied::new(CopiedLine { param, lines }, p.fps()));
     }
     let points = t.automation().points(param);
     if points.is_empty() {
@@ -431,13 +431,11 @@ pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copie
             }
         }
     };
-    Ok(CopiedLine {
+    let lines = vec![CopiedControl {
         param,
-        lines: vec![CopiedControl {
-            param,
-            points: from_start(kept, start),
-        }],
-    })
+        points: from_start(kept, start),
+    }];
+    Ok(Copied::new(CopiedLine { param, lines }, p.fps()))
 }
 
 fn from_start(points: Vec<Point>, start: i64) -> Vec<Point> {
@@ -449,7 +447,7 @@ fn from_start(points: Vec<Point>, start: i64) -> Vec<Point> {
         .collect()
 }
 
-pub fn cut(p: &mut Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
+pub fn cut(p: &mut Project, track: &str, param: Param, pick: &Pick) -> Result<Copied<CopiedLine>> {
     let copied = copy(p, track, param, pick)?;
     match pick {
         Pick::All => remove(p, track, param, None)?,
@@ -463,9 +461,11 @@ pub fn paste(
     p: &mut Project,
     track: &str,
     at: i64,
-    copied: &CopiedLine,
-    param: Param,
+    copied: &Copied<CopiedLine>,
+    param: Option<Param>,
 ) -> Result<(i64, i64)> {
+    let copied = copied.onto(p, None);
+    let param = param.unwrap_or(copied.param);
     let Some(points) = copied.points(param) else {
         return Err(Error::invalid(format!(
             "the copy has no {} points",

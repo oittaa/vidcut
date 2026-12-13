@@ -1,11 +1,25 @@
+use std::borrow::Cow;
+
 use crate::edited;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
-use crate::model::Tracks;
-use crate::model::{Clip, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
+use crate::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
 use crate::request::GradeAdd;
+use crate::time::Rational;
 
 use super::grade::{self, GradeOf};
+
+pub fn part(s: &SharedNode, fps: Rational) -> Cow<'_, GradeNode> {
+    s.node.at(fps, None)
+}
+
+pub(super) fn shown<'a>(p: &Project, g: &'a Copied<Grade>, fps: Rational) -> Cow<'a, Grade> {
+    let mut g = g.at(fps, None);
+    if let Cow::Owned(g) = &mut g {
+        current(p, g, fps);
+    }
+    g
+}
 
 fn found(p: &Project, number: u64) -> Result<&SharedNode> {
     (p.shared_nodes.iter())
@@ -15,7 +29,7 @@ fn found(p: &Project, number: u64) -> Result<&SharedNode> {
 
 fn labels_free<'a>(p: &Project, parts: impl IntoIterator<Item = (u64, &'a str)>) -> Result<()> {
     let mut taken: Vec<(u64, &str)> = (p.shared_nodes.iter())
-        .map(|s| (s.number, s.node.label.as_str()))
+        .map(|s| (s.number, s.node.raw().label.as_str()))
         .collect();
     for (n, label) in parts {
         if label.is_empty() {
@@ -55,6 +69,7 @@ pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
         label: label.clone(),
         ..d.shared_part()
     };
+    let node = Copied::new(node, p.fps());
     p.shared_nodes.push(SharedNode { number, node });
     grade::edited(p, of, |g| {
         let d = grade::node(g, n)?;
@@ -78,7 +93,7 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
 }
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
-    let part = found(p, number)?.node.clone();
+    let part = part(found(p, number)?, p.fps()).into_owned();
     let added = grade::add(
         p,
         of,
@@ -104,8 +119,8 @@ pub fn remove(p: &mut Project, number: u64) -> Result<()> {
     let frame = p.frame_size();
     each_node(
         p,
-        |d| d.shared == Some(number),
-        |d| {
+        |d, _| d.shared == Some(number),
+        |d, _| {
             let mut fresh = GradeNode::corrector(None, d.place, frame);
             fresh.inputs = std::mem::take(&mut d.inputs);
             fresh.key_from = d.key_from;
@@ -116,13 +131,14 @@ pub fn remove(p: &mut Project, number: u64) -> Result<()> {
 }
 
 pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> {
+    let fps = p.fps();
     let had = |n: u64| was.every_node().any(|d| d.shared == Some(n));
     let changes: Vec<(usize, GradeNode)> = (now.every_node())
         .filter_map(|d| {
             let n = d.shared.filter(|&n| had(n))?;
             let i = p.shared_nodes.iter().position(|s| s.number == n)?;
-            let part = d.shared_part();
-            (p.shared_nodes[i].node != part).then_some((i, part))
+            let own = d.shared_part();
+            (*part(&p.shared_nodes[i], fps) != own).then_some((i, own))
         })
         .collect();
     if changes.is_empty() {
@@ -146,27 +162,27 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> 
         )));
     }
     for (i, part) in changes {
-        p.shared_nodes[i].node = part;
+        p.shared_nodes[i].node = Copied::new(part, fps);
     }
     synced(p);
-    current(p, now);
+    current(p, now, fps);
     Ok(())
 }
 
 fn in_group(p: &Project, n: u64) -> bool {
     (p.color_groups.iter())
         .flat_map(|g| g.grades())
-        .any(|g| g.every_node().any(|d| d.shared == Some(n)))
+        .any(|g| g.raw().every_node().any(|d| d.shared == Some(n)))
 }
 
-pub(super) fn current(p: &Project, g: &mut Grade) {
+pub(super) fn current(p: &Project, g: &mut Grade, fps: Rational) {
     g.visit_nodes_mut(&mut |d| {
         if d.shared.is_none() {
             return;
         }
         let shared = (p.shared_nodes.iter()).find(|s| Some(s.number) == d.shared);
-        match shared {
-            Some(s) if s.node != d.shared_part() => d.take_shared(&s.node),
+        match shared.map(|s| part(s, fps)) {
+            Some(s) if *s != d.shared_part() => d.take_shared(&s),
             Some(_) => {}
             None => d.shared = None,
         }
@@ -181,117 +197,85 @@ pub fn after_edit(before: &Project, p: &mut Project) {
 
 fn synced(p: &mut Project) {
     let registry = std::mem::take(&mut p.shared_nodes);
-    let part = |n: u64| (registry.iter()).find(|s| s.number == n).map(|s| &s.node);
-    let stale =
-        |d: &GradeNode| (d.shared).is_some_and(|n| part(n).is_none_or(|s| *s != d.shared_part()));
-    each_node(p, stale, |d| match d.shared.and_then(part) {
-        Some(s) => d.take_shared(s),
-        None => d.shared = None,
+    let held = |n: u64, fps| {
+        let s = registry.iter().find(|s| s.number == n)?;
+        Some(part(s, fps))
+    };
+    let stale = |d: &GradeNode, fps| {
+        (d.shared).is_some_and(|n| held(n, fps).is_none_or(|s| *s != d.shared_part()))
+    };
+    each_node(p, stale, |d, fps| {
+        match d.shared.and_then(|n| held(n, fps)) {
+            Some(s) => d.take_shared(&s),
+            None => d.shared = None,
+        }
     });
     p.shared_nodes = registry;
 }
 
 fn edited_stale(before: &Project, p: &Project) -> bool {
-    let stale = |d: &GradeNode| {
-        d.shared.is_some_and(|n| {
-            let held = p.shared_nodes.iter().find(|s| s.number == n);
-            held.is_none_or(|s| s.node != d.shared_part())
+    let any = |g: &Grade, fps| {
+        g.every_node().any(|d| {
+            d.shared.is_some_and(|n| {
+                let held = p.shared_nodes.iter().find(|s| s.number == n);
+                held.is_none_or(|s| *part(s, fps) != d.shared_part())
+            })
         })
     };
-    let any = |g: &Grade| g.every_node().any(stale);
     let versions = |m: &Media| {
-        let mut grades = m.remote_versions.iter().filter_map(|v| v.grade.as_ref());
-        grades.any(any)
+        let mut grades =
+            (m.remote_versions.iter()).filter_map(|v| Some((v, v.raw().grade.as_ref()?)));
+        grades.any(|(v, g)| any(g, v.fps()))
     };
     let mut clips = edited::clips(before, p).into_iter();
-    clips.any(|e| has(e.now, &stale))
-        || (p.timelines.iter()).any(|t| t.grade.as_ref().is_some_and(any))
-        || p.color_groups.iter().any(|g| g.grades().any(any))
+    clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
+        || (p.timelines.iter()).any(|t| {
+            let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+            t.grade.as_ref().is_some_and(|g| any(g, fps))
+        })
+        || (p.color_groups.iter()).any(|g| g.grades().any(|g| any(g.raw(), g.fps())))
         || !p.media.same(&before.media) && p.media.iter().any(versions)
-}
-
-fn has(c: &Clip, pick: &impl Fn(&GradeNode) -> bool) -> bool {
-    c.grades().any(|g| g.every_node().any(pick))
-}
-
-fn fixed(
-    tracks: &mut Tracks,
-    pick: &impl Fn(&GradeNode) -> bool,
-    fix: &mut impl FnMut(&mut GradeNode),
-) {
-    for i in 0..tracks.len() {
-        if !tracks.at(i).clips.iter().any(|c| has(c, pick)) {
-            continue;
-        }
-        tracks.clips_mut(i).each(
-            |c| has(c, pick),
-            |c| {
-                for g in c.grades_mut() {
-                    g.visit_nodes_mut(&mut |d| {
-                        if pick(d) {
-                            fix(d);
-                        }
-                    });
-                }
-            },
-        );
-    }
 }
 
 pub(crate) fn each_node(
     p: &mut Project,
-    pick: impl Fn(&GradeNode) -> bool,
-    mut fix: impl FnMut(&mut GradeNode),
+    pick: impl Fn(&GradeNode, Rational) -> bool,
+    mut fix: impl FnMut(&mut GradeNode, Rational),
 ) {
-    let any = |tracks: &Tracks| {
-        (tracks.iter())
-            .flat_map(|t| t.clips.iter())
-            .any(|c| has(c, &pick))
+    let picked = |g: &Grade, fps| g.every_node().any(|d| pick(d, fps));
+    let mut fixed = |g: &mut Grade, fps| {
+        g.visit_nodes_mut(&mut |d| {
+            if pick(d, fps) {
+                fix(d, fps);
+            }
+        });
     };
-    if any(&p.tracks) {
-        fixed(&mut p.tracks, &pick, &mut fix);
-    }
+    p.change_clips(
+        |c, fps| c.grades().any(|g| picked(g, fps)),
+        |c, fps| c.grades_mut().for_each(|g| fixed(g, fps)),
+    );
+    let whole = p.settings.fps;
     for i in 0..p.timelines.len() {
-        if any(&p.timelines[i].tracks) {
-            fixed(&mut p.timelines[i].tracks, &pick, &mut fix);
+        let fps = p.timelines[i].own.map_or(whole, |o| o.fps);
+        let held = p.timelines[i].grade.as_ref();
+        if held.is_some_and(|g| picked(g, fps)) {
+            p.timelines[i].grade.iter_mut().for_each(|g| fixed(g, fps));
         }
     }
-    for i in 0..p.compounds.len() {
-        if any(&p.compounds[i].tracks) {
-            fixed(&mut p.compounds[i].tracks, &pick, &mut fix);
-        }
+    for g in p.color_groups.iter_mut().flat_map(|g| g.grades_mut()) {
+        let fps = g.fps();
+        fixed(g.raw_mut(), fps);
     }
-    for i in 0..p.timelines.len() {
-        let holds = |g: &Grade| g.every_node().any(&pick);
-        if p.timelines[i].grade.as_ref().is_some_and(holds) {
-            let grade = p.timelines[i].grade.as_mut().expect("found above");
-            grade.visit_nodes_mut(&mut |d| {
-                if pick(d) {
-                    fix(d);
-                }
-            });
-        }
-    }
-    for g in p.color_groups.iter_mut() {
-        for grade in g.grades_mut() {
-            grade.visit_nodes_mut(&mut |d| {
-                if pick(d) {
-                    fix(d);
-                }
-            });
-        }
-    }
-    let holds = |v: &GradeVersion| v.grade.as_ref().is_some_and(|g| g.every_node().any(&pick));
+    let holds = |v: &Copied<GradeVersion>| {
+        let grade = v.raw().grade.as_ref();
+        grade.is_some_and(|g| picked(g, v.fps()))
+    };
     p.media.each(
         |m| m.remote_versions.iter().any(holds),
         |m| {
-            let stored = m.remote_versions.iter_mut();
-            for grade in stored.filter_map(|v| v.grade.as_mut()) {
-                grade.visit_nodes_mut(&mut |d| {
-                    if pick(d) {
-                        fix(d);
-                    }
-                });
+            for v in &mut m.remote_versions {
+                let fps = v.fps();
+                v.raw_mut().grade.iter_mut().for_each(|g| fixed(g, fps));
             }
         },
     );

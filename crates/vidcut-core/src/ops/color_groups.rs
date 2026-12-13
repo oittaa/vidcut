@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -6,6 +7,7 @@ use crate::error::{Error, Result};
 use crate::model::Tracks;
 use crate::model::{Clip, ColorGroup, Grade, Project};
 use crate::request::GroupGrade;
+use crate::time::Rational;
 
 use super::grade::{self, GradeOf};
 use super::locate;
@@ -79,11 +81,26 @@ pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
         .filter(|g| g.acts())
 }
 
-pub fn graded(p: &Project, c: &Clip) -> Option<(Option<Grade>, Option<Grade>)> {
+pub fn shown<'a>(
+    p: &Project,
+    g: &'a ColorGroup,
+    side: GroupGrade,
+    fps: Rational,
+) -> Option<Cow<'a, Grade>> {
+    Some(super::shared::shown(p, g.grade(side)?, fps))
+}
+
+pub fn side_of<'a>(p: &'a Project, clip: &str, side: GroupGrade) -> Result<Option<Cow<'a, Grade>>> {
+    Ok(shown(p, of_clip(p, clip)?, side, p.fps()))
+}
+
+pub fn graded(p: &Project, c: &Clip, fps: Rational) -> Option<(Option<Grade>, Option<Grade>)> {
     let g = acting(p, c)?;
     let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-    let after = around(None, own, g.post.as_ref(), p.frame_size());
-    Some((g.pre.clone(), after))
+    let post = shown(p, g, GroupGrade::Post, fps);
+    let after = around(None, own, post.as_deref(), p.frame_size());
+    let pre = shown(p, g, GroupGrade::Pre, fps);
+    Some((pre.map(Cow::into_owned), after))
 }
 
 fn named(name: &str) -> Result<String> {
@@ -217,9 +234,10 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
     for id in &clips {
         let g = of_clip(p, id)?;
         let own = grade::stored(p, &GradeOf::Clip((*id).clone(), 1))?;
-        let mut flat = g.pre.clone().unwrap_or_else(|| usual.clone());
+        let side = |side| shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual));
+        let mut flat = side(GroupGrade::Pre).into_owned();
         grade::appended(&mut flat, &own);
-        grade::appended(&mut flat, g.post.as_ref().unwrap_or(&usual));
+        grade::appended(&mut flat, &side(GroupGrade::Post));
         grade::checked(&flat)?;
         flats.push(flat);
     }

@@ -429,8 +429,9 @@ impl Producer {
                 run.taken.elapsed().as_secs_f64() * 1000.0
             );
         }
-        if let Some(unheard) = self.mix.unheard() {
-            self.shared.fail(unheard);
+        let unheard = self.mix.unheard();
+        if !unheard.is_empty() {
+            self.shared.fail(unheard.join("\n"));
         }
         match failed {
             Some(e) => Err(e),

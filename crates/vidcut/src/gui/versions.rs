@@ -2,7 +2,7 @@ use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
 use vidcut_core::model::{Clip, GradeVersion, Project, VersionKind};
-use vidcut_core::ops::grade_versions::fresh_name;
+use vidcut_core::ops::grade_versions::{fresh_name, remote};
 use vidcut_core::ops::group_versions;
 
 use super::dialog;
@@ -38,16 +38,15 @@ pub(super) enum VersionAct {
 
 struct Listed<'a> {
     local: Vec<GradeVersion>,
-    remote: &'a [GradeVersion],
+    remote: Vec<&'a GradeVersion>,
     current: usize,
     on_remote: bool,
     pooled: bool,
 }
 
 fn listed<'a>(p: &'a Project, c: &Clip) -> Listed<'a> {
-    let media = p.media(&c.media);
-    let remote = media.map_or(&[][..], |m| m.remote_versions.as_slice());
-    let pooled = media.is_some();
+    let remote = remote(p, c).collect();
+    let pooled = p.media(&c.media).is_some();
     match &c.versions {
         Some(v) => Listed {
             local: v.local.clone(),
@@ -67,10 +66,10 @@ fn listed<'a>(p: &'a Project, c: &Clip) -> Listed<'a> {
 }
 
 impl Listed<'_> {
-    fn of(&self, kind: VersionKind) -> &[GradeVersion] {
+    fn of(&self, kind: VersionKind) -> Vec<&GradeVersion> {
         match kind {
-            VersionKind::Local => &self.local,
-            VersionKind::Remote => self.remote,
+            VersionKind::Local => self.local.iter().collect(),
+            VersionKind::Remote => self.remote.clone(),
         }
     }
 
@@ -207,7 +206,7 @@ impl Workspace {
         };
         match act {
             VersionAct::Create(kind) => {
-                let text = fresh_name(l.of(kind));
+                let text = fresh_name(l.of(kind).into_iter());
                 self.versions.naming = Some(naming(kind, None, text));
             }
             VersionAct::Rename(kind, n) => {

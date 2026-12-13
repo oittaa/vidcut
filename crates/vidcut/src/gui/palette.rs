@@ -65,6 +65,28 @@ impl SubPicker {
             Self::Markers => "Jump to Marker",
         }
     }
+
+    const ALL: [Self; 5] = [
+        Self::Pages,
+        Self::Layouts,
+        Self::Themes,
+        Self::Timelines,
+        Self::Markers,
+    ];
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Pages => "page:",
+            Self::Layouts => "layout:",
+            Self::Themes => "theme:",
+            Self::Timelines => "timeline:",
+            Self::Markers => "marker:",
+        }
+    }
+
+    fn key(self, pick: &str) -> String {
+        format!("{}{pick}", self.prefix())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -355,13 +377,7 @@ impl Workspace {
     fn build_root_entries(&self) -> Vec<PaletteEntry> {
         let mut out = Vec::new();
         let has_project = self.project().is_some();
-        for picker in [
-            SubPicker::Pages,
-            SubPicker::Layouts,
-            SubPicker::Themes,
-            SubPicker::Timelines,
-            SubPicker::Markers,
-        ] {
+        for picker in SubPicker::ALL {
             let avail = match picker {
                 SubPicker::Pages | SubPicker::Timelines | SubPicker::Markers => has_project,
                 SubPicker::Layouts | SubPicker::Themes => true,
@@ -810,6 +826,20 @@ impl Workspace {
         });
     }
 
+    fn recent_picks(&self) -> Vec<PaletteEntry> {
+        let recent = &self.palette.recent;
+        (SubPicker::ALL.into_iter())
+            .filter(|p| recent.iter().any(|key| key.starts_with(p.prefix())))
+            .flat_map(|p| self.build_picker_entries(p))
+            .filter(|e| self.palette.recent_rank(&e.key).is_some())
+            .collect()
+    }
+
+    fn own_key(&self, picker: SubPicker, id: &str) -> String {
+        let project = self.snap.project.as_ref().map(|p| p.path.display());
+        picker.key(&project.map_or_else(String::new, |path| format!("{path}:{id}")))
+    }
+
     fn build_picker_entries(&self, picker: SubPicker) -> Vec<PaletteEntry> {
         match picker {
             SubPicker::Pages => [
@@ -822,7 +852,7 @@ impl Workspace {
             ]
             .into_iter()
             .map(|(p, label)| PaletteEntry {
-                key: format!("page:{p:?}"),
+                key: picker.key(&format!("{p:?}")),
                 label: label.into(),
                 category: "Page",
                 filter: PaletteFilter::Navigate,
@@ -839,7 +869,7 @@ impl Workspace {
                     .saved_layouts
                     .iter()
                     .map(|name| PaletteEntry {
-                        key: format!("layout:{name}"),
+                        key: picker.key(name),
                         label: name.clone(),
                         category: "Layout",
                         filter: PaletteFilter::Navigate,
@@ -852,7 +882,7 @@ impl Workspace {
                     })
                     .collect();
                 entries.push(PaletteEntry {
-                    key: "layout:reset".into(),
+                    key: picker.key(""),
                     label: "Reset Layout".into(),
                     category: "Layout",
                     filter: PaletteFilter::Navigate,
@@ -876,7 +906,7 @@ impl Workspace {
                     .themes_cache
                     .iter()
                     .map(|(name, title)| PaletteEntry {
-                        key: format!("theme:{name}"),
+                        key: picker.key(name),
                         label: title.clone(),
                         category: "Theme",
                         filter: PaletteFilter::Navigate,
@@ -897,7 +927,7 @@ impl Workspace {
                 p.timelines
                     .iter()
                     .map(|t| PaletteEntry {
-                        key: format!("tl:{}", t.id),
+                        key: self.own_key(picker, &t.id),
                         label: t.name.clone(),
                         category: "Timeline",
                         filter: PaletteFilter::Navigate,
@@ -924,7 +954,7 @@ impl Workspace {
                             format!("{} ({tc})", m.name)
                         };
                         PaletteEntry {
-                            key: format!("mk:{}", m.id),
+                            key: self.own_key(picker, &m.id),
                             label: name,
                             category: "Marker",
                             filter: PaletteFilter::Navigate,
@@ -959,7 +989,11 @@ impl Workspace {
         }
         let entries = match self.palette.picker {
             Some(p) => self.build_picker_entries(p),
-            None => self.build_root_entries(),
+            None => {
+                let mut entries = self.build_root_entries();
+                entries.extend(self.recent_picks());
+                entries
+            }
         };
         let (active_filter, q) = split_query(&self.palette.query, self.palette.filter);
         let mut results: Vec<ScoredEntry> = entries

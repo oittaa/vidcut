@@ -123,15 +123,15 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
-fn marked(p: &Project, m: &Media, k: &Marker) -> Range<i64> {
+fn marked(p: &Project, m: &Media, k: &Marker) -> Option<Range<i64>> {
     let per = per_frame(m, p.settings.fps, p.settings.fps);
-    in_whole_file(per, file_frames(p, m), k)
+    (k.at < p.clip_frames(m)).then(|| in_whole_file(per, file_frames(p, m), k))
 }
 
 fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
     m.markers
         .iter()
-        .map(|k| marked(p, m, k).start)
+        .filter_map(|k| Some(marked(p, m, k)?.start))
         .filter(|at| part.contains(at))
         .min()
         .unwrap_or(part.start)
@@ -667,14 +667,14 @@ fn clip_name(p: &Project, name: Option<&str>) -> String {
 fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
     m.markers
         .iter()
-        .map(|k| {
-            let on = marked(p, m, k);
-            Marker {
+        .filter_map(|k| {
+            let on = marked(p, m, k)?;
+            Some(Marker {
                 id: p.alloc_marker_id(),
                 at: on.start,
                 duration: on.end - on.start,
                 ..k.clone()
-            }
+            })
         })
         .collect()
 }
