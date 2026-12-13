@@ -4424,33 +4424,33 @@ dependencies = [
 
 [[package]]
 name = "shadcn-egui-core"
-version = "0.8.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa482ede5f4576ec2ed1130c1518379c5a58592ed32fc6fa003e2bbe1e38f16"
+checksum = "68a7e835d0186168660ba9e9375c971af2657432651fbf8c7660c48d61c4608c"
 
 [[package]]
 name = "shadcn-egui-font-geist"
-version = "0.8.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0d48f6c3402968743672e9437ac7ae45debb10112b0464947d8d1ab65c2c2bb"
+checksum = "a46cf3009985e7155c4ceeec541aa16c795d2178a5a2bff68f903bd84ad15c09"
 dependencies = [
  "shadcn-egui-core",
 ]
 
 [[package]]
 name = "shadcn-egui-font-geist-mono"
-version = "0.8.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc08c5562be4bf276116085894da8c7605f5dbb4778531de47700e2cbffab0bf"
+checksum = "99784f7eace753a683b3900bc64e27a30bcb3a9c56faea082a63fbd2e4332bfa"
 dependencies = [
  "shadcn-egui-core",
 ]
 
 [[package]]
 name = "shadcn-egui-font-space-grotesk"
-version = "0.8.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea3cfa0b15a1c9091902aec0cbaaf1e3ed9ae29fa13de48d67def727ab0447fb"
+checksum = "75d7e81b172e7c65283dc95fee217dc2e9de46a39dcc4e233fc52bbc4bee17b9"
 dependencies = [
  "shadcn-egui-core",
 ]
