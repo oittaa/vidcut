@@ -4,7 +4,9 @@ use std::path::Path;
 
 use crate::edited;
 use crate::model::TrackView;
-use crate::model::{Clip, ClipAudio, Clips, Generator, Grade, Project, StillSource, TrackKind};
+use crate::model::{
+    Clip, ClipAudio, Clips, Copied, Generator, Grab, Grade, Project, SharedNode, TrackKind,
+};
 use crate::time::Rational;
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
@@ -228,9 +230,9 @@ pub fn violations(p: &Project) -> Vec<String> {
     }
     compounds(p, &mut v);
     let groups = color_group_ids(p);
-    for (_, tracks) in edited::tracks(p) {
+    for (tracks, fps) in p.sets() {
         for c in tracks.iter().flat_map(|t| t.clips) {
-            graded(p, &groups, c, &mut v);
+            graded(p, &groups, (c, fps), &mut v);
         }
     }
     v
@@ -313,7 +315,7 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
     }
     let groups = color_group_ids(p);
     for e in edited::clips(before, p) {
-        graded(p, &groups, e.now, &mut v);
+        graded(p, &groups, (e.now, edited::rate(p, e.held)), &mut v);
     }
     v.is_empty()
 }
@@ -356,7 +358,7 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
     if c.start < 0 {
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
-    copies(p, ("clip", &c.id), c.grades(), v);
+    copies(p, ("clip", &c.id), c.grades().map(|g| (g, p.fps())), v);
     if let Some(e) = crate::ops::picture::violation(p, i, c) {
         v.push(e);
     }
@@ -777,7 +779,7 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             .into_iter()
             .chain(stored)
         {
-            let Some(grade) = grade else {
+            let Some(grade) = grade.as_ref().map(Copied::raw) else {
                 continue;
             };
             if let Err(e) = crate::ops::grade::checked(grade) {
@@ -803,7 +805,7 @@ fn color_group_ids(p: &Project) -> HashSet<&str> {
     p.color_groups.iter().map(|g| g.id.as_str()).collect()
 }
 
-fn graded(p: &Project, groups: &HashSet<&str>, c: &Clip, v: &mut Vec<String>) {
+fn graded(p: &Project, groups: &HashSet<&str>, (c, fps): (&Clip, Rational), v: &mut Vec<String>) {
     let group = c.color_group.as_deref();
     if let Some(g) = group.filter(|g| !groups.contains(g)) {
         v.push(format!("{} is in unknown color group {g}", c.id));
@@ -813,7 +815,7 @@ fn graded(p: &Project, groups: &HashSet<&str>, c: &Clip, v: &mut Vec<String>) {
         v.push(format!("{} has a Pre-Clip grade of its own", c.id));
     }
     let versions = c.versions.as_ref();
-    if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, c, x)) {
+    if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, (c, fps), x)) {
         v.push(format!("{}: {why}", c.id));
     }
     v.extend(crate::ops::takes::problem(p, c));
@@ -864,12 +866,7 @@ fn stills(p: &Project, v: &mut Vec<String>) {
             v.push(format!("still {} has a track or a shot of 0", s.id));
         }
         let name = format!("still {}", s.id);
-        held(
-            v,
-            &name,
-            (&s.picture, s.layers, &s.source),
-            (&s.grade, &s.timeline_grade),
-        );
+        held(v, &name, &s.picture, s.grab.raw());
     }
     let mut slots = HashSet::new();
     for m in &p.memories {
@@ -877,26 +874,23 @@ fn stills(p: &Project, v: &mut Vec<String>) {
             v.push(format!("memory {} is not one slot from A to Z", m.slot));
         }
         let name = format!("memory {}", m.slot);
-        held(
-            v,
-            &name,
-            (&m.picture, m.layers, &m.source),
-            (&m.grade, &m.timeline_grade),
-        );
+        held(v, &name, &m.picture, m.grab.raw());
     }
 }
 
-fn held(
-    v: &mut Vec<String>,
-    name: &str,
-    (picture, layers, f): (&str, usize, &StillSource),
-    (grade, timeline_grade): (&Option<Grade>, &Option<Grade>),
-) {
+fn held(v: &mut Vec<String>, name: &str, picture: &str, grab: &Grab) {
+    let Grab {
+        layers,
+        source: f,
+        grade,
+        timeline_grade,
+        ..
+    } = grab;
     let named = Path::new(picture).file_name() == Some(OsStr::new(picture));
     if picture.is_empty() || !named {
         v.push(format!("{name} has no file name: {picture:?}"));
     }
-    if layers == 0 {
+    if *layers == 0 {
         v.push(format!("{name} has 0 node stack layers"));
     }
     if !(f.first <= f.at && f.at <= f.last && f.origin.is_finite()) {
@@ -935,24 +929,34 @@ fn shared(p: &Project, v: &mut Vec<String>) {
                 p.next_id.shared.saturating_sub(1)
             ));
         }
-        if s.node.tool.is_mixer() || s.node != s.node.shared_part() {
+        let node = s.node.raw();
+        if node.tool.is_mixer() || *node != node.shared_part() {
             v.push(format!("shared node {} is not a lone corrector", s.number));
         }
-        if s.node.label.is_empty() {
+        if node.label.is_empty() {
             v.push(format!("shared node {} has no label", s.number));
         }
-        if (p.shared_nodes.iter()).any(|o| o.number < s.number && o.node.label == s.node.label) {
+        let same = |o: &SharedNode| o.number < s.number && o.node.raw().label == node.label;
+        if p.shared_nodes.iter().any(same) {
             v.push(format!("shared node {} has the label of another", s.number));
         }
     }
     for g in &p.color_groups {
-        copies(p, ("color group", &g.id), g.grades(), v);
+        copies(
+            p,
+            ("color group", &g.id),
+            g.grades().map(|x| (x.raw(), x.fps())),
+            v,
+        );
     }
     for t in &p.timelines {
-        copies(p, ("timeline", &t.id), t.grade.iter(), v);
+        let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+        let grades = t.grade.iter().map(|g| (g, fps));
+        copies(p, ("timeline", &t.id), grades, v);
     }
     for m in &p.media {
-        let grades = m.remote_versions.iter().filter_map(|x| x.grade.as_ref());
+        let versions = m.remote_versions.iter();
+        let grades = versions.filter_map(|x| Some((x.raw().grade.as_ref()?, x.fps())));
         copies(p, ("media", &m.id), grades, v);
     }
 }
@@ -960,14 +964,14 @@ fn shared(p: &Project, v: &mut Vec<String>) {
 fn copies<'a>(
     p: &Project,
     (kind, id): (&str, &str),
-    grades: impl Iterator<Item = &'a Grade>,
+    grades: impl Iterator<Item = (&'a Grade, Rational)>,
     v: &mut Vec<String>,
 ) {
-    for d in grades.flat_map(Grade::every_node) {
+    for (d, fps) in grades.flat_map(|(g, fps)| g.every_node().map(move |d| (d, fps))) {
         let Some(n) = d.shared else { continue };
         match p.shared_nodes.iter().find(|s| s.number == n) {
             None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
-            Some(s) if s.node != d.shared_part() => {
+            Some(s) if *crate::ops::shared::part(s, fps) != d.shared_part() => {
                 v.push(format!("{kind} {id} has an old copy of shared node {n}"));
             }
             Some(_) => {}

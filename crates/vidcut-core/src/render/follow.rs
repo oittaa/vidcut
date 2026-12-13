@@ -405,6 +405,7 @@ pub fn resolve_grade_follows(
 }
 
 pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64)) {
+    own.clock = FileClock::of(p, c);
     if span.1 <= span.0 {
         return;
     }

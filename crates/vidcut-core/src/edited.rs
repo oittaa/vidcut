@@ -1,4 +1,5 @@
 use crate::model::{Clip, Edited, Project, Tracks};
+use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
@@ -34,6 +35,14 @@ fn all(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, &Tracks)> {
 
 pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
     all(p).map(|(held, _, tracks)| (held, tracks))
+}
+
+pub fn rate(p: &Project, held: Held) -> Rational {
+    match held {
+        Held::Open => p.fps(),
+        Held::Timeline(i) => p.timelines[i].own.map_or(p.settings.fps, |o| o.fps),
+        Held::Compound(i) => p.compounds[i].fps,
+    }
 }
 
 pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {

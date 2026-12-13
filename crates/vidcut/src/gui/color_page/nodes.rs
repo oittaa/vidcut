@@ -115,9 +115,12 @@ impl Workspace {
         let clips: Vec<&String> = (self.snap.selection.thumbnails.iter())
             .filter(|c| *c != clip)
             .collect();
-        (!clips.is_empty()).then(
-            || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "clips": clips }),
-        )
+        (!clips.is_empty()).then(|| {
+            json!({
+                "clip": clip, "layer": layer, "node": n,
+                "before": before.raw(), "fps": before.fps(), "clips": clips,
+            })
+        })
     }
 
     pub(super) fn ripple_group_params(&self) -> Option<Value> {
@@ -132,9 +135,12 @@ impl Workspace {
         }
         let p = self.project()?;
         let peers = vidcut_core::ops::color_groups::peers(p, clip).ok()?;
-        (!peers.is_empty()).then(
-            || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "group": true }),
-        )
+        (!peers.is_empty()).then(|| {
+            json!({
+                "clip": clip, "layer": layer, "node": n,
+                "before": before.raw(), "fps": before.fps(), "group": true,
+            })
+        })
     }
 
     pub(super) fn append_node_params(&self) -> Option<Value> {
@@ -622,8 +628,9 @@ impl Workspace {
                 let copied = self
                     .project()
                     .map(|p| vidcut_core::ops::grade::copy(p, of, a));
-                if let Some(Ok(settings)) = copied {
-                    let more = json!({ "node": b, "settings": settings });
+                if let Some(Ok(copied)) = copied {
+                    let mut more = copied.reply("settings");
+                    more["node"] = json!(b);
                     self.send("grade.paste", params(of, "clips", more));
                 }
             }

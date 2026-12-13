@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, Project};
+use crate::model::{Clip, Copied, Project};
 use crate::ops::{self, ClipProps, Edge, Source};
 use crate::request::{Request, SourceParams};
 use crate::time::TimeSpec;
@@ -1148,6 +1148,7 @@ pub(super) fn try_edit(
                 clips,
                 from,
                 copied,
+                fps,
                 flags,
                 attributes,
                 keyframes,
@@ -1162,7 +1163,9 @@ pub(super) fn try_edit(
                             .filter_map(|x| p.clip(&x).cloned())
                             .collect()
                     }
-                    (None, Some(t)) => ops::attributes::source(t),
+                    (None, Some(t)) => {
+                        ops::attributes::source(&Copied::sent(t.clone(), *fps, p).laid(p))
+                    }
                     (None, None) => return Err(Error::invalid("no clip is copied")),
                     (Some(_), Some(_)) => {
                         return Err(Error::usage("give `from` or `copied`, not both"));
@@ -1334,7 +1337,9 @@ pub(super) fn try_edit(
                         ops::keyframes::remove(p, one, param, &pick)
                     })?;
                 }
-                json!({ "clip": id, "keyframes": copied })
+                let mut out = copied.reply("keyframes");
+                out["clip"] = json!(id);
+                out
             }
             Request::KeyframesReverse { clip, keys } => {
                 let id = resolve_holder(p, clip, playhead)?;
@@ -1379,8 +1384,9 @@ pub(super) fn try_edit(
                 clips,
                 at,
                 keyframes,
+                fps,
             } => {
-                let keys = keyframes.as_ref().ok_or_else(|| {
+                let keys = keyframes.clone().ok_or_else(|| {
                     Error::usage("keyframes.paste needs `keyframes` (the GUI pastes its clipboard)")
                 })?;
                 let ids = resolve_holders(p, &clips.to_vec(), playhead)?;
@@ -1388,7 +1394,8 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,
                 };
-                json!({ "at": at, "keyframes": ops::keyframes::paste(p, &ids, at, keys)? })
+                let keys = Copied::sent(keys, *fps, p);
+                json!({ "at": at, "keyframes": ops::keyframes::paste(p, &ids, at, &keys)? })
             }
             Request::EditCut {
                 clips,
@@ -1458,7 +1465,7 @@ pub(super) fn try_edit(
                     let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
                     let copied = ops::subtitles::copy_cues(p, &ids)?;
                     ops::subtitles::remove_cues(p, &ids)?;
-                    json!({ "cues": copied, "fps": p.fps() })
+                    copied.reply("cues")
                 }
                 _ => return Err(Error::usage("give `clips`, `range`, `ranges` or `cues`")),
             },
@@ -1484,17 +1491,13 @@ pub(super) fn try_edit(
                     p.marks.mark_in = None;
                     p.marks.mark_out = None;
                 }
-                let rates = fps.and_then(|f| ops::conform::Rates::new(f, p.fps()));
                 if let Some(cues) = cues {
                     if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {
                         return Err(Error::usage(
                             "cues paste alone: without clips, insert or duration",
                         ));
                     }
-                    let mut cues = cues.clone();
-                    if let Some(r) = rates {
-                        ops::conform::cues(&mut cues, r);
-                    }
+                    let cues = Copied::sent(cues.clone(), *fps, p);
                     let ids = ops::subtitles::paste_cues(p, &cues, at)?;
                     return Ok(json!({ "cues": ids }));
                 }
@@ -1505,9 +1508,7 @@ pub(super) fn try_edit(
                 })?;
                 let mut clips = clips.clone();
                 ops::compound::restore_copied(p, &mut clips, compounds)?;
-                if let Some(r) = rates {
-                    ops::conform::clips(p, &mut clips, r);
-                }
+                let clips = Copied::sent(clips, *fps, p).laid(p);
                 let mut clips = match duration {
                     Some(d) => ops::cut_to(&clips, length(p, d)?),
                     None => clips,

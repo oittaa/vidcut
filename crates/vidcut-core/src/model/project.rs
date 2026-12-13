@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::edited::{self, Held};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale};
 
@@ -1590,6 +1591,29 @@ impl Project {
 
     pub fn fps(&self) -> Rational {
         self.format().fps
+    }
+
+    pub fn sets(&self) -> impl Iterator<Item = (&Tracks, Rational)> {
+        edited::tracks(self).map(|(held, tracks)| (tracks, edited::rate(self, held)))
+    }
+
+    pub fn change_clips(
+        &mut self,
+        pick: impl Fn(&Clip, Rational) -> bool,
+        mut change: impl FnMut(&mut Clip, Rational),
+    ) {
+        let picked: Vec<(Held, Rational)> = (edited::tracks(self))
+            .map(|(held, tracks)| (held, tracks, edited::rate(self, held)))
+            .filter(|(_, tracks, fps)| {
+                let mut clips = tracks.iter().flat_map(|t| t.clips.iter());
+                clips.any(|c| pick(c, *fps))
+            })
+            .map(|(held, _, fps)| (held, fps))
+            .collect();
+        for (held, fps) in picked {
+            let tracks = edited::tracks_mut(self, held);
+            tracks.each_clip(|c| pick(c, fps), |c| change(c, fps));
+        }
     }
 
     pub fn width(&self) -> u32 {

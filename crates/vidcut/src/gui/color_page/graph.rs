@@ -561,7 +561,7 @@ pub(super) fn add_menu(
         if let Some(list) = shared.filter(|l| serial && !l.is_empty()) {
             ui.separator();
             for s in list {
-                let item = egui::Button::new(s.node.label.as_str());
+                let item = egui::Button::new(s.node.raw().label.as_str());
                 pick(ui, true, item, NodeAct::AddShared(s.number));
             }
         }
@@ -609,7 +609,7 @@ pub(super) fn shared_menu(
     if !list.is_empty() {
         ui.menu_button("Delete Shared Node", |ui| {
             for s in list {
-                let item = egui::Button::new(s.node.label.as_str());
+                let item = egui::Button::new(s.node.raw().label.as_str());
                 pick(ui, true, item, NodeAct::DeleteShared(s.number));
             }
         });
