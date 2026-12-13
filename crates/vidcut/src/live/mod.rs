@@ -25,7 +25,7 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
-pub use jobs::{JobInfo, JobOutput, JobPlan, JobState};
+pub use jobs::{JobDetails, JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
 pub use player::MakeOutput;
 use player::Player;
