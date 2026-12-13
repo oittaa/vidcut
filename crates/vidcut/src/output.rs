@@ -1,5 +1,6 @@
 use serde_json::Value;
-use vidcut_edit::Response;
+
+use vidcut_commands::Response;
 
 pub fn print(method: &str, r: &Response, json: bool) {
     if json {

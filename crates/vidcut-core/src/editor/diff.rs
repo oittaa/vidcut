@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use vidcut_edit::request::{Changes, Request};
+use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
@@ -15,24 +15,28 @@ use super::*;
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::SubtitlesImport { .. }
-        | Request::EditDelete { .. }
-        | Request::EditDeleteRange { .. }
-        | Request::EditDeleteRanges { .. }
-        | Request::EditCut { .. }
-        | Request::EditCloseGap { .. }
-        | Request::EditDeleteGaps {}
-        | Request::EditTrimToPlayhead { .. } => result.get("playhead").is_some(),
-        Request::EditAppend { .. }
-        | Request::EditPlaceOnTop { .. }
-        | Request::EditSmartInsert { .. }
-        | Request::EditInsert { .. }
-        | Request::EditFitToFill { .. }
-        | Request::EditOverwrite { .. }
-        | Request::EditRippleOverwrite { .. }
-        | Request::EditCloseUp { .. }
-        | Request::EditSourceOverwrite { .. }
-        | Request::EditPaste { .. } => true,
+        Request::Subtitles(SubtitlesCommand::SubtitlesImport { .. })
+        | Request::Edit(
+            EditCommand::EditDelete { .. }
+            | EditCommand::EditDeleteRange { .. }
+            | EditCommand::EditDeleteRanges { .. }
+            | EditCommand::EditCut { .. }
+            | EditCommand::EditCloseGap { .. }
+            | EditCommand::EditDeleteGaps {}
+            | EditCommand::EditTrimToPlayhead { .. },
+        ) => result.get("playhead").is_some(),
+        Request::Edit(
+            EditCommand::EditAppend { .. }
+            | EditCommand::EditPlaceOnTop { .. }
+            | EditCommand::EditSmartInsert { .. }
+            | EditCommand::EditInsert { .. }
+            | EditCommand::EditFitToFill { .. }
+            | EditCommand::EditOverwrite { .. }
+            | EditCommand::EditRippleOverwrite { .. }
+            | EditCommand::EditCloseUp { .. }
+            | EditCommand::EditSourceOverwrite { .. }
+            | EditCommand::EditPaste { .. },
+        ) => true,
         _ => false,
     };
     if !moves {

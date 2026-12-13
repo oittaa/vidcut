@@ -13,9 +13,8 @@ use eframe::egui::pos2;
 use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
+use vidcut_commands::{EditTool, Page};
 use vidcut_edit::ops;
-use vidcut_edit::request::EditTool;
-use vidcut_edit::request::Page;
 use vidcut_project::automation::Param;
 use vidcut_project::model::ADAPTIVE_MOST;
 use vidcut_project::model::Clip;
@@ -48,9 +47,9 @@ impl Workspace {
             .unwrap_or_default();
         let row = crate::gui::row::Row {
             left: match page {
-                vidcut_edit::request::Page::Export => &[T::Title, T::Render, T::Clips],
-                vidcut_edit::request::Page::Color => &[T::Title, T::Clips, T::Filter],
-                vidcut_edit::request::Page::Audio if p.automation_on() => &[
+                vidcut_commands::Page::Export => &[T::Title, T::Render, T::Clips],
+                vidcut_commands::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_commands::Page::Audio if p.automation_on() => &[
                     T::Title,
                     T::Monitor,
                     T::BusAssign,
@@ -59,10 +58,10 @@ impl Workspace {
                     T::Pencil,
                     T::Recording,
                 ],
-                vidcut_edit::request::Page::Audio => {
+                vidcut_commands::Page::Audio => {
                     &[T::Title, T::Monitor, T::BusAssign, T::Automation]
                 }
-                vidcut_edit::request::Page::Edit => &[
+                vidcut_commands::Page::Edit => &[
                     T::ViewOptions,
                     T::Title,
                     T::Insert,
@@ -318,7 +317,7 @@ impl Workspace {
                 )
             });
         }
-        if self.snap.viewer != vidcut_edit::request::ViewerMode::SourceClip {
+        if self.snap.viewer != vidcut_commands::ViewerMode::SourceClip {
             return None;
         }
         let m = p.media(self.snap.source_media.as_deref()?)?;

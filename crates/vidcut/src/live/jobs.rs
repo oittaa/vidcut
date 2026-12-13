@@ -374,7 +374,7 @@ impl JobInfo {
         }
     }
 
-    pub(crate) fn ended(&mut self, result: &vidcut_project::Result<vidcut_edit::Response>) {
+    pub(crate) fn ended(&mut self, result: &vidcut_project::Result<vidcut_commands::Response>) {
         if self.state != JobState::Queued {
             self.elapsed = self.active_elapsed();
         }

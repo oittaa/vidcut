@@ -4,11 +4,11 @@ use crate::test_support::Fixture;
 use vidcut_edit::ops::subtitles::{
     TrackProps, add_cue, add_track, checked_style, set_style, set_track, set_word_style,
 };
-use vidcut_edit::request::SubtitleFormat;
 use vidcut_project::model::{
     LetterCase, Place, Project, Settings, SubtitleAlign, SubtitleBackground, SubtitleOutline,
     SubtitleStyle,
 };
+use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Timed, Writing, write};
 
 fn style() -> SubtitleStyle {

@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use super::{linked, locate, transition};
-use crate::request::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
 pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> Result<Vec<String>> {
     let mut done = Vec::new();

@@ -57,9 +57,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+use vidcut_commands::{ClipView, EditTool};
 use vidcut_edit::ops;
-use vidcut_edit::request::ClipView;
-use vidcut_edit::request::EditTool;
 use vidcut_project::model::ClipRetime;
 use vidcut_project::model::PictureTransition;
 use vidcut_project::model::Project;
@@ -117,7 +116,7 @@ pub struct Options {
     pub non_rectified: bool,
     pub full_waveforms: bool,
     pub waveform_borders: bool,
-    pub waveform_style: vidcut_edit::request::WaveformStyle,
+    pub waveform_style: vidcut_commands::WaveformStyle,
     pub waveform_zoom: f32,
     pub ppf: f64,
     pub boring: bool,
@@ -134,8 +133,8 @@ pub struct Options {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
-    pub scrollbar_mode: vidcut_edit::request::ScrollbarMode,
-    pub offline_compare: vidcut_edit::request::OfflineCompare,
+    pub scrollbar_mode: vidcut_commands::ScrollbarMode,
+    pub offline_compare: vidcut_commands::OfflineCompare,
 }
 
 impl Default for Options {
@@ -158,7 +157,7 @@ impl Default for Options {
             non_rectified: true,
             full_waveforms: true,
             waveform_borders: false,
-            waveform_style: vidcut_edit::request::WaveformStyle::Spectral,
+            waveform_style: vidcut_commands::WaveformStyle::Spectral,
             waveform_zoom: 1.0,
             ppf: 4.0,
             boring: false,
@@ -175,8 +174,8 @@ impl Default for Options {
             selection_follows_playhead: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
-            scrollbar_mode: vidcut_edit::request::ScrollbarMode::Standard,
-            offline_compare: vidcut_edit::request::OfflineCompare::Off,
+            scrollbar_mode: vidcut_commands::ScrollbarMode::Standard,
+            offline_compare: vidcut_commands::OfflineCompare::Off,
         }
     }
 }

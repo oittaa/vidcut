@@ -1,9 +1,10 @@
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
-use vidcut_edit::request::{KeyParam, Page};
+use vidcut_commands::Page;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
+use vidcut_project::model::KeyParam;
 use vidcut_project::model::{
     Clip, Ease, EffectValue, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor, TitleCase,
     TitleKind, TitleLine, TitlePart,

@@ -4,13 +4,15 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ops::Edge;
 use vidcut_project::model::{
     EbuLevel, GeneratorKind, LowerThirdLine, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
 };
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
-use super::*;
+use crate::OneOrMany;
+use crate::types::{
+    ClipRef, ClipView, Edge, OfflineCompare, ScrollbarMode, ViewerBackground, WaveformStyle,
+};
 
 vidcut_project::patch_struct! {
     default:

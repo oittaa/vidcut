@@ -5,8 +5,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use vidcut_edit::key_sets::{self, OWN};
-use vidcut_edit::request::IndexColumn;
 use vidcut_project::disk_cache::{self, Policy};
+use vidcut_project::preferences::IndexColumn;
 use vidcut_project::preferences::{IndexColumnLayout, Preferences, PreferencesPatch};
 use vidcut_project::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,

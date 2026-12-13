@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_edit::request::Page;
+use vidcut_commands::Page;
 use vidcut_project::shortcuts::Action;
 
 use super::workspace::Workspace;

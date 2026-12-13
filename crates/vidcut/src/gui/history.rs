@@ -7,11 +7,11 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
+use vidcut_commands::{Client, ClientKind};
 use vidcut_core::steps::{
     Branch, Group, KINDS, Span, Step, Steps, category, every_step, groups, since_step,
     since_version,
 };
-use vidcut_edit::request::{Client, ClientKind};
 use vidcut_project::model::Project;
 
 use super::reach::Reach;

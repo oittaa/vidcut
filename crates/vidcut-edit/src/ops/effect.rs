@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::request::{EffectChange, KindChange};
+use vidcut_commands::{EffectChange, KindChange};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{

@@ -13,8 +13,8 @@ use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{self, Color32, Painter, Rect, Shape, TextureId};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
+use vidcut_commands::WaveformStyle;
 use vidcut_edit::ops::CLIP_COLORS;
-use vidcut_edit::request::WaveformStyle;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Clips, Order, RowNo, TrackKind, TrackView};
 

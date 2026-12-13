@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::request::{TimelineFormat, TimelineNew, TimelineSet};
+use vidcut_commands::{TimelineFormat, TimelineNew, TimelineSet};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
@@ -183,7 +183,7 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
 
 fn source_for_new(
     p: &Project,
-    item: &crate::request::TimelineSource,
+    item: &vidcut_commands::TimelineSource,
     use_marks: bool,
 ) -> Result<super::Source> {
     let given = [

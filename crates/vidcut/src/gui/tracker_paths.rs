@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use serde_json::json;
-use vidcut_edit::request::PathTool;
+use vidcut_commands::PathTool;
 use vidcut_project::model::{Clip, Composition, MotionPath, PathBend};
 use vidcut_project::motion;
 

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::request::Request;
+use vidcut_commands::{EditCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
 use vidcut_project::model::TrackView;
@@ -321,15 +321,17 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
     if p.tracks.iter().all(|t| t.layers.is_empty())
         || matches!(
             request,
-            Request::Apply { .. }
-                | Request::EditDelete { .. }
-                | Request::EditRaise { .. }
-                | Request::EditFlattenLayers { .. }
-                | Request::EditPaste { .. }
-                | Request::EditOverwrite { .. }
-                | Request::TimelineSet { .. }
-                | Request::CompoundOpen { .. }
-                | Request::TimelineImport { .. }
+            Request::Project(ProjectCommand::Apply { .. })
+                | Request::Edit(
+                    EditCommand::EditDelete { .. }
+                        | EditCommand::EditRaise { .. }
+                        | EditCommand::EditFlattenLayers { .. }
+                        | EditCommand::EditPaste { .. }
+                        | EditCommand::EditOverwrite { .. }
+                )
+                | Request::Timeline(TimelineCommand::TimelineSet { .. })
+                | Request::Edit(EditCommand::CompoundOpen { .. })
+                | Request::Timeline(TimelineCommand::TimelineImport { .. })
         )
     {
         return Ok(None);

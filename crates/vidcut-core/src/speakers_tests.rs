@@ -174,7 +174,7 @@ fn signed_speech(
         longest_piece: 10.0,
         said: vec![said(words)],
         warnings: Vec::new(),
-        found: vidcut_edit::request::FindSpeech::Sound,
+        found: vidcut_project::speech::FindSpeech::Sound,
         sound_db: None,
         speakers: Some(run.into()),
         speakers_by: Some("sortformer".into()),

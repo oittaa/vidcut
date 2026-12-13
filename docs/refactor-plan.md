@@ -38,8 +38,8 @@ Speed is compared with `aa854ac90`, the last version before the split.
 
 | PR | What changes | Status |
 |---|---|---|
-| 1 | A fast build profile for daily work | in review |
-| 2 | Commands become their own part, with one file per area | open |
+| 1 | A fast build profile for daily work | merged |
+| 2 | Commands become their own part, with one file per area | in review |
 | 3 | The window stops using the editing rules and project handling | open |
 | 4 | The window stops using the video block and the drawing plan | open |
 | 5 | The window becomes its own part | open |
@@ -109,22 +109,22 @@ The 508 commands are in one file of 8,411 lines today. They become 10 files:
 
 Steps:
 
-- [ ] Add the crate `vidcut-commands`. It uses only the project data.
-- [ ] Give each area its own file and its own type.
-- [ ] The first word of a command name picks the area, in one short function. No macro and no `serde(untagged)`.
-- [ ] Adapt the 998 places that name a command, and the 297 lines in `protocol.rs`.
-- [ ] Delete `request/methods.rs`.
-- [ ] Add a rule to `scripts/check.sh`: red when a file has more than 100 commands.
+- [x] Add the crate `vidcut-commands`. It uses only the project data.
+- [x] Give each area its own file and its own type.
+- [x] The first word of a command name picks the area, in one short function. No macro and no `serde(untagged)`.
+- [x] Adapt the 998 places that name a command, and the 297 lines in `protocol.rs`.
+- [x] Delete `request/methods.rs`.
+- [x] Add a rule to `scripts/check.sh`: red when a file has more than 100 commands.
 
 Done when:
 
-- [ ] The schema lists the same 508 commands and the same types, and each entry is the same byte for byte.
-- [ ] A wrong name, a missing value and a wrong value give the same error messages as before. Only the name of a Rust type inside a message may differ.
-- [ ] A changed command builds faster than 344 s. Both times are with reuse, so PR 1 does not count as a gain here.
-- [ ] No test is lost (2,695 today).
-- [ ] The edits test is as fast as before the split.
+- [x] The schema lists the same 508 commands and the same types, and each entry is the same byte for byte.
+- [x] A wrong name, a missing value and a wrong value give the same error messages as before. Only the name of a Rust type inside a message may differ.
+- [x] A changed command builds faster than 344 s. Both times are with reuse, so PR 1 does not count as a gain here.
+- [x] No test is lost (2,695 today).
+- [x] The edits test is as fast as before the split.
 
-Results: none yet.
+Results: a changed command builds in 116 s, one run. All 508 commands and 502 types are the same. 137,752 answers compared: only the type name in a message differs. Edits: no row more than 10 % slower in both runs.
 
 What the commands need from the editing rules moves into `vidcut-commands`:
 

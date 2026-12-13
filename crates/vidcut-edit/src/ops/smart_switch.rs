@@ -3,11 +3,14 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::multicam::{angle_count, angle_names, multicam_at};
 use crate::ops;
+use vidcut_commands::{
+    SMART_SWITCH_DELAY, SMART_SWITCH_MIN_DURATION, SmartSwitchFrequency, SmartSwitchQuality,
+    SmartSwitchTracks,
+};
 use vidcut_project::analysis::{Detections, Look, SoundEnvelope};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
@@ -18,9 +21,7 @@ use vidcut_project::model::{
 use vidcut_project::sources::Sources;
 
 pub const MIN_DURATION_RANGE: RangeInclusive<f64> = 0.5..=10.0;
-pub const DEFAULT_MIN_DURATION: f64 = 1.0;
 pub const DELAY_RANGE: RangeInclusive<f64> = 0.0..=2.0;
-pub const DEFAULT_DELAY: f64 = 0.3;
 
 const NOISE_FLOOR: f32 = 0.005;
 const ADAPTIVE_CAP: f32 = 0.03;
@@ -31,40 +32,6 @@ const FACE_STEP_BETTER: f64 = 0.5;
 const FACE_STEP_FASTER: f64 = 1.0;
 const WIDE_MULTI_FACE_SHARE: f64 = 0.25;
 const WIDE_AREA_RATIO: f32 = 0.55;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SmartSwitchFrequency {
-    Low,
-    #[default]
-    Medium,
-    High,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SmartSwitchTracks {
-    #[default]
-    Both,
-    Video,
-}
-
-impl SmartSwitchTracks {
-    pub fn takes(self, kind: TrackKind) -> bool {
-        match self {
-            Self::Both => true,
-            Self::Video => kind == TrackKind::Video,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SmartSwitchQuality {
-    #[default]
-    Better,
-    Faster,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SmartSwitchSettings {
@@ -84,8 +51,8 @@ pub struct SmartSwitchSettings {
 impl Default for SmartSwitchSettings {
     fn default() -> Self {
         Self {
-            min_duration: DEFAULT_MIN_DURATION,
-            delay: DEFAULT_DELAY,
+            min_duration: SMART_SWITCH_MIN_DURATION,
+            delay: SMART_SWITCH_DELAY,
             auto_wide: true,
             wide_angle: None,
             wide_frequency: SmartSwitchFrequency::Medium,

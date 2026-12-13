@@ -3,9 +3,9 @@ use eframe::egui::{
     StrokeKind, TextStyle, TextureHandle, TextureOptions, pos2, vec2,
 };
 use serde_json::json;
+use vidcut_commands::GeneratorSettings;
 use vidcut_edit::ops::generators::made;
 use vidcut_edit::ops::titles::default_length;
-use vidcut_edit::request::GeneratorSettings;
 use vidcut_plan::render::Generated;
 use vidcut_project::generators::{Pattern, RGBA_F32, draw};
 use vidcut_project::model::{Generator, GeneratorKind};

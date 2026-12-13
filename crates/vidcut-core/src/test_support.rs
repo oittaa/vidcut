@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::editor::GeneratedProxy;
 use crate::editor::{Editor, Env, History, ProbedMedia};
-use vidcut_edit::request::{Envelope, Response};
+use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
 use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
 use vidcut_project::error::{Error, Result};

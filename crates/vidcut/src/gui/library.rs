@@ -178,7 +178,7 @@ impl Workspace {
 
     pub(super) fn library_titles_shown(&self) -> bool {
         let e = &self.edit_page;
-        self.effects_page.page == vidcut_edit::request::Page::Edit
+        self.effects_page.page == vidcut_commands::Page::Edit
             && e.visible(EditLeft::Effects)
             && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
@@ -284,7 +284,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_edit::request::GuiPanel;
+    use vidcut_commands::GuiPanel;
 
     use super::Bin;
     use crate::gui::edit_page::EditPage;

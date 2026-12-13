@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use vidcut_edit::ops::{self, Edge};
+use vidcut_commands::Edge;
+use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
 
 use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};

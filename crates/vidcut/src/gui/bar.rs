@@ -1,5 +1,6 @@
 use eframe::egui::{self, RichText};
-use vidcut_edit::request::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
+
+use vidcut_commands::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
 
 use super::edit_page::EditLeft;
 use super::row::Row;

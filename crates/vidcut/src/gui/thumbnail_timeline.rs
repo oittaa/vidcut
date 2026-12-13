@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
+use vidcut_commands::{ClipLabel, Page};
 use vidcut_edit::ops::clip_filter;
-use vidcut_edit::request::{ClipLabel, Page};
 use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Clip, Media, Project, RenderRange};
 
@@ -211,7 +211,7 @@ impl Workspace {
         let Some(project) = self.project_shared() else {
             return;
         };
-        let export = self.effects_page.page == vidcut_edit::request::Page::Export;
+        let export = self.effects_page.page == vidcut_commands::Page::Export;
         let filtered = !export || self.export.render.as_ref().is_some_and(|d| d.per_clip);
         let now = crate::when::now_ms();
         let strip = match self.export.strip.take() {

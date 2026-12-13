@@ -17,8 +17,11 @@ use vidcut_project::model::{
     TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
     WindowMethod, ZoomBox,
 };
+use vidcut_project::patch::given;
+use vidcut_project::time::TimeSpec;
 
-use super::*;
+use crate::OneOrMany;
+use crate::types::ClipRef;
 
 vidcut_project::patch_struct! {
     default:

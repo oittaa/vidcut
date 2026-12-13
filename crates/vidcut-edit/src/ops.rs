@@ -67,16 +67,16 @@ pub use tracks::{
     move_track, remove_track, retain_tracks, set_track, track_latency_samples,
 };
 pub use transition::{
-    Align, Made, Shape, cross_fade_joins, default_audio_length as default_audio_transition_length,
+    Made, Shape, cross_fade_joins, default_audio_length as default_audio_transition_length,
     default_length as default_transition_length, dissolve, dissolve_clips,
     planned as dissolve_sides, room_at as dissolve_room, set_audio_transition, set_transition,
     sound_paired, split as dissolve_frames, to_cut,
 };
 
-use crate::request::KeyTiming;
 use follow::{Rider, Steps};
 use repace::repace;
 use tails::{Later, Tail, fit_in, gaps_across, tails_across, trim_tails};
+use vidcut_commands::{Edge, KeyTiming, MoveMode};
 use vidcut_project::clip_effects::{self, cut};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
@@ -106,26 +106,6 @@ pub struct Source {
     pub fixed_tracks: bool,
     pub backtime: bool,
     pub parts: Option<parts::Parts>,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Edge {
-    Head,
-    Tail,
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum MoveMode {
-    /// Insert at an edit point; later clips move right.
-    Insert,
-    /// Write over whatever is at the target; nothing else moves.
-    Overwrite,
 }
 
 fn main_index(p: &Project) -> usize {
@@ -1793,12 +1773,12 @@ fn delete_spans(
 
 pub fn delete_ranges_tracks(
     p: &mut Project,
-    ranges: &[crate::request::FrameRange],
+    ranges: &[vidcut_commands::FrameRange],
     ripple: bool,
     across: bool,
     auto_select: bool,
 ) -> Result<(bool, Vec<(i64, i64)>)> {
-    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    let merged = vidcut_commands::FrameRange::coalesce(ranges.to_vec());
     if merged.is_empty() {
         return Err(Error::usage("give at least one non-empty range"));
     }
@@ -3312,7 +3292,7 @@ pub struct ClipProps {
     pub gain_by: Option<f64>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
-    pub equalizer: Option<Option<crate::request::EqualizerSet>>,
+    pub equalizer: Option<Option<vidcut_project::sound_sets::EqualizerSet>>,
     pub dialogue_leveler: Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
     pub compressor: Option<Option<vidcut_project::sound_sets::CompressorSet>>,
     pub noise_reduction: Option<Option<vidcut_project::sound_sets::NoiseReductionSet>>,
@@ -4671,10 +4651,10 @@ pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<V
 
 pub fn copy_ranges_on(
     p: &Project,
-    ranges: &[crate::request::FrameRange],
+    ranges: &[vidcut_commands::FrameRange],
     auto_select: bool,
 ) -> Result<Vec<TrackClip>> {
-    let merged = crate::request::FrameRange::coalesce(ranges.to_vec());
+    let merged = vidcut_commands::FrameRange::coalesce(ranges.to_vec());
     if merged.is_empty() {
         return Err(Error::usage("give at least one non-empty range"));
     }

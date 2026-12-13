@@ -1,5 +1,6 @@
 use eframe::egui;
-use vidcut_edit::request::GuiPanel;
+
+use vidcut_commands::GuiPanel;
 
 use super::theme::{self, Deco};
 use super::workspace::Workspace;

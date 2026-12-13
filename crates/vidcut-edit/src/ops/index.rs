@@ -3,12 +3,13 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::clip_markers;
-pub use crate::request::{IndexColumn, IndexFilter};
+pub use vidcut_commands::IndexFilter;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::{
     Clip, ClipFilter, Marker, Media, PictureTool, Project, TrackKind, Transition,
 };
+pub use vidcut_project::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct IndexRow {

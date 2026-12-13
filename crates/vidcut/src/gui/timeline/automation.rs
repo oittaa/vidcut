@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
+use vidcut_commands::{AutomationRow, Page};
 use vidcut_edit::ops::automation::{Lift, nudged, shift_range, trimmed, value_at, with_drawn};
-use vidcut_edit::request::{AutomationRow, Page};
 use vidcut_project::automation::{Param, Point};
 use vidcut_project::model::{Project, TrackView};
 use vidcut_project::shortcuts::Action;

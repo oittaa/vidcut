@@ -3,7 +3,7 @@ use eframe::egui::{
     Stroke, pos2, vec2,
 };
 use serde_json::json;
-use vidcut_edit::request::{OfflineCompare, Page, ViewerMode};
+use vidcut_commands::{OfflineCompare, Page, ViewerMode};
 use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Media, Project, WipeParams, WipeStyle};
 
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn edit_page_offline_and_audio_track_modes_are_mutually_exclusive() {
         use crate::gui::edit_page::EditPage;
-        use vidcut_edit::request::GuiPanel;
+        use vidcut_commands::GuiPanel;
 
         let mut e = EditPage::default();
         assert_eq!(e.open(GuiPanel::Offline), Some(false));

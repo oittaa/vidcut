@@ -9,10 +9,11 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
+use vidcut_commands::Page;
 use vidcut_edit::ops::gallery::{is_powergrade_album, numbered_in};
 use vidcut_edit::ops::grade::{GradeOf, PRESERVED_NODES};
-use vidcut_edit::request::{GradeLevel, Page};
 use vidcut_plan::render::RenderPlan;
+use vidcut_project::grade::GradeLevel;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Album, AlbumKind, AlbumSort, ApplyKeys, Copied, Grade, GradeLink, PowerGrades, Project,

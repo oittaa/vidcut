@@ -1,13 +1,15 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
+use vidcut_commands::{
+    ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterScope,
+    Request,
+};
 use vidcut_core::Store;
 use vidcut_edit::registers::{
-    RegisterScope, RegisterSummary, Slots, check_slot, list_json, load_global, save_global,
-    summaries, unreadable_slots,
+    RegisterSummary, Slots, check_slot, list_json, load_global, save_global, summaries,
+    unreadable_slots,
 };
-use vidcut_edit::request::{ClipAttribute, ClipRef, OneOrMany, PasteKeyTiming};
-use vidcut_edit::{Envelope, Request};
 use vidcut_project::{Error, Project, Result};
 
 pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
@@ -146,7 +148,7 @@ pub fn clear(
 pub fn paste_envelope(
     store: Option<&Store>,
     config_dir: &Path,
-    (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_edit::request::Client>),
+    (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_commands::Client>),
     slot: u8,
     scope: RegisterScope,
     clips: OneOrMany<ClipRef>,
@@ -166,7 +168,7 @@ pub fn paste_envelope(
     let kf = keyframes.unwrap_or(reg.keyframes);
     let rip = ripple.unwrap_or(reg.ripple);
     let next = Envelope {
-        request: Request::ClipPasteAttributes {
+        request: Request::Edit(EditCommand::ClipPasteAttributes {
             clips,
             from: None,
             copied: Some(reg.clips.clone()),
@@ -177,7 +179,7 @@ pub fn paste_envelope(
             attributes: attrs.clone(),
             keyframes: kf,
             ripple: rip,
-        },
+        }),
         if_rev,
         dry_run,
         client,

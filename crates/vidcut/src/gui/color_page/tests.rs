@@ -255,7 +255,7 @@ mod suite {
     #[test]
     fn curves_badge_differences_and_reset_cover_soft_clip_and_handles() {
         use super::super::model::curves_reset;
-        use vidcut_edit::request::CurveMode;
+        use vidcut_commands::CurveMode;
         use vidcut_project::model::SoftClip;
 
         let base = Corrector::default();

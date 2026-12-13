@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::otio;
+use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::ops;
-use vidcut_edit::request::{ImportMode, OneOrMany};
 use vidcut_edit::validate;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{

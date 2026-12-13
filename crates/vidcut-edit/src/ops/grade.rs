@@ -2,13 +2,13 @@ use std::borrow::Cow;
 
 use serde_json::{Value, json};
 
-use crate::request::{
-    EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette, GroupGrade,
-    PrinterColor,
+use vidcut_commands::{
+    EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette, PrinterColor,
 };
 use vidcut_project::auto_color::AutoResult;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
+use vidcut_project::grade::GroupGrade;
 use vidcut_project::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Copied, CopiedNode, Corrector, DynamicsProfile,
     Ease, Effect, EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
@@ -24,386 +24,6 @@ use vidcut_project::time::Rational;
 use super::locate;
 use super::picture::{effect_checked, takes};
 
-impl GradeChange {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn changed(&self, old: &Corrector) -> Corrector {
-        let mut g = old.clone();
-        let put = |to: &mut f64, v: Option<f64>| {
-            if let Some(v) = v {
-                *to = v;
-            }
-        };
-        if let Some(v) = self.lift {
-            g.lift = v;
-        }
-        if let Some(v) = self.gamma {
-            g.gamma = v;
-        }
-        if let Some(v) = self.gain {
-            g.gain = v;
-        }
-        if let Some(v) = self.offset {
-            g.offset = v;
-        }
-        if let Some(v) = self.log_shadow {
-            g.log_shadow = v;
-        }
-        if let Some(v) = self.log_midtone {
-            g.log_midtone = v;
-        }
-        if let Some(v) = self.log_highlight {
-            g.log_highlight = v;
-        }
-        put(&mut g.contrast, self.contrast);
-        put(&mut g.pivot, self.pivot);
-        put(&mut g.saturation, self.saturation);
-        put(&mut g.hue, self.hue);
-        put(&mut g.lum_mix, self.lum_mix);
-        put(&mut g.temp, self.temp);
-        put(&mut g.tint, self.tint);
-        put(&mut g.color_boost, self.color_boost);
-        put(&mut g.shadows, self.shadows);
-        put(&mut g.highlights, self.highlights);
-        put(&mut g.midtone_detail, self.midtone_detail);
-        put(&mut g.low_range, self.low_range);
-        put(&mut g.high_range, self.high_range);
-        if let Some(v) = &self.curves {
-            if self.curve_handles.is_none() {
-                for i in 0..4 {
-                    if v[i] != g.curves[i] {
-                        g.curve_handles[i].clear();
-                    }
-                }
-            }
-            g.curves = v.clone();
-        }
-        if let Some(v) = &self.curve_handles {
-            g.curve_handles = v.clone();
-        }
-        if let Some(v) = self.curve_intensity {
-            g.curve_intensity = v;
-        }
-        if let Some(v) = self.soft_clip_low {
-            g.soft_clip.low = v;
-        }
-        if let Some(v) = self.soft_clip_low_soft {
-            g.soft_clip.low_soft = v;
-        }
-        if let Some(v) = self.soft_clip_high {
-            g.soft_clip.high = v;
-        }
-        if let Some(v) = self.soft_clip_high_soft {
-            g.soft_clip.high_soft = v;
-        }
-        for (c, v) in HslCurve::ALL.into_iter().zip([
-            &self.hue_vs_hue,
-            &self.hue_vs_sat,
-            &self.hue_vs_lum,
-            &self.lum_vs_sat,
-            &self.sat_vs_sat,
-            &self.sat_vs_lum,
-        ]) {
-            if let Some(v) = v {
-                *g.hsl_mut(c) = v.clone();
-            }
-        }
-        if let (Some(on), Some(a)) = (self.auto_color_on, &mut g.auto_color) {
-            a.on = on;
-        }
-        g
-    }
-}
-
-impl GradeNodeChange {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    fn changes_key(&self) -> bool {
-        self.key_gain.is_some() || self.key_offset.is_some() || self.key_invert.is_some()
-    }
-
-    fn key_changed(&self, k: KeyOutput) -> KeyOutput {
-        KeyOutput {
-            gain: self.key_gain.unwrap_or(k.gain),
-            offset: self.key_offset.unwrap_or(k.offset),
-            invert: self.key_invert.unwrap_or(k.invert),
-        }
-    }
-
-    fn changes_key_input(&self) -> bool {
-        let flags = [self.key_input_invert, self.key_input_mask];
-        let values = [
-            self.key_input_gain,
-            self.key_input_offset,
-            self.key_input_blur,
-            self.key_input_blur_ratio,
-        ];
-        flags.iter().any(Option::is_some) || values.iter().any(Option::is_some)
-    }
-
-    fn key_input_changed(&self, i: KeyInput) -> KeyInput {
-        KeyInput {
-            invert: self.key_input_invert.unwrap_or(i.invert),
-            mask: self.key_input_mask.unwrap_or(i.mask),
-            gain: self.key_input_gain.unwrap_or(i.gain),
-            offset: self.key_input_offset.unwrap_or(i.offset),
-            blur: self.key_input_blur.unwrap_or(i.blur),
-            blur_ratio: self.key_input_blur_ratio.unwrap_or(i.blur_ratio),
-        }
-    }
-
-    fn changes_qualifier(&self) -> bool {
-        let values = [
-            self.qualifier_red_low,
-            self.qualifier_red_high,
-            self.qualifier_red_low_soft,
-            self.qualifier_red_high_soft,
-            self.qualifier_green_low,
-            self.qualifier_green_high,
-            self.qualifier_green_low_soft,
-            self.qualifier_green_high_soft,
-            self.qualifier_blue_low,
-            self.qualifier_blue_high,
-            self.qualifier_blue_low_soft,
-            self.qualifier_blue_high_soft,
-            self.qualifier_hue_center,
-            self.qualifier_hue_sym,
-            self.qualifier_sat_low,
-            self.qualifier_sat_high,
-            self.qualifier_sat_low_soft,
-            self.qualifier_sat_high_soft,
-            self.qualifier_lum_low,
-            self.qualifier_lum_high,
-            self.qualifier_lum_low_soft,
-            self.qualifier_lum_high_soft,
-            self.qualifier_gain,
-            self.qualifier_offset,
-            self.qualifier_hue_width,
-            self.qualifier_hue_soft,
-            self.qualifier_despill,
-            self.qualifier_chroma_tolerance,
-            self.qualifier_chroma_softness,
-            self.qualifier_chroma_x,
-            self.qualifier_chroma_y,
-            self.qualifier_chroma_angle,
-            self.qualifier_luma_low_3d,
-            self.qualifier_luma_high_3d,
-            self.qualifier_luma_low_soft_3d,
-            self.qualifier_luma_high_soft_3d,
-            self.qualifier_blur_radius,
-            self.qualifier_clean_black,
-            self.qualifier_clean_white,
-            self.qualifier_morph_radius,
-        ];
-        let flags = [
-            self.qualifier_hue,
-            self.qualifier_sat,
-            self.qualifier_lum,
-            self.qualifier_red,
-            self.qualifier_green,
-            self.qualifier_blue,
-            self.qualifier_invert,
-            self.qualifier_key_invert,
-            self.qualifier_mask,
-            self.qualifier_adaptive_softness,
-        ];
-        values.iter().any(Option::is_some)
-            || flags.iter().any(Option::is_some)
-            || self.qualifier_mode.is_some()
-            || self.qualifier_space_3d.is_some()
-            || self.qualifier_mode_3d.is_some()
-            || self.qualifier_strokes.is_some()
-            || self.qualifier_morph_mode.is_some()
-    }
-
-    fn qualifier_changed(&self, q: Qualifier) -> Qualifier {
-        let mode_3d = self.qualifier_mode_3d.unwrap_or(q.mode_3d);
-        let switched_3d = self.qualifier_mode_3d.is_some_and(|m| m != q.mode_3d);
-        let (default_soft, default_adaptive, default_lsoft) = match mode_3d {
-            vidcut_project::model::Qualifier3dMode::Tight
-            | vidcut_project::model::Qualifier3dMode::Luma => (0.0, false, 0.0),
-            vidcut_project::model::Qualifier3dMode::Soft
-            | vidcut_project::model::Qualifier3dMode::Flat => (25.0, true, 20.0),
-        };
-        let mut q = Qualifier {
-            mode: self.qualifier_mode.unwrap_or(q.mode),
-            hue_center: self.qualifier_hue_center.unwrap_or(q.hue_center),
-            hue_sym: self.qualifier_hue_sym.unwrap_or(q.hue_sym),
-            sat_low: self.qualifier_sat_low.unwrap_or(q.sat_low),
-            sat_high: self.qualifier_sat_high.unwrap_or(q.sat_high),
-            sat_low_soft: self.qualifier_sat_low_soft.unwrap_or(q.sat_low_soft),
-            sat_high_soft: self.qualifier_sat_high_soft.unwrap_or(q.sat_high_soft),
-            lum_low: self.qualifier_lum_low.unwrap_or(q.lum_low),
-            lum_high: self.qualifier_lum_high.unwrap_or(q.lum_high),
-            lum_low_soft: self.qualifier_lum_low_soft.unwrap_or(q.lum_low_soft),
-            lum_high_soft: self.qualifier_lum_high_soft.unwrap_or(q.lum_high_soft),
-            red_low: self.qualifier_red_low.unwrap_or(q.red_low),
-            red_high: self.qualifier_red_high.unwrap_or(q.red_high),
-            red_low_soft: self.qualifier_red_low_soft.unwrap_or(q.red_low_soft),
-            red_high_soft: self.qualifier_red_high_soft.unwrap_or(q.red_high_soft),
-            green_low: self.qualifier_green_low.unwrap_or(q.green_low),
-            green_high: self.qualifier_green_high.unwrap_or(q.green_high),
-            green_low_soft: self.qualifier_green_low_soft.unwrap_or(q.green_low_soft),
-            green_high_soft: self.qualifier_green_high_soft.unwrap_or(q.green_high_soft),
-            blue_low: self.qualifier_blue_low.unwrap_or(q.blue_low),
-            blue_high: self.qualifier_blue_high.unwrap_or(q.blue_high),
-            blue_low_soft: self.qualifier_blue_low_soft.unwrap_or(q.blue_low_soft),
-            blue_high_soft: self.qualifier_blue_high_soft.unwrap_or(q.blue_high_soft),
-            gain: self.qualifier_gain.unwrap_or(q.gain),
-            offset: self.qualifier_offset.unwrap_or(q.offset),
-            hue: self.qualifier_hue.unwrap_or(q.hue),
-            sat: self.qualifier_sat.unwrap_or(q.sat),
-            lum: self.qualifier_lum.unwrap_or(q.lum),
-            red: self.qualifier_red.unwrap_or(q.red),
-            green: self.qualifier_green.unwrap_or(q.green),
-            blue: self.qualifier_blue.unwrap_or(q.blue),
-            invert: self.qualifier_invert.unwrap_or(q.invert),
-            key_invert: self.qualifier_key_invert.unwrap_or(q.key_invert),
-            mask: self.qualifier_mask.unwrap_or(q.mask),
-            space_3d: self.qualifier_space_3d.unwrap_or(q.space_3d),
-            mode_3d,
-            despill: self.qualifier_despill.unwrap_or(q.despill),
-            chroma_tolerance: self
-                .qualifier_chroma_tolerance
-                .unwrap_or(q.chroma_tolerance),
-            chroma_softness: self.qualifier_chroma_softness.unwrap_or(if switched_3d {
-                default_soft
-            } else {
-                q.chroma_softness
-            }),
-            adaptive_softness: self.qualifier_adaptive_softness.unwrap_or(if switched_3d {
-                default_adaptive
-            } else {
-                q.adaptive_softness
-            }),
-            chroma_x: self.qualifier_chroma_x.unwrap_or(q.chroma_x),
-            chroma_y: self.qualifier_chroma_y.unwrap_or(q.chroma_y),
-            chroma_angle: self.qualifier_chroma_angle.unwrap_or(q.chroma_angle),
-            luma_low_3d: self.qualifier_luma_low_3d.unwrap_or(q.luma_low_3d),
-            luma_high_3d: self.qualifier_luma_high_3d.unwrap_or(q.luma_high_3d),
-            luma_low_soft_3d: self.qualifier_luma_low_soft_3d.unwrap_or(if switched_3d {
-                default_lsoft
-            } else {
-                q.luma_low_soft_3d
-            }),
-            luma_high_soft_3d: self.qualifier_luma_high_soft_3d.unwrap_or(if switched_3d {
-                default_lsoft
-            } else {
-                q.luma_high_soft_3d
-            }),
-            strokes: self.qualifier_strokes.clone().unwrap_or(q.strokes),
-            blur_radius: self.qualifier_blur_radius.unwrap_or(q.blur_radius),
-            clean_black: self.qualifier_clean_black.unwrap_or(q.clean_black),
-            clean_white: self.qualifier_clean_white.unwrap_or(q.clean_white),
-            morph_mode: self.qualifier_morph_mode.unwrap_or(q.morph_mode),
-            morph_radius: self.qualifier_morph_radius.unwrap_or(q.morph_radius),
-            ..q
-        };
-        match (self.qualifier_hue_width, self.qualifier_hue_soft) {
-            (Some(width), Some(soft)) => {
-                q.hue_width = width;
-                q.hue_soft = soft;
-            }
-            (Some(width), None) => q = q.with_hue_width(width),
-            (None, Some(soft)) => q = q.with_hue_soft(soft),
-            (None, None) => {}
-        }
-        q
-    }
-
-    fn qualifier_sent(&self) -> Result<()> {
-        let sent = [
-            (self.qualifier_hue_width, "qualifier_hue_width"),
-            (self.qualifier_hue_soft, "qualifier_hue_soft"),
-        ];
-        for (v, name) in sent {
-            if let Some(v) = v {
-                within(v, (0.0, 100.0), name)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn changes_mix(&self) -> bool {
-        let flags = [self.mix_invert, self.mix_matte];
-        let values = [self.mix_gain, self.mix_offset];
-        flags.iter().any(Option::is_some) || values.iter().any(Option::is_some)
-    }
-
-    fn mix_changed(&self, m: KeyMix) -> KeyMix {
-        KeyMix {
-            invert: self.mix_invert.unwrap_or(m.invert),
-            matte: self.mix_matte.unwrap_or(m.matte),
-            gain: self.mix_gain.unwrap_or(m.gain),
-            offset: self.mix_offset.unwrap_or(m.offset),
-        }
-    }
-
-    fn changes_matte(&self) -> bool {
-        let flags = [
-            self.matte_lock,
-            self.matte_loop,
-            self.matte_freeze,
-            self.matte_flip_horizontal,
-            self.matte_flip_vertical,
-        ];
-        let values = [
-            self.matte_pan,
-            self.matte_tilt,
-            self.matte_zoom,
-            self.matte_rotate,
-            self.matte_width,
-            self.matte_height,
-        ];
-        flags.iter().any(Option::is_some)
-            || values.iter().any(Option::is_some)
-            || self.matte_offset.is_some()
-    }
-
-    fn matte_changed(&self, m: &mut MatteNode) {
-        if let Some(v) = self.matte_lock {
-            m.lock = v;
-        }
-        if let Some(v) = self.matte_offset {
-            m.timing.offset = v;
-        }
-        if let Some(v) = self.matte_loop {
-            m.timing.loop_matte = v;
-        }
-        if let Some(v) = self.matte_freeze {
-            m.timing.freeze = v;
-        }
-        if let Some(v) = self.matte_pan {
-            m.transform.pan = v;
-        }
-        if let Some(v) = self.matte_tilt {
-            m.transform.tilt = v;
-        }
-        if let Some(v) = self.matte_zoom {
-            m.transform.zoom = v;
-        }
-        if let Some(v) = self.matte_rotate {
-            m.transform.rotate = v;
-        }
-        if let Some(v) = self.matte_width {
-            m.transform.width = v;
-        }
-        if let Some(v) = self.matte_height {
-            m.transform.height = v;
-        }
-        if let Some(v) = self.matte_flip_horizontal {
-            m.transform.flip_horizontal = v;
-        }
-        if let Some(v) = self.matte_flip_vertical {
-            m.transform.flip_vertical = v;
-        }
-    }
-}
-
 fn matte_checked(m: &MatteNode) -> Result<()> {
     let t = &m.transform;
     let (lo, hi) = MatteTransform::SCALE;
@@ -415,6 +35,19 @@ fn matte_checked(m: &MatteNode) -> Result<()> {
     within(t.tilt, (-reach, reach), "matte_tilt")?;
     let turns = Picture::TURNS;
     within(t.rotate, (-turns, turns), "matte_rotate")
+}
+
+fn qualifier_sent(change: &GradeNodeChange) -> Result<()> {
+    let sent = [
+        (change.qualifier_hue_width, "qualifier_hue_width"),
+        (change.qualifier_hue_soft, "qualifier_hue_soft"),
+    ];
+    for (v, name) in sent {
+        if let Some(v) = v {
+            within(v, (0.0, 100.0), name)?;
+        }
+    }
+    Ok(())
 }
 
 fn within(v: f64, (low, high): (f64, f64), what: &str) -> Result<()> {
@@ -951,20 +584,6 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
     Ok(())
 }
 
-impl PrinterColor {
-    pub fn channels(self) -> [f64; 3] {
-        match self {
-            Self::Red => [1.0, 0.0, 0.0],
-            Self::Green => [0.0, 1.0, 0.0],
-            Self::Blue => [0.0, 0.0, 1.0],
-            Self::Cyan => [0.0, 1.0, 1.0],
-            Self::Magenta => [1.0, 0.0, 1.0],
-            Self::Yellow => [1.0, 1.0, 0.0],
-            Self::Master => [1.0; 3],
-        }
-    }
-}
-
 pub fn printed(
     offset: [f64; 3],
     (color, points): (PrinterColor, f64),
@@ -1376,7 +995,7 @@ pub fn set(
                 key_input_changed(g, n, frame, |i| node_change.key_input_changed(i))?;
             }
             if node_change.changes_qualifier() {
-                node_change.qualifier_sent()?;
+                qualifier_sent(node_change)?;
                 qualifier_changed(g, n, frame, |q| node_change.qualifier_changed(q))?;
             }
             match (node_change.changes_mix(), node_change.input) {
@@ -3200,7 +2819,7 @@ mod tests {
 
     #[test]
     fn three_d_mode_tight_clears_adaptive_and_softness_defaults() {
-        let set = crate::request::GradeNodeChange {
+        let set = vidcut_commands::GradeNodeChange {
             qualifier_mode: Some(QualifierMode::ThreeD),
             qualifier_mode_3d: Some(Qualifier3dMode::Tight),
             ..Default::default()

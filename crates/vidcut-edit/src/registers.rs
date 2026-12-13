@@ -6,20 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ops;
-use crate::request::{ClipAttribute, PasteKeyTiming};
+use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Project, TrackClip};
 use vidcut_project::time::Rational;
 
 pub const SLOTS: usize = 5;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RegisterScope {
-    #[default]
-    Project,
-    Global,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Register {

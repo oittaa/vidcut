@@ -265,7 +265,7 @@ mod suite {
     #[test]
     fn timeline_options_round_trip_scrollbar_mode_and_offline_compare() {
         use super::super::Options;
-        use vidcut_edit::request::{OfflineCompare, ScrollbarMode};
+        use vidcut_commands::{OfflineCompare, ScrollbarMode};
 
         let opts = Options {
             scrollbar_mode: ScrollbarMode::Filmstrip,
@@ -281,7 +281,7 @@ mod suite {
     #[test]
     fn timeline_options_default_and_round_trip_waveform_style() {
         use super::super::Options;
-        use vidcut_edit::request::WaveformStyle;
+        use vidcut_commands::WaveformStyle;
 
         assert_eq!(Options::default().waveform_style, WaveformStyle::Spectral);
         for style in WaveformStyle::ALL {

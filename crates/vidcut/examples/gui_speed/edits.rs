@@ -4,9 +4,9 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
+use vidcut_commands::Envelope;
 use vidcut_core::store::FileId;
 use vidcut_core::{Editor, Store};
-use vidcut_edit::Envelope;
 use vidcut_project::model::{Clip, TrackView};
 
 const ROUNDS: usize = 9;

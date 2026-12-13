@@ -1,4 +1,5 @@
-use super::{Edge, Source, check_source, lead_sound, locate, take_out, trim_across, trim_one};
+use super::{Source, check_source, lead_sound, locate, take_out, trim_across, trim_one};
+use vidcut_commands::Edge;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
 use vidcut_project::renumber::Moved;

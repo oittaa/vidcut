@@ -1,10 +1,10 @@
-use crate::request::{AudioPluginSet, NoiseReductionSet, ReverbSet};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::{
     AudioPlugin, Bus, Insert, InsertEffect, Project, TrackFormat, TrackKind,
 };
 use vidcut_project::plugins::PluginCatalog;
+use vidcut_project::sound_sets::{AudioPluginSet, NoiseReductionSet, ReverbSet};
 
 pub const INSERTS_MOST: usize = 6;
 

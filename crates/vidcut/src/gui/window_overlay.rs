@@ -1,8 +1,8 @@
 use std::f64::consts::TAU;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
+use vidcut_commands::{GradePalette, Page};
 use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::request::{GradePalette, Page};
 use vidcut_plan::place::{ahead, apply};
 use vidcut_project::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
 use vidcut_project::motion::{POLYGON_LEAST, POLYGON_MOST};

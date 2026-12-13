@@ -4,8 +4,10 @@ use std::sync::OnceLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::{Map, Value, json};
-use vidcut_edit::request::{Client, ClientKind, method_names, protocol_schema, resolve_ref};
-use vidcut_edit::{Envelope, Request};
+use vidcut_commands::{
+    Client, ClientKind, Envelope, ProjectCommand, Request, method_names, protocol_schema,
+    resolve_ref,
+};
 use vidcut_project::{Error, Result};
 
 pub const POSITIONAL: &[(&str, &[&str])] = &[
@@ -1638,14 +1640,14 @@ impl Cli {
             }
             "apply" => {
                 let file = m.get_one::<String>("file").expect("required");
-                Request::Apply {
+                Request::Project(ProjectCommand::Apply {
                     commands: read_batch(file)?,
                     label: Some(
                         m.get_one::<String>("label")
                             .cloned()
                             .unwrap_or_else(|| format!("apply {file}")),
                     ),
-                }
+                })
             }
             "preferences set" => {
                 let values: Vec<String> = m
@@ -1842,6 +1844,7 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vidcut_commands::{SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand};
 
     #[test]
     fn every_command_group_says_what_it_is_for() {
@@ -1872,10 +1875,10 @@ mod tests {
         };
         assert_eq!(
             env.request,
-            Request::MixerPreview {
+            Request::Sound(SoundCommand::MixerPreview {
                 strip: "B2".into(),
                 volume_db: -6.0,
-            }
+            })
         );
     }
 
@@ -1885,7 +1888,7 @@ mod tests {
         let Some(Action::Run(env)) = cli.action().unwrap() else {
             panic!("a track command runs a request");
         };
-        let Request::TrackSet { outputs, .. } = env.request else {
+        let Request::Timeline(TimelineCommand::TrackSet { outputs, .. }) = env.request else {
             panic!("track set is a track.set request");
         };
         assert_eq!(outputs, Some(Vec::<String>::new()));
@@ -1910,14 +1913,14 @@ mod tests {
         };
         assert_eq!(
             env.request,
-            Request::SubtitlesSetWord {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSetWord {
                 cue: "q1".into(),
                 word: 1,
                 style: SubtitleStyle {
                     color: Some("#ff0000".into()),
                     ..SubtitleStyle::default()
                 },
-            }
+            })
         );
     }
 
@@ -1939,7 +1942,7 @@ mod tests {
         };
         assert_eq!(
             env.request,
-            Request::SubtitlesSet {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSet {
                 cue: "q1".into(),
                 text: None,
                 start: None,
@@ -1953,7 +1956,7 @@ mod tests {
                     position: Some([0.25, 0.4]),
                     ..SubtitleStyle::default()
                 }),
-            }
+            })
         );
     }
 
@@ -1985,13 +1988,19 @@ mod tests {
         let Some(Action::Run(env)) = toggle.action().unwrap() else {
             panic!("run");
         };
-        assert_eq!(env.request, Request::GuiLayoutLock { locked: None });
+        assert_eq!(
+            env.request,
+            Request::Window(WindowCommand::GuiLayoutLock { locked: None })
+        );
 
         let on = Cli::try_parse_from(["vidcut", "gui", "layout", "lock", "true"]).unwrap();
         let Some(Action::Run(env)) = on.action().unwrap() else {
             panic!("run");
         };
-        assert_eq!(env.request, Request::GuiLayoutLock { locked: Some(true) });
+        assert_eq!(
+            env.request,
+            Request::Window(WindowCommand::GuiLayoutLock { locked: Some(true) })
+        );
 
         let off = Cli::try_parse_from(["vidcut", "gui", "layout", "lock", "false"]).unwrap();
         let Some(Action::Run(env)) = off.action().unwrap() else {
@@ -1999,9 +2008,9 @@ mod tests {
         };
         assert_eq!(
             env.request,
-            Request::GuiLayoutLock {
+            Request::Window(WindowCommand::GuiLayoutLock {
                 locked: Some(false)
-            }
+            })
         );
     }
 }

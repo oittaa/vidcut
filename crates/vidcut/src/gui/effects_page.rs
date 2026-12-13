@@ -6,16 +6,17 @@ use eframe::egui::{
     Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use serde_json::{Value, json};
+use vidcut_commands::{GradePalette, Page, PathTool, PrimariesView, Viewers};
 use vidcut_edit::ops::grade::GradeOf;
 use vidcut_edit::ops::picture::takes_effects;
-use vidcut_edit::request::{
-    CopiedNode, GradeLevel, GradePalette, NodeInput, Page, PathTool, PrimariesView, Viewers,
-};
 use vidcut_plan::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::composition::Frames;
+use vidcut_project::composition::NodeInput;
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::grade::GradeLevel;
 use vidcut_project::lru::Lru;
+use vidcut_project::model::CopiedNode;
 use vidcut_project::model::{
     Background, BackgroundFill, Clip, Composition, Copied, EffectValue, Mask, Merge, Node, Pattern,
     PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
@@ -164,12 +165,12 @@ pub(super) struct EffectsPage {
     pub(super) color_fx_library: bool,
     pub(super) color_fx_favorites: bool,
     pub(super) primaries: PrimariesView,
-    pub(super) curve: vidcut_edit::request::CurveEdit,
-    pub(super) curve_mode: vidcut_edit::request::CurveMode,
+    pub(super) curve: vidcut_commands::CurveEdit,
+    pub(super) curve_mode: vidcut_commands::CurveMode,
     pub(super) curve_splines: bool,
-    pub(super) curve_histogram: vidcut_edit::request::CurveHistogram,
+    pub(super) curve_histogram: vidcut_commands::CurveHistogram,
     pub(super) curve_expanded: bool,
-    pub(super) soft_clip: vidcut_edit::request::SoftClipEdit,
+    pub(super) soft_clip: vidcut_commands::SoftClipEdit,
     pub(super) window: usize,
     pub(super) window_name: Option<super::color_page::WindowName>,
     pub(super) window_grab: Option<super::window_overlay::WindowGrab>,
@@ -196,7 +197,7 @@ pub(super) struct EffectsPage {
     pub(super) path_pick: Option<super::tracker_paths::PathPick>,
     pub(super) path_points: Vec<super::tracker_paths::PathPoint>,
     pub(super) path_points_on: Option<vidcut_project::model::MotionPath>,
-    pub(super) path_tool: vidcut_edit::request::PathTool,
+    pub(super) path_tool: vidcut_commands::PathTool,
     pub(super) bending: Option<super::tracker_paths::Bending>,
     graph: NodeView<String>,
     asked: Vec<(Answer, Then)>,
@@ -234,12 +235,12 @@ impl Default for EffectsPage {
             color_fx_library: false,
             color_fx_favorites: false,
             primaries: PrimariesView::default(),
-            curve: vidcut_edit::request::CurveEdit::default(),
-            curve_mode: vidcut_edit::request::CurveMode::default(),
+            curve: vidcut_commands::CurveEdit::default(),
+            curve_mode: vidcut_commands::CurveMode::default(),
             curve_splines: false,
-            curve_histogram: vidcut_edit::request::CurveHistogram::default(),
+            curve_histogram: vidcut_commands::CurveHistogram::default(),
             curve_expanded: false,
-            soft_clip: vidcut_edit::request::SoftClipEdit::default(),
+            soft_clip: vidcut_commands::SoftClipEdit::default(),
             window: super::grade_windows::first_of(vidcut_project::model::WindowKind::Circle),
             window_name: None,
             window_grab: None,
@@ -3417,7 +3418,7 @@ impl Workspace {
 
     pub(super) fn set_node_view(
         &mut self,
-        zoom: Option<vidcut_edit::request::NodeZoom>,
+        zoom: Option<vidcut_commands::NodeZoom>,
         list: Option<bool>,
         wide: Option<bool>,
     ) {
@@ -3513,7 +3514,7 @@ impl Workspace {
         if mine.pressed(Action::NodeOriginalSize) {
             self.effects_page
                 .graph
-                .ask(vidcut_edit::request::NodeZoom::Original);
+                .ask(vidcut_commands::NodeZoom::Original);
         }
         if self.picked_path().is_some() {
             for (action, tool) in [

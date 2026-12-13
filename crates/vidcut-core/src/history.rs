@@ -1150,7 +1150,7 @@ mod tests {
         let (undo, _) = db.top(1, 0, None).unwrap();
         assert_eq!(
             undo[0].step.by.as_ref().map(|c| c.kind),
-            Some(vidcut_edit::request::ClientKind::Other)
+            Some(vidcut_commands::ClientKind::Other)
         );
     }
 

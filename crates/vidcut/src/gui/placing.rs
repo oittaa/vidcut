@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
+use vidcut_commands::GuiPanel;
 use vidcut_edit::ops::grade::GradeOf;
 use vidcut_edit::ops::picture::{has_picture, takes_effects, zoom_shown};
-use vidcut_edit::request::GuiPanel;
 use vidcut_plan::place::{
     Extent, Level, Mixes, OnFrame, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
     mapped_rect, window_back,

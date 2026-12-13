@@ -11,10 +11,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Weak;
-use vidcut_edit::request::KeyParam;
-use vidcut_edit::request::KeyframeFilter;
+use vidcut_commands::KeyframeFilter;
 use vidcut_project::model::Clip;
 use vidcut_project::model::Cue;
+use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
 
 use super::curves::row_pitch;

@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::request::AudioPluginSet;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{AudioPlugin, PluginFormat, Project};
 use vidcut_project::plugins::PluginCatalog;
+use vidcut_project::sound_sets::AudioPluginSet;
 
 use super::locate;
 
@@ -158,17 +158,18 @@ pub fn shift(p: &mut Project, id: &str, n: usize, to: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vidcut_commands::{PictureCommand, Request};
 
     #[test]
     fn plugins_set_request_deserializes_string_param_keys() {
-        let req = crate::request::Request::from_parts(
+        let req = vidcut_commands::Request::from_parts(
             "plugins.set",
             Some(json!({ "clip": "c1", "plugin": 0, "params": { "0": 0.75 }, "on": true })),
         )
         .unwrap();
         assert!(matches!(
             req,
-            crate::request::Request::PluginsSet { change, .. }
+            Request::Picture(PictureCommand::PluginsSet { change, .. })
                 if change.params.get(&0) == Some(&0.75)
         ));
     }

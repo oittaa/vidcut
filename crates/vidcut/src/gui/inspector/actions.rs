@@ -199,7 +199,7 @@ impl Workspace {
 
     pub(super) fn ripple(&self) -> bool {
         self.inspector.ripple.unwrap_or_else(|| {
-            self.effects_page.page != vidcut_edit::request::Page::Edit
+            self.effects_page.page != vidcut_commands::Page::Edit
                 && self.project().is_some_and(|p| p.settings.ripple_on)
         })
     }
@@ -211,7 +211,7 @@ impl Workspace {
         change: impl Fn(&mut SpeedDialog, &Paced),
     ) {
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_edit::request::Page::Edit;
+        let across = self.effects_page.page == vidcut_commands::Page::Edit;
         let mut groups: Vec<(SpeedDialog, Vec<String>)> = Vec::new();
         let mut sections = Vec::new();
         let mut clips = Vec::new();
@@ -292,7 +292,7 @@ impl Workspace {
         let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
         let at = self.snap.timeline.position;
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_edit::request::Page::Edit;
+        let across = self.effects_page.page == vidcut_commands::Page::Edit;
         self.send(
             "speed.set",
             json!({

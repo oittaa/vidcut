@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
+use vidcut_commands::{
+    AutomationClear, EditCommand, NewTrack, PictureCommand, Request, SoundCommand,
+    SubtitlesCommand, TimelineCommand,
+};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{AutomationClear, NewTrack, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Copied, Project, Title, TrackKind};
 
@@ -20,12 +23,12 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::MarksSet {
+            Request::Timeline(TimelineCommand::MarksSet {
                 part,
                 mark_in,
                 out,
                 duration,
-            } => {
+            }) => {
                 let mut i = mark_in
                     .as_ref()
                     .map(|t| resolve(p, t, playhead))
@@ -41,15 +44,15 @@ pub(super) fn try_edit(
                 ops::set_marks(p, *part, i.map(Some), o.map(Some))?;
                 marks_json(&p.marks)
             }
-            Request::MarksClear { part } => {
+            Request::Timeline(TimelineCommand::MarksClear { part }) => {
                 ops::set_marks(p, *part, Some(None), Some(None))?;
                 Value::Null
             }
-            Request::MarksClip {
+            Request::Timeline(TimelineCommand::MarksClip {
                 at,
                 auto_select,
                 timeline,
-            } => {
+            }) => {
                 if let Some(q) = timeline {
                     let id = ops::timelines::find(p, q)?;
                     let open = p.open_id() == Some(id.as_str());
@@ -72,12 +75,12 @@ pub(super) fn try_edit(
                 ops::mark_clip(p, at, *auto_select)?;
                 marks_json(&p.marks)
             }
-            Request::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd {
                 media: Some(_),
                 clip: Some(_),
                 ..
-            } => return Err(Error::usage("give media or clip, not both")),
-            Request::MarkersAdd {
+            }) => return Err(Error::usage("give media or clip, not both")),
+            Request::Timeline(TimelineCommand::MarkersAdd {
                 media: Some(media),
                 clip: None,
                 at,
@@ -86,7 +89,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            } => {
+            }) => {
                 let m = p
                     .pooled(media)
                     .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -104,7 +107,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "marker": ops::add_source_marker(p, media, k)? })
             }
-            Request::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd {
                 media: None,
                 clip: Some(clip),
                 at,
@@ -113,7 +116,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
                 let k = ops::NewMarker {
@@ -127,7 +130,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "marker": ops::add_clip_marker(p, clip, k)? })
             }
-            Request::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd {
                 media: None,
                 clip: None,
                 at,
@@ -136,7 +139,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
                 let id = ops::add_marker(
@@ -150,7 +153,7 @@ pub(super) fn try_edit(
                 )?;
                 json!({ "marker": id })
             }
-            Request::MarkersMove { marker, to } => {
+            Request::Timeline(TimelineCommand::MarkersMove { marker, to }) => {
                 let on_source = p
                     .media
                     .iter()
@@ -179,14 +182,14 @@ pub(super) fn try_edit(
                 ops::move_marker(p, marker, to)?;
                 Value::Null
             }
-            Request::MarkersSet {
+            Request::Timeline(TimelineCommand::MarkersSet {
                 marker,
                 name,
                 color,
                 note,
                 keywords,
                 duration,
-            } => {
+            }) => {
                 let on_source = p
                     .media
                     .iter()
@@ -207,7 +210,7 @@ pub(super) fn try_edit(
                 )?;
                 Value::Null
             }
-            Request::TrackSet {
+            Request::Timeline(TimelineCommand::TrackSet {
                 track,
                 locked,
                 name,
@@ -246,7 +249,7 @@ pub(super) fn try_edit(
                 monitor: None,
                 adc: None,
                 ..
-            } if track.starts_with('S') => {
+            }) if track.starts_with('S') => {
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
                     (Some(s), None) => Some(ops::subtitles::checked_style(s)?),
@@ -266,28 +269,32 @@ pub(super) fn try_edit(
                 ops::subtitles::set_track(p, track, &props)?;
                 Value::Null
             }
-            Request::TrackSet { track, .. } if track.starts_with('S') => {
+            Request::Timeline(TimelineCommand::TrackSet { track, .. })
+                if track.starts_with('S') =>
+            {
                 return Err(Error::usage(
                     "a subtitle track takes locked, name, shown, destination, language, style and look",
                 ));
             }
-            Request::TrackSet { shown: Some(_), .. }
-            | Request::TrackSet {
-                destination: Some(_),
-                ..
-            }
-            | Request::TrackSet {
-                language: Some(_), ..
-            }
-            | Request::TrackSet { style: Some(_), .. }
-            | Request::TrackSet { look: Some(_), .. } => {
+            Request::Timeline(
+                TimelineCommand::TrackSet { shown: Some(_), .. }
+                | TimelineCommand::TrackSet {
+                    destination: Some(_),
+                    ..
+                }
+                | TimelineCommand::TrackSet {
+                    language: Some(_), ..
+                }
+                | TimelineCommand::TrackSet { style: Some(_), .. }
+                | TimelineCommand::TrackSet { look: Some(_), .. },
+            ) => {
                 return Err(Error::usage(
                     "shown, destination, language, style and look are a subtitle track's; a title \
                  takes a look \
                  with titles.set",
                 ));
             }
-            Request::TrackSet {
+            Request::Timeline(TimelineCommand::TrackSet {
                 track,
                 locked,
                 muted,
@@ -322,7 +329,7 @@ pub(super) fn try_edit(
                 monitor,
                 adc,
                 ..
-            } => {
+            }) => {
                 let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
                 if ops::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
                     env.voice_isolation(*download)?;
@@ -376,14 +383,14 @@ pub(super) fn try_edit(
                 ops::set_track(p, track, &props)?;
                 Value::Null
             }
-            Request::BusAdd {
+            Request::Sound(SoundCommand::BusAdd {
                 format,
                 name,
                 color,
-            } => {
+            }) => {
                 json!({ "bus": ops::buses::add(p, *format, name.as_deref(), color.as_deref())? })
             }
-            Request::BusSet {
+            Request::Sound(SoundCommand::BusSet {
                 bus,
                 name,
                 format,
@@ -396,7 +403,7 @@ pub(super) fn try_edit(
                 inserts,
                 dynamics,
                 color,
-            } => {
+            }) => {
                 let props = ops::buses::BusProps {
                     name: name.clone(),
                     format: *format,
@@ -413,17 +420,17 @@ pub(super) fn try_edit(
                 ops::buses::set(p, bus, &props)?;
                 Value::Null
             }
-            Request::BusRemove { bus } => {
+            Request::Sound(SoundCommand::BusRemove { bus }) => {
                 ops::buses::remove(p, bus)?;
                 Value::Null
             }
-            Request::SendAdd {
+            Request::Sound(SoundCommand::SendAdd {
                 track,
                 bus,
                 level_db,
                 pan,
                 pre,
-            } => {
+            }) => {
                 let props = ops::buses::SendProps {
                     level_db: *level_db,
                     pan: *pan,
@@ -434,14 +441,14 @@ pub(super) fn try_edit(
                 ops::buses::add_send(p, track, &buses, &props)?;
                 Value::Null
             }
-            Request::SendSet {
+            Request::Sound(SoundCommand::SendSet {
                 track,
                 bus,
                 level_db,
                 pan,
                 pre,
                 mute,
-            } => {
+            }) => {
                 let props = ops::buses::SendProps {
                     level_db: *level_db,
                     pan: *pan,
@@ -451,18 +458,18 @@ pub(super) fn try_edit(
                 ops::buses::set_send(p, track, bus, &props)?;
                 Value::Null
             }
-            Request::SendRemove { track, bus, only } => {
+            Request::Sound(SoundCommand::SendRemove { track, bus, only }) => {
                 ops::buses::remove_send(p, track, bus, *only)?;
                 Value::Null
             }
-            Request::InsertAdd {
+            Request::Edit(EditCommand::InsertAdd {
                 track,
                 effect,
                 plugin,
                 format,
                 name,
                 at,
-            } => {
+            }) => {
                 if *effect == vidcut_project::model::InsertEffect::Plugin {
                     let query = plugin
                         .as_deref()
@@ -476,7 +483,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::InsertSet {
+            Request::Edit(EditCommand::InsertSet {
                 track,
                 insert,
                 on,
@@ -484,7 +491,7 @@ pub(super) fn try_edit(
                 noise_reduction,
                 reverb,
                 plugin,
-            } => {
+            }) => {
                 let change = ops::inserts::InsertChange {
                     on: *on,
                     effect: *effect,
@@ -500,21 +507,21 @@ pub(super) fn try_edit(
                 ops::inserts::set(p, track, *insert, &change, &catalog)?;
                 Value::Null
             }
-            Request::InsertRemove { track, insert } => {
+            Request::Edit(EditCommand::InsertRemove { track, insert }) => {
                 ops::inserts::remove(p, track, *insert)?;
                 Value::Null
             }
-            Request::InsertMove {
+            Request::Edit(EditCommand::InsertMove {
                 track,
                 insert,
                 to_track,
                 to,
                 copy,
-            } => {
+            }) => {
                 ops::inserts::moved(p, track, *insert, (to_track.as_deref(), *to), *copy)?;
                 Value::Null
             }
-            Request::AutomationButton { on, at } => {
+            Request::Sound(SoundCommand::AutomationButton { on, at }) => {
                 let on = on.unwrap_or(!p.automation_on());
                 let held = !on
                     && p.automation_on()
@@ -527,17 +534,17 @@ pub(super) fn try_edit(
                 ops::automation::button(p, on, at)?;
                 Value::Null
             }
-            Request::AutomationAdd {
+            Request::Sound(SoundCommand::AutomationAdd {
                 track,
                 param,
                 at,
                 value,
-            } => {
+            }) => {
                 let at = speed_at(p, at.as_ref(), playhead, "automation.add")?;
                 let point = ops::automation::add(p, track, *param, at, *value)?;
                 json!({ "frame": point.frame, "value": point.value })
             }
-            Request::AutomationSet {
+            Request::Sound(SoundCommand::AutomationSet {
                 track,
                 param,
                 at,
@@ -546,7 +553,7 @@ pub(super) fn try_edit(
                 travel,
                 to,
                 shift,
-            } => {
+            }) => {
                 let at = (at.to_vec().iter())
                     .map(|t| resolve(p, t, playhead))
                     .collect::<Result<Vec<_>>>()?;
@@ -559,13 +566,13 @@ pub(super) fn try_edit(
                 ops::automation::set(p, track, *param, &at, &change)?;
                 Value::Null
             }
-            Request::AutomationRemove {
+            Request::Sound(SoundCommand::AutomationRemove {
                 track,
                 param,
                 at,
                 range,
                 ripple,
-            } => {
+            }) => {
                 if let Some(range) = range {
                     if at.is_some() {
                         return Err(Error::usage("give `at` or `range`, not both"));
@@ -590,56 +597,56 @@ pub(super) fn try_edit(
                 ops::automation::remove(p, track, *param, at.as_deref())?;
                 Value::Null
             }
-            Request::AutomationTrim {
+            Request::Sound(SoundCommand::AutomationTrim {
                 track,
                 param,
                 range,
                 by,
                 travel,
-            } => {
+            }) => {
                 let span = marked_span(p, playhead, range.as_ref())?;
                 let lift = ops::automation::Lift::of(*by, *travel)?
                     .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
                 ops::automation::trim(p, track, *param, span, lift)?;
                 Value::Null
             }
-            Request::AutomationNudge {
+            Request::Sound(SoundCommand::AutomationNudge {
                 track,
                 param,
                 range,
                 by,
-            } => {
+            }) => {
                 let span = ctx(p, playhead).range(range)?;
                 let (from, to) = ops::automation::nudge(p, track, *param, span, *by)?;
                 json!({ "from": from, "to": to })
             }
-            Request::AutomationDraw {
+            Request::Sound(SoundCommand::AutomationDraw {
                 track,
                 param,
                 points,
-            } => {
+            }) => {
                 ops::automation::draw(p, track, *param, points)?;
                 Value::Null
             }
-            Request::AutomationCut {
+            Request::Sound(SoundCommand::AutomationCut {
                 track,
                 param,
                 at,
                 range,
-            } => {
+            }) => {
                 let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
                 let copied = ops::automation::cut(p, track, *param, &pick)?;
                 let mut out = copied.reply("automation");
                 out["track"] = json!(track);
                 out
             }
-            Request::AutomationPaste {
+            Request::Sound(SoundCommand::AutomationPaste {
                 track,
                 at,
                 param,
                 automation,
                 fps,
-            } => {
+            }) => {
                 let copied = automation.clone().ok_or_else(|| {
                     Error::usage(
                         "automation.paste needs `automation` (the GUI pastes its clipboard)",
@@ -650,7 +657,7 @@ pub(super) fn try_edit(
                 let (from, to) = ops::automation::paste(p, track, at, &copied, *param)?;
                 json!({ "from": from, "to": to })
             }
-            Request::AutomationRecord { stop, moves } => {
+            Request::Sound(SoundCommand::AutomationRecord { stop, moves }) => {
                 let stop = match stop {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.ok_or_else(|| {
@@ -659,7 +666,7 @@ pub(super) fn try_edit(
                 };
                 ops::recording::record(p, moves, stop, env.automation_glide_ms())?
             }
-            Request::AutomationClear { track, mode, at } => {
+            Request::Sound(SoundCommand::AutomationClear { track, mode, at }) => {
                 let how = match mode {
                     AutomationClear::Reset => ops::automation::Clear::Reset,
                     AutomationClear::Hold => ops::automation::Clear::Hold(speed_at(
@@ -672,17 +679,17 @@ pub(super) fn try_edit(
                 ops::automation::clear(p, track, how)?;
                 Value::Null
             }
-            Request::VcaAssign { strip, vca } => {
+            Request::Sound(SoundCommand::VcaAssign { strip, vca }) => {
                 ops::vcas::assign(p, strip, vca.as_deref())?;
                 Value::Null
             }
-            Request::VcaSet {
+            Request::Sound(SoundCommand::VcaSet {
                 vca,
                 volume_db,
                 muted,
                 solo,
                 automation_armed,
-            } => {
+            }) => {
                 let props = ops::vcas::VcaProps {
                     volume_db: *volume_db,
                     muted: *muted,
@@ -692,7 +699,7 @@ pub(super) fn try_edit(
                 ops::vcas::set(p, vca, &props)?;
                 Value::Null
             }
-            Request::TrackAdd { kind, count } => {
+            Request::Timeline(TimelineCommand::TrackAdd { kind, count }) => {
                 let most = match kind {
                     NewTrack::Video => Some(ops::VIDEO_TRACKS),
                     NewTrack::Audio => Some(ops::AUDIO_TRACKS),
@@ -716,23 +723,25 @@ pub(super) fn try_edit(
                     .collect();
                 json!({ "tracks": ids })
             }
-            Request::TrackRemove { track, force } if track.starts_with('S') => {
+            Request::Timeline(TimelineCommand::TrackRemove { track, force })
+                if track.starts_with('S') =>
+            {
                 ops::subtitles::remove_track(p, track, *force)?;
                 Value::Null
             }
-            Request::TrackRemove { track, force } => {
+            Request::Timeline(TimelineCommand::TrackRemove { track, force }) => {
                 ops::remove_track(p, track, *force)?;
                 Value::Null
             }
-            Request::TrackMove { track, to } => {
+            Request::Timeline(TimelineCommand::TrackMove { track, to }) => {
                 ops::move_track(p, track, to)?;
                 Value::Null
             }
-            Request::MarkersRemove { marker } => {
+            Request::Timeline(TimelineCommand::MarkersRemove { marker }) => {
                 ops::remove_marker(p, marker)?;
                 Value::Null
             }
-            Request::SubtitlesAdd {
+            Request::Subtitles(SubtitlesCommand::SubtitlesAdd {
                 text,
                 at,
                 end,
@@ -742,7 +751,7 @@ pub(super) fn try_edit(
                 words,
                 speaker,
                 color,
-            } => {
+            }) => {
                 let start = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -772,7 +781,7 @@ pub(super) fn try_edit(
                 ops::subtitles::set_who(p, &id, speaker.as_deref(), color.as_deref())?;
                 json!({ "cue": id, "track": p.subtitles[ti].id })
             }
-            Request::TitlesAdd {
+            Request::Picture(PictureCommand::TitlesAdd {
                 text,
                 kind,
                 align,
@@ -787,7 +796,7 @@ pub(super) fn try_edit(
                 duration,
                 track,
                 gap,
-            } => {
+            }) => {
                 let start = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -828,7 +837,7 @@ pub(super) fn try_edit(
                     ops::titles::add(p, track.as_deref(), start, frames, &title, faded, *gap)?;
                 json!({ "clip": id, "track": track })
             }
-            Request::TitlesSet { clip, at, change } => {
+            Request::Picture(PictureCommand::TitlesSet { clip, at, change }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let change = ops::titles::TitleChange {
@@ -859,14 +868,14 @@ pub(super) fn try_edit(
                 ops::titles::set(p, &id, &change, at)?;
                 Value::Null
             }
-            Request::GeneratorsAdd {
+            Request::Picture(PictureCommand::GeneratorsAdd {
                 kind,
                 settings,
                 at,
                 duration,
                 track,
                 gap,
-            } => {
+            }) => {
                 let start = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -880,7 +889,7 @@ pub(super) fn try_edit(
                     ops::generators::add(p, track.as_deref(), start, frames, made, *gap)?;
                 json!({ "clip": id, "track": track })
             }
-            Request::GeneratorsSet { clip, settings, at } => {
+            Request::Picture(PictureCommand::GeneratorsSet { clip, settings, at }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
@@ -889,12 +898,12 @@ pub(super) fn try_edit(
                 ops::generators::set(p, &id, settings, at)?;
                 Value::Null
             }
-            Request::AdjustmentAdd {
+            Request::Edit(EditCommand::AdjustmentAdd {
                 at,
                 duration,
                 track,
                 gap,
-            } => {
+            }) => {
                 let start = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use vidcut_commands::{ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::Request;
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::Project;
@@ -409,21 +409,21 @@ pub(super) struct MaskEdit {
 
 pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
-    let opened = |target: &vidcut_edit::request::GradeMaskTarget| {
+    let opened = |target: &vidcut_commands::GradeMaskTarget| {
         let of = target_of(p, target, playhead)?;
         let n = target.node.unwrap_or(1);
         let mask = mask_of(p, &of, n)?;
         Ok::<_, Error>((of, n, mask))
     };
     let (of, n, mut mask, touched, out, download) = match request {
-        Request::GradeMaskClick {
+        Request::Color(ColorCommand::GradeMaskClick {
             target,
             at,
             place,
             negative,
             subject,
             download,
-        } => {
+        }) => {
             let (of, n, mut mask) = opened(target)?;
             let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
@@ -433,13 +433,13 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             let out = json!({ "subject": s, "click": click });
             (of, n, mask, vec![(frame, s)], out, *download)
         }
-        Request::GradeMaskPaint {
+        Request::Color(ColorCommand::GradeMaskPaint {
             target,
             at,
             points,
             width,
             subtract,
-        } => {
+        }) => {
             let (of, n, mut mask) = opened(target)?;
             if mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
@@ -469,12 +469,12 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             let out = json!({ "stroke": mask.strokes.len() });
             (of, n, mask, Vec::new(), out, false)
         }
-        Request::GradeMaskSet {
+        Request::Color(ColorCommand::GradeMaskSet {
             target,
             reset,
             change: set,
             download,
-        } => {
+        }) => {
             let (of, n, mut mask) = opened(target)?;
             let change = ClickChange {
                 on: set.on,
@@ -535,14 +535,14 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             }
             (of, n, mask, touched, Value::Null, *download)
         }
-        Request::GradeMaskClear {
+        Request::Color(ColorCommand::GradeMaskClear {
             target,
             click,
             at,
             from,
             to,
             download,
-        } => {
+        }) => {
             let (of, n, mut mask) = opened(target)?;
             let range = match (from, to) {
                 (Some(a), Some(b)) => Some((a, b)),
@@ -708,12 +708,12 @@ pub(super) fn mask_track(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<TrackEdit> {
-    let Request::GradeMaskTrack {
+    let Request::Color(ColorCommand::GradeMaskTrack {
         target,
         way,
         length,
         download,
-    } = request
+    }) = request
     else {
         return Err(Error::invalid("not a grade.mask.track request"));
     };
@@ -889,8 +889,8 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
             let Some(length) = length.and_then(|v| u32::try_from(v).ok()) else {
                 continue;
             };
-            let request = Request::GradeMaskTrack {
-                target: vidcut_edit::request::GradeMaskTarget {
+            let request = Request::Color(ColorCommand::GradeMaskTrack {
+                target: vidcut_commands::GradeMaskTarget {
                     clip: Some(id.clone()),
                     layer: Some(layer),
                     node: Some(node),
@@ -898,7 +898,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
                 way,
                 length: Some(length),
                 download,
-            };
+            });
             let Ok(edit) = mask_track(p, &request, None) else {
                 continue;
             };
@@ -1121,7 +1121,7 @@ pub fn mask_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<
 }
 
 pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackLook> {
-    let Request::MotionTrack {
+    let Request::Picture(PictureCommand::MotionTrack {
         clip,
         node,
         pattern,
@@ -1129,7 +1129,7 @@ pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
         way,
         length,
         download,
-    } = request
+    }) = request
     else {
         return Vec::new();
     };

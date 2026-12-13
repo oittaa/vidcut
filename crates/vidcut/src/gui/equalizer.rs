@@ -404,7 +404,8 @@ mod tests {
         let copied = CopiedEqualizer::Clip(clip_eq.clone());
         assert_eq!(copied.for_clip(), clip_eq);
         let payload = full_clip(&copied.for_clip());
-        let set: vidcut_edit::request::EqualizerSet = serde_json::from_value(payload).unwrap();
+        let set: vidcut_project::sound_sets::EqualizerSet =
+            serde_json::from_value(payload).unwrap();
         assert!(equalizer::check(&set).is_ok());
 
         let tr = copied.for_track(&equalizer::track::first());

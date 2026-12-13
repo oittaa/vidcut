@@ -107,7 +107,7 @@ impl Workspace {
     fn report(
         &self,
         folder: PathBuf,
-        result: vidcut_project::Result<vidcut_edit::Response>,
+        result: vidcut_project::Result<vidcut_commands::Response>,
     ) -> Report {
         let mut report = Report {
             folder,

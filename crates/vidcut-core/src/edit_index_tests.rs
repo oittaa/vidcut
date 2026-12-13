@@ -737,8 +737,12 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     p.tracks.track_mut(1).insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
     let run = |ed: &mut crate::Editor, r: Value| {
-        ed.apply(vidcut_edit::Envelope::from_json(r).unwrap(), &f.env, None)
-            .unwrap()
+        ed.apply(
+            vidcut_commands::Envelope::from_json(r).unwrap(),
+            &f.env,
+            None,
+        )
+        .unwrap()
     };
     let id = run(
         &mut ed,

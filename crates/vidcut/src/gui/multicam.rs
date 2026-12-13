@@ -1,12 +1,9 @@
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
+use vidcut_commands::{SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchTracks, ViewerMode};
 use vidcut_edit::multicam::{angle_count, angle_names, multicam_at};
-use vidcut_edit::ops::smart_switch::{
-    DELAY_RANGE, MIN_DURATION_RANGE, SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings,
-    SmartSwitchTracks,
-};
-use vidcut_edit::request::ViewerMode;
+use vidcut_edit::ops::smart_switch::{DELAY_RANGE, MIN_DURATION_RANGE, SmartSwitchSettings};
 use vidcut_project::model::{
     AngleStep, AngleTracks, Clip, FindModel, MulticamGrid, Project, Subject, TrackKind,
 };

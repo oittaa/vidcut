@@ -3,10 +3,14 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_commands::{
+    EditCommand, MediaCommand, ProjectCommand, Request, SoundCommand, SubtitlesCommand,
+    TimelineCommand,
+};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::{HearFrom, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::Project;
+use vidcut_project::speech::HearFrom;
 use vidcut_project::transcript::{self};
 
 use super::edit::{Pass, batch};
@@ -26,7 +30,7 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::SubtitlesSet {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSet {
                 cue,
                 text,
                 start,
@@ -36,7 +40,7 @@ pub(super) fn try_edit(
                 speaker,
                 color,
                 style,
-            } => {
+            }) => {
                 let id = resolve_cue(p, cue, playhead)?;
                 let start = start
                     .as_ref()
@@ -61,33 +65,33 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::SubtitlesSetWord { cue, word, style } => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSetWord { cue, word, style }) => {
                 let id = resolve_cue(p, cue, playhead)?;
                 ops::subtitles::set_word_style(p, &id, *word, style.clone())?;
                 Value::Null
             }
-            Request::SubtitlesMatchSpeaker { cue } => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesMatchSpeaker { cue }) => {
                 let id = resolve_cue(p, cue, playhead)?;
                 json!({ "cues": ops::subtitles::match_speaker(p, &id)? })
             }
-            Request::SubtitlesMove {
+            Request::Subtitles(SubtitlesCommand::SubtitlesMove {
                 cues,
                 by,
                 to,
                 track,
-            } => {
+            }) => {
                 let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
                 let by = by.as_ref().map(|d| length(p, d)).transpose()?;
                 let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 ops::subtitles::move_cues(p, &ids, by, to, track.as_deref())?;
                 Value::Null
             }
-            Request::SubtitlesRemove { cues } => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesRemove { cues }) => {
                 let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
                 ops::subtitles::remove_cues(p, &ids)?;
                 Value::Null
             }
-            Request::SubtitlesSplit { cue, at } => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSplit { cue, at }) => {
                 let id = resolve_cue(p, cue, playhead)?;
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
@@ -95,18 +99,18 @@ pub(super) fn try_edit(
                 };
                 json!({ "cue": ops::subtitles::split_cue(p, &id, at)? })
             }
-            Request::SubtitlesJoin { cues } => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesJoin { cues }) => {
                 let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
                 json!({ "cue": ops::subtitles::join_cues(p, &ids)? })
             }
-            Request::SubtitlesImport {
+            Request::Subtitles(SubtitlesCommand::SubtitlesImport {
                 path,
                 media,
                 track,
                 at,
                 timecode,
                 time_base,
-            } => {
+            }) => {
                 let path = match (path, media) {
                     (Some(path), None) => path.clone(),
                     (None, Some(id)) => {
@@ -152,7 +156,7 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::SubtitlesTranscribe {
+            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe {
                 range,
                 tracks,
                 track,
@@ -162,7 +166,7 @@ pub(super) fn try_edit(
                 gap,
                 hear,
                 speech,
-            } => {
+            }) => {
                 let looked = look
                     .as_deref()
                     .map(|l| vidcut_edit::ops::looks::subtitle_look(env, l))
@@ -348,7 +352,7 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::SubtitlesTimeWords {
+            Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords {
                 track,
                 cues,
                 range,
@@ -358,7 +362,7 @@ pub(super) fn try_edit(
                 download,
                 find,
                 sound_db,
-            } => {
+            }) => {
                 let named = match cues {
                     Some(c) => {
                         let ids = resolve_cues(p, &c.to_vec(), playhead)?;
@@ -439,12 +443,12 @@ pub(super) fn try_edit(
                     "warnings": speech.warnings,
                 })
             }
-            Request::EditRippleDeleteWords {
+            Request::Edit(EditCommand::EditRippleDeleteWords {
                 words,
                 quiet,
                 clear_marks,
                 lift,
-            } => {
+            }) => {
                 if words.is_empty() {
                     return Err(Error::usage("name the words to cut"));
                 }
@@ -471,7 +475,7 @@ pub(super) fn try_edit(
                     "frames": removed.iter().map(|(s, e)| e - s).sum::<i64>(),
                 })
             }
-            Request::SubtitlesRetime {
+            Request::Subtitles(SubtitlesCommand::SubtitlesRetime {
                 track,
                 tracks,
                 words,
@@ -481,7 +485,7 @@ pub(super) fn try_edit(
                 download,
                 find,
                 sound_db,
-            } => retime_subtitles(
+            }) => retime_subtitles(
                 p,
                 env,
                 &Retime {
@@ -496,7 +500,7 @@ pub(super) fn try_edit(
                     sound_db: *sound_db,
                 },
             )?,
-            Request::TimelineImport {
+            Request::Timeline(TimelineCommand::TimelineImport {
                 path,
                 otio,
                 mode,
@@ -505,7 +509,7 @@ pub(super) fn try_edit(
                 search,
                 unpack,
                 flatten,
-            } => import_timeline(
+            }) => import_timeline(
                 p,
                 &Import {
                     path: path.as_deref(),
@@ -521,13 +525,13 @@ pub(super) fn try_edit(
                 },
                 env,
             )?,
-            Request::EditCompound {
+            Request::Edit(EditCommand::EditCompound {
                 clips,
                 name,
                 bin,
                 start_tc,
                 alone,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let start_tc = match start_tc {
                     Some(tc) => p.flat_settings().start_frames(tc)?,
@@ -544,12 +548,12 @@ pub(super) fn try_edit(
                 })?;
                 json!({ "clips": nested.clips, "warnings": nested.warnings })
             }
-            Request::EditCompoundRange {
+            Request::Edit(EditCommand::EditCompoundRange {
                 range,
                 name,
                 bin,
                 start_tc,
-            } => {
+            }) => {
                 let span = marked_span(p, playhead, range.as_ref())?;
                 let bin = bin.as_deref().unwrap_or("");
                 let start_tc = match start_tc {
@@ -559,12 +563,12 @@ pub(super) fn try_edit(
                 let nested = ops::compound::nest_range(p, span, name.as_deref(), bin, start_tc)?;
                 json!({ "clips": nested.clips, "warnings": nested.warnings })
             }
-            Request::MediaCompound {
+            Request::Media(MediaCommand::MediaCompound {
                 range,
                 name,
                 bin,
                 start_tc,
-            } => {
+            }) => {
                 let span = marked_span(p, playhead, range.as_ref())?;
                 let bin = bin.as_deref().unwrap_or("");
                 let start_tc = match start_tc {
@@ -575,11 +579,11 @@ pub(super) fn try_edit(
                     ops::compound::pool_range(p, span, name.as_deref(), bin, start_tc)?;
                 json!({ "compound": id, "warnings": warnings })
             }
-            Request::MediaCompoundRemove { compound } => {
+            Request::Media(MediaCommand::MediaCompoundRemove { compound }) => {
                 ops::compound::remove_pooled(p, compound)?;
                 json!({ "removed": compound })
             }
-            Request::EditDecompose { clips } => {
+            Request::Edit(EditCommand::EditDecompose { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ids = ops::compound::leads(p, &ids);
                 let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
@@ -604,14 +608,14 @@ pub(super) fn try_edit(
                 fill_contents(p, &made, env, at, &mut joined, &mut warnings);
                 json!({ "clips": made, "warnings": warnings })
             }
-            Request::Apply { commands, .. } => {
+            Request::Project(ProjectCommand::Apply { commands, .. }) => {
                 batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
             }
-            Request::SpeakersSet {
+            Request::Sound(SoundCommand::SpeakersSet {
                 person,
                 name,
                 color,
-            } => {
+            }) => {
                 let person = person.trim();
                 if person.is_empty() {
                     return Err(Error::usage("name a person from speakers.list"));
@@ -639,7 +643,7 @@ pub(super) fn try_edit(
                     "color": p.speakers.colors.get(person),
                 })
             }
-            Request::SpeakersJoin { person, into } => {
+            Request::Sound(SoundCommand::SpeakersJoin { person, into }) => {
                 let (from, to) = (p.speakers.key_for(person), p.speakers.key_for(into));
                 if from.is_empty() || to.is_empty() {
                     return Err(Error::usage("person and into: people from speakers.list"));
@@ -683,12 +687,12 @@ pub(super) fn try_edit(
                 }
                 json!({ "person": from, "into": to, "cues": cues, "voices": voiced })
             }
-            Request::SpeakersLink {
+            Request::Sound(SoundCommand::SpeakersLink {
                 media,
                 stream,
                 speaker,
                 person,
-            } => {
+            }) => {
                 if p.pooled(media).is_none() {
                     return Err(Error::not_found(format!("no media {media}")));
                 }
@@ -700,13 +704,13 @@ pub(super) fn try_edit(
                 };
                 json!({ "voice": voice, "person": p.speakers.links.get(&voice) })
             }
-            Request::SpeakersAssign {
+            Request::Sound(SoundCommand::SpeakersAssign {
                 media,
                 stream,
                 start,
                 end,
                 person,
-            } => {
+            }) => {
                 if p.pooled(media).is_none() {
                     return Err(Error::not_found(format!("no media {media}")));
                 }
@@ -723,14 +727,14 @@ pub(super) fn try_edit(
                 });
                 json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person })
             }
-            Request::SpeakersMatch {
+            Request::Sound(SoundCommand::SpeakersMatch {
                 media,
                 threshold,
                 known,
                 clips,
                 replace,
                 download,
-            } => {
+            }) => {
                 let threshold = threshold.unwrap_or(vidcut_project::voices::MATCH_THRESHOLD);
                 if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
                     return Err(Error::usage("threshold: a number from 0 to 1"));
@@ -766,7 +770,7 @@ pub(super) fn try_edit(
                     "threshold": threshold,
                 })
             }
-            Request::SpeakersReset {} => {
+            Request::Sound(SoundCommand::SpeakersReset {}) => {
                 let names = p.speakers.names.len();
                 let links = p.speakers.links.len();
                 let assigned = p.speakers.assigned.len();
@@ -779,12 +783,12 @@ pub(super) fn try_edit(
                     "colors": colors,
                 })
             }
-            Request::MediaTranscribe {
+            Request::Media(MediaCommand::MediaTranscribe {
                 media,
                 stream,
                 speech,
                 again,
-            } => {
+            }) => {
                 let mut sp = p.speakers.clone();
                 let ask = MediaTranscribeParams {
                     media,

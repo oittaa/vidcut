@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::request::{GradeLevel, GroupGrade};
 use vidcut_project::effect_keys::Keyed as _;
 use vidcut_project::error::{Error, Result};
+use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
     Album, AlbumKind, ApplyKeys, Clip, Copied, Grab, Grade, GradeKey, GradeKeyKind, GradeNode,
     GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource,

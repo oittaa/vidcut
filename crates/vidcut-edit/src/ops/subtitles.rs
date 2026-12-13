@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::request::SubtitleTimeBase;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Copied, Cue, CueWord, Place, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
     SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use vidcut_project::shared::SharedVec;
+use vidcut_project::speech::SubtitleTimeBase;
 use vidcut_project::subtitles::{self, Read, Timed};
 
 pub const DEFAULT_SECS: f64 = 3.0;

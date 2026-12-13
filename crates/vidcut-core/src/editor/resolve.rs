@@ -3,12 +3,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use vidcut_edit::ops::{self, Source};
-use vidcut_edit::request::{
-    ClipRef, FindSpeech, HearFrom, NewTrack, OneOrMany, Request, SourceParams, SpeechModel,
+use vidcut_commands::{
+    ClipRef, ColorCommand, EditCommand, NewTrack, OneOrMany, ProjectCommand, Request, SourceParams,
+    SubtitlesCommand, TimelineCommand,
 };
+use vidcut_edit::ops::{self, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
+use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
 use vidcut_project::transcript::{self, Speech};
 
@@ -96,7 +98,7 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
 
 pub(super) fn resolve_follow_set(
     p: &Project,
-    s: &vidcut_edit::request::PathFollowSet,
+    s: &vidcut_commands::PathFollowSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::PathFollowPatch> {
     let clip = s
@@ -125,7 +127,7 @@ pub(super) fn resolve_follow_set(
 
 pub(super) fn resolve_follow_opt(
     p: &Project,
-    follow: &Option<Option<Box<vidcut_edit::request::PathFollowSet>>>,
+    follow: &Option<Option<Box<vidcut_commands::PathFollowSet>>>,
     playhead: Option<i64>,
 ) -> Result<Option<Option<ops::motion::PathFollowPatch>>> {
     follow
@@ -140,7 +142,7 @@ pub(super) fn resolve_follow_opt(
 
 pub(super) fn resolve_mask_set(
     p: &Project,
-    m: &vidcut_edit::request::EffectMaskSet,
+    m: &vidcut_commands::EffectMaskSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::EffectMaskPatch> {
     let follow = resolve_follow_opt(p, &m.follow, playhead)?;
@@ -240,12 +242,12 @@ pub(super) fn group_of(
 pub(super) fn gallery_targets(
     p: &Project,
     clips: Option<&OneOrMany<ClipRef>>,
-    grade: vidcut_edit::request::GradeLevel,
+    grade: vidcut_project::grade::GradeLevel,
     (at, playhead): (Option<i64>, Option<i64>),
 ) -> Result<Vec<String>> {
     match (clips, grade) {
         (Some(refs), _) => resolve_clips(p, &refs.to_vec(), playhead),
-        (None, vidcut_edit::request::GradeLevel::Timeline) => Ok(Vec::new()),
+        (None, vidcut_project::grade::GradeLevel::Timeline) => Ok(Vec::new()),
         (None, _) => {
             let t = at.or(playhead);
             let t = t.ok_or_else(|| Error::usage("give `clips`: there is no playhead"))?;
@@ -286,12 +288,12 @@ macro_rules! impl_grade_ref {
 }
 
 impl_grade_ref! {
-    vidcut_edit::request::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
-    vidcut_edit::request::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
-    vidcut_edit::request::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
-    vidcut_edit::request::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
-    vidcut_edit::request::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
-    vidcut_edit::request::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
+    vidcut_commands::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
+    vidcut_commands::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    vidcut_commands::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    vidcut_commands::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
+    vidcut_commands::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
+    vidcut_commands::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
 }
 
 pub(super) fn target_of(
@@ -305,7 +307,7 @@ pub(super) fn target_of(
 
 pub(super) fn targets_of(
     p: &mut Project,
-    target: &vidcut_edit::request::GradeTargets,
+    target: &vidcut_commands::GradeTargets,
     playhead: Option<i64>,
 ) -> Result<Vec<ops::grade::GradeOf>> {
     grades_of(
@@ -322,7 +324,7 @@ pub(super) fn parakeet_asked(
     find: Option<FindSpeech>,
     sound_db: Option<f64>,
 ) -> transcript::Asked {
-    vidcut_edit::request::SpeechParams {
+    vidcut_project::speech::SpeechParams {
         model: Some(SpeechModel::ParakeetUltra),
         language,
         download,
@@ -335,7 +337,7 @@ pub(super) fn parakeet_asked(
 
 pub(super) fn keys_sizing(
     p: &Project,
-    target: &vidcut_edit::request::GradeKeysTarget,
+    target: &vidcut_commands::GradeKeysTarget,
     node: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<String> {
@@ -371,7 +373,7 @@ pub(super) fn hear_speech(
 
 pub(super) fn keyframe_target(
     p: &Project,
-    target: &vidcut_edit::request::KeyframesPick,
+    target: &vidcut_commands::KeyframesPick,
     playhead: Option<i64>,
 ) -> Result<(Vec<String>, ops::keyframes::Pick)> {
     let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
@@ -466,7 +468,7 @@ pub(super) fn sizing_clip(
 pub(super) fn shaped_keys(
     p: &mut Project,
     id: String,
-    keys: Option<&[vidcut_edit::request::KeyPicks]>,
+    keys: Option<&[vidcut_commands::KeyPicks]>,
     shape: ops::keyframes::Shape,
 ) -> Result<Value> {
     if keys.into_iter().flatten().any(|k| k.param.is_speed()) {
@@ -980,25 +982,29 @@ pub(super) fn remove_media(p: &mut Project, media: &[String]) {
 
 pub(super) fn subtitle_mutation(request: &Request) -> bool {
     match request {
-        Request::TrackAdd {
+        Request::Timeline(TimelineCommand::TrackAdd {
             kind: NewTrack::Subtitle,
             ..
+        })
+        | Request::Edit(EditCommand::EditPaste { cues: Some(_), .. })
+        | Request::Subtitles(
+            SubtitlesCommand::SubtitlesAdd { .. }
+            | SubtitlesCommand::SubtitlesSet { .. }
+            | SubtitlesCommand::SubtitlesSetWord { .. }
+            | SubtitlesCommand::SubtitlesMatchSpeaker { .. }
+            | SubtitlesCommand::SubtitlesMove { .. }
+            | SubtitlesCommand::SubtitlesRemove { .. }
+            | SubtitlesCommand::SubtitlesSplit { .. }
+            | SubtitlesCommand::SubtitlesJoin { .. }
+            | SubtitlesCommand::SubtitlesImport { .. }
+            | SubtitlesCommand::SubtitlesTranscribe { .. }
+            | SubtitlesCommand::SubtitlesTimeWords { .. }
+            | SubtitlesCommand::SubtitlesRetime { .. },
+        ) => true,
+        Request::Timeline(TimelineCommand::TrackRemove { track, .. }) => track.starts_with('S'),
+        Request::Timeline(TimelineCommand::TrackMove { track, to }) => {
+            track.starts_with('S') || to.starts_with('S')
         }
-        | Request::EditPaste { cues: Some(_), .. }
-        | Request::SubtitlesAdd { .. }
-        | Request::SubtitlesSet { .. }
-        | Request::SubtitlesSetWord { .. }
-        | Request::SubtitlesMatchSpeaker { .. }
-        | Request::SubtitlesMove { .. }
-        | Request::SubtitlesRemove { .. }
-        | Request::SubtitlesSplit { .. }
-        | Request::SubtitlesJoin { .. }
-        | Request::SubtitlesImport { .. }
-        | Request::SubtitlesTranscribe { .. }
-        | Request::SubtitlesTimeWords { .. }
-        | Request::SubtitlesRetime { .. } => true,
-        Request::TrackRemove { track, .. } => track.starts_with('S'),
-        Request::TrackMove { track, to } => track.starts_with('S') || to.starts_with('S'),
         _ => false,
     }
 }
@@ -1399,20 +1405,24 @@ pub(super) fn need_timeline(p: &mut Project) -> Result<()> {
 
 pub(super) fn uses_powergrades(request: &Request) -> bool {
     match request {
-        Request::GalleryGrab { .. }
-        | Request::GalleryLabel { .. }
-        | Request::GalleryMemoryCopy { .. }
-        | Request::GalleryMemoryToStill { .. }
-        | Request::GalleryRemove { .. }
-        | Request::GalleryMove { .. }
-        | Request::GalleryImport { .. }
-        | Request::GalleryExport { .. }
-        | Request::GalleryAlbumAdd { .. }
-        | Request::GalleryAlbumRename { .. }
-        | Request::GalleryAlbumRemove { .. }
-        | Request::GalleryApply { .. }
-        | Request::GalleryAppend { .. } => true,
-        Request::Apply { commands, .. } => commands.iter().any(uses_powergrades),
+        Request::Color(
+            ColorCommand::GalleryGrab { .. }
+            | ColorCommand::GalleryLabel { .. }
+            | ColorCommand::GalleryMemoryCopy { .. }
+            | ColorCommand::GalleryMemoryToStill { .. }
+            | ColorCommand::GalleryRemove { .. }
+            | ColorCommand::GalleryMove { .. }
+            | ColorCommand::GalleryImport { .. }
+            | ColorCommand::GalleryExport { .. }
+            | ColorCommand::GalleryAlbumAdd { .. }
+            | ColorCommand::GalleryAlbumRename { .. }
+            | ColorCommand::GalleryAlbumRemove { .. }
+            | ColorCommand::GalleryApply { .. }
+            | ColorCommand::GalleryAppend { .. },
+        ) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(uses_powergrades)
+        }
         _ => false,
     }
 }

@@ -2,7 +2,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use vidcut_edit::ops::{Edge, filmstrip};
+use vidcut_commands::Edge;
+use vidcut_edit::ops::filmstrip;
 use vidcut_project::model::{Clip, Project};
 
 use super::theme;

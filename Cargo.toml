@@ -13,6 +13,7 @@ license = "MIT"
 [workspace.dependencies]
 vidcut-project = { path = "crates/vidcut-project" }
 vidcut-plan = { path = "crates/vidcut-plan" }
+vidcut-commands = { path = "crates/vidcut-commands" }
 vidcut-edit = { path = "crates/vidcut-edit" }
 vidcut-core = { path = "crates/vidcut-core" }
 vidcut-av = { path = "crates/vidcut-av" }

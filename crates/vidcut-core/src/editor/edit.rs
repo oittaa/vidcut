@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use vidcut_commands::{EditCommand, ProjectCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_edit::request::Request;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{PowerGrades, Project};
 
@@ -42,7 +42,9 @@ pub(super) fn run(
     labels: Option<&mut Vec<String>>,
 ) -> Result<Value> {
     match request {
-        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, pass, labels),
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            batch(p, pg, commands, env, playhead, pass, labels)
+        }
         _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
     }
 }
@@ -60,14 +62,16 @@ pub(super) fn batch(
     for (i, cmd) in commands.iter().enumerate() {
         if matches!(
             cmd,
-            Request::HistoryUndo { .. }
-                | Request::HistoryRedo { .. }
-                | Request::HistoryGo { .. }
-                | Request::HistoryMark { .. }
-                | Request::HistoryUnmark { .. }
-                | Request::HistoryRestore { .. }
-                | Request::HistoryRevert { .. }
-                | Request::Apply { .. }
+            Request::Project(
+                ProjectCommand::HistoryUndo { .. }
+                    | ProjectCommand::HistoryRedo { .. }
+                    | ProjectCommand::HistoryGo { .. }
+                    | ProjectCommand::HistoryMark { .. }
+                    | ProjectCommand::HistoryUnmark { .. }
+                    | ProjectCommand::HistoryRestore { .. }
+                    | ProjectCommand::HistoryRevert { .. }
+                    | ProjectCommand::Apply { .. }
+            )
         ) || cmd.in_queue()
         {
             return Err(Error::usage(format!(
@@ -105,16 +109,18 @@ pub(super) fn batch(
 pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
     let mut pg = powergrades_for(request, env)?;
     let one = |q: &mut Project, pg: &mut PowerGrades, r: &Request| match r {
-        Request::EditTrim { .. }
-        | Request::EditRoll { .. }
-        | Request::EditAudioRoll { .. }
-        | Request::EditSlip { .. }
-        | Request::EditSlide { .. } => mutate(q, pg, r, env, None, true).map(drop),
+        Request::Edit(
+            EditCommand::EditTrim { .. }
+            | EditCommand::EditRoll { .. }
+            | EditCommand::EditAudioRoll { .. }
+            | EditCommand::EditSlip { .. }
+            | EditCommand::EditSlide { .. },
+        ) => mutate(q, pg, r, env, None, true).map(drop),
         _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
     };
     let mut q = p.clone();
     match request {
-        Request::Apply { commands, .. } => {
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
             commands.iter().try_for_each(|r| one(&mut q, &mut pg, r))?
         }
         r => one(&mut q, &mut pg, r)?,
@@ -132,7 +138,7 @@ pub(super) fn mutate(
 ) -> Result<Value> {
     vidcut_edit::values::requested(request)?;
     let before = match request {
-        Request::EditPaste { .. } => None,
+        Request::Edit(EditCommand::EditPaste { .. }) => None,
         _ => ops::automation::Before::of(p),
     };
     let swapped = ops::layers::swap_in(p, request)?;

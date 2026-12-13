@@ -1,6 +1,6 @@
 use crate::ops;
-use crate::request::Request;
 use crate::validate::sound_problems;
+use vidcut_commands::{EditCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
@@ -189,12 +189,12 @@ fn far(frames: impl IntoIterator<Item = i64>) -> Option<String> {
 
 pub fn requested(request: &Request) -> Result<()> {
     let why = match request {
-        Request::EditPaste {
+        Request::Edit(EditCommand::EditPaste {
             clips,
             compounds,
             cues,
             ..
-        } => {
+        }) => {
             let clips = clips.iter().flatten().filter_map(copied);
             let cues = cues.iter().flatten().flat_map(|c| cue(&c.cue));
             clips
@@ -202,7 +202,7 @@ pub fn requested(request: &Request) -> Result<()> {
                 .chain(cues)
                 .next()
         }
-        Request::ClipPasteAttributes { copied: given, .. } => {
+        Request::Edit(EditCommand::ClipPasteAttributes { copied: given, .. }) => {
             given.iter().flatten().find_map(copied)
         }
         _ => None,

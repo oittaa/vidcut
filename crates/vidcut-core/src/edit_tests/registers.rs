@@ -1,8 +1,7 @@
 use crate::test_support::Fixture;
 use serde_json::json;
+use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
 use vidcut_edit::registers::*;
-use vidcut_edit::request::ClipAttribute;
-use vidcut_edit::request::PasteKeyTiming;
 
 #[test]
 fn capture_bakes_media_color_and_flags_and_roundtrips_global() {

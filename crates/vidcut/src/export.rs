@@ -13,7 +13,6 @@ use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::otio::{self, Locations};
 use vidcut_edit::ops::grade_versions;
 use vidcut_edit::ops::titles::default_length;
-use vidcut_edit::request::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 use vidcut_plan::render::{self, RenderPlan};
 use vidcut_project::conform::Rates;
 use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
@@ -22,6 +21,7 @@ use vidcut_project::export::{
     Container, EncoderChoice, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata, HdrMode,
     Numbering, Preset, VideoSettings, apply_overrides, builtin_presets, validate,
 };
+use vidcut_project::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
 use vidcut_project::model::{Clip, Cue, Generator, TrackView, padded_frame};

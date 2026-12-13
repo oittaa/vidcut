@@ -1,8 +1,9 @@
 use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
+use vidcut_commands::Page;
 use vidcut_edit::ops::grade::GradeOf;
-use vidcut_edit::request::{GradeLevel, Page};
+use vidcut_project::grade::GradeLevel;
 use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
 use vidcut_project::model::{Clip, Grade, GradeKeyKind, GradeNode, InputSizing, Project};
 use vidcut_project::shortcuts::Action;

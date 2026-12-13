@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::time::Instant;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
-use vidcut_edit::request::{
+use vidcut_commands::{
     ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
 };
 use vidcut_project::model::{Project, TrackKind, TrackView};

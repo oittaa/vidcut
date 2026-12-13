@@ -7,7 +7,7 @@ use eframe::egui::{
     text::{CCursor, LayoutJob, TextFormat},
 };
 use serde_json::{Value, json};
-use vidcut_edit::request::{Page, ViewerMode};
+use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::Project;
 use vidcut_project::shortcuts::{Action, Bindings, Panel};

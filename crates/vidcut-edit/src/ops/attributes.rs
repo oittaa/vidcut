@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::request::{ClipAttribute, KeyTiming, PasteKeyTiming};
+use vidcut_commands::{ClipAttribute, KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel};
 use vidcut_project::model::{Clip, ClipRetime, Picture, Project, TrackClip};

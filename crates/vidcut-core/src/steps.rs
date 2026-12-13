@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use vidcut_edit::request::{Client, ClientKind};
+use vidcut_commands::{Client, ClientKind};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{
@@ -54,7 +54,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn of(request: &vidcut_edit::request::Request) -> Option<Self> {
+    pub fn of(request: &vidcut_commands::Request) -> Option<Self> {
         let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
             return None;
         };

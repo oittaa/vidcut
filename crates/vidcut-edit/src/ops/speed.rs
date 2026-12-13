@@ -4,10 +4,10 @@ use super::repace::{
     voiced,
 };
 use super::{
-    Edge, Refit, change_speed, check_source, linked, locate, plain_speed_edit, split_clip,
+    Refit, change_speed, check_source, linked, locate, plain_speed_edit, split_clip,
     stretch_clip_keys,
 };
-use crate::request::{KeyTiming, PasteKeyTiming};
+use vidcut_commands::{Edge, KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
 use vidcut_project::pace::source_frame;

@@ -34,17 +34,14 @@ pub fn colors() -> Colors {
     CURRENT.with(|t| t.borrow().colors)
 }
 
-pub fn waveform_bands(
-    style: vidcut_edit::request::WaveformStyle,
-    bg: Color32,
-) -> Option<[Color32; 3]> {
+pub fn waveform_bands(style: vidcut_commands::WaveformStyle, bg: Color32) -> Option<[Color32; 3]> {
     let c = colors();
     match style {
-        vidcut_edit::request::WaveformStyle::Classic => None,
-        vidcut_edit::request::WaveformStyle::Spectral => {
+        vidcut_commands::WaveformStyle::Classic => None,
+        vidcut_commands::WaveformStyle::Spectral => {
             Some([c.waveform_low, c.waveform_mid, c.waveform_high])
         }
-        vidcut_edit::request::WaveformStyle::Tonal => Some(tonal_bands(bg)),
+        vidcut_commands::WaveformStyle::Tonal => Some(tonal_bands(bg)),
     }
 }
 
@@ -816,7 +813,7 @@ mod tests {
 
     #[test]
     fn waveform_bands_follow_style_and_surface_luminance() {
-        use vidcut_edit::request::WaveformStyle;
+        use vidcut_commands::WaveformStyle;
 
         let dark = Color32::from_rgb(20, 20, 22);
         let light = Color32::from_rgb(230, 230, 230);

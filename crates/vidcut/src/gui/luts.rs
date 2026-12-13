@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_edit::request::Page;
+use vidcut_commands::Page;
 use vidcut_project::luts::{Lut, LutList};
 use vidcut_project::model::MonitorLut;
 

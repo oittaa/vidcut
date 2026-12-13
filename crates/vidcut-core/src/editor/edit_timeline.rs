@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use vidcut_edit::ops::{self, ClipProps, Edge, Source};
-use vidcut_edit::request::{Request, SourceParams};
+use vidcut_commands::{Edge, EditCommand, MoveMode, PictureCommand, Request, SourceParams};
+use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Copied, Project};
 use vidcut_project::time::TimeSpec;
@@ -23,11 +23,11 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::EditAppend {
+            Request::Edit(EditCommand::EditAppend {
                 source: src,
                 keep_marks,
                 across,
-            } => {
+            }) => {
                 let sources = resolve_sources(p, src, env)?;
                 let lead = src.lead.unwrap_or(0);
                 let ids = by_parts(p, &sources, false, |p| {
@@ -38,11 +38,11 @@ pub(super) fn try_edit(
                 }
                 clip_ids(&ids)
             }
-            Request::EditSmartInsert {
+            Request::Edit(EditCommand::EditSmartInsert {
                 source: src,
                 playhead: at,
                 use_marks,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let sources = resolve_sources(p, src, env)?;
                 let lead = src.lead.unwrap_or(0);
@@ -71,13 +71,13 @@ pub(super) fn try_edit(
                 v["at"] = json!(edit);
                 v
             }
-            Request::EditInsert {
+            Request::Edit(EditCommand::EditInsert {
                 source: src,
                 at,
                 use_marks,
                 gap,
                 across,
-            } => {
+            }) => {
                 if *gap && *across {
                     return Err(Error::usage("give `gap` or `across`, not both"));
                 }
@@ -98,7 +98,7 @@ pub(super) fn try_edit(
                 }
                 clip_ids(&ids)
             }
-            Request::EditFitToFill { source: src, at } => {
+            Request::Edit(EditCommand::EditFitToFill { source: src, at }) => {
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -118,11 +118,11 @@ pub(super) fn try_edit(
                 p.marks = Default::default();
                 clip_ids(&ids)
             }
-            Request::EditReplaceClip {
+            Request::Edit(EditCommand::EditReplaceClip {
                 source: src,
                 at,
                 source_at,
-            } => {
+            }) => {
                 if src.media.is_empty()
                     || src.tape
                     || src.compound.is_some()
@@ -155,12 +155,12 @@ pub(super) fn try_edit(
                 let ids = ops::replace_clip(p, &s, at, aligned)?;
                 clip_ids(&ids)
             }
-            Request::EditOverwrite {
+            Request::Edit(EditCommand::EditOverwrite {
                 source: src,
                 at,
                 use_marks,
                 layered,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -184,12 +184,12 @@ pub(super) fn try_edit(
                 }
                 clip_ids(&ids)
             }
-            Request::EditPlaceOnTop {
+            Request::Edit(EditCommand::EditPlaceOnTop {
                 source: src,
                 at,
                 use_marks,
                 to_edit,
-            } => {
+            }) => {
                 if src.track.is_some() {
                     return Err(Error::usage(
                         "Place On Top picks its own track; leave out `track`",
@@ -219,7 +219,7 @@ pub(super) fn try_edit(
                 v["track"] = json!(track);
                 v
             }
-            Request::EditCloseUp { at, zoom, download } => {
+            Request::Edit(EditCommand::EditCloseUp { at, zoom, download }) => {
                 let zoom = zoom.unwrap_or(ops::close_up::FACE_ZOOM);
                 if !(1.0..=100.0).contains(&zoom) {
                     return Err(Error::usage("zoom (--zoom) is from 1 to 100"));
@@ -239,13 +239,13 @@ pub(super) fn try_edit(
                     None => json!({}),
                 }
             }
-            Request::EditSourceOverwrite {
+            Request::Edit(EditCommand::EditSourceOverwrite {
                 source: src,
                 at,
                 group,
                 keep_marks,
                 grid,
-            } => {
+            }) => {
                 if src.track.is_some() {
                     return Err(Error::usage(
                         "Source Overwrite picks its own track; leave out `track`",
@@ -301,12 +301,12 @@ pub(super) fn try_edit(
                     "playhead": placed.playhead,
                 })
             }
-            Request::EditRippleOverwrite {
+            Request::Edit(EditCommand::EditRippleOverwrite {
                 source: src,
                 at,
                 use_marks,
                 keep_marks,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -328,7 +328,7 @@ pub(super) fn try_edit(
                 }
                 clip_ids(&ids)
             }
-            Request::EditSplit { at, clips, alone } => {
+            Request::Edit(EditCommand::EditSplit { at, clips, alone }) => {
                 let points = at
                     .to_vec()
                     .iter()
@@ -340,7 +340,7 @@ pub(super) fn try_edit(
                 })?;
                 json!({ "created": created })
             }
-            Request::EditJoin { at, clips } => {
+            Request::Edit(EditCommand::EditJoin { at, clips }) => {
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -348,7 +348,7 @@ pub(super) fn try_edit(
                 let selected = resolve_clips(p, clips, playhead)?;
                 json!({ "joined": ops::join(p, at, &selected)? })
             }
-            Request::EditDissolve {
+            Request::Edit(EditCommand::EditDissolve {
                 at,
                 track,
                 clips,
@@ -362,7 +362,7 @@ pub(super) fn try_edit(
                 transition,
                 audio_transition,
                 download,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
@@ -377,7 +377,9 @@ pub(super) fn try_edit(
                         },
                         *align,
                     ),
-                    (Some(b), Some(a)) if length.is_none() && *align == ops::Align::default() => {
+                    (Some(b), Some(a))
+                        if length.is_none() && *align == vidcut_commands::Align::default() =>
+                    {
                         let (b, a) = (frames(b)?, frames(a)?);
                         if b < 0 || a < 0 {
                             return Err(Error::invalid("a dissolve's sides can't be negative"));
@@ -431,13 +433,13 @@ pub(super) fn try_edit(
                 }
                 json!({ "transitions": made })
             }
-            Request::EditTransition {
+            Request::Edit(EditCommand::EditTransition {
                 at,
                 track,
                 transition,
                 audio_transition,
                 download,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
@@ -468,13 +470,13 @@ pub(super) fn try_edit(
                 };
                 json!({ "transition": made })
             }
-            Request::EditRemoveTransition {
+            Request::Edit(EditCommand::EditRemoveTransition {
                 at,
                 track,
                 picture,
                 sound,
                 all,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
@@ -482,12 +484,12 @@ pub(super) fn try_edit(
                 let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
                 json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
             }
-            Request::EditDelete {
+            Request::Edit(EditCommand::EditDelete {
                 clips,
                 lift,
                 alone,
                 across,
-            } => {
+            }) => {
                 let ids = (clips.to_vec().iter())
                     .map(|r| resolve_any_clip(p, r, playhead))
                     .collect::<Result<Vec<_>>>()?;
@@ -500,13 +502,13 @@ pub(super) fn try_edit(
                     false => moved(playhead, |t| ops::back_by(t, &taken, first)),
                 }
             }
-            Request::EditDeleteRange {
+            Request::Edit(EditCommand::EditDeleteRange {
                 range,
                 lift,
                 across,
                 auto_select,
                 track,
-            } => {
+            }) => {
                 let (a, b) = ctx(p, playhead).range(range)?;
                 let held = *across && !*lift && track.is_none() && ops::position_held(p);
                 let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
@@ -528,17 +530,17 @@ pub(super) fn try_edit(
                     false => Value::Null,
                 }
             }
-            Request::EditDeleteRanges {
+            Request::Edit(EditCommand::EditDeleteRanges {
                 ranges,
                 lift,
                 across,
                 auto_select,
-            } => {
+            }) => {
                 let c = ctx(p, playhead);
                 let mut resolved = Vec::with_capacity(ranges.len());
                 for r in ranges {
                     let (a, b) = c.range(r)?;
-                    resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
+                    resolved.push(vidcut_commands::FrameRange { start: a, end: b });
                 }
                 let held = *across && !*lift && ops::position_held(p);
                 let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
@@ -549,35 +551,35 @@ pub(super) fn try_edit(
                     false => Value::Null,
                 }
             }
-            Request::EditCloseGap { at } => {
+            Request::Edit(EditCommand::EditCloseGap { at }) => {
                 let at = resolve(p, at, playhead)?;
                 let gap = ops::close_gap(p, at)?;
                 past_cuts(playhead, &[gap])
             }
-            Request::EditRippleGap {
+            Request::Edit(EditCommand::EditRippleGap {
                 track,
                 at,
                 edge,
                 by,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let by = length(p, by)?;
                 ops::ripple_gap(p, track, at, *edge, by)?;
                 Value::Null
             }
-            Request::EditDeleteGaps {} => {
+            Request::Edit(EditCommand::EditDeleteGaps {}) => {
                 let gaps = ops::delete_gaps(p)?;
                 past_cuts(playhead, &gaps)
             }
-            Request::EditMove {
+            Request::Edit(EditCommand::EditMove {
                 clips,
                 to,
                 mode,
                 track,
                 alone,
                 gap,
-            } => {
-                if *gap && *mode == ops::MoveMode::Insert {
+            }) => {
+                if *gap && *mode == MoveMode::Insert {
                     return Err(Error::usage(
                         "edit.move takes `gap` only with the overwrite mode",
                     ));
@@ -589,30 +591,32 @@ pub(super) fn try_edit(
                 })?;
                 Value::Null
             }
-            Request::EditNudge {
+            Request::Edit(EditCommand::EditNudge {
                 clips,
                 by,
                 attached,
                 alone,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let by = length(p, by)?;
                 ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
                 Value::Null
             }
-            Request::EditRaise { clip, at, keep_row } => {
+            Request::Edit(EditCommand::EditRaise { clip, at, keep_row }) => {
                 let id = resolve_any_clip(p, clip, playhead)?;
                 let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 json!({ "track": ops::layers::raise(p, &id, at, *keep_row)? })
             }
-            Request::EditFlattenLayers {} => json!({ "tracks": ops::layers::flatten(p)? }),
-            Request::EditReplace { clip, onto } => {
+            Request::Edit(EditCommand::EditFlattenLayers {}) => {
+                json!({ "tracks": ops::layers::flatten(p)? })
+            }
+            Request::Edit(EditCommand::EditReplace { clip, onto }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let onto = resolve_clip(p, onto, playhead)?;
                 ops::move_replace(p, &id, &onto)?;
                 Value::Null
             }
-            Request::EditTrim {
+            Request::Edit(EditCommand::EditTrim {
                 clip,
                 edge,
                 by,
@@ -622,7 +626,7 @@ pub(super) fn try_edit(
                 across,
                 with,
                 layered,
-            } => {
+            }) => {
                 if !*across && !with.is_empty() {
                     return Err(Error::usage("edit.trim takes `with` only with `across`"));
                 }
@@ -661,30 +665,30 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::EditRoll {
+            Request::Edit(EditCommand::EditRoll {
                 clip,
                 edge,
                 by,
                 alone,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
                 let near = ops::linked::touching(p, &id);
                 ops::linked::apart(p, *alone, &near, |p| ops::roll(p, &id, *edge, delta))?;
                 Value::Null
             }
-            Request::TakeCreate { clip } => {
+            Request::Edit(EditCommand::TakeCreate { clip }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::takes::create(p, &id)?;
                 Value::Null
             }
-            Request::TakeAdd {
+            Request::Edit(EditCommand::TakeAdd {
                 clip,
                 media,
                 compound,
                 timeline,
                 range,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let params: SourceParams = serde_json::from_value(json!({
                     "media": media,
@@ -697,17 +701,17 @@ pub(super) fn try_edit(
                 let n = ops::takes::add(p, &id, &src)?;
                 json!({ "take": n })
             }
-            Request::TakeSelect { clip, take } => {
+            Request::Edit(EditCommand::TakeSelect { clip, take }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::takes::select(p, &id, *take)?;
                 Value::Null
             }
-            Request::TakeRemove { clip, take } => {
+            Request::Edit(EditCommand::TakeRemove { clip, take }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::takes::remove(p, &id, *take)?;
                 Value::Null
             }
-            Request::TakeSlip { clip, take, by } => {
+            Request::Edit(EditCommand::TakeSlip { clip, take, by }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let n = match take {
                     Some(n) => *n,
@@ -720,29 +724,29 @@ pub(super) fn try_edit(
                 ops::takes::slip(p, &id, n, delta)?;
                 Value::Null
             }
-            Request::TakeRipple { clip, on } => {
+            Request::Edit(EditCommand::TakeRipple { clip, on }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::takes::set_ripple(p, &id, *on)?;
                 Value::Null
             }
-            Request::TakeFinalize { clip } => {
+            Request::Edit(EditCommand::TakeFinalize { clip }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 ops::takes::finalize(p, &id)?;
                 Value::Null
             }
-            Request::EditSlip { clip, by, alone } => {
+            Request::Edit(EditCommand::EditSlip { clip, by, alone }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
                 let one = [id.clone()];
                 ops::linked::apart(p, *alone, &one, |p| ops::slip(p, &id, delta))?;
                 Value::Null
             }
-            Request::EditSlide {
+            Request::Edit(EditCommand::EditSlide {
                 clips,
                 by,
                 alone,
                 attached,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let delta = length(p, by)?;
                 let near: Vec<String> = (ids.iter())
@@ -751,7 +755,7 @@ pub(super) fn try_edit(
                 ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta, *attached))?;
                 Value::Null
             }
-            Request::EditRippleDeleteSilence {
+            Request::Edit(EditCommand::EditRippleDeleteSilence {
                 clips,
                 parts: given,
                 detect,
@@ -763,7 +767,7 @@ pub(super) fn try_edit(
                 min,
                 cross_fade,
                 download,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let parts = match given {
                     Some(given) => given_parts(p, given, &ids, playhead)?,
@@ -823,7 +827,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "removed": removed, "frames": frames, "cross_fades": faded })
             }
-            Request::EditDetectSceneCuts { clips, threshold } => {
+            Request::Edit(EditCommand::EditDetectSceneCuts { clips, threshold }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
                 let tc = move |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop);
@@ -843,19 +847,19 @@ pub(super) fn try_edit(
                 }
                 json!({ "cuts": cuts, "created": created })
             }
-            Request::EditAudioRoll { clip, edge, by } => {
+            Request::Edit(EditCommand::EditAudioRoll { clip, edge, by }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
                 ops::audio_roll(p, &id, *edge, delta)?;
                 Value::Null
             }
-            Request::EditResync { clip, how, at, gap } => {
+            Request::Edit(EditCommand::EditResync { clip, how, at, gap }) => {
                 let id = match clip {
                     Some(_) if at.is_some() => {
                         return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
                     }
                     Some(c) => resolve_clip(p, c, playhead)?,
-                    None if *how == vidcut_edit::request::Resync::Timecode => {
+                    None if *how == vidcut_commands::Resync::Timecode => {
                         let at = speed_at(p, at.as_ref(), playhead, "edit.resync")?;
                         ops::linked::timecode_target(p, &[], at)?
                     }
@@ -864,23 +868,23 @@ pub(super) fn try_edit(
                 ops::linked::resync(p, &id, *how, *gap)?;
                 json!({ "clip": id })
             }
-            Request::ClipLink { clips } => {
+            Request::Edit(EditCommand::ClipLink { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::linked::link(p, &ids)?;
                 Value::Null
             }
-            Request::ClipUnlink { clips } => {
+            Request::Edit(EditCommand::ClipUnlink { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::linked::unlink(p, &ids)?;
                 Value::Null
             }
-            Request::EditTrimToPlayhead {
+            Request::Edit(EditCommand::EditTrimToPlayhead {
                 edge,
                 at,
                 clips,
                 ripple,
                 across,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let ids = resolve_clips(p, clips, playhead)?;
                 match across {
@@ -894,12 +898,12 @@ pub(super) fn try_edit(
                     }
                 }
             }
-            Request::EditRollToPlayhead {
+            Request::Edit(EditCommand::EditRollToPlayhead {
                 edge,
                 at,
                 clips,
                 alone,
-            } => {
+            }) => {
                 let at = resolve(p, at, playhead)?;
                 let ids = resolve_clips(p, clips, playhead)?;
                 let near: Vec<String> = ids
@@ -913,13 +917,13 @@ pub(super) fn try_edit(
                 ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
                 Value::Null
             }
-            Request::EditChangeDuration {
+            Request::Edit(EditCommand::EditChangeDuration {
                 clips,
                 duration,
                 ripple,
                 extend,
                 across,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ripple = Some(ripple.unwrap_or(true));
                 if matches!(
@@ -933,7 +937,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::EditChangeSpeed {
+            Request::Edit(EditCommand::EditChangeSpeed {
                 clips,
                 speed,
                 ripple,
@@ -941,7 +945,7 @@ pub(super) fn try_edit(
                 at,
                 keyframes,
                 download,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
@@ -959,7 +963,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::EditRateStretch {
+            Request::Edit(EditCommand::EditRateStretch {
                 clip,
                 edge,
                 to,
@@ -967,7 +971,7 @@ pub(super) fn try_edit(
                 across,
                 keyframes,
                 alone,
-            } => {
+            }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let c = p.clip(&id).expect("resolved").clone();
                 let edge_at = match edge {
@@ -985,7 +989,7 @@ pub(super) fn try_edit(
                 })?;
                 Value::Null
             }
-            Request::SpeedSet {
+            Request::Edit(EditCommand::SpeedSet {
                 clips,
                 at,
                 speed,
@@ -993,7 +997,7 @@ pub(super) fn try_edit(
                 overwrite,
                 across,
                 download,
-            } => {
+            }) => {
                 if *overwrite && (*ripple == Some(true) || *across) {
                     return Err(Error::usage(
                         "speed.set cannot take `overwrite` with `ripple` true or `across`",
@@ -1011,51 +1015,51 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::SpeedFreeze {
+            Request::Edit(EditCommand::SpeedFreeze {
                 clips,
                 at,
                 ripple,
                 across,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.freeze")?;
                 ops::speed::freeze(p, &ids, at, *ripple, *across)?;
                 Value::Null
             }
-            Request::SpeedReverse {
+            Request::Edit(EditCommand::SpeedReverse {
                 clips,
                 at,
                 backward,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.reverse")?;
                 ops::speed::reverse(p, &ids, at, *backward)?;
                 Value::Null
             }
-            Request::SpeedEase { clips, at, ease } => {
+            Request::Edit(EditCommand::SpeedEase { clips, at, ease }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.ease")?;
                 ops::speed::ease(p, &ids, at, *ease)?;
                 Value::Null
             }
-            Request::SpeedMove {
+            Request::Edit(EditCommand::SpeedMove {
                 clips,
                 at,
                 to,
                 slide,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = resolve(p, at, playhead)?;
                 let to = resolve(p, to, playhead)?;
                 ops::speed::move_keyframe(p, &ids, at, to, *slide)?;
                 Value::Null
             }
-            Request::SpeedClear { clips } => {
+            Request::Edit(EditCommand::SpeedClear { clips }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::speed::clear(p, &ids)?;
                 Value::Null
             }
-            Request::ClipSet {
+            Request::Edit(EditCommand::ClipSet {
                 clips,
                 enabled,
                 muted,
@@ -1080,7 +1084,7 @@ pub(super) fn try_edit(
                 elastic_wave,
                 channel,
                 download,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
@@ -1122,7 +1126,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::ClipFadeToPlayhead { clips, fade, at } => {
+            Request::Edit(EditCommand::ClipFadeToPlayhead { clips, fade, at }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
@@ -1132,12 +1136,12 @@ pub(super) fn try_edit(
                 };
                 json!({ "clips": ops::fades::to_playhead(p, &ids, *fade, at)? })
             }
-            Request::ClipBatchFades {
+            Request::Edit(EditCommand::ClipBatchFades {
                 clips,
                 fade_in,
                 fade_out,
                 cross_fade,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 json!(ops::fades::batch(
                     p,
@@ -1147,7 +1151,7 @@ pub(super) fn try_edit(
                     *cross_fade
                 )?)
             }
-            Request::ClipPasteAttributes {
+            Request::Edit(EditCommand::ClipPasteAttributes {
                 clips,
                 from,
                 copied,
@@ -1156,7 +1160,7 @@ pub(super) fn try_edit(
                 attributes,
                 keyframes,
                 ripple,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let source: Vec<Clip> = match (from, copied) {
                     (Some(r), None) => {
@@ -1185,22 +1189,22 @@ pub(super) fn try_edit(
                 )?;
                 Value::Null
             }
-            Request::ClipRemoveAttributes {
+            Request::Edit(EditCommand::ClipRemoveAttributes {
                 clips,
                 attributes,
                 ripple,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 ops::attributes::remove(p, &ids, attributes, *ripple)?;
                 Value::Null
             }
-            Request::ClipNormalize {
+            Request::Edit(EditCommand::ClipNormalize {
                 clips,
                 mode,
                 target,
                 peak_limit,
                 relative,
-            } => {
+            }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ids = ops::linked::sounds(p, &ids);
                 if ids.is_empty() {
@@ -1239,13 +1243,13 @@ pub(super) fn try_edit(
                 }
                 json!({ "target": target, "peak_limit": limit, "clips": out })
             }
-            Request::KeyframesAdd {
+            Request::Picture(PictureCommand::KeyframesAdd {
                 clips,
                 param,
                 at,
                 value,
                 ease,
-            } => {
+            }) => {
                 let ids = key_holders(p, &clips.to_vec(), playhead, *param)?;
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
@@ -1261,7 +1265,7 @@ pub(super) fn try_edit(
                     .collect();
                 json!({ "at": at, "clips": added })
             }
-            Request::KeyframesAddAudio { clips, at } => {
+            Request::Picture(PictureCommand::KeyframesAddAudio { clips, at }) => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.ok_or_else(|| {
@@ -1274,7 +1278,7 @@ pub(super) fn try_edit(
                     false => ops::keyframes::add(
                         p,
                         &ids,
-                        vidcut_edit::request::KeyParam::Volume,
+                        vidcut_project::model::KeyParam::Volume,
                         at,
                         None,
                         None,
@@ -1286,7 +1290,7 @@ pub(super) fn try_edit(
                     .collect();
                 json!({ "at": at, "clips": added })
             }
-            Request::KeyframesSet {
+            Request::Picture(PictureCommand::KeyframesSet {
                 target,
                 value,
                 by,
@@ -1295,7 +1299,7 @@ pub(super) fn try_edit(
                 smooth,
                 in_handle,
                 out_handle,
-            } => {
+            }) => {
                 let (ids, pick) = keyframe_target(p, target, playhead)?;
                 let change = ops::keyframes::KeyChange {
                     value: *value,
@@ -1311,7 +1315,7 @@ pub(super) fn try_edit(
                 })?;
                 Value::Null
             }
-            Request::KeyframesMove { target, by, to } => {
+            Request::Picture(PictureCommand::KeyframesMove { target, by, to }) => {
                 let (ids, pick) = keyframe_target(p, target, playhead)?;
                 let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 ops::keyframes::on_line(p, &ids, target.param, |p, param| {
@@ -1319,14 +1323,14 @@ pub(super) fn try_edit(
                 })?;
                 Value::Null
             }
-            Request::KeyframesRemove { target } => {
+            Request::Picture(PictureCommand::KeyframesRemove { target }) => {
                 let (ids, pick) = keyframe_target(p, target, playhead)?;
                 ops::keyframes::on_line(p, &ids, target.param, |p, param| {
                     ops::keyframes::remove(p, &ids, param, &pick)
                 })?;
                 Value::Null
             }
-            Request::KeyframesCut { clip, keys } => {
+            Request::Picture(PictureCommand::KeyframesCut { clip, keys }) => {
                 let id = resolve_holder(p, clip, playhead)?;
                 let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
                 let copied = ops::keyframes::copy(p, &id, &picks)?;
@@ -1344,24 +1348,24 @@ pub(super) fn try_edit(
                 out["clip"] = json!(id);
                 out
             }
-            Request::KeyframesReverse { clip, keys } => {
+            Request::Picture(PictureCommand::KeyframesReverse { clip, keys }) => {
                 let id = resolve_holder(p, clip, playhead)?;
                 let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
                 json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
             }
-            Request::KeyframesScale {
+            Request::Picture(PictureCommand::KeyframesScale {
                 clip,
                 keys,
                 time,
                 value,
                 skew,
-            } => {
+            }) => {
                 let id = resolve_holder(p, clip, playhead)?;
                 let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
                 let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value, *skew)?;
                 json!({ "clip": id, "keyframes": scaled })
             }
-            Request::KeyframesStep { clip, keys, step } => {
+            Request::Picture(PictureCommand::KeyframesStep { clip, keys, step }) => {
                 let shape = ops::keyframes::Shape::Step(step.step());
                 shaped_keys(
                     p,
@@ -1370,11 +1374,11 @@ pub(super) fn try_edit(
                     shape,
                 )?
             }
-            Request::KeyframesLoop {
+            Request::Picture(PictureCommand::KeyframesLoop {
                 clip,
                 keys,
                 loop_type,
-            } => {
+            }) => {
                 let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
                 shaped_keys(
                     p,
@@ -1383,12 +1387,12 @@ pub(super) fn try_edit(
                     shape,
                 )?
             }
-            Request::KeyframesPaste {
+            Request::Picture(PictureCommand::KeyframesPaste {
                 clips,
                 at,
                 keyframes,
                 fps,
-            } => {
+            }) => {
                 let keys = keyframes.clone().ok_or_else(|| {
                     Error::usage("keyframes.paste needs `keyframes` (the GUI pastes its clipboard)")
                 })?;
@@ -1400,7 +1404,7 @@ pub(super) fn try_edit(
                 let keys = Copied::sent(keys, *fps, p);
                 json!({ "at": at, "keyframes": ops::keyframes::paste(p, &ids, at, &keys)? })
             }
-            Request::EditCut {
+            Request::Edit(EditCommand::EditCut {
                 clips,
                 range,
                 ranges,
@@ -1408,7 +1412,7 @@ pub(super) fn try_edit(
                 lift,
                 across,
                 auto_select,
-            } => match (clips, range, ranges, cues) {
+            }) => match (clips, range, ranges, cues) {
                 (Some(clips), None, None, None) => {
                     let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                     let copied = ops::copy_clips(p, &ids)?;
@@ -1447,7 +1451,7 @@ pub(super) fn try_edit(
                     let mut resolved = Vec::with_capacity(ranges.len());
                     for r in ranges {
                         let (a, b) = c.range(r)?;
-                        resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
+                        resolved.push(vidcut_commands::FrameRange { start: a, end: b });
                     }
                     let copied = ops::copy_ranges_on(p, &resolved, *auto_select)?;
                     let compounds = ops::compound::copied_compounds(p, &copied);
@@ -1472,7 +1476,7 @@ pub(super) fn try_edit(
                 }
                 _ => return Err(Error::usage("give `clips`, `range`, `ranges` or `cues`")),
             },
-            Request::EditPaste {
+            Request::Edit(EditCommand::EditPaste {
                 clips,
                 compounds,
                 cues,
@@ -1485,7 +1489,7 @@ pub(super) fn try_edit(
                 clear_marks,
                 fps,
                 exact_tracks,
-            } => {
+            }) => {
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => need(playhead, "at")?,

@@ -1125,7 +1125,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
         "track.set",
         json!({"track": "A2", "sync_lock": true, "auto_select": false}),
     ));
-    let env = vidcut_edit::request::Envelope::from_json(req(
+    let env = vidcut_commands::Envelope::from_json(req(
         "edit.delete_range",
         json!({"range": "50f..100f", "across": true, "track": "V1"}),
     ))
