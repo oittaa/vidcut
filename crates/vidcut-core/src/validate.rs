@@ -352,9 +352,8 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
     }
     if c.is_block() {
         let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
-        let sound = c.compound.is_some() && !video;
-        if c.audio.is_some() != sound || c.video != video {
-            v.push(format!("{}: a block with sound or no place", c.id));
+        if c.video != video {
+            v.push(format!("{}: a block with no place on {}", c.id, t.id));
         }
         if c.title.is_some() && t.kind != TrackKind::Video {
             v.push(format!("{}: a title on audio track {}", c.id, t.id));

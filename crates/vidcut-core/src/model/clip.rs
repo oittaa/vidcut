@@ -66,8 +66,8 @@ pub struct Clip {
     pub picture: Option<Shared<Picture>>,
     /// The id of a compound clip definition in [`Project::compounds`], or of
     /// a timeline (`t<N>`) for a nested timeline. It is a block with no
-    /// media and no audio of its own. On an audio track it stands for the
-    /// sound of what it holds (`video` false).
+    /// media. On an audio track it stands for the sound of what it holds:
+    /// `video` is false, and `audio` holds the gain, pan and fades.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
     /// Its speed, when not 100% forward: one speed, or sections between

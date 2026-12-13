@@ -13,7 +13,7 @@ use crate::model::{
     Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
-use crate::time::{MOST_FRAMES, Rational};
+use crate::time::{MOST_FRAMES, Rational, near};
 
 pub mod effects;
 pub mod generators;
@@ -2392,8 +2392,7 @@ fn schema(v: &Value) -> &str {
 
 fn time(v: &Value) -> Option<(f64, f64)> {
     let (value, rate) = (v["value"].as_f64()?, v["rate"].as_f64()?);
-    let near = |x: f64| x.abs() <= MOST_FRAMES as f64;
-    (near(value) && rate.is_finite() && rate > 0.0 && near(value / rate)).then_some((value, rate))
+    (value.is_finite() && rate.is_finite() && rate > 0.0).then_some((value, rate))
 }
 
 fn rational(rate: f64) -> Result<Rational> {
@@ -2416,10 +2415,35 @@ fn frames(value: f64, rate: f64, fps: Rational) -> i64 {
 }
 
 fn exact_frames(value: f64, rate: f64, fps: Rational) -> f64 {
-    match rational(rate) {
+    within_sums(match rational(rate) {
         Ok(r) if r == fps => value,
         _ => value * fps.as_f64() / rate,
+    })
+}
+
+fn within_sums(frames: f64) -> f64 {
+    let past = 2.0 * MOST_FRAMES as f64;
+    frames.clamp(-past, past)
+}
+
+fn check_near(clips: &[ImportedClip], markers: &[ImportedMarker], start_tc: i64) -> Result<()> {
+    let far = |what: String| {
+        Error::invalid(format!(
+            "{what} is past the limit of {MOST_FRAMES} frames in this OTIO file"
+        ))
+    };
+    near(start_tc).map_err(|_| far("the start timecode".into()))?;
+    for k in markers {
+        (near(k.at).and(near(k.at + k.duration)))
+            .map_err(|_| far(format!("marker {:?}", k.name)))?;
     }
+    for c in clips {
+        for at in [c.start, c.source_in] {
+            (near(at).and(near(at + c.duration)))
+                .map_err(|_| far(format!("the time of clip {:?} on {}", c.name, c.track)))?;
+        }
+    }
+    Ok(())
 }
 
 fn between(from: (f64, f64), to: (f64, f64), fps: Rational) -> i64 {
@@ -2430,7 +2454,7 @@ fn exact_between(from: (f64, f64), to: (f64, f64), fps: Rational) -> f64 {
     if from.1 == to.1 {
         exact_frames(to.0 - from.0, to.1, fps)
     } else {
-        (to.0 / to.1 - from.0 / from.1) * fps.as_f64()
+        within_sums((to.0 / to.1 - from.0 / from.1) * fps.as_f64())
     }
 }
 
@@ -3378,6 +3402,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             offset_locked: v["offset_locked"].as_bool().unwrap_or(false),
         })
     });
+    check_near(&clips, &markers, start_tc)?;
     Ok(Imported {
         name: tl["name"].as_str().unwrap_or("").to_string(),
         fps,

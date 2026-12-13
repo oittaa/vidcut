@@ -654,7 +654,7 @@ pub(super) fn place_imported(
                     clip.name = None;
                 }
             }
-            put_imported(p, &track_of(&c.track), c.layer, clip);
+            put_imported(p, &track_of(&c.track), c, clip)?;
             placed.insert(track_of(&c.track));
             continue;
         }
@@ -776,7 +776,7 @@ pub(super) fn place_imported(
             sound_channels: Vec::new(),
             markers: clip_markers,
         };
-        put_imported(p, &track_of(&c.track), c.layer, clip);
+        put_imported(p, &track_of(&c.track), c, clip)?;
         placed.insert(track_of(&c.track));
     }
     for id in &placed {
@@ -1677,12 +1677,19 @@ pub(super) fn compound_media(
     Ok(())
 }
 
-pub(super) fn put_imported(p: &mut Project, track: &str, layer: usize, clip: Clip) {
+fn put_imported(p: &mut Project, track: &str, from: &otio::ImportedClip, clip: Clip) -> Result<()> {
+    if let Some(why) = crate::values::alone(&clip) {
+        let name = &from.name;
+        return Err(Error::invalid(format!(
+            "clip {name:?} of the OTIO file: {why}"
+        )));
+    }
     let mut t = p.rows_mut(track).expect("made above");
-    while t.layers.len() < layer {
+    while t.layers.len() < from.layer {
         t.insert_layer(t.layers.len(), Vec::new());
     }
-    t.row(layer).push(clip);
+    t.row(from.layer).push(clip);
+    Ok(())
 }
 
 pub(super) fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()> {

@@ -28,9 +28,22 @@ pub(crate) fn clip(c: &Clip) -> Vec<String> {
             c.compound.is_some(),
             c.adjustment,
         ];
-        let mixed = (c.audio.as_ref()).is_some_and(|a| a.stream != 0 || !a.channels.is_empty());
-        if !c.media.is_empty() || mixed || kinds.into_iter().filter(|&b| b).count() != 1 {
-            v.push("a block with media or other audio".into());
+        let sound = c.compound.is_some() && !c.video;
+        let mixed = (c.audio.as_ref()).map(|a| a.stream == 0 && a.channels.is_empty());
+        if kinds.into_iter().filter(|&b| b).count() != 1 {
+            v.push("two of title, generator, compound clip and adjustment clip in one".into());
+        }
+        if !c.media.is_empty() {
+            v.push("a title, generator, compound or adjustment clip with source media".into());
+        }
+        if sound && mixed != Some(true) {
+            v.push("the sound of a compound clip needs `audio` with stream 0, no channels".into());
+        }
+        if !sound && mixed.is_some() {
+            v.push("a title, generator, compound or adjustment clip with its own sound".into());
+        }
+        if !c.video && !sound && !c.is_offline() {
+            v.push("a clip with no picture and no sound".into());
         }
     }
     let checks = [
@@ -139,7 +152,7 @@ fn within(k: &Compound) -> Option<String> {
         .or_else(|| clips.find_map(alone))
 }
 
-fn alone(c: &Clip) -> Option<String> {
+pub(crate) fn alone(c: &Clip) -> Option<String> {
     let named = |why: String| format!("{}: {why}", c.id);
     let versions = || {
         c.versions
