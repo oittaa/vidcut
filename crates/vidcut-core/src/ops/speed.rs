@@ -11,6 +11,10 @@ use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
 use crate::render::source_frame;
 use crate::request::{KeyTiming, PasteKeyTiming};
 
+pub fn paced(p: &Project, c: &Clip) -> bool {
+    c.takes_speed() && !p.media(&c.media).is_some_and(Media::is_still)
+}
+
 fn clip_of(p: &Project, id: &str) -> Result<Clip> {
     let c = p
         .clip(id)
@@ -713,6 +717,9 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
         return Ok(());
     }
     for (c, g) in targets {
+        if p.clip(&c.id).is_none() {
+            continue;
+        }
         let new = moved(p, &c, g, d, slide)?;
         let want = new.duration;
         let range = |new: &Clip, x: &Clip| match g {
@@ -788,7 +795,7 @@ pub fn rate_stretch(
     for id in linked::with_ties(p, &[id.to_string()]) {
         let (ti, ci) = locate(p, &id)?;
         let t = p.tracks.at(ti);
-        if t.locked && t.clips.at(ci).takes_speed() {
+        if t.locked && paced(p, t.clips.at(ci)) {
             return Err(Error::invalid(format!("{} is locked", t.id)));
         }
     }

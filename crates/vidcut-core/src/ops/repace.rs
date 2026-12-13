@@ -1,5 +1,7 @@
-use super::speed::has_keys;
-use super::{Later, Refit, Tail, by_end, check_source, linked, locate, tails_across, trim_tails};
+use super::speed::{has_keys, paced};
+use super::{
+    Later, Refit, Tail, by_end, check_source, linked, locate, main_index, tails_across, trim_tails,
+};
 use crate::error::{Error, Result};
 use crate::model::{Clip, ElasticWave, Project};
 
@@ -10,36 +12,58 @@ pub(super) fn repace(
     edit: impl Fn(&Project, &Clip) -> Result<(Clip, String)>,
     keys: impl Fn(&Clip, &mut Clip),
 ) -> Result<()> {
-    let group = |p: &Project, lead: &str| -> Result<(i64, Vec<Clip>)> {
-        let old = p.clip(lead).expect("a lead").clone();
+    let group = |p: &Project, id: &str| -> Result<Vec<Clip>> {
+        let Some(old) = speed_lead(p, id) else {
+            return Ok(Vec::new());
+        };
         let (new, how) = edit(p, &old)?;
         let range = |new: &Clip, c: &Clip| match fit {
             Refit::Keep => kept(new, c),
             _ => edges(&old, new, c),
         };
-        let forms = forms(p, (&old, new), range, &keys, &how)?;
-        Ok((forms[0].duration - old.duration, forms))
-    };
-    let tail = |p: &mut Project, id: &str| -> Result<Tail> {
-        let (by, forms) = group(p, id)?;
-        let (lead, own): (Vec<_>, Vec<_>) = forms.into_iter().partition(|c| c.id == id);
-        let (ti, ci) = locate(p, id)?;
-        for mut form in lead {
-            form.duration = p.tracks.at(ti).clips.at(ci).duration;
-            *p.tracks.clip_mut(ti, ci) = form;
+        let mut forms = forms(p, (&old, new), range, &keys, &how)?;
+        if let [lead, rest @ ..] = forms.as_mut_slice()
+            && let Some(c) = rest.iter_mut().find(|c| c.id == id)
+        {
+            let (start, end) = range(lead, c);
+            c.move_head(start - c.start);
+            c.duration = end - start;
         }
-        Ok(Tail {
+        Ok(forms)
+    };
+    let tail = |p: &mut Project, id: &str| -> Result<Option<Tail>> {
+        let mut own = group(p, id)?;
+        let Some(at) = own.iter().position(|c| c.id == id) else {
+            return Ok(None);
+        };
+        let mut form = own.remove(at);
+        let (ti, ci) = locate(p, id)?;
+        let was = p.tracks.at(ti).clips.at(ci).duration;
+        let by = std::mem::replace(&mut form.duration, was) - was;
+        *p.tracks.clip_mut(ti, ci) = form;
+        Ok(Some(Tail {
             id: id.to_string(),
             by,
             gap: 0,
             own,
-        })
+        }))
     };
-    let groups = by_end(p, &speed_leads(p, ids))?;
+    let mut heads = speed_leads(p, ids);
+    if matches!(fit, Refit::Ripple | Refit::RippleAcross) {
+        let main = p.tracks.at(main_index(p));
+        for head in &mut heads {
+            if p.clip(head).is_some_and(|c| !c.video)
+                && let Some(id) = p.tied(head).into_iter().find(|id| main.clip(id).is_some())
+            {
+                *head = id;
+            }
+        }
+    }
+    let groups = by_end(p, &heads)?;
     match fit {
         Refit::Keep | Refit::Overwrite => {
             for id in groups.iter().flatten() {
-                for form in group(p, id)?.1 {
+                for form in group(p, id)? {
                     over(p, form)?;
                 }
             }
@@ -47,12 +71,13 @@ pub(super) fn repace(
         }
         Refit::Ripple => {
             let ids = groups.into_iter().flatten().collect();
-            trim_tails(p, ids, Some(true), |p, id| tail(p, id).map(Some))
+            trim_tails(p, ids, Some(true), tail)
         }
         Refit::RippleAcross => {
             let mut later = Later::default();
             for group in groups {
-                let tails = group.iter().map(|id| tail(p, id)).collect::<Result<_>>()?;
+                let tails = group.iter().filter_map(|id| tail(p, id).transpose());
+                let tails = tails.collect::<Result<_>>()?;
                 tails_across(p, tails, &mut later)?;
             }
             later.settle(p);
@@ -61,16 +86,17 @@ pub(super) fn repace(
     }
 }
 
+fn speed_lead(p: &Project, id: &str) -> Option<Clip> {
+    let own = p.clip(id)?;
+    let ties = linked::with_ties(p, &[id.to_string()]);
+    let mut all = ties.iter().filter_map(|id| p.clip(id));
+    Some(all.find(|c| paced(p, c)).unwrap_or(own).clone())
+}
+
 pub(super) fn speed_leads(p: &Project, ids: &[String]) -> Vec<String> {
-    let takes = |id: &String| p.clip(id).is_some_and(Clip::takes_speed);
-    let mut leads = linked::leads(p, ids);
-    for lead in &mut leads {
-        let mut all = linked::with_ties(p, std::slice::from_ref(lead)).into_iter();
-        if let Some(id) = all.find(takes) {
-            *lead = id;
-        }
-    }
-    leads
+    let leads = linked::leads(p, ids);
+    let lead = |id: String| speed_lead(p, &id).map_or(id, |c| c.id);
+    leads.into_iter().map(lead).collect()
 }
 
 pub(super) fn kept(_: &Clip, c: &Clip) -> (i64, i64) {
@@ -90,7 +116,7 @@ pub(super) fn forms(
         let Some(c) = p.clip(&id) else {
             continue;
         };
-        forms.push(match c.takes_speed() {
+        forms.push(match paced(p, c) {
             true => {
                 let n = beside((old, &new), c, range(&new, c));
                 around(p, keyed(c, n, &keys), new.start, how)?

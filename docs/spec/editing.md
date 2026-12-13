@@ -372,7 +372,6 @@
     - The linked sound of a J/L cut follows the rule of D48.
     - On the linked sound of a J/L cut, the dragged edge goes to the pointer. The other end of the picture stays in place, and both get the same speed.
     - It does not take an edge of a sound that is past the other end of its picture.
-    - A linked title keeps its length.
   - vidcut: dragging with Ctrl+Alt (or Shift+Ctrl+Alt to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
@@ -828,6 +827,8 @@
   - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
   - vidcut: each edit of the speed works on the picture and its linked clips as one piece.
     - The linked clips take the speed of the picture. Thus the sound of a J/L cut stays in sync.
+    - A linked title or still takes no speed, and it keeps its length. A later clip that moves over its end cuts it.
+    - With ripple, a title or a still on Track 1 that is linked only to sound gets the new length of that sound. Thus the later clips stay in sync.
     - With ripple, an edge of the sound keeps its distance in source frames to the edge of the picture.
     - With ripple, the sound is cut at the clips next to it on its track. With no room between them, it goes whole to the next free track.
     - The sound is also cut at frame 0 and at the ends of its media.

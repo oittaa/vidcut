@@ -9,7 +9,7 @@ use vidcut_core::model::{
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
-use vidcut_core::ops::speed::Stretch;
+use vidcut_core::ops::speed::{Stretch, paced};
 use vidcut_core::ops::{Edge, MAIN, filmstrip};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
@@ -851,7 +851,7 @@ impl Drag {
             return Preview::default();
         };
         let stretch = Stretch::of(ctx.project, id, edge, ctx.alone).ok();
-        let Some(stretch) = stretch.filter(|_| can_rate_stretch(ctx.project, c)) else {
+        let Some(stretch) = stretch.filter(|_| paced(ctx.project, c)) else {
             return Preview::default();
         };
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
@@ -962,13 +962,6 @@ fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
         .floor()
         .clamp(min_dur as f64, (i64::MAX / 4) as f64) as i64;
     (min_dur, max_dur)
-}
-
-pub(super) fn can_rate_stretch(p: &Project, c: &vidcut_core::model::Clip) -> bool {
-    c.takes_speed()
-        && !p
-            .media(&c.media)
-            .is_some_and(vidcut_core::model::Media::is_still)
 }
 
 pub(crate) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
