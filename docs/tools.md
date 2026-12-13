@@ -42,7 +42,7 @@ cargo run --release -p vidcut --example gui_speed
 ```
 
 - The first command gets the four videos (2.1 GB) and checks them against their checksums. It does nothing if they are there.
-- The second command has no options. It makes the same project of 30,000 clips on 18 tracks each time.
+- The second command has no options. It makes the same project of 30,000 clips on 19 tracks each time.
 - The project has dissolves, dips, wipes, fades, volume keyframes, zooms, color grades and speed changes. It also has compound clips, titles, markers and subtitles.
 - Some clips have picture effects, an equalizer, a color group or a shared grade. Some sounds are on a layer above other sounds.
 - The project also has a closed copy of the timeline.
