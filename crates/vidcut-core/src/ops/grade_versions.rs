@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::edited::{self, EditedClip};
 use crate::error::{Error, Result};
 use crate::export::FlatPass;
 use crate::model::MediaNo;
@@ -811,12 +812,8 @@ fn key(c: &Clip) -> Option<(&str, usize)> {
 }
 
 pub fn linked(before: &Project, p: &mut Project) {
-    let mut remote = false;
-    each_set(p, |tracks| {
-        let clips = tracks.iter().flat_map(|t| t.clips.iter());
-        remote |= clips.filter_map(key).next().is_some();
-    });
-    if !remote {
+    let remote = |e: &EditedClip<'_>| e.was.and_then(key).or_else(|| key(e.now)).is_some();
+    if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
         return;
     }
     let mut old: HashMap<&str, ((&str, usize), Option<&Grade>)> = HashMap::new();

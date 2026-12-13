@@ -517,7 +517,7 @@ impl Editor {
             )?,
         };
         ops::linked::end_lone(&mut working);
-        ops::shared::synced(&mut working);
+        ops::shared::after_edit(&self.project, &mut working);
         if masked(&working) {
             masks_refreshed(&mut working);
         }
@@ -554,7 +554,7 @@ impl Editor {
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
-            false => validate::violations(&working),
+            false => validate::after_edit(&self.project, &working),
         };
         if !problems.is_empty() {
             return Err(Error::internal(format!(

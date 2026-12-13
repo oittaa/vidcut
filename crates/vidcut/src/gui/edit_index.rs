@@ -5,13 +5,14 @@ use std::sync::Arc;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Project, TrackFormat, TrackKind, TrackView};
+use vidcut_core::model::{Clip, Project, TrackFormat, TrackKind, TrackView};
 use vidcut_core::ops::index::{IndexColumn, IndexFilter, IndexRow, MarkerRow};
 use vidcut_core::preferences::IndexColumnLayout;
 
 use super::dialog::{self, NamePrompt};
 use super::export::Picked;
 use super::folders::Kind;
+use super::reach::Reach;
 use super::theme;
 use super::timeline::paint::marker_color;
 use super::workspace::{Workspace, dim};
@@ -358,8 +359,43 @@ pub fn cell_text(ui: &mut egui::Ui, text: &str) {
 }
 
 const INDEX_ROWS_KEPT: usize = 4;
+const MARKER_ROWS_KEPT: usize = 2;
 
 type RowsKey = (usize, u64, usize, IndexFilter, Vec<String>);
+type MarkersKey = (usize, u64, Option<String>, String, Option<(usize, bool)>);
+
+#[derive(Debug)]
+struct EditRows {
+    rows: Vec<IndexRow>,
+    clips: Reach,
+    all: Reach,
+}
+
+impl EditRows {
+    fn of(rows: Vec<IndexRow>) -> Self {
+        let clip_end = |r: &IndexRow| r.clip.is_some().then_some(r.end);
+        Self {
+            clips: Reach::of(rows.iter().map(clip_end)),
+            all: Reach::of(rows.iter().map(|r| Some(r.end))),
+            rows,
+        }
+    }
+
+    fn of_clip(&self, c: &Clip) -> Option<usize> {
+        let from = self.rows.partition_point(|r| r.start < c.start);
+        let mut same = self.rows[from..].iter().take_while(|r| r.start == c.start);
+        let at = same.position(|r| r.clip.as_ref() == Some(&c.id))?;
+        Some(from + at)
+    }
+
+    fn under(&self, at: i64) -> Option<usize> {
+        let held = |reach: &Reach| {
+            let i = reach.first_past(at);
+            self.rows.get(i).filter(|r| r.start <= at).map(|_| i)
+        };
+        held(&self.clips).or_else(|| held(&self.all))
+    }
+}
 
 const EDIT_WIDTHS: [f32; 19] = [
     38.0, 34.0, 24.0, 36.0, 92.0, 92.0, 100.0, 92.0, 92.0, 160.0, 92.0, 92.0, 100.0, 64.0, 70.0,
@@ -402,7 +438,8 @@ pub struct IndexView {
     edit_cols: Columns,
     track_cols: Columns,
     marker_cols: Columns,
-    kept: Lru<RowsKey, Arc<Vec<IndexRow>>, INDEX_ROWS_KEPT>,
+    kept: Lru<RowsKey, Arc<EditRows>, INDEX_ROWS_KEPT>,
+    markers: Lru<MarkersKey, Arc<Vec<MarkerRow>>, MARKER_ROWS_KEPT>,
     kinds: [bool; 3],
     picked_tracks: Vec<String>,
     dragging_track: Option<(String, usize)>,
@@ -429,6 +466,7 @@ impl Default for IndexView {
             track_cols: Columns::new(&TRACK_WIDTHS),
             marker_cols: Columns::new(&MARKER_WIDTHS),
             kept: Lru::default(),
+            markers: Lru::default(),
             kinds: [true; 3],
             picked_tracks: Vec::new(),
             dragging_track: None,
@@ -854,7 +892,7 @@ impl Workspace {
         tracks
     }
 
-    fn index_rows(&mut self, p: &Arc<Project>, tracks: &[String]) -> Arc<Vec<IndexRow>> {
+    fn index_rows(&mut self, p: &Arc<Project>, tracks: &[String]) -> Arc<EditRows> {
         let filter = self.index_view.filter.clone();
         let missing = self.snap.missing.clone();
         let key = (
@@ -868,28 +906,22 @@ impl Workspace {
             return rows.clone();
         }
         let present = |m: &vidcut_core::model::Media| !missing.contains(&m.id);
-        let rows = Arc::new(vidcut_core::ops::index::rows(p, &key.3, tracks, &present));
+        let rows = vidcut_core::ops::index::rows(p, &key.3, tracks, &present);
+        let rows = Arc::new(EditRows::of(rows));
         self.index_view.kept.insert(key, rows.clone());
         rows
     }
 
     fn edit_index(&mut self, ui: &mut egui::Ui, p: &Arc<Project>) {
         let tracks = self.active_tracks(p);
-        let rows = self.index_rows(p, &tracks);
+        let kept = self.index_rows(p, &tracks);
         let at = self.snap.timeline.position;
-        let current = if self.index_view.filter == IndexFilter::Audio {
-            rows.iter()
-                .position(|r| r.clip.is_some() && r.start <= at && at < r.end)
-                .or_else(|| rows.iter().position(|r| r.start <= at && at < r.end))
-        } else {
-            p.shown_clip(at)
-                .and_then(|c| rows.iter().position(|r| r.clip.as_ref() == Some(&c.id)))
-                .or_else(|| {
-                    rows.iter()
-                        .position(|r| r.clip.is_some() && r.start <= at && at < r.end)
-                })
-                .or_else(|| rows.iter().position(|r| r.start <= at && at < r.end))
+        let shown = match self.index_view.filter {
+            IndexFilter::Audio => None,
+            _ => p.shown_clip(at).and_then(|c| kept.of_clip(c)),
         };
+        let current = shown.or_else(|| kept.under(at));
+        let rows = &kept.rows;
         let now = current.and_then(|i| rows[i].clip.clone().or_else(|| rows[i].transition.clone()));
         let scroll_to = current.filter(|_| self.index_view.followed != now);
         self.index_view.followed = now;
@@ -1241,11 +1273,29 @@ impl Workspace {
             ui.label(dim("Search"));
             ui.add(egui::TextEdit::singleline(&mut self.index_view.search).desired_width(160.0));
         });
-        let search = self.index_view.search.to_lowercase();
+        let rows = self.marker_rows(p);
+        match self.index_view.marker_mode {
+            MarkerMode::List => self.marker_list(ui, p, &rows),
+            MarkerMode::Thumbnails => self.marker_grid(ui, p, &rows),
+        }
+    }
+
+    fn marker_rows(&mut self, p: &Arc<Project>) -> Arc<Vec<MarkerRow>> {
+        let key = (
+            Arc::as_ptr(p) as usize,
+            p.rev,
+            self.index_view.marker_color.clone(),
+            self.index_view.search.to_lowercase(),
+            self.index_view.sort,
+        );
+        if let Some(rows) = self.index_view.markers.get(&key) {
+            return rows.clone();
+        }
+        let search = &key.3;
         let mut rows: Vec<MarkerRow> =
             vidcut_core::ops::index::marker_rows(p, self.index_view.marker_color.as_deref(), true)
                 .into_iter()
-                .filter(|k| k.name.to_lowercase().contains(&search))
+                .filter(|k| k.name.to_lowercase().contains(search))
                 .collect();
         if let Some((c, down)) = self.index_view.sort {
             rows.sort_by(|a, b| {
@@ -1264,10 +1314,9 @@ impl Workspace {
                 if down { order.reverse() } else { order }
             });
         }
-        match self.index_view.marker_mode {
-            MarkerMode::List => self.marker_list(ui, p, &rows),
-            MarkerMode::Thumbnails => self.marker_grid(ui, p, &rows),
-        }
+        let rows = Arc::new(rows);
+        self.index_view.markers.insert(key, rows.clone());
+        rows
     }
 
     fn marker_list(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {

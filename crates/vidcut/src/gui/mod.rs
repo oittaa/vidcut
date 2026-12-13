@@ -71,6 +71,7 @@ mod plugin_window;
 mod pool;
 mod preferences;
 mod project;
+mod reach;
 mod recording;
 mod reframe;
 mod registers;

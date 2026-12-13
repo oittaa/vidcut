@@ -122,7 +122,7 @@ pub struct HistoryPreview {
     pub project: Arc<Project>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flash {
     pub seq: u64,
     pub rev: u64,

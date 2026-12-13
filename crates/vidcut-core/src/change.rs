@@ -152,6 +152,22 @@ impl Change {
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
+    pub fn of_edits(
+        removed: Vec<(usize, Value)>,
+        added: Vec<(usize, Value)>,
+        order: Option<(Vec<String>, Vec<String>)>,
+        changed: Vec<(usize, &str, Self)>,
+    ) -> Option<Self> {
+        let mut items = Items {
+            removed,
+            added,
+            order,
+            ..Items::default()
+        };
+        items.fold(changed);
+        (items != Items::default()).then(|| Self::Items(Box::new(items)))
+    }
+
     pub fn apply_to_items<T: Serialize + DeserializeOwned>(
         &self,
         list: &mut Vec<T>,
@@ -446,23 +462,26 @@ impl Items {
             }),
             ..Self::default()
         };
-        let in_order = items.order.is_none();
-        let mut run: Option<(Run, Change, usize)> = None;
-        for id in kept_b {
-            let Some(change) = change(id) else {
-                items.close(run.take());
-                continue;
-            };
+        let changed = kept_b.into_iter().enumerate();
+        items.fold(changed.filter_map(|(at, id)| Some((at, id, change(id)?))));
+        items
+    }
+
+    fn fold<'a>(&mut self, changed: impl IntoIterator<Item = (usize, &'a str, Change)>) {
+        let in_order = self.order.is_none();
+        let mut run: Option<(Run, Change, usize, usize)> = None;
+        for (at, id, change) in changed {
             let shift = moved(&change).filter(|_| in_order);
-            if let (Some((field, by)), Some((r, _, n))) = (&shift, run.as_mut())
+            if let (Some((field, by)), Some((r, _, n, last))) = (&shift, run.as_mut())
+                && *last + 1 == at
                 && r.field == *field
                 && r.by == *by
             {
                 r.last = id.to_string();
-                *n += 1;
+                (*n, *last) = (*n + 1, at);
                 continue;
             }
-            items.close(run.take());
+            self.close(run.take());
             match shift {
                 Some((field, by)) => {
                     let first = Run {
@@ -471,21 +490,20 @@ impl Items {
                         field,
                         by,
                     };
-                    run = Some((first, change, 1));
+                    run = Some((first, change, 1, at));
                 }
                 None => {
-                    items.changed.insert(id.to_string(), change);
+                    self.changed.insert(id.to_string(), change);
                 }
             }
         }
-        items.close(run);
-        items
+        self.close(run);
     }
 
-    fn close(&mut self, run: Option<(Run, Change, usize)>) {
+    fn close(&mut self, run: Option<(Run, Change, usize, usize)>) {
         match run {
-            Some((run, _, n)) if n > 1 => self.runs.push(run),
-            Some((run, change, _)) => {
+            Some((run, _, n, _)) if n > 1 => self.runs.push(run),
+            Some((run, change, ..)) => {
                 self.changed.insert(run.first, change);
             }
             None => {}

@@ -292,12 +292,6 @@ pub(super) fn mark_grab(
     Some(Gesture::Mark { is_in, from, part })
 }
 
-pub(super) fn focus(m: &crate::gui::history::Marks) -> Option<(i64, i64)> {
-    let from = m.spans.iter().map(|s| s.from).min()?;
-    let to = m.spans.iter().map(|s| s.to).max()?;
-    Some((from, to))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Toolbar {
     ViewOptions,

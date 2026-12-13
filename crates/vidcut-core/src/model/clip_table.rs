@@ -74,6 +74,7 @@ pub(super) struct ClipTable {
     follows: Shared<BTreeSet<(String, u32)>>,
     ends: Shared<BTreeSet<(String, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
+    masks: Shared<BTreeSet<u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +149,13 @@ impl ClipTable {
         out
     }
 
+    pub fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
+        let (now, Some(Slot::Held(was))) = (self.held(no), was.clips.get(no.0)) else {
+            return None;
+        };
+        (Arc::ptr_eq(&now.clip, &was.clip) && now.row == was.row).then_some(&*now.clip)
+    }
+
     pub fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
         let same = self.ids.iter_hash(self.hasher.hash_one(id));
         same.copied().filter(move |&no| self.get(no).id == id)
@@ -206,6 +214,7 @@ impl ClipTable {
         self.join(no);
         self.follow(no);
         self.hold(no);
+        self.mask(no);
         placed
     }
 
@@ -213,6 +222,7 @@ impl ClipTable {
         self.leave(no);
         self.unname(no);
         self.unfollow(no);
+        self.set_masked(no, false);
         for (id, end) in std::mem::take(&mut self.held_mut(no).ends) {
             self.ends.remove(&(id, end, no.0));
         }
@@ -364,6 +374,24 @@ impl ClipTable {
         }
         self.follow(no);
         self.hold(no);
+        self.mask(no);
+    }
+
+    fn mask(&mut self, no: ClipNo) {
+        self.set_masked(no, self.get(no).has_mask());
+    }
+
+    fn set_masked(&mut self, no: ClipNo, on: bool) {
+        match on {
+            _ if on == self.masks.contains(&no.0) => {}
+            true => drop(self.masks.insert(no.0)),
+            false => drop(self.masks.remove(&no.0)),
+        }
+    }
+
+    pub fn may_be_masked(&self) -> bool {
+        let opened = |&no: &u32| self.get(ClipNo(no)).has_mask();
+        !self.masks.is_empty() || self.opened.iter().any(opened)
     }
 
     fn join(&mut self, no: ClipNo) {

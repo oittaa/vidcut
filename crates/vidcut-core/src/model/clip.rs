@@ -1138,6 +1138,77 @@ impl Speed {
 }
 
 impl Clip {
+    pub fn same_but_start(&self, other: &Self) -> bool {
+        let Self {
+            start: _,
+            id,
+            media,
+            duration,
+            source_in,
+            phase,
+            video,
+            audio,
+            enabled,
+            name,
+            effects,
+            generator,
+            title,
+            adjustment,
+            picture,
+            compound,
+            speed,
+            retime,
+            color,
+            render_cache,
+            link,
+            linked_at,
+            color_group,
+            angle,
+            versions,
+            takes,
+            camera_raw,
+            rendered,
+            grade_modified,
+            sound_channels,
+            markers,
+        } = self;
+        *id == other.id
+            && *media == other.media
+            && *duration == other.duration
+            && *source_in == other.source_in
+            && *phase == other.phase
+            && *video == other.video
+            && *audio == other.audio
+            && *enabled == other.enabled
+            && *name == other.name
+            && *effects == other.effects
+            && *generator == other.generator
+            && *title == other.title
+            && *adjustment == other.adjustment
+            && *picture == other.picture
+            && *compound == other.compound
+            && *speed == other.speed
+            && *retime == other.retime
+            && *color == other.color
+            && *render_cache == other.render_cache
+            && *link == other.link
+            && *linked_at == other.linked_at
+            && *color_group == other.color_group
+            && *angle == other.angle
+            && *versions == other.versions
+            && *takes == other.takes
+            && *camera_raw == other.camera_raw
+            && *rendered == other.rendered
+            && *grade_modified == other.grade_modified
+            && *sound_channels == other.sound_channels
+            && *markers == other.markers
+    }
+
+    pub fn has_mask(&self) -> bool {
+        let grade = self.picture.as_ref().and_then(|x| x.grade.as_ref());
+        grade.is_some_and(|g| g.every_node().any(|d| d.magic_mask.is_some()))
+    }
+
     pub fn grades(&self) -> impl Iterator<Item = &Grade> {
         let live = self.picture.as_ref().and_then(|x| x.grade.as_ref());
         let kept = (self.versions.iter()).flat_map(|v| v.local.iter());

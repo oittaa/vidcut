@@ -1667,20 +1667,20 @@ pub(crate) fn marks(
     let edge = Stroke::new(1.5, accent.gamma_multiply(m.strength));
     for row in &rows.rows {
         let r = row.rect.rect;
-        for s in &m.spans {
-            if s.track.as_deref().is_some_and(|t| t != row.track) {
-                continue;
-            }
-            let x = scale.xf(s.from)..=scale.xf(s.to).max(scale.xf(s.from) + 2.0);
-            let band = Rect::from_x_y_ranges(x, r.y_range());
-            painter.rect_filled(band, CornerRadius::ZERO, fill);
+        let (a, b) = scale.visible(r.left() - 2.0, r.right());
+        let band = |(from, to): (i64, i64)| {
+            let x = scale.xf(from)..=scale.xf(to).max(scale.xf(from) + 2.0);
+            Rect::from_x_y_ranges(x, r.y_range())
+        };
+        let own = m.lit.on(&row.track, a - 1, b + 1);
+        for span in m.lit.everywhere(a - 1, b + 1).chain(own) {
+            painter.rect_filled(band(span), CornerRadius::ZERO, fill);
         }
         let Some(t) = p.track(&row.track) else {
             continue;
         };
-        let (a, b) = scale.visible(r.left(), r.right());
         let shown = t.clips.within(a - 1, b + 1);
-        for c in shown.iter().filter(|c| m.clips.contains(&c.id)) {
+        for c in shown.iter().filter(|c| m.lit.clips.contains(&c.id)) {
             let clip = Rect::from_x_y_ranges(scale.xf(c.start)..=scale.xf(c.end()), r.y_range());
             painter.rect_stroke(
                 clip.shrink(1.0),
@@ -1689,18 +1689,8 @@ pub(crate) fn marks(
                 StrokeKind::Inside,
             );
         }
-        for s in m
-            .spans
-            .iter()
-            .filter(|s| s.track.as_deref() == Some(row.track.as_str()))
-        {
-            let x = scale.xf(s.from)..=scale.xf(s.to).max(scale.xf(s.from) + 2.0);
-            painter.rect_stroke(
-                Rect::from_x_y_ranges(x, r.y_range()),
-                0.0,
-                edge,
-                StrokeKind::Inside,
-            );
+        for span in m.lit.on(&row.track, a - 1, b + 1) {
+            painter.rect_stroke(band(span), 0.0, edge, StrokeKind::Inside);
         }
     }
 }
