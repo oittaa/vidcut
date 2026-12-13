@@ -955,7 +955,7 @@ pub fn new_clip(
         frames: lined_up.frames,
         tracks: pictures.into(),
         marks: Marks::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         kept_otio: None,
         multicam: true,
         multicam_audio: new.audio,

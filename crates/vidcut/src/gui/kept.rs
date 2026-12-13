@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use vidcut_core::lru::Lru;
 
-use super::tiles::TileKey;
+use super::tiles::Spot;
 use super::workspace::Workspace;
 use crate::live::Snapshot;
 
@@ -32,7 +32,7 @@ struct Panel {
     shapes: Vec<(Rect, Shape)>,
     textures: Vec<TextureId>,
     widgets: Vec<WidgetRect>,
-    tiles: Vec<TileKey>,
+    tiles: Vec<Spot>,
     told: f64,
     drawn: f64,
     wake: f64,
@@ -385,12 +385,11 @@ impl Workspace {
             (ctx.pixels_per_point().to_bits(), ctx.input(|i| i.modifiers)).hash(&mut key);
             let key = key.finish();
             let node = ui.unique_id().accesskit_id();
-            match self.kept.unchanged(&ctx, id, key, spoken) {
+            let tiles = self.tiles.as_ref();
+            let held = |panel: &&Panel| tiles.is_none_or(|t| t.show_again(&panel.tiles));
+            match self.kept.unchanged(&ctx, id, key, spoken).filter(held) {
                 Some(panel) => {
                     panel.show(ui);
-                    if let Some(tiles) = &self.tiles {
-                        tiles.show_again(&panel.tiles);
-                    }
                     if spoken {
                         ctx.with_plugin(|nodes: &mut Nodes| nodes.back.push(node));
                     }

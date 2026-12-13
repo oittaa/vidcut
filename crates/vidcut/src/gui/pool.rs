@@ -409,8 +409,6 @@ fn bin_name(path: &str) -> &str {
     }
 }
 
-pub(super) const FULL: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-
 fn frame_at(rect: Rect, x: f32, frames: i64) -> i64 {
     let f = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
     ((f64::from(f) * frames as f64) as i64).min((frames - 1).max(0))
@@ -452,7 +450,7 @@ pub(super) fn tile_picture(
     frame: i64,
     px: f32,
     within: i64,
-) -> Option<egui::TextureId> {
+) -> Option<super::tiles::Picture> {
     let (key, width) = tile_key(ctx, m, frame, px)?;
     t.want(&key, || t.job(p, m, &key, width))
         .or_else(|| t.nearest(&m.id, key.height, frame, within))
@@ -1553,7 +1551,7 @@ impl Workspace {
                     .or_else(|| self.pool_picture(ui.ctx(), m, poster, r.height(), 0));
                 match shown {
                     Some(shown) => {
-                        painter.image(shown, r, FULL, Color32::WHITE);
+                        shown.paint(painter, r, Color32::WHITE);
                     }
                     None => no_pictures(painter, picture, m),
                 }
@@ -1829,7 +1827,7 @@ impl Workspace {
                         vec2(w, film.height()),
                     );
                     if let Some(shown) = self.pool_picture(ui.ctx(), m, f, r.height(), within[i]) {
-                        painter.image(shown, r, FULL, Color32::WHITE);
+                        shown.paint(&painter, r, Color32::WHITE);
                         drawn = true;
                     }
                 }
@@ -1852,7 +1850,7 @@ impl Workspace {
         frame: i64,
         px: f32,
         within: i64,
-    ) -> Option<egui::TextureId> {
+    ) -> Option<super::tiles::Picture> {
         tile_picture(
             self.tiles.as_ref()?,
             ctx,
