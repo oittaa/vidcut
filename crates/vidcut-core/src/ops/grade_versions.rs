@@ -349,7 +349,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
     }
     let mut flat: HashSet<String> = HashSet::new();
     each_set(p, |tracks| {
-        for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+        for c in tracks.every_clip() {
             let graded =
                 c.color_group.is_some() || (c.picture.as_ref()).is_some_and(|x| x.grade.is_some());
             if graded && is_flat(p, c, how) {
@@ -361,21 +361,16 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
         return;
     }
     each_set_mut(p, |tracks| {
-        for i in 0..tracks.len() {
-            if !tracks.at(i).clips.iter().any(|c| flat.contains(&c.id)) {
-                continue;
-            }
-            tracks.clips_mut(i).each(
-                |c| flat.contains(&c.id),
-                |c| {
-                    c.color_group = None;
-                    if let Some(mut picture) = c.picture.take() {
-                        picture.grade = None;
-                        c.picture = (!picture.is_usual()).then_some(picture);
-                    }
-                },
-            );
-        }
+        tracks.each_clip(
+            |c| flat.contains(&c.id),
+            |c| {
+                c.color_group = None;
+                if let Some(mut picture) = c.picture.take() {
+                    picture.grade = None;
+                    c.picture = (!picture.is_usual()).then_some(picture);
+                }
+            },
+        );
     });
 }
 
@@ -487,7 +482,7 @@ impl Shared {
     fn of(p: &Project) -> Self {
         let mut out = Self::default();
         each_set(p, |tracks| {
-            for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+            for c in tracks.every_clip() {
                 if let Some(v) = c.versions.as_ref().filter(|v| v.remote) {
                     let on = out.users.entry(c.media.clone()).or_default();
                     on.push((c.id.clone(), v.current));
@@ -511,19 +506,14 @@ impl Shared {
             (to != v.current).then_some(to)
         };
         each_set_mut(p, |tracks| {
-            for i in 0..tracks.len() {
-                if !tracks.at(i).clips.iter().any(|c| to(c).is_some()) {
-                    continue;
-                }
-                tracks.clips_mut(i).each(
-                    |c| to(c).is_some(),
-                    |c| {
-                        if let (Some(n), Some(v)) = (to(c), c.versions.as_mut()) {
-                            v.current = n;
-                        }
-                    },
-                );
-            }
+            tracks.each_clip(
+                |c| to(c).is_some(),
+                |c| {
+                    if let (Some(n), Some(v)) = (to(c), c.versions.as_mut()) {
+                        v.current = n;
+                    }
+                },
+            );
         });
     }
 }
@@ -790,8 +780,12 @@ pub fn imported(
 pub fn stores_filled(p: &mut Project) {
     let mut used: Vec<String> = Vec::new();
     each_set(p, |tracks| {
-        let clips = tracks.iter().flat_map(|t| t.clips.iter());
-        used.extend(clips.filter_map(key).map(|(m, _)| m.to_string()));
+        used.extend(
+            tracks
+                .every_clip()
+                .filter_map(key)
+                .map(|(m, _)| m.to_string()),
+        );
     });
     for m in used {
         if let Some(i) = p.media.no(&m)
@@ -821,7 +815,7 @@ pub fn linked(before: &Project, p: &mut Project) {
         .chain(before.timelines.iter().map(|t| &t.tracks))
         .chain(before.compounds.iter().map(|k| &k.tracks))
     {
-        for c in set.iter().flat_map(|t| t.clips.iter()) {
+        for c in set.every_clip() {
             if let Some(k) = key(c) {
                 old.insert(c.id.as_str(), (k, live(c)));
             }
@@ -829,7 +823,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     }
     let mut edits: Vec<(String, usize, Option<Grade>)> = Vec::new();
     each_set(p, |tracks| {
-        for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+        for c in tracks.every_clip() {
             let Some((m, n)) = key(c) else {
                 continue;
             };
@@ -862,21 +856,16 @@ pub fn linked(before: &Project, p: &mut Project) {
         (live(c) != g.as_ref()).then(|| g.clone())
     };
     each_set_mut(p, |tracks| {
-        for i in 0..tracks.len() {
-            if !tracks.at(i).clips.iter().any(|c| want(c).is_some()) {
-                continue;
-            }
-            tracks.clips_mut(i).each(
-                |c| want(c).is_some(),
-                |c| {
-                    if let Some(g) = want(c) {
-                        let mut picture = c.picture.take().unwrap_or_default();
-                        picture.grade = g;
-                        c.picture = (!picture.is_usual()).then_some(picture);
-                    }
-                },
-            );
-        }
+        tracks.each_clip(
+            |c| want(c).is_some(),
+            |c| {
+                if let Some(g) = want(c) {
+                    let mut picture = c.picture.take().unwrap_or_default();
+                    picture.grade = g;
+                    c.picture = (!picture.is_usual()).then_some(picture);
+                }
+            },
+        );
     });
 }
 

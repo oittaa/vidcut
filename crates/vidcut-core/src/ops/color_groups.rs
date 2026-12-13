@@ -3,8 +3,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::Tracks;
-use crate::model::{Clip, ColorGroup, Grade, Project};
+use crate::model::{Clip, ColorGroup, Grade, Project, TrackView, Tracks};
 use crate::request::GroupGrade;
 
 use super::grade::{self, GradeOf};
@@ -22,7 +21,7 @@ pub fn peers(p: &Project, clip: &str) -> Result<Vec<String>> {
     Ok(p.tracks
         .iter()
         .filter(|t| t.kind == crate::model::TrackKind::Video)
-        .flat_map(|t| t.clips.iter())
+        .flat_map(TrackView::every_clip)
         .filter(|c| {
             c.id != clip
                 && c.color_group.as_deref() == Some(gid.as_str())
@@ -232,8 +231,7 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
 }
 
 pub fn get(p: &Project) -> Value {
-    let mut clips: Vec<&Clip> = (p.tracks.iter())
-        .flat_map(|t| t.clips.iter())
+    let mut clips: Vec<&Clip> = (p.tracks.every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);

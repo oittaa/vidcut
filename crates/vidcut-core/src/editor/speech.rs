@@ -65,7 +65,7 @@ pub(super) fn heard_tracks(p: &Project, tracks: Option<&[String]>) -> Result<Vec
 pub(super) fn sounding(p: &Project, heard: &[String]) -> Vec<String> {
     p.tracks
         .iter()
-        .filter(|t| heard.contains(&t.id) && t.clips.iter().any(|c| c.audio.is_some()))
+        .filter(|t| heard.contains(&t.id) && t.every_clip().any(|c| c.audio.is_some()))
         .map(|t| t.id.clone())
         .collect()
 }
@@ -203,11 +203,11 @@ pub(super) fn clip_speech(
         if !heard.contains(&t.id) {
             continue;
         }
-        for c in &t.clips {
+        for (layer, at, from, to) in ops::layers::showing(t) {
+            let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
             };
-            let (from, to) = (c.start, c.end());
             if !c.enabled || sound.muted || to <= a || from >= b {
                 continue;
             }
@@ -762,8 +762,7 @@ pub(super) fn targets<'a>(
         .collect(),
         (None, None) => Ok(p
             .tracks
-            .iter()
-            .flat_map(|t| t.clips)
+            .every_clip()
             .filter(|c| takes(c))
             .filter(|c| match needs {
                 Needs::Picture => c.video,

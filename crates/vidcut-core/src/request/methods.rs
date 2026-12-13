@@ -936,7 +936,8 @@ pub enum Request {
 
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
     /// link group gives its `link` number, and a clip of a multicam clip its
-    /// `angle`.
+    /// `angle`. An audio track with layers also gives the clips of its `layers`,
+    /// from the lowest to the top one.
     #[serde(rename = "timeline.get")]
     TimelineGet {
         #[serde(default)]

@@ -1806,7 +1806,7 @@ impl Workspace {
 
     fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
         s.offline = self.project().map_or_else(Vec::new, |p| {
-            let clips = p.tracks.iter().flat_map(|t| t.clips);
+            let clips = p.tracks.every_clip();
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {
@@ -2335,9 +2335,7 @@ impl Workspace {
                 }
             },
             Otio::Choose(path, mut name) => {
-                let empty = self
-                    .project()
-                    .is_none_or(|p| p.tracks.iter().all(|t| t.clips.is_empty()));
+                let empty = self.project().is_none_or(|p| !p.tracks.has_clips());
                 let flatten = self.export.flatten;
                 let mut choice = None;
                 let modal =

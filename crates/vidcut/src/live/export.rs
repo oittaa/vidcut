@@ -390,7 +390,7 @@ impl Live {
                     .tracks
                     .iter()
                     .filter(|t| p.audible(*t, solo))
-                    .flat_map(|t| t.clips)
+                    .flat_map(vidcut_core::model::TrackView::every_clip)
                     .filter(|c| {
                         spans
                             .iter()

@@ -17,7 +17,7 @@ use crate::validate;
 use super::diff::{changed, climb_with_pg, diff, label_of, shift, to_json, undo_step, what};
 use super::edit::{batch, mutate};
 use super::query::query;
-use super::resolve::{drop_unused_removed, need_timeline, touches_timelines, uses_powergrades};
+use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -552,10 +552,7 @@ impl Editor {
         ops::nested::synced(&mut working);
         ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
-        let problems = match touches_timelines(&request) {
-            true => validate::everywhere(&working),
-            false => validate::after_edit(&self.project, &working),
-        };
+        let problems = validate::after_edit(&self.project, &working);
         if !problems.is_empty() {
             return Err(Error::internal(format!(
                 "{} would break project invariants (a vidcut bug): {}",
@@ -852,7 +849,7 @@ impl Editor {
         }
         ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
-        let problems = validate::everywhere(&working);
+        let problems = validate::violations(&working);
         if !problems.is_empty() {
             return Err(Error::conflict(format!(
                 "can't revert step {step}: the project would be broken: {}",

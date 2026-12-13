@@ -1045,8 +1045,11 @@ pub fn follow(before: &Before, p: &mut Project) {
         base.insert(id, *t);
         old.extend(t.clips.iter().map(|c| (id, c)));
     }
+    let was: HashSet<&str> = old.iter().map(|(_, c)| c.id.as_str()).collect();
     let new: Vec<(&str, &Clip)> = (news.iter())
-        .flat_map(|t| t.clips.iter().map(move |c| (t.id.as_str(), c)))
+        .flat_map(|t| t.every_clip().map(move |c| (t, c)))
+        .filter(|(t, c)| was.contains(c.id.as_str()) || t.clip(&c.id).is_some())
+        .map(|(t, c)| (t.id.as_str(), c))
         .collect();
     let pieces = pieces(&old, &new);
     let gone = removed(&old, &new, &pieces);

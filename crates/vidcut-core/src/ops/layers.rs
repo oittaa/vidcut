@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::TrackView;
-use crate::model::{Clip, Clips, Order, Placed, Project, Track, TrackKind, Tracks, Transitions};
+use crate::model::{
+    Clip, Clips, Order, Placed, Project, RowNo, Track, TrackKind, Tracks, Transitions,
+};
 use crate::request::Request;
 
 fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
@@ -44,7 +46,7 @@ pub fn lift(p: &mut Project, before: Before, ids: &[String]) {
         let Some(ti) = p.track_index(&was.id) else {
             continue;
         };
-        let came: Vec<Clip> = (p.tracks.at(ti).clips.iter())
+        let came: Vec<Clip> = (p.tracks.at(ti).every_clip())
             .filter(|c| new.contains(c.id.as_str()))
             .cloned()
             .collect();
@@ -257,6 +259,21 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     Ok(p.tracks.at(ti).id.clone())
 }
 
+pub(crate) fn each_row(p: &mut Project, ti: usize, mut edit: impl FnMut(&mut Project)) {
+    edit(p);
+    let transitions = std::mem::take(&mut p.tracks.head_mut(ti).transitions);
+    let turn = |p: &mut Project, k: usize| {
+        let t = p.tracks.head_mut(ti);
+        std::mem::swap(&mut t.clips, &mut t.layers[k]);
+    };
+    for k in 0..p.tracks.at(ti).layers.len() {
+        turn(p, k);
+        edit(p);
+        turn(p, k);
+    }
+    p.tracks.head_mut(ti).transitions = transitions;
+}
+
 fn parts(
     t: TrackView<'_>,
     rows: std::ops::Range<usize>,
@@ -310,7 +327,7 @@ pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(Placed, i64, i64)> {
 }
 
 pub fn covered(t: TrackView<'_>, c: &Clip) -> bool {
-    t.over().flatten().any(|x| overlaps(x, c.start, c.end()))
+    t.over().any(|row| row.any_within(c.start, c.end()))
 }
 
 fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
@@ -517,7 +534,7 @@ pub fn flattened(p: &Project) -> Option<Project> {
 }
 
 pub struct Swapped {
-    track: String,
+    edited: RowNo,
     row: usize,
     clips: Order,
     layers: Vec<Order>,
@@ -559,6 +576,8 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
                 | Request::EditFlattenLayers { .. }
                 | Request::EditPaste { .. }
                 | Request::EditOverwrite { .. }
+                | Request::TimelineSet { .. }
+                | Request::CompoundOpen { .. }
         )
     {
         return Ok(None);
@@ -590,7 +609,7 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
     let t = p.tracks.head_mut(ti);
     let upper = t.layers.remove(k);
     Ok(Some(Swapped {
-        track: t.id.clone(),
+        edited: upper.row(),
         row: k,
         clips: std::mem::replace(&mut t.clips, upper),
         layers: std::mem::take(&mut t.layers),
@@ -599,9 +618,10 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
 }
 
 pub fn swap_out(p: &mut Project, s: Swapped) {
-    let Some(mut t) = p.rows_mut(&s.track) else {
+    let Some(ti) = (p.tracks.iter()).position(|t| t.head.clips.row() == s.edited) else {
         return;
     };
+    let mut t = p.tracks.track_mut(ti);
     t.clips().sort();
     let edited = std::mem::replace(&mut t.clips, s.clips);
     let added = std::mem::replace(&mut t.layers, s.layers);

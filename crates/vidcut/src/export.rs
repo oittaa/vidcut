@@ -399,8 +399,7 @@ pub fn timeline(
     };
     let clips = p
         .tracks
-        .iter()
-        .flat_map(|t| t.clips)
+        .every_clip()
         .filter(|c| otio::exported(c, a, b))
         .count();
     let mut summary = json!({
@@ -968,13 +967,6 @@ fn expand_tags(text: &str, tags: &NameTags<'_>) -> String {
     }
     out.push_str(rest);
     out
-}
-
-fn open_timeline_title(p: &Project) -> &str {
-    if let Some(c) = p.open_compound() {
-        return &c.name;
-    }
-    p.timeline().map_or("Timeline", |t| t.name.as_str())
 }
 
 struct ClipName<'a> {
@@ -1739,7 +1731,7 @@ pub fn prepare(
     let mut outputs = Vec::new();
     let offline;
     let only = chosen_clips(p, params, (a, b))?;
-    let tl_title = open_timeline_title(p);
+    let tl_title = p.open_name();
     let codec_title = settings.video.as_ref().map_or("", |v| v.codec.title());
     let format_name = settings.container.extension().to_ascii_uppercase();
     let mut single_info = None;
@@ -1747,7 +1739,7 @@ pub fn prepare(
         let mut clips: Vec<_> = proj
             .tracks
             .iter()
-            .flat_map(|t| t.clips.iter().enumerate().map(move |(k, c)| (t, k, c)))
+            .flat_map(|t| t.every_clip().enumerate().map(move |(k, c)| (t, k, c)))
             .filter(|(_, _, c)| c.start < b && c.end() > a && !c.is_block())
             .filter(|(_, _, c)| only.as_ref().is_none_or(|ids| ids.contains(&c.id)))
             .map(|(t, k, c)| {
@@ -1758,17 +1750,17 @@ pub fn prepare(
             })
             .collect();
         clips.sort();
-        offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.clip(id)));
+        offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.any_clip(id)));
         let clip_opts = render::ClipExport {
             timeline_effects: params.timeline_effects,
             source_resolution: params.source_resolution,
         };
         for (i, (start, id, place, event)) in clips.into_iter().enumerate() {
             let range = proj
-                .clip(&id)
+                .any_clip(&id)
                 .map_or((start, start), |c| (c.start, c.end()));
             let clip = p
-                .clip(&id)
+                .any_clip(&id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
             let media = p.media(&clip.media);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
@@ -1905,7 +1897,7 @@ pub fn prepare(
         let from = a - plan.lead;
         let heard =
             |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
-        offline = p.offline_in(p.tracks.iter().flat_map(|t| t.clips).filter(heard));
+        offline = p.offline_in(p.tracks.every_clip().filter(heard));
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
             None => p.start_tc(),

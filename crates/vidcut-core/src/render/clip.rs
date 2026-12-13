@@ -105,10 +105,10 @@ fn alone(
         if owner.is_some_and(|at| ti < at && t.kind == TrackKind::Video) {
             continue;
         }
-        t.clips().retain(|x| x.id == c.id);
+        t.retain_clips(|x| x.id == c.id);
         t.transitions.clear();
         t.video_enabled = true;
-        t.clips().each(
+        t.each_clip(
             |_| true,
             |x| {
                 x.enabled = true;
@@ -163,10 +163,12 @@ pub fn flatten_clip(p: &Project, clip: &str) -> Result<RenderPlan> {
 
 pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<RenderPlan> {
     let c = p
-        .clip(clip)
+        .any_clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
-    let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+    let linked = c.link.into_iter().flat_map(|link| p.tracks.linked(link));
+    let linked = linked.map(|(_, x)| x.id.clone());
+    let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(linked).collect();
     let owner = p
         .tracks
         .iter()
@@ -183,7 +185,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
             && t.kind == TrackKind::Video
             && t.video_enabled
             && owner.is_some_and(|at| ti > at);
-        t.clips().retain(|x| {
+        t.retain_clips(|x| {
             parts.contains(&x.id)
                 || (upper_video
                     && (x.adjustment || x.title.is_some() || x.generates())
@@ -207,7 +209,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         at_own_rate(p, &mut alone, &c, r);
     }
     let (a, b) = alone
-        .clip(&c.id)
+        .any_clip(&c.id)
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
     let mut plan = flatten(&alone, a, b)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
@@ -244,7 +246,7 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::confor
     alone.set_open_fps(r.to);
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.clips().each(
+        t.each_clip(
             |_| true,
             |q| {
                 if !q.is_block() {
@@ -261,7 +263,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     let mut alone = p.clone();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.clips().take();
+        t.retain_clips(|_| false);
         t.transitions.clear();
         t.video_enabled = true;
     }
@@ -334,7 +336,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     let mut alone = p.clone();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.clips().retain(|x| ids.contains(&x.id));
+        t.retain_clips(|x| ids.contains(&x.id));
         t.transitions.clear();
         t.muted = false;
         t.solo = false;
@@ -356,7 +358,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.sends.clear();
         t.vca = None;
         t.automation = Default::default();
-        t.clips().each(
+        t.each_clip(
             |_| true,
             |x| {
                 x.enabled = true;
@@ -405,9 +407,9 @@ fn frame_alone(
     let mut alone = p.clone();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.clips().retain(|x| x.id == clip);
+        t.retain_clips(|x| x.id == clip);
         t.transitions.clear();
-        t.clips().each(
+        t.each_clip(
             |_| true,
             |x| {
                 x.picture = kept(x.picture.take());

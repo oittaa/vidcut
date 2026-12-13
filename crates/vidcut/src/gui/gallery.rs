@@ -1627,7 +1627,7 @@ impl Workspace {
                         .filter(|t| {
                             t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled
                         })
-                        .flat_map(|t| t.clips.iter())
+                        .flat_map(vidcut_core::model::TrackView::every_clip)
                         .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
                         .take(16)
                         .map(|c| c.id.clone())
@@ -1659,7 +1659,7 @@ impl Workspace {
                     .tracks
                     .iter()
                     .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
-                    .flat_map(|t| t.clips.iter())
+                    .flat_map(vidcut_core::model::TrackView::every_clip)
                     .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
                     .collect();
                 let Some(pos) = all.iter().position(|c| c.id == cur) else {
@@ -1699,7 +1699,7 @@ impl Workspace {
                 p.tracks
                     .iter()
                     .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
-                    .flat_map(|t| t.clips.iter())
+                    .flat_map(vidcut_core::model::TrackView::every_clip)
                     .filter(|c| c.enabled && c.color_group.as_deref() == Some(group))
                     .take(16)
                     .filter_map(|c| {

@@ -430,6 +430,7 @@
   - Its clips are red on the timeline (pp. 509, 530), and the viewer shows Media Offline.
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
+  - vidcut: a file is refused when a clip on any timeline uses a picture, a sound or frames that the file does not have. The message names the clip and its timeline.
   - vidcut checks each file that it finds (deviation X1).
 - **Mattes** (pp. 373–375, 3421):
   - A matte is a media file whose channels a grade can use as keys (p. 3421).

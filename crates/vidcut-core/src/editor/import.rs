@@ -542,7 +542,7 @@ pub(super) fn place_imported(
     let mut taken: HashSet<String> = HashSet::new();
     if keep_ids {
         for t in &p.tracks {
-            taken.extend(t.clips.iter().map(|c| c.id.clone()));
+            taken.extend(t.every_clip().map(|c| c.id.clone()));
             taken.extend(t.transitions.iter().map(|x| x.id.clone()));
         }
     }
@@ -998,12 +998,11 @@ pub(super) fn unpack_compound(
     ready?;
     let children: Vec<String> = inner
         .tracks
-        .iter()
-        .flat_map(|tr| tr.clips)
+        .every_clip()
         .filter_map(|c| c.compound.clone())
         .collect();
     let mut tracks = std::mem::take(&mut inner.tracks);
-    tracks.retain(|tr| k.multicam || !tr.clips.is_empty());
+    tracks.retain(|tr| k.multicam || tr.has_clips());
     let inner_end = ops::compound::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
@@ -1062,8 +1061,7 @@ pub(super) fn fill_contents(
     let mut seen = HashSet::new();
     let pending: Vec<(String, String)> = p
         .tracks
-        .iter()
-        .flat_map(|t| t.clips)
+        .every_clip()
         .filter(|c| ids.contains(&c.id))
         .filter_map(|c| {
             let cid = c.compound.as_ref()?;
@@ -1326,7 +1324,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     }
     if mode == ImportMode::Replace {
         for track in 0..p.tracks.len() {
-            p.tracks.clips_mut(track).take();
+            p.tracks.track_mut(track).retain_clips(|_| false);
         }
         p.markers.clear();
         p.marks = Default::default();
@@ -1337,7 +1335,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
         let new = p.new_timeline(new_name, timeline_bin.to_string());
         p.add_timeline(new);
     }
-    let empty = p.tracks.iter().all(|t| t.clips.is_empty());
+    let empty = !p.tracks.has_clips();
     if empty {
         if p.settings.auto_format
             && let Some(v) = t
@@ -1530,8 +1528,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
 pub(super) fn compounds_among(p: &Project, ids: &[String]) -> Vec<String> {
     let all: HashSet<&str> = p
         .tracks
-        .iter()
-        .flat_map(|t| t.clips)
+        .every_clip()
         .filter(|c| c.compound.is_some())
         .map(|c| c.id.as_str())
         .collect();

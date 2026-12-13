@@ -34,8 +34,8 @@ pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
 }
 
 pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
-    t.clips().each(|_| true, |c| clip(p, c, r));
-    t.clips().retain(|c| c.duration > 0);
+    t.each_clip(|_| true, |c| clip(p, c, r));
+    t.retain_clips(|c| c.duration > 0);
     let held: HashSet<String> = t.view().clips.iter().map(|c| c.id.clone()).collect();
     t.transitions.retain(|x| {
         [&x.from, &x.to]

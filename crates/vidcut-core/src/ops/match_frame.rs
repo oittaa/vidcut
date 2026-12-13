@@ -157,7 +157,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
         };
         let host = rescale(s.frame, k.fps, fps);
         return (ranked(tracks).into_iter())
-            .flat_map(|t| t.clips.iter())
+            .flat_map(TrackView::every_clip)
             .filter(|c| c.compound.as_deref() == Some(cid))
             .filter_map(|c| first_at(c, |x| x == host))
             .collect();
@@ -166,7 +166,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
         return Vec::new();
     };
     (ranked(tracks).into_iter())
-        .flat_map(|t| t.clips.iter())
+        .flat_map(TrackView::every_clip)
         .filter(|c| c.media == s.media && c.compound.is_none() && !c.is_generator())
         .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
         .collect()
@@ -188,7 +188,7 @@ pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
 pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
     let host = rescale(at, k.fps, p.fps());
     let nested: Vec<i64> = (ranked(&p.tracks).into_iter())
-        .flat_map(|t| t.clips.iter())
+        .flat_map(TrackView::every_clip)
         .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))
         .filter_map(|c| first_at(c, |x| x == host))
         .collect();

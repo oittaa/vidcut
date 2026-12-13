@@ -2414,6 +2414,12 @@ fn timeline(t: &Value) {
                 println!("  {}", clip_line(&item));
             }
         }
+        for (n, layer) in (track["layers"].as_array().into_iter().flatten()).enumerate() {
+            println!("  layer {}", n + 1);
+            for item in layer.as_array().into_iter().flatten() {
+                println!("  {}", clip_line(item));
+            }
+        }
     }
     let marks = &t["marks"];
     if marks.get("in").is_some() || marks.get("out").is_some() {

@@ -110,10 +110,10 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     if t.locked {
         return Err(Error::invalid(format!("track {id} is locked")));
     }
-    if !t.clips.is_empty() && !force {
+    let held = t.every_clip().count();
+    if held > 0 && !force {
         return Err(Error::invalid(format!(
-            "{id} has {} clip(s); pass force to delete them too",
-            t.clips.len()
+            "{id} has {held} clip(s); pass force to delete them too"
         )));
     }
     let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();

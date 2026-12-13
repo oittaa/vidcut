@@ -8,7 +8,7 @@ use crate::effect_keys::Keyed as _;
 use crate::error::{Error, Result};
 use crate::model::{
     Album, AlbumKind, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory,
-    PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource, TrackKind,
+    PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource, TrackKind, TrackView,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -20,7 +20,7 @@ pub fn color_clip(p: &Project, at: i64) -> Option<String> {
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(|t| t.clips.iter())
+        .flat_map(TrackView::every_clip)
         .find(|c| c.enabled && c.start <= at && at < c.end() && super::picture::takes_effects(c))
         .map(|c| c.id.clone())
 }
@@ -2272,7 +2272,7 @@ mod tests {
             "method": "gallery.apply",
             "params": { "still": id, "clips": [c] }
         }));
-        assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+        assert!(crate::validate::violations(f.editor.project()).is_empty());
     }
 
     #[test]

@@ -714,7 +714,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
     let named: Option<HashSet<&String>> = ids.map(|ids| ids.iter().collect());
     let wants = |id: &String| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in &p.tracks {
-        for c in &t.clips {
+        for c in t.every_clip() {
             let wanted = wants(&c.id);
             if !wanted {
                 continue;

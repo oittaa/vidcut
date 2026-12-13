@@ -219,23 +219,18 @@ fn fixed(
     pick: &impl Fn(&GradeNode) -> bool,
     fix: &mut impl FnMut(&mut GradeNode),
 ) {
-    for i in 0..tracks.len() {
-        if !tracks.at(i).clips.iter().any(|c| has(c, pick)) {
-            continue;
-        }
-        tracks.clips_mut(i).each(
-            |c| has(c, pick),
-            |c| {
-                for g in c.grades_mut() {
-                    g.visit_nodes_mut(&mut |d| {
-                        if pick(d) {
-                            fix(d);
-                        }
-                    });
-                }
-            },
-        );
-    }
+    tracks.each_clip(
+        |c| has(c, pick),
+        |c| {
+            for g in c.grades_mut() {
+                g.visit_nodes_mut(&mut |d| {
+                    if pick(d) {
+                        fix(d);
+                    }
+                });
+            }
+        },
+    );
 }
 
 pub(crate) fn each_node(
@@ -243,11 +238,7 @@ pub(crate) fn each_node(
     pick: impl Fn(&GradeNode) -> bool,
     mut fix: impl FnMut(&mut GradeNode),
 ) {
-    let any = |tracks: &Tracks| {
-        (tracks.iter())
-            .flat_map(|t| t.clips.iter())
-            .any(|c| has(c, &pick))
-    };
+    let any = |tracks: &Tracks| tracks.every_clip().any(|c| has(c, &pick));
     if any(&p.tracks) {
         fixed(&mut p.tracks, &pick, &mut fix);
     }
