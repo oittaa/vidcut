@@ -1,0 +1,69 @@
+use std::sync::Arc;
+
+use vidcut_core::automation::CopiedLine;
+use vidcut_core::model::{Compound, Copied, Grade, GradeWindow, TrackClip, TrackCue};
+use vidcut_core::request::{CopiedKey, CopiedNode};
+
+use super::snapshot::CopiedClip;
+
+#[derive(Default)]
+pub(super) enum Held {
+    #[default]
+    Nothing,
+    Clips {
+        clips: Copied<Vec<TrackClip>>,
+        compounds: Vec<Compound>,
+        shown: Option<Arc<CopiedClip>>,
+    },
+    Cues(Copied<Vec<TrackCue>>),
+    Keys(Copied<Vec<CopiedKey>>),
+    Automation {
+        track: String,
+        line: Copied<CopiedLine>,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct Clipboard {
+    pub held: Held,
+    pub node: Option<Copied<CopiedNode>>,
+    pub grade: Option<Copied<Grade>>,
+    pub window: Option<GradeWindow>,
+}
+
+impl Clipboard {
+    pub fn clips(&self) -> usize {
+        match &self.held {
+            Held::Clips { clips, .. } => clips.raw().len(),
+            _ => 0,
+        }
+    }
+
+    pub fn shown(&self) -> Option<Arc<CopiedClip>> {
+        match &self.held {
+            Held::Clips { shown, .. } => shown.clone(),
+            _ => None,
+        }
+    }
+
+    pub fn cues(&self) -> usize {
+        match &self.held {
+            Held::Cues(cues) => cues.raw().len(),
+            _ => 0,
+        }
+    }
+
+    pub fn keys(&self) -> usize {
+        match &self.held {
+            Held::Keys(keys) => keys.raw().len(),
+            _ => 0,
+        }
+    }
+
+    pub fn automation(&self) -> Option<(&String, &CopiedLine)> {
+        match &self.held {
+            Held::Automation { track, line } => Some((track, line.raw())),
+            _ => None,
+        }
+    }
+}

@@ -1,5 +1,6 @@
-use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
+use vidcut_core::plugins::PluginInfo;
 
+use super::instance::Abi;
 #[cfg(not(target_os = "macos"))]
 use crate::error::Error;
 use crate::error::Result;
@@ -13,6 +14,7 @@ mod mac {
     use vidcut_core::model::PluginFormat;
     use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
 
+    use super::super::instance::{Abi, Planes, Ports, Setup};
     use crate::error::{Error, Result};
 
     type OSStatus = i32;
@@ -37,7 +39,6 @@ mod mac {
     const K_AUDIO_UNIT_PROP_STREAM_FORMAT: u32 = 8;
     const K_AUDIO_UNIT_PROP_MAX_FRAMES_PER_SLICE: u32 = 14;
     const K_AUDIO_UNIT_PROP_LATENCY: u32 = 12;
-    const K_AUDIO_UNIT_PROP_TAIL_TIME: u32 = 20;
     const K_AUDIO_UNIT_PROP_SET_RENDER_CALLBACK: u32 = 23;
     const K_AUDIO_FORMAT_LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
     const K_AUDIO_FORMAT_FLAG_IS_FLOAT: u32 = 1 << 0;
@@ -333,7 +334,14 @@ mod mac {
             .find(|(i, ..)| i == id)
             .map(|(_, n, v)| (n.clone(), v.clone()))
             .unwrap_or_else(|| (id.to_string(), String::new()));
-        let inst = AuInstance::open(id, 48_000.0, 2, 512)?;
+        let mut inst = AuInstance::create(id)?;
+        let setup = Setup {
+            rate: 48_000.0,
+            channels: 2,
+            max_block: 512,
+        };
+        inst.ports(&setup, setup.channels)?;
+        inst.activate(&setup)?;
         Ok(PluginInfo {
             format: PluginFormat::Au,
             id: id.to_string(),
@@ -343,7 +351,7 @@ mod mac {
             version: String::new(),
             path: PathBuf::new(),
             has_editor: false,
-            parameters: inst.parameters(),
+            parameters: inst.params(),
         })
     }
 
@@ -426,20 +434,13 @@ mod mac {
     pub(super) struct AuInstance {
         unit: AudioComponentInstance,
         input: Box<InputState>,
-        out_bufs: Vec<Vec<f32>>,
-        channels: usize,
-        sample_rate: f64,
-        max_block: usize,
+        rate: f64,
         sample_time: f64,
+        active: bool,
     }
 
     impl AuInstance {
-        pub(super) fn open(
-            id: &str,
-            sample_rate: f64,
-            channels: u16,
-            max_block: usize,
-        ) -> Result<Self> {
+        pub(super) fn create(id: &str) -> Result<Self> {
             let desc = parse_id(id)
                 .ok_or_else(|| Error::Invalid(format!("invalid Audio Unit id: {id}")))?;
             // SAFETY: locating the matching Audio Unit component.
@@ -452,10 +453,42 @@ mod mac {
             if unsafe { AudioComponentInstanceNew(comp, &mut unit) } != 0 || unit.is_null() {
                 return Err(Error::Invalid(format!("failed to create Audio Unit {id}")));
             }
-            let ch = usize::from(channels.max(1));
-            let max_block = max_block.max(64);
+            Ok(Self {
+                unit,
+                input: Box::new(InputState {
+                    channels: Vec::new(),
+                    frames: 0,
+                }),
+                rate: 0.0,
+                sample_time: 0.0,
+                active: false,
+            })
+        }
+
+        fn set_property<T>(
+            &self,
+            property: AudioUnitPropertyID,
+            scope: AudioUnitScope,
+            value: &T,
+        ) -> bool {
+            // SAFETY: handing the Audio Unit a property value of the type that it takes.
+            unsafe {
+                AudioUnitSetProperty(
+                    self.unit,
+                    property,
+                    scope,
+                    0,
+                    ptr::from_ref(value).cast(),
+                    size_of::<T>() as u32,
+                ) == 0
+            }
+        }
+    }
+
+    impl Abi for AuInstance {
+        fn ports(&mut self, setup: &Setup, channels: usize) -> Result<Ports> {
             let asbd = AudioStreamBasicDescription {
-                sample_rate,
+                sample_rate: setup.rate,
                 format_id: K_AUDIO_FORMAT_LINEAR_PCM,
                 format_flags: K_AUDIO_FORMAT_FLAG_IS_FLOAT
                     | K_AUDIO_FORMAT_FLAG_IS_PACKED
@@ -463,74 +496,65 @@ mod mac {
                 bytes_per_packet: 4,
                 frames_per_packet: 1,
                 bytes_per_frame: 4,
-                channels_per_frame: ch as u32,
+                channels_per_frame: channels as u32,
                 bits_per_channel: 32,
                 reserved: 0,
             };
-            let max_u32 = max_block as u32;
-            let mut input = Box::new(InputState {
-                channels: (0..ch).map(|_| vec![0.0f32; max_block]).collect(),
-                frames: 0,
-            });
-            let cb = AURenderCallbackStruct {
-                input_proc: render_input,
-                input_proc_ref_con: input.as_mut() as *mut InputState as *mut c_void,
-            };
-            // SAFETY: configuring Audio Unit stream format, max frames, input callback, and initializing.
-            let init_ok = unsafe {
-                let s1 = AudioUnitSetProperty(
-                    unit,
-                    K_AUDIO_UNIT_PROP_STREAM_FORMAT,
-                    K_AUDIO_UNIT_SCOPE_INPUT,
-                    0,
-                    &raw const asbd as *const c_void,
-                    size_of::<AudioStreamBasicDescription>() as u32,
-                );
-                let s2 = AudioUnitSetProperty(
-                    unit,
-                    K_AUDIO_UNIT_PROP_STREAM_FORMAT,
-                    K_AUDIO_UNIT_SCOPE_OUTPUT,
-                    0,
-                    &raw const asbd as *const c_void,
-                    size_of::<AudioStreamBasicDescription>() as u32,
-                );
-                let s3 = AudioUnitSetProperty(
-                    unit,
-                    K_AUDIO_UNIT_PROP_MAX_FRAMES_PER_SLICE,
-                    K_AUDIO_UNIT_SCOPE_GLOBAL,
-                    0,
-                    &raw const max_u32 as *const c_void,
-                    size_of::<u32>() as u32,
-                );
-                let s4 = AudioUnitSetProperty(
-                    unit,
-                    K_AUDIO_UNIT_PROP_SET_RENDER_CALLBACK,
-                    K_AUDIO_UNIT_SCOPE_INPUT,
-                    0,
-                    &raw const cb as *const c_void,
-                    size_of::<AURenderCallbackStruct>() as u32,
-                );
-                s1 == 0 && s2 == 0 && s3 == 0 && s4 == 0 && AudioUnitInitialize(unit) == 0
-            };
-            if !init_ok {
-                // SAFETY: disposing uninitialized Audio Unit on failure.
-                unsafe { AudioComponentInstanceDispose(unit) };
+            let taken = [K_AUDIO_UNIT_SCOPE_INPUT, K_AUDIO_UNIT_SCOPE_OUTPUT]
+                .into_iter()
+                .all(|scope| self.set_property(K_AUDIO_UNIT_PROP_STREAM_FORMAT, scope, &asbd));
+            if !taken {
                 return Err(Error::Invalid(format!(
-                    "Audio Unit initialize failed: {id}"
+                    "the plugin does not take {channels} channel(s)"
                 )));
             }
-            Ok(Self {
-                unit,
-                input,
-                out_bufs: (0..ch).map(|_| vec![0.0f32; max_block]).collect(),
-                channels: ch,
-                sample_rate,
-                max_block,
-                sample_time: 0.0,
+            self.input.channels = vec![vec![0.0; setup.max_block]; channels];
+            Ok(Ports {
+                inputs: vec![channels],
+                outputs: vec![channels],
             })
         }
 
-        pub(super) fn latency_samples(&self) -> u32 {
+        fn activate(&mut self, setup: &Setup) -> Result<()> {
+            self.rate = setup.rate;
+            let callback = AURenderCallbackStruct {
+                input_proc: render_input,
+                input_proc_ref_con: self.input.as_mut() as *mut InputState as *mut c_void,
+            };
+            let most = setup.max_block as u32;
+            let ready = self.set_property(
+                K_AUDIO_UNIT_PROP_MAX_FRAMES_PER_SLICE,
+                K_AUDIO_UNIT_SCOPE_GLOBAL,
+                &most,
+            ) && self.set_property(
+                K_AUDIO_UNIT_PROP_SET_RENDER_CALLBACK,
+                K_AUDIO_UNIT_SCOPE_INPUT,
+                &callback,
+            );
+            // SAFETY: initializing the configured Audio Unit.
+            if !ready || unsafe { AudioUnitInitialize(self.unit) } != 0 {
+                return Err(Error::Invalid("Audio Unit initialize failed".into()));
+            }
+            self.active = true;
+            Ok(())
+        }
+
+        fn deactivate(&mut self) {
+            if std::mem::take(&mut self.active) {
+                // SAFETY: uninitializing the initialized Audio Unit.
+                unsafe { AudioUnitUninitialize(self.unit) };
+            }
+        }
+
+        fn clear(&mut self) {
+            // SAFETY: resetting Audio Unit internal buffers.
+            unsafe {
+                let _ = AudioUnitReset(self.unit, K_AUDIO_UNIT_SCOPE_GLOBAL, 0);
+            }
+            self.sample_time = 0.0;
+        }
+
+        fn latency(&self) -> u32 {
             let mut secs = 0.0f64;
             let mut size = size_of::<f64>() as u32;
             // SAFETY: querying `kAudioUnitProperty_Latency`.
@@ -545,34 +569,13 @@ mod mac {
                 )
             };
             if ok == 0 && secs.is_finite() && secs > 0.0 {
-                (secs * self.sample_rate).round() as u32
+                (secs * self.rate).round() as u32
             } else {
                 0
             }
         }
 
-        pub(super) fn tail_samples(&self) -> u32 {
-            let mut secs = 0.0f64;
-            let mut size = size_of::<f64>() as u32;
-            // SAFETY: querying `kAudioUnitProperty_TailTime`.
-            let ok = unsafe {
-                AudioUnitGetProperty(
-                    self.unit,
-                    K_AUDIO_UNIT_PROP_TAIL_TIME,
-                    K_AUDIO_UNIT_SCOPE_GLOBAL,
-                    0,
-                    &raw mut secs as *mut c_void,
-                    &mut size,
-                )
-            };
-            if ok == 0 && secs.is_finite() && secs > 0.0 {
-                (secs * self.sample_rate).round() as u32
-            } else {
-                0
-            }
-        }
-
-        pub(super) fn parameters(&self) -> Vec<PluginParamInfo> {
+        fn params(&self) -> Vec<PluginParamInfo> {
             let mut size = 0u32;
             // SAFETY: querying parameter list byte size.
             if unsafe {
@@ -653,57 +656,49 @@ mod mac {
                 } else {
                     String::new()
                 };
-                let default = f64::from(info.default_value);
-                let display = if units.is_empty() {
-                    format!("{default:.2}")
-                } else {
-                    format!("{default:.2} {units}")
-                };
-                out.push(PluginParamInfo {
+                let mut param = PluginParamInfo {
                     id,
                     name,
                     units,
                     min: f64::from(info.min_value),
                     max: f64::from(info.max_value),
-                    default,
+                    default: f64::from(info.default_value),
                     step_count: if info.unit == 1 { 1 } else { 0 },
                     read_only: info.flags & K_PARAM_FLAG_IS_WRITABLE == 0,
                     bypass: false,
-                    display,
-                });
+                    display: String::new(),
+                };
+                param.display = self.text(&param, param.default);
+                out.push(param);
             }
             out
         }
 
-        pub(super) fn param_values(&self) -> Vec<(u32, f64, String)> {
-            self.parameters()
-                .into_iter()
-                .map(|p| {
-                    let mut v = p.default as f32;
-                    // SAFETY: reading Audio Unit parameter value.
-                    let _ = unsafe {
-                        AudioUnitGetParameter(self.unit, p.id, K_AUDIO_UNIT_SCOPE_GLOBAL, 0, &mut v)
-                    };
-                    let val = f64::from(v);
-                    let disp = if p.units.is_empty() {
-                        format!("{val:.2}")
-                    } else {
-                        format!("{val:.2} {}", p.units)
-                    };
-                    (p.id, val, disp)
-                })
-                .collect()
+        fn value(&self, id: u32) -> Option<f64> {
+            let mut value = 0.0f32;
+            // SAFETY: reading Audio Unit parameter value.
+            let ok = unsafe {
+                AudioUnitGetParameter(self.unit, id, K_AUDIO_UNIT_SCOPE_GLOBAL, 0, &mut value)
+            };
+            (ok == 0).then(|| f64::from(value))
         }
 
-        pub(super) fn set_param(&mut self, id: u32, value: f64) -> String {
+        fn text(&self, param: &PluginParamInfo, value: f64) -> String {
+            if param.units.is_empty() {
+                format!("{value:.2}")
+            } else {
+                format!("{value:.2} {}", param.units)
+            }
+        }
+
+        fn write(&mut self, id: u32, value: f64) {
             // SAFETY: setting Audio Unit parameter value on global scope.
             let _ = unsafe {
                 AudioUnitSetParameter(self.unit, id, K_AUDIO_UNIT_SCOPE_GLOBAL, 0, value as f32, 0)
             };
-            format!("{value:.2}")
         }
 
-        pub(super) fn get_state(&self) -> Vec<u8> {
+        fn state(&self) -> Vec<u8> {
             let mut plist: CFPropertyListRef = ptr::null();
             let mut size = size_of::<CFPropertyListRef>() as u32;
             // SAFETY: reading `kAudioUnitProperty_ClassInfo` plist and serializing to binary data.
@@ -743,10 +738,7 @@ mod mac {
             }
         }
 
-        pub(super) fn set_state(&mut self, bytes: &[u8]) {
-            if bytes.is_empty() {
-                return;
-            }
+        fn load(&mut self, bytes: &[u8]) {
             // SAFETY: deserializing binary plist and applying via `kAudioUnitProperty_ClassInfo`.
             unsafe {
                 let data = CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as isize);
@@ -776,72 +768,43 @@ mod mac {
             }
         }
 
-        pub(super) fn reset(&mut self) {
-            // SAFETY: resetting Audio Unit internal buffers.
+        fn process(&mut self, ins: &mut Planes, outs: &mut Planes, frames: usize) -> bool {
+            self.input.frames = frames;
+            for (to, from) in self.input.channels.iter_mut().zip(&ins.data) {
+                to[..frames].copy_from_slice(&from[..frames]);
+            }
+            let outs = &mut outs.data;
+            let list_bytes =
+                size_of::<u32>() + size_of::<u32>() + outs.len() * size_of::<AudioBuffer>();
+            let mut raw = vec![0u64; list_bytes.div_ceil(size_of::<u64>())];
+            let list_ptr = raw.as_mut_ptr() as *mut AudioBufferList;
+            let mut flags = 0u32;
+            let stamp = AudioTimeStamp {
+                sample_time: self.sample_time,
+                flags: 1,
+                ..AudioTimeStamp::default()
+            };
+            self.sample_time += frames as f64;
+            // SAFETY: `raw` is 8-byte aligned and sized for an `AudioBuffer` of each channel.
             unsafe {
-                let _ = AudioUnitReset(self.unit, K_AUDIO_UNIT_SCOPE_GLOBAL, 0);
-            }
-            self.sample_time = 0.0;
-        }
-
-        pub(super) fn process(&mut self, interleaved: &mut [f32]) {
-            let ch = self.channels;
-            if ch == 0 || interleaved.is_empty() {
-                return;
-            }
-            let total = interleaved.len() / ch;
-            let mut offset = 0;
-            while offset < total {
-                let frames = (total - offset).min(self.max_block);
-                self.input.frames = frames;
-                for c in 0..ch {
-                    for f in 0..frames {
-                        self.input.channels[c][f] = interleaved[(offset + f) * ch + c];
-                    }
-                    self.out_bufs[c][..frames].fill(0.0);
+                (*list_ptr).number_buffers = outs.len() as u32;
+                let bufs =
+                    std::slice::from_raw_parts_mut((*list_ptr).buffers.as_mut_ptr(), outs.len());
+                for (b, out) in bufs.iter_mut().zip(outs) {
+                    b.number_channels = 1;
+                    b.data_byte_size = (frames * size_of::<f32>()) as u32;
+                    b.data = out.as_mut_ptr() as *mut c_void;
                 }
-                let list_bytes =
-                    size_of::<u32>() + size_of::<u32>() + ch * size_of::<AudioBuffer>();
-                let mut raw = vec![0u64; list_bytes.div_ceil(size_of::<u64>())];
-                let list_ptr = raw.as_mut_ptr() as *mut AudioBufferList;
-                // SAFETY: `raw` is 8-byte aligned and sized for `ch` `AudioBuffer` entries.
-                unsafe {
-                    (*list_ptr).number_buffers = ch as u32;
-                    let bufs = std::slice::from_raw_parts_mut((*list_ptr).buffers.as_mut_ptr(), ch);
-                    for (c, b) in bufs.iter_mut().enumerate() {
-                        b.number_channels = 1;
-                        b.data_byte_size = (frames * size_of::<f32>()) as u32;
-                        b.data = self.out_bufs[c].as_mut_ptr() as *mut c_void;
-                    }
-                    let mut flags = 0u32;
-                    let stamp = AudioTimeStamp {
-                        sample_time: self.sample_time,
-                        flags: 1,
-                        ..AudioTimeStamp::default()
-                    };
-                    let ok =
-                        AudioUnitRender(self.unit, &mut flags, &stamp, 0, frames as u32, list_ptr);
-                    if ok == 0 {
-                        for f in 0..frames {
-                            for c in 0..ch {
-                                let s = self.out_bufs[c][f];
-                                interleaved[(offset + f) * ch + c] =
-                                    if s.is_finite() { s } else { 0.0 };
-                            }
-                        }
-                    }
-                }
-                self.sample_time += frames as f64;
-                offset += frames;
+                AudioUnitRender(self.unit, &mut flags, &stamp, 0, frames as u32, list_ptr) == 0
             }
         }
     }
 
     impl Drop for AuInstance {
         fn drop(&mut self) {
-            // SAFETY: uninitializing and disposing Audio Unit instance.
+            self.deactivate();
+            // SAFETY: disposing the uninitialized Audio Unit instance.
             unsafe {
-                let _ = AudioUnitUninitialize(self.unit);
                 let _ = AudioComponentInstanceDispose(self.unit);
             }
         }
@@ -873,126 +836,16 @@ pub(crate) fn scan_one(id: &str) -> Result<PluginInfo> {
     }
 }
 
-pub(crate) struct AuInstance {
+pub(crate) fn open(id: &str) -> Result<Box<dyn Abi>> {
     #[cfg(target_os = "macos")]
-    inner: mac::AuInstance,
-}
-
-impl AuInstance {
-    pub(crate) fn open(
-        id: &str,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        #[cfg(target_os = "macos")]
-        {
-            Ok(Self {
-                inner: mac::AuInstance::open(id, sample_rate, channels, max_block)?,
-            })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (id, sample_rate, channels, max_block);
-            Err(Error::Invalid(
-                "Audio Units are available on macOS only".into(),
-            ))
-        }
+    {
+        Ok(Box::new(mac::AuInstance::create(id)?))
     }
-
-    pub(crate) fn latency_samples(&self) -> u32 {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.latency_samples()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            0
-        }
-    }
-
-    pub(crate) fn tail_samples(&self) -> u32 {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.tail_samples()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            0
-        }
-    }
-
-    pub(crate) fn parameters(&self) -> Vec<PluginParamInfo> {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.parameters()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Vec::new()
-        }
-    }
-
-    pub(crate) fn param_values(&self) -> Vec<(u32, f64, String)> {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.param_values()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Vec::new()
-        }
-    }
-
-    pub(crate) fn set_param(&mut self, id: u32, value: f64) -> String {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.set_param(id, value)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (id, value);
-            String::new()
-        }
-    }
-
-    pub(crate) fn get_state(&self) -> Vec<u8> {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.get_state()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Vec::new()
-        }
-    }
-
-    pub(crate) fn set_state(&mut self, bytes: &[u8]) {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.set_state(bytes);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = bytes;
-        }
-    }
-
-    pub(crate) fn reset(&mut self) {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.reset();
-        }
-    }
-
-    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
-        #[cfg(target_os = "macos")]
-        {
-            self.inner.process(interleaved);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = interleaved;
-        }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = id;
+        Err(Error::Invalid(
+            "Audio Units are available on macOS only".into(),
+        ))
     }
 }

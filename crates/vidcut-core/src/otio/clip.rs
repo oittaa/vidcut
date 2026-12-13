@@ -596,7 +596,7 @@ fn changed_speed(c: &mut Clip, pace: &Pace, len: i64) {
     c.duration = len;
     paced(c, pace, c.is_block());
     let by = c.content_at(c.start) - origin;
-    crate::ops::conform::keys(c, |f| f + by, 1.0);
+    c.renumber(&Moved(by));
 }
 
 fn turned(c: &mut Clip, on: bool) {

@@ -6,6 +6,8 @@ use crate::model::{
     Node, Picture, PositionHandles, Title, TitleKind,
 };
 use crate::otio::effects::rounded;
+use crate::shared::Shared;
+use crate::time::Rational;
 use crate::validate::{GAIN, PAN};
 
 const FLAT: Handle = Handle {
@@ -409,16 +411,6 @@ pub fn reshape<R>(keys: &mut Vec<Keyframe>, change: impl FnOnce(&mut Marked) -> 
     out
 }
 
-pub fn retimed(keys: &[Keyframe], old: &Clip, new: &Clip) -> Vec<Keyframe> {
-    let mut out = keys.to_vec();
-    reshape(&mut out, |marked| {
-        for (k, _) in marked.iter_mut() {
-            k.frame = new.key_at(old.key_time(k.frame)).round() as i64;
-        }
-    });
-    out
-}
-
 fn scale_handles(k: &mut Keyframe, was: i64, ratio: &impl Fn(i64) -> f64) {
     let (before, after) = (ratio(was - 1), ratio(was + 1));
     if let Some(h) = &mut k.in_handle {
@@ -455,29 +447,8 @@ pub fn hold(keys: &mut Vec<Keyframe>, at: i64, until: i64) -> Option<usize> {
 }
 
 pub fn scaled(keys: &[Keyframe], frame: impl Fn(i64) -> i64, ratio: f64) -> Vec<Keyframe> {
-    scaled_by(keys, frame, &|_| ratio)
-}
-
-pub fn scaled_by(
-    keys: &[Keyframe],
-    frame: impl Fn(i64) -> i64,
-    ratio: &impl Fn(i64) -> f64,
-) -> Vec<Keyframe> {
-    let mut out: Vec<Keyframe> = keys
-        .iter()
-        .map(|k| {
-            let was = k.frame;
-            let mut k = Keyframe {
-                frame: frame(was),
-                ..*k
-            };
-            scale_handles(&mut k, was, ratio);
-            k
-        })
-        .collect();
-    out.sort_by_key(|k| k.frame);
-    out.dedup_by_key(|k| k.frame);
-    keep_repeats(keys, &mut out, |f| Some(frame(f)));
+    let mut out = keys.to_vec();
+    scale_channel(&mut out, None, &frame, &|_| ratio);
     out
 }
 
@@ -1145,19 +1116,6 @@ impl Picture {
         }
     }
 
-    pub fn scale_times(&mut self, conv: &impl Fn(i64) -> i64, ratio: &impl Fn(i64) -> f64) {
-        self.scale_value_times(conv, ratio);
-        for e in &mut self.effects {
-            e.scale_key_times(conv, ratio);
-        }
-        if let Some(g) = &mut self.grade {
-            g.map_key_frames(conv);
-        }
-        if let Some(s) = &mut self.input_sizing {
-            s.map_key_frames(conv);
-        }
-    }
-
     pub fn scale_value_times(&mut self, conv: &impl Fn(i64) -> i64, ratio: &impl Fn(i64) -> f64) {
         for v in PictureValue::ALL {
             for keys in lists_mut(self, v) {
@@ -1166,21 +1124,22 @@ impl Picture {
         }
     }
 
-    pub fn retimed_to(&mut self, old: &Clip, new: &Clip) {
-        for v in PictureValue::ALL {
-            for keys in lists_mut(self, v) {
-                retime_channel(keys, None, old, new);
-            }
-        }
-        for e in &mut self.effects {
-            e.retime_keys(old, new);
-        }
-        if let Some(g) = &mut self.grade {
-            g.map_key_frames(|f| new.key_at(old.key_time(f)).round() as i64);
-        }
-        if let Some(s) = &mut self.input_sizing {
-            s.map_key_frames(|f| new.key_at(old.key_time(f)).round() as i64);
-        }
+    pub fn counts_frames(&self) -> bool {
+        self.composition.is_some()
+            || self.stabilization.is_some()
+            || (self.grade.iter())
+                .flat_map(Grade::every_node)
+                .any(|d| d.tool.matte().is_some())
+    }
+
+    pub fn keep_rate(&mut self, from: Rational, to: Rational) {
+        self.rate =
+            Some(self.rate.unwrap_or(from)).filter(|rate| *rate != to && self.counts_frames());
+    }
+
+    pub fn stored(mut self) -> Option<Shared<Self>> {
+        self.rate = self.rate.filter(|_| self.counts_frames());
+        (!self.is_usual()).then(|| Shared::new(self))
     }
 
     pub fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {
@@ -1188,23 +1147,6 @@ impl Picture {
         f(self);
         if let Some(g) = held {
             self.grade = g;
-        }
-    }
-
-    pub fn retarget(&mut self, map: impl Fn(i64) -> i64) {
-        for v in PictureValue::ALL {
-            for keys in lists_mut(self, v) {
-                retarget_channel(keys, None, &map);
-            }
-        }
-        for e in &mut self.effects {
-            e.retarget_keys(&map);
-        }
-        if let Some(g) = &mut self.grade {
-            g.map_key_frames(&map);
-        }
-        if let Some(s) = &mut self.input_sizing {
-            s.map_key_frames(&map);
         }
     }
 
@@ -1551,69 +1493,6 @@ pub fn scale_channel(
     }
 }
 
-pub fn retime_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, old: &Clip, new: &Clip) {
-    let y_was = y.as_deref().cloned().unwrap_or_default();
-    if keys.is_empty() {
-        return;
-    }
-    let mapped: Vec<(i64, f64)> = keys
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            (
-                new.key_at(old.key_time(k.frame)).round() as i64,
-                y_was.get(i).copied().unwrap_or(0.0),
-            )
-        })
-        .collect();
-    let mut next = retimed(keys, old, new);
-    keep_repeats(keys, &mut next, |f| {
-        Some(new.key_at(old.key_time(f)).round() as i64)
-    });
-    if let Some(y) = y {
-        *y = next
-            .iter()
-            .map(|k| {
-                mapped
-                    .iter()
-                    .find(|(f, _)| *f == k.frame)
-                    .map(|(_, v)| *v)
-                    .unwrap_or(0.0)
-            })
-            .collect();
-    }
-    *keys = next;
-}
-
-pub fn retarget_channel(
-    keys: &mut Vec<Keyframe>,
-    y: Option<&mut Vec<f64>>,
-    map: &impl Fn(i64) -> i64,
-) {
-    let y_was = y.as_deref().cloned().unwrap_or_default();
-    let mut rows: Vec<(Keyframe, f64)> = keys
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            (
-                Keyframe {
-                    frame: map(k.frame),
-                    ..*k
-                },
-                y_was.get(i).copied().unwrap_or(0.0),
-            )
-        })
-        .collect();
-    rows.sort_by_key(|(k, _)| k.frame);
-    rows.dedup_by_key(|(k, _)| k.frame);
-    let was = std::mem::take(keys);
-    *keys = rows.iter().map(|(k, _)| *k).collect();
-    keep_repeats(&was, keys, |f| Some(map(f)));
-    if let Some(y) = y {
-        *y = rows.into_iter().map(|(_, v)| v).collect();
-    }
-}
-
 fn previewed_nodes(
     stored: &Picture,
     baseline: &Picture,
@@ -1849,7 +1728,7 @@ mod tests {
             effects: vec![e],
             ..Picture::default()
         };
-        p.retarget(|f| f + 5);
+        p.renumber(&crate::renumber::Moved(5));
         assert_eq!(p.effects[0].keys[0].keys[0].frame, 15);
     }
 

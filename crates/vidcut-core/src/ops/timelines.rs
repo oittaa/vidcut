@@ -81,10 +81,7 @@ fn own_of(base: TimelineSettings, f: &TimelineFormat) -> Result<TimelineSettings
         own.drop_frame &= fps.has_drop_frame();
     }
     if f.width.is_some() || f.height.is_some() {
-        (own.width, own.height) = crate::model::timeline_size(
-            f.width.unwrap_or(own.width),
-            f.height.unwrap_or(own.height),
-        );
+        own.set_size(f.width.unwrap_or(own.width), f.height.unwrap_or(own.height));
     }
     if let Some(d) = f.drop_frame {
         if d && !own.fps.has_drop_frame() {
@@ -614,6 +611,9 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
         cues.for_each(|c| super::conform::cue(c, r));
         super::conform::marks(&mut t.marks, r);
+        if let Some(g) = t.grade.as_mut() {
+            g.renumber(&r);
+        }
         if let Some(or) = t.offline_ref.as_mut() {
             or.offset = crate::time::rescale(or.offset, before.fps, after.fps);
         }

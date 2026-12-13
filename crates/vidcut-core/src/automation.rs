@@ -174,6 +174,25 @@ impl CopiedLine {
     pub fn params(&self) -> Vec<Param> {
         self.lines.iter().map(|l| l.param).collect()
     }
+
+    pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
+        for l in &mut self.lines {
+            retimed(&mut l.points, &frame);
+        }
+    }
+}
+
+fn retimed(points: &mut Vec<Point>, frame: &impl Fn(i64) -> i64) {
+    for k in points.iter_mut() {
+        k.frame = frame(k.frame);
+    }
+    points.dedup_by(|b, a| {
+        let same = a.frame == b.frame;
+        if same {
+            a.value = b.value;
+        }
+        same
+    });
 }
 
 /// A control of an audio track or VCA that a pass of automation recording moved.
@@ -315,17 +334,7 @@ impl Automation {
 
     pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
         for param in Param::ALL {
-            let points = self.points_mut(param);
-            for k in points.iter_mut() {
-                k.frame = frame(k.frame);
-            }
-            points.dedup_by(|b, a| {
-                let same = a.frame == b.frame;
-                if same {
-                    a.value = b.value;
-                }
-                same
-            });
+            retimed(self.points_mut(param), &frame);
         }
     }
 

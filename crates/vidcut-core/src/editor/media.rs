@@ -496,8 +496,8 @@ pub(super) fn replace_file(
 }
 
 pub(super) fn adopt_size(p: &mut Project, v: &VideoInfo) {
-    (p.settings.width, p.settings.height) = v.display_size();
-    p.settings.auto_format = false;
+    let (width, height) = crate::model::timeline_size_for(v.display_size());
+    p.settings.set_size(width, height);
 }
 
 pub(super) fn ready_retimes(env: &dyn Env, p: &Project, ids: &[String]) -> Result<()> {
@@ -583,11 +583,10 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.auto_format = false;
     }
     if set.width.is_some() || set.height.is_some() {
-        (p.settings.width, p.settings.height) = crate::model::timeline_size(
+        p.settings.set_size(
             set.width.unwrap_or(p.settings.width),
             set.height.unwrap_or(p.settings.height),
         );
-        p.settings.auto_format = false;
     }
     if let Some(sr) = set.sample_rate {
         if !(8_000..=192_000).contains(&sr) {

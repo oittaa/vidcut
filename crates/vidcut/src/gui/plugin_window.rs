@@ -1,18 +1,21 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_av::plugins::HostedPlugin;
+use vidcut_av::plugins::{EditorPoll, HostedPlugin};
 use vidcut_core::model::{AudioPlugin, Insert, PluginFormat, Project};
-use vidcut_core::plugins::{CATEGORIES, PluginCatalog, PluginInfo};
+use vidcut_core::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_core::preferences::AudioPluginPrefs;
 
 use super::inserts::CopiedEffect;
 use super::theme;
 use super::workspace::{Workspace, dim};
 use crate::gui::number::slider;
+use crate::live::Answer;
 
 const NATIVE_POLL: Duration = Duration::from_millis(50);
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -149,245 +152,206 @@ pub enum PluginTarget {
 
 enum UiCmd {
     Sync(AudioPlugin),
-    Reset { spec: AudioPlugin, title: String },
+    Reset {
+        spec: AudioPlugin,
+        native: Option<NativeAsk>,
+    },
     SetParams(Vec<(u32, f64)>),
     CaptureState(BTreeMap<u32, f64>),
-    OpenNative(String),
+    OpenNative(NativeAsk),
     CloseNative,
     Shutdown,
+}
+
+#[derive(Clone)]
+struct NativeAsk {
+    title: String,
+    wanted: Arc<AtomicBool>,
 }
 
 enum UiEvent {
     Ready {
         faulted: bool,
         has_editor: bool,
-        displays: Vec<(u32, String)>,
+        params: Vec<PluginParamInfo>,
+        values: Vec<(u32, f64, String)>,
     },
-    Displays(Vec<(u32, String)>),
+    Values(Vec<(u32, f64, String)>),
     StateCaptured {
         params: BTreeMap<u32, f64>,
         state: Option<String>,
     },
-    NativeOpened(Result<(), String>),
-    NativePoll {
-        open: bool,
+    NativeOpened(NativeAsk, bool),
+    NativeClosed(NativeAsk),
+    Edited {
         edits: Vec<(u32, f64, String)>,
         state: Option<String>,
-        faulted: bool,
     },
+}
+
+struct UiWorker {
+    info: PluginInfo,
+    format: (u32, u16),
+    host: HostedPlugin,
+    shown: Vec<PluginParamInfo>,
+    native: Option<NativeAsk>,
+    evt_tx: Sender<UiEvent>,
+    ctx: egui::Context,
+}
+
+impl UiWorker {
+    fn send(&self, event: UiEvent) -> bool {
+        self.ctx.request_repaint();
+        self.evt_tx.send(event).is_ok()
+    }
+
+    fn ready(&mut self) -> bool {
+        let values = self.host.get_params();
+        self.shown = self.host.parameters().to_vec();
+        self.send(UiEvent::Ready {
+            faulted: self.host.is_faulted(),
+            has_editor: self.host.has_editor(),
+            params: self.shown.clone(),
+            values,
+        })
+    }
+
+    fn reopen(&mut self, spec: &AudioPlugin) -> bool {
+        self.host.close_editor();
+        let (rate, channels) = self.format;
+        self.host = HostedPlugin::open_info(&self.info, spec, rate, channels, UI_BLOCK);
+        let native = self.native.take();
+        self.ready() && native.is_none_or(|ask| self.open_native(ask))
+    }
+
+    fn open_native(&mut self, ask: NativeAsk) -> bool {
+        let opened = (self.host)
+            .open_editor(&ask.title, Arc::clone(&ask.wanted))
+            .is_ok();
+        self.native = opened.then(|| ask.clone());
+        self.send(UiEvent::NativeOpened(ask, opened)) && self.tell_fault()
+    }
+
+    fn close_native(&mut self) -> bool {
+        self.native = None;
+        self.host.close_editor();
+        self.tell_fault()
+    }
+
+    fn tell_fault(&mut self) -> bool {
+        !self.host.is_faulted() || self.ready()
+    }
+
+    fn set_params(&mut self, pairs: &[(u32, f64)]) -> bool {
+        let values = self.host.set_params(pairs);
+        if self.host.parameters() != self.shown {
+            return self.ready();
+        }
+        self.send(UiEvent::Values(values))
+    }
+
+    fn poll(&mut self) -> bool {
+        let poll = self.host.poll_editor();
+        if self.host.parameters() != self.shown && !self.ready() {
+            return false;
+        }
+        if !poll.as_ref().is_some_and(|p| p.open)
+            && let Some(ask) = self.native.take()
+            && !self.send(UiEvent::NativeClosed(ask))
+        {
+            return false;
+        }
+        match poll {
+            Some(EditorPoll { edits, state, .. }) if !edits.is_empty() || state.is_some() => {
+                self.send(UiEvent::Edited { edits, state })
+            }
+            Some(_) => true,
+            None => self.tell_fault(),
+        }
+    }
+
+    fn answer(&mut self, cmd: UiCmd) -> bool {
+        match cmd {
+            UiCmd::Shutdown => false,
+            UiCmd::Sync(latest) if self.host.update(&latest) => self.ready(),
+            UiCmd::Sync(latest) => self.reopen(&latest),
+            UiCmd::Reset { spec, native } => {
+                self.native = native;
+                self.reopen(&spec)
+            }
+            UiCmd::SetParams(pairs) => self.set_params(&pairs),
+            UiCmd::CaptureState(params) => {
+                let state = self.host.get_state();
+                self.send(UiEvent::StateCaptured { params, state })
+            }
+            UiCmd::OpenNative(ask) => self.open_native(ask),
+            UiCmd::CloseNative => self.close_native(),
+        }
+    }
+
+    fn run(&mut self, cmd_rx: &Receiver<UiCmd>) {
+        let mut pending: Option<UiCmd> = None;
+        loop {
+            let cmd = if pending.is_some() {
+                pending.take()
+            } else if self.native.is_some() {
+                match cmd_rx.recv_timeout(NATIVE_POLL) {
+                    Ok(cmd) => Some(cmd),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match cmd_rx.recv() {
+                    Ok(cmd) => Some(cmd),
+                    Err(_) => break,
+                }
+            };
+            let more = match cmd {
+                Some(UiCmd::SetParams(first)) => {
+                    let mut merged: BTreeMap<u32, f64> = first.into_iter().collect();
+                    while pending.is_none()
+                        && let Ok(next) = cmd_rx.try_recv()
+                    {
+                        match next {
+                            UiCmd::SetParams(more) => merged.extend(more),
+                            other => pending = Some(other),
+                        }
+                    }
+                    self.answer(UiCmd::SetParams(merged.into_iter().collect()))
+                }
+                Some(cmd) => self.answer(cmd),
+                None => self.poll(),
+            };
+            if !more {
+                break;
+            }
+        }
+        self.host.close_editor();
+    }
 }
 
 fn run_ui_worker(
     info: PluginInfo,
-    initial: AudioPlugin,
+    initial: &AudioPlugin,
     format: (u32, u16),
-    initial_native: Option<String>,
-    cmd_rx: Receiver<UiCmd>,
+    native: Option<NativeAsk>,
+    cmd_rx: &Receiver<UiCmd>,
     evt_tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
-    let (sample_rate, channels) = format;
-    let mut host = HostedPlugin::open_info(&info, &initial, sample_rate, channels, UI_BLOCK);
-    let displays = host
-        .get_params()
-        .into_iter()
-        .map(|(id, _, text)| (id, text))
-        .collect();
-    if evt_tx
-        .send(UiEvent::Ready {
-            faulted: host.is_faulted(),
-            has_editor: host.has_editor(),
-            displays,
-        })
-        .is_err()
-    {
-        return;
+    let host = HostedPlugin::open_info(&info, initial, format.0, format.1, UI_BLOCK);
+    let mut worker = UiWorker {
+        info,
+        format,
+        host,
+        shown: Vec::new(),
+        native: None,
+        evt_tx,
+        ctx,
+    };
+    if worker.ready() && native.is_none_or(|ask| worker.open_native(ask)) {
+        worker.run(cmd_rx);
     }
-    let mut native_open = false;
-    if let Some(title) = initial_native {
-        let res = host.open_editor(&title);
-        native_open = res.is_ok();
-        if evt_tx.send(UiEvent::NativeOpened(res)).is_err() {
-            return;
-        }
-    }
-    ctx.request_repaint();
-
-    let mut pending: Option<UiCmd> = None;
-
-    loop {
-        let cmd = if let Some(next) = pending.take() {
-            Some(next)
-        } else if native_open {
-            match cmd_rx.recv_timeout(NATIVE_POLL) {
-                Ok(c) => Some(c),
-                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        } else {
-            match cmd_rx.recv() {
-                Ok(c) => Some(c),
-                Err(_) => break,
-            }
-        };
-
-        if let Some(cmd) = cmd {
-            match cmd {
-                UiCmd::Shutdown => break,
-                UiCmd::Sync(latest) => {
-                    if !host.update(&latest) {
-                        let was_native = native_open;
-                        host.close_editor();
-                        let mut fresh = HostedPlugin::open_info(
-                            &info,
-                            &latest,
-                            sample_rate,
-                            channels,
-                            UI_BLOCK,
-                        );
-                        if was_native {
-                            let title =
-                                format!("{} ({})", latest.display_name(), latest.format.label());
-                            native_open = fresh.open_editor(&title).is_ok();
-                        }
-                        host = fresh;
-                    }
-                    let displays = host
-                        .get_params()
-                        .into_iter()
-                        .map(|(id, _, text)| (id, text))
-                        .collect();
-                    if evt_tx
-                        .send(UiEvent::Ready {
-                            faulted: host.is_faulted(),
-                            has_editor: host.has_editor(),
-                            displays,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                UiCmd::Reset { spec, title } => {
-                    let was_native = native_open;
-                    host.close_editor();
-                    let mut fresh =
-                        HostedPlugin::open_info(&info, &spec, sample_rate, channels, UI_BLOCK);
-                    let displays = fresh
-                        .get_params()
-                        .into_iter()
-                        .map(|(id, _, text)| (id, text))
-                        .collect();
-                    if was_native {
-                        native_open = fresh.open_editor(&title).is_ok();
-                    }
-                    host = fresh;
-                    if evt_tx
-                        .send(UiEvent::Ready {
-                            faulted: host.is_faulted(),
-                            has_editor: host.has_editor(),
-                            displays,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                UiCmd::SetParams(first) => {
-                    let mut merged: BTreeMap<u32, f64> = first.into_iter().collect();
-                    while let Ok(next) = cmd_rx.try_recv() {
-                        match next {
-                            UiCmd::SetParams(more) => {
-                                for (id, v) in more {
-                                    merged.insert(id, v);
-                                }
-                            }
-                            other => {
-                                pending = Some(other);
-                                break;
-                            }
-                        }
-                    }
-                    let pairs: Vec<(u32, f64)> = merged.into_iter().collect();
-                    let displays = host
-                        .set_params(&pairs)
-                        .into_iter()
-                        .map(|(id, _, text)| (id, text))
-                        .collect();
-                    if evt_tx.send(UiEvent::Displays(displays)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                UiCmd::CaptureState(params) => {
-                    let raw = host.get_state();
-                    let state =
-                        (!raw.is_empty()).then(|| vidcut_core::plugins::encode_base64(&raw));
-                    if evt_tx
-                        .send(UiEvent::StateCaptured { params, state })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                UiCmd::OpenNative(title) => {
-                    let res = host.open_editor(&title);
-                    native_open = res.is_ok();
-                    if evt_tx.send(UiEvent::NativeOpened(res)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-                UiCmd::CloseNative => {
-                    host.close_editor();
-                    native_open = false;
-                }
-            }
-            continue;
-        }
-
-        if native_open {
-            match host.poll_editor() {
-                Some(poll) => {
-                    native_open = poll.open;
-                    let changed = !poll.open || !poll.edits.is_empty() || poll.state.is_some();
-                    if evt_tx
-                        .send(UiEvent::NativePoll {
-                            open: poll.open,
-                            edits: poll.edits,
-                            state: poll.state,
-                            faulted: host.is_faulted(),
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if changed {
-                        ctx.request_repaint();
-                    }
-                }
-                None => {
-                    native_open = false;
-                    if evt_tx
-                        .send(UiEvent::NativePoll {
-                            open: false,
-                            edits: Vec::new(),
-                            state: None,
-                            faulted: host.is_faulted(),
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            }
-        }
-    }
-    host.close_editor();
 }
 
 pub struct PluginDialog {
@@ -404,8 +368,10 @@ pub struct PluginDialog {
     want_native: Option<bool>,
     cmd_tx: Option<Sender<UiCmd>>,
     evt_rx: Option<Receiver<UiEvent>>,
-    displays: BTreeMap<u32, String>,
+    params: Vec<PluginParamInfo>,
+    values: BTreeMap<u32, (f64, String)>,
     search: String,
+    native: Option<NativeAsk>,
     native_open: bool,
     native_error: Option<String>,
     dragging: bool,
@@ -413,6 +379,7 @@ pub struct PluginDialog {
     dirty_params: BTreeMap<u32, f64>,
     dirty_state: Option<String>,
     last_edit: Option<Instant>,
+    sent: Vec<Answer>,
 }
 
 impl std::fmt::Debug for PluginDialog {
@@ -426,6 +393,7 @@ impl std::fmt::Debug for PluginDialog {
 
 impl Drop for PluginDialog {
     fn drop(&mut self) {
+        self.leave_native();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(UiCmd::Shutdown);
         }
@@ -468,8 +436,10 @@ impl PluginDialog {
             want_native: native,
             cmd_tx: None,
             evt_rx: None,
-            displays: BTreeMap::new(),
+            params: Vec::new(),
+            values: BTreeMap::new(),
             search: String::new(),
+            native: None,
             native_open: false,
             native_error: None,
             dragging: false,
@@ -477,28 +447,62 @@ impl PluginDialog {
             dirty_params: BTreeMap::new(),
             dirty_state: None,
             last_edit: None,
+            sent: Vec::new(),
         }
+    }
+
+    fn title(&self) -> String {
+        format!(
+            "{} ({})",
+            self.spec.display_name(),
+            self.spec.format.label()
+        )
+    }
+
+    fn leave_native(&mut self) -> bool {
+        self.native_open = false;
+        match self.native.take() {
+            Some(ask) => {
+                ask.wanted.store(false, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn asked(&self, ask: &NativeAsk) -> bool {
+        (self.native.as_ref()).is_some_and(|now| Arc::ptr_eq(&now.wanted, &ask.wanted))
+    }
+
+    fn ask_native(&mut self) -> NativeAsk {
+        let ask = NativeAsk {
+            title: self.title(),
+            wanted: Arc::new(AtomicBool::new(true)),
+        };
+        self.native = Some(ask.clone());
+        ask
     }
 
     fn set_native(&mut self, native: bool) {
         self.want_native = Some(native);
-        let Some(tx) = &self.cmd_tx else {
+        let Some(tx) = self.cmd_tx.clone() else {
             return;
         };
         self.native_error = None;
-        if native {
-            if !self.native_open {
-                let title = format!(
-                    "{} ({})",
-                    self.spec.display_name(),
-                    self.spec.format.label()
-                );
-                let _ = tx.send(UiCmd::OpenNative(title));
-            }
-        } else if self.native_open {
+        if native && self.native.is_none() {
+            let _ = tx.send(UiCmd::OpenNative(self.ask_native()));
+        } else if !native && self.leave_native() {
             let _ = tx.send(UiCmd::CloseNative);
-            self.native_open = false;
         }
+    }
+
+    fn reset_host(&mut self) {
+        let Some(tx) = self.cmd_tx.clone() else {
+            return;
+        };
+        let native = self.leave_native().then(|| self.ask_native());
+        let spec = self.spec.clone();
+        let _ = tx.send(UiCmd::Reset { spec, native });
     }
 
     fn ensure_started(&mut self, ctx: &egui::Context) {
@@ -514,8 +518,7 @@ impl PluginDialog {
         let initial = self.spec.clone();
         let rate = self.sample_rate;
         let channels = self.channels;
-        let initial_native = (self.want_native == Some(true))
-            .then(|| format!("{} ({})", initial.display_name(), initial.format.label()));
+        let native = (self.want_native == Some(true)).then(|| self.ask_native());
         let repaint = ctx.clone();
         if crate::threads::spawn(
             "vidcut-plugin-ui",
@@ -523,10 +526,10 @@ impl PluginDialog {
             move || {
                 run_ui_worker(
                     info,
-                    initial,
+                    &initial,
                     (rate, channels),
-                    initial_native,
-                    cmd_rx,
+                    native,
+                    &cmd_rx,
                     evt_tx,
                     repaint,
                 )
@@ -554,21 +557,18 @@ impl PluginDialog {
                 UiEvent::Ready {
                     faulted,
                     has_editor,
-                    displays,
+                    params,
+                    values,
                 } => {
                     self.loading = false;
                     self.faulted = faulted;
                     self.has_editor = has_editor;
-                    self.displays.clear();
-                    for (id, text) in displays {
-                        self.displays.insert(id, text);
-                    }
+                    self.params = params;
+                    self.values
+                        .retain(|id, _| self.dirty_params.contains_key(id));
+                    self.show_values(values);
                 }
-                UiEvent::Displays(list) => {
-                    for (id, text) in list {
-                        self.displays.insert(id, text);
-                    }
-                }
+                UiEvent::Values(values) => self.show_values(values),
                 UiEvent::StateCaptured { params, state } => {
                     self.pending_commit = None;
                     if let Some(s) = &state {
@@ -576,30 +576,24 @@ impl PluginDialog {
                     }
                     commits.push(self.commit_request(None, &params, state.as_deref(), false));
                 }
-                UiEvent::NativeOpened(res) => match res {
-                    Ok(()) => {
-                        self.native_open = true;
-                        self.native_error = None;
+                UiEvent::NativeOpened(ask, opened) => {
+                    if self.asked(&ask) {
+                        self.native_open = opened;
+                        self.native_error = (!opened).then(|| "Native UI Unavailable".into());
+                        if !opened {
+                            self.leave_native();
+                        }
                     }
-                    Err(_) => {
-                        self.native_open = false;
-                        self.native_error = Some("Native UI Unavailable".into());
+                }
+                UiEvent::NativeClosed(ask) => {
+                    if self.asked(&ask) {
+                        self.leave_native();
                     }
-                },
-                UiEvent::NativePoll {
-                    open,
-                    edits,
-                    state,
-                    faulted,
-                } => {
-                    self.native_open = open;
-                    if faulted {
-                        self.faulted = true;
-                        self.has_editor = false;
-                    }
+                }
+                UiEvent::Edited { edits, state } => {
                     for (id, val, disp) in edits {
                         self.spec.params.insert(id, val);
-                        self.displays.insert(id, disp);
+                        self.values.insert(id, (val, disp));
                         self.dirty_params.insert(id, val);
                         self.last_edit = Some(Instant::now());
                     }
@@ -610,6 +604,16 @@ impl PluginDialog {
                     }
                 }
             }
+        }
+    }
+
+    fn show_values(&mut self, values: Vec<(u32, f64, String)>) {
+        for (id, value, text) in values {
+            let edited = self.dirty_params.get(&id).copied().or_else(|| {
+                let pending = self.pending_commit.as_ref()?;
+                pending.get(&id).copied()
+            });
+            self.values.insert(id, (edited.unwrap_or(value), text));
         }
     }
 
@@ -656,22 +660,18 @@ impl PluginDialog {
         self.dirty_state = None;
         self.last_edit = None;
         self.pending_commit = None;
-        if let Some(tx) = &self.cmd_tx {
-            if self.spec.params.is_empty() && self.spec.state.is_none() {
-                let title = format!(
-                    "{} ({})",
-                    self.spec.display_name(),
-                    self.spec.format.label()
-                );
-                let _ = tx.send(UiCmd::Reset {
-                    spec: self.spec.clone(),
-                    title,
-                });
-            } else {
-                let _ = tx.send(UiCmd::Sync(self.spec.clone()));
-            }
+        if self.spec.params.is_empty() && self.spec.state.is_none() {
+            self.reset_host();
+        } else if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(UiCmd::Sync(self.spec.clone()));
         }
         Some(self.commit_request(None, &self.spec.params, self.spec.state.as_deref(), true))
+    }
+
+    fn sends(&mut self) -> bool {
+        let sends = !self.sent.is_empty();
+        self.sent.retain(|answer| answer.take().is_none());
+        sends
     }
 
     fn sync_from_project(&mut self, latest: &AudioPlugin) {
@@ -840,10 +840,13 @@ impl Workspace {
         }
         d.ensure_started(ctx);
         let mut commits: Vec<(&'static str, serde_json::Value)> = Vec::new();
+        let sends = d.sends();
+        if !sends {
+            d.sync_from_project(&latest);
+        }
         d.drain_events(&mut commits);
-        d.sync_from_project(&latest);
 
-        if d.loading || d.pending_commit.is_some() || d.last_edit.is_some() {
+        if d.loading || d.pending_commit.is_some() || d.last_edit.is_some() || sends {
             ctx.request_repaint_after(NATIVE_POLL);
         }
         let native_ready =
@@ -859,7 +862,7 @@ impl Workspace {
             commits.push(d.commit_request(None, &params, state.as_deref(), false));
         }
 
-        let title = format!("{} ({})", d.spec.display_name(), d.spec.format.label());
+        let title = d.title();
         let mut open = true;
         let mut toggle_on = None;
         let mut do_reset = false;
@@ -938,11 +941,10 @@ impl Workspace {
                     ui.label(RichText::new(err).color(theme::colors().error));
                 }
 
-                let params = d
-                    .info
-                    .as_ref()
-                    .map(|i| i.parameters.as_slice())
-                    .unwrap_or(&[]);
+                let params = match d.info.as_ref() {
+                    Some(info) if d.params.is_empty() => info.parameters.as_slice(),
+                    _ => d.params.as_slice(),
+                };
                 if params.len() > 8 {
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -974,8 +976,11 @@ impl Workspace {
                                 .spacing([8.0, 6.0])
                                 .show(ui, |ui| {
                                     for p in &visible {
-                                        let mut val =
-                                            d.spec.params.get(&p.id).copied().unwrap_or(p.default);
+                                        let mut val = match d.values.get(&p.id) {
+                                            Some((value, _)) => *value,
+                                            None => (d.spec.params.get(&p.id).copied())
+                                                .unwrap_or(p.default),
+                                        };
                                         let name_lbl = ui
                                             .add_sized(
                                                 [120.0, 18.0],
@@ -984,7 +989,9 @@ impl Workspace {
                                             .on_hover_text(&p.name);
                                         let _ = name_lbl;
 
-                                        let resp = if p.step_count == 1 {
+                                        let resp = if p.read_only {
+                                            ui.label("")
+                                        } else if p.step_count == 1 {
                                             let mid = (p.min + p.max) * 0.5;
                                             let mut checked = val >= mid;
                                             let r = ui.checkbox(&mut checked, "");
@@ -1008,6 +1015,9 @@ impl Workspace {
                                         if resp.changed() {
                                             d.spec.params.insert(p.id, val);
                                             d.dirty_params.insert(p.id, val);
+                                            if let Some((shown, _)) = d.values.get_mut(&p.id) {
+                                                *shown = val;
+                                            }
                                             live_edits.push((p.id, val));
                                             if p.step_count == 1
                                                 || (!resp.dragged() && !resp.drag_stopped())
@@ -1024,10 +1034,10 @@ impl Workspace {
                                         }
 
                                         let shown = d
-                                            .displays
+                                            .values
                                             .get(&p.id)
+                                            .map(|(_, text)| text.clone())
                                             .filter(|s| !s.is_empty())
-                                            .cloned()
                                             .unwrap_or_else(|| {
                                                 if p.units.is_empty() {
                                                     format!("{val:.2}")
@@ -1070,22 +1080,11 @@ impl Workspace {
             d.dirty_state = None;
             d.last_edit = None;
             d.pending_commit = None;
-            if let Some(tx) = &d.cmd_tx {
-                let _ = tx.send(UiCmd::Reset {
-                    spec: d.spec.clone(),
-                    title: title.clone(),
-                });
-            }
+            d.reset_host();
             commits.push(d.commit_request(None, &BTreeMap::new(), None, true));
         }
-        if toggle_native && let Some(tx) = &d.cmd_tx {
-            d.native_error = None;
-            if d.native_open {
-                let _ = tx.send(UiCmd::CloseNative);
-                d.native_open = false;
-            } else {
-                let _ = tx.send(UiCmd::OpenNative(title.clone()));
-            }
+        if toggle_native {
+            d.set_native(!d.native_open);
         }
         if finished_drag && !d.dirty_params.is_empty() {
             let params = std::mem::take(&mut d.dirty_params);
@@ -1094,7 +1093,7 @@ impl Workspace {
             if !d.faulted
                 && let Some(tx) = &d.cmd_tx
             {
-                d.pending_commit = Some(params.clone());
+                (d.pending_commit.get_or_insert_default()).extend(params.clone());
                 let _ = tx.send(UiCmd::CaptureState(params));
             } else {
                 commits.push(d.commit_request(None, &params, None, false));
@@ -1113,7 +1112,8 @@ impl Workspace {
             }
         }
         for (method, params) in commits {
-            self.send(method, params);
+            let params = self.linked(method, params);
+            d.sent.push(self.live.request_answered(method, params));
         }
         if open {
             self.timeline.plugin = Some(d);

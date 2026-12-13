@@ -11,6 +11,7 @@ use crate::model::{
     MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
+use crate::renumber::Moved;
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::{MOST_FRAMES, Rational, near};
 
@@ -876,7 +877,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         |t| t.id.clone(),
     );
     let mut grade = p.timeline_grade().cloned();
-    grade.iter_mut().for_each(|g| g.map_key_frames(|f| f - a));
+    grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
     let timeline = Timeline {
         id: id.clone(),
         name: name.to_string(),

@@ -56,15 +56,25 @@ impl<'a> Walk<'a> {
                 c.take_sources().for_each(|s| self.add(&s.media));
                 let stored = (p.media(&c.media).into_iter()).flat_map(|m| &m.remote_versions);
                 (c.grades())
-                    .chain(group.into_iter().flat_map(ColorGroup::grades))
-                    .chain(stored.filter_map(|v| v.grade.as_ref()))
+                    .chain(
+                        group
+                            .into_iter()
+                            .flat_map(ColorGroup::grades)
+                            .map(Copied::raw),
+                    )
+                    .chain(stored.filter_map(|v| v.raw().grade.as_ref()))
                     .for_each(|g| self.grade(g));
                 c.compound_refs().for_each(|id| self.compound(id));
             }
             Files::Played => {
                 let live = c.picture.as_ref().and_then(|x| x.grade.as_ref());
                 live.into_iter()
-                    .chain(group.into_iter().flat_map(|g| g.pre.iter().chain(&g.post)))
+                    .chain(
+                        group
+                            .into_iter()
+                            .flat_map(|g| g.pre.iter().chain(&g.post))
+                            .map(Copied::raw),
+                    )
                     .for_each(|g| self.grade(g));
                 if let Some(id) = &c.compound {
                     self.compound(id);

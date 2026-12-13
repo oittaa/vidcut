@@ -504,7 +504,10 @@ fn preview_patch_expands_for_color_group_window_follow() {
     p.color_groups.push(vidcut_core::model::ColorGroup {
         id: "cg1".into(),
         name: "Group 1".into(),
-        pre: Some(grade_following(frame, "c1")),
+        pre: Some(vidcut_core::model::Copied::new(
+            grade_following(frame, "c1"),
+            p.fps(),
+        )),
         post: None,
         versions: None,
     });

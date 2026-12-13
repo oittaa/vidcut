@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Project, Title, TrackKind};
+use crate::model::{Copied, Project, Title, TrackKind};
 use crate::ops::{self};
 use crate::request::{AutomationClear, NewTrack, Request};
 
@@ -629,22 +629,25 @@ pub(super) fn try_edit(
             } => {
                 let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
                 let copied = ops::automation::cut(p, track, *param, &pick)?;
-                json!({ "track": track, "automation": copied })
+                let mut out = copied.reply("automation");
+                out["track"] = json!(track);
+                out
             }
             Request::AutomationPaste {
                 track,
                 at,
                 param,
                 automation,
+                fps,
             } => {
-                let copied = automation.as_ref().ok_or_else(|| {
+                let copied = automation.clone().ok_or_else(|| {
                     Error::usage(
                         "automation.paste needs `automation` (the GUI pastes its clipboard)",
                     )
                 })?;
                 let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
-                let param = param.unwrap_or(copied.param);
-                let (from, to) = ops::automation::paste(p, track, at, copied, param)?;
+                let copied = Copied::sent(copied, *fps, p);
+                let (from, to) = ops::automation::paste(p, track, at, &copied, *param)?;
                 json!({ "from": from, "to": to })
             }
             Request::AutomationRecord { stop, moves } => {

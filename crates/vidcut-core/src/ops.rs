@@ -84,6 +84,7 @@ use crate::model::{
     Project, Sharpness, Speed, Subclip, Title, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
 use crate::otio::effects::{self, cut};
+use crate::renumber::{Moved, Stretched};
 use crate::request::KeyTiming;
 use follow::{Rider, Steps};
 use repace::{backward, repace};
@@ -3216,6 +3217,12 @@ pub(super) fn plain_speed_edit(
     Ok((n, format!("at {}%", Speed::percent(speed))))
 }
 
+pub fn speed_changes(p: &Project, ids: &[String]) -> Vec<String> {
+    let mut leads = repace::speed_leads(p, ids);
+    leads.retain(|id| p.clip(id).is_some_and(Clip::takes_speed));
+    leads
+}
+
 pub fn change_speed(
     p: &mut Project,
     ids: &[String],
@@ -3223,18 +3230,14 @@ pub fn change_speed(
     (fit, at): (Refit, Option<i64>),
     timing: KeyTiming,
 ) -> Result<()> {
-    for id in &linked::with_ties(p, ids) {
-        let c = p
-            .clip(id)
-            .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-        if !c.takes_speed() {
-            return Err(Error::invalid(format!(
-                "{id} has no source media: it has no speed to change"
-            )));
-        }
+    let leads = speed_changes(p, ids);
+    if let (true, Some(id)) = (leads.is_empty(), ids.first()) {
+        return Err(Error::invalid(format!(
+            "{id} has no source media: it has no speed to change"
+        )));
     }
     let edit = |_: &Project, c: &Clip| plain_speed_edit(c, speed, fit, at);
-    repace(p, ids, fit, edit, |old, new| {
+    repace(p, &leads, fit, edit, |old, new| {
         if timing == KeyTiming::Stretch && speed != 0.0 && !old.is_frozen() {
             stretch_picture_keys(old, new, speed);
         }
@@ -3264,27 +3267,12 @@ pub(super) fn stretch_clip_keys(old: &Clip, new: &mut Clip) {
     if new.duration == old.duration {
         return;
     }
-    let was = new.clone();
-    let r = new.duration as f64 / old.duration.max(1) as f64;
-    let conv = |k: i64| {
-        let t = was.start as f64 + (was.key_time(k) - was.start as f64) * r;
-        was.key_at(t).round() as i64
-    };
-    if let Some(a) = new.audio.as_mut() {
-        a.gain_keys = crate::keyframes::scaled(&a.gain_keys, conv, r);
-        a.pan_keys = crate::keyframes::scaled(&a.pan_keys, conv, r);
-    }
-    if new.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
-        let shared = new.shares_grade();
-        let mut pic = new.picture.take().expect("keyed");
-        pic.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| r));
-        new.picture = Some(pic);
-    }
-    if let Some(v) = new.versions.as_mut() {
-        for g in v.grades_mut() {
-            g.map_key_frames(conv);
-        }
-    }
+    let to = new.content_at(new.start);
+    new.renumber(&Stretched {
+        from: to,
+        to,
+        ratio: new.duration as f64 / old.duration.max(1) as f64,
+    });
 }
 
 pub(crate) fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
@@ -4314,33 +4302,8 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if let Some(m) = steady.and_then(|s| s.made.as_mut()) {
         m.first += file_by;
     }
-    if c.speed.is_some() {
-        return;
-    }
-    keys_by(c, by);
-}
-
-fn keys_by(c: &mut Clip, by: i64) {
-    let shared = c.shares_grade();
-    if let Some(picture) = c.picture.as_mut() {
-        picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
-    }
-    for g in c.kept_grades_mut() {
-        g.map_key_frames(|f| f + by);
-    }
-    if let Some(e) = c.effects.as_mut() {
-        e.from += by;
-    }
-    if let Some(a) = c.audio.as_mut() {
-        for k in &mut a.gain_keys {
-            k.frame += by;
-        }
-        for k in &mut a.pan_keys {
-            k.frame += by;
-        }
-        if let Some(e) = a.effects.as_mut() {
-            e.from += by;
-        }
+    if c.speed.is_none() {
+        c.renumber(&Moved(by));
     }
 }
 
@@ -4440,13 +4403,11 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     for k in &mut m.markers {
         k.at += by;
     }
-    let moved = (by * open.num()).div_euclid(open.den());
-    for g in m
-        .remote_versions
-        .iter_mut()
-        .filter_map(|v| v.grade.as_mut())
-    {
-        g.map_key_frames(|f| f + moved);
+    for v in &mut m.remote_versions {
+        let per = v.fps().over(rate);
+        if let Some(g) = &mut v.raw_mut().grade {
+            g.renumber(&Moved((by * per.num()).div_euclid(per.den())));
+        }
     }
     for (x, y) in &mut m.left_out {
         *x += by;

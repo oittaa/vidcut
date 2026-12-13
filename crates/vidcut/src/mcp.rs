@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use vidcut_core::model::Settings;
 use vidcut_core::request::{Client, ClientKind};
 use vidcut_core::store::Store;
-use vidcut_core::time::Rational;
 use vidcut_core::{Envelope, Error, Project, Request, Result};
 
 use crate::ipc::{self, RouteOptions};
@@ -286,22 +285,13 @@ impl State {
         let path = absolute(PathBuf::from(path));
         let create = args["create"].as_bool().unwrap_or(false);
         if create {
-            let mut settings = Settings::default();
-            if let Some(fps) = args["fps"].as_str() {
-                settings.set_fps(
-                    fps.parse::<Rational>()
-                        .map_err(|e| Error::usage(e.to_string()))?,
-                );
-                settings.auto_format = false;
-            }
-            if let Some(size) = args["size"].as_str() {
-                let (w, h) = size
-                    .split_once('x')
+            let sides = |size: &str| {
+                size.split_once('x')
                     .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                    .ok_or_else(|| Error::usage(format!("size {size:?}: expected WIDTHxHEIGHT")))?;
-                (settings.width, settings.height) = vidcut_core::model::timeline_size(w, h);
-                settings.auto_format = false;
-            }
+                    .ok_or_else(|| Error::usage(format!("size {size:?}: expected WIDTHxHEIGHT")))
+            };
+            let size = args["size"].as_str().map(sides).transpose()?;
+            let settings = Settings::with_format(args["fps"].as_str(), size)?;
             Store::create(&path, &Project::new(settings))?;
         } else {
             Store::open(&path)?;

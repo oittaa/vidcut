@@ -4,6 +4,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, ElasticWave, Project};
+use crate::renumber::Moved;
 
 pub(super) fn repace(
     p: &mut Project,
@@ -261,28 +262,7 @@ fn around(p: &Project, mut n: Clip, at: i64, how: &str) -> Result<Clip> {
 
 pub(super) fn keyed(c: &Clip, mut n: Clip, keys: impl Fn(&Clip, &mut Clip)) -> Clip {
     let start = std::mem::replace(&mut n.start, c.start);
-    let lists = n.audio.as_ref().map(|a| {
-        (
-            crate::keyframes::retimed(&a.gain_keys, c, &n),
-            crate::keyframes::retimed(&a.pan_keys, c, &n),
-        )
-    });
-    if let (Some(a), Some((gain, pan))) = (n.audio.as_mut(), lists) {
-        a.gain_keys = gain;
-        a.pan_keys = pan;
-    }
-    if n.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
-        let shared = n.shares_grade();
-        let mut pic = n.picture.take().expect("keyed");
-        pic.keeping_grade(shared, |pic| pic.retimed_to(c, &n));
-        n.picture = Some(pic);
-    }
-    if let Some(mut v) = n.versions.take() {
-        for g in v.grades_mut() {
-            g.map_key_frames(|f| n.key_at(c.key_time(f)).round() as i64);
-        }
-        n.versions = Some(v);
-    }
+    n.renumber(&Moved::between(c, &n));
     n.start = start;
     keys(c, &mut n);
     n
