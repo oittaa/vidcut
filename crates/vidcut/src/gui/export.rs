@@ -2394,9 +2394,7 @@ impl Workspace {
                 }
             },
             Otio::Choose(path, mut name) => {
-                let empty = self
-                    .project()
-                    .is_none_or(|p| p.tracks.iter().all(|t| t.clips.is_empty()));
+                let empty = self.project().is_none_or(|p| !p.tracks.has_clips());
                 let flatten = self.export.flatten;
                 let mut choice = None;
                 let modal =

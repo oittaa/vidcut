@@ -469,18 +469,7 @@ pub(super) fn replace_file(
         .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
     let frames = p.media_frames(old);
     let m = p.media.get_mut(id).expect("found above");
-    match m.proxy.as_mut() {
-        Some(proxy) if same => {
-            (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
-        }
-        Some(_) => {
-            let old = m.proxy.take().expect("a proxy");
-            if !dry_run {
-                env.remove_proxy_file(&old.path_in(&env.proxy_dir()))?;
-            }
-        }
-        None => {}
-    }
+    let proxy = m.proxy.take();
     m.path = probed.path;
     m.size = probed.size;
     m.mtime_ns = probed.mtime_ns;
@@ -489,6 +478,20 @@ pub(super) fn replace_file(
     m.fingerprint = probed.fingerprint;
     m.subtitles = probed.subtitles;
     m.font = probed.font;
+    let file = m.path.display().to_string();
+    if let Some(why) = validate::lacking(p, id) {
+        return Err(Error::invalid(format!(
+            "{file} {why}: choose another file, or remove the clip first"
+        )));
+    }
+    match proxy {
+        Some(mut proxy) if same => {
+            (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
+            p.media.get_mut(id).expect("found above").proxy = Some(proxy);
+        }
+        Some(old) if !dry_run => env.remove_proxy_file(&old.path_in(&env.proxy_dir()))?,
+        _ => {}
+    }
     if p.media(id).map(|m| p.media_frames(m)) != Some(frames) {
         forget_tape_marks(p, id);
     }

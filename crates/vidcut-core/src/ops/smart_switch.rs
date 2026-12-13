@@ -633,7 +633,7 @@ pub fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<us
             let matches_media = tracks
                 .iter()
                 .filter(|t| t.number() == n)
-                .flat_map(|t| t.clips)
+                .flat_map(TrackView::every_clip)
                 .filter_map(|ac| p.media(&ac.media))
                 .any(|m| {
                     let stem = Path::new(&m.name)
@@ -662,14 +662,14 @@ fn angle_audio_track(tracks: &Tracks, angle: usize) -> Option<TrackView<'_>> {
         .iter()
         .find(|t| t.kind == TrackKind::Audio && t.number() == angle);
     if let Some(t) = audio
-        && !t.clips.is_empty()
+        && t.has_clips()
     {
         return Some(t);
     }
     tracks
         .iter()
         .find(|t| t.kind == TrackKind::Video && t.number() == angle)
-        .filter(|t| t.clips.iter().any(|c| c.audio.is_some()))
+        .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
         .or(audio)
 }
 
@@ -776,7 +776,7 @@ fn sample_angles(
         if !track.in_mix(track.muted, Default::default(), any_solo) {
             continue;
         }
-        for ac in &track.clips {
+        for ac in track.every_clip() {
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
@@ -798,10 +798,9 @@ fn sample_angles(
                 continue;
             };
             let inner = crate::time::rescale(outer.source_at(t), host_fps, k.fps);
-            let Some(ci) = track.clip_at(inner) else {
+            let Some(ac) = track.top_at(inner) else {
                 continue;
             };
-            let ac = &track.clips[ci];
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
@@ -1209,7 +1208,7 @@ pub fn looks(
             if !track.in_mix(track.muted, Default::default(), any_solo) {
                 continue;
             }
-            for ac in &track.clips {
+            for ac in track.every_clip() {
                 if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                     continue;
                 }

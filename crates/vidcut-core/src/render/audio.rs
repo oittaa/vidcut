@@ -1137,9 +1137,8 @@ fn clip_sound<'a>(
 
 pub fn sound_of_clip(p: &Project, id: &str) -> Result<SoundMix> {
     let missing = || Error::not_found(format!("no clip {id}"));
-    let (ti, ci) = p.find_clip(id).ok_or_else(missing)?;
-    let track = p.tracks.at(ti);
-    let c = &track.clips[ci];
+    let track = p.tracks.at(p.tracks.find(id).ok_or_else(missing)?.track);
+    let c = p.any_clip(id).ok_or_else(missing)?;
     let sample = |t: i64| p.fps().frame_to_sample(t - c.start, p.settings.sample_rate);
     let mut lanes = Vec::new();
     for pass in 0..mapped_streams(p, c).map_or(1, |s| s.len()) {

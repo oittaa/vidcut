@@ -3277,11 +3277,7 @@ impl Workspace {
         } else if all || nothing {
             let (clips, cues): (Vec<String>, Vec<String>) = match self.project() {
                 Some(p) if all => (
-                    p.tracks
-                        .iter()
-                        .flat_map(|t| t.clips)
-                        .map(|c| c.id.clone())
-                        .collect(),
+                    p.tracks.low_clips().map(|c| c.id.clone()).collect(),
                     p.subtitles
                         .iter()
                         .flat_map(|t| &t.cues)

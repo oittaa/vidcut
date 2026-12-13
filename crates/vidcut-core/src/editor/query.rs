@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::analysis::{self, SilenceSettings};
 use crate::error::{Error, Result};
-use crate::model::{Clip, Marks, Media, Project, TrackKind};
+use crate::model::{Clip, Clips, Marks, Media, Project, TrackKind};
 use crate::ops::{self};
 use crate::otio;
 use crate::request::{Detect, Request};
@@ -38,7 +38,7 @@ pub fn query(
             "rev": p.rev,
             "settings": p.settings,
             "media": p.pool_media().count(),
-            "clips": p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+            "clips": p.tracks.every_clip().count(),
             "tracks": p.tracks.iter().map(|t| &t.head.id).collect::<Vec<_>>(),
             "duration": p.end(),
             "duration_tc": tc(p.end()),
@@ -140,7 +140,8 @@ pub fn query(
             let items: Vec<Value> = p
                 .tracks
                 .iter()
-                .filter_map(|t| Some((t, t.clips.get(t.clip_at(at)?)?)))
+                .flat_map(|t| t.rows().map(move |row| (t, row)))
+                .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
@@ -196,7 +197,7 @@ pub fn query(
                 .iter()
                 .map(|t| {
                     let mut v = json!({
-                        "id": t.id, "kind": t.kind, "clips": t.clips.len(),
+                        "id": t.id, "kind": t.kind, "clips": t.clip_count(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
                         "volume_db": t.volume_db, "sync_lock": t.sync_lock,
                         "auto_select": t.auto_select,
@@ -361,7 +362,7 @@ pub fn query(
                 p.tracks
                     .iter()
                     .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
                     .filter(|(_, c)| c.start < b && c.end() > a)
                     .filter_map(|(t, c)| {
                         let title = c.title.as_ref()?;
@@ -393,7 +394,7 @@ pub fn query(
                 p.tracks
                     .iter()
                     .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
                     .filter(|(_, c)| c.start < b && c.end() > a)
                     .filter_map(|(t, c)| {
                         let g = c.generator.as_ref()?;
@@ -1615,6 +1616,15 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             let mut v = json!({ "id": t.id, "kind": t.kind, "locked": t.locked, "muted": t.muted });
             v["items"] = Value::Array(items);
+            if !t.layers.is_empty() {
+                let shown = |c: &&Clip| c.end() > a && c.start < b;
+                let layer = |row: Clips<'_>| -> Vec<Value> {
+                    (row.iter().filter(shown))
+                        .map(|c| clip_json(p, c, p.media(&c.media), &t.id))
+                        .collect()
+                };
+                v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());
+            }
             if t.solo {
                 v["solo"] = json!(true);
             }

@@ -187,6 +187,7 @@ The Edit page has them (p. 1052).
   - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
   - This is the same on video tracks and on audio tracks.
   - A new audio track has the type of its inner track.
+  - vidcut: the [layers](audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889) of an inner audio track stay layers.
   - The settings of the compound clip itself are dropped:
     - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
     - Its effects, its grade and its volume.

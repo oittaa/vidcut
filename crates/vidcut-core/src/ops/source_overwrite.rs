@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Media, Project, SyncGroup, TrackKind, uncovered};
+use crate::model::{Clip, Compound, Media, Project, SyncGroup, TrackKind, TrackView, uncovered};
 
 use super::titles::default_length;
 use super::{Source, make_clip, new_sound_track, put, track_above, unlocked};
@@ -172,8 +172,7 @@ fn first_where<'a>(
     test: impl Fn(&Clip) -> bool,
 ) -> Option<&'a Clip> {
     l.p.tracks
-        .iter()
-        .flat_map(|t| t.clips)
+        .every_clip()
         .find(|c| meets(l, c, file) && test(c))
 }
 
@@ -196,12 +195,11 @@ fn by_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
             l.p.tracks
                 .iter()
                 .filter(|t| t.kind == kind)
-                .flat_map(|t| t.clips.iter().map(move |c| (t, c)));
+                .flat_map(|t| t.every_clip().map(move |c| (t, c)));
         let (track, c) = clips.find(|(_, c)| meets(l, c, file) && c.start <= at && at < c.end())?;
         let time = shown(l, c).map_or(0, |s| s.start) + at - c.start;
         track
-            .clips
-            .iter()
+            .every_clip()
             .find(|x| meets(l, x, file) && shown(l, x).is_some_and(|s| s.start <= time))
     };
     on(TrackKind::Video)
@@ -222,7 +220,7 @@ fn at_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
         l.p.tracks
             .iter()
             .filter(move |t| t.kind == kind)
-            .flat_map(|t| t.clips)
+            .flat_map(TrackView::every_clip)
             .filter(move |c| c.start <= at && at < c.end())
     };
     let met = |kind: TrackKind| here(kind).find(|c| meets(l, c, file));
@@ -268,7 +266,7 @@ pub fn source_overwrite(
         ),
         _ => None,
     };
-    if p.tracks.iter().all(|t| t.clips.is_empty()) {
+    if !p.tracks.has_clips() {
         return Err(Error::invalid("The timeline is empty"));
     }
     let group = match (by_group, m, k) {

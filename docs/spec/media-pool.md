@@ -430,6 +430,7 @@
   - Its clips are red on the timeline (pp. 509, 530), and the viewer shows Media Offline.
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
+  - vidcut: a file is refused when a clip on any timeline uses a picture, a sound or frames that the file does not have. The message names the clip and its timeline.
   - The new file can have the same name as the old one. All pictures and sound then come from the new file.
   - vidcut checks each file that it finds (deviation X1).
 - **Mattes** (pp. 373–375, 3421):

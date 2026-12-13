@@ -101,7 +101,7 @@ pub fn strip_at<'a>(
     };
     let mut clips: Vec<_> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+        .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(_, c)| !c.is_generator() && meets(c))
         .collect();
     clips.sort_by_key(|(t, c)| (c.start, c.end(), t.number()));
@@ -341,7 +341,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     let from_open_tl = from.checked_out_timeline();
     let from_open_k = from.checked_out_compound();
     let mut collect = |tracks: &Tracks| {
-        for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+        for c in tracks.every_clip() {
             if c.rendered {
                 rendered.insert(c.id.clone());
             }
@@ -419,7 +419,7 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         .collect();
     if !changed_groups.is_empty() {
         for (held, tracks) in edited::tracks(after) {
-            let clips = tracks.iter().flat_map(|t| t.clips);
+            let clips = tracks.every_clip();
             let grouped = clips.filter(|c| {
                 let group = c.color_group.as_ref();
                 group.is_some_and(|g| changed_groups.contains(g))

@@ -348,6 +348,14 @@ impl<'a> TrackView<'a> {
         self.rows().flatten()
     }
 
+    pub fn clip_count(self) -> usize {
+        self.rows().map(|r| r.len()).sum()
+    }
+
+    pub fn has_clips(self) -> bool {
+        self.rows().any(|r| !r.is_empty())
+    }
+
     pub fn playing(self) -> impl Iterator<Item = &'a Clip> {
         let on = self.kind == super::TrackKind::Audio || self.video_enabled;
         self.every_clip().filter(move |c| on && c.enabled)
@@ -359,6 +367,10 @@ impl<'a> TrackView<'a> {
 
     pub fn clip_at(&self, t: i64) -> Option<usize> {
         self.clips.covering(t)
+    }
+
+    pub fn top_at(self, t: i64) -> Option<&'a Clip> {
+        self.rows().rev().find_map(|row| row.under(t))
     }
 
     pub fn clip(&self, id: &str) -> Option<&'a Clip> {
@@ -439,6 +451,18 @@ impl Tracks {
         &self,
     ) -> impl DoubleEndedIterator<Item = TrackView<'_>> + ExactSizeIterator + Clone {
         self.heads.iter().map(|h| self.view(h))
+    }
+
+    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+        self.iter().flat_map(TrackView::every_clip)
+    }
+
+    pub fn low_clips(&self) -> impl Iterator<Item = &Clip> {
+        self.iter().flat_map(|t| t.clips.iter())
+    }
+
+    pub fn has_clips(&self) -> bool {
+        self.iter().any(TrackView::has_clips)
     }
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
@@ -550,6 +574,10 @@ impl Tracks {
 
     pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
         self.table.compound_ends()
+    }
+
+    pub(crate) fn compounds_held(&self) -> impl Iterator<Item = &str> {
+        self.compound_ends().into_iter().map(|(id, _)| id)
     }
 
     pub(crate) fn content_mut(&mut self, track: usize, clip: usize) -> Inside<'_> {
@@ -699,7 +727,7 @@ impl Tracks {
         mut change: impl FnMut(&mut Clip),
     ) {
         for track in 0..self.len() {
-            self.clips_mut(track).each(&mut pick, &mut change);
+            self.track_mut(track).each_clip(&mut pick, &mut change);
         }
     }
 
@@ -773,6 +801,22 @@ impl TrackMut<'_> {
 
     pub fn clips(&mut self) -> RowMut<'_> {
         self.row(0)
+    }
+
+    pub fn each_clip(
+        &mut self,
+        mut pick: impl FnMut(&Clip) -> bool,
+        mut change: impl FnMut(&mut Clip),
+    ) {
+        for layer in 0..=self.head.layers.len() {
+            self.row(layer).each(&mut pick, &mut change);
+        }
+    }
+
+    pub fn retain_clips(&mut self, mut keep: impl FnMut(&Clip) -> bool) {
+        for layer in 0..=self.head.layers.len() {
+            self.row(layer).retain(&mut keep);
+        }
     }
 
     pub fn set_head(&mut self, head: Track) {

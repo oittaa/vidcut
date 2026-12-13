@@ -65,6 +65,7 @@ use serde_json::json;
 pub use source_overwrite::{
     Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
 };
+pub(crate) use tracks::retain_tracks;
 pub use tracks::{
     TrackProps, add_track, denoise_latency_samples, last_of_kind, move_track, remove_track,
     set_track, track_latency_samples,
@@ -1896,9 +1897,14 @@ fn take_out(
 }
 
 pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
-    let next = t.clips.partition_point(|c| c.start <= f);
-    let prev = next.checked_sub(1).map_or(0, |i| t.clips[i].end());
-    (prev <= f.max(0)).then_some((prev, t.clips.get(next)?.start))
+    let beside = t.rows().map(|row| {
+        let next = row.partition_point(|c| c.start <= f);
+        let prev = next.checked_sub(1).map_or(0, |i| row[i].end());
+        (prev, row.get(next).map(|c| c.start))
+    });
+    let (prev, next): (Vec<i64>, Vec<Option<i64>>) = beside.unzip();
+    let prev = prev.into_iter().max().unwrap_or(0);
+    (prev <= f.max(0)).then_some((prev, next.into_iter().flatten().min()?))
 }
 
 pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
@@ -1906,7 +1912,8 @@ pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
         p.tracks
             .iter()
             .filter(|t| !auto_select || t.auto_select)
-            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+            .flat_map(TrackView::every_clip)
+            .map(|c| (c.start, c.end()))
             .collect(),
     );
     let mut gaps = Vec::new();
@@ -1930,7 +1937,7 @@ pub fn mark_clip_span_on(tracks: &Tracks, at: i64, auto_select: bool) -> Option<
     });
     tracks
         .iter()
-        .find_map(|t| t.clip_at(at).map(|i| (t.clips[i].start, t.clips[i].end())))
+        .find_map(|t| t.top_at(at).map(|c| (c.start, c.end())))
         .or_else(|| tracks.iter().find_map(|t| gap_at(*t, at)))
 }
 
@@ -1969,8 +1976,8 @@ pub fn mark_clip_timeline(
 
 pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
     let filled = merged(
-        (p.tracks.iter())
-            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+        (p.tracks.every_clip())
+            .map(|c| (c.start, c.end()))
             .collect(),
     );
     let gaps: Vec<(i64, i64)> = filled.windows(2).map(|w| (w[0].1, w[1].0)).collect();
@@ -1978,8 +1985,7 @@ pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
         return Err(Error::invalid("the timeline has no gap between its clips"));
     }
     let first = gaps[0].1;
-    let moves = (p.tracks.iter())
-        .any(|t| !t.locked && t.sync_lock && t.clips.last().is_some_and(|c| c.end() > first));
+    let moves = (p.tracks.iter()).any(|t| !t.locked && t.sync_lock && t.end() > first);
     if !moves {
         return Err(Error::invalid(
             "no unlocked track with Sync Lock on has clips after a gap",
@@ -4341,7 +4347,7 @@ pub fn is_date(text: &str) -> bool {
 }
 
 fn clip_outside(tracks: &Tracks, media: &str, part: (f64, f64)) -> Option<String> {
-    for c in tracks.iter().flat_map(|t| t.clips) {
+    for c in tracks.every_clip() {
         if c.media == media {
             let (lo, hi) = c.shown();
             let (lo, hi) = (lo as f64 + c.phase, hi as f64 + c.phase);

@@ -390,7 +390,7 @@ impl Live {
                     .tracks
                     .iter()
                     .filter(|t| p.audible(*t, solo))
-                    .flat_map(|t| t.clips)
+                    .flat_map(vidcut_core::model::TrackView::every_clip)
                     .filter(|c| {
                         spans
                             .iter()
@@ -404,7 +404,8 @@ impl Live {
         };
         let mut needed = Vec::new();
         for r in &clips {
-            let Some(c) = resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(&id)) else {
+            let found = || resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(&id));
+            let Some(c) = p.any_clip(r).or_else(found) else {
                 continue;
             };
             if sound {

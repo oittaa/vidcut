@@ -984,7 +984,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     #[derive(PartialEq)]
     enum Named<'a> {
         Media(&'a Media),
-        Clip(&'a str, &'a Clip),
+        Clip(&'a str, usize, &'a Clip),
         Marker(&'a crate::model::Marker),
         Cue(&'a str, &'a crate::model::Cue),
         Group(&'a crate::model::SyncGroup),
@@ -1015,9 +1015,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         skip: &DiffSkip<'_>,
         clips: impl Iterator<Item = Spot<'a>>,
     ) -> HashMap<&'a str, Named<'a>> {
-        let low = clips.filter(|c| c.layer == 0);
-        let mut m: HashMap<&'a str, Named<'a>> = low
-            .map(|c| (c.clip.id.as_str(), Named::Clip(c.track, c.clip)))
+        let mut m: HashMap<&'a str, Named<'a>> = clips
+            .map(|c| (c.clip.id.as_str(), Named::Clip(c.track, c.layer, c.clip)))
             .collect();
         if !skip.media {
             for media in &p.media {
