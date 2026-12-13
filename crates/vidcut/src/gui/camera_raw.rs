@@ -1,18 +1,19 @@
 use eframe::egui;
 use vidcut_core::camera_raw::{
     BRAW_BLACK_LEVEL_RANGE, BRAW_CONTRAST_RANGE, BRAW_MIDPOINT_RANGE, BRAW_ROLLOFF_RANGE,
-    BRAW_SATURATION_RANGE, BRAW_WHITE_LEVEL_RANGE, BrawColorSpace, BrawGamma, BrawLutSource,
-    BrawSettings, CinemaDngSettings, ClipCameraRaw, ClipDecodeQuality, ClipDecodeUsing,
-    DNG_SHARPNESS_RANGE, DNG_SLIDER_RANGE, DngColorSpace, DngGamma, EXPOSURE_RANGE, KELVIN_RANGE,
-    ProjectCameraRaw, ProjectDecodeUsing, RawColorScience, RawDecodeQuality, RawFormat, RawInfo,
-    ResolvedCameraRaw, ResolvedRawParams, TINT_RANGE, WhiteBalancePreset,
+    BRAW_SATURATION_RANGE, BRAW_WHITE_LEVEL_RANGE, BrawChange, BrawColorSpace, BrawGamma,
+    BrawLutSource, BrawSettings, CinemaDngChange, CinemaDngSettings, ClipCameraRaw,
+    ClipDecodeQuality, ClipDecodeUsing, ClipRawChange, DNG_SHARPNESS_RANGE, DNG_SLIDER_RANGE,
+    DngColorSpace, DngGamma, EXPOSURE_RANGE, KELVIN_RANGE, ProjectCameraRaw, ProjectDecodeUsing,
+    RawColorScience, RawDecodeQuality, RawFormat, RawInfo, ResolvedCameraRaw, ResolvedRawParams,
+    TINT_RANGE, WhiteBalancePreset,
 };
 
 use super::dialog;
 
 #[derive(Default)]
 pub(super) struct ClipRawAction {
-    pub(super) changed: Option<ClipCameraRaw>,
+    pub(super) changed: Option<ClipRawChange>,
     pub(super) reset: bool,
     pub(super) save_sidecar: bool,
     pub(super) reload_sidecar: bool,
@@ -67,10 +68,10 @@ pub(super) fn project_controls(
             let editable = d.decode_using == ProjectDecodeUsing::Project;
             if editable {
                 ui.add_space(4.0);
-                let _ = dng_fields(
+                let edits = dng_fields(
                     ui,
                     "proj-dng",
-                    &mut d.settings,
+                    d.settings.clone().balanced(None),
                     true,
                     Some((
                         &mut d.exposure_from_metadata,
@@ -78,6 +79,9 @@ pub(super) fn project_controls(
                         &mut d.tint_from_metadata,
                     )),
                 );
+                if let Some(edits) = edits {
+                    let _ = d.settings.change(&edits, None);
+                }
             }
         }
         RawFormat::BlackmagicRaw => {
@@ -112,10 +116,10 @@ pub(super) fn project_controls(
             let editable = b.decode_using == ProjectDecodeUsing::Project;
             if editable {
                 ui.add_space(4.0);
-                let _ = braw_fields(
+                let edits = braw_fields(
                     ui,
                     "proj-braw",
-                    &mut b.settings,
+                    b.settings.clone().balanced(None),
                     &[],
                     true,
                     Some((
@@ -124,6 +128,9 @@ pub(super) fn project_controls(
                         &mut b.tint_from_metadata,
                     )),
                 );
+                if let Some(edits) = edits {
+                    let _ = b.settings.change(&edits, None);
+                }
             }
         }
     }
@@ -138,8 +145,8 @@ pub(super) fn clip_controls(
     show_actions: bool,
 ) -> ClipRawAction {
     let mut action = ClipRawAction::default();
-    let mut state = clip.cloned().unwrap_or_default();
-    let before = state.clone();
+    let now = clip.cloned().unwrap_or_default();
+    let mut edits = ClipRawChange::default();
     let resolved = ResolvedCameraRaw::resolve(project, clip, info, false);
 
     ui.horizontal(|ui| {
@@ -175,74 +182,56 @@ pub(super) fn clip_controls(
                 RawFormat::CinemaDng => ClipDecodeQuality::DNG_ALL.as_slice(),
                 RawFormat::BlackmagicRaw => ClipDecodeQuality::BRAW_ALL.as_slice(),
             };
+            let mut quality = now.decode_quality;
             egui::ComboBox::from_id_salt((salt, "quality"))
-                .selected_text(state.decode_quality.title())
+                .selected_text(quality.title())
                 .show_ui(ui, |ui| {
                     for &q in qualities {
-                        ui.selectable_value(&mut state.decode_quality, q, q.title());
+                        ui.selectable_value(&mut quality, q, q.title());
                     }
                 });
+            edits.decode_quality = (quality != now.decode_quality).then_some(quality);
             ui.end_row();
 
             ui.label("Decode Using");
-            let prev_using = state.decode_using;
+            let mut using = now.decode_using;
             egui::ComboBox::from_id_salt((salt, "using"))
-                .selected_text(state.decode_using.title(info.format))
+                .selected_text(using.title(info.format))
                 .show_ui(ui, |ui| {
                     for u in ClipDecodeUsing::ALL {
-                        ui.selectable_value(&mut state.decode_using, u, u.title(info.format));
+                        ui.selectable_value(&mut using, u, u.title(info.format));
                     }
                 });
-            if state.decode_using == ClipDecodeUsing::Clip && prev_using != ClipDecodeUsing::Clip {
-                match &resolved.params {
-                    ResolvedRawParams::CinemaDng(s) => {
-                        state.cinema_dng.get_or_insert_with(|| s.clone());
-                    }
-                    ResolvedRawParams::BlackmagicRaw(s) => {
-                        state.blackmagic_raw.get_or_insert_with(|| s.clone());
-                    }
-                }
-            }
+            edits.decode_using = (using != now.decode_using).then_some(using);
             ui.end_row();
         });
 
     ui.add_space(4.0);
-    let editable = state.decode_using == ClipDecodeUsing::Clip;
+    let editable = now.decode_using == ClipDecodeUsing::Clip;
     match resolved.params {
-        ResolvedRawParams::CinemaDng(mut shown) => {
-            if editable {
-                shown = state.cinema_dng.clone().unwrap_or(shown);
-            }
-            let edited = dng_fields(ui, salt, &mut shown, editable, None);
-            if editable && edited {
-                state.cinema_dng = Some(shown);
-            }
+        ResolvedRawParams::CinemaDng(shown) => {
+            let edited = dng_fields(ui, salt, shown, editable, None);
+            edits.cinema_dng = edited.filter(|_| editable);
         }
-        ResolvedRawParams::BlackmagicRaw(mut shown) => {
-            if editable {
-                shown = state.blackmagic_raw.clone().unwrap_or(shown);
-            }
-            let edited = braw_fields(ui, salt, &mut shown, &info.iso_list, editable, None);
-            if editable && edited {
-                state.blackmagic_raw = Some(shown);
-            }
+        ResolvedRawParams::BlackmagicRaw(shown) => {
+            let edited = braw_fields(ui, salt, shown, &info.iso_list, editable, None);
+            edits.blackmagic_raw = edited.filter(|_| editable);
         }
     }
 
-    if state != before {
-        action.changed = Some(state);
-    }
+    action.changed = (edits != ClipRawChange::default()).then_some(edits);
     action
 }
 
 fn dng_fields(
     ui: &mut egui::Ui,
     salt: &str,
-    s: &mut CinemaDngSettings,
+    shown: CinemaDngSettings,
     editable: bool,
     meta: Option<MetaFlags<'_>>,
-) -> bool {
-    let before = s.clone();
+) -> Option<CinemaDngChange> {
+    let mut edited = shown.clone();
+    let s = &mut edited;
     let mut meta = meta;
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new(ui.scope_id().with((salt, "dng-grid")))
@@ -264,14 +253,7 @@ fn dng_fields(
                     .selected_text(s.white_balance.title())
                     .show_ui(ui, |ui| {
                         for wb in WhiteBalancePreset::ALL {
-                            if ui
-                                .selectable_value(&mut s.white_balance, wb, wb.title())
-                                .changed()
-                                && let Some((k, t)) = wb.kelvin_tint(RawFormat::CinemaDng)
-                            {
-                                s.color_temp = k;
-                                s.tint = t;
-                            }
+                            ui.selectable_value(&mut s.white_balance, wb, wb.title());
                         }
                     });
                 ui.end_row();
@@ -315,19 +297,14 @@ fn dng_fields(
                 ui.label("Color Temp");
                 ui.horizontal(|ui| {
                     let from_meta = meta.as_ref().is_some_and(|m| *m.1);
-                    if ui
-                        .add_enabled(
-                            !from_meta,
-                            egui::DragValue::new(&mut s.color_temp)
-                                .range(KELVIN_RANGE)
-                                .speed(25.0)
-                                .fixed_decimals(0)
-                                .suffix(" K"),
-                        )
-                        .changed()
-                    {
-                        s.white_balance = WhiteBalancePreset::Custom;
-                    }
+                    ui.add_enabled(
+                        !from_meta,
+                        egui::DragValue::new(&mut s.color_temp)
+                            .range(KELVIN_RANGE)
+                            .speed(25.0)
+                            .fixed_decimals(0)
+                            .suffix(" K"),
+                    );
                     if let Some((_, flag, _)) = meta.as_mut() {
                         ui.checkbox(flag, "Use Camera Metadata");
                     }
@@ -337,18 +314,13 @@ fn dng_fields(
                 ui.label("Tint");
                 ui.horizontal(|ui| {
                     let from_meta = meta.as_ref().is_some_and(|m| *m.2);
-                    if ui
-                        .add_enabled(
-                            !from_meta,
-                            egui::DragValue::new(&mut s.tint)
-                                .range(TINT_RANGE)
-                                .speed(0.5)
-                                .fixed_decimals(1),
-                        )
-                        .changed()
-                    {
-                        s.white_balance = WhiteBalancePreset::Custom;
-                    }
+                    ui.add_enabled(
+                        !from_meta,
+                        egui::DragValue::new(&mut s.tint)
+                            .range(TINT_RANGE)
+                            .speed(0.5)
+                            .fixed_decimals(1),
+                    );
                     if let Some((_, _, flag)) = meta.as_mut() {
                         ui.checkbox(flag, "Use Camera Metadata");
                     }
@@ -387,18 +359,19 @@ fn dng_fields(
                 slider_row(ui, "Contrast", &mut s.contrast, DNG_SLIDER_RANGE, 0.5);
             });
     });
-    *s != before
+    edited.edits_since(&shown)
 }
 
 fn braw_fields(
     ui: &mut egui::Ui,
     salt: &str,
-    s: &mut BrawSettings,
+    shown: BrawSettings,
     iso_list: &[u32],
     editable: bool,
     meta: Option<MetaFlags<'_>>,
-) -> bool {
-    let before = s.clone();
+) -> Option<BrawChange> {
+    let mut edited = shown.clone();
+    let s = &mut edited;
     let mut meta = meta;
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new(ui.scope_id().with((salt, "braw-grid")))
@@ -420,14 +393,7 @@ fn braw_fields(
                     .selected_text(s.white_balance.title())
                     .show_ui(ui, |ui| {
                         for wb in WhiteBalancePreset::ALL {
-                            if ui
-                                .selectable_value(&mut s.white_balance, wb, wb.title())
-                                .changed()
-                                && let Some((k, t)) = wb.kelvin_tint(RawFormat::BlackmagicRaw)
-                            {
-                                s.color_temp = k;
-                                s.tint = t;
-                            }
+                            ui.selectable_value(&mut s.white_balance, wb, wb.title());
                         }
                     });
                 ui.end_row();
@@ -490,19 +456,14 @@ fn braw_fields(
                 ui.label("Color Temp");
                 ui.horizontal(|ui| {
                     let from_meta = meta.as_ref().is_some_and(|m| *m.1);
-                    if ui
-                        .add_enabled(
-                            !from_meta,
-                            egui::DragValue::new(&mut s.color_temp)
-                                .range(KELVIN_RANGE)
-                                .speed(25.0)
-                                .fixed_decimals(0)
-                                .suffix(" K"),
-                        )
-                        .changed()
-                    {
-                        s.white_balance = WhiteBalancePreset::Custom;
-                    }
+                    ui.add_enabled(
+                        !from_meta,
+                        egui::DragValue::new(&mut s.color_temp)
+                            .range(KELVIN_RANGE)
+                            .speed(25.0)
+                            .fixed_decimals(0)
+                            .suffix(" K"),
+                    );
                     if let Some((_, flag, _)) = meta.as_mut() {
                         ui.checkbox(flag, "Use Camera Metadata");
                     }
@@ -512,18 +473,13 @@ fn braw_fields(
                 ui.label("Tint");
                 ui.horizontal(|ui| {
                     let from_meta = meta.as_ref().is_some_and(|m| *m.2);
-                    if ui
-                        .add_enabled(
-                            !from_meta,
-                            egui::DragValue::new(&mut s.tint)
-                                .range(TINT_RANGE)
-                                .speed(0.5)
-                                .fixed_decimals(1),
-                        )
-                        .changed()
-                    {
-                        s.white_balance = WhiteBalancePreset::Custom;
-                    }
+                    ui.add_enabled(
+                        !from_meta,
+                        egui::DragValue::new(&mut s.tint)
+                            .range(TINT_RANGE)
+                            .speed(0.5)
+                            .fixed_decimals(1),
+                    );
                     if let Some((_, _, flag)) = meta.as_mut() {
                         ui.checkbox(flag, "Use Camera Metadata");
                     }
@@ -595,7 +551,7 @@ fn braw_fields(
                 }
             });
     });
-    *s != before
+    edited.edits_since(&shown)
 }
 
 fn slider_row(

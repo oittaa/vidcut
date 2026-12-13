@@ -1135,7 +1135,7 @@ fn changes(now: &Format, was: &Format) -> Value {
         set.insert("remote_versions".into(), json!(now.remote_versions));
     }
     if now.camera_raw != was.camera_raw {
-        set.insert("camera_raw".into(), json!(now.camera_raw));
+        set.insert("camera_raw".into(), json!(now.camera_raw.whole()));
     }
     Value::Object(set)
 }

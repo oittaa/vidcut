@@ -712,8 +712,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         crate::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
     }
     if let Some(raw) = &set.camera_raw {
-        raw.validate()?;
-        p.settings.camera_raw = (**raw).clone();
+        p.settings.camera_raw.change(raw)?;
     }
     Ok(())
 }
@@ -792,14 +791,15 @@ pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
 pub(super) fn raw_set_clip(
     p: &mut Project,
     id: &str,
-    raw: &crate::camera_raw::ClipCameraRaw,
+    edits: &crate::camera_raw::ClipRawChange,
 ) -> Result<()> {
-    let format = clip_raw_media(p, id)?.2.format;
-    raw.validate(format)?;
+    let (clip, _, info) = clip_raw_media(p, id)?;
+    let mut raw = clip.camera_raw.clone().unwrap_or_default();
+    raw.change(edits, &p.settings.camera_raw, info)?;
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then(|| raw.clone());
+    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then_some(raw);
     Ok(())
 }
 

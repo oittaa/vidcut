@@ -4549,13 +4549,14 @@ pub enum Request {
     },
     /// Change the Camera Raw settings of RAW clips: decode quality, decode
     /// mode (`project`, `camera_metadata`, `clip` or `format_default`) and
-    /// format-specific development parameters.
+    /// format-specific development parameters. Each value that is left out
+    /// stays. Development parameters set the decode mode to `clip`.
     #[serde(rename = "raw.set")]
     RawSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clips: Option<OneOrMany<ClipRef>>,
         #[serde(flatten)]
-        raw: Box<crate::camera_raw::ClipCameraRaw>,
+        raw: Box<crate::camera_raw::ClipRawChange>,
     },
     /// Reset the Camera Raw settings of RAW clips back to Project defaults.
     #[serde(rename = "raw.reset")]

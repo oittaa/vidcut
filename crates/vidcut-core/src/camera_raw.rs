@@ -609,67 +609,175 @@ impl BrawLutSource {
     }
 }
 
-/// CinemaDNG Camera Raw development parameters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct CinemaDngSettings {
-    /// Color science generation (`camera_metadata` or `gen4`).
-    #[serde(skip_serializing_if = "RawColorScience::is_camera_metadata")]
-    pub color_science: RawColorScience,
-    /// White balance preset (`as_shot` by default).
-    #[serde(skip_serializing_if = "WhiteBalancePreset::is_as_shot")]
-    pub white_balance: WhiteBalancePreset,
-    /// Output color space (`rec709` by default).
-    #[serde(skip_serializing_if = "DngColorSpace::is_rec709")]
-    pub color_space: DngColorSpace,
-    /// Output gamma curve (`rec709` by default).
-    #[serde(skip_serializing_if = "DngGamma::is_rec709")]
-    pub gamma: DngGamma,
-    /// Reconstruct clipped highlights from unclipped color channels.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub highlight_recovery: bool,
-    /// Apply the camera profile's tone curve before output gamma.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub apply_pre_tone_curve: bool,
-    /// Apply soft highlight rolloff when `apply_pre_tone_curve` is off.
-    #[serde(default = "is_true", skip_serializing_if = "is_on")]
-    pub apply_soft_clip: bool,
-    /// Sharpening strength, from 0 to 100. Default 20.
-    #[serde(skip_serializing_if = "is_default_sharpness")]
-    pub sharpness: f64,
-    /// Highlight recovery/compression slider, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub highlights: f64,
-    /// Shadow lift/crush slider, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub shadows: f64,
-    /// Low-saturation vibrance boost, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub color_boost: f64,
-    /// Overall color saturation, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub saturation: f64,
-    /// Local midtone contrast, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub midtone_detail: f64,
-    /// Black level lift, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub lift: f64,
-    /// Highlight gain, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub gain: f64,
-    /// S-curve contrast around 50%, from -100 to 100. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub contrast: f64,
-    /// Exposure offset in stops, from -5 to 5. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub exposure: f64,
-    /// Correlated color temperature in Kelvin, from 2000 to 50000. Default 6500.
-    #[serde(skip_serializing_if = "is_default_dng_kelvin")]
-    pub color_temp: f64,
-    /// Green-magenta white balance tint, from -150 to 150. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub tint: f64,
+macro_rules! development {
+    (
+        $(#[doc = $about:literal])+
+        $format:ident $settings:ident,
+        $(#[doc = $about_change:literal])+
+        $change:ident {
+            $(
+                $(#[doc = $doc:literal])+
+                #[serde($($serde:tt)+)]
+                $field:ident: $ty:ty,
+            )+
+        }
+    ) => {
+        $(#[doc = $about])+
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $settings {
+            $(
+                $(#[doc = $doc])+
+                #[serde($($serde)+)]
+                pub $field: $ty,
+            )+
+        }
+
+        $(#[doc = $about_change])+
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $change {
+            $(
+                $(#[doc = $doc])+
+                #[serde(
+                    deserialize_with = "crate::request::given",
+                    skip_serializing_if = "Option::is_none"
+                )]
+                pub $field: Option<$ty>,
+            )+
+        }
+
+        impl $settings {
+            pub fn is_default(&self) -> bool {
+                *self == Self::default()
+            }
+
+            pub fn edits_since(&self, was: &Self) -> Option<$change> {
+                (self != was).then(|| $change {
+                    $($field: (self.$field != was.$field).then(|| self.$field.clone()),)+
+                })
+            }
+
+            fn whole(&self) -> $change {
+                let custom = self.white_balance == WhiteBalancePreset::Custom;
+                let whole = $change {
+                    $($field: Some(self.$field.clone()),)+
+                };
+                $change {
+                    color_temp: whole.color_temp.filter(|_| custom),
+                    tint: whole.tint.filter(|_| custom),
+                    ..whole
+                }
+            }
+
+            pub fn balanced(mut self, as_shot: Option<(f64, f64)>) -> Self {
+                let of_preset = match self.white_balance {
+                    WhiteBalancePreset::AsShot => as_shot,
+                    preset => preset.kelvin_tint(RawFormat::$format),
+                };
+                if let Some((color_temp, tint)) = of_preset {
+                    (self.color_temp, self.tint) = (color_temp, tint);
+                }
+                self
+            }
+
+            pub fn change(&mut self, edits: &$change, as_shot: Option<(f64, f64)>) -> Result<()> {
+                let own = edits.color_temp.is_some() || edits.tint.is_some();
+                let kept = if own {
+                    WhiteBalancePreset::Custom
+                } else {
+                    self.white_balance
+                };
+                let white_balance = edits.white_balance.unwrap_or(kept);
+                if own && white_balance != WhiteBalancePreset::Custom {
+                    return Err(Error::usage(
+                        "color_temp and tint are the values of the white balance `custom`: leave out white_balance, or give `custom`",
+                    ));
+                }
+                let mut now = self.clone().balanced(as_shot);
+                $(if let Some(v) = &edits.$field {
+                    now.$field = v.clone();
+                })+
+                now.white_balance = white_balance;
+                if white_balance != WhiteBalancePreset::Custom {
+                    let usual = Self::default();
+                    (now.color_temp, now.tint) = (usual.color_temp, usual.tint);
+                }
+                now.validate()?;
+                *self = now;
+                Ok(())
+            }
+        }
+    };
+}
+
+development! {
+    /// CinemaDNG Camera Raw development parameters.
+    CinemaDng CinemaDngSettings,
+    /// A change to CinemaDNG development parameters: each value given replaces
+    /// its own. The others stay.
+    CinemaDngChange {
+        /// Color science generation (`camera_metadata` or `gen4`).
+        #[serde(skip_serializing_if = "RawColorScience::is_camera_metadata")]
+        color_science: RawColorScience,
+        /// White balance preset (`as_shot` by default). A change of `color_temp`
+        /// or `tint` sets it to `custom`.
+        #[serde(skip_serializing_if = "WhiteBalancePreset::is_as_shot")]
+        white_balance: WhiteBalancePreset,
+        /// Output color space (`rec709` by default).
+        #[serde(skip_serializing_if = "DngColorSpace::is_rec709")]
+        color_space: DngColorSpace,
+        /// Output gamma curve (`rec709` by default).
+        #[serde(skip_serializing_if = "DngGamma::is_rec709")]
+        gamma: DngGamma,
+        /// Reconstruct clipped highlights from unclipped color channels.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        highlight_recovery: bool,
+        /// Apply the camera profile's tone curve before output gamma.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        apply_pre_tone_curve: bool,
+        /// Apply soft highlight rolloff when `apply_pre_tone_curve` is off.
+        #[serde(default = "is_true", skip_serializing_if = "is_on")]
+        apply_soft_clip: bool,
+        /// Sharpening strength, from 0 to 100. Default 20.
+        #[serde(skip_serializing_if = "is_default_sharpness")]
+        sharpness: f64,
+        /// Highlight recovery/compression slider, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        highlights: f64,
+        /// Shadow lift/crush slider, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        shadows: f64,
+        /// Low-saturation vibrance boost, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        color_boost: f64,
+        /// Overall color saturation, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        saturation: f64,
+        /// Local midtone contrast, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        midtone_detail: f64,
+        /// Black level lift, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        lift: f64,
+        /// Highlight gain, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        gain: f64,
+        /// S-curve contrast around 50%, from -100 to 100. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        contrast: f64,
+        /// Exposure offset in stops, from -5 to 5. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        exposure: f64,
+        /// Correlated color temperature in Kelvin, from 2000 to 50000. Default 6500.
+        /// Only for the white balance `custom`: a preset has its own.
+        #[serde(skip_serializing_if = "is_default_dng_kelvin")]
+        color_temp: f64,
+        /// Green-magenta white balance tint, from -150 to 150. Default 0.
+        /// Only for the white balance `custom`: a preset has its own.
+        #[serde(skip_serializing_if = "is_zero")]
+        tint: f64,
+    }
 }
 
 impl Default for CinemaDngSettings {
@@ -699,10 +807,6 @@ impl Default for CinemaDngSettings {
 }
 
 impl CinemaDngSettings {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-
     pub fn validate(&self) -> Result<()> {
         if self.color_science == RawColorScience::Gen5 {
             return Err(Error::usage(
@@ -725,70 +829,76 @@ impl CinemaDngSettings {
     }
 }
 
-/// Blackmagic RAW Camera Raw development parameters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct BrawSettings {
-    /// Color science generation (`camera_metadata`, `gen4` or `gen5`).
-    #[serde(skip_serializing_if = "RawColorScience::is_camera_metadata")]
-    pub color_science: RawColorScience,
-    /// White balance preset (`as_shot` by default).
-    #[serde(skip_serializing_if = "WhiteBalancePreset::is_as_shot")]
-    pub white_balance: WhiteBalancePreset,
-    /// Output color space (`blackmagic_design` by default).
-    #[serde(skip_serializing_if = "BrawColorSpace::is_bmd")]
-    pub color_space: BrawColorSpace,
-    /// Output gamma curve (`blackmagic_design_film` by default).
-    #[serde(skip_serializing_if = "BrawGamma::is_film")]
-    pub gamma: BrawGamma,
-    /// ISO override; omitted uses camera metadata.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub iso: Option<u32>,
-    /// Exposure offset in stops, from -5 to 5. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub exposure: f64,
-    /// Correlated color temperature in Kelvin, from 2000 to 50000. Default 5500.
-    #[serde(skip_serializing_if = "is_default_braw_kelvin")]
-    pub color_temp: f64,
-    /// Green-magenta white balance tint, from -150 to 150. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub tint: f64,
-    /// Reconstruct clipped highlights from unclipped color channels.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub highlight_recovery: bool,
-    /// Enable Gen 5 gamut compression.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub gamut_compression: bool,
-    /// Apply the sidecar or embedded 3D LUT.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub apply_lut: bool,
-    /// Which 3D LUT to apply when `apply_lut` is on.
-    #[serde(skip_serializing_if = "BrawLutSource::is_sidecar")]
-    pub lut_source: BrawLutSource,
-    /// Custom gamma saturation, from 0 to 4. Default 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub saturation: f64,
-    /// Custom gamma contrast, from 0 to 2. Default 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub contrast: f64,
-    /// Custom gamma midpoint, from 0 to 1. Default 0.38.
-    #[serde(skip_serializing_if = "is_default_midpoint")]
-    pub midpoint: f64,
-    /// Custom gamma highlight rolloff, from 0 to 2. Default 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub highlight_rolloff: f64,
-    /// Custom gamma shadow rolloff, from 0 to 2. Default 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub shadow_rolloff: f64,
-    /// Custom gamma white level, from 0 to 2. Default 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub white_level: f64,
-    /// Custom gamma black level, from -1 to 1. Default 0.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub black_level: f64,
-    /// Custom gamma Use Video Black Level flag.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub use_video_black_level: bool,
+development! {
+    /// Blackmagic RAW Camera Raw development parameters.
+    BlackmagicRaw BrawSettings,
+    /// A change to Blackmagic RAW development parameters: each value given
+    /// replaces its own. The others stay.
+    BrawChange {
+        /// Color science generation (`camera_metadata`, `gen4` or `gen5`).
+        #[serde(skip_serializing_if = "RawColorScience::is_camera_metadata")]
+        color_science: RawColorScience,
+        /// White balance preset (`as_shot` by default). A change of `color_temp`
+        /// or `tint` sets it to `custom`.
+        #[serde(skip_serializing_if = "WhiteBalancePreset::is_as_shot")]
+        white_balance: WhiteBalancePreset,
+        /// Output color space (`blackmagic_design` by default).
+        #[serde(skip_serializing_if = "BrawColorSpace::is_bmd")]
+        color_space: BrawColorSpace,
+        /// Output gamma curve (`blackmagic_design_film` by default).
+        #[serde(skip_serializing_if = "BrawGamma::is_film")]
+        gamma: BrawGamma,
+        /// ISO override; omitted uses camera metadata.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        iso: Option<u32>,
+        /// Exposure offset in stops, from -5 to 5. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        exposure: f64,
+        /// Correlated color temperature in Kelvin, from 2000 to 50000. Default 5500.
+        /// Only for the white balance `custom`: a preset has its own.
+        #[serde(skip_serializing_if = "is_default_braw_kelvin")]
+        color_temp: f64,
+        /// Green-magenta white balance tint, from -150 to 150. Default 0.
+        /// Only for the white balance `custom`: a preset has its own.
+        #[serde(skip_serializing_if = "is_zero")]
+        tint: f64,
+        /// Reconstruct clipped highlights from unclipped color channels.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        highlight_recovery: bool,
+        /// Enable Gen 5 gamut compression.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        gamut_compression: bool,
+        /// Apply the sidecar or embedded 3D LUT.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        apply_lut: bool,
+        /// Which 3D LUT to apply when `apply_lut` is on.
+        #[serde(skip_serializing_if = "BrawLutSource::is_sidecar")]
+        lut_source: BrawLutSource,
+        /// Custom gamma saturation, from 0 to 4. Default 1.
+        #[serde(skip_serializing_if = "is_one")]
+        saturation: f64,
+        /// Custom gamma contrast, from 0 to 2. Default 1.
+        #[serde(skip_serializing_if = "is_one")]
+        contrast: f64,
+        /// Custom gamma midpoint, from 0 to 1. Default 0.38.
+        #[serde(skip_serializing_if = "is_default_midpoint")]
+        midpoint: f64,
+        /// Custom gamma highlight rolloff, from 0 to 2. Default 1.
+        #[serde(skip_serializing_if = "is_one")]
+        highlight_rolloff: f64,
+        /// Custom gamma shadow rolloff, from 0 to 2. Default 1.
+        #[serde(skip_serializing_if = "is_one")]
+        shadow_rolloff: f64,
+        /// Custom gamma white level, from 0 to 2. Default 1.
+        #[serde(skip_serializing_if = "is_one")]
+        white_level: f64,
+        /// Custom gamma black level, from -1 to 1. Default 0.
+        #[serde(skip_serializing_if = "is_zero")]
+        black_level: f64,
+        /// Custom gamma Use Video Black Level flag.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        use_video_black_level: bool,
+    }
 }
 
 impl Default for BrawSettings {
@@ -819,10 +929,6 @@ impl Default for BrawSettings {
 }
 
 impl BrawSettings {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-
     pub fn validate(&self) -> Result<()> {
         if let Some(iso) = self.iso
             && iso == 0
@@ -918,6 +1024,89 @@ impl ProjectBraw {
     }
 }
 
+/// A change to the project's Camera Raw settings of one format: each value
+/// given replaces its own. The others stay.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRawChange<S> {
+    /// Debayer resolution for the clips that follow the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_quality: Option<RawDecodeQuality>,
+    /// Which settings the clips follow by default. Left out, a given
+    /// `settings` sets it to `project`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_using: Option<ProjectDecodeUsing>,
+    /// Project development settings (used when `decode_using` is `project`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<S>,
+    /// Keep each clip's metadata Exposure while `decode_using` is `project`.
+    /// Left out, a given exposure turns it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposure_from_metadata: Option<bool>,
+    /// Keep each clip's metadata Color Temp while `decode_using` is `project`.
+    /// Left out, a given color temperature turns it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_temp_from_metadata: Option<bool>,
+    /// Keep each clip's metadata Tint while `decode_using` is `project`.
+    /// Left out, a given tint turns it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_from_metadata: Option<bool>,
+}
+
+macro_rules! project_development {
+    ($project:ident, $change:ident) => {
+        impl $project {
+            pub fn whole(&self) -> ProjectRawChange<$change> {
+                ProjectRawChange {
+                    decode_quality: Some(self.decode_quality),
+                    decode_using: Some(self.decode_using),
+                    settings: Some(self.settings.whole()),
+                    exposure_from_metadata: Some(self.exposure_from_metadata),
+                    color_temp_from_metadata: Some(self.color_temp_from_metadata),
+                    tint_from_metadata: Some(self.tint_from_metadata),
+                }
+            }
+
+            fn change(&mut self, edits: &ProjectRawChange<$change>) -> Result<()> {
+                let set = edits.settings.as_ref();
+                for (flag, edit, own) in [
+                    (
+                        &mut self.exposure_from_metadata,
+                        edits.exposure_from_metadata,
+                        set.is_some_and(|s| s.exposure.is_some()),
+                    ),
+                    (
+                        &mut self.color_temp_from_metadata,
+                        edits.color_temp_from_metadata,
+                        set.is_some_and(|s| s.color_temp.is_some()),
+                    ),
+                    (
+                        &mut self.tint_from_metadata,
+                        edits.tint_from_metadata,
+                        set.is_some_and(|s| s.tint.is_some()),
+                    ),
+                ] {
+                    *flag = edit.unwrap_or(*flag && !own);
+                }
+                if let Some(quality) = edits.decode_quality {
+                    self.decode_quality = quality;
+                }
+                if let Some(set) = set {
+                    self.decode_using = ProjectDecodeUsing::Project;
+                    self.settings.change(set, None)?;
+                }
+                if let Some(using) = edits.decode_using {
+                    self.decode_using = using;
+                }
+                self.validate()
+            }
+        }
+    };
+}
+
+project_development!(ProjectCinemaDng, CinemaDngChange);
+project_development!(ProjectBraw, BrawChange);
+
 /// Project-level Camera Raw settings for every supported RAW profile.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -935,10 +1124,35 @@ impl ProjectCameraRaw {
         *self == Self::default()
     }
 
-    pub fn validate(&self) -> Result<()> {
-        self.cinema_dng.validate()?;
-        self.blackmagic_raw.validate()
+    pub fn whole(&self) -> ProjectCameraRawChange {
+        ProjectCameraRawChange {
+            cinema_dng: Some(self.cinema_dng.whole()),
+            blackmagic_raw: Some(self.blackmagic_raw.whole()),
+        }
     }
+
+    pub fn change(&mut self, edits: &ProjectCameraRawChange) -> Result<()> {
+        if let Some(edits) = &edits.cinema_dng {
+            self.cinema_dng.change(edits)?;
+        }
+        if let Some(edits) = &edits.blackmagic_raw {
+            self.blackmagic_raw.change(edits)?;
+        }
+        Ok(())
+    }
+}
+
+/// A change to the project's Camera Raw settings: each value given replaces
+/// its own. The others stay.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectCameraRawChange {
+    /// Project settings for CinemaDNG media.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cinema_dng: Option<ProjectRawChange<CinemaDngChange>>,
+    /// Project settings for Blackmagic RAW media.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blackmagic_raw: Option<ProjectRawChange<BrawChange>>,
 }
 
 /// Camera Raw metadata discovered when probing a RAW media item.
@@ -984,31 +1198,39 @@ pub struct RawInfo {
 }
 
 impl RawInfo {
+    fn as_shot(&self) -> (f64, f64) {
+        (
+            self.color_temp
+                .clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end()),
+            self.tint.clamp(*TINT_RANGE.start(), *TINT_RANGE.end()),
+        )
+    }
+
+    fn metadata_exposure(&self) -> f64 {
+        self.exposure
+            .clamp(*EXPOSURE_RANGE.start(), *EXPOSURE_RANGE.end())
+    }
+
     pub fn default_dng(&self) -> CinemaDngSettings {
-        let mut s = self.dng_default.clone().unwrap_or_default();
-        s.exposure = self
-            .exposure
-            .clamp(*EXPOSURE_RANGE.start(), *EXPOSURE_RANGE.end());
-        s.color_temp = self
-            .color_temp
-            .clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end());
-        s.tint = self.tint.clamp(*TINT_RANGE.start(), *TINT_RANGE.end());
-        s
+        let (color_temp, tint) = self.as_shot();
+        CinemaDngSettings {
+            exposure: self.metadata_exposure(),
+            color_temp,
+            tint,
+            ..self.dng_default.clone().unwrap_or_default()
+        }
     }
 
     pub fn default_braw(&self) -> BrawSettings {
-        let mut s = self.braw_default.clone().unwrap_or_default();
-        if s.iso.is_none() {
-            s.iso = self.iso;
+        let (color_temp, tint) = self.as_shot();
+        let s = self.braw_default.clone().unwrap_or_default();
+        BrawSettings {
+            iso: s.iso.or(self.iso),
+            exposure: self.metadata_exposure(),
+            color_temp,
+            tint,
+            ..s
         }
-        s.exposure = self
-            .exposure
-            .clamp(*EXPOSURE_RANGE.start(), *EXPOSURE_RANGE.end());
-        s.color_temp = self
-            .color_temp
-            .clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end());
-        s.tint = self.tint.clamp(*TINT_RANGE.start(), *TINT_RANGE.end());
-        s
     }
 }
 
@@ -1042,9 +1264,7 @@ impl ClipCameraRaw {
         match format {
             RawFormat::CinemaDng => {
                 if self.blackmagic_raw.is_some() {
-                    return Err(Error::usage(
-                        "blackmagic_raw settings cannot be set on a CinemaDNG clip",
-                    ));
+                    return Err(Self::other_format(format));
                 }
                 if let Some(s) = &self.cinema_dng {
                     s.validate()?;
@@ -1052,9 +1272,7 @@ impl ClipCameraRaw {
             }
             RawFormat::BlackmagicRaw => {
                 if self.cinema_dng.is_some() {
-                    return Err(Error::usage(
-                        "cinema_dng settings cannot be set on a Blackmagic RAW clip",
-                    ));
+                    return Err(Self::other_format(format));
                 }
                 if let Some(s) = &self.blackmagic_raw {
                     s.validate()?;
@@ -1062,6 +1280,83 @@ impl ClipCameraRaw {
             }
         }
         Ok(())
+    }
+}
+
+/// A change to the Camera Raw settings of a clip: each value given replaces
+/// its own. The others stay.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipRawChange {
+    /// Per-clip debayer resolution override.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_quality: Option<ClipDecodeQuality>,
+    /// Which settings this clip decodes with. `clip` starts from the values
+    /// that the clip shows now. Left out, a given `cinema_dng` or
+    /// `blackmagic_raw` sets it to `clip`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_using: Option<ClipDecodeUsing>,
+    /// Clip-level CinemaDNG settings (used when `decode_using` is `clip`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cinema_dng: Option<CinemaDngChange>,
+    /// Clip-level Blackmagic RAW settings (used when `decode_using` is `clip`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blackmagic_raw: Option<BrawChange>,
+}
+
+impl ClipCameraRaw {
+    pub fn change(
+        &mut self,
+        edits: &ClipRawChange,
+        project: &ProjectCameraRaw,
+        info: &RawInfo,
+    ) -> Result<()> {
+        let shown = ResolvedCameraRaw::resolve(project, Some(self), info, false).params;
+        let as_shot = Some(info.as_shot());
+        if let Some(quality) = edits.decode_quality {
+            self.decode_quality = quality;
+        }
+        if edits.cinema_dng.is_some() || edits.blackmagic_raw.is_some() {
+            self.decode_using = ClipDecodeUsing::Clip;
+        }
+        if let Some(using) = edits.decode_using {
+            self.decode_using = using;
+        }
+        let own = self.decode_using == ClipDecodeUsing::Clip;
+        match shown {
+            ResolvedRawParams::CinemaDng(shown) => {
+                if edits.blackmagic_raw.is_some() {
+                    return Err(Self::other_format(info.format));
+                }
+                if own || edits.cinema_dng.is_some() {
+                    let edits = edits.cinema_dng.clone().unwrap_or_default();
+                    self.cinema_dng
+                        .get_or_insert(shown)
+                        .change(&edits, as_shot)?;
+                }
+            }
+            ResolvedRawParams::BlackmagicRaw(shown) => {
+                if edits.cinema_dng.is_some() {
+                    return Err(Self::other_format(info.format));
+                }
+                if own || edits.blackmagic_raw.is_some() {
+                    let edits = edits.blackmagic_raw.clone().unwrap_or_default();
+                    self.blackmagic_raw
+                        .get_or_insert(shown)
+                        .change(&edits, as_shot)?;
+                }
+            }
+        }
+        self.validate(info.format)
+    }
+
+    fn other_format(format: RawFormat) -> Error {
+        Error::usage(match format {
+            RawFormat::CinemaDng => "blackmagic_raw settings cannot be set on a CinemaDNG clip",
+            RawFormat::BlackmagicRaw => {
+                "cinema_dng settings cannot be set on a Blackmagic RAW clip"
+            }
+        })
     }
 }
 
@@ -1134,36 +1429,27 @@ impl ResolvedCameraRaw {
     }
 }
 
-fn apply_wb_preset_dng(s: &mut CinemaDngSettings, info: &RawInfo) {
-    match s.white_balance {
-        WhiteBalancePreset::AsShot => {
-            s.color_temp = info.color_temp;
-            s.tint = info.tint;
+macro_rules! with_metadata {
+    ($project:expr, $info:expr) => {{
+        let (project, info) = ($project, $info);
+        let (color_temp, tint) = info.as_shot();
+        let mut s = project.settings.clone().balanced(Some((color_temp, tint)));
+        if project.exposure_from_metadata {
+            s.exposure = info.metadata_exposure();
         }
-        WhiteBalancePreset::Custom => {}
-        preset => {
-            if let Some((k, t)) = preset.kelvin_tint(RawFormat::CinemaDng) {
-                s.color_temp = k;
-                s.tint = t;
-            }
+        if project.color_temp_from_metadata {
+            s.color_temp = color_temp;
         }
-    }
-}
-
-fn apply_wb_preset_braw(s: &mut BrawSettings, info: &RawInfo) {
-    match s.white_balance {
-        WhiteBalancePreset::AsShot => {
-            s.color_temp = info.color_temp;
-            s.tint = info.tint;
+        if project.tint_from_metadata {
+            s.tint = tint;
         }
-        WhiteBalancePreset::Custom => {}
-        preset => {
-            if let Some((k, t)) = preset.kelvin_tint(RawFormat::BlackmagicRaw) {
-                s.color_temp = k;
-                s.tint = t;
-            }
+        if (project.color_temp_from_metadata || project.tint_from_metadata)
+            && s.white_balance != WhiteBalancePreset::AsShot
+        {
+            s.white_balance = WhiteBalancePreset::Custom;
         }
-    }
+        s
+    }};
 }
 
 fn resolve_dng(
@@ -1172,7 +1458,7 @@ fn resolve_dng(
     clip_using: ClipDecodeUsing,
     info: &RawInfo,
 ) -> CinemaDngSettings {
-    let mut s = match clip_using {
+    let s = match clip_using {
         ClipDecodeUsing::CameraMetadata => info.default_dng(),
         ClipDecodeUsing::FormatDefault => CinemaDngSettings::default(),
         ClipDecodeUsing::Clip => clip
@@ -1181,37 +1467,10 @@ fn resolve_dng(
         ClipDecodeUsing::Project => match proj.decode_using {
             ProjectDecodeUsing::CameraMetadata => info.default_dng(),
             ProjectDecodeUsing::FormatDefault => CinemaDngSettings::default(),
-            ProjectDecodeUsing::Project => {
-                let mut s = proj.settings.clone();
-                if proj.exposure_from_metadata {
-                    s.exposure = info.exposure;
-                }
-                if proj.color_temp_from_metadata {
-                    s.color_temp = info.color_temp;
-                }
-                if proj.tint_from_metadata {
-                    s.tint = info.tint;
-                }
-                if proj.color_temp_from_metadata && proj.tint_from_metadata {
-                    return s;
-                }
-                if s.white_balance != WhiteBalancePreset::Custom {
-                    let prev_k = s.color_temp;
-                    let prev_t = s.tint;
-                    apply_wb_preset_dng(&mut s, info);
-                    if proj.color_temp_from_metadata {
-                        s.color_temp = prev_k;
-                    }
-                    if proj.tint_from_metadata {
-                        s.tint = prev_t;
-                    }
-                }
-                return s;
-            }
+            ProjectDecodeUsing::Project => with_metadata!(proj, info),
         },
     };
-    apply_wb_preset_dng(&mut s, info);
-    s
+    s.balanced(Some(info.as_shot()))
 }
 
 fn resolve_braw(
@@ -1229,43 +1488,11 @@ fn resolve_braw(
         ClipDecodeUsing::Project => match proj.decode_using {
             ProjectDecodeUsing::CameraMetadata => info.default_braw(),
             ProjectDecodeUsing::FormatDefault => BrawSettings::default(),
-            ProjectDecodeUsing::Project => {
-                let mut s = proj.settings.clone();
-                if s.iso.is_none() {
-                    s.iso = info.iso;
-                }
-                if proj.exposure_from_metadata {
-                    s.exposure = info.exposure;
-                }
-                if proj.color_temp_from_metadata {
-                    s.color_temp = info.color_temp;
-                }
-                if proj.tint_from_metadata {
-                    s.tint = info.tint;
-                }
-                if proj.color_temp_from_metadata && proj.tint_from_metadata {
-                    return s;
-                }
-                if s.white_balance != WhiteBalancePreset::Custom {
-                    let prev_k = s.color_temp;
-                    let prev_t = s.tint;
-                    apply_wb_preset_braw(&mut s, info);
-                    if proj.color_temp_from_metadata {
-                        s.color_temp = prev_k;
-                    }
-                    if proj.tint_from_metadata {
-                        s.tint = prev_t;
-                    }
-                }
-                return s;
-            }
+            ProjectDecodeUsing::Project => with_metadata!(proj, info),
         },
     };
-    if s.iso.is_none() {
-        s.iso = info.iso;
-    }
-    apply_wb_preset_braw(&mut s, info);
-    s
+    s.iso = s.iso.or(info.iso);
+    s.balanced(Some(info.as_shot()))
 }
 
 pub fn sidecar_path(clip_path: &Path) -> PathBuf {
