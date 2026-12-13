@@ -1808,8 +1808,6 @@ impl Workspace {
                 c.text_dim,
             );
         }
-        paint::ruler(&painter, ruler, &scale, view, None, None, false);
-
         let tiles = self.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
@@ -1836,6 +1834,7 @@ impl Workspace {
         let shown = Shown {
             project: view,
             missing: &missing,
+            transcribed: &transcribed,
             waveforms: &waveforms,
             picked: selected_ids,
             trims: None,
@@ -1843,8 +1842,21 @@ impl Workspace {
         };
         let key = 1 + pane_idx.map_or(0, |pane| pane + 1);
         let mut stage = board.stage(ui.ctx(), key, &shown, false, look.wave.style);
+        paint::ruler(
+            &painter,
+            ruler,
+            &scale,
+            view,
+            None,
+            None,
+            false,
+            stage.as_mut(),
+        );
         let empty_cues = Picked::default();
         for row in &rows.rows {
+            let Some(stage) = &mut stage else {
+                continue;
+            };
             if let Some(s) = view.subtitle_track(&row.track) {
                 cues::paint_track(
                     &rows_painter,
@@ -1855,30 +1867,30 @@ impl Workspace {
                     &empty_cues,
                     false,
                     &[],
+                    stage,
                 );
                 continue;
             }
             let Some(t) = view.track(&row.track) else {
                 continue;
             };
-            if let Some(stage) = &mut stage {
-                paint::track(
-                    &rows_painter,
-                    &row.rect,
-                    &scale,
-                    view,
-                    t,
-                    &assets,
-                    Look {
-                        target: false,
-                        ..look
-                    },
-                    &rows.bands,
-                    stage,
-                );
-            }
+            paint::track(
+                &rows_painter,
+                &row.rect,
+                &scale,
+                view,
+                t,
+                &assets,
+                Look {
+                    target: false,
+                    ..look
+                },
+                &rows.bands,
+                stage,
+            );
         }
         self.tiles = tiles;
+        drop(stage);
         self.timeline.board = board;
         let bottom = rows.span().1.min(rows.area.bottom());
         if self.snap.show_playhead_shadow
