@@ -1,11 +1,13 @@
 use serde_json::{Map, Value, json};
 
-use super::EDITOR;
-use super::effects::{effect, group, handle_point, handle_value, keyed, plain, ranged, rounded};
+use crate::clip_effects::{
+    effect, group, handle_point, handle_value, keyed, plain, ranged, rounded,
+};
 use crate::model::{
     ClipRetime, ClipScaling, CompositeMode, Crop, DynamicZoom, Ease, Handle, Keyframe, Picture,
     Retime, ZoomBox,
 };
+use crate::otio_json::EDITOR;
 
 const TRANSFORM: &str = "Transform";
 const CROPPING: &str = "Cropping";

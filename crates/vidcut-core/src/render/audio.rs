@@ -5,13 +5,15 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::duck::Dip;
 use crate::error::{Error, Result};
+use crate::fades::Curve;
 use crate::model::{
     BusSend, Clip, ClipAudio, Clips, CompoundTarget, DuckDetect, Keyframe, Media, MediaFile,
     OpenCompound, Project, TrackFormat, TrackKind, TrackView,
 };
-use crate::otio::transitions;
 use crate::time::Rational;
+use crate::transitions;
 
 use super::plan::LaneTrack;
 use super::sounds::MixParts;
@@ -244,28 +246,6 @@ pub(super) fn no_lead(lead: &i64) -> bool {
     *lead == 0
 }
 
-pub fn bus_order(targets: &[Vec<usize>]) -> Option<Vec<usize>> {
-    let mut feeds = vec![0usize; targets.len()];
-    for &t in targets.iter().flatten() {
-        *feeds.get_mut(t)? += 1;
-    }
-    let mut ready: Vec<usize> = (0..targets.len())
-        .rev()
-        .filter(|&i| feeds[i] == 0)
-        .collect();
-    let mut out = Vec::with_capacity(targets.len());
-    while let Some(i) = ready.pop() {
-        out.push(i);
-        for &t in &targets[i] {
-            feeds[t] -= 1;
-            if feeds[t] == 0 {
-                ready.push(t);
-            }
-        }
-    }
-    (out.len() == targets.len()).then_some(out)
-}
-
 /// A mix of its own inside the plan: the sound of a compound clip or of a
 /// nested timeline, or the sound that a Sidechain or a ducking reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -322,86 +302,6 @@ pub struct Ducking {
     pub threshold_db: f64,
     /// The sound of its source tracks, where it can reach the plan.
     pub sources: SoundMix,
-}
-
-/// The gain of a ducked lane over the plan's samples. The times are in
-/// samples.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Dip {
-    pub amount_db: f64,
-    pub lookahead: f64,
-    pub rise: f64,
-    pub hold: f64,
-    pub recovery: f64,
-    /// Where a source is active, in samples of the plan, sorted and apart.
-    /// Empty until the sources are heard (`duck::hear`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub active: Vec<(i64, i64)>,
-    /// By level: the gain moves in blocks of 10 ms from the start of the
-    /// timeline. Left out by speech.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grid: Option<DipGrid>,
-    #[serde(skip)]
-    pub steps: Option<Arc<crate::duck::Steps>>,
-}
-
-/// Where the blocks of a ducking by level are.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct DipGrid {
-    /// The sample of the timeline at the plan's first sample.
-    pub at: i64,
-    /// The samples in one second.
-    pub rate: u32,
-}
-
-impl Dip {
-    pub fn heard(&mut self, active: Vec<(i64, i64)>) {
-        self.active = active;
-        self.steps = self.grid.map(|g| Arc::new(crate::duck::Steps::of(self, g)));
-    }
-
-    pub fn gain_db(&self, s: i64) -> f64 {
-        match &self.steps {
-            Some(steps) => 20.0 * steps.gain(s).log10(),
-            None => self.smooth_db(s),
-        }
-    }
-
-    fn smooth_db(&self, s: i64) -> f64 {
-        let x = s as f64;
-        let (rise, recovery) = (self.rise.max(1.0), self.recovery.max(1.0));
-        let after = self.hold + recovery;
-        let first = self.active.partition_point(|&(_, b)| b as f64 + after <= x);
-        let mut db = 0.0f64;
-        for &(a, b) in &self.active[first..] {
-            let (a, b) = (a as f64, b as f64);
-            let fall = a - self.lookahead - rise;
-            if x < fall {
-                break;
-            }
-            let g = if x < a - self.lookahead {
-                (1.0 - (std::f64::consts::PI * (x - fall) / rise).cos()) / 2.0
-            } else if x < b + self.hold {
-                1.0
-            } else {
-                (1.0 + (std::f64::consts::PI * (x - b - self.hold) / recovery).cos()) / 2.0
-            };
-            db = db.min(-self.amount_db * g);
-        }
-        db
-    }
-
-    pub fn gain(&self, s: i64) -> f32 {
-        if let Some(steps) = &self.steps {
-            return steps.gain(s) as f32;
-        }
-        let db = self.smooth_db(s);
-        if db == 0.0 {
-            1.0
-        } else {
-            10f64.powf(db / 20.0) as f32
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -563,7 +463,7 @@ pub struct Keyed {
 impl Keyed {
     pub fn db_at(&self, sample: f64) -> f64 {
         crate::keyframes::value_at(&self.keys, sample / self.per_frame).map_or(0.0, |v| {
-            v.clamp(*crate::validate::GAIN.start(), *crate::validate::GAIN.end())
+            v.clamp(*crate::fader::GAIN.start(), *crate::fader::GAIN.end())
         })
     }
 
@@ -573,7 +473,7 @@ impl Keyed {
 
     pub fn pan_at(&self, sample: f64) -> f64 {
         crate::keyframes::value_at(&self.keys, sample / self.per_frame).map_or(0.0, |v| {
-            v.clamp(*crate::validate::PAN.start(), *crate::validate::PAN.end())
+            v.clamp(*crate::fader::PAN.start(), *crate::fader::PAN.end())
         })
     }
 }
@@ -590,45 +490,6 @@ pub struct Fade {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub falling: bool,
     pub curve: Curve,
-}
-
-/// How a fade's gain goes with its share `x` of the way (0 to 1).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub enum Curve {
-    /// Cross Fade +3 dB: the square root of `x`, so the two sounds keep
-    /// their power together.
-    #[serde(rename = "+3 dB")]
-    Plus3Db,
-    /// Cross Fade 0 dB: `x`.
-    #[serde(rename = "0 dB")]
-    ZeroDb,
-    /// Cross Fade -3 dB: `x` to the power of 1.5.
-    #[serde(rename = "-3 dB")]
-    Minus3Db,
-    /// A clip's fade: `x` to this power.
-    #[serde(rename = "power")]
-    Power(f64),
-    /// Under a clip's fade on a layer above: one less `x` to this power.
-    /// The second value tells the clip above. Its fades act together: one
-    /// less the product of their gains.
-    #[serde(rename = "under")]
-    Under(f64, u32),
-}
-
-impl Curve {
-    pub fn gain(self, x: f64) -> f64 {
-        match self {
-            Self::Plus3Db => x.sqrt(),
-            Self::ZeroDb => x,
-            Self::Minus3Db => x * x.sqrt(),
-            Self::Power(_) if x >= 1.0 => 1.0,
-            Self::Power(_) if x <= 0.0 => 0.0,
-            Self::Power(k) => x.powf(k),
-            Self::Under(..) if x >= 1.0 => 0.0,
-            Self::Under(..) if x <= 0.0 => 1.0,
-            Self::Under(k, _) => 1.0 - x.powf(k),
-        }
-    }
 }
 
 fn clip_fades(c: &Clip, fps: Rational, rate: u32) -> Vec<(i64, i64, bool, Curve)> {
@@ -870,8 +731,8 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
         return Ok(None);
     };
     let mut inner = p.clone();
-    if !crate::ops::nested::is_nested(p, &k.id) {
-        let mut tracks = crate::ops::compound::played_tracks(k, c, TrackKind::Audio);
+    if !crate::nesting::is_nested(p, &k.id) {
+        let mut tracks = crate::nesting::played_tracks(k, c, TrackKind::Audio);
         for ti in (0..tracks.len()).filter(|_| k.multicam) {
             tracks.head_mut(ti).format = t.format;
             if !c.sound_channels.is_empty() {
@@ -900,7 +761,7 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
     if let Some(t) = inner.timeline_mut() {
         t.monitor = None;
     }
-    crate::ops::nested::synced(&mut inner);
+    crate::nesting::synced(&mut inner);
     Ok(Some(inner))
 }
 
@@ -1066,12 +927,12 @@ fn track_lanes(
     Ok(out)
 }
 
-fn mapped_streams(p: &Project, c: &Clip) -> Option<Vec<crate::multicam::Stream>> {
+fn mapped_streams(p: &Project, c: &Clip) -> Option<Vec<crate::model::Stream>> {
     if c.sound_channels.is_empty() {
         return None;
     }
     let m = p.media(&c.media)?;
-    Some(crate::multicam::streams_of(&m.info, &c.sound_channels))
+    Some(crate::model::streams_of(&m.info, &c.sound_channels))
 }
 
 fn pass_of<'a>(p: &Project, c: &'a Clip, pass: usize) -> Option<Cow<'a, Clip>> {
@@ -1335,13 +1196,13 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
                         .as_ref()
                         .is_some_and(crate::model::NoiseReduction::heard))
             {
-                let want = crate::ops::inserts::plugin_lead_frames(fps).min(a - start);
+                let want = crate::insert_memory::plugin_lead_frames(fps).min(a - start);
                 lead = lead.max(want);
             }
         }
         if let Some(max_end) = track_latest.filter(|_| track.effects_in) {
             for ins in track.inserts.iter().filter(|i| i.heard()) {
-                let want = crate::ops::inserts::lead_frames(ins, fps);
+                let want = crate::insert_memory::lead_frames(ins, fps);
                 if want > 0 && max_end > a - want {
                     lead = lead.max(want);
                 }
@@ -1355,7 +1216,7 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
                 continue;
             }
             for ins in b.inserts.iter().filter(|i| i.heard()) {
-                let want = crate::ops::inserts::lead_frames(ins, fps);
+                let want = crate::insert_memory::lead_frames(ins, fps);
                 if want > 0 && max_end > a - want {
                     lead = lead.max(want);
                 }
@@ -1514,7 +1375,7 @@ pub(super) fn planned_buses(p: &Project, span: (i64, i64)) -> Result<Vec<BusMix>
         let gain_db = b.volume_db + vca_static.volume_db;
         let silent = b.muted
             || vca_static.muted
-            || (vca_faders.is_empty() && crate::validate::fader_silent(gain_db));
+            || (vca_faders.is_empty() && crate::fader::fader_silent(gain_db));
         let sends = b
             .sends
             .iter()
@@ -1580,7 +1441,7 @@ fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix>
         audio,
         strips: vec![strip],
         buses: Vec::new(),
-        ducking: crate::duck::planned(p, &lanes, span)?,
+        ducking: crate::render::ducking::planned(p, &lanes, span)?,
         lead: 0,
     })
 }

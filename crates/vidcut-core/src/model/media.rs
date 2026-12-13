@@ -1814,6 +1814,37 @@ impl MediaInfo {
     }
 }
 
+pub fn has_alpha(m: &Media) -> bool {
+    m.info.video.as_ref().is_some_and(|v| v.alpha) && m.alpha_mode != AlphaMode::None
+}
+
+pub fn upscale_of(m: MediaUpscale, s: &Settings) -> Upscale {
+    Upscale {
+        on: m.on,
+        sharpness: m.sharpness,
+        upscaler: m.upscaler.upscaler().unwrap_or(s.upscaler.upscaler()),
+    }
+}
+
+pub type Stream = (u32, Vec<u32>, Vec<u32>);
+
+pub fn streams_of(info: &MediaInfo, channels: &[u32]) -> Vec<Stream> {
+    let mut out: Vec<Stream> = Vec::new();
+    for (slot, &ch) in channels.iter().enumerate() {
+        let Some((stream, ch)) = info.of_embedded(ch + 1) else {
+            continue;
+        };
+        match out.iter_mut().find(|s| s.0 == stream) {
+            Some((_, channels, slots)) => {
+                channels.push(ch);
+                slots.push(slot as u32);
+            }
+            None => out.push((stream, vec![ch], vec![slot as u32])),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::format_codec_display;

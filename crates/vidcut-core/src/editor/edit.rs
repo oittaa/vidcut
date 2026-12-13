@@ -86,7 +86,7 @@ pub(super) fn batch(
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
                 .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
-            ops::nested::synced(p);
+            crate::nesting::synced(p);
             r
         } else {
             let dry_run = pass != Pass::Edit;

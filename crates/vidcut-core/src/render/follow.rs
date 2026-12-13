@@ -5,9 +5,11 @@ use crate::model::{
     Clip, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, WindowTrack,
 };
 use crate::motion::{FollowPose, FollowedPath};
+use crate::nesting::Run;
+use crate::pace::FileClock;
 use crate::text_modifiers::tag_clip_context;
 
-use super::video::{FileClock, Placed, Run};
+use super::video::Placed;
 
 pub fn resolve_follow(
     p: &Project,
@@ -128,7 +130,7 @@ fn resolve_follow_inner(
         };
         let ref_frame = follow.reference.unwrap_or(default_ref);
         let reference = pose_at(ref_frame, true)?;
-        let cap = crate::ops::grade_windows::MATRICES_KEPT as i64;
+        let cap = crate::motion::MATRICES_KEPT as i64;
         let end = span.0 + (span.1 - span.0).min(cap);
         let poses: Vec<Option<FollowPose>> =
             (span.0..end).map(|t| pose_at(t, effective_hold)).collect();
@@ -371,7 +373,7 @@ pub fn resolve_grade_follows(
         return;
     }
     let frame = (f64::from(p.width().max(1)), f64::from(p.height().max(1)));
-    let cap = crate::ops::grade_windows::MATRICES_KEPT as i64;
+    let cap = crate::motion::MATRICES_KEPT as i64;
     let end = span.0 + (span.1 - span.0).min(cap);
     let default_ref = target.map(|(c, _)| c.start);
     grade.visit_nodes_mut(&mut |d| {

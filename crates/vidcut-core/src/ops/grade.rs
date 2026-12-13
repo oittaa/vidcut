@@ -5,18 +5,18 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
-use crate::model::Tracks;
 use crate::model::{
-    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Copied, Corrector, DynamicsProfile, Ease,
-    Effect, EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Copied, CopiedNode, Corrector, DynamicsProfile,
+    Ease, Effect, EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
     HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
     MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
 };
+use crate::model::{TimelineSpace, Tracks};
 use crate::preferences::ColorPrefs;
 use crate::renumber::Moved;
 use crate::request::{
-    CopiedNode, EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
-    GroupGrade, PrinterColor,
+    EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette, GroupGrade,
+    PrinterColor,
 };
 
 use crate::time::Rational;
@@ -1128,7 +1128,7 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
             whole(p, id)?;
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
             let mut own = grade.layer(1, frame);
-            super::shared::current(p, &mut own, p.fps());
+            crate::grade::current(p, &mut own, p.fps());
             if own
                 .every_node()
                 .any(|d| !d.keys.is_empty() || d.effect.as_ref().is_some_and(Effect::has_keys))
@@ -2208,7 +2208,7 @@ pub fn insert_graph(
     compound: Option<String>,
 ) -> Result<()> {
     let mut add = add.clone();
-    super::shared::current(p, &mut add, p.fps());
+    crate::grade::current(p, &mut add, p.fps());
     let mut to_add = match compound {
         Some(label) => {
             if add.nodes.is_empty() {
@@ -2494,7 +2494,7 @@ fn values(d: &GradeNode, n: u32) -> Result<&Corrector> {
 }
 
 pub fn file_of(p: &Project, id: &str) -> Option<Rational> {
-    super::conform::file_of(p, p.clip(id)?)
+    crate::conform::file_of(p, p.clip(id)?)
 }
 
 pub(super) fn shown_file(p: &Project, of: &GradeOf) -> Option<Rational> {
@@ -2549,7 +2549,7 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &Copied<CopiedNode
         .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
         .cloned();
     for one in of {
-        let part = (shared.as_ref()).map(|s| super::shared::part(s, p.fps()));
+        let part = (shared.as_ref()).map(|s| crate::grade::shared_part(s, p.fps()));
         let mut copied = copied.onto(p, shown_file(p, one)).into_owned();
         copied.renumber(&Moved(start_of(p, one)?));
         edited(p, one, |g| {
@@ -2846,6 +2846,7 @@ pub fn effect_set(
     n: u32,
     change: &EffectChange,
     at: Option<i64>,
+    timeline: TimelineSpace,
 ) -> Result<()> {
     if *change == EffectChange::default() {
         return Err(Error::usage("grade.effect.set needs a value to change"));
@@ -2856,7 +2857,6 @@ pub fn effect_set(
         ));
     }
     let frame = key_frame(p, of, at)?;
-    let timeline = crate::render::timeline_colors(p);
     edited(p, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;

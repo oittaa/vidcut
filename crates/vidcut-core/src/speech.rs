@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::patch::patch_struct;
 use crate::time::TimeSpec;
 
 patch_struct! {

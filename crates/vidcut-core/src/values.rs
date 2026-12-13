@@ -1,9 +1,10 @@
 use crate::error::{Error, Result};
+use crate::fader::{FADER, PAN, TRIM_DB};
 use crate::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
 use crate::ops;
 use crate::request::Request;
 use crate::time::{MOST_FRAMES, near};
-use crate::validate::{FADER, PAN, TRIM_DB, sound_problems};
+use crate::validate::sound_problems;
 
 pub(crate) fn clip(c: &Clip) -> Vec<String> {
     let mut v = Vec::new();

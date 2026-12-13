@@ -640,7 +640,7 @@ macro_rules! development {
             $(
                 $(#[doc = $doc])+
                 #[serde(
-                    deserialize_with = "crate::request::given",
+                    deserialize_with = "crate::patch::given",
                     skip_serializing_if = "Option::is_none"
                 )]
                 pub $field: Option<$ty>,

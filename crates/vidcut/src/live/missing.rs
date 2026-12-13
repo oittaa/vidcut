@@ -16,7 +16,7 @@ pub(super) struct MissingWatch {
 }
 
 fn gone(path: &Path) -> bool {
-    vidcut_core::store::from_another_system(path) || !path.is_file()
+    vidcut_core::dirs::from_another_system(path) || !path.is_file()
 }
 
 impl MissingWatch {

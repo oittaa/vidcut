@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Result};
+use crate::masks::MOST_STROKES;
 use crate::masks::{self, MOST_CLICKS, Point};
 use crate::model::{GradeTool, MagicMask, MaskClick, MaskFinesse, MorphMode, MorphShape, Project};
 
@@ -37,8 +38,6 @@ pub const MOST_RADIUS: u32 = 5;
 pub const MOST_ITERATIONS: u32 = 30;
 
 pub const MOST_BLUR: f64 = 2000.0;
-
-pub const MOST_STROKES: usize = 256;
 
 pub const MOST_POINTS: usize = 2048;
 

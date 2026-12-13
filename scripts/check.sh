@@ -60,7 +60,7 @@ comments=$(
       if (!is_lead && !is_trail) next
       f = FILENAME; n = FNR
       if (t ~ /^[ \t]*\/\/ SAFETY: [^ \t]/) next
-      if (f ~ /^crates\/vidcut-core\/src\/(analysis|automation|camera_raw|error|export|looks|model(\/[a-z_]+)?|ops|ops\/transition|preferences|render(\/[a-z_]+)?|request(\/[a-z_]+)?)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
+      if (f ~ /^crates\/vidcut-core\/src\/(analysis|automation|camera_raw|composition|duck|error|export|fades|grade|looks|nesting|pace|sound_sets|speech|tape|model(\/[a-z_]+)?|ops|ops\/transition|preferences|render(\/[a-z_]+)?|request(\/[a-z_]+)?)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
       if (t ~ /^[ \t]*\/\/\/ # Safety$/) { sf = f; sn = n; next }
       if (f == sf && n == sn + 1 && t ~ /^[ \t]*\/\/\/ /) next
       printf "%s:%d:%s\n", f, n, t
@@ -80,7 +80,7 @@ resolve_refs=$(
   LC_ALL=C xargs awk '
     {
       f = FILENAME; n = FNR; line = $0
-      if (f ~ /^crates\/vidcut-core\/src\/(otio(\/.*)?|key_file)\.rs$/) next
+      if (f ~ /^crates\/vidcut-core\/src\/(otio(\/.*)?|otio_json|clip_effects|key_file)\.rs$/) next
       low = tolower(line)
       if (line ~ /(^|[^A-Za-z0-9_])Resolve([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: forbidden editor name: %s\n", f, n, line
@@ -185,6 +185,51 @@ dep_err=$(
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
   printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "parts of vidcut-core"
+# Each module belongs to one part. Project data uses no other part, the drawing
+# plan and the editing rules use only project data, and project handling uses
+# all of them. Add a new module to its part here.
+part_err=$(
+  grep -E '^crates/vidcut-core/src/' "$tmp_check/rs_files" | LC_ALL=C xargs awk \
+    -v data="analysis auto_color automation camera_raw catalog change clf clip_effects color_spaces composition compressor conform cube cue_text curves dirs disk_cache duck dynamics edited effect_keys equalizer error export fader fades fingerprint folder generators grade grade_keys insert_memory keyframes layers lens leveler looks loudness lru luts masks model motion nesting noise_reduction otio_json pace patch plugins preferences retime renumber reverb rich sequence shared shortcuts slate sound_sets sources speakers speech stabilize tape temp text_modifiers time tone_tables tracker transcript transitions voices window_key" \
+    -v plan="place preview reframe render render_cache" \
+    -v rules="key_file key_sets layouts multicam ops registers request subtitles validate values" \
+    -v project="describe editor history otio past steps store transcripts" '
+    function belong(list, name,    n, i, m) {
+      n = split(list, m, " ")
+      for (i = 1; i <= n; i++) part[m[i]] = name
+    }
+    BEGIN {
+      belong(data, "data"); belong(plan, "plan"); belong(rules, "rules"); belong(project, "project")
+      part["Editor"] = part["Env"] = "project"
+    }
+    FNR == 1 {
+      tests = 0; gated = 0
+      mod = FILENAME; sub(/^crates\/vidcut-core\/src\//, "", mod)
+      top = (mod !~ /\//); sub(/(\/.*|\.rs)$/, "", mod)
+      if (mod == "lib" || mod == "test_support" || mod == "testdata" || mod ~ /_tests$/ || FILENAME ~ /tests(\/|\.rs$)/) tests = 1
+      else if (!(mod in part)) printf "%s: add %s to a part in scripts/check.sh\n", FILENAME, mod
+    }
+    tests { next }
+    /^[ \t]*#\[cfg\(test\)\]/ { gated = 1; next }
+    gated { gated = 0; if (/^mod .*\{$/) tests = 1; next }
+    {
+      rest = $0
+      while (match(rest, /(^|[^A-Za-z0-9_$:])(crate|super)::[A-Za-z0-9_]+/)) {
+        link = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+        if (link ~ /super::/ && !top) continue
+        sub(/.*::/, "", link); to = part[link]
+        if (to == "" || to == part[mod] || to == "data" || part[mod] == "project") continue
+        printf "%s:%d: %s (%s) must not use %s (%s)\n", FILENAME, FNR, mod, part[mod], link, to
+      }
+    }'
+)
+if [[ -n "$part_err" ]]; then
+  echo "a part of vidcut-core uses a part it must not know:" >&2
+  printf '%s\n' "$part_err" | sed 's/^/  /' >&2
   exit 1
 fi
 

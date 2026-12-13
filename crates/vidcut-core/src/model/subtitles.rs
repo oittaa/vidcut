@@ -427,7 +427,7 @@ impl SubtitleStyle {
 }
 
 pub(super) fn paint(hex: Option<&str>, usual: [u8; 3]) -> [u8; 3] {
-    hex.and_then(crate::subtitles::rgb).unwrap_or(usual)
+    hex.and_then(crate::cue_text::rgb).unwrap_or(usual)
 }
 
 pub(super) fn stroke_of(
@@ -596,7 +596,7 @@ impl Cue {
             video: true,
             audio: None,
             enabled: true,
-            name: Some(crate::subtitles::plain(&self.text).replace('\n', " ")),
+            name: Some(crate::cue_text::plain(&self.text).replace('\n', " ")),
             effects: None,
             generator: None,
             title: None,

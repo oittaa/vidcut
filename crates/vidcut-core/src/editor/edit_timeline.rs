@@ -398,7 +398,7 @@ pub(super) fn try_edit(
                     return Err(Error::invalid("a dissolve lasts a frame at least"));
                 }
                 let made = if clips.is_empty() {
-                    let track = track.as_deref().unwrap_or(ops::MAIN);
+                    let track = track.as_deref().unwrap_or(crate::model::MAIN);
                     ops::dissolve(
                         p,
                         track,
@@ -444,7 +444,7 @@ pub(super) fn try_edit(
                 };
                 let made = match (transition, audio_transition) {
                     (Some(transition), None) => {
-                        let track = track.as_deref().unwrap_or(ops::MAIN);
+                        let track = track.as_deref().unwrap_or(crate::model::MAIN);
                         let made = ops::set_transition(p, track, at, transition)?;
                         if *download && !dry_run {
                             ready_smooth(env, transition)?;
@@ -479,7 +479,7 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
                 };
-                let track = track.as_deref().unwrap_or(ops::MAIN);
+                let track = track.as_deref().unwrap_or(crate::model::MAIN);
                 json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
             }
             Request::EditDelete {
@@ -1516,7 +1516,7 @@ pub(super) fn try_edit(
                 if !*exact_tracks && (!*insert || *across) {
                     ops::auto_select_tracks(p, &mut clips);
                 }
-                let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+                let from_main = clips.iter().any(|c| c.track == crate::model::MAIN);
                 let before = ops::automation::Before::of(p);
                 let ids = match (*insert, from_main, *all_tracks) {
                     (true, _, _) if *across => ops::paste_across(p, &clips, at)?,

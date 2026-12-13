@@ -44,7 +44,8 @@ pub(super) fn try_edit(
                             .transpose()
                     })
                     .transpose()?;
-                ops::effect::set(p, &id, *effect, change, mask.as_ref(), at)?;
+                let timeline = crate::render::timeline_colors(p);
+                ops::effect::set(p, &id, *effect, change, mask.as_ref(), at, timeline)?;
                 Value::Null
             }
             Request::EffectsKey {
@@ -120,7 +121,8 @@ pub(super) fn try_edit(
             } => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let frame = comp_frame(p, &id, *frame, playhead);
-                ops::comp::set(p, &id, node, change, frame)?;
+                let timeline = crate::render::timeline_colors(p);
+                ops::comp::set(p, &id, node, change, frame, timeline)?;
                 Value::Null
             }
             Request::CompConnect {

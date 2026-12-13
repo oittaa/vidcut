@@ -8,11 +8,11 @@ use std::sync::Arc;
 use vidcut_core::Envelope;
 use vidcut_core::Project;
 use vidcut_core::Request;
-use vidcut_core::duck::Unmeasured;
 use vidcut_core::lru::Uncapped;
 use vidcut_core::model::Title;
 use vidcut_core::render;
 use vidcut_core::render::RenderPlan;
+use vidcut_core::render::ducking::Unmeasured;
 use vidcut_core::time::TimeContext;
 
 use super::helpers::*;
@@ -62,14 +62,21 @@ fn a_failed_duck_source_does_not_fail_the_others() {
     assert_eq!(failed, HashSet::from([bad]));
 }
 
-fn duck_entry(tag: &str) -> (crate::env::MeasureKey, vidcut_core::duck::Measured) {
+fn duck_entry(
+    tag: &str,
+) -> (
+    crate::env::MeasureKey,
+    vidcut_core::render::ducking::Measured,
+) {
     let path = PathBuf::from(tag);
     let key = (path.clone(), vidcut_core::fingerprint::origin(&path, 1, 0));
-    let value = vidcut_core::duck::Measured::Levels(Arc::new(vidcut_core::analysis::AudioLevels {
-        per_second: 100,
-        start: 0.0,
-        peaks: vec![0.1],
-    }));
+    let value = vidcut_core::render::ducking::Measured::Levels(Arc::new(
+        vidcut_core::analysis::AudioLevels {
+            per_second: 100,
+            start: 0.0,
+            peaks: vec![0.1],
+        },
+    ));
     (key, value)
 }
 
@@ -782,7 +789,7 @@ fn start_nested_live(
     }))
     .unwrap();
     p.tracks.clips_mut(0).push(c_nest);
-    vidcut_core::ops::nested::synced(&mut p);
+    vidcut_core::nesting::synced(&mut p);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
         project: Some(path),

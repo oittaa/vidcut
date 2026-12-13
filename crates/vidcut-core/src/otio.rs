@@ -5,32 +5,30 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::error::{Error, Result};
 use crate::model::{
     Clip, ClipFilter, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
     MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
+use crate::otio_json::{
+    EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
+    schema, stack_id,
+};
 use crate::renumber::Moved;
-use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::{MOST_FRAMES, Rational, near};
 use crate::values;
 
 mod clip;
-pub mod effects;
 pub mod generators;
 pub mod picture;
 #[cfg(test)]
 mod tests;
 pub mod titles;
-pub mod transitions;
 
 pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
 
-const VIDCUT: &str = "vidcut";
-const EDITOR: &str = "Resolve_OTIO";
-const MULTICAM: &str = "Multicam Clip";
-const TIMELINE_CLIP: &str = "Timeline Clip";
 pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
@@ -68,30 +66,6 @@ fn with(mut small: Value, big: impl IntoIterator<Item = (&'static str, Value)>) 
         small[key] = value;
     }
     small
-}
-
-fn rt(value: f64, rate: f64) -> Value {
-    json!({ "OTIO_SCHEMA": "RationalTime.1", "rate": rate, "value": value })
-}
-
-fn range(start: f64, duration: f64, rate: f64) -> Value {
-    json!({
-        "OTIO_SCHEMA": "TimeRange.1",
-        "start_time": rt(start, rate),
-        "duration": rt(duration, rate),
-    })
-}
-
-fn gap(frames: i64, rate: f64) -> Value {
-    json!({
-        "OTIO_SCHEMA": "Gap.1",
-        "name": "",
-        "source_range": range(0.0, frames as f64, rate),
-        "effects": [],
-        "markers": [],
-        "enabled": true,
-        "metadata": {},
-    })
 }
 
 fn otio_color(c: &str) -> &'static str {
@@ -281,7 +255,7 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
         None if crate::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
         Some(x) => {
-            let mut out = crate::ops::picture::working((**x).clone());
+            let mut out = crate::model::working((**x).clone());
             out.distortion = x.distortion;
             out.distortion_keys = x.distortion_keys.clone();
             out.lens_correction_off = x.lens_correction_off;
@@ -573,7 +547,7 @@ fn speed_of(
             ),
         }
     }
-    let plain = speed.scalar().map(|x| crate::ops::time_effect(None, x));
+    let plain = speed.scalar().map(|x| crate::pace::time_effect(None, x));
     speed.effect = (plain.as_ref() != Some(&effect)).then(|| effect.into());
     speed
 }
@@ -718,7 +692,7 @@ fn scalar(speed: Option<&Speed>) -> f64 {
 
 fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
     if let Some(s) = speed.filter(|s| s.scalar().is_none()) {
-        let pace = crate::render::Pace::mapped(s.sections.clone(), s.skip);
+        let pace = crate::pace::Pace::mapped(s.sections.clone(), s.skip);
         return (pace.shown(), s.skip);
     }
     let speed = scalar(speed);
@@ -726,10 +700,10 @@ fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
         return (start, 0);
     }
     let bottom = start as f64 + (len - 1) as f64 * -speed;
-    let first = crate::render::source_frame(bottom);
+    let first = crate::pace::source_frame(bottom);
     let phase = (bottom - first as f64).max(0.0);
     let skip = (0..1000)
-        .find(|&k| (crate::render::Pace::of(speed, k).phase() - phase).abs() < 1e-6)
+        .find(|&k| (crate::pace::Pace::of(speed, k).phase() - phase).abs() < 1e-6)
         .unwrap_or(0);
     (first, skip)
 }
@@ -763,7 +737,7 @@ fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> 
     if let Some(speed) = &c.speed {
         let effect = match (speed.scalar(), &speed.effect) {
             (Some(_), Some(e)) => (**e).clone(),
-            (Some(x), None) => crate::ops::time_effect(None, x),
+            (Some(x), None) => crate::pace::time_effect(None, x),
             (None, Some(e)) if kept_ramp(c, e, fps) => (**e).clone(),
             (None, _) => ramp_effect(c, end, fps),
         };
@@ -949,7 +923,7 @@ fn tracks_of(
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let heard = crate::ops::layers::heard(p);
+    let heard = crate::layers::heard(p);
     let (whole, p) = (p, heard.as_ref().unwrap_or(p));
     let rate = p.fps().as_f64();
     let bundled: Vec<&Media> = match locations {
@@ -976,10 +950,10 @@ fn tracks_of(
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
     let over: Vec<(&str, Tracks)> = (whole.tracks.iter())
-        .map(|t| (t.head.id.as_str(), crate::ops::layers::rows(t)))
+        .map(|t| (t.head.id.as_str(), crate::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
-        let edits = transitions::Edits::of(t);
+        let edits = crate::transitions::Edits::of(t);
         let mut row = Vec::new();
         let mut end = a;
         for c in &t.clips {
@@ -990,12 +964,12 @@ fn tracks_of(
             if s > end {
                 row.push(gap(s - end, rate));
             }
-            row.extend(transitions::head(p, &edits, c, s, &row, rate));
+            row.extend(crate::transitions::head(p, &edits, c, s, &row, rate));
             row.push(items.item(c, (s, e), stacks)?);
-            row.extend(transitions::tail(p, &edits, c, e, rate));
+            row.extend(crate::transitions::tail(p, &edits, c, e, rate));
             end = e;
         }
-        transitions::close(&mut row, rate);
+        crate::transitions::close(&mut row, rate);
         Ok(row)
     };
     for (id, rows) in &over {
@@ -1159,26 +1133,6 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     }
 }
 
-fn clean_stack(item: &Value) -> Value {
-    let mut stack = item.clone();
-    if let Some(o) = stack.as_object_mut() {
-        for key in ["source_range", "effects", "markers"] {
-            o.remove(key);
-        }
-    }
-    if let Some(m) = stack
-        .pointer_mut(&format!("/metadata/{EDITOR}"))
-        .and_then(Value::as_object_mut)
-    {
-        m.remove("Link Group ID");
-        m.remove("Channels");
-    }
-    if let Some(m) = stack["metadata"].as_object_mut() {
-        m.remove(VIDCUT);
-    }
-    stack
-}
-
 fn stack_for(
     p: &Project,
     k: &Compound,
@@ -1192,7 +1146,7 @@ fn stack_for(
     {
         return Ok((**kept).clone());
     }
-    let frames = k.frames.max(crate::ops::compound::end_of(tracks));
+    let frames = k.frames.max(crate::nesting::end_of(tracks));
     let mut inner = Project::new(Settings {
         fps: k.fps,
         drop_frame: k.counts_drop_frame(),
@@ -1260,18 +1214,6 @@ fn stacked(
     Ok(made)
 }
 
-fn is_multicam(item: &Value) -> bool {
-    schema(item).starts_with("Stack")
-        && item["metadata"][EDITOR]["Sequence Type"] == MULTICAM
-        && angle_of(item).is_none()
-}
-
-fn angle_of(item: &Value) -> Option<u32> {
-    let n = item["metadata"][VIDCUT]["clip"]["angle"].as_u64()?;
-    let multicam = item["metadata"][EDITOR]["Sequence Type"] == MULTICAM;
-    u32::try_from(n).ok().filter(|n| multicam && *n > 0)
-}
-
 fn multicam_name(item: &Value) -> Option<String> {
     let at = angle_of(item)? as usize - 1;
     let name = item["name"].as_str()?;
@@ -1287,7 +1229,7 @@ fn multicam_name(item: &Value) -> Option<String> {
 fn plain_reference(item: &Value) -> Option<Value> {
     let r = media_reference_of(item);
     let mut plain = if is_multicam(item) {
-        generators::no_media()
+        crate::otio_json::no_media()
     } else if schema(r).starts_with("MissingReference")
         && r["metadata"][EDITOR]["Media Url"].is_null()
     {
@@ -1316,44 +1258,6 @@ fn ties(p: &Project, a: i64, b: i64) -> HashMap<&str, i64> {
         .filter(|(_, list)| list.len() > 1)
         .flat_map(|(l, list)| list.into_iter().map(move |c| (c.id.as_str(), i64::from(l))))
         .collect()
-}
-
-pub(crate) fn is_compound_stack(v: &Value) -> bool {
-    schema(v).starts_with("Stack") && !is_multicam(v)
-}
-
-pub(crate) fn stack_holds_any(v: &Value, ids: &std::collections::HashSet<String>) -> bool {
-    let matched = match v["metadata"][EDITOR]["Sequence ID"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-    {
-        Some(s) => ids.contains(s),
-        None => is_compound_stack(v) && ids.contains(&stack_id(&clean_stack(v))),
-    };
-    if matched {
-        return true;
-    }
-    v["children"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|ch| stack_holds_any(ch, ids))
-}
-
-pub(crate) fn stack_id(stack: &Value) -> String {
-    let h = crate::fingerprint::short_digest(stack.to_string().as_bytes());
-    format!(
-        "{{{}-{}-{}-{}-{}}}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    )
-}
-
-pub(crate) fn is_timeline_stack(v: &Value) -> bool {
-    v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
 }
 
 pub fn compound_kind(p: &Project, k: &Compound) -> String {
@@ -1439,10 +1343,6 @@ pub struct Imported {
     pub has_audio_tracks: bool,
     pub project: Option<Project>,
     pub warnings: Vec<String>,
-}
-
-fn schema(v: &Value) -> &str {
-    v["OTIO_SCHEMA"].as_str().unwrap_or("")
 }
 
 fn time(v: &Value) -> Option<(f64, f64)> {
@@ -2104,8 +2004,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             .any(|k| have.contains(&k))
     });
     let mut names: Vec<String> = Vec::new();
-    for t in (found.iter()).filter(|t| !transitions::plays_in(&t.otio, t.sound)) {
-        warn(&mut names, &transitions::otio_name(&t.otio));
+    for t in (found.iter()).filter(|t| !crate::transitions::plays_in(&t.otio, t.sound)) {
+        warn(&mut names, &crate::transitions::otio_name(&t.otio));
     }
     if !names.is_empty() {
         warnings.push(format!(

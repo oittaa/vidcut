@@ -7,6 +7,7 @@ mod comp;
 mod copied;
 mod effects;
 mod files;
+mod keys;
 pub(crate) use files::Files;
 mod gallery;
 mod grade;
@@ -29,10 +30,11 @@ pub use audio::*;
 pub use clip::*;
 pub use clip_table::{Changed, ClipMut, ClipNo, Inside, OnRow, Placed, RowNo};
 pub use comp::*;
-pub use copied::{Conform, Copied};
+pub use copied::{Conform, Copied, CopiedNode};
 pub use effects::*;
 pub use gallery::*;
 pub use grade::*;
+pub use keys::{CopiedKey, EffectParam, KeyParam, KeyValue};
 pub use media::*;
 pub use media_pool::{MediaNo, MediaPool};
 pub use picture::*;
@@ -75,7 +77,7 @@ mod hex_rgb {
 
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
         let text = <String as serde::Deserialize>::deserialize(d)?;
-        crate::subtitles::rgb(&text).ok_or_else(|| serde::de::Error::custom("a color is #rrggbb"))
+        crate::cue_text::rgb(&text).ok_or_else(|| serde::de::Error::custom("a color is #rrggbb"))
     }
 }
 
@@ -123,7 +125,7 @@ fn is_zero_i64(n: &i64) -> bool {
     *n == 0
 }
 
-fn is_zero_f64(n: &f64) -> bool {
+pub(crate) fn is_zero_f64(n: &f64) -> bool {
     *n == 0.0
 }
 

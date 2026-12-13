@@ -632,7 +632,7 @@ fn heard_files(
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in p.tracks.iter().filter(|t| heard.contains(&t.id)) {
-        for (layer, at, from, to) in vidcut_core::ops::layers::showing(t) {
+        for (layer, at, from, to) in vidcut_core::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;

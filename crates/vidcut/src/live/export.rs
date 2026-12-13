@@ -27,6 +27,7 @@ use vidcut_core::editor::resolve_clip;
 use vidcut_core::model::RenderStatus;
 use vidcut_core::request::Detect;
 use vidcut_core::request::ExportParams;
+use vidcut_core::sources::Sources;
 use vidcut_core::time::TimeSpec;
 
 use super::helpers::*;
@@ -93,7 +94,7 @@ impl Live {
             && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty();
         let detect = d.detect();
         let needed: Vec<(vidcut_core::model::Media, u32)> = match d.on {
-            true => vidcut_core::duck::sounds(p, track, &d)
+            true => vidcut_core::render::ducking::sounds(p, track, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
@@ -166,7 +167,6 @@ impl Live {
                 playhead,
             ));
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (media, subject, span, download) in &looks {
                     AvEnv::new().subjects(media, *subject, *span, *download)?;
                 }
@@ -179,7 +179,6 @@ impl Live {
                 return None;
             }
             return Some(plain(move || {
-                use vidcut_core::Env;
                 let env = AvEnv::new();
                 for (media, stream, better) in &looks.envelopes {
                     env.smart_switch_envelope(media, *stream, *better)
@@ -584,7 +583,7 @@ impl Live {
             .followed_vca(&vcas[i])
             .at(Param::Fader, at)
             .unwrap_or(vcas[i].volume_db);
-        let silent = vidcut_core::validate::fader_silent(volume_db);
+        let silent = vidcut_core::fader::fader_silent(volume_db);
         let moved = volume_db - (own + above);
         let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);

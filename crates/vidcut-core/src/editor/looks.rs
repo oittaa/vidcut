@@ -85,7 +85,7 @@ pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f
     let sar = (v.sar[0], v.sar[1]);
     let frame = (p.width(), p.height());
     let fit = crate::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
-    let clock = crate::render::FileClock::of(p, clip);
+    let clock = crate::pace::FileClock::of(p, clip);
     let first = clock.file(clip.source_at(clip.start));
     let look = subject_look(&media, clock.rate(p.fps().as_f64()), (first, first + 1));
     Some((media, look, fit))
@@ -298,8 +298,8 @@ pub(super) fn solo_plan(
     (frame, (t0, t1)): (Option<i64>, (i64, i64)),
     g: crate::model::Grade,
 ) -> Result<RenderPlan> {
+    use crate::grade::GroupGrade;
     use crate::model::Grade;
-    use crate::request::GroupGrade;
     use ops::grade::GradeOf;
     let id = (of.clip()).ok_or_else(|| Error::invalid("the timeline grade has no clip to read"))?;
     let size = p.frame_size();
@@ -319,7 +319,7 @@ pub(super) fn solo_plan(
         GradeOf::Timeline => (None, Some(g)),
         GradeOf::Group(_, GroupGrade::Post) => (
             pre,
-            ops::color_groups::around(None, own.as_ref(), Some(&g), size),
+            crate::grade::around(None, own.as_ref(), Some(&g), size),
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
@@ -1064,7 +1064,7 @@ pub(super) fn reframe_plans(
     Ok(out)
 }
 
-pub(super) fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::reframe::Moved> {
+pub(super) fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::motion::Reframed> {
     let mut frames = r.frames.clone();
     let seen = match &r.follows {
         Follows::Subject {

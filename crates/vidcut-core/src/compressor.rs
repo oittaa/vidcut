@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use crate::dynamics::in_range;
 use crate::error::Result;
 use crate::model::{ClipCompressor, Compressor};
-use crate::request::CompressorSet;
+use crate::sound_sets::CompressorSet;
 
 pub const THRESHOLD_DB: RangeInclusive<f64> = -50.0..=0.0;
 pub const RATIO: RangeInclusive<f64> = 1.2..=20.0;

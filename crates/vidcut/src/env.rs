@@ -12,7 +12,6 @@ use vidcut_core::analysis::{
 };
 use vidcut_core::auto_color::AutoResult;
 use vidcut_core::disk_cache::{self, Kind};
-use vidcut_core::duck::Measured;
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::fingerprint::Origin;
 use vidcut_core::lru::Lru;
@@ -21,6 +20,8 @@ use vidcut_core::model::{
     proxy_size,
 };
 use vidcut_core::render::RenderPlan;
+use vidcut_core::render::ducking::Measured;
+use vidcut_core::sources::Sources;
 use vidcut_core::time::Rational;
 use vidcut_core::transcript::{Asked, Speech};
 use vidcut_core::transcripts::Kept;
@@ -445,6 +446,176 @@ fn looked(name: String, look: &Look) -> String {
     )
 }
 
+impl Sources for AvEnv {
+    fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+        measured(
+            &self.memos.levels,
+            analysis_file(media, &format!("levels{stream}")),
+            || vidcut_av::analysis::audio_levels(&media.path, stream, LEVELS_PER_SECOND),
+            AudioLevels::to_bytes,
+            AudioLevels::from_bytes,
+        )
+    }
+
+    fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+        measured(
+            &self.memos.levels,
+            measure_key(media, stream, DuckDetect::Level),
+            || vidcut_av::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
+            AudioLevels::to_bytes,
+            AudioLevels::from_bytes,
+        )
+    }
+
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Result<Arc<SoundEnvelope>> {
+        let tag = match better {
+            true => format!("smartswitch-better-{stream}"),
+            false => format!("smartswitch-fast-{stream}"),
+        };
+        measured(
+            &self.memos.smart_switch,
+            analysis_file(media, &tag),
+            || vidcut_av::smart_switch::angle_activity(&media.path, stream, better),
+            |e| SoundEnvelope::list_to_bytes(std::slice::from_ref(e)),
+            |b| SoundEnvelope::list_from_bytes(b).and_then(|mut v| v.pop()),
+        )
+    }
+
+    fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
+        if a.info.audio.is_empty() || b.info.audio.is_empty() {
+            return Ok(None);
+        }
+        let what = match listen {
+            Listen::FirstChannel => "first-matches",
+            Listen::EveryChannel => "matches",
+        };
+        let with = format!("{what}-{}", paths::media_origin(b).name);
+        let key = analysis_file(a, &with);
+        if let Some(found) = on_disk(&key, SoundMatch::from_bytes) {
+            return Ok(found);
+        }
+        let found = match listen {
+            Listen::FirstChannel => {
+                let first = |m: &Media| sound_envelopes(m, 0).map(|e| e.into_iter().next());
+                match (first(a)?, first(b)?) {
+                    (Some(x), Some(y)) => vidcut_av::analysis::sound_match(&x, &y),
+                    _ => None,
+                }
+            }
+            Listen::EveryChannel => every_channel_match(a, b)?,
+        };
+        let (file, origin) = &key;
+        let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
+        Ok(found)
+    }
+
+    fn voice_activity(
+        &self,
+        media: &Media,
+        stream: u32,
+        download: bool,
+    ) -> Result<Arc<VoiceActivity>> {
+        measured(
+            &self.memos.voices,
+            measure_key(media, stream, DuckDetect::Speech),
+            || vidcut_av::transcribe::voice_activity(media, stream, &paths::models_dir(), download),
+            VoiceActivity::to_bytes,
+            VoiceActivity::from_bytes,
+        )
+    }
+
+    fn subjects(
+        &self,
+        media: &Media,
+        subject: Subject,
+        look: Look,
+        download: bool,
+    ) -> Result<Arc<Detections>> {
+        let dir = paths::models_dir();
+        vidcut_av::subjects::get_ready(&dir, subject, look.model, download).map_err(av_error)?;
+        let key = looked(vidcut_av::subjects::name(subject, look.model), &look);
+        let key = look.side.map_or(key.clone(), |s| format!("{key}-s{s}"));
+        measured(
+            &self.memos.subjects,
+            analysis_file(media, &key),
+            || {
+                let decoder = crate::preferences::gpu_decoding().own_decoder();
+                let input = vidcut_av::decode::Input::of_media(media);
+                let gpu = (decoder.as_ref(), crate::preferences::gpu_acceleration());
+                vidcut_av::subjects::find(&input, subject, look, gpu, &dir)
+            },
+            Detections::to_bytes,
+            Detections::from_bytes,
+        )
+    }
+
+    fn looks(&self, kind: vidcut_core::looks::LookKind) -> vidcut_core::looks::Listing {
+        vidcut_core::ops::looks::read(&vidcut_core::looks::dir(), kind)
+    }
+
+    fn proxy_dir(&self) -> PathBuf {
+        let dir = self.project_dir.clone().unwrap_or_else(paths::cache_dir);
+        crate::preferences::load()
+            .map(|p| p.playback_files)
+            .unwrap_or_default()
+            .proxies_in(&dir)
+    }
+
+    fn stills_dir(&self) -> PathBuf {
+        let dir = self.project_dir.clone().unwrap_or_else(paths::cache_dir);
+        crate::preferences::load()
+            .map(|p| p.playback_files)
+            .unwrap_or_default()
+            .stills_in(&dir)
+    }
+
+    fn powergrades_dir(&self) -> PathBuf {
+        paths::config_dir().join("powergrades")
+    }
+
+    fn export_still_image(
+        &self,
+        src_exr: &Path,
+        format: vidcut_core::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let lut = match display_lut {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
+                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
+            }
+            None => None,
+        };
+        vidcut_av::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
+            .map_err(av_error)
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        dest_dir: &Path,
+    ) -> Result<String> {
+        let lut = match output_lut {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
+                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
+            }
+            None => None,
+        };
+        vidcut_av::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
+            .map_err(av_error)
+    }
+}
+
 impl Env for AvEnv {
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {
         let canonical = vidcut_core::dirs::canonical(path)
@@ -557,73 +728,6 @@ impl Env for AvEnv {
         .ok();
         probed.sequence = Some(sequence);
         Ok(probed)
-    }
-
-    fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
-        measured(
-            &self.memos.levels,
-            analysis_file(media, &format!("levels{stream}")),
-            || vidcut_av::analysis::audio_levels(&media.path, stream, LEVELS_PER_SECOND),
-            AudioLevels::to_bytes,
-            AudioLevels::from_bytes,
-        )
-    }
-
-    fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
-        measured(
-            &self.memos.levels,
-            measure_key(media, stream, DuckDetect::Level),
-            || vidcut_av::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
-            AudioLevels::to_bytes,
-            AudioLevels::from_bytes,
-        )
-    }
-
-    fn smart_switch_envelope(
-        &self,
-        media: &Media,
-        stream: u32,
-        better: bool,
-    ) -> Result<Arc<SoundEnvelope>> {
-        let tag = match better {
-            true => format!("smartswitch-better-{stream}"),
-            false => format!("smartswitch-fast-{stream}"),
-        };
-        measured(
-            &self.memos.smart_switch,
-            analysis_file(media, &tag),
-            || vidcut_av::smart_switch::angle_activity(&media.path, stream, better),
-            |e| SoundEnvelope::list_to_bytes(std::slice::from_ref(e)),
-            |b| SoundEnvelope::list_from_bytes(b).and_then(|mut v| v.pop()),
-        )
-    }
-
-    fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
-        if a.info.audio.is_empty() || b.info.audio.is_empty() {
-            return Ok(None);
-        }
-        let what = match listen {
-            Listen::FirstChannel => "first-matches",
-            Listen::EveryChannel => "matches",
-        };
-        let with = format!("{what}-{}", paths::media_origin(b).name);
-        let key = analysis_file(a, &with);
-        if let Some(found) = on_disk(&key, SoundMatch::from_bytes) {
-            return Ok(found);
-        }
-        let found = match listen {
-            Listen::FirstChannel => {
-                let first = |m: &Media| sound_envelopes(m, 0).map(|e| e.into_iter().next());
-                match (first(a)?, first(b)?) {
-                    (Some(x), Some(y)) => vidcut_av::analysis::sound_match(&x, &y),
-                    _ => None,
-                }
-            }
-            Listen::EveryChannel => every_channel_match(a, b)?,
-        };
-        let (file, origin) = &key;
-        let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
-        Ok(found)
     }
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>> {
@@ -770,55 +874,6 @@ impl Env for AvEnv {
         Ok(name)
     }
 
-    fn stills_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(paths::cache_dir);
-        crate::preferences::load()
-            .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .stills_in(&dir)
-    }
-
-    fn powergrades_dir(&self) -> PathBuf {
-        paths::config_dir().join("powergrades")
-    }
-
-    fn export_still_image(
-        &self,
-        src_exr: &Path,
-        format: vidcut_core::model::StillFormat,
-        display_lut: Option<&Path>,
-        out: &Path,
-    ) -> Result<()> {
-        let lut = match display_lut {
-            Some(path) => {
-                let bytes = std::fs::read(path)
-                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
-                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
-            }
-            None => None,
-        };
-        vidcut_av::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
-            .map_err(av_error)
-    }
-
-    fn import_still_image(
-        &self,
-        src_image: Option<&Path>,
-        output_lut: Option<&Path>,
-        dest_dir: &Path,
-    ) -> Result<String> {
-        let lut = match output_lut {
-            Some(path) => {
-                let bytes = std::fs::read(path)
-                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
-                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
-            }
-            None => None,
-        };
-        vidcut_av::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
-            .map_err(av_error)
-    }
-
     fn voice_isolation(&self, download: bool) -> Result<()> {
         vidcut_av::isolate::get_ready(&paths::models_dir(), download).map_err(av_error)
     }
@@ -829,46 +884,6 @@ impl Env for AvEnv {
 
     fn interpolator(&self, retime: vidcut_core::model::Retime, download: bool) -> Result<()> {
         vidcut_av::interpolate::get_ready(&paths::models_dir(), retime, download).map_err(av_error)
-    }
-
-    fn voice_activity(
-        &self,
-        media: &Media,
-        stream: u32,
-        download: bool,
-    ) -> Result<Arc<VoiceActivity>> {
-        measured(
-            &self.memos.voices,
-            measure_key(media, stream, DuckDetect::Speech),
-            || vidcut_av::transcribe::voice_activity(media, stream, &paths::models_dir(), download),
-            VoiceActivity::to_bytes,
-            VoiceActivity::from_bytes,
-        )
-    }
-
-    fn subjects(
-        &self,
-        media: &Media,
-        subject: Subject,
-        look: Look,
-        download: bool,
-    ) -> Result<Arc<Detections>> {
-        let dir = paths::models_dir();
-        vidcut_av::subjects::get_ready(&dir, subject, look.model, download).map_err(av_error)?;
-        let key = looked(vidcut_av::subjects::name(subject, look.model), &look);
-        let key = look.side.map_or(key.clone(), |s| format!("{key}-s{s}"));
-        measured(
-            &self.memos.subjects,
-            analysis_file(media, &key),
-            || {
-                let decoder = crate::preferences::gpu_decoding().own_decoder();
-                let input = vidcut_av::decode::Input::of_media(media);
-                let gpu = (decoder.as_ref(), crate::preferences::gpu_acceleration());
-                vidcut_av::subjects::find(&input, subject, look, gpu, &dir)
-            },
-            Detections::to_bytes,
-            Detections::from_bytes,
-        )
     }
 
     fn salience(&self, media: &Media, look: Look, download: bool) -> Result<Arc<Detections>> {
@@ -1313,10 +1328,6 @@ impl Env for AvEnv {
         crate::preferences::fillers(language)
     }
 
-    fn looks(&self, kind: vidcut_core::looks::LookKind) -> vidcut_core::looks::Listing {
-        vidcut_core::looks::read(&vidcut_core::looks::dir(), kind)
-    }
-
     fn proxy_rules(&self) -> vidcut_core::preferences::Proxies {
         crate::preferences::load()
             .map(|p| p.proxies)
@@ -1361,14 +1372,6 @@ impl Env for AvEnv {
     fn local_stamp(&self) -> String {
         crate::when::local_time(crate::when::now_ms())
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1))
-    }
-
-    fn proxy_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(paths::cache_dir);
-        crate::preferences::load()
-            .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .proxies_in(&dir)
     }
 
     fn generate_proxy(

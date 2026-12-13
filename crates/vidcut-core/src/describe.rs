@@ -1338,7 +1338,7 @@ fn compact(params: &Value) -> String {
 }
 
 fn quoted(text: &str) -> String {
-    let plain = crate::subtitles::plain(text).replace('\n', " ");
+    let plain = crate::cue_text::plain(text).replace('\n', " ");
     let short: String = plain.chars().take(40).collect();
     if short.len() < plain.len() {
         format!("\u{201c}{}\u{2026}\u{201d}", short.trim_end())
@@ -1529,7 +1529,7 @@ impl Words<'_> {
             },
             None => p.cue(id).map_or_else(
                 || id.to_string(),
-                |q| quoted(&crate::subtitles::plain(&q.text).replace('\n', " ")),
+                |q| quoted(&crate::cue_text::plain(&q.text).replace('\n', " ")),
             ),
         }
     }

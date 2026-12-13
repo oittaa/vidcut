@@ -166,7 +166,7 @@ pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Resu
         && !t.layers.is_empty()
     {
         let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
-        let shown = ops::layers::showing(t);
+        let shown = crate::layers::showing(t);
         if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
             && k > 0
         {
@@ -219,11 +219,11 @@ pub(super) fn layer_of(timeline: bool, layer: Option<usize>) -> Result<usize> {
     }
 }
 
-pub(super) type GradeTarget = (bool, Option<usize>, Option<crate::request::GroupGrade>);
+pub(super) type GradeTarget = (bool, Option<usize>, Option<crate::grade::GroupGrade>);
 
 pub(super) fn group_of(
     (timeline, layer, group): GradeTarget,
-) -> Result<Option<crate::request::GroupGrade>> {
+) -> Result<Option<crate::grade::GroupGrade>> {
     match (group, timeline, layer) {
         (Some(_), true, _) => Err(Error::usage("give `group` or `timeline`, not both")),
         (Some(_), _, Some(_)) => Err(Error::usage(
@@ -490,11 +490,11 @@ pub(super) fn key_holders(
     p: &Project,
     refs: &[ClipRef],
     playhead: Option<i64>,
-    param: crate::request::KeyParam,
+    param: crate::model::KeyParam,
 ) -> Result<Vec<String>> {
     let ids = resolve_holders(p, refs, playhead)?;
     Ok(match param {
-        crate::request::KeyParam::Volume | crate::request::KeyParam::Pan => {
+        crate::model::KeyParam::Volume | crate::model::KeyParam::Pan => {
             ops::linked::sounds(p, &ids)
         }
         _ => ids,
@@ -613,7 +613,7 @@ pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> Tim
         drop_frame: k.counts_drop_frame(),
         ..source_context(
             p,
-            ops::compound::length(p, k),
+            crate::nesting::length(p, k),
             p.compound_sheet(k).marks,
             playhead,
         )
@@ -625,7 +625,7 @@ pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<
     let own = t
         .own
         .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
-    let end = ops::compound::end_of(sheet.tracks);
+    let end = crate::nesting::end_of(sheet.tracks);
     Some(TimeContext {
         fps: own.fps,
         start_tc: t.start_tc,
@@ -885,7 +885,7 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
         return Err(Error::invalid("Source Tape marks have no media order"));
     }
     let entries = crate::render::tape(p, &tm.order)?.1;
-    let pieces = crate::render::span_pieces(&entries, mark_in, mark_out);
+    let pieces = crate::tape::span_pieces(&entries, mark_in, mark_out);
     if pieces.is_empty() {
         return Err(Error::invalid("Source Tape marks cover no media"));
     }
@@ -1042,10 +1042,10 @@ pub(super) fn forget_tape_marks(p: &mut Project, media: &str) {
     }
 }
 
-pub(super) fn tape_marks_json(p: &Project, entries: &[crate::render::TapeEntry]) -> Value {
+pub(super) fn tape_marks_json(p: &Project, entries: &[crate::tape::TapeEntry]) -> Value {
     let m = &p.tape_marks;
-    let pieces = match crate::render::active_span(entries, m.mark_in, m.mark_out) {
-        Some((a, b)) => crate::render::span_pieces(entries, a, b),
+    let pieces = match crate::tape::active_span(entries, m.mark_in, m.mark_out) {
+        Some((a, b)) => crate::tape::span_pieces(entries, a, b),
         None => Vec::new(),
     };
     json!({

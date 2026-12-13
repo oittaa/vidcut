@@ -4,12 +4,12 @@ use std::sync::Arc;
 use super::audio::{
     AudioPiece, BusMix, Ducking, Keyed, SoundFile, SoundMix, SoundSource, Strip, StripSend,
 };
-use super::pace::Pace;
 use crate::analysis::{Span, linear};
 use crate::automation::Curve;
+use crate::fader::fader_silent;
 use crate::model::{Media, Project};
+use crate::pace::Pace;
 use crate::time::Rational;
-use crate::validate::fader_silent;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MixParts<'a> {

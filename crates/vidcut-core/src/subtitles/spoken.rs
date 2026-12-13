@@ -1,4 +1,4 @@
-use super::text::{Tag, Token, render, tokens};
+use crate::cue_text::{Tag, Token, render, tokens};
 use crate::model::{LetterCase, SpeakerPaint, SubtitleStyle, WordsShow};
 
 pub const POP_SECS: f64 = 0.2;

@@ -316,7 +316,7 @@ pub fn read(path: &Path, bytes: &[u8]) -> Result<Cube, String> {
 }
 
 pub fn stamp(path: &Path) -> String {
-    let (size, time) = crate::store::stamp_of(path).unzip();
+    let (size, time) = crate::fingerprint::stamp_of(path).unzip();
     format!("{}|{size:?}|{time:?}", path.display())
 }
 

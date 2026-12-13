@@ -83,7 +83,8 @@ impl Workspace {
         checked(&h.grade).ok()?;
         let frame = p.frame_size();
         let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
-        let side = |side| color_groups::shown(p, group?, side, p.fps()).map(Cow::into_owned);
+        let side =
+            |side| vidcut_core::grade::side_shown(p, group?, side, p.fps()).map(Cow::into_owned);
         let (mut pre, mut post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         match &h.of {
             GradeOf::Clip(_, layer) => {
@@ -96,7 +97,7 @@ impl Workspace {
             GradeOf::Timeline => return None,
         }
         let own = picture.grade.take();
-        picture.grade = color_groups::around(None, own.as_ref(), post.as_ref(), frame);
+        picture.grade = vidcut_core::grade::around(None, own.as_ref(), post.as_ref(), frame);
         picture.pre_clip_grade = pre;
         Some((id.to_string(), picture))
     }
@@ -106,12 +107,14 @@ impl Workspace {
         (id, mut picture): (String, Picture),
     ) -> (String, Picture) {
         let p = self.project();
-        if let Some((p, g)) = p.and_then(|p| Some((p, color_groups::acting(p, p.clip(&id)?)?))) {
+        if let Some((p, g)) =
+            p.and_then(|p| Some((p, vidcut_core::grade::acting(p, p.clip(&id)?)?)))
+        {
             let own = picture.grade.take();
-            let side = |side| color_groups::shown(p, g, side, p.fps());
+            let side = |side| vidcut_core::grade::side_shown(p, g, side, p.fps());
             let post = side(GroupGrade::Post);
             picture.grade =
-                color_groups::around(None, own.as_ref(), post.as_deref(), p.frame_size());
+                vidcut_core::grade::around(None, own.as_ref(), post.as_deref(), p.frame_size());
             picture.pre_clip_grade = side(GroupGrade::Pre).map(Cow::into_owned);
         }
         (id, picture)
@@ -163,12 +166,12 @@ impl Workspace {
         };
         let frame = p.frame_size();
         let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-        let group = color_groups::acting(p, c);
-        let side = |side| color_groups::shown(p, group?, side, p.fps());
+        let group = vidcut_core::grade::acting(p, c);
+        let side = |side| vidcut_core::grade::side_shown(p, group?, side, p.fps());
         let (pre, post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         let (pre, post) = (pre.as_deref(), post.as_deref());
         let made = |post| {
-            color_groups::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
+            vidcut_core::grade::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
         };
         let (before, whole) = (made(None), made(post));
         let layer = match of {
@@ -222,7 +225,7 @@ impl Workspace {
                 let id = self.color_clip()?;
                 let side = level.group()?;
                 let g = color_groups::of_clip(p, &id).ok()?;
-                let stored = color_groups::shown(p, g, side, p.fps())
+                let stored = vidcut_core::grade::side_shown(p, g, side, p.fps())
                     .map_or_else(|| Grade::usual(p.frame_size()), Cow::into_owned);
                 Some((GradeOf::Group(id, side), g.name.clone(), stored))
             }

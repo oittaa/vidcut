@@ -2226,7 +2226,7 @@ impl Mixed {
                     }
                 }
                 if db != last.0 {
-                    let silent = vidcut_core::validate::fader_silent(db);
+                    let silent = vidcut_core::fader::fader_silent(db);
                     last = (db, if silent { 0.0 } else { decibels(db) });
                 }
                 g = last.1;
@@ -2642,7 +2642,7 @@ impl Routed {
                     }
                 }
                 if db != last.0 {
-                    let silent = vidcut_core::validate::fader_silent(db);
+                    let silent = vidcut_core::fader::fader_silent(db);
                     last = (db, if silent { 0.0 } else { decibels(db) });
                 }
                 g = last.1;
@@ -2853,7 +2853,7 @@ impl AudioMix {
                 targets[src].push(k);
             }
         }
-        self.order = vidcut_core::render::bus_order(&targets)
+        self.order = vidcut_core::model::bus_order(&targets)
             .unwrap_or_else(|| (0..self.buses.len()).collect());
         self.out = if out < self.buses.len() { out } else { 0 };
         self.from_mix = (self.buses.get(self.out)).and_then(|b| conversion(mix, b.mask));
@@ -3054,7 +3054,7 @@ impl AudioMix {
             m.muted = b.muted;
             m.silent = b.fader.is_none()
                 && b.vca_faders.is_empty()
-                && vidcut_core::validate::fader_silent(b.gain_db);
+                && vidcut_core::fader::fader_silent(b.gain_db);
             let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| match adaptive {
@@ -3140,7 +3140,7 @@ impl AudioMix {
             return Err(Error::Invalid(format!("no bus {bus}")));
         };
         b.preview_db = Some(db);
-        b.gain = match b.silent || vidcut_core::validate::fader_silent(db) {
+        b.gain = match b.silent || vidcut_core::fader::fader_silent(db) {
             true => 0.0,
             false => decibels(db),
         };
@@ -3152,7 +3152,7 @@ impl AudioMix {
             return;
         };
         b.preview_db = None;
-        b.gain = match b.silent || vidcut_core::validate::fader_silent(b.gain_db) {
+        b.gain = match b.silent || vidcut_core::fader::fader_silent(b.gain_db) {
             true => 0.0,
             false => decibels(b.gain_db),
         };

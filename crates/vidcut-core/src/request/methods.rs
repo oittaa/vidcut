@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::export::ExportSettings;
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
-    AudioTransition, Ease, EffectType, EffectValue, FindModel, GeneratorKind, Grade, GradeKeyKind,
-    GradeWindow, Handle, MarkPart, Node, PathBend, PathSample, PictureTool, PictureTransition,
-    Place, StabilizeMode, Subject, SubtitleStyle, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
-    ToolType, TrackClip, TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
+    AudioTransition, CopiedKey, CopiedNode, Ease, EffectType, EffectValue, FindModel,
+    GeneratorKind, Grade, GradeKeyKind, GradeWindow, Handle, KeyParam, KeyValue, MarkPart, Node,
+    PathBend, PathSample, PictureTool, PictureTransition, Place, StabilizeMode, Subject,
+    SubtitleStyle, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
+    VersionKind, WindowFind, WindowKind, WindowTrack,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};

@@ -9,11 +9,11 @@ use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
 use vidcut_core::model::Clip;
+use vidcut_core::model::MAIN;
 use vidcut_core::model::Project;
 use vidcut_core::model::TrackKind;
 use vidcut_core::model::TrackView;
 use vidcut_core::ops::Edge;
-use vidcut_core::ops::MAIN;
 
 use super::TrackRef;
 use super::geometry;

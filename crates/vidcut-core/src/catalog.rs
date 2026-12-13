@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::request::{SpeakerModel, SpeechModel};
+use crate::speech::{SpeakerModel, SpeechModel};
 use crate::transcript::Timing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

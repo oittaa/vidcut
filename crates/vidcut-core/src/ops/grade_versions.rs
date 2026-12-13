@@ -109,7 +109,7 @@ fn shown<'a>(
         Cow::Owned(v) => {
             let mut grade = v.grade;
             if let Some(g) = &mut grade {
-                super::shared::current(p, g, fps);
+                crate::grade::current(p, g, fps);
             }
             Cow::Owned(grade)
         }
@@ -814,7 +814,7 @@ fn same(p: &Project, (a, from): (&Clip, Rational), (b, to): (&Clip, Rational)) -
     match from == to {
         true => live(a) == live(b),
         false => {
-            let file = super::conform::file_of(p, b);
+            let file = crate::conform::file_of(p, b);
             let was = live(a).map(|g| Copied::new(g.clone(), from));
             was.as_ref().map(|g| g.at(to, file)).as_deref() == live(b)
         }

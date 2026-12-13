@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::validate::TRIM_DB;
+use vidcut_core::fader::TRIM_DB;
 
 use super::dialog;
 use super::equalizer::Draft;

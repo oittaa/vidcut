@@ -479,7 +479,7 @@ impl BusSend {
     pub fn shared(buses: Vec<String>) -> Self {
         Self {
             buses,
-            level_db: *crate::validate::FADER.start(),
+            level_db: *crate::fader::FADER.start(),
             pan: 0.0,
             pre: false,
             mute: false,
@@ -523,7 +523,7 @@ impl BusSend {
     }
 
     pub fn heard(&self) -> bool {
-        !self.buses.is_empty() && !self.mute && !crate::validate::fader_silent(self.level_db)
+        !self.buses.is_empty() && !self.mute && !crate::fader::fader_silent(self.level_db)
     }
 }
 
@@ -1418,4 +1418,26 @@ impl ClipAudio {
             elastic_wave: ElasticWave::Off,
         }
     }
+}
+
+pub fn bus_order(targets: &[Vec<usize>]) -> Option<Vec<usize>> {
+    let mut feeds = vec![0usize; targets.len()];
+    for &t in targets.iter().flatten() {
+        *feeds.get_mut(t)? += 1;
+    }
+    let mut ready: Vec<usize> = (0..targets.len())
+        .rev()
+        .filter(|&i| feeds[i] == 0)
+        .collect();
+    let mut out = Vec::with_capacity(targets.len());
+    while let Some(i) = ready.pop() {
+        out.push(i);
+        for &t in &targets[i] {
+            feeds[t] -= 1;
+            if feeds[t] == 0 {
+                ready.push(t);
+            }
+        }
+    }
+    (out.len() == targets.len()).then_some(out)
 }

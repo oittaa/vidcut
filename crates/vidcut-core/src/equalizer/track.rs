@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use super::{BANDS, Biquad, Curve, FREQUENCY, in_range, index_of, label, warped};
 use crate::error::{Error, Result};
 use crate::model::{EqBand, EqKind, EqPreset, EqType, TrackEqualizer};
-use crate::request::{EqBandSet, TrackEqualizerSet};
+use crate::sound_sets::{EqBandSet, TrackEqualizerSet};
 
 pub const GAIN: RangeInclusive<f64> = -20.0..=20.0;
 pub const Q: RangeInclusive<f64> = 0.3..=10.3;

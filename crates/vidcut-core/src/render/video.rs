@@ -7,17 +7,17 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
-    AlphaMode, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
-    Generator, Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, MediaUpscale, Picture,
-    PictureTransition, Project, PushPreset, Retime, Settings, SlidePreset, SmoothMode, Title,
-    Upscale,
+    AlphaMode, Chart, Clip, ClipCache, ClipScaling, ColorSpace, CompositeMode, Generator, Grade,
+    Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
+    PushPreset, Retime, SlidePreset, SmoothMode, Title, Upscale,
 };
 use crate::motion::FollowedPath;
-use crate::otio::transitions;
+use crate::nesting::Run;
 use crate::time::Rational;
+use crate::transitions;
 
 use super::expand::mode_at;
-use super::pace::{Pace, grid_slack, shown_frame, source_frame};
+use crate::pace::{FileClock, Pace, grid_slack, shown_frame};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -32,7 +32,7 @@ pub enum VideoPiece {
         source_frame: i64,
         /// The part of a project frame from `source_frame` to its exact first
         /// position, from 0 up to 1.
-        #[serde(default, skip_serializing_if = "zero_f64")]
+        #[serde(default, skip_serializing_if = "crate::model::is_zero_f64")]
         phase: f64,
         /// Frames of its media in one project frame: the media's rate over
         /// the project's. Frame `k` shows the media frame that plays at its
@@ -246,19 +246,6 @@ pub struct ShownTitle {
     /// The source frame of its clip's first frame, which its keyframes are
     /// counted from.
     pub source_in: i64,
-}
-
-/// Where a piece is in its clip, which a moving title and a Dynamic Zoom
-/// are placed by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct Run {
-    /// Frames of the clip before the piece's first.
-    pub at: i64,
-    /// The clip's length in frames, negative where it plays backward.
-    pub of: i64,
-    /// The clip stays on its frame `at`, as in a frozen compound clip.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub held: bool,
 }
 
 impl Run {
@@ -541,7 +528,7 @@ impl MatteFile {
                 camera_raw: raw_for(&s.camera_raw, None, m),
             }])
         };
-        let mode = match crate::ops::grade_mattes::has_alpha(m) {
+        let mode = match crate::model::has_alpha(m) {
             true => m.alpha_mode,
             false => AlphaMode::None,
         };
@@ -592,100 +579,9 @@ pub(super) fn unscaled(picture: Picture) -> Picture {
     }
 }
 
-/// The way from a keyframe position of a clip to the frame of its file that
-/// the clip shows there.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct FileClock {
-    /// How the clip walks its source from its first frame.
-    pub pace: Pace,
-    /// The source frame of the clip's first frame.
-    pub from: i64,
-    /// The clip's `phase`.
-    #[serde(default, skip_serializing_if = "zero_f64")]
-    pub phase: f64,
-    /// The keyframe position of the clip's first frame.
-    pub key: i64,
-    /// The frame rate of the timeline and the frame rate of the file, when
-    /// they are not the same.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rates: Option<[Rational; 2]>,
-}
-
-impl FileClock {
-    pub fn of(p: &Project, c: &Clip) -> Self {
-        let fps = p.fps();
-        let file = p
-            .media(&c.media)
-            .map(|m| m.rate(p.settings.fps))
-            .or_else(|| c.picture.as_ref()?.rate)
-            .filter(|f| f.num() > 0 && *f != fps);
-        Self {
-            pace: c.pace(),
-            from: c.source_in,
-            phase: c.phase,
-            key: c.content_at(c.start),
-            rates: file.map(|f| [fps, f]),
-        }
-    }
-
-    pub fn plain(c: &Clip) -> Self {
-        Self {
-            pace: c.pace(),
-            from: c.source_in,
-            phase: c.phase,
-            key: c.content_at(c.start),
-            rates: None,
-        }
-    }
-
-    pub fn is_plain(&self) -> bool {
-        self.rates.is_none()
-            && self.pace == Pace::default()
-            && self.from == self.key
-            && self.phase == 0.0
-    }
-
-    pub fn rate(&self, fps: f64) -> f64 {
-        self.rates.map_or(fps, |[_, file]| file.as_f64())
-    }
-
-    pub fn source(&self, key: i64) -> i64 {
-        self.from + self.pace.offset(key - self.key)
-    }
-
-    pub fn file(&self, source: i64) -> i64 {
-        self.shown(source as f64)
-    }
-
-    pub(super) fn shown(&self, source: f64) -> i64 {
-        match self.rates {
-            None => source_frame(source),
-            Some([fps, file]) => shown_frame(file.over(fps), source),
-        }
-    }
-
-    pub fn file_end(&self, end: i64) -> i64 {
-        match self.rates {
-            None => end,
-            Some([fps, file]) => (end as f64 * file.over(fps).as_f64() - 1e-6).ceil() as i64,
-        }
-    }
-
-    pub fn source_of(&self, file: f64) -> f64 {
-        match self.rates {
-            None => file,
-            Some([fps, rate]) => file * fps.over(rate).as_f64(),
-        }
-    }
-
-    pub fn frame(&self, key: i64) -> i64 {
-        self.shown(self.from as f64 + self.phase + self.pace.exact(key - self.key))
-    }
-}
-
 impl Placed {
     pub fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
-        let picture = unscaled(crate::ops::picture::working(picture));
+        let picture = unscaled(crate::model::working(picture));
         Self {
             clip: clip.id.clone(),
             run: picture.dynamic_zoom.map(|_| run),
@@ -708,7 +604,7 @@ impl Placed {
     }
 
     pub fn at(clip: &Clip, picture: Picture, run: Run, time: i64) -> Self {
-        let picture = unscaled(crate::ops::picture::working(picture));
+        let picture = unscaled(crate::model::working(picture));
         let run = picture.dynamic_zoom.map(|_| run);
         Self {
             clip: clip.id.clone(),
@@ -969,22 +865,18 @@ pub struct Move {
     pub way: Way,
     /// The band on the moving edge: for a Push or a Slide as a part of the
     /// shorter side of the frame, for a wipe as a part of its width.
-    #[serde(default, skip_serializing_if = "zero_f64")]
+    #[serde(default, skip_serializing_if = "crate::model::is_zero_f64")]
     pub border: f64,
     /// The band fades one picture into the other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub feather: bool,
     pub color: [u8; 3],
     /// The motion blur, from 0 to 1.
-    #[serde(default, skip_serializing_if = "zero_f64")]
+    #[serde(default, skip_serializing_if = "crate::model::is_zero_f64")]
     pub blur: f64,
     /// The progress of the move, from 0 to 1, at frames from the start of
     /// the transition.
     pub keys: Vec<Keyframe>,
-}
-
-fn zero_f64(n: &f64) -> bool {
-    *n == 0.0
 }
 
 impl Move {
@@ -1705,37 +1597,6 @@ pub(super) fn origin_of(m: &Media) -> (MediaFile, f64) {
     (m.file(), m.origin())
 }
 
-pub fn retime_of(c: &Clip, t: i64, m: &Media, s: &Settings) -> Retime {
-    retime_at(c.retime, c.speed_at(t), m, s)
-}
-
-pub fn retime_at(chosen: ClipRetime, speed: f64, m: &Media, s: &Settings) -> Retime {
-    let lands = m.info.video.as_ref().is_some_and(|v| {
-        let step = speed * v.fps.as_f64() / s.fps.as_f64();
-        (step - step.round()).abs() < 1e-9
-    });
-    if lands || m.is_still() {
-        return Retime::Nearest;
-    }
-    let slow = speed > 0.0 && speed < 1.0;
-    let auto = match slow {
-        true => Retime::ai_here(),
-        false => Retime::Nearest,
-    };
-    chosen
-        .process()
-        .or_else(|| s.retime.process())
-        .unwrap_or(auto)
-}
-
-pub fn upscale_of(m: MediaUpscale, s: &Settings) -> Upscale {
-    Upscale {
-        on: m.on,
-        sharpness: m.sharpness,
-        upscaler: m.upscaler.upscaler().unwrap_or(s.upscaler.upscaler()),
-    }
-}
-
 pub fn image_of(m: &Media) -> Option<Image> {
     let v = m.info.video.as_ref()?;
     match &m.sequence {
@@ -1755,6 +1616,6 @@ pub(crate) fn plays_inside(p: &Project, c: &Clip) -> bool {
         && p.clip_compound(c).is_some_and(|k| {
             !k.tracks.is_empty()
                 && k.has_picture()
-                && crate::ops::nested::active_grade(p, &k.id).is_none()
+                && crate::nesting::active_grade(p, &k.id).is_none()
         })
 }

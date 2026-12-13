@@ -477,7 +477,7 @@ impl Workspace {
                     ui.put(
                         fader_rect,
                         Number::new(&mut value)
-                            .range(vidcut_core::validate::FADER)
+                            .range(vidcut_core::fader::FADER)
                             .speed(0.1)
                             .custom_formatter(|val, _| fader_text(val))
                             .custom_parser(|text| {

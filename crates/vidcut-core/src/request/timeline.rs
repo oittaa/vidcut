@@ -4,12 +4,11 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::export::{EncoderChoice, ExportSettings};
 use crate::model::{
     EbuLevel, GeneratorKind, LowerThirdLine, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
 };
 use crate::ops::Edge;
-use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
+use crate::time::{RangeSpec, Rational, TimeSpec};
 
 use super::*;
 
@@ -43,174 +42,6 @@ patch_struct! {
         /// go apart, then the lower line alone. Not with `kind` or `look`.
         line: LowerThirdLine,
     }
-}
-
-/// What to export and how.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ExportParams {
-    /// Output file; for `per_clip`, a directory. A timeline for other editors
-    /// instead of media: `.otio` (the edit), `.otioz` (a zip bundle of the edit
-    /// and its media) or `.otiod` (the same as a folder). `.tif` and `.exr`
-    /// write one file for each frame: `out.tif` gives `out00000000.tif` and so on.
-    pub output: PathBuf,
-    /// Preset name (see `presets.list`). Default: from the output extension
-    /// (`h264-master` settings for video, the matching `audio-*` preset for audio,
-    /// `tiff` or `openexr` for frames).
-    #[serde(default)]
-    pub preset: Option<String>,
-    /// Full settings instead of a preset.
-    #[serde(default)]
-    pub settings: Option<ExportSettings>,
-    /// Overrides like `video.quality=20` or `audio.bitrate=192000`.
-    /// `null` gives a field its default.
-    #[serde(default)]
-    pub set: Vec<String>,
-    /// Timeline range. Default: In–Out if both marks are set, else everything.
-    #[serde(default)]
-    pub range: Option<RangeSpec>,
-    /// One file per clip (in the range) instead of one file.
-    #[serde(default)]
-    pub per_clip: bool,
-    /// With `per_clip`, only these clips, by id. Each has a frame in the
-    /// range. Left out: each clip in the range.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<String>,
-    /// With `per_clip`, only the clips of the video tracks that meet this
-    /// filter, as the Thumbnail timeline shows them. A job keeps the clips
-    /// that meet it at `render.add`, as `clips`. Not with `clips`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip_filter: Option<crate::model::ClipFilter>,
-    /// Leave the video out.
-    #[serde(default)]
-    pub audio_only: bool,
-    /// Shortcut for `video.encoder`.
-    #[serde(default)]
-    pub encoder: Option<EncoderChoice>,
-    /// Per-clip file name: text with `{source}` (the name of the clip's
-    /// source file), `{index}`, `{index:03}`, `{name}`, `{clip}`, `{media}`
-    /// and `%` metadata tags. Default: `{source}`. The frame count and
-    /// `suffix` follow it.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// Name a single-clip export after the open timeline instead of the file
-    /// name in `output`. Not with `per_clip`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub timeline_name: bool,
-    /// Name each per-clip file after its source file, with no `name`,
-    /// frame count or `suffix`. With an image sequence, writes
-    /// `<source>.<digits>.<ext>`.
-    #[serde(default)]
-    pub source_names: bool,
-    /// Text added to the file name (supports `%` metadata tags): before the
-    /// extension of a movie, or after the frame number of an image sequence.
-    /// With `per_clip`, ignored when `source_names` is on; a `unique` suffix
-    /// goes after it for movies.
-    #[serde(default)]
-    pub suffix: Option<String>,
-    /// Leave the frame count out of per-clip movie names. The count is the
-    /// source timecode of the clip's first frame, in frames of the source,
-    /// with `video.filename_digits` digits (8 when unset). A name that ends
-    /// in a digit gets `_` before it. With an image sequence, frame numbers
-    /// stay and each clip goes into an `Event__TTTT_CCCC` folder.
-    #[serde(default)]
-    pub no_frame_count: bool,
-    /// Put the clip's track and its place on the track (`V1-0001`) before
-    /// each per-clip name, or after its `suffix`. With an image sequence,
-    /// both `prefix` and `suffix` put `V1-0001_` before the name so the
-    /// frame digits stay at the end.
-    #[serde(default)]
-    pub unique: Option<UniqueAs>,
-    /// A relative folder path for exported files inside the output folder
-    /// (for output 1 in single-clip exports, or after `source_levels` and
-    /// `separate_folders` with `per_clip`).
-    #[serde(default)]
-    pub subfolder: Option<String>,
-    /// Render without timecode: omit the timecode track or header from the
-    /// exported media.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_timecode: bool,
-    /// Start timeline timecode at: override the start timecode of a
-    /// single-clip export for its timecode track, header and image-sequence
-    /// frame count. Not with `per_clip`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_tc: Option<TimeSpec>,
-    /// With `per_clip`: bake timeline effects into each exported clip.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub timeline_effects: bool,
-    /// With `per_clip`: render each clip at the display resolution of its
-    /// source media instead of the timeline resolution.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub source_resolution: bool,
-    /// Put each per-clip file in a folder of its own: `Event__`, the number
-    /// of its track and its place on the track, 4 digits each
-    /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
-    /// with `commercial`.
-    #[serde(default)]
-    pub separate_folders: bool,
-    /// Use commercial workflow: with `per_clip`, each clip renders each
-    /// version of the kind that it uses, but the versions with Render
-    /// Disabled. The first of them goes where `per_clip` puts it. The next
-    /// go into the folders `Ev0000.Alt01.FIRST_LAST`, `Ev0000.Alt02.FIRST_LAST`
-    /// and so on, after `subfolder`. FIRST and LAST are the first and the
-    /// last source frame count of the clip, 8 digits each.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub commercial: bool,
-    /// Alternative pass offset, with `commercial`: the files of `Alt01` move
-    /// their frame count and their start timecode by this length, the files
-    /// of `Alt02` by two times this length, and so on. Left out: no offset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_offset: Option<DurationSpec>,
-    /// With `commercial`: place each reel in a folder of its own
-    /// (`DefaultReelNum` when a clip has no reel name).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reel_folders: bool,
-    /// With `commercial`: put the files of each clip in a folder
-    /// `FIRST_LAST`, in the `source_levels` folders.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub clip_folders: bool,
-    /// With `commercial`: each folder of a version has the name of the
-    /// version.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub version_folders: bool,
-    /// The number of folders of each clip's source path to make again in
-    /// `output`. 0 makes none.
-    #[serde(default)]
-    pub source_levels: u32,
-    /// How `source_levels` counts. Default: `tail`.
-    #[serde(default)]
-    pub levels_from: LevelsFrom,
-    /// Replace existing output files.
-    #[serde(default)]
-    pub overwrite: bool,
-    /// Return at once with a job id instead of waiting (running GUI only;
-    /// see `jobs.*`).
-    #[serde(default)]
-    pub background: bool,
-    /// The subtitle tracks (`S1`) that go out with the export, as
-    /// `subtitles_as` says. Files beside media start at zero; beside a
-    /// timeline file (`.otio`) they are in its timecode. Default: as files,
-    /// none beside media and every track with cues beside a timeline file;
-    /// as a stream or burned in, the shown track.
-    #[serde(default)]
-    pub subtitles: Option<Vec<String>>,
-    /// How `subtitles` go out with media. Default: `file`.
-    #[serde(default)]
-    pub subtitles_as: Option<SubtitlesAs>,
-    /// The subtitle files' format. Default: SRT.
-    #[serde(default)]
-    pub subtitle_format: Option<SubtitleFormat>,
-    /// Download Voice Isolation's model and the AI upscalers' weights, each
-    /// checked against its SHA-256, and let macOS download its
-    /// super-resolution models, if the export needs them and this computer
-    /// doesn't have them yet. Without them, the export is an error that says
-    /// what would be downloaded.
-    #[serde(default)]
-    pub download: bool,
-    /// More files that the same render writes, each in a format of its own.
-    /// The first output is `output`. Not with `per_clip`,
-    /// `video.bypass_reencode` or two passes of a CPU encoder.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub more_outputs: Vec<crate::export::MoreOutput>,
 }
 
 /// A part of a clip that `clip.paste_attributes` and
@@ -301,42 +132,6 @@ pub enum PasteKeyTiming {
     Stretch,
     /// Bake values at the clip's opening frame and paste without keyframes.
     None,
-}
-
-/// Where `unique` puts the track and the place of a clip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum UniqueAs {
-    /// `V1-0001_name`.
-    Prefix,
-    /// `name_V1-0001`.
-    Suffix,
-}
-
-/// How `source_levels` counts the folders of a source path.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum LevelsFrom {
-    /// The last folders: 1 keeps the folder that holds the file.
-    #[default]
-    Tail,
-    /// The folders after the first levels of the path, with the drive as
-    /// level 1: 1 keeps all the folders, 2 also drops the first folder.
-    /// Only on a path with a drive letter.
-    Head,
-}
-
-/// How subtitle tracks go out with an export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum SubtitlesAs {
-    /// A file beside the output for each track (`subtitle_format`).
-    File,
-    /// A subtitle stream in the output for each track: mov_text in MP4, MOV
-    /// and M4A, SubRip in Matroska, WebVTT in WebM.
-    Stream,
-    /// One track drawn into the picture.
-    Burn,
 }
 
 /// What kind of track `track.add` makes.

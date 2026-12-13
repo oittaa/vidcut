@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::model::{AlphaMode, Clip, Grade, GradeTool, MatteNode, Media, Project};
+use crate::model::{Clip, Grade, GradeTool, MatteNode, Media, Project, has_alpha};
 
 use super::grade::GradeOf;
 use super::locate;
@@ -117,10 +117,6 @@ pub fn choices(p: &Project, clip: &str) -> Option<Choices> {
         clip: items(p.clip_mattes(&c.media)),
         timeline: items(timeline),
     })
-}
-
-pub fn has_alpha(m: &Media) -> bool {
-    m.info.video.as_ref().is_some_and(|v| v.alpha) && m.alpha_mode != AlphaMode::None
 }
 
 pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, String)> {

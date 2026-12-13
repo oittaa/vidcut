@@ -88,6 +88,11 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
+pub fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,5 @@
-use super::text::{self, Dialect};
 use super::{Read, Timed, clock};
+use crate::cue_text::{self as text, Dialect};
 use crate::model::{Place, SubtitleStyle};
 
 pub fn time(s: &str) -> Option<f64> {

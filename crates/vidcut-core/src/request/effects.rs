@@ -923,47 +923,6 @@ pub enum PatternTrim {
     End,
 }
 
-/// An input of a node of a composition.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum NodeInput {
-    /// The picture that comes in: the background of a merge.
-    #[default]
-    Input,
-    /// The mask that limits where the tool works.
-    EffectMask,
-    /// The picture that a merge puts over its background.
-    Foreground,
-    /// The mask that sets the detail of a fast noise.
-    DetailMap,
-    /// The mask that sets the level of a fast noise.
-    BrightnessMap,
-    /// The picture that fills shading element 1 of a text_plus.
-    #[serde(rename = "color_image_1")]
-    ColorImage1,
-    /// The picture that fills shading element 2 of a text_plus.
-    #[serde(rename = "color_image_2")]
-    ColorImage2,
-    /// The picture that fills shading element 3 of a text_plus.
-    #[serde(rename = "color_image_3")]
-    ColorImage3,
-    /// The picture that fills shading element 4 of a text_plus.
-    #[serde(rename = "color_image_4")]
-    ColorImage4,
-    /// The picture that fills shading element 5 of a text_plus.
-    #[serde(rename = "color_image_5")]
-    ColorImage5,
-    /// The picture that fills shading element 6 of a text_plus.
-    #[serde(rename = "color_image_6")]
-    ColorImage6,
-    /// The picture that fills shading element 7 of a text_plus.
-    #[serde(rename = "color_image_7")]
-    ColorImage7,
-    /// The picture that fills shading element 8 of a text_plus.
-    #[serde(rename = "color_image_8")]
-    ColorImage8,
-}
-
 patch_struct! {
     /// A change to the values of an effect's kind: each value given replaces
     /// its own. Every value of every kind is here, and each kind takes its own

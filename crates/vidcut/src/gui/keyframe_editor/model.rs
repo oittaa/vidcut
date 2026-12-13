@@ -10,6 +10,8 @@ use serde_json::json;
 use std::rc::Rc;
 use std::time::Instant;
 use vidcut_core::effect_keys::Keyed;
+use vidcut_core::fader::GAIN;
+use vidcut_core::fader::PAN;
 use vidcut_core::generators::CENTER;
 use vidcut_core::keyframes::ease_of;
 use vidcut_core::keyframes::eases;
@@ -33,8 +35,6 @@ use vidcut_core::request::KeySkew;
 use vidcut_core::request::KeyframeFilter;
 use vidcut_core::request::LoopType;
 use vidcut_core::request::TimeRulerUnit;
-use vidcut_core::validate::GAIN;
-use vidcut_core::validate::PAN;
 
 use super::tray::Tray;
 

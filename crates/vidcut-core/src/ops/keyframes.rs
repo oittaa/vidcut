@@ -6,17 +6,18 @@ use serde_json::{Value, json};
 use super::locate;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
+use crate::fader::{GAIN, PAN};
 use crate::generators::{Axis, CENTER, checked_center};
 use crate::keyframes::{
     PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
     tilt, value_limits,
 };
 use crate::model::{
-    Clip, ClipAudio, Copied, Ease, Effect, EffectValue, Generator, Gradient, Handle, Inside,
-    KeyRepeat, KeyStep, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
+    Gradient, Handle, Inside, KeyParam, KeyRepeat, KeyStep, KeyValue, Keyframe, LowerThirdLine,
+    Picture, Project, Title, TitleKind,
 };
-use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeySkew, KeyValue};
-use crate::validate::{GAIN, PAN};
+use crate::request::{KeyPicks, KeyScale, KeySkew};
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
 const SMOOTH_POSITION: &str = "`smooth` takes the position of a clip";
@@ -69,25 +70,6 @@ pub fn check_keyed_gain(p: &Project, ids: &[String], at: Option<i64>) -> Result<
 
 pub fn check_keyed_pan(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
     check_keyed_audio(p, ids, at, "pan", ClipAudio::is_pan_keyed)
-}
-
-pub fn put_value(keys: &mut Vec<Keyframe>, frame: i64, value: f64) {
-    reshape(keys, |marked| {
-        match marked.iter_mut().find(|(k, _)| k.frame == frame) {
-            Some((k, _)) => k.value = value,
-            None => marked.push((
-                Keyframe {
-                    frame,
-                    value,
-                    in_handle: None,
-                    out_handle: None,
-                    step: None,
-                    repeat: None,
-                },
-                None,
-            )),
-        }
-    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

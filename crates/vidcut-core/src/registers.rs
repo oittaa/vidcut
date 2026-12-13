@@ -241,7 +241,7 @@ pub fn capture(
         ));
     }
     for tc in &mut clips {
-        let rates = crate::render::FileClock::of(p, &tc.clip).rates;
+        let rates = crate::pace::FileClock::of(p, &tc.clip).rates;
         if let Some(pic) = tc.clip.picture.as_mut() {
             if let Some(g) = &mut pic.grade {
                 g.unshared();

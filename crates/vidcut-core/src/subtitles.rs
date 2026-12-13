@@ -1,7 +1,6 @@
 mod languages;
 mod spoken;
 mod srt;
-mod text;
 mod ttml;
 mod vtt;
 
@@ -11,11 +10,12 @@ use crate::error::{Error, Result};
 use crate::model::{Place, SubtitleFileFormat, SubtitleStyle};
 use crate::request::SubtitleFormat;
 
+use crate::cue_text as text;
+pub use crate::cue_text::{Encoding, Tag, Token, color, plain, rgb, tokens};
 pub use languages::three_letter;
 pub use spoken::{
     HIGHLIGHT, POP_SECS, Piece, Shown, cased, cased_markup, marked, parts, pieces, shown,
 };
-pub use text::{Encoding, Tag, Token, color, plain, rgb, tokens};
 pub use vtt::settings as vtt_settings;
 
 #[derive(Debug, Clone, PartialEq)]

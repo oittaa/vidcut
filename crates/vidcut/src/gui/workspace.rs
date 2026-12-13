@@ -583,7 +583,7 @@ impl Workspace {
                 live::GuiChange::EditSide(side) => self.set_edit_side(side.into())?,
                 live::GuiChange::Deselect => self.timeline.set_edit(None),
                 live::GuiChange::Target(t) => {
-                    self.target = (t != vidcut_core::ops::MAIN).then_some(t)
+                    self.target = (t != vidcut_core::model::MAIN).then_some(t)
                 }
                 live::GuiChange::Timeline(o) => self.set_timeline_options(&o)?,
                 live::GuiChange::Show(GuiPanel::QuickExport | GuiPanel::Mixer)
@@ -1191,7 +1191,7 @@ impl Workspace {
             target: self
                 .target
                 .clone()
-                .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
+                .unwrap_or_else(|| vidcut_core::model::MAIN.into()),
             timeline: crate::live::TimelineViewState {
                 base: self.timeline_state(),
                 viewer_background: self.viewer_background,

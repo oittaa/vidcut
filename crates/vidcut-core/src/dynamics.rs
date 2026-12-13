@@ -8,7 +8,7 @@ use crate::model::{
     Bus, ClipCompressor, Compressor, DynamicsPreset, DynamicsUserPreset, Expander, Limiter,
     Project, Sidechain, TrackDynamics,
 };
-use crate::request::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
+use crate::sound_sets::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
 
 pub const EXPANDER_THRESHOLD_DB: RangeInclusive<f64> = -50.0..=0.0;
 pub const RANGE_DB: RangeInclusive<f64> = 0.0..=60.0;
@@ -1012,7 +1012,7 @@ impl Dynamics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request::CompressorSet;
+    use crate::sound_sets::CompressorSet;
 
     #[test]
     fn user_preset_saves_lists_loads_and_deletes_without_changing_sidechain() {

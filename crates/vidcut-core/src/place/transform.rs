@@ -15,7 +15,7 @@ use super::tracker::first_reaching;
 pub type Areas<'a> = dyn Fn(&Pattern) -> Option<Area> + 'a;
 
 pub(super) const LEAST_ZOOM: f64 = 1e-9;
-pub(super) const LEAST_REACH: f64 = 1e-9;
+
 pub(super) const LEAST_BAR: f64 = 0.2;
 pub(super) const LEAN_OUTSET: f64 = 0.5;
 pub(super) const LEAST_LEAN: f64 = 0.0005;

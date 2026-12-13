@@ -15,13 +15,14 @@ use vidcut_core::Response;
 use vidcut_core::Result;
 use vidcut_core::disk_cache;
 use vidcut_core::disk_cache::Kind;
-use vidcut_core::duck::Unmeasured;
 use vidcut_core::editor::Env;
 use vidcut_core::model::Title;
 use vidcut_core::ops::ClipSpans;
 use vidcut_core::render;
 use vidcut_core::render::RenderPlan;
+use vidcut_core::render::ducking::Unmeasured;
 use vidcut_core::request::ViewerMode;
+use vidcut_core::sources::Sources;
 
 use super::helpers::*;
 use super::player::skipped_to;
@@ -456,7 +457,7 @@ impl Live {
                     .source_compound
                     .as_ref()
                     .and_then(|k| p.pooled_compound(k))
-                    .map(|k| vidcut_core::ops::compound::length(p, k)))
+                    .map(|k| vidcut_core::nesting::length(p, k)))
                 .or(self
                     .source_loaded_timeline
                     .as_deref()
@@ -562,7 +563,7 @@ impl Live {
     }
 
     pub(super) fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
-        if !vidcut_core::duck::any(plan) {
+        if !vidcut_core::render::ducking::any(plan) {
             trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
@@ -571,13 +572,13 @@ impl Live {
         let mut kept = |m: &vidcut_core::model::Media,
                         stream: u32,
                         detect: vidcut_core::model::DuckDetect|
-         -> Result<Option<vidcut_core::duck::Measured>> {
+         -> Result<Option<vidcut_core::render::ducking::Measured>> {
             let key = crate::env::measure_key(m, stream, detect);
             let got = held.get(&key).cloned();
             active.insert(key);
             Ok(got)
         };
-        let Ok(missing) = vidcut_core::duck::hear(plan, p, &mut kept) else {
+        let Ok(missing) = vidcut_core::render::ducking::hear(plan, p, &mut kept) else {
             return;
         };
         trim_duck_kept(&mut self.duck_kept, &active, DUCK_KEPT);

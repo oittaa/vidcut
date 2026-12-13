@@ -932,7 +932,7 @@ impl Title {
     }
 
     pub fn upper_with_lower(&self) -> TitleLine {
-        let dropped = |y: f64| crate::otio::effects::rounded(y + Self::UPPER_DROP);
+        let dropped = |y: f64| crate::clip_effects::rounded(y + Self::UPPER_DROP);
         let [x, y] = self.place();
         TitleLine {
             anchor: None,

@@ -319,7 +319,7 @@ fn text(v: &Value) -> String {
     let Some(s) = v.as_str() else {
         return raw(v);
     };
-    let plain = crate::subtitles::plain(s).replace('\n', " ");
+    let plain = crate::cue_text::plain(s).replace('\n', " ");
     let short: String = plain.chars().take(24).collect();
     if short.len() < plain.len() {
         format!("\u{201c}{}\u{2026}\u{201d}", short.trim_end())

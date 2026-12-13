@@ -3,16 +3,17 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
+use vidcut_core::fader::GAIN;
 use vidcut_core::fades::{X_LEVEL, X_POINT};
+use vidcut_core::model::MAIN;
 use vidcut_core::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media,
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::speed::{Stretch, paced};
-use vidcut_core::ops::{Edge, MAIN, filmstrip, move_room};
+use vidcut_core::ops::{Edge, filmstrip, move_room};
 use vidcut_core::request::GeneratorSettings;
-use vidcut_core::validate::GAIN;
 
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
@@ -1183,7 +1184,7 @@ fn raises(ctx: &Ctx, clip: &str) -> bool {
         return false;
     };
     let lone = c.link.is_none() || ctx.alone;
-    let covered = !ctx.rows.layers && vidcut_core::ops::layers::covered(t, c);
+    let covered = !ctx.rows.layers && vidcut_core::layers::covered(t, c);
     t.kind == vidcut_core::model::TrackKind::Audio && ((ctx.rows.layered && lone) || covered)
 }
 

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::model::{Clip, Marker, Project};
-use crate::render::{Pace, per_frame, shown_frame};
+use crate::pace::{Pace, per_frame, shown_frame};
 use crate::time::Rational;
 
 struct Sheet<'a> {

@@ -296,7 +296,7 @@ fn send_card(
             }
             let field = ui.add(
                 Number::new(&mut level)
-                    .range(vidcut_core::validate::FADER)
+                    .range(vidcut_core::fader::FADER)
                     .speed(0.1)
                     .update_while_editing(false)
                     .custom_formatter(|v, _| send_text(v))
@@ -329,7 +329,7 @@ fn send_card(
             ui.horizontal(|ui| {
                 ui.label("Pan");
                 let slider = ui.add(
-                    slider(&mut pan, vidcut_core::validate::PAN)
+                    slider(&mut pan, vidcut_core::fader::PAN)
                         .show_value(false)
                         .smart_aim(false),
                 );
@@ -339,7 +339,7 @@ fn send_card(
                 }
                 let field = ui.add(
                     Number::new(&mut pan)
-                        .range(vidcut_core::validate::PAN)
+                        .range(vidcut_core::fader::PAN)
                         .speed(1.0)
                         .update_while_editing(false)
                         .custom_formatter(|v, _| pan_text(v))

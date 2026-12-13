@@ -705,7 +705,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.node_stack_layers = names.iter().map(|n| n.trim().to_owned()).collect();
     }
     if let Some(target) = set.target_loudness {
-        let range = ops::normalize::LOUDNESS;
+        let range = crate::loudness::LOUDNESS;
         if !range.contains(&target) {
             return Err(Error::invalid(format!(
                 "target_loudness {target} LUFS is outside {}..{}",

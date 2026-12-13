@@ -101,7 +101,7 @@ pub struct BusProps {
 
 pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
     if let Some(v) = props.volume_db
-        && !crate::validate::FADER.contains(&v)
+        && !crate::fader::FADER.contains(&v)
     {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
     }
@@ -372,10 +372,10 @@ fn changed(send: &mut BusSend, format: TrackFormat, props: &SendProps) -> Result
 }
 
 fn send_problem(s: &BusSend) -> Option<String> {
-    if !crate::validate::FADER.contains(&s.level_db) {
+    if !crate::fader::FADER.contains(&s.level_db) {
         return Some(format!("send level {} dB outside -100..10 dB", s.level_db));
     }
-    if !crate::validate::PAN.contains(&s.pan) {
+    if !crate::fader::PAN.contains(&s.pan) {
         return Some(format!("send pan {} outside -100..100", s.pan));
     }
     None
@@ -534,13 +534,13 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         if matches!(b.format, TrackFormat::Adaptive(_)) {
             return Some(format!("bus {id} cannot be {}", b.format));
         }
-        if !crate::validate::FADER.contains(&b.volume_db) {
+        if !crate::fader::FADER.contains(&b.volume_db) {
             return Some(format!(
                 "bus {id} volume {} dB outside -100..10 dB",
                 b.volume_db
             ));
         }
-        if !crate::validate::PAN.contains(&b.pan) {
+        if !crate::fader::PAN.contains(&b.pan) {
             return Some(format!("bus {id} pan {} outside -100..100", b.pan));
         }
         if let Some(why) = outputs_problem(buses, &b.outputs, Some(i)) {
@@ -604,14 +604,14 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
             targets[src].push(k);
         }
     }
-    crate::render::bus_order(&targets)
+    crate::model::bus_order(&targets)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{BusProps, add, remove, set};
     use crate::model::{Project, Settings};
-    use crate::request::{ExpanderSet, SidechainSet, TrackDynamicsSet};
+    use crate::sound_sets::{ExpanderSet, SidechainSet, TrackDynamicsSet};
 
     fn sidechain_props(source: &str) -> BusProps {
         BusProps {

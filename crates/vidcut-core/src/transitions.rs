@@ -3,14 +3,14 @@ use std::ops::Range;
 
 use serde_json::{Value, json};
 
-use super::{EDITOR, VIDCUT, gap, rt, schema};
+use crate::fades::Curve;
 use crate::model::TrackView;
 use crate::model::{
     AudioTransition, Clip, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
     Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
     SmoothProcess, TrackKind, Transition, WHITE,
 };
-use crate::render::Curve;
+use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 
 pub fn name(t: &Transition) -> String {
     otio_name(&t.otio)
@@ -165,7 +165,7 @@ pub fn dip_otio(c: [u8; 3]) -> Value {
 fn dip_in(o: &Value) -> Option<[u8; 3]> {
     let values = values(o, DIP, 11)?;
     let color = value(values, "color").and_then(Value::as_str);
-    Some(color.and_then(crate::subtitles::rgb).unwrap_or([0, 0, 0]))
+    Some(color.and_then(crate::cue_text::rgb).unwrap_or([0, 0, 0]))
 }
 
 const PUSH: &str = "Push";
@@ -398,7 +398,7 @@ fn band_in(values: &[Value]) -> (f64, bool, [u8; 3]) {
     let border = value(values, "border").and_then(Value::as_f64);
     let color = value(values, "color")
         .and_then(Value::as_str)
-        .and_then(crate::subtitles::rgb);
+        .and_then(crate::cue_text::rgb);
     (
         border.unwrap_or(0.0),
         value(values, "feather").and_then(Value::as_bool) == Some(true),
@@ -1109,8 +1109,8 @@ mod tests {
     #[test]
     fn cross_fade_otio_round_trips_presets_and_independent_curves() {
         use super::{audio_kind_of, cross_fade_curves, cross_fade_otio};
+        use crate::fades::Curve;
         use crate::model::{AudioTransition, FadeGain};
-        use crate::render::Curve;
 
         let make = |k: AudioTransition| Transition {
             id: "t1".into(),

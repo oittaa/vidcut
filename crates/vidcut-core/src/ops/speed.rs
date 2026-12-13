@@ -9,7 +9,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
-use crate::render::source_frame;
+use crate::pace::source_frame;
 use crate::request::{KeyTiming, PasteKeyTiming};
 
 pub fn paced(p: &Project, c: &Clip) -> bool {
@@ -113,7 +113,7 @@ fn with(c: &Clip, mut map: Vec<Section>, skip: i64) -> Clip {
         effect: None,
     };
     if !c.unretimed() {
-        n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
+        n.source_in = offset(c) + crate::pace::Pace::mapped(speed.sections.clone(), skip).shown();
     }
     n.speed = (speed.scalar() != Some(1.0)).then_some(speed);
     voiced(c, &mut n);

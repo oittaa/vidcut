@@ -1066,3 +1066,93 @@ impl Picture {
         self.composite_mode.unwrap_or_default()
     }
 }
+
+pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
+    let old = old.clone();
+    match tool {
+        PictureTool::Transform => Picture {
+            transform_off: old.transform_off,
+            crop_off: old.crop_off,
+            crop: old.crop,
+            crop_left_keys: old.crop_left_keys,
+            crop_right_keys: old.crop_right_keys,
+            crop_top_keys: old.crop_top_keys,
+            crop_bottom_keys: old.crop_bottom_keys,
+            crop_softness: old.crop_softness,
+            crop_softness_keys: old.crop_softness_keys,
+            distortion: old.distortion,
+            distortion_keys: old.distortion_keys,
+            lens_correction_off: old.lens_correction_off,
+            dynamic_zoom: old.dynamic_zoom,
+            composite_mode: old.composite_mode,
+            opacity: old.opacity,
+            opacity_keys: old.opacity_keys,
+            effects: old.effects,
+            composition: old.composition,
+            grade: old.grade,
+            scaling: old.scaling,
+            resize_filter: old.resize_filter,
+            stabilization: old.stabilization,
+            rate: old.rate,
+            input_sizing: old.input_sizing,
+            follow: old.follow,
+            ..Picture::default()
+        },
+        PictureTool::Crop => {
+            let mut kept = Picture {
+                crop: Crop::default(),
+                crop_softness: None,
+                ..old
+            };
+            kept.clear_crop_keys();
+            kept
+        }
+        PictureTool::LensCorrection => Picture {
+            distortion: None,
+            distortion_keys: Vec::new(),
+            ..old
+        },
+        PictureTool::Composition => Picture {
+            composition: None,
+            ..old
+        },
+        PictureTool::DynamicZoom => Picture {
+            dynamic_zoom: None,
+            ..old
+        },
+        PictureTool::Composite => Picture {
+            composite_mode: None,
+            opacity: None,
+            opacity_keys: Vec::new(),
+            ..old
+        },
+        PictureTool::Stabilization => Picture {
+            stabilization: None,
+            ..old
+        },
+    }
+}
+
+pub fn working(p: Picture) -> Picture {
+    let mut p = p;
+    if p.crop_off {
+        p = cleared(&p, PictureTool::Crop);
+    }
+    if p.transform_off {
+        p = cleared(&p, PictureTool::Transform);
+    }
+    if p.lens_correction_off {
+        p = cleared(&p, PictureTool::LensCorrection);
+    }
+    p.transform_off = false;
+    p.crop_off = false;
+    p.lens_correction_off = false;
+    p.stabilization = p
+        .stabilization
+        .and_then(|s| s.working().cloned())
+        .map(|made| Stabilization {
+            made: Some(made),
+            ..Stabilization::default()
+        });
+    p
+}

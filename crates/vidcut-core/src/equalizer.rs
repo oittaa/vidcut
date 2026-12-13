@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use crate::error::{Error, Result};
 use crate::model::{EqBand, EqKind, Equalizer};
-use crate::request::{EqBandSet, EqualizerSet};
+use crate::sound_sets::{EqBandSet, EqualizerSet};
 
 pub mod graphic;
 pub mod track;

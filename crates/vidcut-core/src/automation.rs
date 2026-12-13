@@ -4,9 +4,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::fader::{FADER, PAN};
 use crate::fader::{fader_db, fader_px};
 use crate::time::near;
-use crate::validate::{FADER, PAN};
 
 /// A control of an audio track that its automation changes over time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

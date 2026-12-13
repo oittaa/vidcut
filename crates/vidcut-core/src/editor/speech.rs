@@ -4,10 +4,10 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::analysis::{self, SilenceSettings, Span, SpeechSettings};
-use crate::duck::Measured;
 use crate::error::{Error, Result};
 use crate::model::{Clip, Media, Project};
 use crate::ops::{self};
+use crate::render::ducking::Measured;
 use crate::render::{
     AudioPiece, RenderPlan, SoundSource, levelled_tracks, sound_of_clip, sound_of_media,
     with_prepared,
@@ -203,7 +203,7 @@ pub(super) fn clip_speech(
         if !heard.contains(&t.id) {
             continue;
         }
-        for (layer, at, from, to) in ops::layers::showing(t) {
+        for (layer, at, from, to) in crate::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
@@ -937,7 +937,7 @@ pub(super) fn silent_parts(
     let per_frame = f64::from(rate) / fps.as_f64();
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in (runs.into_iter())
-        .flat_map(|run| analysis::quiet_parts(&heard, run, per_frame, settings, speech))
+        .flat_map(|run| crate::render::quiet_parts(&heard, run, per_frame, settings, speech))
         .map(|(a, b)| (at + a, at + b))
     {
         match out.last_mut() {
@@ -956,7 +956,7 @@ pub(super) fn heard_speech(
 ) -> Result<Vec<(f64, f64)>> {
     let mix = with_prepared(p, |p| levelled_tracks(p, heard, (0, p.end())))?;
     let seconds = |x: i64| x as f64 / f64::from(p.settings.sample_rate);
-    let speech = crate::duck::speech_in(p, &mix, env, download)?;
+    let speech = crate::render::ducking::speech_in(p, &mix, env, download)?;
     Ok((speech.into_iter())
         .map(|(a, b)| (seconds(a), seconds(b)))
         .collect())
@@ -1141,7 +1141,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
         let texts: Vec<String> = p.subtitles[ti]
             .cues
             .iter()
-            .map(|c| crate::subtitles::plain(&c.text))
+            .map(|c| crate::cue_text::plain(&c.text))
             .collect();
         let anchors = retime::anchors(&texts, &retime::spoken(&heard.said));
         let levels = retime::levels(&cues, &anchors);

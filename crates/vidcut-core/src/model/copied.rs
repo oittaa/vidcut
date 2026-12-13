@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::automation::CopiedLine;
+use crate::conform::{self, Rates};
+use crate::model::CopiedKey;
 use crate::model::{Grade, GradeNode, GradeVersion, Project, StillSource, TrackClip, TrackCue};
-use crate::ops::conform::{self, Rates};
-use crate::request::{CopiedKey, CopiedNode};
 use crate::time::Rational;
 
 pub trait Conform: Clone {
@@ -158,4 +158,43 @@ impl Conform for GradeVersion {
             g.conform(r, file);
         }
     }
+}
+
+/// The settings of a corrector: what `grade.copy` returns and
+/// `grade.paste` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CopiedNode {
+    /// Its values before its first keyframe.
+    pub values: crate::model::Corrector,
+    /// Its keyframes, each on its frame from the start of the clip. Left
+    /// out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<crate::model::GradeKey>,
+    /// Left out when it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub on: bool,
+    /// As `animated` of a grade node. Left out when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub animated: bool,
+    /// As `key` of a grade node. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "crate::model::KeyOutput::is_usual")]
+    pub key: crate::model::KeyOutput,
+    /// As `key_input` of a grade node. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "crate::model::KeyInput::is_usual")]
+    pub key_input: crate::model::KeyInput,
+    /// As `qualifier` of a grade node. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "crate::model::Qualifier::is_usual")]
+    pub qualifier: crate::model::Qualifier,
+    /// As `windows` of a grade node. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<crate::model::GradeWindow>,
+    /// The effect in the corrector, with its keyframes shifted from the clip's
+    /// start. Left out when the node has no effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<crate::model::Effect>,
+    /// The shared node that the node is a copy of. A paste makes the
+    /// target node a copy of it too. Left out when the node is not a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<u64>,
 }

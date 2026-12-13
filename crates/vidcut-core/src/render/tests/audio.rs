@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::otio::transitions;
+use crate::transitions;
 
 use super::super::*;
 use super::{audio_pieces, cross_fade, fixture, heard, req};

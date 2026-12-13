@@ -617,7 +617,7 @@ pub(crate) fn open_file(path: &Path) -> Result<format::context::Input> {
 }
 
 fn open_file_header(path: &Path) -> Result<format::context::Input> {
-    if vidcut_core::store::from_another_system(path) {
+    if vidcut_core::dirs::from_another_system(path) {
         return Err(Error::Invalid(format!(
             "{} is a path on another kind of system: relink the media",
             path.display()

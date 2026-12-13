@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::request::{FindSpeech, SpeechModel};
+use crate::speech::{FindSpeech, SpeechModel};
 use crate::test_support::{Fixture, row};
 use crate::time::Rational;
 use crate::transcript::{Asked, Said, Speech, Timing, Word, sounding, spoken, word_frames};

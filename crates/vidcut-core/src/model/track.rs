@@ -353,7 +353,7 @@ pub struct OpenCompound {
 
 /// Clip effects another editor applied, which vidcut keeps without showing
 /// or playing them: the OTIO effects of a clip's picture or
-/// of its sound. `otio::effects` reads, cuts and writes them.
+/// of its sound. `clip_effects` reads, cuts and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Effects {
     /// The frame their keyframe times count from, on the axis of the

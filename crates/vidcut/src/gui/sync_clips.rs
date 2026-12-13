@@ -8,10 +8,11 @@ use vidcut_av::player::{Config, PacedOutput, Player};
 use vidcut_core::model::{AngleSync, GroupClip, GroupRow, Project};
 use vidcut_core::multicam::{
     SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
-    sync_clips_files, visible,
+    sync_clips_files,
 };
 use vidcut_core::render::{RenderPlan, places_sound};
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
+use vidcut_core::tape::visible;
 use vidcut_core::time::format_timecode;
 
 use super::dialog;

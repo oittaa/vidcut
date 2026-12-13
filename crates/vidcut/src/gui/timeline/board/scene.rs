@@ -12,7 +12,7 @@ use vidcut_core::model::{
     Changed, Clip, ClipAudio, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project, RowNo,
     TrackKind, TrackView, Tracks,
 };
-use vidcut_core::ops::{self, CLIP_COLORS};
+use vidcut_core::ops::CLIP_COLORS;
 use vidcut_core::shared::SharedVec;
 use vidcut_core::time::Rational;
 
@@ -783,7 +783,7 @@ impl Scene {
                 row.places.extend(alone.map(sound));
             }
             Kind::Parts => {
-                let mut parts = ops::layers::raised(t, i64::MIN, i64::MAX);
+                let mut parts = vidcut_core::layers::raised(t, i64::MIN, i64::MAX);
                 parts.sort_by_key(|&(_, a, _)| a);
                 row.places.extend(parts.into_iter().flat_map(|(c, a, b)| {
                     let no = c.no().index() as u32;

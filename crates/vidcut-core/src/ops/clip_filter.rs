@@ -83,7 +83,7 @@ pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
 }
 
 pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, &'a Clip)> {
-    strip_at(p, f, crate::editor::now_ms())
+    strip_at(p, f, crate::time::now_ms())
 }
 
 pub fn strip_at<'a>(
@@ -109,7 +109,7 @@ pub fn strip_at<'a>(
 }
 
 pub fn met(p: &Project, f: &ClipFilter, span: (i64, i64)) -> Result<Vec<String>> {
-    met_at(p, f, span, crate::editor::now_ms())
+    met_at(p, f, span, crate::time::now_ms())
 }
 
 pub fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<String>> {
@@ -125,7 +125,7 @@ pub fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> R
 }
 
 pub fn span(p: &Project, f: &ClipFilter) -> Result<(i64, i64)> {
-    span_at(p, f, crate::editor::now_ms())
+    span_at(p, f, crate::time::now_ms())
 }
 
 pub fn span_at(p: &Project, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
@@ -155,7 +155,7 @@ pub fn next_expiry(p: &Project, f: &ClipFilter, now_ms: u64) -> Option<u64> {
 }
 
 pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
-    admits_at(p, c, f, crate::editor::now_ms())
+    admits_at(p, c, f, crate::time::now_ms())
 }
 
 pub fn is_graded(c: &Clip) -> bool {
@@ -182,7 +182,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             PictureTool::LensCorrection,
         ]
         .into_iter()
-        .any(|tool| super::picture::cleared(x, tool) != *x)
+        .any(|tool| crate::model::cleared(x, tool) != *x)
     };
     match f {
         ClipFilter::All => true,

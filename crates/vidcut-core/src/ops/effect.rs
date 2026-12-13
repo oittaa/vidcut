@@ -338,6 +338,7 @@ pub fn set(
     change: &EffectChange,
     mask: Option<&Option<super::motion::EffectMaskPatch>>,
     at: Option<i64>,
+    timeline: TimelineSpace,
 ) -> Result<()> {
     if *change == EffectChange::default() && mask.is_none() {
         return Err(Error::usage("effects.set needs a value to change"));
@@ -354,7 +355,6 @@ pub fn set(
         )?)),
         None => None,
     };
-    let timeline = crate::render::timeline_colors(p);
     let e = &mut effects_of(p, id, n)?[n];
     if let Some(m) = next_mask {
         e.mask = m;

@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::fader::FADER;
 use crate::model::{Bus, Project, TrackKind, VCAS_MOST, Vca, VcaLevel};
-use crate::validate::FADER;
 
 pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (p.vcas().iter())

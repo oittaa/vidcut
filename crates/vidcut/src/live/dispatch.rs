@@ -713,7 +713,7 @@ impl Live {
                             None => return Step::Now(Err(no_project())),
                         };
                         let p = open.project();
-                        let track = track.unwrap_or_else(|| vidcut_core::ops::MAIN.to_string());
+                        let track = track.unwrap_or_else(|| vidcut_core::model::MAIN.to_string());
                         if p.track(&track).is_none() {
                             return Step::Now(Err(Error::not_found(format!(
                                 "there is no {track}"
@@ -1655,7 +1655,7 @@ impl Live {
                     None => return Step::Now(Err(no_project())),
                 };
                 let p = open.project();
-                let track = track.unwrap_or_else(|| vidcut_core::ops::MAIN.to_string());
+                let track = track.unwrap_or_else(|| vidcut_core::model::MAIN.to_string());
                 match p.track(&track) {
                     Some(t) if !t.clips.is_empty() => {}
                     Some(_) => {

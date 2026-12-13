@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use vidcut_av::export::{Note, Progress, Ran, RenderControl};
 use vidcut_core::looks;
 use vidcut_core::model::Format;
+use vidcut_core::sources::Sources;
 use vidcut_core::store::{Store, state_dir};
-use vidcut_core::{Editor, Env, Envelope, Error, ErrorCode, Project, Request, Response, Result};
+use vidcut_core::{Editor, Envelope, Error, ErrorCode, Project, Request, Response, Result};
 
 use crate::env::AvEnv;
 use crate::live::{JobDetails, JobOutput, JobPlan};
@@ -69,7 +70,7 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
 fn list_looks(kind: Option<looks::LookKind>) -> Value {
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing = looks::all(&AvEnv::new(), k);
+        let listing = vidcut_core::ops::looks::all(&AvEnv::new(), k);
         found.extend(listing.looks.iter().map(looks::Look::json));
         refused.extend(
             listing
@@ -301,12 +302,18 @@ pub fn run_with(
                     ));
                 }
             };
-            let (look, path) =
-                looks::save(&looks::dir(), name, &styled, *overwrite, envelope.dry_run)?;
+            let (look, path) = vidcut_core::ops::looks::save(
+                &looks::dir(),
+                name,
+                &styled,
+                *overwrite,
+                envelope.dry_run,
+            )?;
             answer(json!({ "look": look.json(), "path": path }))
         }
         Request::LooksDelete { kind, name } => {
-            let path = looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
+            let path =
+                vidcut_core::ops::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
         }
         Request::DynamicsPresetsList {} => {
@@ -1266,9 +1273,9 @@ impl Ready {
             masks_remade(&p, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
-            let mut measure = vidcut_core::duck::measuring(&env, params.download);
+            let mut measure = vidcut_core::render::ducking::measuring(&env, params.download);
             for o in &mut prepared.outputs {
-                vidcut_core::duck::hear(&mut o.plan, &p, &mut |m, stream, detect| {
+                vidcut_core::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
                     go_on()?;
                     measure(m, stream, detect)
                 })?;

@@ -5,17 +5,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::analysis::{Listen, SoundMatch};
-use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
-    GroupClip, GroupRow, Marker, Marks, Media, MediaInfo, MulticamAudio, Project, SyncGroup, Track,
+    GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind,
 };
 use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
-use crate::render::per_frame;
+use crate::pace::per_frame;
+use crate::sources::Sources;
+use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,10 +152,6 @@ fn record_start(p: &Project, m: &Media, sync: AngleSync, part: &Range<i64>) -> i
 fn start_timecode(p: &Project, start: i64) -> String {
     let (fps, drop) = (p.settings.fps, p.settings.counts_drop_frame());
     format_timecode(start, fps, 0, drop)
-}
-
-pub fn visible(p: &Project, c: &GroupClip) -> i64 {
-    p.media(&c.media).map_or(0, |m| file_frames(p, m)) - c.head - c.tail
 }
 
 pub fn row_file_at<'a>(p: &Project, row: &'a GroupRow, at: i64) -> Option<(&'a GroupClip, i64)> {
@@ -300,7 +297,7 @@ fn whole_files<'a>(p: &Project, files: &[&'a Media]) -> Vec<Placed<'a>> {
 
 pub fn layout(
     p: &Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     ids: &[String],
     sync: AngleSync,
     full_extents: bool,
@@ -456,7 +453,7 @@ pub fn lock_lined_up(rows: &mut [GroupRow], unmatched: &[String]) {
 
 fn by_sound(
     p: &Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     placed: &mut [Placed<'_>],
     listen: Listen,
 ) -> Result<(Vec<String>, Vec<SoundPair>)> {
@@ -595,7 +592,7 @@ pub struct Created {
 
 pub fn create(
     p: &mut Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     ids: &[String],
     new: NewGroup<'_>,
 ) -> Result<Created> {
@@ -679,25 +676,6 @@ fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
         .collect()
 }
 
-pub(crate) type Stream = (u32, Vec<u32>, Vec<u32>);
-
-pub(crate) fn streams_of(info: &MediaInfo, channels: &[u32]) -> Vec<Stream> {
-    let mut out: Vec<Stream> = Vec::new();
-    for (slot, &ch) in channels.iter().enumerate() {
-        let Some((stream, ch)) = info.of_embedded(ch + 1) else {
-            continue;
-        };
-        match out.iter_mut().find(|s| s.0 == stream) {
-            Some((_, channels, slots)) => {
-                channels.push(ch);
-                slots.push(slot as u32);
-            }
-            None => out.push((stream, vec![ch], vec![slot as u32])),
-        }
-    }
-    out
-}
-
 fn embedded_tracks(m: &Media) -> Vec<(TrackFormat, Vec<u32>)> {
     let mut offsets = Vec::with_capacity(m.info.audio.len());
     let mut acc = 0u32;
@@ -747,7 +725,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
         });
         let span = (c.at, visible(p, c));
         if seen {
-            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            let mut clip = crate::model::block_clip(p.alloc_clip_id(), span, None, None, false);
             clip.media = c.media.clone();
             clip.source_in = c.head;
             clip.link = shared;
@@ -755,7 +733,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
             picture.clips.push(clip);
         }
         if let Some(t) = heard {
-            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            let mut clip = crate::model::block_clip(p.alloc_clip_id(), span, None, None, false);
             clip.media = c.media.clone();
             clip.source_in = c.head;
             clip.video = false;
@@ -895,7 +873,7 @@ pub fn audio_layout(p: &Project, k: &Compound) -> Vec<MulticamTrack> {
 
 pub fn new_clip(
     p: &mut Project,
-    env: &dyn Env,
+    env: &dyn Sources,
     ids: &[String],
     new: NewClip<'_>,
 ) -> Result<Created> {
@@ -944,7 +922,7 @@ pub fn new_clip(
     }
     pictures.extend(sounds);
     let id = p.alloc_compound_id();
-    let sequence_id = crate::otio::stack_id(&json!({
+    let sequence_id = crate::otio_json::stack_id(&json!({
         "id": id,
         "name": name,
         "frames": lined_up.frames,
@@ -1381,27 +1359,6 @@ pub fn pick(p: &mut Project, media: &str, at: i64) -> Result<Marks> {
         mark_out: Some(b),
         audio: None,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GridFile {
-    pub media: String,
-    pub at: i64,
-    pub frames: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GridCamera {
-    pub label: String,
-    pub files: Vec<GridFile>,
-}
-
-impl GridCamera {
-    pub fn file_at(&self, at: i64) -> Option<&GridFile> {
-        self.files
-            .iter()
-            .find(|f| (f.at..f.at + f.frames).contains(&at))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2303,7 +2260,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let tape = crate::render::compound_tape(ed.project(), &cid).unwrap();
+        let tape = crate::editor::compound_tape(ed.project(), &cid).unwrap();
         let tape_heard: Vec<(u32, Vec<u32>, Vec<u32>)> = tape
             .audio
             .iter()
@@ -2392,12 +2349,12 @@ mod tests {
             .to_string();
         let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
         assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
-        let r = crate::ops::conform::Rates::new(
+        let r = crate::conform::Rates::new(
             Rational::new(24, 1).unwrap(),
             Rational::new(48, 1).unwrap(),
         )
         .unwrap();
-        crate::ops::conform::clip(ed.project(), &mut clip, r);
+        crate::conform::clip(ed.project(), &mut clip, r);
         assert_eq!((clip.markers[0].at, clip.markers[0].duration), (4, 4));
     }
 

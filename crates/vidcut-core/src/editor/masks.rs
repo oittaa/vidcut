@@ -209,7 +209,7 @@ pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
                 media.push(media_seen(m));
             }
             if let Some(g) =
-                ops::color_groups::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
+                crate::grade::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
             {
                 groups.push(g);
             }
@@ -445,10 +445,10 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
                 return Err(Error::usage("a stroke needs at least one point"));
             }
             ops::grade_masks::stroked(points, *width)?;
-            if mask.strokes.len() >= ops::grade_masks::MOST_STROKES {
+            if mask.strokes.len() >= crate::masks::MOST_STROKES {
                 return Err(Error::invalid(format!(
                     "a Magic Mask takes {} strokes at most",
-                    ops::grade_masks::MOST_STROKES
+                    crate::masks::MOST_STROKES
                 )));
             }
             let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {

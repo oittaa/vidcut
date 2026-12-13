@@ -1,9 +1,10 @@
 use crate::error::Result;
-use crate::model::TrackView;
 use crate::model::{
     Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, TrackKind,
 };
-use crate::otio::transitions;
+use crate::model::{TrackView, upscale_of};
+use crate::nesting::Run;
+use crate::transitions;
 
 use super::expand::{
     EVERY_FRAME, Edge, Inner, Nest, Nesting, Shown, Within, flat_pieces, graded_nested, mode_at,
@@ -11,11 +12,11 @@ use super::expand::{
     without_mode,
 };
 use super::follow::attach_follows;
-use super::pace::{Pace, per_frame};
 use super::video::{
-    Generated, Over, Placed, Ramp, Run, ShownTitle, Smooth, VideoPiece, found, image_of, mattes_of,
-    origin_of, push_video, raw_for, retime_of, upscale_of,
+    Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, found, image_of, mattes_of,
+    origin_of, push_video, raw_for,
 };
+use crate::pace::{Pace, per_frame, retime_of};
 
 enum Layer {
     Picture(VideoPiece, Option<Ramp>),

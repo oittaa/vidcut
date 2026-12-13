@@ -33,6 +33,7 @@ use vidcut_core::ops::ClipSpans;
 use vidcut_core::request::TimecodeDisplay;
 use vidcut_core::request::ViewerFrame;
 use vidcut_core::request::ViewerMode;
+use vidcut_core::sources::Sources;
 
 use super::drops;
 use super::helpers::*;

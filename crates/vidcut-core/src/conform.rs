@@ -4,7 +4,7 @@ use crate::model::{
     Clip, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip, TrackCue,
     TrackMut, Tracks, Transition,
 };
-use crate::render::source_frame;
+use crate::pace::source_frame;
 use crate::renumber::Renumber;
 use crate::time::{Rational, rescale};
 
@@ -152,7 +152,7 @@ pub fn marker(k: &mut Marker, r: Rates) {
 
 fn transition(x: &mut Transition, r: Rates) {
     (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-    crate::otio::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.scale());
+    crate::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.scale());
 }
 
 fn source(file: Option<Rational>, (at, phase): (i64, f64), r: Rates) -> (i64, f64) {

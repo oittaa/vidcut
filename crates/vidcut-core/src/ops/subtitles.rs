@@ -1571,7 +1571,7 @@ mod tests {
 
     #[test]
     fn render_queue_entire_timeline_range_includes_hidden_trailing_cue() {
-        use crate::request::ExportParams;
+        use crate::export::ExportParams;
         use crate::time::{RangeEnd, RangeSpec, TimeSpec};
         use serde_json::json;
         let mut p = fixture_with_clip(48).editor.project().clone();

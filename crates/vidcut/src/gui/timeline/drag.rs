@@ -26,13 +26,13 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use vidcut_core::model::Ease;
+use vidcut_core::model::MAIN;
 use vidcut_core::model::Project;
 use vidcut_core::model::TrackKind;
 use vidcut_core::model::USUAL_X_LEVEL;
 use vidcut_core::model::USUAL_X_POINT;
 use vidcut_core::ops;
 use vidcut_core::ops::Edge;
-use vidcut_core::ops::MAIN;
 use vidcut_core::request::EditTool;
 use vidcut_core::request::Page;
 use vidcut_core::shortcuts::Action;
@@ -1116,7 +1116,7 @@ impl Workspace {
                         && (c
                             .compound
                             .as_deref()
-                            .is_some_and(|cid| vidcut_core::ops::nested::is_nested(p, cid))
+                            .is_some_and(|cid| vidcut_core::nesting::is_nested(p, cid))
                             || (c.compound.is_none() && p.pooled(&c.media).is_some()))
                 })
             {

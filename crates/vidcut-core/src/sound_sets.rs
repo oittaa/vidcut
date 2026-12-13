@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::DuckDetect;
 
-use super::*;
+use crate::patch::{given, patch_struct};
 
 patch_struct! {
     /// A change to a track's ducking: each field given replaces its own, and

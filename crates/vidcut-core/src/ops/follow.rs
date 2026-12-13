@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{Clip, MAIN, Project, TrackKind};
 
-use super::{MAIN, linked, main_index, split_one, subtitles, tracks};
+use super::{linked, main_index, split_one, subtitles, tracks};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rider {

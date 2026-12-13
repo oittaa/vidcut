@@ -2,7 +2,6 @@ use serde::Serialize;
 
 use super::{HdrMode, VideoCodec, VideoSettings};
 use crate::model::{Hdr, TimelineSpace};
-use crate::render::VideoPiece;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PictureKind {
@@ -57,29 +56,6 @@ impl PictureShare {
             Hdr::Pq
         }
     }
-}
-
-pub fn picture_share(
-    video: &[VideoPiece],
-    mut kind: impl FnMut(&VideoPiece) -> PictureKind,
-) -> PictureShare {
-    let mut share = PictureShare::default();
-    for (piece, _) in video.iter().flat_map(VideoPiece::layers) {
-        let VideoPiece::Source { frames, .. } = piece else {
-            continue;
-        };
-        let k = kind(piece);
-        share.frames += frames;
-        match k.hdr {
-            Some(Hdr::Pq) => share.pq += frames,
-            Some(Hdr::Hlg) => share.hlg += frames,
-            None => {}
-        }
-        if k.depth >= 10 {
-            share.deep += frames;
-        }
-    }
-    share
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,66 +301,14 @@ mod tests {
     use super::*;
     use crate::export::EncoderChoice;
 
-    fn piece(media: &str, frames: i64) -> VideoPiece {
-        VideoPiece::Source {
-            pace: Default::default(),
-            media: media.into(),
-            path: format!("/{media}.mov").into(),
-            origin: 0.0,
-            source_frame: 0,
-            phase: 0.0,
-            per_frame: crate::time::Rational::ONE,
-            frames,
-            image: None,
-            color_space: Default::default(),
-            alpha_mode: Default::default(),
-            upscale: Default::default(),
-            retime: crate::model::Retime::Nearest,
-            placed: Vec::new(),
-            cache: Default::default(),
-            excluded: false,
-            made: None,
-            input_lut: None,
-            camera_raw: None,
-        }
-    }
-
-    fn kind(p: &VideoPiece) -> PictureKind {
-        let VideoPiece::Source { media, .. } = p else {
-            unreachable!()
-        };
-        match media.chars().next() {
-            Some('p') => PictureKind {
-                hdr: Some(Hdr::Pq),
-                depth: 10,
-            },
-            Some('h') => PictureKind {
-                hdr: Some(Hdr::Hlg),
-                depth: 10,
-            },
-            Some('d') => PictureKind {
-                hdr: None,
-                depth: 10,
-            },
-            _ => PictureKind {
-                hdr: None,
-                depth: 8,
-            },
-        }
-    }
-
     fn share(pieces: &[(&str, i64)]) -> PictureShare {
-        let video: Vec<VideoPiece> = pieces
-            .iter()
-            .map(|&(m, n)| {
-                if m == "black" {
-                    VideoPiece::black(n)
-                } else {
-                    piece(m, n)
-                }
-            })
-            .collect();
-        picture_share(&video, kind)
+        let frames = |kind: &str| pieces.iter().filter(|p| p.0 == kind).map(|p| p.1).sum();
+        PictureShare {
+            frames: pieces.iter().map(|p| p.1).sum(),
+            pq: frames("pq"),
+            hlg: frames("hlg"),
+            deep: frames("pq") + frames("hlg") + frames("deep"),
+        }
     }
 
     fn video(codec: VideoCodec) -> VideoSettings {
@@ -418,20 +342,6 @@ mod tests {
             flat_pass: Default::default(),
             force_debayer_highest_quality: true,
         }
-    }
-
-    #[test]
-    fn black_is_not_counted() {
-        let s = share(&[("pq", 30), ("black", 100), ("sdr", 20), ("deep", 10)]);
-        assert_eq!(
-            s,
-            PictureShare {
-                frames: 60,
-                pq: 30,
-                hlg: 0,
-                deep: 40
-            }
-        );
     }
 
     #[test]

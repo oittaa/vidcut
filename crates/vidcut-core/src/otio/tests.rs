@@ -131,14 +131,14 @@ fn faded(fade_in: f64, fade_out: f64) -> Option<Effects> {
 fn joined_parts_get_both_fades_back() {
     let whole = faded(10.0, 20.0);
     let (mut first, mut second) = (whole.clone(), whole.clone());
-    effects::cut(&mut first, false, true);
-    effects::cut(&mut second, true, false);
-    assert_eq!(effects::join(&first, &second), Some(whole));
+    crate::clip_effects::cut(&mut first, false, true);
+    crate::clip_effects::cut(&mut second, true, false);
+    assert_eq!(crate::clip_effects::join(&first, &second), Some(whole));
 }
 
 #[test]
 fn a_fade_where_parts_meet_keeps_them_apart() {
-    assert_eq!(effects::join(&faded(0.0, 20.0), &None), None);
+    assert_eq!(crate::clip_effects::join(&faded(0.0, 20.0), &None), None);
 }
 
 fn reopened(f: &Fixture) -> Project {
@@ -387,7 +387,10 @@ fn with_pan(value: f64, enabled: bool, keys: Value) -> Value {
 
 #[test]
 fn the_pan_effect_of_a_file_sets_the_pan() {
-    assert_eq!(effects::pan(&with_pan(-37.5, true, json!({}))), Some(-37.5));
+    assert_eq!(
+        crate::clip_effects::pan(&with_pan(-37.5, true, json!({}))),
+        Some(-37.5)
+    );
 }
 
 #[test]
@@ -400,9 +403,9 @@ fn pan_keyframes_and_handles_come_from_the_pan_effect() {
             "24": {"Value": 100.0, "InBez": {"InBez": [-8.0, 0.0], "Variant Type": "POINTF"}},
         }),
     );
-    assert_eq!(effects::pan_on(&item), Some(false));
+    assert_eq!(crate::clip_effects::pan_on(&item), Some(false));
     assert_eq!(
-        effects::pan_keys(&item),
+        crate::clip_effects::pan_keys(&item),
         vec![
             Keyframe {
                 frame: 0,

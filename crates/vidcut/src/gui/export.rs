@@ -4603,7 +4603,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
             if let Some(target) = &mut a.loudness {
                 ui.add(
                     Number::new(target)
-                        .range(vidcut_core::ops::normalize::LOUDNESS)
+                        .range(vidcut_core::loudness::LOUDNESS)
                         .speed(0.1)
                         .suffix(" LUFS"),
                 );

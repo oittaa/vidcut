@@ -164,7 +164,7 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     for _ in 0..audio {
         super::add_track(p, TrackKind::Audio);
     }
-    super::nested::synced(p);
+    crate::nesting::synced(p);
     if let Some(items) = n.clips.as_deref()
         && !items.is_empty()
     {
@@ -173,7 +173,7 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
             let src = source_for_new(p, item, use_marks)?;
             super::append_block(p, &[src], 0, true)?;
         }
-        super::nested::synced(p);
+        crate::nesting::synced(p);
     }
     Ok(id)
 }
@@ -211,7 +211,7 @@ fn source_for_new(
                 k.name
             )));
         }
-        let end = super::compound::end_of(p.compound_tracks(k));
+        let end = crate::nesting::end_of(p.compound_tracks(k));
         if end < 1 {
             return Err(Error::invalid(format!("{} is empty", k.name)));
         }
@@ -257,7 +257,7 @@ fn source_for_new(
         let k = p.pooled_compound(&cid).expect("placeable finds it");
         let span = match use_marks {
             true => super::compound::marked(p, k),
-            false => (0, super::compound::length(p, k)),
+            false => (0, crate::nesting::length(p, k)),
         };
         if span.0 >= span.1 {
             return Err(Error::invalid(format!(
@@ -604,13 +604,13 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     if t.clip_filter.is_all() && t.render == RenderRange::Filtered {
         t.render = RenderRange::InOut;
     }
-    if let Some(r) = super::conform::Rates::new(before.fps, after.fps) {
+    if let Some(r) = crate::conform::Rates::new(before.fps, after.fps) {
         t.markers
             .iter_mut()
-            .for_each(|k| super::conform::marker(k, r));
+            .for_each(|k| crate::conform::marker(k, r));
         let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
-        cues.for_each(|c| super::conform::cue(c, r));
-        super::conform::marks(&mut t.marks, r);
+        cues.for_each(|c| crate::conform::cue(c, r));
+        crate::conform::marks(&mut t.marks, r);
         if let Some(g) = t.grade.as_mut() {
             g.renumber(&r);
         }
@@ -636,7 +636,7 @@ pub fn set_marks(
             .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
         (
             t.name.clone(),
-            super::compound::end_of(sheet.tracks),
+            crate::nesting::end_of(sheet.tracks),
             sheet.marks.clone(),
         )
     };

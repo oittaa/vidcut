@@ -36,8 +36,8 @@ impl Looks {
 
     pub(super) fn reread(&mut self) {
         let env = crate::env::AvEnv::new();
-        self.subtitles = vidcut_core::looks::all(&env, LookKind::Subtitles).looks;
-        self.titles = vidcut_core::looks::all(&env, LookKind::Titles).looks;
+        self.subtitles = vidcut_core::ops::looks::all(&env, LookKind::Subtitles).looks;
+        self.titles = vidcut_core::ops::looks::all(&env, LookKind::Titles).looks;
         self.read = Some(Instant::now());
     }
 }

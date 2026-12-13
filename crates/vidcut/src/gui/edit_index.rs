@@ -883,7 +883,7 @@ impl Workspace {
         }
         let target = self.target.as_deref();
         let rows = self.source_controls.rows_of(true, 1, false, target);
-        let mut tracks = vec![target.unwrap_or(vidcut_core::ops::MAIN).to_string()];
+        let mut tracks = vec![target.unwrap_or(vidcut_core::model::MAIN).to_string()];
         for (_, to) in rows {
             if p.track(&to).is_some() && !tracks.contains(&to) {
                 tracks.push(to);

@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::keyframes::scale_channel;
+use crate::masks::MOST_STROKES;
 use crate::model::{
     Clip, ClipAudio, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade, GradeNode,
     GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap, MaskStroke,
     PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
 };
-use crate::ops::grade_masks::MOST_STROKES;
-use crate::render::source_frame;
-use crate::request::{CopiedKey, CopiedNode};
+use crate::model::{CopiedKey, CopiedNode};
+use crate::pace::source_frame;
 
 pub trait Renumber {
     fn key(&self, frame: i64) -> i64;

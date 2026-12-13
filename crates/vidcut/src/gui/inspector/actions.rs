@@ -10,6 +10,8 @@ use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
 use vidcut_core::effect_keys::Keyed;
+use vidcut_core::fader::GAIN;
+use vidcut_core::fader::PAN;
 use vidcut_core::generators::Axis;
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::Clip;
@@ -23,11 +25,9 @@ use vidcut_core::model::Project;
 use vidcut_core::model::Retime;
 use vidcut_core::model::Speed;
 use vidcut_core::model::TrackKind;
+use vidcut_core::model::cleared;
 use vidcut_core::ops;
-use vidcut_core::ops::picture::cleared;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::validate::GAIN;
-use vidcut_core::validate::PAN;
 
 use super::controls::{
     Act, Chosen, Gained, Held, Landing, Lists, Look, Paced, Retimed, Sound, Tab, drag,

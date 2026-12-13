@@ -4,9 +4,8 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::grade::GroupGrade;
 use crate::model::{Clip, ColorGroup, Grade, Project, TrackView, Tracks};
-use crate::request::GroupGrade;
-use crate::time::Rational;
 
 use super::grade::{self, GradeOf};
 use super::locate;
@@ -49,57 +48,13 @@ pub fn grades_of(p: &Project, clips: &[String], side: GroupGrade) -> Result<Vec<
     Ok(out)
 }
 
-pub fn around(
-    pre: Option<&Grade>,
-    clip: Option<&Grade>,
-    post: Option<&Grade>,
-    frame: [f64; 2],
-) -> Option<Grade> {
-    if pre.is_none() && post.is_none() {
-        return clip.cloned();
-    }
-    let usual = Grade::usual(frame);
-    let clip = clip.unwrap_or(&usual);
-    let mut layers: Vec<Grade> = std::iter::once(clip.layer(1, frame))
-        .chain(clip.layers.iter().cloned())
-        .collect();
-    let base = match pre {
-        Some(pre) => pre.layer(1, frame),
-        None => layers.remove(0),
-    };
-    layers.extend(post.map(|g| g.layer(1, frame)));
-    Some(Grade {
-        layers,
-        kept_layers: Vec::new(),
-        ..base
-    })
-}
-
-pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
-    p.color_group(c.color_group.as_deref()?)
-        .filter(|g| g.acts())
-}
-
-pub fn shown<'a>(
-    p: &Project,
-    g: &'a ColorGroup,
-    side: GroupGrade,
-    fps: Rational,
-) -> Option<Cow<'a, Grade>> {
-    Some(super::shared::shown(p, g.grade(side)?, fps))
-}
-
 pub fn side_of<'a>(p: &'a Project, clip: &str, side: GroupGrade) -> Result<Option<Cow<'a, Grade>>> {
-    Ok(shown(p, of_clip(p, clip)?, side, p.fps()))
-}
-
-pub fn graded(p: &Project, c: &Clip, fps: Rational) -> Option<(Option<Grade>, Option<Grade>)> {
-    let g = acting(p, c)?;
-    let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-    let post = shown(p, g, GroupGrade::Post, fps);
-    let after = around(None, own, post.as_deref(), p.frame_size());
-    let pre = shown(p, g, GroupGrade::Pre, fps);
-    Some((pre.map(Cow::into_owned), after))
+    Ok(crate::grade::side_shown(
+        p,
+        of_clip(p, clip)?,
+        side,
+        p.fps(),
+    ))
 }
 
 fn named(name: &str) -> Result<String> {
@@ -233,7 +188,8 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
     for id in &clips {
         let g = of_clip(p, id)?;
         let own = grade::stored(p, &GradeOf::Clip((*id).clone(), 1))?;
-        let side = |side| shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual));
+        let side =
+            |side| crate::grade::side_shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual));
         let mut flat = side(GroupGrade::Pre).into_owned();
         grade::appended(&mut flat, &own);
         grade::appended(&mut flat, &side(GroupGrade::Post));

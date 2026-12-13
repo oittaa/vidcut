@@ -1,9 +1,8 @@
 use serde_json::json;
 
-use crate::looks::{
-    LookKind, Styled, SubtitleLook, TitleLook, checked_name, delete, find, read, save,
-};
+use crate::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
 use crate::model::{SubtitleStyle, TitleKind, TitleStyle};
+use crate::ops::looks::{delete, find, read, save};
 use crate::test_support::{FakeEnv, Fixture};
 
 fn yellow() -> Styled {

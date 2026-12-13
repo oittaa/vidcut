@@ -4,7 +4,6 @@ use super::{HdrMetadata, HdrValues, ManualHdr, MasteringPrimaries, VideoCodec, V
 use crate::color_spaces::{BT709, BT2020, D65, P3};
 use crate::error::{Error, Result};
 use crate::model::{DolbyVision, Hdr, LightLevel, MasteringDisplay};
-use crate::render::VideoPiece;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PieceMeta {
@@ -344,10 +343,15 @@ fn percent(n: i64, total: i64) -> String {
 
 const NO_METADATA: &str = "None: TIFF and OpenEXR hold no HDR metadata";
 
+#[derive(Debug, Clone, Default)]
+pub struct ShownMetas {
+    pub parts: Vec<(i64, PieceMeta)>,
+    pub black: i64,
+}
+
 pub fn choose(
     v: &VideoSettings,
-    video: &[VideoPiece],
-    mut meta: impl FnMut(&VideoPiece) -> PieceMeta,
+    shown: impl FnOnce() -> ShownMetas,
     dv_writer: bool,
 ) -> MetadataChoice {
     let asked = v.hdr_metadata;
@@ -372,23 +376,12 @@ pub fn choose(
         choice.why.push(NO_METADATA.into());
         return choice;
     }
-    let shown: Vec<(i64, PieceMeta)> = video
-        .iter()
-        .flat_map(VideoPiece::layers)
-        .filter_map(|(p, _)| match p {
-            VideoPiece::Source { frames, .. } if *frames > 0 => Some((*frames, meta(p))),
-            _ => None,
-        })
-        .collect();
+    let ShownMetas {
+        parts: shown,
+        black,
+    } = shown();
     let total: i64 = shown.iter().map(|(n, _)| n).sum();
     let metas: Vec<PieceMeta> = shown.iter().map(|(_, m)| *m).collect();
-    let black = video
-        .iter()
-        .map(|p| match p {
-            VideoPiece::Black { frames, .. } | VideoPiece::Generated { frames, .. } => *frames,
-            _ => 0,
-        })
-        .sum::<i64>();
 
     if out == Hdr::Pq {
         choice.mastering = match &v.mastering_display {
@@ -642,30 +635,6 @@ mod tests {
     use super::*;
     use crate::export::{HdrMode, builtin_presets};
 
-    fn piece(frames: i64, media: &str) -> VideoPiece {
-        VideoPiece::Source {
-            pace: Default::default(),
-            media: media.into(),
-            path: format!("/{media}.mkv").into(),
-            origin: 0.0,
-            source_frame: 0,
-            phase: 0.0,
-            per_frame: crate::time::Rational::ONE,
-            frames,
-            image: None,
-            color_space: Default::default(),
-            alpha_mode: Default::default(),
-            upscale: Default::default(),
-            retime: crate::model::Retime::Nearest,
-            placed: Vec::new(),
-            cache: Default::default(),
-            excluded: false,
-            made: None,
-            input_lut: None,
-            camera_raw: None,
-        }
-    }
-
     fn settings(hdr: HdrMode, asked: HdrMetadata) -> VideoSettings {
         let mut v = builtin_presets()
             .into_iter()
@@ -694,26 +663,15 @@ mod tests {
     }
 
     fn run(v: &VideoSettings, pieces: &[(i64, PieceMeta)], dv_writer: bool) -> MetadataChoice {
-        let video: Vec<VideoPiece> = pieces
-            .iter()
-            .enumerate()
-            .map(|(i, (n, _))| piece(*n, &format!("m{i}")))
-            .collect();
-        choose(
-            v,
-            &video,
-            |p| {
-                let VideoPiece::Source { media, .. } = p else {
-                    unreachable!()
-                };
-                pieces[media[1..].parse::<usize>().unwrap()].1
-            },
-            dv_writer,
-        )
+        let shown = || ShownMetas {
+            parts: pieces.to_vec(),
+            black: 0,
+        };
+        choose(v, shown, dv_writer)
     }
 
     #[test]
-    fn sparse_and_leading_black_frames_synthesize_dolby_vision() {
+    fn black_frames_and_mixed_pieces_synthesize_dolby_vision() {
         let v = settings(HdrMode::Pq, HdrMetadata::Auto);
         let mut dv = pq(1000.0, Some((1000, 400)));
         dv.dolby_vision = Some(DolbyVision {
@@ -721,11 +679,11 @@ mod tests {
             compatibility: 1,
         });
         dv.hdr10plus = true;
-        let video = vec![piece(30, "m0"), VideoPiece::black(10)];
-        let c = choose(&v, &video, |_| dv, true);
-        assert_eq!(c.mode, HdrMetadata::All, "{:?}", c.why);
-        let video = vec![VideoPiece::black(10), piece(30, "m0")];
-        let c = choose(&v, &video, |_| dv, true);
+        let shown = || ShownMetas {
+            parts: vec![(30, dv)],
+            black: 10,
+        };
+        let c = choose(&v, shown, true);
         assert_eq!(c.mode, HdrMetadata::All, "{:?}", c.why);
         assert!(
             c.why.iter().any(|w| w

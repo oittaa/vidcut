@@ -2,9 +2,12 @@ use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::effect_keys::Keyed as _;
-use crate::model::{Clip, Keyframe, Media, Picture, Section, Title};
+use crate::model::{
+    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed, Title,
+};
 use crate::renumber::Renumber;
 use crate::time::Rational;
 
@@ -67,23 +70,23 @@ impl Pace {
         matches!(&*self.map, [s] if s.speed == 1.0)
     }
 
-    pub(super) fn section(&self, u: i64) -> &Section {
+    pub(crate) fn section(&self, u: i64) -> &Section {
         let i = self.map.partition_point(|s| s.at <= u);
         &self.map[i.saturating_sub(1)]
     }
 
-    pub(super) fn index(&self, x: f64) -> usize {
+    pub(crate) fn index(&self, x: f64) -> usize {
         self.map
             .partition_point(|s| s.at as f64 <= x)
             .saturating_sub(1)
     }
 
-    pub(super) fn linear(&self, i: usize, x: f64) -> f64 {
+    pub(crate) fn linear(&self, i: usize, x: f64) -> f64 {
         let s = &self.map[i];
         s.from + (x - s.at as f64) * s.speed
     }
 
-    pub(super) fn eased(&self, i: usize) -> bool {
+    pub(crate) fn eased(&self, i: usize) -> bool {
         i > 0 && self.map.get(i).is_some_and(|s| s.ease.is_some())
     }
 
@@ -105,7 +108,7 @@ impl Pace {
         Some([a, c.min(after)])
     }
 
-    pub(super) fn bent(&self, i: usize, x: f64) -> Option<f64> {
+    pub(crate) fn bent(&self, i: usize, x: f64) -> Option<f64> {
         let [a, c] = self.bend(i)?;
         let s = &self.map[i];
         let k = s.at as f64;
@@ -172,7 +175,7 @@ impl Pace {
         self.map[self.index(x)].speed
     }
 
-    pub(super) fn bends(&self, u: i64) -> bool {
+    pub(crate) fn bends(&self, u: i64) -> bool {
         let i = self.index(u as f64);
         [i, i + 1].into_iter().any(|j| {
             self.bend(j).is_some_and(|[a, c]| {
@@ -182,7 +185,7 @@ impl Pace {
         })
     }
 
-    pub(super) fn top(&self, u: i64) -> f64 {
+    pub(crate) fn top(&self, u: i64) -> f64 {
         let s = self.section(u);
         if s.speed < 0.0 && self.map.len() == 1 {
             return s.from + (u + 1 - s.at) as f64 * s.speed;
@@ -190,7 +193,7 @@ impl Pace {
         self.position(u as f64)
     }
 
-    pub(super) fn frame(&self, u: i64) -> i64 {
+    pub(crate) fn frame(&self, u: i64) -> i64 {
         source_frame(self.top(u))
     }
 
@@ -371,7 +374,7 @@ fn each_list(
     }
 }
 
-pub(super) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
+pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let pace = c.pace();
     let steps: Vec<PaceStep> = c
         .runs(c.start, c.end())
@@ -450,7 +453,7 @@ pub(crate) fn paced(
     }
     let speed = outer * own.and_then(crate::model::Speed::scalar).unwrap_or(1.0);
     (speed != 1.0).then(|| crate::model::Speed {
-        effect: Some(crate::ops::time_effect(own.or(c.speed.as_ref()), speed).into()),
+        effect: Some(time_effect(own.or(c.speed.as_ref()), speed).into()),
         skip: if own.is_none() {
             c.pace().after(k).skip
         } else {
@@ -468,7 +471,7 @@ fn composed(own: &crate::model::Speed, v: f64) -> crate::model::Speed {
     }
 }
 
-pub(super) fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::model::Speed {
+pub(crate) fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::model::Speed {
     let pace = c.pace();
     let on = |at: i64| own.skip as f64 + pace.exact(at) - pace.exact(k);
     let origin = position_in(&own.sections, on(k));
@@ -544,6 +547,141 @@ fn composed_from(own: &crate::model::Speed, u0: f64, v: f64) -> Vec<Section> {
                 .map(|e| e.map(|x| x / v)),
         })
         .collect()
+}
+
+/// The way from a keyframe position of a clip to the frame of its file that
+/// the clip shows there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FileClock {
+    /// How the clip walks its source from its first frame.
+    pub pace: Pace,
+    /// The source frame of the clip's first frame.
+    pub from: i64,
+    /// The clip's `phase`.
+    #[serde(default, skip_serializing_if = "crate::model::is_zero_f64")]
+    pub phase: f64,
+    /// The keyframe position of the clip's first frame.
+    pub key: i64,
+    /// The frame rate of the timeline and the frame rate of the file, when
+    /// they are not the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rates: Option<[Rational; 2]>,
+}
+
+impl FileClock {
+    pub fn of(p: &Project, c: &Clip) -> Self {
+        let fps = p.fps();
+        let file = p
+            .media(&c.media)
+            .map(|m| m.rate(p.settings.fps))
+            .or_else(|| c.picture.as_ref()?.rate)
+            .filter(|f| f.num() > 0 && *f != fps);
+        Self {
+            pace: c.pace(),
+            from: c.source_in,
+            phase: c.phase,
+            key: c.content_at(c.start),
+            rates: file.map(|f| [fps, f]),
+        }
+    }
+
+    pub fn plain(c: &Clip) -> Self {
+        Self {
+            pace: c.pace(),
+            from: c.source_in,
+            phase: c.phase,
+            key: c.content_at(c.start),
+            rates: None,
+        }
+    }
+
+    pub fn is_plain(&self) -> bool {
+        self.rates.is_none()
+            && self.pace == Pace::default()
+            && self.from == self.key
+            && self.phase == 0.0
+    }
+
+    pub fn rate(&self, fps: f64) -> f64 {
+        self.rates.map_or(fps, |[_, file]| file.as_f64())
+    }
+
+    pub fn source(&self, key: i64) -> i64 {
+        self.from + self.pace.offset(key - self.key)
+    }
+
+    pub fn file(&self, source: i64) -> i64 {
+        self.shown(source as f64)
+    }
+
+    pub(crate) fn shown(&self, source: f64) -> i64 {
+        match self.rates {
+            None => source_frame(source),
+            Some([fps, file]) => shown_frame(file.over(fps), source),
+        }
+    }
+
+    pub fn file_end(&self, end: i64) -> i64 {
+        match self.rates {
+            None => end,
+            Some([fps, file]) => (end as f64 * file.over(fps).as_f64() - 1e-6).ceil() as i64,
+        }
+    }
+
+    pub fn source_of(&self, file: f64) -> f64 {
+        match self.rates {
+            None => file,
+            Some([fps, rate]) => file * fps.over(rate).as_f64(),
+        }
+    }
+
+    pub fn frame(&self, key: i64) -> i64 {
+        self.shown(self.from as f64 + self.phase + self.pace.exact(key - self.key))
+    }
+}
+
+pub(crate) fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
+    let schema = if speed == 0.0 {
+        "FreezeFrame.1"
+    } else {
+        "LinearTimeWarp.1"
+    };
+    match old.and_then(|s| s.effect.as_deref()).cloned() {
+        Some(mut e) if e["OTIO_SCHEMA"] == schema => {
+            e["time_scalar"] = json!(speed);
+            e
+        }
+        _ => json!({
+            "OTIO_SCHEMA": schema,
+            "name": "",
+            "effect_name": "",
+            "time_scalar": speed,
+            "metadata": {},
+        }),
+    }
+}
+
+pub fn retime_of(c: &Clip, t: i64, m: &Media, s: &Settings) -> Retime {
+    retime_at(c.retime, c.speed_at(t), m, s)
+}
+
+pub fn retime_at(chosen: ClipRetime, speed: f64, m: &Media, s: &Settings) -> Retime {
+    let lands = m.info.video.as_ref().is_some_and(|v| {
+        let step = speed * v.fps.as_f64() / s.fps.as_f64();
+        (step - step.round()).abs() < 1e-9
+    });
+    if lands || m.is_still() {
+        return Retime::Nearest;
+    }
+    let slow = speed > 0.0 && speed < 1.0;
+    let auto = match slow {
+        true => Retime::ai_here(),
+        false => Retime::Nearest,
+    };
+    chosen
+        .process()
+        .or_else(|| s.retime.process())
+        .unwrap_or(auto)
 }
 
 #[cfg(test)]

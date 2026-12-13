@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 /// A transition another editor put on an edit point, which vidcut keeps
-/// while it fits there, shown as a cut. `otio::transitions`
+/// while it fits there, shown as a cut. `transitions`
 /// places and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
@@ -334,11 +334,11 @@ impl FadeGain {
         }
     }
 
-    pub const fn render_curve(self) -> crate::render::Curve {
+    pub const fn render_curve(self) -> crate::fades::Curve {
         match self {
-            Self::Plus3Db => crate::render::Curve::Plus3Db,
-            Self::ZeroDb => crate::render::Curve::ZeroDb,
-            Self::Minus3Db => crate::render::Curve::Minus3Db,
+            Self::Plus3Db => crate::fades::Curve::Plus3Db,
+            Self::ZeroDb => crate::fades::Curve::ZeroDb,
+            Self::Minus3Db => crate::fades::Curve::Minus3Db,
         }
     }
 }

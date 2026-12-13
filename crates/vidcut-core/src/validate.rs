@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use crate::edited::{self, Held, Of};
+use crate::fader::{GAIN, PAN};
 use crate::model::TrackView;
 use crate::model::{
     Clip, ClipAudio, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
@@ -10,15 +11,6 @@ use crate::model::{
 };
 use crate::time::Rational;
 use crate::values;
-
-pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
-pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
-pub const TRIM_DB: std::ops::RangeInclusive<f64> = -18.0..=24.0;
-pub const PAN: std::ops::RangeInclusive<f64> = -100.0..=100.0;
-
-pub fn fader_silent(volume_db: f64) -> bool {
-    volume_db <= *FADER.start()
-}
 
 fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     if t.kind != TrackKind::Video {
@@ -877,7 +869,7 @@ fn copies<'a>(
         let Some(n) = d.shared else { continue };
         match p.shared_nodes.iter().find(|s| s.number == n) {
             None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
-            Some(s) if *crate::ops::shared::part(s, fps) != d.shared_part() => {
+            Some(s) if *crate::grade::shared_part(s, fps) != d.shared_part() => {
                 v.push(format!("{kind} {id} has an old copy of shared node {n}"));
             }
             Some(_) => {}

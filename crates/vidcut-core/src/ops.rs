@@ -8,7 +8,6 @@ pub mod close_up;
 pub mod color_groups;
 pub mod comp;
 pub mod compound;
-pub mod conform;
 pub mod effect;
 pub mod fades;
 pub mod filmstrip;
@@ -29,6 +28,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod layers;
 pub mod linked;
+pub mod looks;
 pub mod markers_pdf;
 pub mod match_frame;
 pub mod motion;
@@ -61,7 +61,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 pub use close_up::close_up;
-use serde_json::json;
 pub use source_overwrite::{
     Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
 };
@@ -77,22 +76,20 @@ pub use transition::{
     sound_paired, split as dissolve_frames, to_cut,
 };
 
+use crate::clip_effects::{self, cut};
 use crate::error::{Error, Result};
-use crate::model::TrackMut;
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
     AlphaMode, Clip, ClipAudio, ColorSpace, Generator, MarkPart, Marker, Media, MediaUpscaler,
-    Project, Sharpness, Speed, Subclip, Title, TrackClip, TrackFormat, TrackKind, Upscaler,
+    Project, Sharpness, Speed, Subclip, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
-use crate::otio::effects::{self, cut};
+use crate::model::{MAIN, TrackMut, block_clip};
 use crate::renumber::{Moved, Stretched};
 use crate::request::KeyTiming;
 use follow::{Rider, Steps};
 use repace::repace;
 use tails::{Later, Tail, fit_in, gaps_across, tails_across, trim_tails};
-
-pub const MAIN: &str = "V1";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Source {
@@ -316,48 +313,6 @@ fn close_spans(p: &mut Project, ti: usize, spans: &[(i64, i64)]) -> Result<()> {
 
 fn place(p: &mut Project, ti: usize, clip: Clip) {
     p.tracks.clips_mut(ti).place(clip);
-}
-
-pub(crate) fn block_clip(
-    id: String,
-    (start, duration): (i64, i64),
-    title: Option<Title>,
-    generator: Option<Generator>,
-    adjustment: bool,
-) -> Clip {
-    Clip {
-        id,
-        media: String::new(),
-        start,
-        duration,
-        source_in: 0,
-        phase: 0.0,
-        video: true,
-        audio: None,
-        enabled: true,
-        name: None,
-        effects: None,
-        generator,
-        title,
-        adjustment,
-        picture: None,
-        compound: None,
-        speed: None,
-        retime: crate::model::ClipRetime::Project,
-        color: None,
-        render_cache: crate::model::ClipCache::Auto,
-        link: None,
-        linked_at: None,
-        color_group: None,
-        angle: None,
-        versions: None,
-        takes: None,
-        camera_raw: None,
-        rendered: false,
-        grade_modified: None,
-        sound_channels: Vec::new(),
-        markers: Vec::new(),
-    }
 }
 
 fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
@@ -1168,10 +1123,10 @@ pub(crate) fn joined(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
     if a.end() != b.start || t.transitions.on(&a.id).any(between) {
         return None;
     }
-    let effects = effects::join(&a.effects, &b.effects)?;
+    let effects = clip_effects::join(&a.effects, &b.effects)?;
     let sound = match (&a.audio, &b.audio) {
         (Some(x), Some(y)) if x.fade_out.is_none() && y.fade_in.is_none() => {
-            Some(effects::join(&x.effects, &y.effects)?)
+            Some(clip_effects::join(&x.effects, &y.effects)?)
         }
         (None, None) => None,
         _ => return None,
@@ -3280,7 +3235,7 @@ pub(super) fn plain_speed_edit(
             .speed
             .as_ref()
             .and_then(|s| s.effect.as_ref())
-            .map(|_| time_effect(c.speed.as_ref(), speed).into()),
+            .map(|_| crate::pace::time_effect(c.speed.as_ref(), speed).into()),
         ..Speed::constant(speed)
     });
     if fit != Refit::Keep && speed != 0.0 && span != 0.0 {
@@ -3347,27 +3302,6 @@ pub(super) fn stretch_clip_keys(old: &Clip, new: &mut Clip) {
     });
 }
 
-pub(crate) fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
-    let schema = if speed == 0.0 {
-        "FreezeFrame.1"
-    } else {
-        "LinearTimeWarp.1"
-    };
-    match old.and_then(|s| s.effect.as_deref()).cloned() {
-        Some(mut e) if e["OTIO_SCHEMA"] == schema => {
-            e["time_scalar"] = json!(speed);
-            e
-        }
-        _ => json!({
-            "OTIO_SCHEMA": schema,
-            "name": "",
-            "effect_name": "",
-            "time_scalar": speed,
-            "metadata": {},
-        }),
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipProps {
     pub enabled: Option<bool>,
@@ -3377,12 +3311,12 @@ pub struct ClipProps {
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub equalizer: Option<Option<crate::request::EqualizerSet>>,
-    pub dialogue_leveler: Option<Option<crate::request::DialogueLevelerSet>>,
-    pub compressor: Option<Option<crate::request::CompressorSet>>,
-    pub noise_reduction: Option<Option<crate::request::NoiseReductionSet>>,
-    pub reverb: Option<Option<crate::request::ReverbSet>>,
-    pub fade_in: Option<Option<crate::request::SoundFadeSet>>,
-    pub fade_out: Option<Option<crate::request::SoundFadeSet>>,
+    pub dialogue_leveler: Option<Option<crate::sound_sets::DialogueLevelerSet>>,
+    pub compressor: Option<Option<crate::sound_sets::CompressorSet>>,
+    pub noise_reduction: Option<Option<crate::sound_sets::NoiseReductionSet>>,
+    pub reverb: Option<Option<crate::sound_sets::ReverbSet>>,
+    pub fade_in: Option<Option<crate::sound_sets::SoundFadeSet>>,
+    pub fade_out: Option<Option<crate::sound_sets::SoundFadeSet>>,
     pub at: Option<i64>,
     pub name: Option<Option<String>>,
     pub color: Option<Option<String>>,
@@ -3583,7 +3517,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             }
             match (pan, at) {
                 (Some(pan), Some(frame)) if a.is_pan_keyed() => {
-                    keyframes::put_value(&mut a.pan_keys, frame, pan);
+                    crate::keyframes::put_value(&mut a.pan_keys, frame, pan);
                 }
                 (Some(_), None) if a.is_pan_keyed() => {}
                 (Some(pan), _) => a.pan = pan,
@@ -3630,7 +3564,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             }
             match (props.gain_db, at) {
                 (Some(g), Some(frame)) if a.is_keyed() => {
-                    keyframes::put_value(&mut a.gain_keys, frame, g);
+                    crate::keyframes::put_value(&mut a.gain_keys, frame, g);
                 }
                 (Some(_), None) if a.is_keyed() => {}
                 (Some(g), _) => a.gain_db = g,
@@ -3903,7 +3837,7 @@ pub fn ai_retimes(p: &Project, ids: &[String]) -> Vec<crate::model::Retime> {
             continue;
         };
         for (a, _) in c.runs(c.start, c.end()) {
-            let r = crate::render::retime_of(c, a, m, &p.flat_settings());
+            let r = crate::pace::retime_of(c, a, m, &p.flat_settings());
             if r.ai() && !out.contains(&r) {
                 out.push(r);
             }
@@ -3916,7 +3850,7 @@ pub fn smooth_retimes(p: &Project) -> Vec<crate::model::Retime> {
     let mut out = Vec::new();
     for t in p.tracks.iter().flat_map(|t| &t.head.transitions) {
         if let Some(crate::model::PictureTransition::SmoothCut { process, .. }) =
-            crate::otio::transitions::kind_of(t)
+            crate::transitions::kind_of(t)
         {
             let r = process.retime();
             if r.ai() && !out.contains(&r) {
@@ -3933,7 +3867,7 @@ pub fn ai_upscalers(p: &Project, ids: &[impl AsRef<str>], set: &UpscaleSet) -> V
         let mut s = m.upscale;
         s.on = set.on.unwrap_or(s.on);
         s.upscaler = set.upscaler.unwrap_or(s.upscaler);
-        let s = crate::render::upscale_of(s, &p.settings);
+        let s = crate::model::upscale_of(s, &p.settings);
         if s.ai() && !out.contains(&s.upscaler) {
             out.push(s.upscaler);
         }
@@ -4409,7 +4343,7 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     let fps_of = |t: &crate::model::Timeline| t.own.map_or(project, |o| o.fps);
     let part = |fps: crate::time::Rational| {
         let per = fps.over(rate);
-        let slack = crate::render::grid_slack(per);
+        let slack = crate::pace::grid_slack(per);
         let exact = by as f64 * per.as_f64();
         (-exact - slack, (len - by) as f64 * per.as_f64() + slack)
     };
@@ -4549,15 +4483,15 @@ fn ordered(pair: crate::model::MarkPair) -> Result<()> {
 }
 
 fn mirrored_piece(
-    entries: &[crate::render::TapeEntry],
+    entries: &[crate::tape::TapeEntry],
     marks: &crate::model::TapeMarks,
-) -> Option<crate::render::SpanPiece> {
-    let (a, b) = crate::render::active_span(entries, marks.mark_in, marks.mark_out)?;
-    let mut pieces = crate::render::span_pieces(entries, a, b);
+) -> Option<crate::tape::SpanPiece> {
+    let (a, b) = crate::tape::active_span(entries, marks.mark_in, marks.mark_out)?;
+    let mut pieces = crate::tape::span_pieces(entries, a, b);
     (pieces.len() == 1).then(|| pieces.remove(0))
 }
 
-fn clip_span(p: &Project, piece: &crate::render::SpanPiece) -> (i64, i64) {
+fn clip_span(p: &Project, piece: &crate::tape::SpanPiece) -> (i64, i64) {
     match p.media(&piece.media) {
         Some(m) => p.clip_span(m, piece.range),
         None => piece.range,
@@ -4567,7 +4501,7 @@ fn clip_span(p: &Project, piece: &crate::render::SpanPiece) -> (i64, i64) {
 fn clear_owned_mirror(
     p: &mut Project,
     marks: &crate::model::TapeMarks,
-    entries: &[crate::render::TapeEntry],
+    entries: &[crate::tape::TapeEntry],
 ) {
     let Some(piece) = mirrored_piece(entries, marks) else {
         return;
@@ -4587,7 +4521,7 @@ fn clear_owned_mirror(
 fn write_mirror(
     p: &mut Project,
     marks: &crate::model::TapeMarks,
-    entries: &[crate::render::TapeEntry],
+    entries: &[crate::tape::TapeEntry],
 ) -> Result<()> {
     let Some(piece) = mirrored_piece(entries, marks) else {
         return Ok(());
@@ -4607,7 +4541,7 @@ pub fn set_tape_marks(
     new_in: Option<i64>,
     new_out: Option<i64>,
     order: &[String],
-    entries: &[crate::render::TapeEntry],
+    entries: &[crate::tape::TapeEntry],
 ) -> Result<()> {
     let tape_end = entries.last().map(|e| e.start + e.frames).unwrap_or(0);
     if tape_end <= 0 {
@@ -4643,7 +4577,7 @@ pub fn set_tape_marks(
         clear_owned_mirror(p, &previous, entries);
     } else if !p.tape_marks.order.is_empty() {
         let old = p.tape_marks.clone();
-        if let Ok((_, old_entries)) = crate::render::tape(p, &old.order) {
+        if let Ok(old_entries) = crate::tape::entries(p, &old.order, p.fps()) {
             clear_owned_mirror(p, &old, &old_entries);
         }
     }
@@ -4656,9 +4590,9 @@ pub fn clear_tape_marks(p: &mut Project, media: Option<&str>) -> Result<()> {
     let previous = std::mem::take(&mut p.tape_marks);
     let crossed = if previous.order.is_empty() {
         false
-    } else if let Ok((_, entries)) = crate::render::tape(p, &previous.order) {
+    } else if let Ok(entries) = crate::tape::entries(p, &previous.order, p.fps()) {
         let crossed =
-            crate::render::crossing_span(&entries, previous.mark_in, previous.mark_out).is_some();
+            crate::tape::crossing_span(&entries, previous.mark_in, previous.mark_out).is_some();
         if !crossed {
             clear_owned_mirror(p, &previous, &entries);
         }

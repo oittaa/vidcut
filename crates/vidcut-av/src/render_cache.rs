@@ -4,9 +4,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use vidcut_core::disk_cache::{KEYS, MADE};
 use vidcut_core::preferences::CacheCodec;
 use vidcut_core::render::RenderPlan;
-use vidcut_core::render_cache::{FILE, KEYS, Key, MADE, name_of, write_keys};
+use vidcut_core::render_cache::{FILE, Key, name_of, write_keys};
 
 use crate::decode::Input;
 use crate::error::{Error, Result};

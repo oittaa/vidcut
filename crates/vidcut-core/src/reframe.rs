@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::analysis::{Detections, Tracked};
 use crate::model::{Keyframe, MotionPath, Picture, ZoomBox};
-use crate::motion::FoundPath;
-use crate::request::ReframeMode;
+use crate::motion::{FoundPath, Reframed};
+use crate::speech::ReframeMode;
 
 pub const SMOOTH: (f64, f64) = (0.0, 10.0);
 pub const USUAL_SMOOTH: f64 = 0.5;
@@ -45,14 +45,6 @@ pub struct Rules {
     pub mode: ReframeMode,
     pub smooth: f64,
     pub tolerance: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Moved {
-    pub keys: Vec<Keyframe>,
-    pub y: Vec<f64>,
-    pub axes: [bool; 2],
-    pub seen: usize,
 }
 
 impl Shape {
@@ -267,7 +259,7 @@ fn rounded(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
-pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Moved {
+pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Reframed {
     let axes = axes(rules.mode, frames, shape);
     let views = views(frames, shape, rules.smooth);
     let free = match rules.mode {
@@ -282,10 +274,10 @@ pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Moved {
             [0, 1].map(|i| if free[i] { to[i] } else { f.now[i] })
         })
         .collect();
-    let mut out = Moved {
+    let mut out = Reframed {
         axes,
         seen: frames.iter().filter(|f| f.seen.is_some()).count(),
-        ..Moved::default()
+        ..Reframed::default()
     };
     let unit = LONG / shape.pixels[0].max(shape.pixels[1]).max(1.0);
     let pixels: Vec<[f64; 2]> = places

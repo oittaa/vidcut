@@ -1,25 +1,12 @@
-use std::borrow::Cow;
-
 use crate::edited;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
+use crate::grade::{current, shared_part};
 use crate::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
 use crate::request::GradeAdd;
 use crate::time::Rational;
 
 use super::grade::{self, GradeOf};
-
-pub fn part(s: &SharedNode, fps: Rational) -> Cow<'_, GradeNode> {
-    s.node.at(fps, None)
-}
-
-pub(super) fn shown<'a>(p: &Project, g: &'a Copied<Grade>, fps: Rational) -> Cow<'a, Grade> {
-    let mut g = g.at(fps, None);
-    if let Cow::Owned(g) = &mut g {
-        current(p, g, fps);
-    }
-    g
-}
 
 fn found(p: &Project, number: u64) -> Result<&SharedNode> {
     (p.shared_nodes.iter())
@@ -93,7 +80,7 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
 }
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
-    let part = part(found(p, number)?, p.fps()).into_owned();
+    let part = shared_part(found(p, number)?, p.fps()).into_owned();
     let added = grade::add(
         p,
         of,
@@ -138,7 +125,7 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> 
             let n = d.shared.filter(|&n| had(n))?;
             let i = p.shared_nodes.iter().position(|s| s.number == n)?;
             let own = d.shared_part();
-            (*part(&p.shared_nodes[i], fps) != own).then_some((i, own))
+            (*shared_part(&p.shared_nodes[i], fps) != own).then_some((i, own))
         })
         .collect();
     if changes.is_empty() {
@@ -175,20 +162,6 @@ fn in_group(p: &Project, n: u64) -> bool {
         .any(|g| g.raw().every_node().any(|d| d.shared == Some(n)))
 }
 
-pub(super) fn current(p: &Project, g: &mut Grade, fps: Rational) {
-    g.visit_nodes_mut(&mut |d| {
-        if d.shared.is_none() {
-            return;
-        }
-        let shared = (p.shared_nodes.iter()).find(|s| Some(s.number) == d.shared);
-        match shared.map(|s| part(s, fps)) {
-            Some(s) if *s != d.shared_part() => d.take_shared(&s),
-            Some(_) => {}
-            None => d.shared = None,
-        }
-    });
-}
-
 pub fn after_edit(before: &Project, p: &mut Project) {
     if before.shared_nodes != p.shared_nodes || edited_stale(before, p) {
         synced(p);
@@ -199,7 +172,7 @@ fn synced(p: &mut Project) {
     let registry = std::mem::take(&mut p.shared_nodes);
     let held = |n: u64, fps| {
         let s = registry.iter().find(|s| s.number == n)?;
-        Some(part(s, fps))
+        Some(shared_part(s, fps))
     };
     let stale = |d: &GradeNode, fps| {
         (d.shared).is_some_and(|n| held(n, fps).is_none_or(|s| *s != d.shared_part()))
@@ -218,7 +191,7 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
         g.every_node().any(|d| {
             d.shared.is_some_and(|n| {
                 let held = p.shared_nodes.iter().find(|s| s.number == n);
-                held.is_none_or(|s| *part(s, fps) != d.shared_part())
+                held.is_none_or(|s| *shared_part(s, fps) != d.shared_part())
             })
         })
     };

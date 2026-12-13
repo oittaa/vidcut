@@ -1,12 +1,13 @@
 use serde_json::json;
 
+use crate::editor::timeline_tape;
 use crate::model::*;
 use crate::test_support::Fixture;
 use crate::time::Rational;
 
-use super::super::pace::composed_over;
 use super::super::*;
 use super::{dissolve, fixture, req, shown};
+use crate::pace::composed_over;
 
 #[test]
 fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
