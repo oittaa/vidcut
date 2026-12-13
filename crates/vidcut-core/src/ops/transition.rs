@@ -1079,7 +1079,7 @@ mod tests {
             frames: 100,
             tracks: vec![inner].into(),
             marks: Default::default(),
-            markers: Vec::new(),
+            markers: Default::default(),
             kept_otio: None,
             multicam: false,
             multicam_audio: Default::default(),

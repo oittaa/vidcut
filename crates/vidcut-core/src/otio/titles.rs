@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
+use super::EDITOR;
 use super::effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use super::picture::{file_curve, merge, read_keys};
-use super::{EDITOR, VIDCUT};
 use crate::effect_keys::Keyed;
 use crate::model::hex;
 use crate::model::{
@@ -1355,13 +1355,7 @@ fn read_rotation(g: &Value) -> Option<f64> {
         .map(rounded)
 }
 
-pub fn read(item: &Value, reference: &Value, height: u32, origin: i64) -> Option<Title> {
-    if let Some(raw) = item["metadata"][VIDCUT].get("title")
-        && let Ok(t) = serde_json::from_value::<Title>(raw.clone())
-        && let Ok(t) = crate::ops::titles::checked(&t)
-    {
-        return Some(t);
-    }
+pub fn read(reference: &Value, height: u32, origin: i64) -> Option<Title> {
     let mut t = from_editor(reference, height)?;
     let all = groups(reference);
     if t.kind == TitleKind::Scroll {

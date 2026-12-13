@@ -11,6 +11,7 @@ use vidcut_core::reverb::{
 use super::dialog;
 use super::inserts::{Applies, CopiedEffect};
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 #[derive(Debug, Clone)]
 pub struct ReverbDialog {
@@ -35,7 +36,7 @@ fn number(
     let speed = (range.end() - range.start()) / 300.0;
     dialog::row(ui, name, |ui| {
         ui.add(
-            egui::DragValue::new(value)
+            Number::new(value)
                 .update_while_editing(false)
                 .range(range)
                 .speed(speed)
@@ -48,7 +49,7 @@ fn number(
 fn level(ui: &mut egui::Ui, name: &str, value: &mut f64) {
     dialog::row(ui, name, |ui| {
         ui.add(
-            egui::DragValue::new(value)
+            Number::new(value)
                 .update_while_editing(false)
                 .range(LEVEL_DB)
                 .speed(0.1)

@@ -19,6 +19,7 @@ use super::theme;
 use super::timelines::timeline_title;
 use super::viewer::GridCell;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 use crate::live::PlayerId;
 
 const MENU_ANGLES: u32 = 9;
@@ -518,7 +519,7 @@ impl Workspace {
             dialog::form(ui, "smart-switch-form", |ui| {
                 dialog::row(ui, "Minimum Edit Duration", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut d.settings.min_duration)
+                        Number::new(&mut d.settings.min_duration)
                             .range(MIN_DURATION_RANGE)
                             .speed(0.05)
                             .fixed_decimals(2)
@@ -527,7 +528,7 @@ impl Workspace {
                 });
                 dialog::row(ui, "Edit Change Delay", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut d.settings.delay)
+                        Number::new(&mut d.settings.delay)
                             .range(DELAY_RANGE)
                             .speed(0.02)
                             .fixed_decimals(2)

@@ -1,5 +1,6 @@
-# The fast gate on Linux, Windows and macOS: make check, which also checks
-# the Makefile, and scripts/check.sh on Windows, which has no make.
+# The fast gate on Linux and Windows: make check, which also checks the
+# Makefile, and scripts/check.sh on Windows, which has no make. macOS runs
+# only the unit tests.
 name: check
 
 on:
@@ -126,7 +127,7 @@ jobs:
         run: scripts/check.sh
 
   macos:
-    name: macOS, fmt, clippy, unit tests
+    name: macOS, unit tests
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -165,6 +166,10 @@ jobs:
           key: ffmpeg-${{ env.FFMPEG_BOTTLE }}
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: Fast gate
-        run: make doctor check
+      # No clippy here: it compiles everything a second time. Compiler
+      # warnings still fail the build.
+      - name: Unit tests
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: make doctor test
 

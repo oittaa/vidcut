@@ -1,3 +1,4 @@
+use crate::gui::number::Number;
 use crate::gui::subtitles::{cached_font_choices, shown_fonts};
 use crate::gui::theme;
 use crate::gui::workspace::dim;
@@ -419,7 +420,7 @@ pub(super) fn fixed_row(ui: &mut egui::Ui, text: &str, mut now: f64) {
     label(ui, text, false);
     ui.add_enabled_ui(false, |ui| {
         let size = vec2(FIELD_WIDTH, ui.spacing().interact_size.y);
-        ui.add(egui::DragValue::new(&mut now).min_size(size));
+        ui.add(Number::new(&mut now).min_size(size));
     });
     ui.end_row();
 }
@@ -447,7 +448,7 @@ pub(super) fn numbered(
     }
     let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(now);
     let r = ui.add(
-        egui::DragValue::new(&mut v)
+        Number::new(&mut v)
             .range(lo..=hi)
             .speed(speed)
             .max_decimals(4),
@@ -482,11 +483,7 @@ pub(super) fn passes_row(
     label(ui, "Num Passes", now != usual);
     let id = ui.scope_id().with(("node-passes", slot));
     let mut v = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(now);
-    let r = ui.add(
-        egui::DragValue::new(&mut v)
-            .range(1..=Blur::MOST_PASSES)
-            .speed(0.1),
-    );
+    let r = ui.add(Number::new(&mut v).range(1..=Blur::MOST_PASSES).speed(0.1));
     if r.dragged() {
         ui.data_mut(|d| d.insert_temp(id, v));
     }
@@ -802,7 +799,7 @@ pub(super) fn tab_rows(
         .unwrap_or(stop.position);
     let field = ui.add_sized(
         [FIELD_WIDTH, 18.0],
-        egui::DragValue::new(&mut pos)
+        Number::new(&mut pos)
             .speed(0.005)
             .range(lo..=hi)
             .fixed_decimals(3),
@@ -1005,7 +1002,7 @@ fn clip_image_rows(
     let mut val = ui.data(|d| d.get_temp::<i64>(off_id)).unwrap_or(offset);
     let field = ui.add_sized(
         [FIELD_WIDTH, 18.0],
-        egui::DragValue::new(&mut val).speed(1.0).range(lo..=hi),
+        Number::new(&mut val).speed(1.0).range(lo..=hi),
     );
     if field.dragged() {
         ui.data_mut(|d| d.insert_temp(off_id, val));
@@ -2039,7 +2036,7 @@ fn image_frame_row(
         }
         if let Some(cur) = now {
             let mut v = ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(cur);
-            let mut dv = egui::DragValue::new(&mut v).speed(1.0);
+            let mut dv = Number::new(&mut v).speed(1.0);
             if let Some(bound) = opposite {
                 dv = match is_out {
                     true => dv.range(bound..=i64::MAX),

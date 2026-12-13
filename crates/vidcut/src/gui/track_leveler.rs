@@ -12,6 +12,7 @@ use super::mixer::fader_text;
 use super::recording::Recorded;
 use super::theme;
 use super::workspace::{Workspace, dim};
+use crate::gui::number::{Number, slider};
 
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
@@ -149,7 +150,7 @@ fn track_leveler_rows(
         _ => l.output_gain_db,
     };
     let r = ui.add(
-        egui::DragValue::new(&mut value)
+        Number::new(&mut value)
             .update_while_editing(false)
             .range(OUTPUT_DB)
             .speed(0.1)
@@ -219,7 +220,7 @@ fn audio_track_controls(
     };
     let vr = ui.add_enabled(
         !vol_held || vol_rec.is_some(),
-        egui::DragValue::new(&mut vol)
+        Number::new(&mut vol)
             .range(FADER)
             .speed(0.1)
             .custom_formatter(|v, _| fader_text(v))
@@ -351,7 +352,7 @@ fn audio_track_controls(
             }
             let pr = ui.add_enabled(
                 pan_interactive,
-                egui::DragValue::new(&mut pan)
+                Number::new(&mut pan)
                     .range(PAN)
                     .speed(1.0)
                     .custom_formatter(|v, _| super::track_pan::pan_text(v))
@@ -700,7 +701,7 @@ impl Workspace {
                 dialog::row(ui, "Output Gain", |ui| {
                     ui.spacing_mut().slider_width = SLIDER_WIDTH;
                     let r = ui.add(
-                        egui::Slider::new(&mut gain, OUTPUT_DB)
+                        slider(&mut gain, OUTPUT_DB)
                             .step_by(0.1)
                             .fixed_decimals(1)
                             .suffix(" dB"),

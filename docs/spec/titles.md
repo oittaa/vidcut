@@ -435,7 +435,8 @@
   - The title is drawn through all of the frames of the dissolve, at the level of the dissolve, on both sides of its edge.
   - The opacity of the clip's Composite fades the whole title (§8.14).
   - A title has no speed.
-  - It draws the same in every export, in `frame.render` and in the viewer, whatever the subtitle settings.
+  - It draws the same in every export, in `frame.render`, in the storyboard and in the viewer, at each size and whatever the subtitle settings.
+  - vidcut: the pixels of a title are pixels of the timeline that holds it, also in a nested timeline of another size.
   - Titles and generators have one maximum level, the Graphics White Level (p. 242).
   - vidcut: each color of a title has the code values of a Solid Color, in every timeline color space ([generators](generators.md)).
 - **D66. Where Add Title goes** (§8.14; p. 763).

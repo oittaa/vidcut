@@ -1,24 +1,32 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_av::waveform::Waveform;
+use vidcut_core::keyframes::is_repeated;
+use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Changed, Clip, ClipNo, Media, MediaPool, OnRow, Order, Project, RowNo, TrackKind, TrackView,
-    Tracks,
+    Changed, Clip, ClipAudio, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project, RowNo,
+    TrackKind, TrackView, Tracks,
 };
 use vidcut_core::ops::{self, CLIP_COLORS};
+use vidcut_core::shared::SharedVec;
 use vidcut_core::time::Rational;
 
 use super::gpu::{Gpu, Store};
+use super::items::{List, Of};
 use super::waves::Waves;
+use crate::gui::timeline::details::Detail;
 use crate::gui::timeline::geometry::volume_level;
 use crate::live::{Picked, WAVEFORM_RATE};
 
 pub const NONE: u32 = u32::MAX;
 const SILENT: u32 = 1 << 31;
+const CURVE: i64 = 64;
+const JUMP: f64 = 1.0 / 256.0;
 
 const VIDEO: u32 = 1 << 8;
 const AUDIO: u32 = 1 << 9;
@@ -33,6 +41,7 @@ const TRIMMED: u8 = 4;
 const OPENED: u8 = 8;
 
 pub const KINDS: usize = 4;
+const DETAILS: usize = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -49,6 +58,7 @@ pub struct Look {
     in_power: f32,
     fade_out: f32,
     out_power: f32,
+    levels: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -144,6 +154,9 @@ struct Seen {
     tracks: Tracks,
     media: MediaPool,
     missing: Arc<HashSet<String>>,
+    transcribed: Arc<HashSet<String>>,
+    compounds: SharedVec<Compound>,
+    nested: Vec<(String, String)>,
     waveforms: Arc<HashMap<String, Arc<Waveform>>>,
     fps: Rational,
 }
@@ -159,7 +172,7 @@ pub struct Scene {
     on: HashMap<RowNo, On>,
     facts: Vec<Fact>,
     paired: bool,
-    version: u64,
+    pub version: u64,
     looks: Vec<Look>,
     marks: Vec<u32>,
     voices: Voices,
@@ -171,6 +184,10 @@ pub struct Scene {
     pub voice_store: Store<u32>,
     pub path_store: Store<i32>,
     pub rows: HashMap<(RowNo, Kind), Row>,
+    pub lists: HashMap<Of, List>,
+    details: Lru<usize, Rc<Detail>, DETAILS>,
+    reads: u64,
+    edited: HashMap<RowNo, u64>,
     pub bound: Option<([u64; 4], eframe::wgpu::BindGroup)>,
     pub used: u64,
 }
@@ -178,6 +195,7 @@ pub struct Scene {
 pub struct Shown<'a> {
     pub project: &'a Project,
     pub missing: &'a Arc<HashSet<String>>,
+    pub transcribed: &'a Arc<HashSet<String>>,
     pub waveforms: &'a Arc<HashMap<String, Arc<Waveform>>>,
     pub picked: &'a Picked,
     pub trims: Option<&'a HashSet<String>>,
@@ -188,7 +206,31 @@ fn key(x: OnRow<'_>) -> (&str, Option<u32>, RowNo) {
     (x.clip.id.as_str(), x.clip.link, x.row)
 }
 
-fn frame(t: i64) -> i32 {
+fn levels(c: &Clip, a: &ClipAudio) -> Vec<[f32; 2]> {
+    let keys = &a.gain_keys;
+    let length = c.duration.max(1);
+    let times = keys.iter().map(|k| c.key_time(k.frame) as i64 - c.start);
+    let mut stops: Vec<i64> = times.filter(|t| (1..length).contains(t)).collect();
+    stops.insert(0, 0);
+    stops.push(length);
+    let mut points = Vec::new();
+    let mut put = |t: f64| {
+        let level = volume_level(a.db_at(c.key_at(c.start as f64 + t)));
+        points.push([t as f32, level as f32]);
+    };
+    for ends in stops.windows(2) {
+        let (from, to) = (ends[0] as f64, ends[1] as f64);
+        let again = is_repeated(keys, c.key_at(c.start as f64 + (from + to) / 2.0));
+        let whole = ends[1] - ends[0];
+        let steps = if again { whole } else { whole.min(CURVE) };
+        (0..steps).for_each(|k| put(from + (to - from) * k as f64 / steps as f64));
+        put(to - JUMP);
+    }
+    put(length as f64);
+    points
+}
+
+pub fn frame(t: i64) -> i32 {
     t.clamp(i64::from(i32::MIN / 2), i64::from(i32::MAX / 2)) as i32
 }
 
@@ -301,9 +343,17 @@ impl Scene {
             voice_store: Store::new(gpu, "timeline sounds"),
             path_store: Store::new(gpu, "timeline speeds"),
             rows: HashMap::new(),
+            lists: HashMap::new(),
+            details: Lru::new(),
+            reads: 0,
+            edited: HashMap::new(),
             bound: None,
             used: 0,
         }
+    }
+
+    pub fn edition(&self, row: RowNo) -> u64 {
+        self.edited.get(&row).copied().unwrap_or(0)
     }
 
     pub fn show(&mut self, gpu: &Gpu, waves: &Waves, shown: &Shown<'_>) {
@@ -322,14 +372,28 @@ impl Scene {
         let edited = fresh || (self.seen.as_ref()).is_some_and(|s| !s.tracks.same(&p.tracks));
         let louder = fresh
             || (self.seen.as_ref()).is_some_and(|s| !Arc::ptr_eq(&s.waveforms, shown.waveforms));
+        let told = (self.seen.as_ref()).is_none_or(|s| {
+            !Arc::ptr_eq(&s.transcribed, shown.transcribed)
+                || !SharedVec::ptr_eq(&s.compounds, &p.compounds)
+                || !(s.nested.iter().map(|(id, name)| (id, name)))
+                    .eq(p.nested.iter().map(|k| (&k.id, &k.name)))
+        });
+        if told || fresh {
+            self.details.clear();
+        }
         let pairs = shown.paired && !self.paired;
         self.paired = shown.paired;
         let mut moved = false;
-        if edited || louder {
+        if edited || louder || told {
             let seen = Seen {
                 tracks: p.tracks.clone(),
                 media: p.media.clone(),
                 missing: shown.missing.clone(),
+                transcribed: shown.transcribed.clone(),
+                compounds: p.compounds.clone(),
+                nested: (p.nested.iter())
+                    .map(|k| (k.id.clone(), k.name.clone()))
+                    .collect(),
                 waveforms: shown.waveforms.clone(),
                 fps: p.fps(),
             };
@@ -383,6 +447,7 @@ impl Scene {
         }
         let on = &self.on;
         self.rows.retain(|(row, _), _| on.contains_key(row));
+        self.edited.retain(|row, _| on.contains_key(row));
         if fresh {
             self.voices = Voices {
                 edition: self.voices.edition + 1,
@@ -391,13 +456,22 @@ impl Scene {
             self.paths.clear();
             self.looks.clear();
             self.facts.clear();
+            (self.edited).extend(on.keys().map(|&row| (row, self.version)));
         }
         let changes = p.tracks.changed(was);
+        self.forget(p, &changes, placed != self.on);
         for change in &changes {
-            let look = self.looks.get_mut(change.no.index());
-            if let Some(look) = look.filter(|x| x.path != NONE && x.length > 0) {
-                self.unused += look.length as usize + 1;
-                look.path = NONE;
+            for x in [change.was, change.now].into_iter().flatten() {
+                self.edited.insert(x.row, self.version);
+            }
+            if let Some(look) = self.looks.get_mut(change.no.index()) {
+                if look.path != NONE && look.length > 0 {
+                    self.unused += look.length as usize + 1;
+                }
+                if look.levels != NONE {
+                    self.unused += self.paths[look.levels as usize] as usize * 2 + 1;
+                }
+                (look.path, look.levels) = (NONE, NONE);
             }
         }
         let slots = p.tracks.slots();
@@ -454,6 +528,41 @@ impl Scene {
             self.pair(p, link);
         }
         moved
+    }
+
+    fn forget(&mut self, p: &Project, changes: &[Changed<'_>], all: bool) {
+        if all || changes.len() > DETAILS {
+            self.details.clear();
+            return;
+        }
+        let mut links: Vec<u32> = Vec::new();
+        for change in changes {
+            self.details.remove(&change.no.index());
+            let ends = [change.was, change.now].into_iter().flatten();
+            links.extend(ends.filter_map(|x| x.clip.link));
+        }
+        links.sort_unstable();
+        links.dedup();
+        for no in links.iter().flat_map(|&link| p.tracks.group(link)) {
+            self.details.remove(&no.index());
+        }
+    }
+
+    pub fn reads(&mut self, edition: u64) {
+        if self.reads != edition {
+            self.reads = edition;
+            self.details.clear();
+        }
+    }
+
+    pub fn detail(&mut self, no: usize, make: impl FnOnce() -> Detail) -> Rc<Detail> {
+        if let Some(detail) = self.details.get(&no) {
+            return detail.clone();
+        }
+        profiling::scope!("clip_detail");
+        let detail = Rc::new(make());
+        self.details.insert(no, detail.clone());
+        detail
     }
 
     fn pair_all(&mut self, p: &Project) {
@@ -515,12 +624,18 @@ impl Scene {
             path: NONE,
             length: frame(c.duration),
             level: -1.0,
+            levels: NONE,
             ..Look::zeroed()
         };
         let Some(a) = &c.audio else {
             return look;
         };
-        if !a.is_keyed() {
+        if a.is_keyed() {
+            look.levels = self.paths.len() as u32;
+            let points = levels(c, a);
+            self.paths.push(points.len() as i32);
+            (self.paths).extend(points.iter().flatten().map(|v| v.to_bits() as i32));
+        } else {
             look.level = volume_level(a.gain_db) as f32;
         }
         let (into, out) = a.fade_lengths(c.duration);
@@ -771,5 +886,6 @@ impl Scene {
     pub fn prune(&mut self) {
         let used = self.used;
         self.rows.retain(|_, row| row.used + 600 > used);
+        self.lists.retain(|_, list| list.used + 600 > used);
     }
 }

@@ -6,6 +6,7 @@ use vidcut_core::validate::PAN;
 use super::dialog;
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::slider;
 
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
@@ -260,11 +261,7 @@ impl Workspace {
                 dialog::row(ui, "Left/Right", |ui| {
                     ui.add_enabled_ui(on, |ui| {
                         ui.spacing_mut().slider_width = SLIDER_WIDTH;
-                        let r = ui.add(
-                            egui::Slider::new(&mut value, PAN)
-                                .show_value(false)
-                                .step_by(1.0),
-                        );
+                        let r = ui.add(slider(&mut value, PAN).show_value(false).step_by(1.0));
                         sliding = r.dragged();
                         slid = r.drag_stopped() || (r.changed() && !r.dragged());
                         typed = pan_field(ui, value);

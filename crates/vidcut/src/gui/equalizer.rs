@@ -10,6 +10,7 @@ use super::inspector::switched_fold;
 use super::theme;
 use super::timeline::tools::landing;
 use super::workspace::{Workspace, dim};
+use crate::gui::number::Number;
 
 const GRAPH_HEIGHT: f32 = 120.0;
 const GRAPH_DB: f64 = 24.0;
@@ -156,7 +157,7 @@ pub(super) fn number(
     let typed_unit: String = unit.chars().filter(|c| !c.is_whitespace()).collect();
     ui.add_enabled(
         free,
-        egui::DragValue::new(value)
+        Number::new(value)
             .update_while_editing(false)
             .range(range)
             .speed(speed)

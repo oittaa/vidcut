@@ -343,7 +343,7 @@ impl Request {
                 | Self::VoicesRename { .. }
                 | Self::VoicesRemove { .. }
                 | Self::RegistersList {
-                    scope: None | Some(crate::registers::RegisterScope::Global),
+                    scope: Some(crate::registers::RegisterScope::Global),
                 }
                 | Self::RegistersClear {
                     scope: crate::registers::RegisterScope::Global,

@@ -1,5 +1,5 @@
 use std::f64::consts::{PI, TAU};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
@@ -17,6 +17,43 @@ enum Mode {
     Wsola,
     Spectral,
     Varispeed,
+}
+
+const CROSSINGS: usize = 32;
+
+const STEPS: usize = 512;
+
+static SINC: LazyLock<Vec<f32>> = LazyLock::new(|| {
+    (0..=CROSSINGS * STEPS + 1)
+        .map(|i| {
+            let x = PI * i as f64 / STEPS as f64;
+            let edge = (x / CROSSINGS as f64).min(PI);
+            let window = 0.42 + 0.5 * edge.cos() + 0.08 * (2.0 * edge).cos();
+            let sinc = if i == 0 { 1.0 } else { x.sin() / x };
+            (sinc * window) as f32
+        })
+        .collect()
+});
+
+fn half_width(speed: f64) -> f64 {
+    CROSSINGS as f64 * speed.max(1.0)
+}
+
+fn weights(fraction: f64, speed: f64, out: &mut Vec<f32>) -> i64 {
+    let (half, level) = (half_width(speed), 1.0 / speed.max(1.0));
+    let scale = STEPS as f64 * level;
+    let (from, to) = (
+        (fraction - half).ceil() as i64,
+        (fraction + half).floor() as i64,
+    );
+    out.clear();
+    out.extend((from..=to).map(|n| {
+        let at = (n as f64 - fraction).abs() * scale;
+        let i = at as usize;
+        let (a, b) = (SINC[i], SINC[i + 1]);
+        (a + (at - i as f64) as f32 * (b - a)) * level as f32
+    }));
+    from
 }
 
 struct Vocoder {
@@ -172,10 +209,30 @@ impl Stretch {
         self.base + self.mono.len() as i64
     }
 
-    fn source(&self, out: f64) -> f64 {
+    fn placed(&self, out: f64) -> (f64, f64) {
         let i = self.map.partition_point(|m| m.0 <= out).saturating_sub(1);
         let (from, at, speed) = self.map[i];
-        at + (out - from) * speed
+        (at + (out - from) * speed, speed)
+    }
+
+    fn source(&self, out: f64) -> f64 {
+        self.placed(out).0
+    }
+
+    pub(crate) fn reach(&self) -> i64 {
+        match self.mode {
+            Mode::Varispeed => {
+                let fastest = self.map.iter().fold(0.0f64, |m, s| m.max(s.2));
+                half_width(fastest).ceil() as i64 + 1
+            }
+            Mode::Wsola | Mode::Spectral => 0,
+        }
+    }
+
+    pub(crate) fn lead(&mut self, samples: i64) {
+        for section in &mut self.map {
+            section.1 += samples as f64;
+        }
     }
 
     fn ideal(&self, k: i64) -> i64 {
@@ -323,10 +380,15 @@ impl Stretch {
 
     fn resampled(&mut self, finishing: bool) -> Option<Block> {
         let first = self.k * self.hop as i64;
-        let xs: Vec<f64> = (first..first + self.hop as i64)
-            .map(|j| self.source(j as f64).max(0.0))
+        let places: Vec<(f64, f64)> = (first..first + self.hop as i64)
+            .map(|j| {
+                let (x, speed) = self.placed(j as f64);
+                (x.max(0.0), speed)
+            })
             .collect();
-        let need = xs.iter().fold(0.0f64, |m, &x| m.max(x)).floor() as i64 + 3;
+        let need = (places.iter())
+            .map(|&(x, speed)| (x + half_width(speed)).floor() as i64 + 1)
+            .fold(0, i64::max);
         if self.end() < need {
             if !finishing {
                 return None;
@@ -334,38 +396,32 @@ impl Stretch {
             self.pad(need);
         }
         let ch = self.channels;
-        let sample = |n: i64, c: usize| {
-            let n = (n.max(self.base) - self.base) as usize;
-            self.input.get(n * ch + c).copied().unwrap_or(0.0)
-        };
-        let mut samples = Vec::with_capacity(xs.len() * ch);
-        for &x in &xs {
-            let i = x.floor() as i64;
-            let f = (x - i as f64) as f32;
+        let mut samples = Vec::with_capacity(places.len() * ch);
+        let (mut sinc, mut head, mut made) = (Vec::new(), 0, None);
+        for &(x, speed) in &places {
+            let i = x.floor();
+            if made != Some((x - i, speed)) {
+                head = weights(x - i, speed, &mut sinc);
+                made = Some((x - i, speed));
+            }
+            let from = i as i64 + head - self.base;
+            let (held, inside) = sinc.split_at((-from).max(0) as usize);
+            let held: f32 = held.iter().sum();
+            let frames = &self.input[from.max(0) as usize * ch..];
             for c in 0..ch {
-                let (a, b, d, e) = (
-                    sample(i - 1, c),
-                    sample(i, c),
-                    sample(i + 1, c),
-                    sample(i + 2, c),
-                );
-                let m = (d - a) * 0.5;
-                let n = (e - b) * 0.5;
-                let f2 = f * f;
-                let f3 = f2 * f;
-                samples.push(
-                    (2.0 * f3 - 3.0 * f2 + 1.0) * b
-                        + (f3 - 2.0 * f2 + f) * m
-                        + (-2.0 * f3 + 3.0 * f2) * d
-                        + (f3 - f2) * n,
-                );
+                let heard: f32 = (inside.iter().zip(frames[c..].iter().step_by(ch)))
+                    .map(|(w, s)| w * s)
+                    .sum();
+                samples.push(held * self.input[c] + heard);
             }
         }
         self.k += 1;
         let at = self.source(first as f64).max(0.0);
-        let next = self.source((self.k * self.hop as i64) as f64).max(0.0);
+        let out = (self.k * self.hop as i64) as f64;
+        let next = self.source(out).max(0.0);
         let rate = (next - at) / self.hop.max(1) as f64;
-        let keep = (next.floor() as i64 - 1).clamp(self.base, self.end());
+        let first = (self.map.iter().filter(|m| m.0 > out)).fold(next, |x, m| x.min(m.1));
+        let keep = (first.floor() as i64 - self.reach()).clamp(self.base, self.end());
         let drop = (keep - self.base) as usize;
         if drop > 0 {
             self.input.drain(..drop * ch);

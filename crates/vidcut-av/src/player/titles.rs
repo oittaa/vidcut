@@ -51,7 +51,7 @@ impl Move {
     }
 }
 
-fn steady(t: &Title, size: (u32, u32)) -> Title {
+fn steady(t: &Title, size: (u32, u32), timeline: u32) -> Title {
     let bare = Title {
         position: None,
         rotation: None,
@@ -62,7 +62,7 @@ fn steady(t: &Title, size: (u32, u32)) -> Title {
         }),
         ..t.clone()
     };
-    let cut = t.shape_past_edge(size) || bare.shape_past_edge(size);
+    let cut = t.shape_past_edge(size, timeline) || bare.shape_past_edge(size, timeline);
     Title {
         position: t.position.filter(|_| cut),
         ..bare
@@ -129,12 +129,12 @@ fn bounds(pictures: &TitlePictures, at: &[[i32; 2]]) -> [i32; 4] {
 pub(crate) fn laid(
     shown: &ShownTitle,
     size: (u32, u32),
-    timeline: u32,
     colors: TimelineSpace,
     fonts: &FontSet,
 ) -> (Placing, Move) {
+    let timeline = shown.height;
     let to = shown.title.sampled(shown.frame());
-    let key = (steady(&to, size), size, timeline, fonts.id());
+    let key = (steady(&to, size, timeline), size, timeline, fonts.id());
     let pictures = pictures(&key, fonts);
     let [x0, y0, x1, y1] = bounds(&pictures, &places(&pictures, &key, None));
     let small = (x1 - x0) as u32 <= LARGEST && (y1 - y0) as u32 <= LARGEST;

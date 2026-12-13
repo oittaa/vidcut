@@ -28,6 +28,7 @@ mod lut;
 mod mix;
 mod out;
 mod params;
+pub(crate) mod reshape;
 pub mod scope;
 pub(crate) mod shared;
 mod sharpen;
@@ -57,6 +58,7 @@ use mix::{
 pub use mix::{Drawn, Layers, WipeOverlay, WipeStill, load_wipe_still, wipe_still_from_floats};
 pub use out::Sink;
 pub(crate) use out::{Writing, filled};
+pub(crate) use params::chroma_site;
 pub use params::kernel;
 use params::{
     ALPHA, PARAMS, PRE_RESAMPLED, RESIZE, WIDENS, bared, filter_kernel, has_alpha_output,

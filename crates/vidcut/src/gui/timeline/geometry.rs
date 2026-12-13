@@ -56,12 +56,6 @@ impl Scale {
     }
 }
 
-pub fn covered(scale: &Scale, span: (i64, i64), next: Option<(i64, i64)>) -> bool {
-    let thin = |(a, b): (i64, i64)| scale.xf(b) - scale.xf(a) < 1.0;
-    let column = |(a, _): (i64, i64)| scale.xf(a).floor();
-    thin(span) && next.is_some_and(|n| thin(n) && column(n) == column(span))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackRect {
     pub rect: Rect,
@@ -1325,26 +1319,6 @@ mod tests {
             sound_channels: Vec::new(),
             markers: Vec::new(),
         }
-    }
-
-    const THIN: Scale = Scale {
-        origin: 0.0,
-        ppf: 0.1,
-    };
-
-    #[test]
-    fn a_thin_clip_is_covered_by_the_next_in_its_pixel() {
-        assert!(covered(&THIN, (0, 5), Some((5, 9))));
-    }
-
-    #[test]
-    fn the_last_thin_clip_in_its_pixel_is_drawn() {
-        assert!(!covered(&THIN, (5, 10), Some((10, 15))));
-    }
-
-    #[test]
-    fn a_clip_a_pixel_wide_is_drawn() {
-        assert!(!covered(&THIN, (0, 10), Some((10, 15))));
     }
 
     fn track() -> Track {

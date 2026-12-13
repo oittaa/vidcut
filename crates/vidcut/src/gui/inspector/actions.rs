@@ -1,3 +1,4 @@
+use crate::gui::number::Number;
 use crate::gui::placing::changed;
 use crate::gui::timeline::SpeedDialog;
 use crate::gui::timeline::tools::landing;
@@ -417,7 +418,7 @@ impl Workspace {
         let moving = found && !(ramped && speed <= 0.0);
         let r = ui.add_enabled(
             moving,
-            egui::DragValue::new(&mut factor)
+            Number::new(&mut factor)
                 .update_while_editing(false)
                 .range(least..=most)
                 .speed(0.01)
@@ -456,9 +457,8 @@ impl Workspace {
         let (now, dropped) = (p.length_timecode(length), self.dropped());
         let r = ui.add_enabled(
             !off,
-            egui::DragValue::new(&mut to)
+            Number::new(&mut to)
                 .update_while_editing(false)
-                .clamp_existing_to_range(false)
                 .range(lengths)
                 .speed(Key::Length.speed())
                 .custom_formatter(|n, _| p.length_timecode(n.round() as i64))
