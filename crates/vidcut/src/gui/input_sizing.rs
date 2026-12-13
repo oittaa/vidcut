@@ -1,4 +1,5 @@
-use egui::{DragValue, Ui};
+use crate::gui::number::Number;
+use egui::Ui;
 use serde_json::{Map, Value, json};
 use vidcut_core::model::{Picture, Sizing};
 
@@ -12,7 +13,7 @@ fn field(
     ui.label(label);
     let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(now);
     let r = ui.add(
-        DragValue::new(&mut v)
+        Number::new(&mut v)
             .range(lo..=hi)
             .speed(speed)
             .fixed_decimals(3),

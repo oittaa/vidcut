@@ -1,0 +1,6 @@
+disallowed-types = [
+    { path = "egui::DragValue", reason = "it changes a value that nobody edited; use gui::number::Number" },
+]
+disallowed-methods = [
+    { path = "egui::Slider::new", reason = "it changes a value that nobody edited; use gui::number::slider" },
+]

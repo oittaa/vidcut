@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::ffmpeg::format;
 use crate::thumbs::Image;
 
-use super::video::VideoFrames;
+use super::video::{Sizes, VideoFrames};
 
 #[derive(Clone, Default)]
 pub struct Finish<'a> {
@@ -32,14 +32,7 @@ impl Finish<'_> {
     }
 }
 
-type Opened = (
-    Rational,
-    u32,
-    u32,
-    TimelineSpace,
-    Option<PathBuf>,
-    VideoFrames,
-);
+type Opened = (Rational, Sizes, TimelineSpace, Option<PathBuf>, VideoFrames);
 
 #[derive(Default)]
 pub struct FrameReader {
@@ -63,20 +56,18 @@ impl FrameReader {
         &mut self,
         piece: &VideoPiece,
         fps: Rational,
-        (width, height): (u32, u32),
+        sizes: Sizes,
         finish: Finish<'_>,
     ) -> Result<Image> {
         crate::cancel::stop()?;
         crate::init();
-        let same = matches!(&self.frames, Some((f, w, h, c, l, _))
-            if (*f, *w, *h, *c) == (fps, width, height, finish.colors) && l.as_deref() == finish.lut);
+        let same = matches!(&self.frames, Some((f, s, c, l, _))
+            if (*f, *s, *c) == (fps, sizes, finish.colors) && l.as_deref() == finish.lut);
         if !same {
-            let size = (width, height);
-            let frames = frames(fps, size, RGBA, finish.clone(), self.decoder.as_ref())?;
+            let frames = frames(fps, sizes, RGBA, finish.clone(), self.decoder.as_ref())?;
             self.frames = Some((
                 fps,
-                width,
-                height,
+                sizes,
                 finish.colors,
                 finish.lut.map(Path::to_path_buf),
                 frames,
@@ -98,22 +89,22 @@ const RGBA: format::Pixel = format::Pixel::RGBA;
 
 pub(crate) fn frames(
     fps: Rational,
-    size: (u32, u32),
+    sizes: Sizes,
     pixel: format::Pixel,
     finish: Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
-    Ok(stream(fps, size, pixel, finish, decoder)?.single_frames())
+    Ok(stream(fps, sizes, pixel, finish, decoder)?.single_frames())
 }
 
 pub(crate) fn stream(
     fps: Rational,
-    (width, height): (u32, u32),
+    sizes: Sizes,
     pixel: format::Pixel,
     finish: Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
-    let frames = VideoFrames::new(&[], fps, width, height, pixel, TimelineSpace::Sdr)
+    let frames = VideoFrames::new(&[], fps, sizes, pixel, TimelineSpace::Sdr)
         .with_timeline(finish.colors)
         .with_output_lut(finish.lut)?
         .with_timeline_grade(finish.grade)

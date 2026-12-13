@@ -3,6 +3,7 @@ use crate::ffmpeg::{format, frame};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Memory,
+    Held,
     Cuda,
     Vaapi,
     D3d11,
@@ -12,6 +13,9 @@ pub enum Place {
 
 impl Place {
     pub fn of(f: &frame::Video) -> Self {
+        if crate::screen::held::of(f).is_some() {
+            return Self::Held;
+        }
         match f.format() {
             format::Pixel::CUDA => Self::Cuda,
             format::Pixel::VAAPI => Self::Vaapi,

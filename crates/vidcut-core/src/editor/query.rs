@@ -113,7 +113,7 @@ pub fn query(
             v["info"] = serde_json::to_value(&m.info).unwrap_or_default();
             let pooled = p
                 .pool_compounds()
-                .filter(|k| p.compound_holds_media(&k.id, media));
+                .filter(|k| p.compound_files(k).contains(&media.as_str()));
             let users = p.clips_using(media).map(|c| &c.id);
             let timelines = p.timelines_using(media).map(|t| &t.id);
             v["used_by"] = json!(

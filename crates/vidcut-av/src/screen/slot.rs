@@ -40,7 +40,7 @@ pub(super) struct Planes {
     a: wgpu::Texture,
     pub(super) y_view: wgpu::TextureView,
     pub(super) u_view: wgpu::TextureView,
-    v_view: wgpu::TextureView,
+    pub(super) v_view: wgpu::TextureView,
     a_view: wgpu::TextureView,
 }
 

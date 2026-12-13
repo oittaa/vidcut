@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, filter, format, frame, media, software::scaling};
-use vidcut_core::model::Media;
+use vidcut_core::model::{Media, MediaFile};
 use vidcut_core::render::{self, Image};
 use vidcut_core::time::Rational;
 
@@ -83,7 +83,7 @@ pub(crate) struct VideoDecoder {
     exr: Option<openexr::Planes>,
     dng: Option<DngDecodeState>,
     hevc_hdr10plus: Option<HevcHdr10PlusState>,
-    reshapes: bool,
+    reshaper: Option<crate::dovi::Reshaper>,
 }
 
 impl VideoDecoder {
@@ -124,8 +124,9 @@ impl VideoDecoder {
             Some(codec) => ctx.decoder().open_as(codec)?.video()?,
             None => ctx.decoder().video()?,
         };
-        let reshapes = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
-            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping);
+        let reshaper = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
+            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping)
+            .then(Default::default);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
             last_meta: None,
@@ -137,7 +138,7 @@ impl VideoDecoder {
             exr,
             dng,
             hevc_hdr10plus,
-            reshapes,
+            reshaper,
         })
     }
 
@@ -315,13 +316,13 @@ impl Decoder for VideoDecoder {
                 }
             }
         }
-        if self.reshapes {
+        if let Some(reshaper) = &mut self.reshaper {
             let mut video = frame::Video::empty();
             // SAFETY: moves the decoded frame into a Video for the reshaping.
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(video.as_mut_ptr(), frame.as_mut_ptr());
             }
-            if let Err(err) = crate::dovi::reshape(&mut video) {
+            if let Err(err) = reshaper.reshape(&mut video) {
                 return Err(match err {
                     Error::Ffmpeg { source, .. } => source,
                     _ => ffmpeg::Error::InvalidData,
@@ -479,12 +480,12 @@ impl std::hash::Hash for RawInput {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Input {
     File {
-        path: PathBuf,
+        path: MediaFile,
         rate: Option<Rational>,
         raw: Option<RawInput>,
     },
     Sequence {
-        pattern: PathBuf,
+        pattern: MediaFile,
         first: u64,
         rate: Rational,
         raw: Option<RawInput>,
@@ -512,22 +513,25 @@ pub fn ffmpeg_rate(rate: Rational) -> ffmpeg::Rational {
 impl Input {
     pub fn file(path: &Path) -> Self {
         Input::File {
-            path: path.to_path_buf(),
+            path: path.into(),
             rate: None,
             raw: None,
         }
     }
 
-    pub fn of(path: &Path, image: Option<&Image>, rate: Option<Rational>) -> Self {
+    pub fn of(file: &MediaFile, image: Option<&Image>, rate: Option<Rational>) -> Self {
         match image {
             Some(Image::Sequence(numbered)) => Input::Sequence {
-                pattern: numbered.pattern.clone(),
+                pattern: MediaFile {
+                    path: numbered.pattern.clone(),
+                    ..file.clone()
+                },
                 first: numbered.first,
                 rate: numbered.rate,
                 raw: None,
             },
             Some(Image::Still) | None => Input::File {
-                path: path.to_path_buf(),
+                path: file.clone(),
                 rate,
                 raw: None,
             },
@@ -556,7 +560,7 @@ impl Input {
 
     pub fn of_media(m: &Media) -> Self {
         let rate = m.info.video.as_ref().map(|v| v.fps);
-        Self::of(&m.path, render::image_of(m).as_ref(), rate)
+        Self::of(&m.file(), render::image_of(m).as_ref(), rate)
     }
 
     pub fn path(&self) -> &Path {
@@ -1228,8 +1232,15 @@ pub(crate) fn in_memory(f: frame::Video) -> Result<frame::Video> {
     }
 }
 
+pub(crate) fn decoder_of(f: &frame::Video) -> Option<crate::hw::Kind> {
+    match crate::screen::held::of(f) {
+        Some(held) => held.decoder(),
+        None => crate::hw::Kind::of_frame(f),
+    }
+}
+
 pub(crate) fn decoded_on(f: &frame::Video, gpu: Option<&crate::hw::GpuDecoder>) -> String {
-    match (gpu, crate::hw::Kind::of_frame(f)) {
+    match (gpu, decoder_of(f)) {
         (Some(gpu), Some(kind)) => gpu.labeled(kind),
         _ => "the CPU".into(),
     }
@@ -1360,9 +1371,8 @@ impl VideoReader {
 
     fn open_on_as(source: &Input, gpu: &crate::hw::GpuDecoder, reading: Reading) -> Result<Self> {
         let mut reader = Self::open_with(source, Some(gpu), reading)?;
-        let pixel = reader.kind.map(crate::hw::Kind::pixel);
-        match reader.pending.as_ref().map(|f| f.format()) {
-            Some(p) if Some(p) == pixel => {
+        match reader.pending.as_ref().and_then(decoder_of) {
+            Some(kind) if Some(kind) == reader.kind => {
                 reader.opened(None);
                 Ok(reader)
             }
@@ -2210,7 +2220,7 @@ mod tests {
             std::fs::write(dir.path().join(format!("img_{:04}.png", 10 + k)), png).unwrap();
         }
         let seq = Input::Sequence {
-            pattern: dir.path().join("img_%04d.png"),
+            pattern: dir.path().join("img_%04d.png").into(),
             first: 10,
             rate: vidcut_core::time::Rational::new(24, 1).unwrap(),
             raw: None,

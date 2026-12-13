@@ -88,6 +88,7 @@ impl Live {
     pub(super) fn remember_recent(&self, path: &Path) {
         let file = paths::state_dir().join("recent.json");
         let canonical = vidcut_core::dirs::canonical(path).unwrap_or(path.to_path_buf());
+        let held = vidcut_core::temp::lock(&file);
         let mut recent: Vec<PathBuf> = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -95,7 +96,7 @@ impl Live {
         recent.retain(|p| p != &canonical);
         recent.insert(0, canonical);
         recent.truncate(10);
-        if std::fs::create_dir_all(paths::state_dir()).is_ok() {
+        if held.is_ok() {
             let _ = vidcut_core::temp::write(&file, json!(recent).to_string().as_bytes());
         }
         crate::render_caches::remember(path);
@@ -655,11 +656,8 @@ impl Live {
                 for r in refs.to_vec() {
                     let id = vidcut_core::editor::resolve_clip(p, &r, playhead)?;
                     if let Some(c) = p.clip(&id) {
-                        let media = match p.clip_compound(c) {
-                            Some(k) => vidcut_core::otio::played_by(p, k),
-                            None => vec![c.media.clone()],
-                        };
-                        ranges.push((c.start, c.end(), Some(media)));
+                        let media = p.files_played([c]).into_iter().map(String::from);
+                        ranges.push((c.start, c.end(), Some(media.collect())));
                     }
                 }
                 self.render.delete_frames(p, &ranges, dry_run)

@@ -962,7 +962,7 @@ pub fn new_clip(
         frames: lined_up.frames,
         tracks: pictures.into(),
         marks: Marks::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         kept_otio: None,
         multicam: true,
         multicam_audio: new.audio,
@@ -2015,14 +2015,18 @@ mod tests {
             json!([{ "Source Channel ID": 0, "Source Track ID": 0 }])
         );
         let imported = import(&doc, None).unwrap();
-        let audio_clips: Vec<_> = imported.clips.iter().filter(|c| !c.video).collect();
+        let audio_clips: Vec<_> = imported.clips.iter().filter(|c| !c.clip.video).collect();
         assert_eq!(audio_clips.len(), 2);
         assert_eq!(
-            audio_clips[0].compound.as_ref().unwrap().multicam_audio,
-            MulticamAudio::All
+            (audio_clips[0]
+                .compound
+                .as_ref()
+                .and_then(|k| k.own.as_ref()))
+            .map(|k| k.multicam_audio),
+            Some(MulticamAudio::All)
         );
-        assert_eq!(audio_clips[0].sound_channels, vec![0, 1]);
-        assert_eq!(audio_clips[1].sound_channels, vec![0]);
+        assert_eq!(audio_clips[0].clip.sound_channels, vec![0, 1]);
+        assert_eq!(audio_clips[1].clip.sound_channels, vec![0]);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::gui::inspector::Shape as Frame;
+use crate::gui::number::slider;
 use crate::gui::placing::ease_label;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
@@ -246,7 +247,7 @@ pub(super) fn height_zoom(ui: &mut egui::Ui, editor: &mut Editor) {
     let mut zoom = editor.graph_zoom.max(1.0);
     if ui
         .add(
-            egui::Slider::new(&mut zoom, 1.0..=GRAPH_ZOOM_MOST)
+            slider(&mut zoom, 1.0..=GRAPH_ZOOM_MOST)
                 .logarithmic(true)
                 .show_value(false),
         )

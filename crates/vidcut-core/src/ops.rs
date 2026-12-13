@@ -3868,9 +3868,9 @@ pub fn smooth_retimes(p: &Project) -> Vec<crate::model::Retime> {
     out
 }
 
-pub fn ai_upscalers(p: &Project, ids: &[String], set: &UpscaleSet) -> Vec<Upscaler> {
+pub fn ai_upscalers(p: &Project, ids: &[impl AsRef<str>], set: &UpscaleSet) -> Vec<Upscaler> {
     let mut out = Vec::new();
-    for m in ids.iter().filter_map(|id| p.media(id)) {
+    for m in ids.iter().filter_map(|id| p.media(id.as_ref())) {
         let mut s = m.upscale;
         s.on = set.on.unwrap_or(s.on);
         s.upscaler = set.upscaler.unwrap_or(s.upscaler);
@@ -4025,6 +4025,29 @@ pub struct NewMarker {
     pub color: Option<String>,
     pub note: String,
     pub keywords: Vec<String>,
+}
+
+impl NewMarker {
+    pub fn copy(k: Marker, keep: bool) -> Self {
+        let Marker {
+            id,
+            at,
+            duration,
+            name,
+            color,
+            note,
+            keywords,
+        } = k;
+        Self {
+            kept: Some(id).filter(|id| keep && !id.is_empty()),
+            at,
+            duration,
+            name,
+            color: Some(color),
+            note,
+            keywords,
+        }
+    }
 }
 
 fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<Marker> {

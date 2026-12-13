@@ -263,6 +263,7 @@
   - Individual clips adds Render timeline effects (off by default) and Render at source resolution (off by default) to the Video tab.
     - Timeline color grades still apply when Render timeline effects is off. Enable Flat Pass controls them.
     - Render at source resolution renders each clip at its source resolution, with Edit Sizing inside that frame.
+    - vidcut: with both options on, a title over the clip keeps its part of the picture height.
   - Preserved Path is empty at 0, shows `\c` at 1 From tail, and shows `\a\b\c` at 1 After head for `C:\a\b\c\clip.mov`.
 - **Use commercial workflow** (Individual clips, pp. 4126–4127):
   - It renders each version of each clip, but the versions with Render Disabled (p. 4126).
@@ -711,4 +712,5 @@
 - Cancelling a paused job wakes the render thread immediately and deletes any partial output file.
 - The Deliver page warns before starting when proxy media is enabled or free disk space is below the required margin.
 - An optional Target BPP control lets users derive bitrate from bits per pixel without overriding manually typed bitrates.
+- A field of the Export window shows a value outside its range as it is. Only an edit of the field changes the value.
 - Active timeline exports also show a thin progress bar along the bottom of the timeline ruler.

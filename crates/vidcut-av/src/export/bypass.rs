@@ -1073,7 +1073,7 @@ fn copyable(
             Some(AlphaOut::Premultiplied) => *alpha_mode == AlphaMode::Premultiplied,
             Some(AlphaOut::Straight) => *alpha_mode == AlphaMode::Straight,
         };
-    plain.then(|| (path.as_path(), Clock::of(fps, *origin, *per_frame), piece))
+    plain.then(|| (&**path, Clock::of(fps, *origin, *per_frame), piece))
 }
 
 fn plain_picture(picture: &Picture) -> bool {

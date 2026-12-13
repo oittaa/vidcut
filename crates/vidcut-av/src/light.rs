@@ -1192,7 +1192,7 @@ mod tests {
     fn a_sequences_measurement_is_kept_by_its_first_picture_and_rate() {
         let o = origin(
             &Input::Sequence {
-                pattern: PathBuf::from("/media/f_%04d.exr"),
+                pattern: "/media/f_%04d.exr".into(),
                 first: 1,
                 rate: Rational::new(24, 1).unwrap(),
                 raw: None,

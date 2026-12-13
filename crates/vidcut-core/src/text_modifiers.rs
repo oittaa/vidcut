@@ -5,6 +5,7 @@ use crate::model::{
     ResolvedChar, RotationOrder, ShadingElement, TextModifier, TextPlus, TextScrambleModifier,
     TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier,
 };
+use crate::render::FileClock;
 
 type Range = (f64, f64);
 
@@ -1305,11 +1306,7 @@ impl TextPlus {
 
 pub fn tag_clip_context(comp: &mut Composition, p: &Project, c: &Clip) {
     let name = p.clip_name(c).unwrap_or_else(|| c.id.clone());
-    let fps = p
-        .media(&c.media)
-        .and_then(|m| m.info.video.as_ref())
-        .map_or(p.fps(), |v| v.fps)
-        .as_f64();
+    let fps = FileClock::of(p, c).rate(p.fps().as_f64());
     comp.tag_text_context(Some(&name), fps);
 }
 

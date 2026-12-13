@@ -66,26 +66,38 @@ impl<'a> Sheet<'a> {
     fn place(&self, k: &Marker) -> Range<i64> {
         let c = self.clip;
         let (a, b) = (k.at, k.at + k.duration.max(1));
-        let frames: Vec<i64> = match c.constant_speed().filter(|v| *v != 0.0) {
-            Some(v) => {
-                let from = c.source_in as f64 + self.phase + self.pace.exact(0);
-                let near = |x: i64| ((x as f64 / self.per.as_f64() - from) / v).floor() as i64;
-                let mut near: Vec<i64> = [near(a), near(b)]
-                    .into_iter()
-                    .flat_map(|t| t - 1..=t + 2)
-                    .map(|t| (c.start + t).clamp(c.start, c.end() - 1))
-                    .collect();
-                near.sort_unstable();
-                near
+        let ends = c.runs(c.start, c.end());
+        let held = ends.iter().map(|&run| self.holding(run, (a, b)));
+        let held = held.filter(|t| !t.is_empty());
+        let joined = held.reduce(|x, y| match x.end == y.start {
+            true => x.start..y.end,
+            false => x,
+        });
+        joined.unwrap_or_else(|| {
+            let near = (ends.iter()).flat_map(|&(from, until)| {
+                let t = self.holding((from, until), (a, b)).start;
+                [t - 1, t].map(|t| t.clamp(from, until - 1))
+            });
+            let nearest = near.min_by_key(|t| (self.at(*t) - a).abs());
+            nearest.map_or(c.start..c.start + 1, |t| t..t + 1)
+        })
+    }
+
+    fn holding(&self, (from, until): (i64, i64), (a, b): (i64, i64)) -> Range<i64> {
+        let first = |early: &dyn Fn(i64) -> bool| {
+            let (mut lo, mut hi) = (from, until);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                match early(self.at(mid)) {
+                    true => lo = mid + 1,
+                    false => hi = mid,
+                }
             }
-            None => (c.start..c.end()).collect(),
+            lo
         };
-        let holds = |t: &&i64| (a..b).contains(&self.at(**t));
-        let held = frames.iter().skip_while(|t| !holds(t)).take_while(holds);
-        let nearest = || frames.iter().min_by_key(|t| (self.at(**t) - a).abs());
-        match (held.clone().next(), held.last()) {
-            (Some(first), Some(last)) => *first..last + 1,
-            _ => nearest().map_or(c.start..c.start + 1, |t| *t..t + 1),
+        match self.clip.speed_at(from) < 0.0 {
+            true => first(&|x| x >= b)..first(&|x| x >= a),
+            false => first(&|x| x < a)..first(&|x| x < b),
         }
     }
 }

@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_av::burn::FontSet;
 use vidcut_av::export::renderer::Finish;
+use vidcut_av::export::video::Sizes;
 use vidcut_core::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -94,7 +95,6 @@ impl AvEnv {
         plan: &RenderPlan,
         look: WindowLook,
     ) -> Result<(MeasureKey, Arc<WindowFlow>)> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let finds: String = (look.finds.iter())
             .map(|f| format!("{f:?}"))
             .collect::<Vec<_>>()
@@ -106,7 +106,7 @@ impl AvEnv {
         let key = format!(
             "{}-{}-{}-{}-{}-{:?}-{finds}-{}",
             vidcut_av::stabilize::window::name(),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             look.at,
             look.frames.0,
             look.frames.1,
@@ -175,12 +175,11 @@ impl AvEnv {
             vidcut_av::tracking::get_ready(&dir, download).map_err(av_error)?;
         }
         let area = follow.area.map(|v| (v * 1e5).round() as i64);
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let from = follow.from.map(|f| format!("-from{f}")).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}{from}",
             vidcut_av::tracking::name(follow.point.as_ref()),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             follow.at,
             follow.frames.0,
             follow.frames.1,
@@ -239,7 +238,6 @@ static PICKS: Mutex<Lru<PickKey, Vec<[f64; 3]>, PICKS_KEPT>> = Mutex::new(Lru::n
 const VOICE_SIGS_KEPT: usize = 32;
 type VoiceSigs = std::collections::BTreeMap<u32, vidcut_core::voices::Signature>;
 static VOICE_SIGS: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>> = Mutex::new(Lru::new());
-pub(crate) static VOICES_LOCK: Mutex<()> = Mutex::new(());
 
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -652,10 +650,7 @@ impl Env for AvEnv {
 
     fn auto_balance(&self, plan: &RenderPlan, legacy: bool) -> Result<AutoResult> {
         let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (
-            legacy,
-            vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
-        );
+        let key = (legacy, plan.digest()?);
         if let Some(v) = lock().get(&key) {
             return Ok(*v);
         }
@@ -700,7 +695,7 @@ impl Env for AvEnv {
         }
         let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
         let key: PickKey = (
-            vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
+            plan.digest()?,
             places.iter().map(|p| p.map(f64::to_bits)).collect(),
         );
         if let Some(v) = lock().get(&key) {
@@ -758,9 +753,7 @@ impl Env for AvEnv {
     }
 
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
-        let bytes = serde_json::to_vec(plan)
-            .map_err(|e| Error::internal(format!("the plan of the still: {e}")))?;
-        let name = format!("{}.exr", vidcut_core::fingerprint::digest(&bytes));
+        let name = format!("{}.exr", plan.digest()?);
         let dir = self.stills_dir();
         let path = dir.join(&name);
         if dry_run || path.is_file() {
@@ -915,11 +908,10 @@ impl Env for AvEnv {
     }
 
     fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}",
             vidcut_av::stabilize::name(),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             look.mode.name(),
             look.frames.0,
             look.frames.1,
@@ -944,12 +936,7 @@ impl Env for AvEnv {
     }
 
     fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
-        let key = format!(
-            "{}-{}-{frame}",
-            vidcut_av::lens::name(),
-            vidcut_core::fingerprint::digest(&picture),
-        );
+        let key = format!("{}-{}-{frame}", vidcut_av::lens::name(), plan.digest()?);
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         let v = measured(
             &self.memos.lens,
@@ -1144,6 +1131,10 @@ impl Env for AvEnv {
             Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_av::export::renderer::FrameReader::default(),
         };
+        let sizes = Sizes {
+            drawn: (160, 90),
+            timeline: (p.width(), p.height()),
+        };
         let finish = Finish {
             filter: p.resize_filter(),
             fonts: FontSet::of(&p.fonts()),
@@ -1155,7 +1146,7 @@ impl Env for AvEnv {
                 let img = pieces
                     .iter()
                     .filter(|piece| !matches!(piece, vidcut_core::render::VideoPiece::Black { .. }))
-                    .find_map(|piece| reader.rgba(piece, fps, (160, 90), finish.clone()).ok())?;
+                    .find_map(|piece| reader.rgba(piece, fps, sizes, finish.clone()).ok())?;
                 let mut rgb = Vec::with_capacity((img.width as usize) * (img.height as usize) * 3);
                 for px in img.rgba.as_chunks::<4>().0 {
                     rgb.extend_from_slice(&px[..3]);
@@ -1232,7 +1223,6 @@ impl Env for AvEnv {
     }
 
     fn known_voices(&self) -> Result<vidcut_core::voices::Library> {
-        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         vidcut_core::voices::read(&vidcut_core::voices::path())
     }
 
@@ -1245,13 +1235,10 @@ impl Env for AvEnv {
         model: &str,
         dry_run: bool,
     ) -> Result<(vidcut_core::voices::KnownVoice, bool, PathBuf)> {
-        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let path = vidcut_core::voices::path();
-        let mut lib = vidcut_core::voices::read(&path)?;
-        let (saved, created) = lib.enroll(voice, name, color, sample, model)?;
-        if !dry_run {
-            vidcut_core::voices::write(&path, &lib)?;
-        }
+        let (saved, created) = vidcut_core::voices::change(&path, dry_run, |lib| {
+            lib.enroll(voice, name, color, sample, model)
+        })?;
         Ok((saved, created, path))
     }
 

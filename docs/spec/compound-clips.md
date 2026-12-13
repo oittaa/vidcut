@@ -163,7 +163,7 @@ The Edit page has them (p. 1052).
     - `edit.compound`, `edit.compound_range` and `media.compound` accept `start_tc`, and New Compound Clip shows Start Timecode.
     - `compound.set` and Starting Timecode in the Media tab update the canonical compound definition, so every placement reflects it.
     - Opening a compound clip uses its own frame rate, drop-frame flag and `start_tc`, regardless of the host timeline.
-    - OTIO keeps `source_range` zero-based and stores non-zero `start_tc` in `metadata.vidcut.start_tc`.
+    - OTIO keeps `source_range` zero-based and stores `start_tc` in `metadata.vidcut.compound`.
 - **Name** (pp. 424, 1025):
   - In the Media Pool, a click on the name, a pause and a second click open the name for editing.
   - Return or a click elsewhere keeps the new name. Escape drops it.
