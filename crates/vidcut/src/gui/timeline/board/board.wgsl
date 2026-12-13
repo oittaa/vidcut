@@ -57,6 +57,7 @@ struct Look {
     in_power: f32,
     fade_out: f32,
     out_power: f32,
+    levels: u32,
 }
 
 struct Spot {
@@ -373,6 +374,27 @@ fn peak(spot: Spot, first: i32, to: i32) -> Peak {
     return found;
 }
 
+fn level_point(look: Look, k: u32) -> vec2<f32> {
+    let at = look.levels + 1u + 2u * k;
+    return vec2<f32>(bitcast<f32>(paths[at]), bitcast<f32>(paths[at + 1u]));
+}
+
+fn level_at(look: Look, frame: f32) -> f32 {
+    var low = 0u;
+    var high = u32(paths[look.levels]) - 1u;
+    while high - low > 1u {
+        let middle = (low + high) / 2u;
+        if level_point(look, middle).x <= frame {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let a = level_point(look, low);
+    let b = level_point(look, high);
+    return mix(a.y, b.y, clamp((frame - a.x) / max(b.x - a.x, 0.0001), 0.0, 1.0));
+}
+
 fn on_path(look: Look, frame: i32, part: f32) -> vec2<f32> {
     let k = clamp(frame, 0, max(look.length, 1) - 1);
     let a = paths[look.path + u32(k)];
@@ -508,14 +530,19 @@ fn ramp(
     let at = clamp((vec2<f32>(p.x - 0.5, p.x + 0.5) - ends.x) / width, vec2<f32>(0.0), vec2<f32>(1.0));
     let rise = select(at, 1.0 - at, falling);
     let level = bottom - (bottom - top) * pow(rise, vec2<f32>(power));
-    let y = (level.x + level.y) * 0.5;
-    let lean = sqrt(1.0 + (level.y - level.x) * (level.y - level.x));
     var out = under;
     if p.x >= ends.x && p.x <= ends.y {
+        let y = (level.x + level.y) * 0.5;
         out = over(out, black(110.0) * clamp(y - p.y + 0.5, 0.0, 1.0));
     }
+    return curve(out, p, level);
+}
+
+fn curve(under: vec4<f32>, p: vec2<f32>, level: vec2<f32>) -> vec4<f32> {
+    let y = (level.x + level.y) * 0.5;
+    let lean = sqrt(1.0 + (level.y - level.x) * (level.y - level.x));
     let line = 0.5 * (row.ppp + 1.0);
-    out = over(out, black(140.0) * clamp(line - abs(p.y - y - row.ppp) / lean, 0.0, 1.0));
+    let out = over(under, black(140.0) * clamp(line - abs(p.y - y - row.ppp) / lean, 0.0, 1.0));
     return over(out, white(230.0) * clamp(line - abs(p.y - y) / lean, 0.0, 1.0));
 }
 
@@ -561,13 +588,32 @@ fn sound(under: vec4<f32>, p: vec2<f32>, in: Shape, look: Look, opened: bool) ->
             out = ramp(out, p, ends, look.out_power, true, area.y, area.w);
         }
     }
-    if on(VOLUME) && look.level >= 0.0 && height >= 20.0 * row.ppp && along(p.x, area.x, area.z) {
-        let span = max(height - 4.0 * row.ppp, row.ppp);
-        let y = area.w - 2.0 * row.ppp - span * look.level;
+    if !on(VOLUME) || height < 20.0 * row.ppp || !along(p.x, area.x, area.z) {
+        return out;
+    }
+    if look.level >= 0.0 {
+        let y = volume_y(area, look.level);
         out = over(out, black(140.0) * stripe(p.y, y + row.ppp, row.ppp));
         out = over(out, white(230.0) * stripe(p.y, y, row.ppp));
+    } else if look.levels != NONE && wide(f32(look.length)) {
+        let frame = (p.x - row.base_x) / row.ppf + f32(in.from_start);
+        let half = 0.5 / row.ppf;
+        let y = vec2<f32>(
+            volume_y(area, level_at(look, frame - half)),
+            volume_y(area, level_at(look, frame + half)),
+        );
+        out = curve(out, p, y);
     }
     return out;
+}
+
+fn volume_y(area: vec4<f32>, level: f32) -> f32 {
+    let span = max(area.w - area.y - 4.0 * row.ppp, row.ppp);
+    return area.w - 2.0 * row.ppp - span * level;
+}
+
+fn wide(frames: f32) -> bool {
+    return frames * row.ppf >= 3.0 * row.ppp;
 }
 
 fn picture_ink(look: Look, tint: Tint) -> vec4<f32> {
@@ -615,6 +661,10 @@ fn fs(in: Shape) -> @location(0) vec4<f32> {
         let opened = on(TRIMS) && (in.mark & (TRIMMED | OPENED)) != 0u;
         out = sound(out, p, in, look, opened);
     }
+    return shown(out);
+}
+
+fn shown(out: vec4<f32>) -> vec4<f32> {
     if SRGB {
         return vec4<f32>(linear(out.rgb), out.a);
     }

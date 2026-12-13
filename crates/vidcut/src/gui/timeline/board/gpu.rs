@@ -5,6 +5,7 @@ use bytemuck::Pod;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 
+#[derive(Clone)]
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -102,5 +103,72 @@ impl<T: Pod> Store<T> {
         }
         self.buffer = wider;
         self.made += 1;
+    }
+}
+
+pub struct Sheet {
+    pub buffer: wgpu::Buffer,
+    pub bound: Option<([u64; 2], wgpu::BindGroup)>,
+}
+
+pub struct Sheets<T> {
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    each: usize,
+    rows: Vec<T>,
+    sent: usize,
+    pub sheets: Vec<Sheet>,
+}
+
+impl<T: Pod> Sheets<T> {
+    pub fn new(label: &'static str, usage: wgpu::BufferUsages, each: usize) -> Self {
+        Self {
+            label,
+            usage,
+            each,
+            rows: Vec::new(),
+            sent: 0,
+            sheets: Vec::new(),
+        }
+    }
+
+    pub fn begin(&mut self) {
+        self.rows.clear();
+        self.sent = 0;
+    }
+
+    pub fn room(&self) -> usize {
+        self.each - self.rows.len() % self.each
+    }
+
+    pub fn add(&mut self, gpu: &Gpu, rows: &[T]) -> (usize, usize) {
+        let at = self.rows.len();
+        let sheet = at / self.each;
+        if sheet == self.sheets.len() {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(self.label),
+                size: (self.each * size_of::<T>()) as u64,
+                usage: self.usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.sheets.push(Sheet {
+                buffer,
+                bound: None,
+            });
+        }
+        self.rows.extend_from_slice(rows);
+        (sheet, at % self.each)
+    }
+
+    pub fn send(&mut self, gpu: &Gpu) {
+        while self.sent < self.rows.len() {
+            let sheet = self.sent / self.each;
+            let first = sheet * self.each;
+            let to = (first + self.each).min(self.rows.len());
+            let at = ((self.sent - first) * size_of::<T>()) as u64;
+            let rows = bytemuck::cast_slice(&self.rows[self.sent..to]);
+            (gpu.queue).write_buffer(&self.sheets[sheet].buffer, at, rows);
+            self.sent = to;
+        }
     }
 }

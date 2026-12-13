@@ -26,7 +26,7 @@ thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
 
-fn current() -> Rc<Theme> {
+pub fn current() -> Rc<Theme> {
     CURRENT.with(|t| t.borrow().clone())
 }
 

@@ -14,7 +14,7 @@ use crate::request::{Changes, Client, ClientKind, Envelope, Request, Response};
 use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
 use crate::validate;
 
-use super::diff::{changed, climb_with_pg, diff, label_of, shift, to_json, undo_step, what};
+use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -968,7 +968,7 @@ impl Editor {
         }
         let mut project = self.project.clone();
         #[cfg(debug_assertions)]
-        let mut json = to_json(&self.project);
+        let mut json = super::diff::to_json(&self.project);
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
         let mut history = match self.db {
             None => self.history.clone(),

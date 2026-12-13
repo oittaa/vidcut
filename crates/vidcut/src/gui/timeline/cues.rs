@@ -1,17 +1,18 @@
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rangef, Rect, RichText, Stroke,
-    StrokeKind, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
 use vidcut_core::looks::{LookKind, Styled};
 use vidcut_core::model::{Cue, Place, Project, SubtitleTrack};
 use vidcut_core::ops::Edge;
+use vidcut_core::shared::SharedVec;
+use vidcut_core::speakers::Speakers;
 
+use super::board::{Font, Item, Lane, Of, Spot, Stage};
 use super::geometry::{Row, Rows, Scale, TrackRect, header_parts, is_subtitle};
 use super::gesture::Gesture;
 use super::{header_button, icon, paint};
 use crate::gui::export::Ask;
-use crate::gui::pool::elide;
 use crate::gui::subtitles::new_cue;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
@@ -20,6 +21,7 @@ use vidcut_core::shortcuts::Action;
 
 const DESTINATION: f32 = 26.0;
 const EDGE: f32 = 8.0;
+const LEAST_TEXT: f32 = 24.0;
 const FILL: Color32 = Color32::from_rgb(52, 98, 108);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,18 +87,55 @@ pub fn placed<'a>(
         .into_iter()
         .zip(&t.cues)
         .filter(move |(_, c)| c.end() >= a && c.start <= b)
-        .map(move |((lane, count), c)| {
-            let x0 = scale.xf(c.start);
-            let x1 = scale.xf(c.end()).max(x0 + 1.0);
-            let h = (row.height() + 1.0) / count as f32;
-            let top = (row.top() + h * lane as f32).round();
-            let bottom = if lane + 1 == count {
-                row.bottom()
-            } else {
-                (row.top() + h * (lane + 1) as f32).round() - 1.0
-            };
-            (c, Rect::from_x_y_ranges(x0..=x1, Rangef::new(top, bottom)))
-        })
+        .map(move |(lane, c)| (c, in_lane(&scale, row, c, lane)))
+}
+
+fn in_lane(scale: &Scale, row: Rect, c: &Cue, (lane, count): (usize, usize)) -> Rect {
+    let x0 = scale.xf(c.start);
+    let x1 = scale.xf(c.end()).max(x0 + 1.0);
+    let h = (row.height() + 1.0) / count as f32;
+    let top = (row.top() + h * lane as f32).round();
+    let bottom = if lane + 1 == count {
+        row.bottom()
+    } else {
+        (row.top() + h * (lane + 1) as f32).round() - 1.0
+    };
+    Rect::from_x_y_ranges(x0..=x1, Rangef::new(top, bottom))
+}
+
+struct CuesFrom {
+    cues: SharedVec<Cue>,
+    shown: bool,
+    picked: Picked,
+    speakers: Speakers,
+    lanes: Vec<(usize, usize)>,
+    longest: i64,
+}
+
+impl CuesFrom {
+    fn items(&self, fill: Color32) -> Vec<Item> {
+        let mut items = Vec::with_capacity(self.cues.len());
+        for (c, &(at, of)) in self.cues.iter().zip(&self.lanes) {
+            let (span, lane) = ((c.start, c.end()), Lane { at, of });
+            items.push(Item::cue(span, lane, fill));
+            let color = self.speakers.color_of(c);
+            if let Some([r, g, b]) = color.as_deref().and_then(vidcut_core::subtitles::rgb) {
+                items.push(Item::speaker(span, lane, Color32::from_rgb(r, g, b)));
+            }
+            if self.picked.contains(&c.id) {
+                items.push(Item::chosen(span, lane, theme::colors().accent));
+            }
+        }
+        items
+    }
+
+    fn within(&self, (a, b): (i64, i64)) -> impl Iterator<Item = (usize, (usize, usize))> {
+        let first = (self.cues).partition_point(|c| c.start.saturating_add(self.longest) < a);
+        let cues = self.cues.iter().enumerate().skip(first);
+        cues.take_while(move |(_, c)| c.start <= b)
+            .filter(move |(_, c)| c.end() >= a)
+            .map(|(at, _)| (at, self.lanes[at]))
+    }
 }
 
 pub fn hit(t: &SubtitleTrack, scale: &Scale, row: Rect, pos: Pos2) -> Option<CueHit> {
@@ -170,10 +209,11 @@ pub fn paint_track(
     tr: &TrackRect,
     scale: &Scale,
     t: &SubtitleTrack,
-    speakers: &vidcut_core::speakers::Speakers,
+    speakers: &Speakers,
     selected: &Picked,
     compact: bool,
     typing: &[(&str, &str)],
+    stage: &mut Stage<'_>,
 ) {
     let rect = tr.rect;
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().track);
@@ -189,47 +229,60 @@ pub fn paint_track(
         )
     };
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    for (c, r) in placed(t, scale, rect) {
-        let r = if r.width() >= 2.0 {
-            r.shrink2(vec2(0.5, 0.0))
-        } else {
-            r
+    let spot = Spot {
+        painter: &painter,
+        tr,
+        scale,
+        trims: false,
+        flags: 0,
+    };
+    let same = |was: &CuesFrom| {
+        SharedVec::ptr_eq(&was.cues, &t.cues)
+            && was.shown == t.shown
+            && was.picked.same(selected)
+            && was.speakers == *speakers
+    };
+    let from = stage.items(spot, Of::Cues(t.id.clone()), same, || {
+        let from = CuesFrom {
+            cues: t.cues.clone(),
+            shown: t.shown,
+            picked: selected.clone(),
+            speakers: speakers.clone(),
+            lanes: lanes(&t.cues),
+            longest: t.cues.iter().map(|c| c.duration).max().unwrap_or(0),
         };
-        painter.rect_filled(r, theme::clip_corners(), fill);
-        if let Some([red, green, blue]) = speakers
-            .color_of(c)
-            .as_deref()
-            .and_then(vidcut_core::subtitles::rgb)
-        {
-            let stripe = r.with_min_y(r.bottom() - (r.height() / 5.0).clamp(2.0, 4.0));
-            painter.rect_filled(stripe, 0.0, Color32::from_rgb(red, green, blue));
-        }
-        if selected.contains(&c.id) {
-            painter.rect_stroke(
-                r,
-                CornerRadius::same(2),
-                Stroke::new(2.0, theme::colors().accent),
-                StrokeKind::Inside,
-            );
-        }
-        if compact || r.width() < 24.0 || r.height() < 10.0 {
+        let items = from.items(fill);
+        (from, items)
+    });
+    let seen = scale.visible(rect.left(), rect.right());
+    let wide = f64::from(LEAST_TEXT) / scale.ppf;
+    let read = from.within(seen).filter(|_| !compact);
+    let mut shown = Vec::new();
+    let read = read.map(|(at, lane)| (&t.cues[at], lane));
+    for (c, lane) in read.filter(|(c, _)| c.duration as f64 >= wide) {
+        let r = in_lane(scale, rect, c, lane).shrink2(vec2(0.5, 0.0));
+        if r.width() < LEAST_TEXT || r.height() < 10.0 {
             continue;
         }
         let text = typing
             .iter()
             .find(|(id, _)| *id == c.id)
             .map_or(c.text.as_str(), |(_, text)| *text);
-        let left = r.left().max(painter.clip_rect().left());
-        let room = r.right() - left - 6.0;
-        let label = elide(&one_line(text), (room / 6.0).max(1.0) as usize);
-        painter.text(
-            pos2(left + 3.0, r.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional((r.height() - 4.0).clamp(8.0, 11.0)),
-            Color32::WHITE,
-        );
+        shown.push((r, text));
     }
+    let seen = painter.clip_rect();
+    stage.written(&painter, |pen| {
+        for (r, text) in shown {
+            let left = r.left().max(seen.left());
+            let room = r.right() - left - 6.0;
+            let font = Font::plain((r.height() - 4.0).clamp(8.0, 11.0));
+            let line = (pen.texts).held(font, text, || (String::new(), one_line(text)));
+            let run = pen.cut(&line, (room / 6.0).max(1.0) as usize);
+            let at = pos2(left + 3.0, r.center().y);
+            let at = Align2::LEFT_CENTER.anchor_size(at, run.size).min;
+            pen.write(seen, run, at, Color32::WHITE);
+        }
+    });
     if t.locked {
         hatch(&painter, rect);
     }
