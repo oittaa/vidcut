@@ -375,11 +375,11 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
     for (k, ci, x, y) in showing(t) {
         let c = row(t, k)[ci].clone();
         let mut below = Vec::new();
-        if under && k > 0 && c.compound.is_none() {
+        if under && k > 0 {
             for (a, b) in fade_spans(&piece(&c, x, y)) {
                 for (k2, ci2, x2, y2) in parts(t, 0..k, (a, b)) {
                     let low = &row(t, k2)[ci2];
-                    if low.compound.is_none() && low.audio.is_some() {
+                    if low.audio.is_some() {
                         below.push((low.clone(), x2, y2));
                     }
                 }

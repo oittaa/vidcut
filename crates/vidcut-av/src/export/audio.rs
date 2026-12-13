@@ -1225,9 +1225,7 @@ impl Feed {
     fn plays(&self, from: &SoundSource, mask: u64) -> bool {
         match (self, from) {
             (Self::File(s), SoundSource::File(f)) => s.plays(f) && s.mask == mask,
-            (Self::Mix(s), SoundSource::Mix(m)) => {
-                s.mix.mask == mask && (Arc::ptr_eq(&s.of, m) || s.of == *m)
-            }
+            (Self::Mix(s), SoundSource::Mix(m)) => s.mix.mask == mask && same_mix(&s.of, m),
             _ => false,
         }
     }
@@ -1816,8 +1814,13 @@ fn isolation_of(piece: &AudioPiece) -> Option<f64> {
 fn same_sound(a: &SoundSource, b: &SoundSource) -> bool {
     match (a, b) {
         (SoundSource::File(a), SoundSource::File(b)) => a.path == b.path && a.stream == b.stream,
-        (a, b) => a == b,
+        (SoundSource::Mix(a), SoundSource::Mix(b)) => same_mix(a, b),
+        _ => false,
     }
+}
+
+fn same_mix(a: &Arc<SoundMix>, b: &Arc<SoundMix>) -> bool {
+    Arc::ptr_eq(a, b) || a == b
 }
 
 fn ramps_on(piece: &AudioPiece, next: &AudioPiece) -> bool {

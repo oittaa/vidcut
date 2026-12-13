@@ -1222,6 +1222,7 @@ fn export_with(
                         let meta = &mut it["metadata"][VIDCUT];
                         if au.muted {
                             meta["muted"] = json!(true);
+                            meta["enabled"] = json!(c.enabled);
                         }
                         write_sound_meta(meta, au, c, s);
                         own_pace(meta, c, s);
@@ -3097,9 +3098,12 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         if let Some(name) = multicam_name(item) {
                             c.name = name;
                         }
-                        c.muted = item["metadata"][VIDCUT]["muted"] == true;
-                        c.enabled |= c.muted;
-                        let own = item["metadata"][VIDCUT]["source_in"].as_i64();
+                        let meta = &item["metadata"][VIDCUT];
+                        c.muted = meta["muted"] == true;
+                        if c.muted {
+                            c.enabled = meta["enabled"] != false;
+                        }
+                        let own = meta["source_in"].as_i64();
                         c.source_in = own.unwrap_or(c.source_in);
                         c.read_sound(item, effects);
                     } else {
