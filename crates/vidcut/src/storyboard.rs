@@ -2,9 +2,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use vidcut_av::export::renderer::{Finish, FrameReader};
+use vidcut_av::export::video::Sizes;
 use vidcut_core::model::{Project, TrackKind};
 use vidcut_core::render::{self, VideoPiece};
-use vidcut_core::time::{RangeSpec, TimeSpec};
+use vidcut_core::time::{RangeSpec, Rational, TimeSpec};
 use vidcut_core::{Error, ErrorCode, Result};
 
 use crate::threads::Work;
@@ -19,6 +20,17 @@ const INK: [u8; 4] = [225, 225, 230, 255];
 struct Cell {
     frame: i64,
     piece: VideoPiece,
+}
+
+fn is_shot(piece: &VideoPiece) -> bool {
+    let layers = piece.layers();
+    layers.iter().all(|(_, ramp)| ramp.is_none())
+        && (layers.iter()).any(|(layer, _)| {
+            !matches!(
+                layer,
+                VideoPiece::Black { .. } | VideoPiece::Adjustment { .. }
+            )
+        })
 }
 
 pub fn render(
@@ -51,10 +63,7 @@ pub fn render(
             let mut x = a;
             for piece in &plan.video {
                 let n = piece.frames();
-                if matches!(
-                    piece,
-                    VideoPiece::Source { .. } | VideoPiece::Generated { .. }
-                ) {
+                if is_shot(piece) {
                     cells.push(Cell {
                         frame: x + n / 2,
                         piece: at(piece, n / 2),
@@ -102,7 +111,11 @@ pub fn render(
         columns * w + (columns + 1) * PAD,
         rows * (h + LABEL) + (rows + 1) * PAD,
     );
-    let pictures = pictures(&cells, p, (w, h), &finish)?;
+    let sizes = Sizes {
+        drawn: (w as u32, h as u32),
+        timeline: (p.width(), p.height()),
+    };
+    let pictures = pictures(&cells, p.fps(), sizes, &finish)?;
     let mut canvas: Vec<u8> = BACKGROUND.repeat(cw * ch);
     let mut out_cells = Vec::new();
     for (i, (cell, rgba)) in cells.iter().zip(&pictures).enumerate() {
@@ -140,11 +153,10 @@ pub fn render(
 
 fn pictures(
     cells: &[Cell],
-    p: &Project,
-    (w, h): (usize, usize),
+    fps: Rational,
+    sizes: Sizes,
     finish: &Finish<'_>,
 ) -> Result<Vec<Vec<u8>>> {
-    let fps = p.fps();
     let decoding = crate::preferences::gpu_decoding();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let chunk = cells.len().div_ceil(threads);
@@ -171,7 +183,7 @@ fn pictures(
                                 ..finish.clone()
                             };
                             reader
-                                .rgba(&c.piece, fps, (w as u32, h as u32), finish)
+                                .rgba(&c.piece, fps, sizes, finish)
                                 .map(|image| image.rgba)
                                 .map_err(from_av)
                         })

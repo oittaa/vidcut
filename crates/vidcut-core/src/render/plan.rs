@@ -263,7 +263,7 @@ pub struct LaneTrack {
 }
 
 pub fn flatten_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    colored(p, a, b, false)
+    colored(p, (a, b), p.height(), false)
 }
 
 pub fn flatten_lanes_in_colors(
@@ -272,14 +272,14 @@ pub fn flatten_lanes_in_colors(
     b: i64,
     colors: TimelineSpace,
 ) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    let (mut plan, lanes) = plan_lanes(p, a, b, false)?;
+    let (mut plan, lanes) = plan_lanes(p, (a, b), p.height(), false)?;
     plan.colors = colors;
     tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok((plan, lanes))
 }
 
 pub fn flatten_led(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
-    colored(p, a, b, true).map(|(plan, _)| plan)
+    colored(p, (a, b), p.height(), true).map(|(plan, _)| plan)
 }
 
 pub fn flatten_video(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
@@ -303,7 +303,7 @@ pub fn flatten_video_in_colors(
     }
     with_prepared(p, |p| {
         let s = &p.flat_settings();
-        let (mut video, timeline_grade) = planned_picture(p, (a, b))?;
+        let (mut video, timeline_grade) = planned_picture(p, (a, b), p.height())?;
         tag_text_clip_colors(&mut video, colors);
         Ok(RenderPlan {
             fps: s.fps,
@@ -337,7 +337,7 @@ pub fn video_span(p: &Project, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
     with_prepared(p, |p| {
-        with_expanded(p, |p, within| planned_video(p, within, (a, b)))
+        with_expanded(p, |p, within| planned_video(p, within, p.height(), (a, b)))
     })
 }
 
@@ -433,8 +433,13 @@ pub fn tag_text_clip_colors(pieces: &mut [VideoPiece], colors: TimelineSpace) {
     }
 }
 
-fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    let (mut plan, lanes) = plan_lanes(p, a, b, led)?;
+pub(super) fn colored(
+    p: &Project,
+    (a, b): (i64, i64),
+    height: u32,
+    led: bool,
+) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+    let (mut plan, lanes) = plan_lanes(p, (a, b), height, led)?;
     plan.colors = match p.timeline_colors() {
         TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
         _ => timeline_colors(p),
@@ -464,9 +469,13 @@ fn with_expanded<T>(
     }
 }
 
-fn planned_picture(p: &Project, (a, b): (i64, i64)) -> Result<(Vec<VideoPiece>, Option<Grade>)> {
+fn planned_picture(
+    p: &Project,
+    (a, b): (i64, i64),
+    height: u32,
+) -> Result<(Vec<VideoPiece>, Option<Grade>)> {
     with_expanded(p, |p, within| {
-        let video = planned_video(p, within, (a, b))?;
+        let video = planned_video(p, within, height, (a, b))?;
         let grade = p.timeline_grade().cloned().map(|mut g| {
             resolve_grade_follows(p, &mut g, (a, b), a, None);
             g
@@ -493,10 +502,10 @@ pub(super) fn sound_mix(p: &Project, a: i64, b: i64) -> Result<(SoundMix, i64)> 
     })
 }
 
-pub(super) fn plan_lanes(
+fn plan_lanes(
     p: &Project,
-    a: i64,
-    b: i64,
+    (a, b): (i64, i64),
+    height: u32,
     led: bool,
 ) -> Result<(RenderPlan, Vec<LaneTrack>)> {
     if a < 0 || b <= a {
@@ -504,7 +513,7 @@ pub(super) fn plan_lanes(
     }
     with_prepared(p, |p| {
         let s = &p.flat_settings();
-        let (video, timeline_grade) = planned_picture(p, (a, b))?;
+        let (video, timeline_grade) = planned_picture(p, (a, b), height)?;
         let lead = match led {
             true => lead_for(p, a, s.fps),
             false => 0,

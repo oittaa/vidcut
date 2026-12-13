@@ -38,7 +38,7 @@ use audio::AudioMix;
 pub use control::RenderControl;
 use encode::{AudioEncoder, Availability, Upload};
 use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
-use video::VideoFrames;
+use video::{Sizes, VideoFrames};
 use worker::{Inbox, Worker};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -558,13 +558,14 @@ fn frames_of(
     let frames = VideoFrames::new(
         &plan.video,
         plan.fps,
-        drawn.0,
-        drawn.1,
+        Sizes {
+            drawn,
+            timeline: (plan.width, plan.height),
+        },
         pixel,
         enc.output_space,
     )
     .written_at(written)
-    .in_frame((plan.width, plan.height))
     .with_resize_filter(plan.resize_filter)
     .with_fonts(&FontSet::of(&plan.fonts))
     .with_timeline(plan.colors)
@@ -573,7 +574,7 @@ fn frames_of(
     .with_fields(plan.fields)
     .grading_from(plan.range.0)
     .with_dynamic(enc.dynamic)
-    .with_burn(burn.0, burn.1, plan.height);
+    .with_burn(burn.0, burn.1);
     Ok(match decoder {
         Some(d) => frames.decode_on(d.clone()),
         None => frames,

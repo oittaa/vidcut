@@ -263,6 +263,7 @@
   - Individual clips adds Render timeline effects (off by default) and Render at source resolution (off by default) to the Video tab.
     - Timeline color grades still apply when Render timeline effects is off. Enable Flat Pass controls them.
     - Render at source resolution renders each clip at its source resolution, with Edit Sizing inside that frame.
+    - vidcut: with both options on, a title over the clip keeps its part of the picture height.
   - Preserved Path is empty at 0, shows `\c` at 1 From tail, and shows `\a\b\c` at 1 After head for `C:\a\b\c\clip.mov`.
 - **Use commercial workflow** (Individual clips, pp. 4126–4127):
   - It renders each version of each clip, but the versions with Render Disabled (p. 4126).

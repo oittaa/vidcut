@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_av::burn::FontSet;
 use vidcut_av::export::renderer::Finish;
+use vidcut_av::export::video::Sizes;
 use vidcut_core::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -1144,6 +1145,10 @@ impl Env for AvEnv {
             Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
             None => vidcut_av::export::renderer::FrameReader::default(),
         };
+        let sizes = Sizes {
+            drawn: (160, 90),
+            timeline: (p.width(), p.height()),
+        };
         let finish = Finish {
             filter: p.resize_filter(),
             fonts: FontSet::of(&p.fonts()),
@@ -1155,7 +1160,7 @@ impl Env for AvEnv {
                 let img = pieces
                     .iter()
                     .filter(|piece| !matches!(piece, vidcut_core::render::VideoPiece::Black { .. }))
-                    .find_map(|piece| reader.rgba(piece, fps, (160, 90), finish.clone()).ok())?;
+                    .find_map(|piece| reader.rgba(piece, fps, sizes, finish.clone()).ok())?;
                 let mut rgb = Vec::with_capacity((img.width as usize) * (img.height as usize) * 3);
                 for px in img.rgba.as_chunks::<4>().0 {
                     rgb.extend_from_slice(&px[..3]);

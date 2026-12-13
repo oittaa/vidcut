@@ -238,6 +238,9 @@ impl Generated {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ShownTitle {
     pub title: Title,
+    /// The height of the timeline that holds the title. Sizes in pixels of
+    /// the title are pixels of this timeline.
+    pub height: u32,
     pub run: Run,
     /// The source frame of its clip's first frame, which its keyframes are
     /// counted from.
@@ -283,6 +286,7 @@ impl ShownTitle {
     pub fn after(&self, k: i64) -> Self {
         Self {
             title: self.title.clone(),
+            height: self.height,
             run: self.run.after(k),
             source_in: self.source_in,
         }
