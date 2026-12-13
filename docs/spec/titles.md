@@ -436,7 +436,8 @@
   - The opacity of the clip's Composite fades the whole title (§8.14).
   - A title has no speed.
   - It draws the same in every export, in `frame.render` and in the viewer, whatever the subtitle settings.
-  - HDR white is graphics white, as for burned-in subtitles.
+  - Titles and generators have one maximum level, the Graphics White Level (p. 242).
+  - vidcut: each color of a title has the code values of a Solid Color, in every timeline color space ([generators](generators.md)).
 - **D66. Where Add Title goes** (§8.14; p. 763).
   - In the manual, you drop a title where you want it.
   - Add Title and `titles.add` without a track put a 5 s title at the playhead, over what is there.

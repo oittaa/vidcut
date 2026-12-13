@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use vidcut_core::generators::in_timeline;
 use vidcut_core::model::{Picture, TimelineSpace, Title, TitleLine, TitlePart};
 use vidcut_core::render::{Placed, Run, ShownTitle};
 
@@ -17,16 +18,6 @@ const PIXEL: usize = 16;
 const LARGEST: u32 = 8192;
 
 const PLANES: [usize; 4] = [1, 2, 0, 3];
-
-const PQ_M1: f32 = 0.159_301_76;
-const PQ_M2: f32 = 78.843_75;
-const PQ_C1: f32 = 0.835_937_5;
-const PQ_C2: f32 = 18.851_563;
-const PQ_C3: f32 = 18.6875;
-const HLG_A: f32 = 0.178_832_77;
-const HLG_B: f32 = 0.284_668_92;
-const HLG_C: f32 = 0.559_910_7;
-const WHITE_NITS: f32 = 203.0;
 
 fn pictures(key: &Key, fonts: &FontSet) -> TitlePictures {
     let whole = TitleKey::Title(Box::new(key.clone()));
@@ -216,47 +207,43 @@ fn places(pictures: &TitlePictures, (t, (_, h), _, _): &Key, run: Option<Run>) -
         .collect()
 }
 
-fn encoded(c: f32, space: TimelineSpace) -> f32 {
-    if space == TimelineSpace::DaVinciWideGamut {
-        return vidcut_core::color_spaces::di_encode(f64::from(c)) as f32;
-    }
-    if let Some(g) = space.gamma() {
-        return vidcut_core::color_spaces::signed_pow(f64::from(c), 1.0 / g) as f32;
-    }
-    let c = c.max(0.0);
-    match space {
-        TimelineSpace::Pq => {
-            let y = (c * WHITE_NITS / 10000.0).powf(PQ_M1);
-            ((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y)).powf(PQ_M2)
+impl TitlePicture {
+    pub(crate) fn recolored(&self, code: impl Fn([f64; 3]) -> [f64; 3]) -> Self {
+        let cells = self.width as usize * self.height as usize;
+        let mut cells: Vec<_> = (0..cells).map(|i| color(self, i)).collect();
+        recolored(cells.iter_mut(), code);
+        Self {
+            left: self.left,
+            top: self.top,
+            width: self.width,
+            height: self.height,
+            lift: self.lift,
+            travel: self.travel,
+            frame: self.frame,
+            float: true,
+            rgba: cells
+                .iter()
+                .flatten()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
         }
-        TimelineSpace::Hlg => {
-            let l = (c * WHITE_NITS / 1000.0).powf(1.0 / 1.2);
-            match l <= 1.0 / 12.0 {
-                true => (3.0 * l).sqrt(),
-                false => HLG_A * (12.0 * l - HLG_B).max(1e-30).ln() + HLG_C,
-            }
-        }
-        _ => c,
     }
 }
 
-fn widened(rgb: [f32; 3], space: TimelineSpace) -> [f32; 3] {
-    let lin = rgb.map(|s| {
-        let s = s.clamp(0.0, 1.0);
-        match s <= 0.04045 {
-            true => s / 12.92,
-            false => ((s + 0.055) / 1.055).powf(2.4),
+fn recolored<'a>(
+    cells: impl Iterator<Item = &'a mut [f32; 4]>,
+    code: impl Fn([f64; 3]) -> [f64; 3],
+) {
+    let mut last = ([f32::NAN; 3], [0.0; 3]);
+    for cell in cells.filter(|c| c[3] > 0.0) {
+        let [r, g, b, a] = *cell;
+        let color = [r / a, g / a, b / a];
+        if color != last.0 {
+            last = (color, code(color.map(f64::from)).map(|v| v as f32));
         }
-    });
-    let m = vidcut_core::color_spaces::timeline_matrix(TimelineSpace::Sdr, space);
-    let moved = vidcut_core::color_spaces::mul(m, lin.map(f64::from));
-    moved.map(|v| {
-        let out = encoded(v as f32, space);
-        match space {
-            TimelineSpace::DaVinciWideGamut => out,
-            _ => out.clamp(0.0, 1.0),
-        }
-    })
+        let [r, g, b] = last.1;
+        *cell = [r * a, g * a, b * a, a];
+    }
 }
 
 fn color(p: &TitlePicture, i: usize) -> [f32; 4] {
@@ -306,11 +293,7 @@ pub(crate) fn frame(
             }
         }
         if !colors.is_sdr() {
-            for cell in row.iter_mut().filter(|c| c[3] > 0.0) {
-                let [r, g, b, a] = *cell;
-                let [r, g, b] = widened([r / a, g / a, b / a], *colors);
-                *cell = [r * a, g * a, b * a, a];
-            }
+            recolored(row.iter_mut(), |c| in_timeline(c, *colors));
         }
         for (plane, c) in PLANES.into_iter().enumerate() {
             let start = y as usize * f.stride(plane);

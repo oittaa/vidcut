@@ -2,10 +2,7 @@ use std::ops::RangeInclusive;
 
 use serde_json::{Value, json};
 
-use crate::color_spaces::{
-    BT709, BT2020_LUMA, D65, DAVINCI_WIDE_GAMUT, HLG_GAMMA, between, di_encode, mul, signed_pow,
-    timeline_matrix,
-};
+use crate::color_spaces::{BT2020_LUMA, HLG_GAMMA, sdr_picture_code};
 use crate::error::{Error, Result};
 use crate::keyframes::{checked_handle, value_at};
 use crate::model::{Chart, EbuLevel, Generator, Gradient, Keyframe, TimelineSpace};
@@ -172,9 +169,8 @@ fn fractions(color: [u8; 3]) -> [f64; 3] {
     color.map(|v| f64::from(v) / 255.0)
 }
 
-fn in_timeline(c: [f64; 3], colors: TimelineSpace) -> [f64; 3] {
+pub fn in_timeline(c: [f64; 3], colors: TimelineSpace) -> [f64; 3] {
     match colors {
-        TimelineSpace::Sdr => c,
         TimelineSpace::Pq => {
             let white = pq_encode(PQ_WHITE);
             to_bt2020(c.map(pq_decode)).map(|v| white * pq_encode(v))
@@ -183,17 +179,7 @@ fn in_timeline(c: [f64; 3], colors: TimelineSpace) -> [f64; 3] {
             let white = hlg_encode(HLG_WHITE.powf(1.0 / HLG_GAMMA));
             hlg_scene(to_bt2020(hlg_display(c.map(hlg_decode)))).map(|v| white * hlg_encode(v))
         }
-        TimelineSpace::DaVinciWideGamut => {
-            let lin = c.map(|v| v.max(0.0).powf(2.4));
-            let m = between((BT709, D65), (DAVINCI_WIDE_GAMUT, D65));
-            mul(m, lin).map(di_encode)
-        }
-        other => {
-            let g = other.gamma().expect("sdr range gamma");
-            let lin = c.map(|v| signed_pow(v, 2.4));
-            let m = timeline_matrix(TimelineSpace::Sdr, other);
-            mul(m, lin).map(|v| signed_pow(v, 1.0 / g))
-        }
+        other => sdr_picture_code(c, other),
     }
 }
 

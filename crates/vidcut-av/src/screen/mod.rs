@@ -1095,15 +1095,17 @@ impl Screen {
         size: (u32, u32),
         colors: TimelineSpace,
     ) {
-        self.letters.retain(|l| titles.iter().any(|t| l.shows(t)));
+        self.letters
+            .retain(|l| l.colors == colors && titles.iter().any(|t| l.shows(t)));
         for t in titles {
             if !self.letters.iter().any(|l| l.shows(t)) {
-                self.letters.push(Letters::new(gpu, &t.picture, t.nth));
+                self.letters
+                    .push(Letters::new(gpu, &t.picture, t.nth, colors));
             }
         }
         for l in &mut self.letters {
             if let Some(t) = titles.iter().find(|t| l.shows(t)) {
-                l.place(gpu, size, t, colors);
+                l.place(gpu, size, t);
             }
         }
     }

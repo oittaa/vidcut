@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use crate::player::{TitleOver, TitlePicture};
 use crate::thumbs::Image;
+use vidcut_core::color_spaces::sdr_picture_code;
+use vidcut_core::generators::timeline_code;
 use vidcut_core::model::{CompositeMode, TimelineSpace, WipeParams};
 use vidcut_core::place::{Mix, MixPart, Placing, Working, chain, lettered};
 use vidcut_core::render::{Moving, Placed, Shift};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
-use super::params::{KEEP_ALL, bared, lettering_of, space_code, transfer_of};
+use super::params::{KEEP_ALL, bared, lettering_of, transfer_of};
 use super::{MIXING, TARGET, blur};
 
 pub(super) struct Target {
@@ -161,6 +163,7 @@ pub(crate) struct PendingDraw {
 pub(super) struct Letters {
     pub(super) picture: Arc<TitlePicture>,
     pub(super) nth: usize,
+    pub(super) colors: TimelineSpace,
     pub(super) tiles: Vec<LetterTile>,
 }
 
@@ -223,7 +226,7 @@ fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> 
         still,
         wipe,
     } = m.shift(size);
-    let [r, g, b] = m.color.map(|c| f64::from(c) / 255.0);
+    let [r, g, b] = timeline_code(m.color, colors);
     let wipe = wipe.map_or([0.0; 4], |[x, y, at]| [x, y, at, 1.0]);
     let floats: [[f64; 4]; 7] = [
         [upper[0], upper[1], lower[0], lower[1]],
@@ -231,7 +234,7 @@ fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> 
         band,
         [edge[0], edge[1], facing[0], facing[1]],
         [blur[0], blur[1], blur[2], border],
-        [r, g, b, space_code(colors)],
+        [r, g, b, 0.0],
         wipe,
     ];
     let flags = [upper_in, feather, mixes_blur, still].map(u32::from);
@@ -694,30 +697,34 @@ impl Letters {
         self.nth == t.nth && Arc::ptr_eq(&self.picture, &t.picture)
     }
 
-    pub(super) fn new(gpu: &Gpu, picture: &Arc<TitlePicture>, nth: usize) -> Self {
+    pub(super) fn new(
+        gpu: &Gpu,
+        picture: &Arc<TitlePicture>,
+        nth: usize,
+        colors: TimelineSpace,
+    ) -> Self {
         let (width, height) = (picture.width.max(1), picture.height.max(1));
+        let shown = match colors.is_sdr() {
+            true => picture.clone(),
+            false => Arc::new(picture.recolored(|c| sdr_picture_code(c, colors))),
+        };
         let most = gpu.device.limits().max_texture_dimension_2d;
         let mut tiles = Vec::new();
         for y in (0..height).step_by(most as usize) {
             for x in (0..width).step_by(most as usize) {
                 let size = (most.min(width - x), most.min(height - y));
-                tiles.push(LetterTile::new(gpu, picture, (x, y), size));
+                tiles.push(LetterTile::new(gpu, &shown, (x, y), size));
             }
         }
         Self {
             picture: picture.clone(),
             nth,
+            colors,
             tiles,
         }
     }
 
-    pub(super) fn place(
-        &mut self,
-        gpu: &Gpu,
-        size: (u32, u32),
-        t: &TitleOver,
-        colors: TimelineSpace,
-    ) {
+    pub(super) fn place(&mut self, gpu: &Gpu, size: (u32, u32), t: &TitleOver) {
         let p = &self.picture;
         let (fw, fh) = (f64::from(p.frame.0.max(1)), f64::from(p.frame.1.max(1)));
         let (sx, sy) = (f64::from(size.0) / fw, f64::from(size.1) / fh);
@@ -751,7 +758,7 @@ impl Letters {
             } else {
                 [-left / pw, -top / ph, (fw - left) / pw, (fh - top) / ph]
             };
-            let bytes = lettering_of(own, keep, f64::from(t.alpha), colors);
+            let bytes = lettering_of(own, keep, f64::from(t.alpha));
             tile.bind = Some(gpu.lettering_bind(&bytes, &tile.view));
         }
     }

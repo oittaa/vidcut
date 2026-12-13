@@ -97,20 +97,6 @@ pub(super) fn transfer_of(colors: TimelineSpace) -> f64 {
     }
 }
 
-pub(super) fn space_code(colors: TimelineSpace) -> f64 {
-    match colors {
-        TimelineSpace::Sdr => 0.0,
-        TimelineSpace::Pq => 1.0,
-        TimelineSpace::Hlg => 2.0,
-        TimelineSpace::DaVinciWideGamut => 3.0,
-        TimelineSpace::P3D65 => 4.0,
-        TimelineSpace::P3D65Gamma24 => 5.0,
-        TimelineSpace::P3Dci => 6.0,
-        TimelineSpace::P3D60 => 7.0,
-        TimelineSpace::Rec2020 => 8.0,
-    }
-}
-
 const PER_LEVEL: usize = 8;
 
 pub(super) const PARAMS: usize = (15 + PER_LEVEL) * 16;
@@ -253,15 +239,9 @@ pub(super) fn level_floats(level: Option<&Level>) -> Vec<f64> {
     floats
 }
 
-pub(super) fn lettering_of(
-    map: [f64; 8],
-    keep: [f64; 4],
-    alpha: f64,
-    colors: TimelineSpace,
-) -> Vec<u8> {
+pub(super) fn lettering_of(map: [f64; 8], keep: [f64; 4], alpha: f64) -> Vec<u8> {
     let [a, b, e, c, d, f, g, h] = map;
-    let space = space_code(colors);
-    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, space, 0.0];
+    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, 0.0, 0.0];
     floats.extend(keep);
     floats
         .into_iter()
