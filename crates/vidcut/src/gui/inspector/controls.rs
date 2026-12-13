@@ -1,4 +1,5 @@
 use crate::gui::dialog;
+use crate::gui::number::Number;
 use crate::gui::placing::ease_label;
 use crate::gui::placing::mode_label;
 use crate::gui::theme;
@@ -718,9 +719,8 @@ pub(super) fn drag(
     let width = look.width.unwrap_or(FIELD_WIDTH);
     let r = ui
         .push_id(f, |ui| {
-            let mut drag = egui::DragValue::new(&mut v)
+            let mut drag = Number::new(&mut v)
                 .update_while_editing(false)
-                .clamp_existing_to_range(false)
                 .range(range)
                 .speed(look.speed.unwrap_or_else(|| f.speed()))
                 .min_decimals(fewest)
@@ -1124,7 +1124,7 @@ pub(super) fn follow_rows(ui: &mut egui::Ui, f: &PathFollow) -> Option<PathFollo
         for v in &mut next.offset {
             dirty |= ui
                 .add(
-                    egui::DragValue::new(v)
+                    Number::new(v)
                         .speed(0.005)
                         .range(-10.0..=10.0)
                         .fixed_decimals(3),

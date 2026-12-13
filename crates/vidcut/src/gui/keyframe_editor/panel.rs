@@ -1,5 +1,6 @@
 use crate::gui::inspector::Shape as Frame;
 use crate::gui::inspector::shape;
+use crate::gui::number::slider;
 use crate::gui::theme;
 use crate::gui::title_browser::LeftTab;
 use crate::gui::workspace::Workspace;
@@ -1214,7 +1215,7 @@ impl Workspace {
                     ui.spacing_mut().slider_width = ZOOM_W;
                     let r = ui
                         .add(
-                            egui::Slider::new(&mut level, 1.0..=most)
+                            slider(&mut level, 1.0..=most)
                                 .logarithmic(true)
                                 .show_value(false),
                         )

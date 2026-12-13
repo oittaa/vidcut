@@ -12,6 +12,7 @@ use vidcut_core::model::{
 use super::export::Ask;
 use super::subtitles::{FontChoices, field, font_list_hover, kept_number, percent, swatch};
 use super::workspace::{Workspace, dim};
+use crate::gui::number::Number;
 
 const FRESH: Duration = Duration::from_secs(2);
 
@@ -214,7 +215,7 @@ impl Workspace {
                 if picker.kind == LookKind::Subtitles {
                     ui.horizontal(|ui| {
                         ui.label(dim("Create Subtitles from Audio:"));
-                        ui.add(egui::DragValue::new(&mut picker.chars).range(1..=60));
+                        ui.add(Number::new(&mut picker.chars).range(1..=60));
                         ui.label(dim("characters per line,"));
                         ui.radio_value(&mut picker.lines, 1, "single");
                         ui.radio_value(&mut picker.lines, 2, "double");

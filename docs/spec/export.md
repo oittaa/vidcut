@@ -711,4 +711,5 @@
 - Cancelling a paused job wakes the render thread immediately and deletes any partial output file.
 - The Deliver page warns before starting when proxy media is enabled or free disk space is below the required margin.
 - An optional Target BPP control lets users derive bitrate from bits per pixel without overriding manually typed bitrates.
+- A field of the Export window shows a value outside its range as it is. Only an edit of the field changes the value.
 - Active timeline exports also show a thin progress bar along the bottom of the timeline ruler.

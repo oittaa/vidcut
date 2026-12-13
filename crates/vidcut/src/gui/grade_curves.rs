@@ -1,6 +1,6 @@
+use crate::gui::number::{Number, slider};
 use egui::{
-    Color32, CursorIcon, DragValue, PointerButton, Pos2, Rect, Response, Sense, Shape, Slider,
-    Stroke, Ui, Vec2, pos2,
+    Color32, CursorIcon, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2,
 };
 use egui_phosphor::regular as icon;
 use vidcut_av::screen::{CURVE_HIST_BINS, CurveHistogramBins};
@@ -283,7 +283,7 @@ fn soft_clip_section(
                     changed = true;
                 }
                 let mut v = vals[ch];
-                let r = ui.add(Slider::new(&mut v, range.0..=range.1).fixed_decimals(3));
+                let r = ui.add(slider(&mut v, range.0..=range.1).fixed_decimals(3));
                 if r.changed() {
                     if linked {
                         *vals = [v; 3];
@@ -347,7 +347,7 @@ fn intensity_row(ui: &mut Ui, i: usize, v: &mut f64) -> (bool, bool) {
             changed = true;
         }
         let r = ui.add(
-            DragValue::new(v)
+            Number::new(v)
                 .speed(STEP)
                 .range(0.0..=FULL_INTENSITY)
                 .fixed_decimals(1)
@@ -1075,7 +1075,7 @@ pub(super) fn hsl(
         ui.label(input_name);
         let r = ui.add_enabled(
             !fixed,
-            DragValue::new(&mut input)
+            Number::new(&mut input)
                 .speed(0.01)
                 .range(low..=high)
                 .fixed_decimals(2)
@@ -1097,7 +1097,7 @@ pub(super) fn hsl(
         ui.label(value_name);
         let r = ui.add_enabled(
             point.is_some(),
-            DragValue::new(&mut value)
+            Number::new(&mut value)
                 .speed(0.01)
                 .range(low..=high)
                 .fixed_decimals(2)
