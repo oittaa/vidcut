@@ -220,6 +220,8 @@ egui = { version = "0.38", default-features = false, features = ["monochrome_emo
 # The GPU the GUI draws with (eframe's renderer), the viewer's pictures are
 # converted on and the AI upscaler runs on: Vulkan on Linux and
 # Windows, Metal on macOS, DX12 on Windows. No OpenGL backend.
+# vidcut draws on the device eframe makes, so this is the version eframe
+# uses. A new major version moves by hand, with egui and naga.
 # wgpu-hal's textures, buffers and handles go into vidcut's own GPU calls,
 # so windows, ash, objc2, block2 and the objc2-* crates are the versions
 # wgpu-hal uses. They move by hand, with wgpu (.github/dependabot.yml).

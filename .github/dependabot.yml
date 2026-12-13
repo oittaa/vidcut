@@ -26,10 +26,17 @@ updates:
         update-types:
           - minor
           - patch
-    # These crates are the versions wgpu-hal uses (Cargo.toml, at wgpu), so
-    # they move by hand, together with wgpu-hal. Patch updates keep the one
-    # version that both use, so they still come.
     ignore:
+      # wgpu is the version eframe uses (Cargo.toml, at wgpu), and naga the
+      # version wgpu uses. The egui pull request that brings a new major
+      # version does not build until both move in it, by hand.
+      - dependency-name: "wgpu"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "naga"
+        update-types: ["version-update:semver-major"]
+      # These crates are the versions wgpu-hal uses (Cargo.toml, at wgpu), so
+      # they move by hand, together with wgpu-hal. Patch updates keep the one
+      # version that both use, so they still come.
       - dependency-name: "windows"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "ash"
