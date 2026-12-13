@@ -38,7 +38,6 @@
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1. (Resolve GUI)
 - Measure Make Up with each module off on two more timelines. vidcut applies it. (Resolve GUI)
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
-- The Sidechain of a track inside a compound clip. vidcut turns it off.
 - Automation recording: measure where Event ends its hold, the length of the Return ramp, and the end of the Snap glide on a moving line. (Resolve GUI)
 - Automation recording: measure Trim on a strip that is not armed, the Mute in Trim, and On Stop in Trim. (Resolve GUI)
 - Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them. (Resolve GUI)
@@ -57,7 +56,6 @@
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.
-- Automation: the ducking by level of a source hears the fader and mute automation of the source.
 - Automation: the tracks of a compound clip.
 - Automation: measure the value of a keyframe from Alt+click near -20 dB. It rendered 0.6 to 0.8 dB under the line. (Resolve GUI)
 - Automation: find the scale of the row for a drag of the line, and follow it. A drag of 40 px takes -20.1 to -33.1 dB. The vidcut fader scale gives -31.4. (Resolve GUI)

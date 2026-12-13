@@ -191,7 +191,7 @@ impl Workspace {
                 let stretch = match &hit {
                     Hit::Edge(clip, edge) => p
                         .clip(clip)
-                        .filter(|c| super::gesture::can_rate_stretch(p, c))
+                        .filter(|c| vidcut_core::ops::speed::paced(p, c))
                         .map(|c| {
                             let from = if *edge == Edge::Head {
                                 c.start
@@ -202,7 +202,7 @@ impl Workspace {
                         }),
                     Hit::Roll { outgoing, .. } => p
                         .clip(outgoing)
-                        .filter(|c| super::gesture::can_rate_stretch(p, c))
+                        .filter(|c| vidcut_core::ops::speed::paced(p, c))
                         .map(|c| (outgoing.clone(), Edge::Tail, c.end())),
                     _ => None,
                 };

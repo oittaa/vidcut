@@ -7,8 +7,8 @@ use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
-    Clip, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks, OpenCompound, Project,
-    Settings, Track, TrackClip, TrackKind, Transition,
+    Clip, ClipAudio, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks, OpenCompound,
+    Project, Settings, Track, TrackClip, TrackKind, Transition,
 };
 use crate::otio;
 use crate::time::{Rational, TimeSpec, format_timecode, rescale};
@@ -434,6 +434,7 @@ fn build(
     let mut put = |p: &mut Project, track: String, video: bool| {
         let mut host = block_clip(p.alloc_clip_id(), (span.0, frames), None, None, false);
         host.video = video;
+        host.audio = (!video).then(|| ClipAudio::of(0));
         host.compound = Some(cid.clone());
         host.link = link;
         clips.push(host.id.clone());
@@ -704,17 +705,8 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
             passes[0].0.push(y.clone());
             continue;
         };
-        let mut by_stream: Vec<(u32, Vec<u32>)> = Vec::new();
-        for &ch in chs {
-            if let Some((s, sc)) = m.info.of_embedded(ch + 1) {
-                if let Some((_, list)) = by_stream.iter_mut().find(|(id, _)| *id == s) {
-                    list.push(sc);
-                } else {
-                    by_stream.push((s, vec![sc]));
-                }
-            }
-        }
-        for (pi, (stream, chs)) in by_stream.into_iter().enumerate() {
+        let streams = crate::multicam::streams_of(&m.info, chs);
+        for (pi, (stream, chs, _)) in streams.into_iter().enumerate() {
             let width = chs.len();
             if passes.len() <= pi {
                 passes.push((Vec::new(), width));
@@ -776,7 +768,7 @@ fn spread(
             }
         }
         for &(base, host) in audio_hosts {
-            let played = pieces(host);
+            let played = pieces(&host.heard());
             let mut next_slot = slot(base);
             for inner in k
                 .tracks
@@ -813,7 +805,7 @@ fn spread(
                 t.id = format!("{}1", &t.id[..1]);
             }
         }
-        let (shown, played) = (pieces(block), pieces(heard));
+        let (shown, played) = (pieces(block), pieces(&heard.heard()));
         for inner in &source {
             let (base, host, parts) = match inner.kind {
                 TrackKind::Video => (picture, block, &shown),
@@ -2636,7 +2628,7 @@ mod tests {
     }
 
     #[test]
-    fn expanded_compound_mixes_the_inner_track_into_the_outer_bus() {
+    fn compound_sound_is_a_mix_under_the_outer_fader() {
         let mut f = Fixture::new(&[]);
         let mut info =
             crate::test_support::media_info(4.0, crate::time::Rational::new(25, 1).unwrap(), true);
@@ -2650,16 +2642,16 @@ mod tests {
         f.ok(req("compound.close", json!({})));
         f.ok(req("track.set", json!({"track": "A1", "volume_db": -3.0})));
         let plan = crate::render::flatten(f.editor.project(), 0, 10).unwrap();
-        let strips: Vec<_> = plan
-            .strips
-            .iter()
-            .map(|b| (b.lanes.clone(), b.into, b.gain_db))
-            .collect();
-        assert_eq!(strips, [(vec![], None, -3.0), (vec![0], Some(0), -6.0)]);
+        let faders = |strips: &[crate::render::Strip]| -> Vec<_> {
+            (strips.iter().map(|s| (s.lanes.clone(), s.gain_db))).collect()
+        };
+        let inner = plan.audio[0][0].mix().expect("an inner mix");
+        assert_eq!(faders(&plan.strips), [(vec![0], -3.0)]);
+        assert_eq!(faders(&inner.strips), [(vec![0], -6.0)]);
     }
 
     #[test]
-    fn expanded_compound_keeps_silent_when_inner_fader_is_at_bottom() {
+    fn compound_sound_keeps_silent_when_inner_fader_is_at_bottom() {
         let mut f = Fixture::new(&[]);
         let mut info =
             crate::test_support::media_info(4.0, crate::time::Rational::new(25, 1).unwrap(), true);
@@ -2676,14 +2668,15 @@ mod tests {
         f.ok(req("compound.close", json!({})));
         f.ok(req("track.set", json!({"track": "A1", "volume_db": 6.0})));
         let plan = crate::render::flatten(f.editor.project(), 0, 10).unwrap();
-        let crate::render::AudioPiece::Source { silent, .. } = &plan.audio[0][0] else {
-            panic!("expected audio source");
-        };
-        assert!(*silent);
+        let inner = plan.audio[0][0].mix().expect("an inner mix");
+        assert!(matches!(
+            inner.audio[0][0],
+            crate::render::AudioPiece::Source { silent: true, .. }
+        ));
     }
 
     #[test]
-    fn expanded_compound_honors_inner_track_solo() {
+    fn compound_sound_honors_inner_track_solo() {
         let mut f = Fixture::new(&[]);
         let mut info =
             crate::test_support::media_info(4.0, crate::time::Rational::new(25, 1).unwrap(), true);
@@ -2711,11 +2704,9 @@ mod tests {
         f.ok(req("track.set", json!({"track": "A1", "solo": true})));
         f.ok(req("compound.close", json!({})));
         let plan = crate::render::flatten(f.editor.project(), 0, 10).unwrap();
-        assert_eq!(plan.audio.len(), 1);
-        assert!(matches!(
-            &plan.audio[0][0],
-            crate::render::AudioPiece::Source { media, silent: false, .. } if &**media == "m1"
-        ));
+        let inner = plan.audio[0][0].mix().expect("an inner mix");
+        assert_eq!(inner.audio.len(), 1);
+        assert_eq!(inner.audio[0][0].file().map(|f| &*f.media), Some("m1"));
     }
 
     #[test]

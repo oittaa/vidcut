@@ -228,7 +228,7 @@
   - vidcut: the mute, solo, fader and pan of the Source track do not change the Source.
   - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
   - vidcut has no Listen ([todo](../todo/audio-page.md)).
-  - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](../todo/audio-page.md)).
+  - vidcut: the Sidechain of a track inside a compound clip or a nested timeline reads its Source track there.
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. The Ratio takes "4:1" and "4", and Make Up takes "3 dB".
@@ -986,9 +986,11 @@
   - **What is active** (X11):
     - Speech: a source is active where Silero VAD hears speech in its own sound, as for Ripple Delete Silence (§9).
     - The rule has the defaults of Silero: a probability of 0.5, speech longer than 0.25 s, and pauses of 0.1 s or more.
-    - Sound level: a source is active where its peak, after its clip gain and fader, is at or above the Threshold.
+    - Sound level: a source is active where its peak is at or above the Threshold. The peak is after its clip gain, its fader and its automation.
     - The default Threshold is −40.5 dBFS.
     - A source counts only where it is heard. A muted clip, a muted track and a track that solo silences dip nothing.
+    - vidcut: a compound clip and a nested timeline on a source track count with the sound inside them.
+    - vidcut: a track inside a compound clip or a nested timeline keeps its ducking.
   - **A source not yet measured is measured first:**
     - `track.set` measures the sources of the ducking that it turns on or changes. A missing speech detector needs `download`.
     - The preview plays a new source clip without its ducking until its measurement is done. The measurement runs as a job.
@@ -1111,7 +1113,7 @@
     - A speed change, a freeze too, keeps each keyframe at its frame of the clip (D48). The source frame under it changes.
     - A clip that plays backward plays its keyframes forward, on their frames of the clip.
     - `edit.copy` and `edit.paste` carry the keyframes with the clip. `keyframes.copy` and `keyframes.paste` copy keyframes alone (§2).
-    - Compound clips have no volume of their own. They have no volume keyframes.
+    - The sound of a compound clip and of a nested timeline takes volume keyframes too.
   - **Play and export:** each sample takes the volume of the curve at its source position. The player and the export use the same mixer.
   - **OTIO:**
     - vidcut writes the keyframes in the `vidcut` metadata of the clip, and in the `Key Frames` of the clip volume effect.

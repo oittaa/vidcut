@@ -696,11 +696,10 @@ mod tests {
         assert!(crate::validate::violations(p).is_empty());
         let gv = p.clip(&v2).unwrap();
         let ga = p.clip(&a2).unwrap();
-        assert_eq!((gv.duration, ga.duration), (67, 67));
-        assert_eq!(gv.speed_at(gv.start + 33), 1.0);
-        assert_eq!(gv.speed_at(gv.start + 34), 2.0);
-        assert_eq!(ga.speed_at(ga.start + 33), 1.0);
-        assert_eq!(ga.speed_at(ga.start + 34), 2.0);
+        assert_eq!((gv.start, gv.duration), (120, 67));
+        assert_eq!((ga.start, ga.duration), (100, 77));
+        assert_eq!((gv.speed_at(153), gv.speed_at(154)), (1.0, 2.0));
+        assert_eq!((ga.speed_at(153), ga.speed_at(154)), (1.0, 2.0));
     }
 
     #[test]

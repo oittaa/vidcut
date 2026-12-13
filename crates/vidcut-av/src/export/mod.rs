@@ -2368,7 +2368,7 @@ fn encode(
                 .map(|(t, o)| (t.0, o.spec.channels))
                 .collect();
             let declick = if settings.declick { DECLICK_MS } else { 0 };
-            crate::isolate::check(&plan.audio)?;
+            crate::isolate::check(plan)?;
             let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick);
             mix.add_tracks(&heard[1..]);
             mix.skip_lead(plan)?;

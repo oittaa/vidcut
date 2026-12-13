@@ -818,7 +818,9 @@ fn our_pan_keys(meta: &Value) -> Option<Vec<Keyframe>> {
         .filter(|keys| crate::keyframes::pan_problem(keys).is_none())
 }
 
-fn write_sound_meta(meta: &mut Value, au: &ClipAudio, origin: i64) {
+fn write_sound_meta(meta: &mut Value, au: &ClipAudio, c: &Clip, s: i64) {
+    let origin = c.content_at(s);
+    meta["gain_db"] = json!(au.gain_db);
     if au.is_keyed() {
         meta["gain_keys"] = json!(effects::relative(&au.gain_keys, origin));
     }
@@ -831,6 +833,50 @@ fn write_sound_meta(meta: &mut Value, au: &ClipAudio, origin: i64) {
     if au.is_pan_keyed() {
         meta["pan_keys"] = json!(effects::relative(&au.pan_keys, origin));
     }
+    if let Some(eq) = &au.equalizer {
+        meta["equalizer"] = json!(eq);
+    }
+    if let Some(l) = &au.dialogue_leveler {
+        meta["dialogue_leveler"] = json!(l);
+    }
+    if let Some(k) = &au.compressor {
+        meta["compressor"] = json!(k);
+    }
+    if let Some(n) = &au.noise_reduction {
+        meta["noise_reduction"] = json!(n);
+    }
+    if let Some(r) = &au.reverb {
+        meta["reverb"] = json!(r);
+    }
+    if !au.plugins.is_empty() {
+        meta["audio_plugins"] = json!(au.plugins);
+    }
+    if let Some(v) = au.voice_isolation {
+        meta["voice_isolation"] = json!(v);
+    }
+    if !au.elastic_wave.is_off() || c.speed.as_ref().is_some_and(|s| s.sections.len() > 1) {
+        meta["elastic_wave"] = json!(au.elastic_wave);
+    }
+}
+
+fn sound_effects(
+    p: &Project,
+    c: &Clip,
+    au: &ClipAudio,
+    (s, e): (i64, i64),
+    rate: f64,
+) -> Vec<Value> {
+    with_speed(
+        c,
+        p.media(&c.media).map(|m| p.media_limit(m)),
+        rate,
+        effects::sound(
+            au,
+            c.source_at(s),
+            (s > c.start, e < c.end()),
+            c.content_at(s),
+        ),
+    )
 }
 
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
@@ -1157,130 +1203,85 @@ fn export_with(
                 if let Some(x) = transitions::head(p, &edits, c, s, &audio, rate) {
                     audio.push(x);
                 }
-                let mut meta = json!({
-                    "clip": c.id, "media": c.media, "color": c.color, "stream": au.stream,
-                    "gain_db": au.gain_db,
-                });
-                if !au.channels.is_empty() {
-                    meta["channels"] = json!(au.channels);
-                }
-                if let Some(t) = &c.takes {
-                    meta["takes"] = json!(t);
-                }
-                write_sound_meta(&mut meta, au, c.content_at(s));
-                if let Some(eq) = &au.equalizer {
-                    meta["equalizer"] = json!(eq);
-                }
-                if let Some(l) = &au.dialogue_leveler {
-                    meta["dialogue_leveler"] = json!(l);
-                }
-                if let Some(k) = &au.compressor {
-                    meta["compressor"] = json!(k);
-                }
-                if let Some(n) = &au.noise_reduction {
-                    meta["noise_reduction"] = json!(n);
-                }
-                if let Some(r) = &au.reverb {
-                    meta["reverb"] = json!(r);
-                }
-                if !au.plugins.is_empty() {
-                    meta["audio_plugins"] = json!(au.plugins);
-                }
-                if let Some(v) = au.voice_isolation {
-                    meta["voice_isolation"] = json!(v);
-                }
-                if !au.elastic_wave.is_off()
-                    || c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
-                {
-                    meta["elastic_wave"] = json!(au.elastic_wave);
-                }
-                own_pace(&mut meta, c, s);
-                if let Some(x) = c.linked_at {
-                    meta["linked_at"] = json!(x);
-                }
-                let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
-                let mut editor = json!({
-                    "Channels": held
-                        .iter()
-                        .map(|&ch| {
-                            let (track, ch) = m
-                                .and_then(|m| m.info.sound_track_of(au.stream, ch))
-                                .unwrap_or((au.stream as usize, ch));
-                            json!({ "Source Channel ID": ch, "Source Track ID": track })
-                        })
-                        .collect::<Vec<_>>(),
-                });
-                if let Some(g) = group {
-                    editor["Link Group ID"] = json!(g);
-                }
-                if let Some(x) = media_in(p, c, m, s) {
-                    editor["Media In"] = json!(x);
-                }
-                let whole = (c.start, c.end());
-                let effects = with_speed(
-                    c,
-                    m.map(|m| p.media_limit(m)),
-                    rate,
-                    effects::sound(
-                        au,
-                        c.source_at(s),
-                        (s > whole.0, e < whole.1),
-                        c.content_at(s),
-                    ),
-                );
-                let mut it = item(
-                    &label,
-                    c,
-                    m,
-                    written_start(c, s, e - s),
-                    e - s,
-                    !au.muted,
-                    with(json!({}), [(VIDCUT, meta), (EDITOR, editor)]),
-                    effects,
-                );
-                if let Some(x) = shown_color(c) {
-                    it["color"] = x;
-                }
+                let it = match p.clip_compound(c) {
+                    Some(k) => {
+                        let effects = sound_effects(p, c, au, (s, e), rate);
+                        let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
+                        tie(&mut it, k, group);
+                        if !c.sound_channels.is_empty() {
+                            it["metadata"][EDITOR]["Channels"] = json!(
+                                c.sound_channels
+                                    .iter()
+                                    .map(|&ch| {
+                                        json!({ "Source Channel ID": ch, "Source Track ID": 0 })
+                                    })
+                                    .collect::<Vec<_>>()
+                            );
+                        }
+                        it["enabled"] = json!(c.enabled && !au.muted);
+                        let meta = &mut it["metadata"][VIDCUT];
+                        if au.muted {
+                            meta["muted"] = json!(true);
+                            meta["enabled"] = json!(c.enabled);
+                        }
+                        write_sound_meta(meta, au, c, s);
+                        own_pace(meta, c, s);
+                        it
+                    }
+                    None => {
+                        let mut meta = json!({
+                            "clip": c.id, "media": c.media, "color": c.color, "stream": au.stream,
+                        });
+                        if !au.channels.is_empty() {
+                            meta["channels"] = json!(au.channels);
+                        }
+                        if let Some(t) = &c.takes {
+                            meta["takes"] = json!(t);
+                        }
+                        write_sound_meta(&mut meta, au, c, s);
+                        own_pace(&mut meta, c, s);
+                        if let Some(x) = c.linked_at {
+                            meta["linked_at"] = json!(x);
+                        }
+                        let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
+                        let mut editor = json!({
+                            "Channels": held
+                                .iter()
+                                .map(|&ch| {
+                                    let (track, ch) = m
+                                        .and_then(|m| m.info.sound_track_of(au.stream, ch))
+                                        .unwrap_or((au.stream as usize, ch));
+                                    json!({ "Source Channel ID": ch, "Source Track ID": track })
+                                })
+                                .collect::<Vec<_>>(),
+                        });
+                        if let Some(g) = group {
+                            editor["Link Group ID"] = json!(g);
+                        }
+                        if let Some(x) = media_in(p, c, m, s) {
+                            editor["Media In"] = json!(x);
+                        }
+                        let mut it = item(
+                            &label,
+                            c,
+                            m,
+                            written_start(c, s, e - s),
+                            e - s,
+                            !au.muted,
+                            with(json!({}), [(VIDCUT, meta), (EDITOR, editor)]),
+                            sound_effects(p, c, au, (s, e), rate),
+                        );
+                        if let Some(x) = shown_color(c) {
+                            it["color"] = x;
+                        }
+                        it
+                    }
+                };
                 audio.push(it);
                 if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
                     audio.push(x);
                 }
                 ta = e;
-            }
-            if let Some(k) = p.clip_compound(c).filter(|_| !c.video) {
-                let (s, e) = (c.start.max(a).max(ta), c.end().min(b));
-                if e > s {
-                    if s > ta {
-                        audio.push(gap(s - ta, rate));
-                    }
-                    if let Some(x) = transitions::head(p, &edits, c, s, &audio, rate) {
-                        audio.push(x);
-                    }
-                    let effects = with_speed(
-                        c,
-                        m.map(|m| p.media_limit(m)),
-                        rate,
-                        c.effects.as_ref().map_or_else(Vec::new, |x| {
-                            x.written(c.source_at(s), s > c.start, e < c.end())
-                        }),
-                    );
-                    let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
-                    tie(&mut it, k, group);
-                    if !c.sound_channels.is_empty() {
-                        it["metadata"][EDITOR]["Channels"] = json!(
-                            c.sound_channels
-                                .iter()
-                                .map(|&ch| json!({ "Source Channel ID": ch, "Source Track ID": 0 }))
-                                .collect::<Vec<_>>()
-                        );
-                    }
-                    own_pace(&mut it["metadata"][VIDCUT], c, s);
-                    audio.push(it);
-                    if let Some(x) = transitions::tail(p, &edits, c, e, rate) {
-                        audio.push(x);
-                    }
-                    ta = e;
-                }
             }
         }
         transitions::close(&mut video, rate);
@@ -2062,6 +2063,48 @@ impl ImportedClip {
         self.generator
             .as_ref()
             .is_some_and(|r| schema(r).starts_with("MissingReference"))
+    }
+
+    fn read_sound(&mut self, item: &Value, mut effects: Vec<Value>) {
+        let meta = &item["metadata"][VIDCUT];
+        self.audio = true;
+        self.gain_db = (meta["gain_db"].as_f64())
+            .or_else(|| effects::gain(item))
+            .unwrap_or(0.0);
+        self.gain_keys = our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));
+        self.pan = (meta["pan"].as_f64())
+            .or_else(|| effects::pan(item))
+            .unwrap_or(0.0);
+        self.pan_on = (meta["pan_on"].as_bool())
+            .or_else(|| effects::pan_on(item))
+            .unwrap_or(true);
+        self.pan_keys = our_pan_keys(meta).unwrap_or_else(|| effects::pan_keys(item));
+        self.equalizer = read_json(&meta["equalizer"])
+            .filter(|e| crate::equalizer::problem(e).is_none())
+            .or_else(|| effects::equalizer(item));
+        self.dialogue_leveler = read_json(&meta["dialogue_leveler"]);
+        self.compressor = read_json(&meta["compressor"]);
+        self.noise_reduction = read_json(&meta["noise_reduction"]);
+        self.reverb = read_json(&meta["reverb"]);
+        self.audio_plugins = read_json::<Vec<crate::model::AudioPlugin>>(&meta["audio_plugins"])
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| crate::plugins::problem(p).is_none())
+            .take(crate::ops::plugins::CLIP_PLUGINS_MOST)
+            .collect();
+        self.voice_isolation = read_json(&meta["voice_isolation"]);
+        self.fade_in = effects::sound_fade(item, true);
+        self.fade_out = effects::sound_fade(item, false);
+        let keyed = (self.speed.as_ref()).is_some_and(|s| s.sections.len() > 1);
+        self.elastic_wave = read_json(&meta["elastic_wave"]).unwrap_or(match keyed {
+            true => crate::model::ElasticWave::Voice,
+            false => crate::model::ElasticWave::Off,
+        });
+        effects::drop_gain_keys(&mut effects);
+        effects::drop_fades(&mut effects);
+        effects::drop_pan(&mut effects);
+        effects::drop_equalizer(&mut effects, self.equalizer.is_some());
+        self.audio_effects = effects;
     }
 
     fn block(
@@ -3038,7 +3081,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 if !(is_clip(item) || stack || plain.is_some()) || len <= 0 {
                     continue;
                 }
-                let (mut effects, speed) = effects::read(item);
+                let (effects, speed) = effects::read(item);
                 let block = stack || plain.is_some();
                 let mut speed = speed_of(speed, item, fps, !block || stack, &mut notes);
                 if stack {
@@ -3049,14 +3092,22 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
                     c.markers = clip_markers(item, c.source_in, fps);
                     c.video = false;
-                    c.effects = effects;
                     c.speed = speed;
                     if stack {
                         c.compound = Some(compound_of(item, fps));
                         if let Some(name) = multicam_name(item) {
                             c.name = name;
                         }
+                        let meta = &item["metadata"][VIDCUT];
+                        c.muted = meta["muted"] == true;
+                        if c.muted {
+                            c.enabled = meta["enabled"] != false;
+                        }
+                        let own = meta["source_in"].as_i64();
+                        c.source_in = own.unwrap_or(c.source_in);
+                        c.read_sound(item, effects);
                     } else {
+                        c.effects = effects;
                         c.generator = plain;
                     }
                     clips.push(c);
@@ -3083,13 +3134,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     };
                 let cm = clip_markers(item, marker_base, fps);
                 let meta = &item["metadata"][VIDCUT];
-                let gain_keys =
-                    our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));
-                effects::drop_gain_keys(&mut effects);
-                let equalizer = read_json(&meta["equalizer"])
-                    .filter(|e| crate::equalizer::problem(e).is_none())
-                    .or_else(|| effects::equalizer(item));
-                let c = ImportedClip {
+                let mut c = ImportedClip {
                     media_id: our_str(item, "media"),
                     media,
                     source_in,
@@ -3097,7 +3142,6 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     counted,
                     video: false,
                     enabled: true,
-                    audio: true,
                     stream: meta["stream"].as_u64().map(|s| s as u32),
                     channels: meta["channels"]
                         .as_array()
@@ -3107,54 +3151,13 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         .collect(),
                     sources: editor_sources(item),
                     markers: cm,
-                    gain_db: meta["gain_db"]
-                        .as_f64()
-                        .or_else(|| effects::gain(item))
-                        .unwrap_or(0.0),
-                    gain_keys,
                     muted: item["enabled"].as_bool() == Some(false),
-                    pan: meta["pan"]
-                        .as_f64()
-                        .or_else(|| effects::pan(item))
-                        .unwrap_or(0.0),
-                    pan_on: meta["pan_on"]
-                        .as_bool()
-                        .or_else(|| effects::pan_on(item))
-                        .unwrap_or(true),
-                    pan_keys: our_pan_keys(meta).unwrap_or_else(|| effects::pan_keys(item)),
-                    dialogue_leveler: read_json(&meta["dialogue_leveler"]),
-                    compressor: read_json(&meta["compressor"]),
-                    noise_reduction: read_json(&meta["noise_reduction"]),
-                    reverb: read_json(&meta["reverb"]),
-                    audio_plugins: read_json::<Vec<crate::model::AudioPlugin>>(
-                        &meta["audio_plugins"],
-                    )
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|p| crate::plugins::problem(p).is_none())
-                    .take(crate::ops::plugins::CLIP_PLUGINS_MOST)
-                    .collect(),
-                    voice_isolation: read_json(&meta["voice_isolation"]),
-                    fade_in: effects::sound_fade(item, true),
-                    fade_out: effects::sound_fade(item, false),
-                    elastic_wave: read_json(&meta["elastic_wave"]).unwrap_or(
-                        match speed.as_ref().is_some_and(|s| s.sections.len() > 1) {
-                            true => crate::model::ElasticWave::Voice,
-                            false => crate::model::ElasticWave::Off,
-                        },
-                    ),
                     speed,
                     ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
                 };
-                effects::drop_fades(&mut effects);
-                effects::drop_pan(&mut effects);
-                effects::drop_equalizer(&mut effects, equalizer.is_some());
+                c.read_sound(item, effects);
                 keys[i] = Some(clips.len());
-                clips.push(ImportedClip {
-                    equalizer,
-                    audio_effects: effects,
-                    ..c
-                });
+                clips.push(c);
             }
             for c in &mut clips[first..] {
                 c.layer = layer;
@@ -3185,7 +3188,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     if clips.iter().all(|c| c.link.is_none()) {
         let mut next = 0;
         for i in 0..clips.len() {
-            if !clips[i].audio {
+            if !clips[i].audio || clips[i].is_block() {
                 continue;
             }
             let Some(j) = clips.iter().position(|v| {
