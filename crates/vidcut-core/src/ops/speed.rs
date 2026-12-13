@@ -1,6 +1,6 @@
 use super::keyframes::{Pick, picked_as};
 use super::repace::{
-    backward, edges, forms, in_media, kept, keyed as rekeyed, over, paced, repace, voiced,
+    backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, speed_leads, voiced,
 };
 use super::{
     Edge, Refit, change_speed, check_source, linked, locate, plain_speed_edit, split_clip,
@@ -140,26 +140,27 @@ fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
 pub fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(String, i64)>> {
     let mut why = None;
     let mut out = Vec::new();
-    for lead in &linked::leads(p, ids) {
+    for lead in &speed_leads(p, ids) {
         let mut under = Vec::new();
         for id in linked::with_ties(p, std::slice::from_ref(lead)) {
             match takes_keyframe(p, &id, t) {
-                Ok(c) => under.push((sections(&c).1 + t - c.start, c)),
+                Ok(c) => under.push(c),
                 Err(e) => {
                     why.get_or_insert(e);
                 }
             }
         }
-        let Some((u, c)) = under.first() else {
+        let Some(c) = under.first() else {
             continue;
         };
         let (mut map, skip) = sections(c);
-        split(&mut map, *u);
+        let u = skip + t - c.start;
+        split(&mut map, u);
         let n = with(c, map, skip);
         for form in forms(p, (c, n), kept, |_, _| {}, "with this speed keyframe")? {
             over(p, form)?;
         }
-        out.extend(under.into_iter().map(|(u, c)| (c.id, u)));
+        out.extend(under.into_iter().map(|c| (c.id, u)));
     }
     match (out.is_empty(), why) {
         (true, why) => Err(why.unwrap_or_else(|| Error::invalid("no clips"))),
@@ -287,7 +288,7 @@ fn section_speed_edit(
 
 pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
     if Speed::freezes(speed) {
-        for id in &linked::leads(p, ids) {
+        for id in &speed_leads(p, ids) {
             let c = clip_of(p, id)?;
             if t < c.start || has_keys(&c) {
                 under(p, id, t)?;
@@ -385,7 +386,7 @@ fn turned(p: &Project, c: &Clip, t: i64) -> Result<(Clip, String)> {
 
 pub fn reverse(p: &mut Project, ids: &[String], t: i64, backward: bool) -> Result<()> {
     let mut leads = Vec::new();
-    for id in linked::leads(p, ids) {
+    for id in speed_leads(p, ids) {
         let v = under(p, &id, t)?.speed_at(t);
         if v == 0.0 {
             return Err(Error::invalid(format!(
@@ -674,7 +675,7 @@ fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip>
 pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bool) -> Result<()> {
     let mut why = None;
     let mut targets = Vec::new();
-    for lead in &linked::leads(p, ids) {
+    for lead in &speed_leads(p, ids) {
         let mut all = linked::with_ties(p, std::slice::from_ref(lead));
         all.sort_by_key(|id| !ids.contains(id));
         let mut held = None;
@@ -733,6 +734,48 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     Ok(())
 }
 
+pub struct Stretch {
+    pub lead: Clip,
+    hold: i64,
+    at: i64,
+}
+
+impl Stretch {
+    pub fn of(p: &Project, id: &str, edge: Edge, alone: bool) -> Result<Self> {
+        let c = clip_of(p, id)?;
+        let lead = match alone {
+            true => c.clone(),
+            false => clip_of(p, &speed_leads(p, std::slice::from_ref(&c.id))[0])?,
+        };
+        let (hold, at) = match edge {
+            Edge::Head => (lead.end(), c.start),
+            Edge::Tail => (lead.start, c.end()),
+        };
+        let reaches = match edge {
+            Edge::Head => at < hold,
+            Edge::Tail => at > hold,
+        };
+        match reaches {
+            true => Ok(Self { lead, hold, at }),
+            false => Err(Error::invalid(format!(
+                "this edge of {id} is past the other end of {}, its linked clip: \
+                 stretch {} or turn Linked Selection off",
+                lead.id, lead.id
+            ))),
+        }
+    }
+
+    pub fn length(&self, to: i64) -> i64 {
+        let share = (to - self.hold) as f64 / (self.at - self.hold) as f64;
+        (self.lead.duration as f64 * share).round().clamp(1.0, 1e12) as i64
+    }
+
+    pub fn place(&self, t: i64, length: i64) -> i64 {
+        let share = length as f64 / self.lead.duration as f64;
+        self.hold + ((t - self.hold) as f64 * share).round() as i64
+    }
+}
+
 pub fn rate_stretch(
     p: &mut Project,
     id: &str,
@@ -741,30 +784,23 @@ pub fn rate_stretch(
     fit: Refit,
     timing: KeyTiming,
 ) -> Result<()> {
-    let dragged = clip_of(p, id)?;
-    let ties = linked::with_ties(p, std::slice::from_ref(&dragged.id));
-    for id in &ties {
-        let (ti, ci) = locate(p, id)?;
+    let stretch = Stretch::of(p, id, edge, false)?;
+    for id in linked::with_ties(p, &[id.to_string()]) {
+        let (ti, ci) = locate(p, &id)?;
         let t = p.tracks.at(ti);
         if t.locked && t.clips.at(ci).takes_speed() {
             return Err(Error::invalid(format!("{} is locked", t.id)));
         }
     }
-    let lead = linked::leads(p, std::slice::from_ref(&dragged.id)).remove(0);
-    let c = paced(p, &lead)?;
-    let (grip, hold, at) = match edge {
-        Edge::Head => (Grip::Head, c.end(), dragged.start),
-        Edge::Tail => (Grip::Tail, c.start, dragged.end()),
-    };
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
-    let length = c.duration as f64 * (to - hold) as f64 / (at - hold) as f64;
-    let length = length.round().clamp(1.0, 1e12) as i64;
-    let d = match grip {
-        Grip::Head if ripples => c.duration - length,
-        Grip::Head => (c.duration - length).max(-c.start),
-        _ => length - c.duration,
+    let length = stretch.length(to);
+    let c = stretch.lead;
+    let (grip, d) = match edge {
+        Edge::Head if ripples => (Grip::Head, c.duration - length),
+        Edge::Head => (Grip::Head, (c.duration - length).max(-c.start)),
+        Edge::Tail => (Grip::Tail, length - c.duration),
     };
-    if to == at || d == 0 {
+    if to == stretch.at || d == 0 {
         return Ok(());
     }
     let edit = |p: &Project, c: &Clip| {
@@ -775,7 +811,7 @@ pub fn rate_stretch(
         Ok((n, "while rate-stretching".into()))
     };
     let fit = if ripples { fit } else { Refit::Overwrite };
-    repace(p, &[lead], fit, edit, |old, new| {
+    repace(p, &[c.id], fit, edit, |old, new| {
         if timing == KeyTiming::Stretch {
             stretch_clip_keys(old, new);
         }
@@ -870,7 +906,7 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
         let id = ties.first().map_or("", String::as_str);
         return Err(Error::invalid(format!("{id} has no speed keyframes")));
     }
-    for lead in linked::leads(p, ids) {
+    for lead in speed_leads(p, ids) {
         let all = linked::with_ties(p, &[lead]);
         let Some(c) = all.iter().find(|id| keyed(p, id)).and_then(|id| p.clip(id)) else {
             continue;

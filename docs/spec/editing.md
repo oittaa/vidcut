@@ -370,6 +370,9 @@
   - vidcut: pressing T during a Trim or Rate Stretch drag flips Ripple on or off live.
   - vidcut: a Rate Stretch that ripples moves the later clips of all tracks by one amount: the change in length of the picture.
     - The linked sound of a J/L cut follows the rule of D48.
+    - On the linked sound of a J/L cut, the dragged edge goes to the pointer. The other end of the picture stays in place, and both get the same speed.
+    - It does not take an edge of a sound that is past the other end of its picture.
+    - A linked title keeps its length.
   - vidcut: dragging with Ctrl+Alt (or Shift+Ctrl+Alt to add) selects multiple timeline frame ranges for copy, delete, or ripple delete.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).

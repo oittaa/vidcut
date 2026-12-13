@@ -9,6 +9,7 @@ use vidcut_core::model::{
     PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
+use vidcut_core::ops::speed::Stretch;
 use vidcut_core::ops::{Edge, MAIN, filmstrip};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
@@ -849,16 +850,16 @@ impl Drag {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
-        if !can_rate_stretch(ctx.project, c) {
+        let stretch = Stretch::of(ctx.project, id, edge, ctx.alone).ok();
+        let Some(stretch) = stretch.filter(|_| can_rate_stretch(ctx.project, c)) else {
             return Preview::default();
-        }
+        };
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
         let ripple = how.rippling(ctx.project, id);
         let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
         let mut raw_target = match edge {
-            Edge::Tail => raw.max(c.start + 1),
-            Edge::Head if ripple => raw.min(c.end() - 1),
-            Edge::Head => raw.clamp(0, c.end() - 1),
+            Edge::Head if !ripple => raw.max(0),
+            _ => raw,
         };
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
@@ -885,30 +886,27 @@ impl Drag {
                 None => self.blocked_since = None,
             }
         }
-        let (min_dur, max_dur) = rate_stretch_bounds(c);
-        let max_dur = if edge == Edge::Head && !ripple {
-            max_dur.min(c.end()).max(1)
-        } else {
-            max_dur
+        let lead = &stretch.lead;
+        let (least, most) = rate_stretch_bounds(lead);
+        let most = match edge {
+            Edge::Head if !ripple => most.min(lead.end()).max(1),
+            _ => most,
         };
-        let min_dur = min_dur.min(max_dur);
-        let (start, duration, target) = match edge {
-            Edge::Tail => {
-                let dur = (raw_target - c.start).clamp(min_dur, max_dur);
-                (c.start, dur, c.start + dur)
-            }
-            Edge::Head => {
-                let dur = (c.end() - raw_target).clamp(min_dur, max_dur);
-                let target = c.end() - dur;
-                (target, dur, target)
-            }
+        let length = stretch.length(raw_target).clamp(least.min(most), most);
+        let (start, end) = (
+            stretch.place(c.start, length),
+            stretch.place(c.end(), length),
+        );
+        let (target, duration) = match edge {
+            Edge::Head => (start, end - start),
+            Edge::Tail => (end, end - start),
         };
         let ghost = match (edge, ripple) {
             (Edge::Head, true) => (c.start, c.start + duration),
-            _ => (start, start + duration),
+            _ => (start, end),
         };
-        let cur_pct = c.constant_speed().unwrap_or(1.0).abs() * 100.0;
-        let pct = cur_pct * (c.duration.max(1) as f64 / duration.max(1) as f64);
+        let cur_pct = lead.constant_speed().unwrap_or(1.0).abs() * 100.0;
+        let pct = cur_pct * (lead.duration as f64 / length as f64);
         let mut params = json!({
             "clip": id,
             "edge": if edge == Edge::Head { "head" } else { "tail" },
@@ -921,7 +919,7 @@ impl Drag {
             _ => how.param(&mut params),
         }
         Preview {
-            request: (duration != c.duration)
+            request: (length != lead.duration)
                 .then(|| request("edit.rate_stretch", params))
                 .flatten(),
             ghost: Some(ghost),

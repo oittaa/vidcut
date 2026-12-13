@@ -2411,25 +2411,25 @@ fn check_source(p: &Project, c: &Clip) -> Result<()> {
 }
 
 pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bool>) -> Result<()> {
-    trim_group(p, id, (edge, delta), ripple, Vec::new())
+    let lead = linked::leads(p, &[id.to_string()]).remove(0);
+    trim_group(p, &lead, (edge, delta), ripple, Vec::new())
 }
 
 fn trim_group(
     p: &mut Project,
-    id: &str,
+    lead: &str,
     (edge, delta): (Edge, i64),
     ripple: Option<bool>,
     own: Vec<Clip>,
 ) -> Result<()> {
-    let parts = linked::parts(p, &[id.to_string()]);
-    let lead = parts.leads.first().map_or(id, String::as_str);
-    if parts.rest.is_empty() {
-        return trim_one(p, id, edge, delta, ripple, &[]);
+    let tied = linked::tied_to(p, lead);
+    if tied.is_empty() {
+        return trim_one(p, lead, edge, delta, ripple, &[]);
     }
     let (ti, ci) = locate(p, lead)?;
     let was = p.tracks.at(ti).clips[ci].start;
     let ripples = ripples(p, ti, was, ripple);
-    let taken = linked::take(p, &parts.rest)?;
+    let taken = linked::take(p, &tied)?;
     let rest = (taken.iter()).map(|part| (part.track.clone(), part.clip.start, part.clip.end()));
     trim_one(p, lead, edge, delta, ripple, &rest.collect::<Vec<_>>())?;
     let moved = p.clip(lead).map_or(0, |c| c.start - was);
@@ -3082,9 +3082,9 @@ pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<(
     Ok(())
 }
 
-pub(super) fn grouped_by_end(p: &Project, ids: &[String]) -> Result<Vec<Vec<String>>> {
+fn by_end(p: &Project, leads: &[String]) -> Result<Vec<Vec<String>>> {
     let mut items: Vec<(i64, i64, String)> = Vec::new();
-    for id in &linked::leads(p, ids) {
+    for id in leads {
         let c = p
             .clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -3123,7 +3123,7 @@ pub fn change_duration(
         };
         Some(Tail::new(p, id, by, gap))
     };
-    let groups = grouped_by_end(p, ids)?;
+    let groups = by_end(p, &linked::leads(p, ids))?;
     if !(across && ripple == Some(true)) {
         let ids = groups.into_iter().flatten().collect();
         return trim_tails(p, ids, ripple, |p, id| Ok(size(p, id)));
@@ -3638,7 +3638,7 @@ pub fn extend_to_media_end(
             .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
         Ok(Some(Tail::new(p, id, c.room(true, have), 0)))
     };
-    let groups = grouped_by_end(p, ids)?;
+    let groups = by_end(p, &linked::leads(p, ids))?;
     if !(across && ripple == Some(true)) {
         let ids = groups.into_iter().flatten().collect();
         return trim_tails(p, ids, ripple, |p, id| room(p, id));

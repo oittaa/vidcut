@@ -1,7 +1,5 @@
 use super::speed::has_keys;
-use super::{
-    Later, Refit, Tail, check_source, grouped_by_end, linked, locate, tails_across, trim_tails,
-};
+use super::{Later, Refit, Tail, by_end, check_source, linked, locate, tails_across, trim_tails};
 use crate::error::{Error, Result};
 use crate::model::{Clip, ElasticWave, Project};
 
@@ -13,7 +11,7 @@ pub(super) fn repace(
     keys: impl Fn(&Clip, &mut Clip),
 ) -> Result<()> {
     let group = |p: &Project, lead: &str| -> Result<(i64, Vec<Clip>)> {
-        let old = paced(p, lead)?;
+        let old = p.clip(lead).expect("a lead").clone();
         let (new, how) = edit(p, &old)?;
         let range = |new: &Clip, c: &Clip| match fit {
             Refit::Keep => kept(new, c),
@@ -37,7 +35,7 @@ pub(super) fn repace(
             own,
         })
     };
-    let groups = grouped_by_end(p, ids)?;
+    let groups = by_end(p, &speed_leads(p, ids))?;
     match fit {
         Refit::Keep | Refit::Overwrite => {
             for id in groups.iter().flatten() {
@@ -63,12 +61,16 @@ pub(super) fn repace(
     }
 }
 
-pub(super) fn paced(p: &Project, lead: &str) -> Result<Clip> {
-    let all = linked::with_ties(p, &[lead.to_string()]);
-    let mut all = all.iter().filter_map(|id| p.clip(id));
-    let first = all.find(|c| c.takes_speed());
-    let first = first.ok_or_else(|| Error::not_found(format!("no clip {lead}")))?;
-    Ok(first.clone())
+pub(super) fn speed_leads(p: &Project, ids: &[String]) -> Vec<String> {
+    let takes = |id: &String| p.clip(id).is_some_and(Clip::takes_speed);
+    let mut leads = linked::leads(p, ids);
+    for lead in &mut leads {
+        let mut all = linked::with_ties(p, std::slice::from_ref(lead)).into_iter();
+        if let Some(id) = all.find(takes) {
+            *lead = id;
+        }
+    }
+    leads
 }
 
 pub(super) fn kept(_: &Clip, c: &Clip) -> (i64, i64) {
