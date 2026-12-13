@@ -91,9 +91,8 @@ fn alone(
     alone.timelines.clear();
     alone.recent.clear();
     (alone.settings.width, alone.settings.height) = composition_size(p, &c);
-    let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
-    if let Some(v) = own.filter(|_| clock.rates.is_some()) {
-        alone.settings.fps = v.fps;
+    if let Some([_, file]) = clock.rates {
+        alone.settings.fps = file;
     }
     let length = frames.last - frames.first + 1;
     let owner = c

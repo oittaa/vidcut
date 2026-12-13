@@ -2442,10 +2442,13 @@ fn media_list(m: &Value) {
         let video = match &i["video"] {
             Value::Null => "audio only".to_string(),
             v => format!(
-                "{}x{} {} fps {}",
+                "{}x{}{} {}",
                 v["width"],
                 v["height"],
-                rate(&v["fps"]),
+                match &v["fps"] {
+                    Value::Null => String::new(),
+                    fps => format!(" {} fps", rate(fps)),
+                },
                 v["codec"].as_str().unwrap_or_default()
             ),
         };
