@@ -2456,6 +2456,7 @@ mod tests {
         .unwrap();
         let imported = crate::otio::import(&otio, None).unwrap();
         let imp_comp = imported.clips[0]
+            .clip
             .picture
             .as_ref()
             .unwrap()
@@ -2827,6 +2828,7 @@ mod tests {
         .unwrap();
         let imported = crate::otio::import(&exported, None).unwrap();
         let imp_comp = imported.clips[0]
+            .clip
             .picture
             .as_ref()
             .unwrap()

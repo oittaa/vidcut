@@ -667,7 +667,7 @@ pub fn voice_activity(
     let lane = vec![AudioPiece::Source {
         from: SoundSource::File(Box::new(SoundFile {
             media: media.id.clone(),
-            path: media.path.clone(),
+            path: media.file(),
             stream,
             heard: None,
             origin: a.first_pts,

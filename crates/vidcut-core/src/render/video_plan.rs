@@ -95,6 +95,7 @@ impl VideoLane<'_> {
 pub(super) fn planned_video(
     p: &Project,
     within: Option<&Within>,
+    height: u32,
     (a, b): (i64, i64),
 ) -> Result<Vec<VideoPiece>> {
     let lanes: Vec<VideoLane> = p
@@ -108,7 +109,7 @@ pub(super) fn planned_video(
             played: transitions::playing(p, t, transitions::mixes),
         })
         .collect();
-    let plan = VideoPlan { p };
+    let plan = VideoPlan { p, height };
     let mut video = Vec::new();
     for w in cuts_of(p, &lanes, (a, b)).windows(2) {
         let (x, y) = (w[0], w[1]);
@@ -203,9 +204,14 @@ fn piece_of(stack: Vec<Layer>, frames: i64) -> VideoPiece {
 
 struct VideoPlan<'a> {
     p: &'a Project,
+    height: u32,
 }
 
 impl VideoPlan<'_> {
+    fn height(&self, nest: Option<&Nest>) -> u32 {
+        nest.and_then(|n| n.height).unwrap_or(self.height)
+    }
+
     fn fills(&self, c: &Clip) -> bool {
         let s = &self.p.flat_settings();
         let media = self.p.media(&c.media);
@@ -227,9 +233,6 @@ impl VideoPlan<'_> {
     fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
             attach_follows(self.p, c, own, span);
-            if let Some(comp) = own.picture.composition.as_mut() {
-                crate::text_modifiers::tag_clip_context(comp, self.p, c);
-            }
         }
     }
 
@@ -278,6 +281,7 @@ impl VideoPlan<'_> {
             };
             let shown = ShownTitle {
                 title: title.clone(),
+                height: self.height(nest),
                 run: if keyed { run } else { still },
                 source_in: if keyed { c.source_in } else { 0 },
             };
@@ -427,7 +431,8 @@ impl<'a> Span<'a> {
         };
         let bare = without_mode(whole);
         let drawn = bare.as_ref().unwrap_or(whole);
-        let pieces = flat_pieces(p, t, drawn, (a.max(0), b.max(1)))?;
+        let height = self.plan.height(self.nest_of(c));
+        let pieces = flat_pieces(p, t, drawn, (a.max(0), b.max(1)), height)?;
         Ok(Some(VideoPiece::Flat {
             frames: y - x,
             pieces,

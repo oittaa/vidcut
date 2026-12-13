@@ -80,6 +80,48 @@ impl GroupClip {
     }
 }
 
+/// The file of a media item and which version of it: a file that was saved
+/// again under the same name is another `MediaFile` after a relink.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct MediaFile {
+    pub path: PathBuf,
+    /// The size of the file, as in its media item. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero_size")]
+    pub size: u64,
+    /// The modification time of the file (Unix ns), as in its media item.
+    /// Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero_frames")]
+    pub mtime_ns: i64,
+}
+
+fn is_zero_size(n: &u64) -> bool {
+    *n == 0
+}
+
+impl std::ops::Deref for MediaFile {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for MediaFile {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl<P: Into<PathBuf>> From<P> for MediaFile {
+    fn from(path: P) -> Self {
+        Self {
+            path: path.into(),
+            size: 0,
+            mtime_ns: 0,
+        }
+    }
+}
+
 /// A media file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Media {
@@ -1146,6 +1188,14 @@ impl Media {
 
     pub fn skipped(&self) -> f64 {
         self.subclip.map_or(0.0, |s| s.rate.frames_to_secs(s.start))
+    }
+
+    pub fn file(&self) -> MediaFile {
+        MediaFile {
+            path: self.path.clone(),
+            size: self.size,
+            mtime_ns: self.mtime_ns,
+        }
     }
 
     pub fn origin(&self) -> f64 {

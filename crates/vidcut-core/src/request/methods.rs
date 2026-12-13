@@ -38,9 +38,8 @@ pub enum Request {
         path: PathBuf,
         /// An OpenTimelineIO file to make the project from: `.otio`, an
         /// `.otioz` bundle (its media are unpacked next to it) or an `.otiod`
-        /// bundle folder. A file vidcut wrote of its whole timeline gives the
-        /// project it holds, and takes no format. Another editor's timeline
-        /// is imported. Without a format, the project then takes the file's
+        /// bundle folder. A file vidcut wrote gives the project it holds,
+        /// and takes no format. Another editor's timeline is imported. Without a format, the project then takes the file's
         /// frame rate and its first video's size. The new timeline takes
         /// the file's start timecode.
         #[serde(default, skip_serializing_if = "Option::is_none")]

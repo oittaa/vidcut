@@ -10,6 +10,7 @@ use vidcut_core::request::{OfflineCompare, Page, ViewerMode};
 use super::theme;
 use super::video::{OfflineWipeFrame, OfflineWipeKey, WipeSource};
 use super::workspace::{Workspace, fit};
+use crate::gui::number::{Number, slider};
 use crate::live::{OfflineRefState, PlayerId};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -393,7 +394,7 @@ impl Workspace {
                 let drag = ui
                     .add_enabled(
                         !r.offset_locked,
-                        egui::DragValue::new(&mut off).speed(1).suffix(" f"),
+                        Number::new(&mut off).speed(1).suffix(" f"),
                     )
                     .on_hover_text("Offline Offset");
                 if drag.changed() && !r.offset_locked {
@@ -435,7 +436,7 @@ impl Workspace {
                 }
                 if matches!(mode, OfflineCompare::Wipe | OfflineCompare::Mix) {
                     let mut pct = self.offline_ref.position * 100.0;
-                    let slider = egui::Slider::new(&mut pct, 0.0..=100.0)
+                    let slider = slider(&mut pct, 0.0..=100.0)
                         .show_value(false)
                         .trailing_fill(true);
                     if ui.add_sized(vec2(72.0, 18.0), slider).changed() {

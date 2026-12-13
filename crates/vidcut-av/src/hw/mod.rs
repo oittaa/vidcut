@@ -708,7 +708,8 @@ pub(crate) fn let_unused_frames_go() {
 
 pub fn on_gpu(frame: &frame::Video) -> bool {
     // SAFETY: reads the frame's own field.
-    unsafe { !(*frame.as_ptr()).hw_frames_ctx.is_null() }
+    let surface = unsafe { !(*frame.as_ptr()).hw_frames_ctx.is_null() };
+    surface || crate::screen::held::of(frame).is_some()
 }
 
 pub(crate) fn sw_format(frame: &frame::Video) -> format::Pixel {
@@ -731,6 +732,9 @@ pub fn download(src: &frame::Video) -> Result<frame::Video> {
 }
 
 pub fn to_read(src: &frame::Video) -> Result<frame::Video> {
+    if crate::screen::held::of(src).is_some() {
+        return crate::screen::held::in_memory(src);
+    }
     match Kind::of_frame(src) {
         Some(Kind::VideoToolbox) => vt::mapped(src),
         _ => download(src),
@@ -757,7 +761,7 @@ fn fetched(src: &frame::Video) -> Result<frame::Video> {
     Ok(dst)
 }
 
-fn props(dst: &mut frame::Video, src: &frame::Video) -> Result<()> {
+pub(crate) fn props(dst: &mut frame::Video, src: &frame::Video) -> Result<()> {
     // SAFETY: both frames are valid.
     let ret = unsafe { ffi::av_frame_copy_props(dst.as_mut_ptr(), src.as_ptr()) };
     if ret < 0 {

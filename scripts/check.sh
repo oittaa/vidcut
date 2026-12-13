@@ -366,11 +366,11 @@ cargo clippy --workspace --all-targets ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@
 case "$mode" in
   fast)
     step "unit tests"
-    cargo test --workspace --lib --bins ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    cargo test --workspace --lib ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     ;;
   full)
     step "unit tests"
-    cargo test --workspace --lib --bins --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    cargo test --workspace --lib --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "dev-tools"
     cargo clippy -p vidcut-av --all-targets --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
     cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings

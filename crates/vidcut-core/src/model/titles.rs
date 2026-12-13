@@ -880,13 +880,13 @@ impl Title {
         Some([left, top, across, down])
     }
 
-    pub fn shape_past_edge(&self, (width, height): (u32, u32)) -> bool {
+    pub fn shape_past_edge(&self, (width, height): (u32, u32), timeline: u32) -> bool {
         let (w, h) = (f64::from(width), f64::from(height));
         let pivot = self.block(TitlePart::Shape).pivot;
         let Some([left, top, across, down]) = self.shape_pixels(pivot, (w, h)) else {
             return false;
         };
-        let ring = self.shape_outline().1 / 2.0;
+        let ring = self.shape_outline().1 * h / f64::from(timeline.max(1)) / 2.0;
         left - ring < 0.0 || top - ring < 0.0 || left + across + ring > w || top + down + ring > h
     }
 

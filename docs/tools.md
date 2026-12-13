@@ -366,6 +366,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - On macOS, `vidcut doctor` also lists these formats for a 1920×1080 frame rate conversion and a 960×540 super-resolution scale (`macos_frame_processors`).
 - A GUI that has not ended 10 s after its window closed (`EXIT_PATIENCE`) tells the stage and the wait state of each thread.
   - Then it aborts under `VIDCUT_DEBUG`. Without `VIDCUT_DEBUG`, it exits with 1.
+  - First build with `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. Other debug builds have no debug info.
   - `VIDCUT_DEBUG=1 gdb -q -batch -ex run -ex "thread apply all bt 15" --args target/debug/vidcut -p PROJECT` shows the stack of each thread at the hang.
 - `VIDCUT_AV_LOG=error` (or `warning`, `verbose`, `debug`) shows the messages of FFmpeg itself.
 - `VIDCUT_HWDEC` selects the GPU decoder of the player: `nvdec[:CUDA index]`, `vaapi[:render node]`, `d3d11va[:adapter index]`, `videotoolbox` or `none`.

@@ -395,9 +395,10 @@ mod tests {
         assert!(codes.contains(&"track_effects_kept"));
         let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
         let imported = otio::import(&doc, None).unwrap();
-        let audio_clip = imported.clips.iter().find(|c| c.audio).unwrap();
-        assert_eq!(audio_clip.audio_plugins.len(), 1);
-        assert_eq!(audio_clip.audio_plugins[0].name, "LoudMax");
+        let sound = (imported.clips.iter()).find_map(|c| c.clip.audio.as_ref());
+        let plugins = &sound.unwrap().plugins;
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].name, "LoudMax");
         let a1 = imported.tracks.iter().find(|t| t.id == "A1").unwrap();
         assert!(matches!(
             a1.inserts[0],

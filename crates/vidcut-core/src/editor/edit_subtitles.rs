@@ -5,12 +5,11 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::model::Project;
 use crate::ops::{self};
-use crate::otio;
 use crate::request::{HearFrom, Request};
 use crate::transcript::{self};
 use crate::transcripts;
 
-use super::edit::batch;
+use super::edit::{Pass, batch};
 use super::import::*;
 use super::resolve::*;
 use super::speech::*;
@@ -582,17 +581,17 @@ pub(super) fn try_edit(
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ids = ops::compound::leads(p, &ids);
                 let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
-                let mut seen = seeded_compounds(p);
+                let mut joined = Joined::kept(p);
                 for id in &ids {
                     if let Some(k) = p.clip(id).and_then(|c| p.clip_compound(c)) {
-                        played.extend(otio::played_by(p, k));
+                        played.extend(p.compound_files(k).into_iter().map(String::from));
                     }
                     made.extend(decompose(
                         p,
                         id,
                         env,
                         (Lookup::default(), false),
-                        &mut seen,
+                        &mut joined,
                         &mut warnings,
                     )?);
                 }
@@ -600,11 +599,11 @@ pub(super) fn try_edit(
                     played: &played,
                     ..Lookup::default()
                 };
-                fill_contents(p, &made, env, at, &mut seen, &mut warnings);
+                fill_contents(p, &made, env, at, &mut joined, &mut warnings);
                 json!({ "clips": made, "warnings": warnings })
             }
             Request::Apply { commands, .. } => {
-                batch(p, pg, commands, env, playhead, dry_run, None)?
+                batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
             }
             Request::SpeakersSet {
                 person,

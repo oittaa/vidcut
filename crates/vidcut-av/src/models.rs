@@ -293,7 +293,6 @@ impl Fetch {
 
 pub(crate) fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
     let target = dir.join(&f.name);
-    std::fs::create_dir_all(target.parent().unwrap_or(dir))?;
     let had = target.is_file();
     let _held = vidcut_core::temp::lock(&target)?;
     if !had && target.is_file() {

@@ -9,7 +9,7 @@ use crate::decode::{Input, VideoReader, ffmpeg_rate};
 use crate::error::{Context, Error, Result};
 use crate::export::encode::{self, Availability, Pass, Passes, Upload, VideoEncoder};
 use crate::export::make::{Fitting, Maker};
-use crate::export::video::{Drawer, Handoff};
+use crate::export::video::{Drawer, Handoff, Sizes, VideoFrames};
 use crate::export::worker::{self, Inbox, Worker};
 use crate::ffmpeg::{self, encoder, ffi, format, frame};
 use crate::route::{Place, Went};
@@ -731,7 +731,7 @@ pub(crate) fn encode_plan(
     let mut made = Vec::with_capacity(plan.frames.max(0) as usize);
     let drawing = || -> Result<()> {
         let mut frames =
-            crate::export::video::VideoFrames::new(&plan.video, fps, w, h, pixel, plan.colors)
+            VideoFrames::new(&plan.video, fps, Sizes::whole((w, h)), pixel, plan.colors)
                 .encode_on(handoff)
                 .deferred_memory()
                 .with_timeline(plan.colors)

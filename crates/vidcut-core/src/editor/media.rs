@@ -314,10 +314,6 @@ pub(super) fn relink(
                 .ok_or_else(|| Error::not_found(format!("no media {id}")))
         })
         .collect::<Result<_>>()?;
-    let probe = |m: &Media, path: &Path| match (&m.sequence, &m.info.video) {
-        (Some(_), Some(v)) => env.probe_sequence(path, v.fps),
-        _ => env.probe(path),
-    };
     let (mut relinked, mut different, mut not_found) = (Vec::new(), Vec::new(), Vec::new());
     match (path, search.is_empty()) {
         (Some(path), true) => {
@@ -326,7 +322,7 @@ pub(super) fn relink(
                     "media.relink with a `path` takes one media id",
                 ));
             };
-            let probed = probe(m, path)?;
+            let probed = probed_as(env, m, path)?;
             let why = differs(m, &probed);
             relinked.push(json!({
                 "media": m.id, "path": probed.path, "same": why.is_none(), "why": why,
@@ -338,34 +334,16 @@ pub(super) fn relink(
             let names: HashSet<OsString> = targets.iter().filter_map(name).collect();
             let found = env.find_files(search, &names);
             for m in &targets {
-                let mut candidates = name(m)
-                    .and_then(|n| found.get(&n))
-                    .cloned()
-                    .unwrap_or_default();
-                candidates.sort_by_key(|c| std::cmp::Reverse(common_tail(&m.path, c)));
-                let mut first_difference = None;
-                let mut matched = None;
-                for c in candidates.iter().filter(|c| **c != m.path) {
-                    let Ok(probed) = probe(m, c) else { continue };
-                    match differs(m, &probed) {
-                        None => {
-                            matched = Some(probed);
-                            break;
-                        }
-                        Some(why) => {
-                            first_difference.get_or_insert((probed.path, why));
-                        }
-                    }
-                }
-                match (matched, first_difference) {
-                    (Some(probed), _) => {
+                let named = name(m).and_then(|n| found.get(&n));
+                match named.and_then(|paths| best_match(env, m, paths)) {
+                    Some((probed, None)) => {
                         relinked.push(json!({ "media": m.id, "path": probed.path, "same": true }));
                         replace_file(p, env, &m.id, probed, true, dry_run)?;
                     }
-                    (None, Some((path, why))) => {
-                        different.push(json!({ "media": m.id, "path": path, "why": why }));
+                    Some((probed, Some(why))) => {
+                        different.push(json!({ "media": m.id, "path": probed.path, "why": why }));
                     }
-                    (None, None) => not_found.push(json!({ "media": m.id, "name": m.name })),
+                    None => not_found.push(json!({ "media": m.id, "name": m.name })),
                 }
             }
         }
@@ -376,6 +354,33 @@ pub(super) fn relink(
         }
     }
     Ok(json!({ "relinked": relinked, "different": different, "not_found": not_found }))
+}
+
+fn probed_as(env: &dyn Env, m: &Media, path: &Path) -> Result<ProbedMedia> {
+    match (&m.sequence, &m.info.video) {
+        (Some(_), Some(v)) => env.probe_sequence(path, v.fps),
+        _ => env.probe(path),
+    }
+}
+
+pub(super) fn best_match(
+    env: &dyn Env,
+    m: &Media,
+    paths: &[PathBuf],
+) -> Option<(ProbedMedia, Option<String>)> {
+    let mut paths: Vec<&PathBuf> = paths.iter().filter(|c| **c != m.path).collect();
+    paths.sort_by_key(|c| std::cmp::Reverse(common_tail(&m.path, c)));
+    let mut other = None;
+    for path in paths {
+        let Ok(probed) = probed_as(env, m, path) else {
+            continue;
+        };
+        match differs(m, &probed) {
+            None => return Some((probed, None)),
+            why => other = other.or(Some((probed, why))),
+        }
+    }
+    other
 }
 
 pub(super) fn differs(m: &Media, probed: &ProbedMedia) -> Option<String> {

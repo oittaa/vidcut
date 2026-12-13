@@ -8,6 +8,7 @@ pub(crate) mod bicubic;
 pub(crate) mod buffers;
 pub mod burn;
 pub mod cancel;
+pub(crate) mod codes;
 pub mod color;
 pub(crate) mod compute;
 pub mod copies;

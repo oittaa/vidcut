@@ -589,42 +589,11 @@ impl Placement {
     }
 }
 
-pub fn taken(effects: &[Value], ours: bool) -> bool {
-    ours || placement(effects).is_some()
-}
-
-pub fn take(
-    effects: &[Value],
-    ours: Option<&Picture>,
-    origin: i64,
-) -> Result<(Vec<Value>, Option<Picture>), Vec<String>> {
-    let rest = || -> Vec<Value> { effects.iter().filter(|e| !is_placing(e)).cloned().collect() };
-    if let Some(p) = ours {
-        return Ok((rest(), Some(p.clone())));
-    }
-    let Some(read) = placement(effects) else {
-        return Ok((effects.to_vec(), None));
-    };
-    let placing = || -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for n in effects
-            .iter()
-            .filter(|e| is_placing(e))
-            .map(super::effects::name)
-        {
-            if !names.contains(&n) {
-                names.push(n);
-            }
-        }
-        names
-    };
-    let Some(picture) = read.with_keys(effects, origin) else {
-        return Err(placing());
-    };
-    match crate::ops::picture::checked(&picture) {
-        Ok(picture) => Ok((rest(), picture.map(crate::shared::Shared::into_inner))),
-        Err(_) => Err(placing()),
-    }
+pub fn take(effects: &mut Vec<Value>, origin: i64) -> Option<crate::shared::Shared<Picture>> {
+    let picture = placement(effects)?.with_keys(effects, origin)?;
+    let picture = crate::ops::picture::checked(&picture).ok()?;
+    effects.retain(|e| !is_placing(e));
+    picture
 }
 
 fn moved_at([x, y]: [f64; 2]) -> [f64; 2] {
@@ -1026,7 +995,7 @@ mod tests {
     }
 
     fn read(effects: &[Value]) -> Option<Picture> {
-        take(effects, None, 0).expect("read").1
+        take(&mut effects.to_vec(), 0).map(crate::shared::Shared::into_inner)
     }
 
     #[test]
@@ -1373,14 +1342,14 @@ mod tests {
             lens_correction_off: true,
             ..Picture::default()
         };
-        let written = effects(&p, 0, 10);
+        let mut written = effects(&p, 0, 10);
         let lens = written
             .iter()
             .find(|e| e["metadata"][EDITOR]["Effect Name"] == LENS)
             .expect("lens effect");
         assert_eq!(lens["metadata"][EDITOR]["Enabled"], false);
-        let (rest, imported) = take(&written, None, 10).expect("take");
-        assert!(rest.is_empty());
-        assert_eq!(imported, Some(p));
+        let imported = take(&mut written, 10);
+        assert!(written.is_empty());
+        assert_eq!(imported, Some(p.into()));
     }
 }

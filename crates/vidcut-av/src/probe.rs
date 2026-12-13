@@ -391,7 +391,7 @@ pub fn probe_sequence(
     exact: Rational,
 ) -> Result<MediaInfo> {
     let source = Input::Sequence {
-        pattern: pattern.to_path_buf(),
+        pattern: pattern.into(),
         first,
         rate: exact,
         raw: None,
@@ -572,7 +572,9 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
         return probe_braw_media(path);
     }
     let dng_file = match source {
-        Input::File { path, .. } if crate::decode::dng::is_dng_path(path) => Some(path.clone()),
+        Input::File { path, .. } if crate::decode::dng::is_dng_path(path) => {
+            Some(path.to_path_buf())
+        }
         Input::Sequence { pattern, first, .. } if crate::decode::dng::is_dng_path(pattern) => {
             first_sequence_file(pattern, *first)
         }

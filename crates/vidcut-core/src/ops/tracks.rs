@@ -575,7 +575,8 @@ mod tests {
         assert_eq!(a1.effects_order, EffectsOrder::EqDyFx);
         assert_eq!(a1.trim_db, -6.0);
         assert!(a1.polarity);
-        let b1 = &imported.buses.unwrap()[0];
+        let project = imported.project.unwrap();
+        let b1 = &project.buses()[0];
         assert_eq!(b1.effects_order, EffectsOrder::DyFxEq);
         assert!(!b1.effects_in);
         assert_eq!(b1.inserts.len(), 1);

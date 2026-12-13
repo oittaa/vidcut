@@ -9,6 +9,7 @@ use vidcut_core::request::{AutomationRow, Page};
 use vidcut_core::shortcuts::Action;
 
 use super::Layout;
+use super::board::{Item, Of, Spot, Stage};
 use super::geometry::{Hit, Rows, Scale};
 use crate::gui::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text};
 use crate::gui::theme;
@@ -16,7 +17,6 @@ use crate::gui::workspace::Workspace;
 
 const INSET: f32 = 8.0;
 const GRAB: f32 = 6.0;
-const DOT: f32 = 3.5;
 
 #[derive(Debug, Clone, Default)]
 pub struct AutomationView {
@@ -182,10 +182,14 @@ fn change_text(param: Param, d: f64) -> String {
 }
 
 fn shown_at(t: TrackView<'_>, param: Param, points: &[Point], frame: f64) -> f64 {
-    let mut a = vidcut_core::automation::Automation::default();
-    *a.points_mut(param) = points.to_vec();
-    a.at(param, frame)
+    vidcut_core::automation::line_at(points, param.ramp(), frame)
         .unwrap_or_else(|| value_at(t.head, param, frame))
+}
+
+struct PointsFrom {
+    param: Param,
+    points: Vec<Point>,
+    chosen: Vec<i64>,
 }
 
 fn edge_at(scale: &Scale, x: f32) -> i64 {
@@ -385,6 +389,7 @@ impl Workspace {
         rows: &Rows,
         scale: &Scale,
         p: &Project,
+        stage: &mut Stage<'_>,
     ) {
         for row in &rows.rows {
             let (Some(param), Some(t)) = (self.automation_row(&row.track), p.track(&row.track))
@@ -442,25 +447,34 @@ impl Workspace {
                 },
                 _ => 0,
             };
-            let chosen = self.automation.picked_on(&t.id, param);
-            for k in &points {
-                let at = point_pos(band, scale, param, k);
-                if !r.x_range().contains(at.x) {
-                    continue;
-                }
-                let picked = chosen.binary_search(&(k.frame - shift)).is_ok();
-                let fill = if picked {
-                    theme::colors().accent
-                } else {
-                    Color32::WHITE
+            let mut chosen = self.automation.picked_on(&t.id, param);
+            chosen.iter_mut().for_each(|frame| *frame += shift);
+            let spot = Spot {
+                painter,
+                tr: &row.rect,
+                scale,
+                trims: false,
+                flags: 0,
+            };
+            let same = |was: &PointsFrom| {
+                was.param == param && was.chosen == chosen && was.points == points
+            };
+            stage.items(spot, Of::Automation(t.clips.order().row()), same, || {
+                let dots = points.iter().map(|k| {
+                    let color = match chosen.binary_search(&k.frame) {
+                        Ok(_) => theme::colors().accent,
+                        Err(_) => Color32::WHITE,
+                    };
+                    Item::dot(k.frame, level(param, k.value), color)
+                });
+                let items = dots.collect();
+                let from = PointsFrom {
+                    param,
+                    points: points.clone(),
+                    chosen: chosen.clone(),
                 };
-                painter.circle(
-                    at,
-                    DOT,
-                    fill,
-                    Stroke::new(1.0, Color32::from_black_alpha(200)),
-                );
-            }
+                (from, items)
+            });
         }
     }
 

@@ -1,24 +1,37 @@
 mod gpu;
+mod items;
+mod marks;
 mod scene;
 mod waves;
 
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use eframe::egui::{self, Color32, Painter, Rect};
+use eframe::egui::layers::ShapeIdx;
+use eframe::egui::{self, Color32, Painter, Rect, Shape, TextureId};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
-use vidcut_core::model::{Clips, RowNo, TrackKind, TrackView};
+use vidcut_core::lru::Lru;
+use vidcut_core::model::{Clips, Order, RowNo, TrackKind, TrackView};
 use vidcut_core::ops::CLIP_COLORS;
 use vidcut_core::request::WaveformStyle;
 
+use super::details::Detail;
 use super::geometry::{Scale, TrackRect};
 use super::paint::Look;
 use crate::gui::theme;
-use gpu::Gpu;
+use crate::gui::tiles::Picture;
+use crate::themes::Theme;
+use gpu::{Gpu, Sheets};
+use items::List;
+use marks::{Frame, Mark, Sheet};
 use scene::{KINDS, NONE, Scene};
 use waves::Waves;
 
+pub use items::{Item, Keyed, Lane, Of};
+pub use marks::{Font, Run, Text, Texts};
 pub use scene::{Kind, Place, Shown};
 
 const PICTURES: u32 = 1;
@@ -37,9 +50,19 @@ const LINKED: u32 = 1 << 12;
 const TRIMS: u32 = 1 << 13;
 const PAIRED: u32 = 1 << 14;
 
+pub const COMPACT: u32 = 1;
+pub const SPEEDS: u32 = 1 << 1;
+pub const ELASTIC: u32 = 1 << 2;
+pub const VOLUMES: u32 = 1 << 3;
+const ITEM_TRIMS: u32 = 1 << 4;
+const ITEM_MARGIN: f64 = 12.0;
+const HATCH: f64 = 5.0;
+
 const TINTS: usize = 32;
-const SLOT: u64 = 256;
-const SLOTS: u64 = 64;
+const SLOT: usize = 256;
+const SLOTS: usize = 64;
+const MARKS: usize = 4096;
+const PAGES: usize = 32;
 
 const _: () = assert!(KINDS + CLIP_COLORS.len() <= TINTS);
 
@@ -59,6 +82,15 @@ struct RowUniform {
     hovered: u32,
     corner: f32,
 }
+
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Slot {
+    row: RowUniform,
+    spare: [u32; 48],
+}
+
+const _: () = assert!(size_of::<Slot>() == SLOT);
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -83,20 +115,23 @@ struct Style {
     tints: [Tint; TINTS],
 }
 
-struct Sheet {
-    buffer: wgpu::Buffer,
-    bound: Option<([u64; 2], wgpu::BindGroup)>,
-}
-
 struct Shared {
     gpu: Gpu,
-    pipeline: wgpu::RenderPipeline,
-    layouts: [wgpu::BindGroupLayout; 3],
+    clips: wgpu::RenderPipeline,
+    items: wgpu::RenderPipeline,
+    written: wgpu::RenderPipeline,
+    layouts: [wgpu::BindGroupLayout; 4],
     style: wgpu::Buffer,
     styled: Option<Style>,
-    sheets: Vec<Sheet>,
+    rows: Sheets<Slot>,
+    marks: Sheets<Mark>,
+    letters: Option<wgpu::BindGroup>,
+    texts: Texts,
+    frame: Frame,
+    renderer: Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
+    pages: Lru<TextureId, (wgpu::Texture, wgpu::BindGroup), PAGES>,
     waves: Waves,
-    slots: u64,
+    batch: Option<Batch>,
     pass: Option<u64>,
     used: u64,
 }
@@ -105,6 +140,7 @@ struct Shared {
 pub struct Board {
     shared: Option<Shared>,
     scenes: Vec<(usize, Scene)>,
+    theme: Option<Rc<Theme>>,
 }
 
 impl std::fmt::Debug for Board {
@@ -125,10 +161,53 @@ struct Draw {
     pipeline: wgpu::RenderPipeline,
     groups: [wgpu::BindGroup; 3],
     slot: u32,
-    clips: Range<u32>,
+    corners: u32,
+    shown: Range<u32>,
 }
 
-impl CallbackTrait for Draw {
+struct Batch {
+    painter: Painter,
+    at: ShapeIdx,
+    draws: Vec<([u32; 4], Draw)>,
+}
+
+struct Drawn(Vec<([u32; 4], Draw)>);
+
+impl Batch {
+    fn new(painter: &Painter) -> Self {
+        let screen = painter.ctx().viewport_rect();
+        let painter = painter.with_clip_rect(screen);
+        Self {
+            at: painter.add(Shape::Noop),
+            painter,
+            draws: Vec::new(),
+        }
+    }
+
+    fn joins(&self, painter: &Painter) -> bool {
+        let layer = painter.layer_id();
+        let last = |g: &egui::layers::GraphicLayers| {
+            (g.get(layer)).is_some_and(|l| l.next_idx() == ShapeIdx(self.at.0 + 1))
+        };
+        self.painter.layer_id() == layer && painter.ctx().graphics(last)
+    }
+
+    fn end(self) {
+        let screen = self.painter.clip_rect();
+        let drawn = egui_wgpu::Callback::new_paint_callback(screen, Drawn(self.draws));
+        self.painter.set(self.at, drawn);
+    }
+}
+
+fn scissor(painter: &Painter) -> [u32; 4] {
+    let ppp = painter.ctx().pixels_per_point();
+    let inside = painter.clip_rect().intersect(painter.ctx().viewport_rect());
+    let [x, y] = [inside.min.x, inside.min.y].map(|v| (v * ppp).round() as u32);
+    let [right, low] = [inside.max.x, inside.max.y].map(|v| (v * ppp).round() as u32);
+    [x, y, right.saturating_sub(x), low.saturating_sub(y)]
+}
+
+impl CallbackTrait for Drawn {
     fn paint(
         &self,
         info: egui::PaintCallbackInfo,
@@ -137,11 +216,28 @@ impl CallbackTrait for Draw {
     ) {
         let [w, h] = info.screen_size_px;
         pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.groups[0], &[self.slot * SLOT as u32]);
-        pass.set_bind_group(1, &self.groups[1], &[]);
-        pass.set_bind_group(2, &self.groups[2], &[]);
-        pass.draw(0..6, self.clips.clone());
+        let mut last: Option<&([u32; 4], Draw)> = None;
+        for now in &self.0 {
+            let (area, draw) = now;
+            let was = last.map(|(_, draw)| draw);
+            if last.is_none_or(|(was, _)| was != area) {
+                let [x, y] = [area[0].min(w), area[1].min(h)];
+                pass.set_scissor_rect(x, y, area[2].min(w - x), area[3].min(h - y));
+            }
+            if was.is_none_or(|d| d.pipeline != draw.pipeline) {
+                pass.set_pipeline(&draw.pipeline);
+            }
+            if was.is_none_or(|d| (&d.groups[0], d.slot) != (&draw.groups[0], draw.slot)) {
+                pass.set_bind_group(0, &draw.groups[0], &[draw.slot * SLOT as u32]);
+            }
+            for at in 1..3 {
+                if was.is_none_or(|d| d.groups[at] != draw.groups[at]) {
+                    pass.set_bind_group(at as u32, &draw.groups[at], &[]);
+                }
+            }
+            pass.draw(0..draw.corners, draw.shown.clone());
+            last = Some(now);
+        }
     }
 }
 
@@ -245,7 +341,14 @@ impl Shared {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("timeline"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("board.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("board.wgsl"),
+                        include_str!("items.wgsl"),
+                        include_str!("marks.wgsl")
+                    )
+                    .into(),
+                ),
             });
         let layouts = [
             layout(
@@ -259,15 +362,18 @@ impl Shared {
             ),
             layout(&gpu, "timeline clips", &[], 4),
             layout(&gpu, "timeline places", &[], 1),
+            layout(&gpu, "timeline marks", &[], 2),
         ];
-        let held = layouts.each_ref().map(Some);
-        let pipeline_layout = gpu
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let frame = Frame::new(&gpu);
+        let joined = |held: [&wgpu::BindGroupLayout; 3]| {
+            (gpu.device).create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("timeline"),
-                bind_group_layouts: &held,
+                bind_group_layouts: &held.map(Some),
                 ..Default::default()
-            });
+            })
+        };
+        let placed = joined([&layouts[0], &layouts[1], &layouts[2]]);
+        let written = joined([&layouts[0], &frame.layout, &layouts[3]]);
         let blend = |src, dst| wgpu::BlendComponent {
             src_factor: src,
             dst_factor: dst,
@@ -275,14 +381,13 @@ impl Shared {
         };
         use wgpu::BlendFactor::{One, OneMinusDstAlpha, OneMinusSrcAlpha};
         let srgb = f64::from(u8::from(render.target_format.is_srgb()));
-        let pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |layout: &wgpu::PipelineLayout, vertex: &str, fragment: &str| {
+            let made = wgpu::RenderPipelineDescriptor {
                 label: Some("timeline"),
-                layout: Some(&pipeline_layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs"),
+                    entry_point: Some(vertex),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
@@ -291,7 +396,7 @@ impl Shared {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs"),
+                    entry_point: Some(fragment),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         constants: &[("SRGB", srgb)],
                         ..Default::default()
@@ -307,16 +412,26 @@ impl Shared {
                 }),
                 multiview_mask: None,
                 cache: None,
-            });
+            };
+            gpu.device.create_render_pipeline(&made)
+        };
         Self {
             style: uniform(&gpu, size_of::<Style>() as u64),
             waves: Waves::new(&gpu),
+            clips: pipeline(&placed, "vs", "fs"),
+            items: pipeline(&placed, "vs_item", "fs_item"),
+            written: pipeline(&written, "vs_mark", "fs_mark"),
+            rows: Sheets::new("timeline rows", wgpu::BufferUsages::UNIFORM, SLOTS),
+            marks: Sheets::new("timeline marks", wgpu::BufferUsages::STORAGE, MARKS),
+            letters: None,
+            texts: Texts::new(&gpu),
+            frame,
+            renderer: render.renderer.clone(),
+            pages: Lru::new(),
             gpu,
-            pipeline,
             layouts,
             styled: None,
-            sheets: Vec::new(),
-            slots: 0,
+            batch: None,
             pass: None,
             used: 0,
         }
@@ -326,9 +441,11 @@ impl Shared {
         let pass = ctx.cumulative_pass_nr();
         if self.pass != Some(pass) {
             self.pass = Some(pass);
-            self.slots = 0;
+            self.rows.begin();
+            self.marks.begin();
             self.used += 1;
             self.waves.begin();
+            self.write_letters(ctx);
         }
         let style = Style::of(style);
         if self.styled != Some(style) {
@@ -337,18 +454,23 @@ impl Shared {
         }
     }
 
-    fn write_row(&mut self, row: &RowUniform) -> (wgpu::BindGroup, u32) {
-        let (sheet, slot) = ((self.slots / SLOTS) as usize, self.slots % SLOTS);
-        self.slots += 1;
-        if sheet == self.sheets.len() {
-            self.sheets.push(Sheet {
-                buffer: uniform(&self.gpu, SLOT * SLOTS),
-                bound: None,
-            });
+    fn write_letters(&mut self, ctx: &egui::Context) {
+        let begun = |sheet: &mut Sheet| (sheet.begin(ctx), sheet.bound());
+        let held = ctx.with_plugin(begun).or_else(|| {
+            ctx.add_plugin(Sheet::new(self.frame.clone()));
+            ctx.with_plugin(begun)
+        });
+        if let Some((cleared, letters)) = held {
+            self.letters = letters;
+            self.texts.begin(ctx.pixels_per_point(), cleared);
         }
+    }
+
+    fn write_row(&mut self, row: RowUniform) -> (wgpu::BindGroup, u32) {
+        let spare = [0; 48];
+        let (sheet, slot) = self.rows.add(&self.gpu, &[Slot { row, spare }]);
         let made = [self.waves.spots.made(), self.waves.words.made()];
-        let sheet = &mut self.sheets[sheet];
-        (self.gpu.queue).write_buffer(&sheet.buffer, slot * SLOT, bytemuck::bytes_of(row));
+        let sheet = &mut self.rows.sheets[sheet];
         if sheet.bound.as_ref().is_none_or(|(at, _)| *at != made) {
             let one = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                 buffer: &sheet.buffer,
@@ -366,13 +488,107 @@ impl Shared {
         let (_, bound) = sheet.bound.as_ref().expect("bound above");
         (bound.clone(), slot as u32)
     }
+
+    fn page(&mut self, id: TextureId) -> Option<wgpu::BindGroup> {
+        let renderer = self.renderer.read();
+        let texture = renderer.texture(&id)?.texture.as_ref()?;
+        if let Some((held, bound)) = self.pages.get(&id)
+            && held == texture
+        {
+            return Some(bound.clone());
+        }
+        let bound = self.frame.bound(texture);
+        self.pages.insert(id, (texture.clone(), bound.clone()));
+        Some(bound)
+    }
+
+    fn write_pictures(&mut self, painter: &Painter, mut pictures: Vec<(TextureId, Mark)>) {
+        pictures.sort_by_key(|x| x.0);
+        for paged in pictures.chunk_by(|a, b| a.0 == b.0) {
+            let Some(page) = self.page(paged[0].0) else {
+                painter.ctx().request_repaint();
+                continue;
+            };
+            let marks: Vec<Mark> = paged.iter().map(|x| x.1).collect();
+            self.write_marks(painter, &page, &marks);
+        }
+    }
+
+    fn write_marks(&mut self, painter: &Painter, sheet_of: &wgpu::BindGroup, marks: &[Mark]) {
+        if marks.is_empty() {
+            return;
+        }
+        self.texts.send(&self.gpu);
+        let (rows, slot) = self.write_row(RowUniform::plain(painter));
+        let made = self.texts.store.made();
+        let mut left = marks;
+        while !left.is_empty() {
+            let (now, later) = left.split_at(self.marks.room().min(left.len()));
+            let (sheet, first) = self.marks.add(&self.gpu, now);
+            let sheet = &mut self.marks.sheets[sheet];
+            if sheet.bound.as_ref().is_none_or(|(at, _)| at[0] != made) {
+                let held = [sheet.buffer.as_entire_binding(), self.texts.store.binding()];
+                sheet.bound = Some(([made, 0], group(&self.gpu, &self.layouts[3], &held)));
+            }
+            let (_, written) = sheet.bound.as_ref().expect("bound above");
+            let most = now.iter().map(|m| m.letters).max().unwrap_or(0);
+            let draw = Draw {
+                pipeline: self.written.clone(),
+                groups: [rows.clone(), sheet_of.clone(), written.clone()],
+                slot,
+                corners: 6 * (most + 1),
+                shown: first as u32..(first + now.len()) as u32,
+            };
+            self.draw(painter, draw);
+            left = later;
+        }
+    }
+
+    fn draw(&mut self, painter: &Painter, draw: Draw) {
+        if !self.batch.as_ref().is_some_and(|b| b.joins(painter)) {
+            self.end_batch();
+        }
+        let batch = self.batch.get_or_insert_with(|| Batch::new(painter));
+        batch.draws.push((scissor(painter), draw));
+    }
+
+    fn end_batch(&mut self) {
+        if let Some(batch) = self.batch.take() {
+            batch.end();
+        }
+    }
+
+    fn send(&mut self) {
+        self.end_batch();
+        self.rows.send(&self.gpu);
+        self.marks.send(&self.gpu);
+    }
+
+    fn clips_of(&self, scene: &mut Scene) -> wgpu::BindGroup {
+        let stores = [
+            (scene.look_store.made(), scene.look_store.binding()),
+            (scene.mark_store.made(), scene.mark_store.binding()),
+            (scene.voice_store.made(), scene.voice_store.binding()),
+            (scene.path_store.made(), scene.path_store.binding()),
+        ];
+        let made = stores.each_ref().map(|(made, _)| *made);
+        if let Some((at, bound)) = &scene.bound
+            && *at == made
+        {
+            return bound.clone();
+        }
+        let held = stores.map(|(_, binding)| binding);
+        let bound = group(&self.gpu, &self.layouts[1], &held);
+        scene.bound = Some((made, bound.clone()));
+        bound
+    }
 }
 
 impl Board {
     pub fn on(render: &RenderState) -> Self {
         Self {
             shared: Some(Shared::new(render)),
-            scenes: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -388,6 +604,11 @@ impl Board {
         let shared = self.shared.as_mut()?;
         shared.begin(ctx, style);
         let used = shared.used;
+        let theme = theme::current();
+        if !(self.theme.as_ref()).is_some_and(|t| Rc::ptr_eq(t, &theme)) {
+            self.scenes.iter_mut().for_each(|(_, s)| s.lists.clear());
+            self.theme = Some(theme);
+        }
         self.scenes.retain(|(_, scene)| scene.used + 600 > used);
         let at = match self.scenes.iter().position(|(k, _)| *k == key) {
             Some(at) => at,
@@ -402,6 +623,7 @@ impl Board {
             scene.prune();
         }
         scene.show(&shared.gpu, &shared.waves, shown);
+        scene.reads(shared.texts.edition);
         Some(Stage {
             shared,
             scene,
@@ -422,13 +644,92 @@ pub struct Spread<'a> {
     pub hovered: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+pub struct Spot<'a> {
+    pub painter: &'a Painter,
+    pub tr: &'a TrackRect,
+    pub scale: &'a Scale,
+    pub trims: bool,
+    pub flags: u32,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct How {
     pub merged: bool,
     pub linked: bool,
 }
 
+pub struct Pen<'a> {
+    pub texts: &'a mut Texts,
+    pictures: Vec<(TextureId, Mark)>,
+    marks: Vec<Mark>,
+    ctx: &'a egui::Context,
+    pub ppp: f32,
+}
+
+impl Pen<'_> {
+    pub fn whole(&mut self, text: &Text) -> Run {
+        self.cut(text, usize::MAX)
+    }
+
+    pub fn cut(&mut self, text: &Text, most: usize) -> Run {
+        self.texts.cut(self.ctx, text, most)
+    }
+
+    pub fn picture(&mut self, own: Rect, area: Rect, picture: &Picture, tint: Color32) {
+        let mark = Mark::new(own, self.ppp).shows(picture, area, tint, self.ppp);
+        self.pictures.push((picture.texture, mark));
+    }
+
+    pub fn fill(&mut self, own: Rect, area: Rect, round: f32, fill: Color32) {
+        let mark = Mark::new(own, self.ppp);
+        (self.marks).push(mark.filled(area, round, fill, self.ppp));
+    }
+
+    pub fn write(&mut self, own: Rect, run: Run, at: egui::Pos2, ink: Color32) {
+        let mark = Mark::new(own, self.ppp);
+        self.marks.push(mark.reads(run, at, ink, self.ppp));
+    }
+
+    pub fn tag(
+        &mut self,
+        own: Rect,
+        (area, round, fill): (Rect, f32, Color32),
+        (run, at, ink): (Run, egui::Pos2, Color32),
+    ) {
+        let mark = Mark::new(own, self.ppp).filled(area, round, fill, self.ppp);
+        self.marks.push(mark.reads(run, at, ink, self.ppp));
+    }
+}
+
+impl Drop for Stage<'_> {
+    fn drop(&mut self) {
+        self.shared.send();
+    }
+}
+
 impl Stage<'_> {
+    pub fn detail(&mut self, no: usize, make: impl FnOnce(&mut Texts) -> Detail) -> Rc<Detail> {
+        self.scene.detail(no, || make(&mut self.shared.texts))
+    }
+
+    pub fn written(&mut self, painter: &Painter, draw: impl FnOnce(&mut Pen<'_>)) {
+        let ctx = painter.ctx();
+        let mut pen = Pen {
+            texts: &mut self.shared.texts,
+            pictures: Vec::new(),
+            marks: Vec::new(),
+            ctx,
+            ppp: ctx.pixels_per_point(),
+        };
+        draw(&mut pen);
+        let (pictures, marks) = (pen.pictures, pen.marks);
+        self.shared.write_pictures(painter, pictures);
+        if let Some(letters) = self.shared.letters.clone() {
+            self.shared.write_marks(painter, &letters, &marks);
+        }
+    }
+
     pub fn clips(&mut self, at: Spread<'_>, t: TrackView<'_>, row: Clips<'_>, how: How) {
         let order = row.order();
         self.scene.row(&self.shared.gpu, t, order, Kind::Clips);
@@ -516,11 +817,6 @@ impl Stage<'_> {
             }
         }
         scene.send(&shared.gpu);
-        let ctx = at.painter.ctx();
-        let ppp = ctx.pixels_per_point();
-        let screen = ctx.input(|i| i.viewport_rect().size()) * ppp;
-        let r = at.tr.rect;
-        let corner = f32::from(theme::clip_corners().nw);
         let flags = [
             (pictures, PICTURES),
             (look.waveforms, WAVES),
@@ -538,15 +834,7 @@ impl Stage<'_> {
             (trims, TRIMS),
             (self.paired && t.kind == TrackKind::Video, PAIRED),
         ];
-        let base = a.clamp(i64::from(i32::MIN / 2), i64::from(i32::MAX / 2));
         let uniform = RowUniform {
-            area: [r.left(), r.top(), r.right(), r.bottom()].map(|v| v * ppp),
-            screen: [screen.x.round(), screen.y.round()],
-            audio_top: at.tr.audio_top * ppp,
-            ppp,
-            base: base as i32,
-            base_x: ((at.scale.origin + base as f64 * at.scale.ppf) * f64::from(ppp)) as f32,
-            ppf: (at.scale.ppf * f64::from(ppp)) as f32,
             zoom: look.wave.zoom,
             flags: flags.iter().filter(|f| f.0).fold(0, |all, f| all | f.1),
             lanes: match look.lanes {
@@ -554,29 +842,11 @@ impl Stage<'_> {
                 false => 0,
             },
             hovered: at.hovered.map_or(NONE, |id| scene.media_no(id)),
-            corner: match corner {
-                0.0 => 0.0,
-                r => (r + 0.4) * ppp,
-            },
+            ..RowUniform::of(at.painter, at.tr, at.scale, a)
         };
-        let (rows, slot) = shared.write_row(&uniform);
+        let (rows, slot) = shared.write_row(uniform);
+        let clips = shared.clips_of(scene);
         let gpu = &shared.gpu;
-        let made = [
-            scene.look_store.made(),
-            scene.mark_store.made(),
-            scene.voice_store.made(),
-            scene.path_store.made(),
-        ];
-        if scene.bound.as_ref().is_none_or(|(at, _)| *at != made) {
-            let held = [
-                scene.look_store.binding(),
-                scene.mark_store.binding(),
-                scene.voice_store.binding(),
-                scene.path_store.binding(),
-            ];
-            scene.bound = Some((made, group(gpu, &shared.layouts[1], &held)));
-        }
-        let (_, clips) = scene.bound.as_ref().expect("bound above");
         let row = scene.rows.get_mut(&key).expect("found above");
         let made = row.store.made();
         if row.bound.as_ref().is_none_or(|(at, _)| *at != made) {
@@ -589,13 +859,132 @@ impl Stage<'_> {
             _ => shown,
         };
         let draw = Draw {
-            pipeline: shared.pipeline.clone(),
-            groups: [rows, clips.clone(), places.clone()],
+            pipeline: shared.clips.clone(),
+            groups: [rows, clips, places.clone()],
             slot,
-            clips: part.start as u32..part.end as u32,
+            corners: 6,
+            shown: part.start as u32..part.end as u32,
         };
-        let area = Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::ZERO + screen / ppp);
-        (at.painter).add(egui_wgpu::Callback::new_paint_callback(area, draw));
+        shared.draw(at.painter, draw);
+    }
+
+    pub fn version(&self) -> u64 {
+        self.scene.version
+    }
+
+    pub fn edition(&self, row: &Order) -> u64 {
+        self.scene.edition(row.row())
+    }
+
+    pub fn items<S: 'static>(
+        &mut self,
+        at: Spot<'_>,
+        of: Of,
+        same: impl FnOnce(&S) -> bool,
+        make: impl FnOnce() -> (S, Vec<Item>),
+    ) -> &S {
+        self.keep(&of, same, make);
+        self.draw_items(at, &of);
+        self.scene.lists[&of].from().expect("kept above")
+    }
+
+    fn keep<S: 'static>(
+        &mut self,
+        of: &Of,
+        same: impl FnOnce(&S) -> bool,
+        make: impl FnOnce() -> (S, Vec<Item>),
+    ) {
+        let (gpu, scene) = (&self.shared.gpu, &mut *self.scene);
+        let used = scene.used;
+        let list = scene.lists.entry(of.clone());
+        let list = list.or_insert_with(|| List::new(gpu));
+        list.used = used;
+        if !list.from().is_some_and(same) {
+            profiling::scope!("timeline_items");
+            let (from, items) = make();
+            list.fill(gpu, from, items);
+        }
+    }
+
+    fn draw_items(&mut self, at: Spot<'_>, of: &Of) {
+        let (shared, scene) = (&mut *self.shared, &mut *self.scene);
+        let clip = at.painter.clip_rect();
+        if !clip.is_positive() || !at.tr.rect.is_positive() {
+            return;
+        }
+        let list = &scene.lists[of];
+        let (a, b) = at.scale.visible(clip.left(), clip.right());
+        let margin = (ITEM_MARGIN / at.scale.ppf).ceil() as i64 + 1;
+        let shown = list.range((a.saturating_sub(margin), b.saturating_add(margin)));
+        if shown.is_empty() {
+            return;
+        }
+        let trims = if at.trims && self.trims {
+            ITEM_TRIMS
+        } else {
+            0
+        };
+        let uniform = RowUniform {
+            zoom: at.scale.origin.rem_euclid(HATCH) as f32,
+            flags: at.flags | trims,
+            ..RowUniform::of(at.painter, at.tr, at.scale, a)
+        };
+        let (rows, slot) = shared.write_row(uniform);
+        let clips = shared.clips_of(scene);
+        let list = scene.lists.get_mut(of).expect("kept above");
+        let made = list.store.made();
+        if list.bound.as_ref().is_none_or(|(at, _)| *at != made) {
+            let held = [list.store.binding()];
+            let bound = group(&shared.gpu, &shared.layouts[2], &held);
+            list.bound = Some((made, bound));
+        }
+        let (_, items) = list.bound.as_ref().expect("bound above");
+        let draw = Draw {
+            pipeline: shared.items.clone(),
+            groups: [rows, clips, items.clone()],
+            slot,
+            corners: 6,
+            shown: shown.start as u32..shown.end as u32,
+        };
+        shared.draw(at.painter, draw);
+    }
+}
+
+impl RowUniform {
+    fn plain(painter: &Painter) -> Self {
+        let ctx = painter.ctx();
+        let ppp = ctx.pixels_per_point();
+        let screen = ctx.input(|i| i.viewport_rect().size()) * ppp;
+        Self {
+            screen: [screen.x.round(), screen.y.round()],
+            ppp,
+            ..Self::zeroed()
+        }
+    }
+
+    fn of(painter: &Painter, tr: &TrackRect, scale: &Scale, first: i64) -> Self {
+        let ctx = painter.ctx();
+        let ppp = ctx.pixels_per_point();
+        let screen = ctx.input(|i| i.viewport_rect().size()) * ppp;
+        let r = tr.rect;
+        let base = first.clamp(i64::from(i32::MIN / 2), i64::from(i32::MAX / 2));
+        Self {
+            area: [r.left(), r.top(), r.right(), r.bottom()].map(|v| v * ppp),
+            screen: [screen.x.round(), screen.y.round()],
+            audio_top: tr.audio_top * ppp,
+            ppp,
+            base: base as i32,
+            base_x: ((scale.origin + base as f64 * scale.ppf) * f64::from(ppp)) as f32,
+            ppf: (scale.ppf * f64::from(ppp)) as f32,
+            zoom: 1.0,
+            flags: 0,
+            lanes: 0,
+            hovered: NONE,
+            corner: match f32::from(theme::clip_corners().nw) {
+                0.0 => 0.0,
+                r => (r + 0.4) * ppp,
+            },
+        }
     }
 }
 
