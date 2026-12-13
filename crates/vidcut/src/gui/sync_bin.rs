@@ -9,7 +9,6 @@ use vidcut_core::request::ViewerMode;
 use vidcut_core::time::{Rational, rescale};
 
 use super::export::Ask;
-use super::pool::FULL;
 use super::theme;
 use super::timeline::paint::wave_columns;
 use super::title_browser::LeftTab;
@@ -455,7 +454,7 @@ impl Workspace {
             let tile = Rect::from_min_size(pos2(left, strip.top()), vec2(wide, strip.height()));
             let source = rescale(film.head + frame, film.fps, p.fps());
             if let Some(shown) = self.pool_picture(ui.ctx(), m, source, tile.height(), step) {
-                clipped.image(shown, tile, FULL, Color32::WHITE);
+                shown.paint(&clipped, tile, Color32::WHITE);
             }
             frame += step;
         }

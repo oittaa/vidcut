@@ -966,13 +966,26 @@ pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
         .flat_map(TrackView::every_clip);
     let (mut long, mut short) = (Vec::new(), Vec::new());
     for c in clips {
-        if c.duration > boring {
-            long.push(c);
-        } else if c.duration < jump {
-            short.push(c);
+        match shot(c, boring, jump) {
+            Some(Shot::Long) => long.push(c),
+            Some(Shot::Short) => short.push(c),
+            None => {}
         }
     }
     (long, short)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shot {
+    Long,
+    Short,
+}
+
+pub fn shot(c: &Clip, boring: i64, jump: i64) -> Option<Shot> {
+    if c.duration > boring {
+        return Some(Shot::Long);
+    }
+    (c.duration < jump).then_some(Shot::Short)
 }
 
 #[cfg(test)]

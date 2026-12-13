@@ -222,7 +222,7 @@ pub(super) fn listed_vec<T: serde::Serialize + PartialEq>(
 
 pub(super) fn tracks_markers_change(
     tracks: (&mut Tracks, &mut Tracks),
-    markers: (&mut Vec<Marker>, &mut Vec<Marker>),
+    markers: (&mut SharedVec<Marker>, &mut SharedVec<Marker>),
     subtitles: Option<(&mut SharedVec<SubtitleTrack>, &mut SharedVec<SubtitleTrack>)>,
     rest: Option<Change>,
     skip_empty_tracks: bool,
@@ -572,7 +572,7 @@ pub(super) fn undo_step(
 
 pub(super) fn tracks_markers_step(
     tracks: &mut Tracks,
-    markers: &mut Vec<Marker>,
+    markers: &mut SharedVec<Marker>,
     mut subtitles: Option<&mut SharedVec<SubtitleTrack>>,
     lists: &[(&str, &Change)],
     forward: bool,

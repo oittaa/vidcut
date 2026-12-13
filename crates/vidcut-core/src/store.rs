@@ -1380,7 +1380,7 @@ fn load_project_from_conn(
                 offline_ref: tr.offline_ref.into_owned(),
                 tracks: tracks.into(),
                 marks: tr.marks.into_owned(),
-                markers: tr.markers.into_owned(),
+                markers: tr.markers.into_owned().into(),
                 subtitles: subtitles.into(),
             });
         }
@@ -1414,7 +1414,7 @@ fn load_project_from_conn(
                 frames: kr.frames,
                 tracks: tracks.into(),
                 marks: kr.marks.into_owned(),
-                markers: kr.markers.into_owned(),
+                markers: kr.markers.into_owned().into(),
                 kept_otio: kr.kept_otio.into_owned(),
                 multicam: kr.multicam,
                 multicam_audio: kr.multicam_audio,
@@ -1434,7 +1434,7 @@ fn load_project_from_conn(
         compound_path: meta.compound_path.into_owned(),
         marks: Marks::default(),
         tape_marks: meta.tape_marks.into_owned(),
-        markers: Vec::new(),
+        markers: SharedVec::new(),
         subtitles: SharedVec::new(),
         timelines: timelines.into(),
         recent: meta.recent.into_owned(),

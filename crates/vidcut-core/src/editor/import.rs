@@ -416,7 +416,7 @@ pub(super) fn register_imported_compound(
         frames,
         tracks: crate::model::Tracks::default(),
         marks: Marks::default(),
-        markers,
+        markers: markers.into(),
         kept_otio: Some(ic.stack.clone()),
         multicam: ic.angle.is_some(),
         multicam_audio: ic.multicam_audio,

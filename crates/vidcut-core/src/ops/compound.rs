@@ -481,7 +481,7 @@ fn build(
         frames,
         tracks: whole,
         marks: Marks::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         kept_otio: None,
         multicam: false,
         multicam_audio: Default::default(),
@@ -1323,8 +1323,8 @@ fn prepare_open_tracks(
     p: &mut Project,
     skip_compound: &str,
     raw_tracks: Vec<Track>,
-    raw_markers: Vec<Marker>,
-) -> (Vec<Track>, Vec<Marker>) {
+    raw_markers: SharedVec<Marker>,
+) -> (Vec<Track>, SharedVec<Marker>) {
     let (mut used_clips, mut used_transitions, mut used_markers) =
         (HashSet::new(), HashSet::new(), HashSet::new());
     collect_ids(

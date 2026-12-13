@@ -218,7 +218,7 @@ pub struct Compound {
     pub marks: Marks,
     /// Timeline markers inside the compound clip. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub markers: Vec<Marker>,
+    pub markers: SharedVec<Marker>,
     /// Preserved OTIO `Stack` from an imported file (foreign metadata, or
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]

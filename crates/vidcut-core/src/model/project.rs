@@ -28,7 +28,7 @@ pub struct Project {
     pub compound_path: Vec<OpenCompound>,
     pub marks: Marks,
     pub tape_marks: TapeMarks,
-    pub markers: Vec<Marker>,
+    pub markers: SharedVec<Marker>,
     pub subtitles: SharedVec<SubtitleTrack>,
     pub timelines: SharedVec<Timeline>,
     pub recent: Vec<String>,
@@ -205,7 +205,7 @@ impl From<ProjectFile> for Project {
             compound_path: f.compound_path,
             marks: Marks::default(),
             tape_marks: f.tape_marks,
-            markers: Vec::new(),
+            markers: SharedVec::new(),
             subtitles: SharedVec::new(),
             timelines: f.timelines.into(),
             recent: f.recent,
@@ -283,7 +283,7 @@ pub struct Timeline {
     #[serde(default)]
     pub marks: Marks,
     #[serde(default)]
-    pub markers: Vec<Marker>,
+    pub markers: SharedVec<Marker>,
     /// Subtitle tracks `S1…`, from the one nearest the video up.
     #[serde(default)]
     pub subtitles: SharedVec<SubtitleTrack>,
@@ -1132,7 +1132,7 @@ impl Project {
             compound_path: Vec::new(),
             marks: Marks::default(),
             tape_marks: TapeMarks::default(),
-            markers: Vec::new(),
+            markers: SharedVec::new(),
             subtitles: SharedVec::new(),
             timelines: SharedVec::new(),
             recent: Vec::new(),
@@ -1418,7 +1418,7 @@ impl Project {
             (
                 Self::fresh_tracks(),
                 Marks::default(),
-                Vec::new(),
+                SharedVec::new(),
                 SharedVec::new(),
             )
         });
@@ -1541,7 +1541,7 @@ impl Project {
             offline_ref: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
-            markers: Vec::new(),
+            markers: SharedVec::new(),
             subtitles: SharedVec::new(),
         }
     }

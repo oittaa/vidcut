@@ -467,7 +467,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             frames,
             tracks: Tracks::default(),
             marks: Default::default(),
-            markers: Vec::new(),
+            markers: Default::default(),
             kept_otio: None,
             multicam: false,
             multicam_audio: Default::default(),
