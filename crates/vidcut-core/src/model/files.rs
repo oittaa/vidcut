@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Files {
+pub(crate) enum Files {
     Held,
     Played,
 }
@@ -90,8 +90,16 @@ impl<'a> Walk<'a> {
 }
 
 impl Project {
+    pub(crate) fn files_for<'a>(
+        &'a self,
+        files: Files,
+        clips: impl IntoIterator<Item = &'a Clip>,
+    ) -> Vec<&'a str> {
+        Walk::over(self, files, clips).found
+    }
+
     pub fn files_held<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a str> {
-        Walk::over(self, Files::Held, clips).found
+        self.files_for(Files::Held, clips)
     }
 
     pub fn compounds_held<'a>(
@@ -102,7 +110,7 @@ impl Project {
     }
 
     pub fn files_played<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a str> {
-        Walk::over(self, Files::Played, clips).found
+        self.files_for(Files::Played, clips)
     }
 
     pub fn compound_files<'a>(&'a self, k: &'a Compound) -> Vec<&'a str> {

@@ -387,11 +387,7 @@ pub fn timeline(
     let ids = otio::used_media(p, span);
     let (items, absent) = match format {
         TimelineFormat::Otio => (Vec::new(), Vec::new()),
-        TimelineFormat::Bundle(_) => {
-            let playing = p.tracks.iter().flat_map(TrackView::playing);
-            let played = p.files_played(playing.filter(|c| otio::exported(c, a, b)));
-            bundle::plan(p, &ids, &played)?
-        }
+        TimelineFormat::Bundle(_) => bundle::plan(p, &ids, &otio::played_media(p, span))?,
     };
     let names: HashMap<String, String> = items
         .iter()

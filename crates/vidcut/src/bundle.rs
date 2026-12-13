@@ -97,7 +97,7 @@ fn unique(taken: &mut Vec<String>, name: &str) -> String {
     }
 }
 
-pub fn plan(p: &Project, ids: &[String], played: &[&str]) -> Result<(Vec<Item>, Vec<PathBuf>)> {
+pub fn plan(p: &Project, ids: &[String], played: &[String]) -> Result<(Vec<Item>, Vec<PathBuf>)> {
     let mut taken = Vec::new();
     let mut items = Vec::new();
     let (mut missing, mut left_out) = (Vec::new(), Vec::new());
@@ -160,7 +160,7 @@ pub fn plan(p: &Project, ids: &[String], played: &[&str]) -> Result<(Vec<Item>, 
         }
         match absent {
             None => items.push(item),
-            Some(path) if played.contains(&id.as_str()) => missing.push(path),
+            Some(path) if played.contains(id) => missing.push(path),
             Some(path) => left_out.push(path),
         }
     }
@@ -669,7 +669,7 @@ mod tests {
         let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
             &["m1".into()],
-            &["m1"],
+            &["m1".into()],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/_._evil_1.png");
@@ -689,7 +689,7 @@ mod tests {
         let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
             &["m1".into()],
-            &["m1"],
+            &["m1".into()],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/frame_0001.png");
@@ -700,7 +700,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1"]).unwrap();
+        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1".into()]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(
@@ -824,7 +824,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1"]).unwrap();
+        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1".into()]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(

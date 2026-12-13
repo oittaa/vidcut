@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -16,7 +17,8 @@ use crate::time::{Rational, TimeSpec, rescale};
 use crate::validate;
 
 use super::media::{
-    PoolFiles, add_media, adopt_size, first_video_sets_format, set_drop_frame, still_secs,
+    PoolFiles, add_media, adopt_size, best_match, first_video_sets_format, replace_file,
+    set_drop_frame, still_secs,
 };
 use super::resolve::{ctx, resolve};
 use super::*;
@@ -342,6 +344,7 @@ pub(super) struct Joined<'a> {
     clips: HashMap<String, String>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
+    others: Vec<(String, String)>,
 }
 
 impl<'a> Joined<'a> {
@@ -358,14 +361,23 @@ impl<'a> Joined<'a> {
             ..Self::default()
         };
         let mut files = PoolFiles::of(p);
+        let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
+        let names: HashSet<OsString> = (from.media.iter())
+            .filter(|m| wanted.contains(m.id.as_str()) && !env.present(m))
+            .filter_map(name)
+            .collect();
+        let named = match names.is_empty() {
+            true => HashMap::new(),
+            false => env.find_files(dirs, &names),
+        };
         for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
             let matte = (m.matte.as_ref()).map(|x| crate::model::Matte {
                 of: x.of.as_ref().and_then(|of| joined.media.get(of).cloned()),
             });
             let near = (!env.present(m))
-                .then(|| env.find_file(dirs, m.path.file_name()?).into_iter().next())
+                .then(|| best_match(env, m, named.get(&name(m)?)?))
                 .flatten();
-            let path = near.unwrap_or_else(|| m.path.clone());
+            let path = (near.as_ref()).map_or_else(|| m.path.clone(), |(x, _)| x.path.clone());
             let same = match m.subclip {
                 Some(s) => p
                     .media
@@ -385,7 +397,7 @@ impl<'a> Joined<'a> {
                 }
                 None => {
                     let bin = joined.bin_for(p, &m.bin);
-                    first_video_sets_format(p, &m.info);
+                    first_video_sets_format(p, near.as_ref().map_or(&m.info, |(x, _)| &x.info));
                     let id = p.alloc_media_id();
                     let markers = (m.markers.iter())
                         .map(|k| Marker {
@@ -403,6 +415,10 @@ impl<'a> Joined<'a> {
                         remote_versions: Vec::new(),
                         ..m.clone()
                     });
+                    if let Some((found, other)) = near {
+                        replace_file(p, env, &id, found, other.is_none(), false)?;
+                        joined.others.extend(other.map(|why| (m.name.clone(), why)));
+                    }
                     files.note(p, no);
                     id
                 }
@@ -509,6 +525,9 @@ impl<'a> Joined<'a> {
         let unshared = "shared nodes came in as plain nodes with the same settings";
         (self.unshared.then(|| unshared.to_string()).into_iter())
             .chain((!lost.is_empty()).then(|| format!("left out: {}", lost.join(", "))))
+            .chain((self.others.iter()).map(|(name, why)| {
+                format!("{name} was found by its name, but it is another file: {why}")
+            }))
             .collect()
     }
 
@@ -1472,7 +1491,7 @@ fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet
         clips.push(clip);
     }
     let clips: Vec<&Clip> = clips.iter().collect();
-    let held: HashSet<String> = otio::files_of(from, &clips, None).into_iter().collect();
+    let held = otio::pool_of(from, &clips, None);
     (from.media.iter().map(|m| m.id.as_str()))
         .filter(|id| held.contains(*id) || all && !moved.contains(id))
         .collect()

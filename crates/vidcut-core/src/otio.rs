@@ -6,11 +6,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::TrackView;
-use crate::model::Tracks;
 use crate::model::{
-    Clip, Compound, ImageSequence, Kept, Keyframe, Marker, Marks, Media, MediaPool, Project,
-    Section, Settings, Speed, Timeline, Title, Track, TrackKind, Vca,
+    Clip, ClipFilter, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
+    MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
+    TrackKind, TrackView, Tracks, Vca,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
@@ -385,6 +384,7 @@ fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>)
 fn collect_clip_fonts<'a>(
     p: &'a Project,
     c: &'a Clip,
+    files: Files,
     out: &mut HashSet<String>,
     seen: &mut HashSet<&'a str>,
 ) {
@@ -397,29 +397,44 @@ fn collect_clip_fonts<'a>(
     if let Some(k) = p.clip_compound(c)
         && seen.insert(k.id.as_str())
     {
-        for child in p.compound_tracks(k).iter().flat_map(TrackView::every_clip) {
-            collect_clip_fonts(p, child, out, seen);
+        for child in clips_for(files, p.compound_tracks(k)) {
+            collect_clip_fonts(p, child, files, out, seen);
         }
     }
 }
 
-pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let clips = (p.tracks.iter())
-        .flat_map(TrackView::every_clip)
-        .filter(|c| exported(c, a, b));
-    files_of(p, &clips.collect::<Vec<_>>(), span)
+fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
+    match files {
+        Files::Held => tracks.iter().flat_map(TrackView::every_clip).collect(),
+        Files::Played => tracks.iter().flat_map(TrackView::playing).collect(),
+    }
 }
 
-pub(crate) fn files_of<'a>(
+pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, Files::Held, span)
+}
+
+pub fn played_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, Files::Played, span)
+}
+
+fn media_for(p: &Project, files: Files, span: Option<(i64, i64)>) -> Vec<String> {
+    let (a, b) = span.unwrap_or((0, p.end()));
+    let mut clips = clips_for(files, &p.tracks);
+    clips.retain(|c| exported(c, a, b));
+    files_of(p, files, &clips, span)
+}
+
+fn files_of<'a>(
     p: &'a Project,
+    files: Files,
     clips: &[&'a Clip],
     span: Option<(i64, i64)>,
 ) -> Vec<String> {
     let mut families = HashSet::new();
     let mut seen = HashSet::new();
     for c in clips {
-        collect_clip_fonts(p, c, &mut families, &mut seen);
+        collect_clip_fonts(p, c, files, &mut families, &mut seen);
     }
     for st in p.subtitles.iter() {
         collect_subtitle_track_fonts(st, span, &mut families);
@@ -430,14 +445,33 @@ pub(crate) fn files_of<'a>(
     let fonts = (p.media.iter().filter(|m| !m.removed))
         .filter(named)
         .map(|m| m.id.as_str());
-    let offline = p.offline_ref().map(|r| r.media.as_str());
+    let nested = p.compounds_held(clips.iter().copied());
+    let offline = (p.timelines.iter())
+        .filter(|t| nested.contains(t.id.as_str()))
+        .filter_map(|t| t.offline_ref.as_ref())
+        .chain(p.offline_ref())
+        .filter(|_| files == Files::Held)
+        .map(|r| r.media.as_str());
     let mut listed = HashSet::new();
-    (p.files_held(clips.iter().copied()).into_iter())
+    (p.files_for(files, clips.iter().copied()).into_iter())
         .chain(fonts)
         .chain(offline)
         .filter(|id| listed.insert(*id))
         .map(str::to_string)
         .collect()
+}
+
+pub(crate) fn pool_of<'a>(
+    p: &'a Project,
+    clips: &[&'a Clip],
+    span: Option<(i64, i64)>,
+) -> HashSet<String> {
+    let mut pool: HashSet<String> = files_of(p, Files::Held, clips, span).into_iter().collect();
+    let owners: Vec<String> = (p.media.iter().filter(|m| pool.contains(&m.id)))
+        .filter_map(|m| m.matte.as_ref()?.of.clone())
+        .collect();
+    pool.extend(owners);
+    pool
 }
 
 pub fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
@@ -812,19 +846,27 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         .filter(|c| exported(c, a, b))
         .collect();
     let compounds = p.compounds_held(clips.iter().copied());
-    let files = used_media(p, Some((a, b)));
+    let pool = pool_of(p, &clips, Some((a, b)));
     let inner = (compounds.iter())
         .filter_map(|id| p.compound(id))
         .flat_map(|k| p.compound_tracks(k).iter().flat_map(TrackView::every_clip));
+    let open = p.timeline().filter(|_| p.compound_path.is_empty());
+    let nested: Vec<&Timeline> = (p.timelines.iter())
+        .filter(|t| compounds.contains(t.id.as_str()))
+        .collect();
+    let filters = (nested.iter().copied().chain(open)).filter_map(|t| match &t.clip_filter {
+        ClipFilter::Grouped { group } => Some(group.as_str()),
+        _ => None,
+    });
     let groups: HashSet<&str> = (clips.iter().copied())
         .chain(inner)
         .filter_map(|c| c.color_group.as_deref())
+        .chain(filters)
         .collect();
     let media = (p.media.iter())
-        .filter(|m| files.contains(&m.id))
+        .filter(|m| pool.contains(&m.id))
         .map(|m| written(m, locations))
         .collect();
-    let open = p.timeline().filter(|_| p.compound_path.is_empty());
     let mut next_id = p.next_id.clone();
     let id = open.map_or_else(
         || {
@@ -840,7 +882,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         name: name.to_string(),
         bin: open.map(|t| t.bin.clone()).unwrap_or_default(),
         start_tc: p.start_tc() + a,
-        own: None,
+        own: (p.format() != TimelineSettings::of(&p.settings)).then(|| p.format()),
         grade,
         render: open.map(|t| t.render).unwrap_or_default(),
         clip_filter: open.map(|t| t.clip_filter.clone()).unwrap_or_default(),
@@ -860,9 +902,9 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         markers: Vec::new(),
         subtitles: Default::default(),
     };
-    let settings = p.flat_settings();
-    let nested = (p.timelines.iter()).filter(|t| t.id != id && compounds.contains(t.id.as_str()));
-    let timelines: Vec<Timeline> = std::iter::once(timeline).chain(nested.cloned()).collect();
+    let timelines: Vec<Timeline> = std::iter::once(timeline)
+        .chain(nested.into_iter().cloned())
+        .collect();
     Ok(Project {
         rev: 0,
         edited: None,
@@ -887,13 +929,13 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         queue: Vec::new(),
         stills: Vec::new(),
         shared_nodes: p.shared_nodes.clone(),
-        albums: Project::new(settings.clone()).albums,
+        albums: Project::new(p.settings.clone()).albums,
         color_groups: (p.color_groups.iter())
             .filter(|g| groups.contains(g.id.as_str()))
             .cloned()
             .collect(),
         memories: Vec::new(),
-        settings,
+        settings: p.settings.clone(),
     })
 }
 
@@ -1072,7 +1114,6 @@ fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let own: Option<Compound> = read_json(&item["metadata"][VIDCUT]["compound"]);
     let fps = (own.as_ref().map(|k| k.fps))
-        .or_else(|| item["metadata"][VIDCUT]["fps"].as_str()?.parse().ok())
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
                 .as_f64()
