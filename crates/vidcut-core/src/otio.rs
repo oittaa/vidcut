@@ -14,6 +14,7 @@ use crate::model::{
 use crate::renumber::Moved;
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::{MOST_FRAMES, Rational, near};
+use crate::values;
 
 mod clip;
 pub mod effects;
@@ -1113,7 +1114,8 @@ fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
 }
 
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
-    let own: Option<Compound> = read_json(&item["metadata"][VIDCUT]["compound"]);
+    let own = read_json(&item["metadata"][VIDCUT]["compound"])
+        .filter(|k: &Compound| values::compound(k).is_empty());
     let fps = (own.as_ref().map(|k| k.fps))
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
