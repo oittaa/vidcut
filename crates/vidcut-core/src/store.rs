@@ -917,6 +917,17 @@ impl Store {
         Ok(editor)
     }
 
+    pub fn rev(&self) -> Result<u64> {
+        open_ro_or_rw(&self.path)?
+            .query_row("SELECT rev FROM meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| {
+                Error::invalid(format!(
+                    "{} is not a vidcut project: {e}",
+                    self.path.display()
+                ))
+            })
+    }
+
     pub fn load_project(&self) -> Result<Editor> {
         let mut conn = open_ro_or_rw(&self.path)?;
         let (project, meta) = read_tx(&mut conn, &self.path, |tx| {
