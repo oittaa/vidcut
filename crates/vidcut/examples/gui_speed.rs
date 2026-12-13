@@ -14,6 +14,8 @@ use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
 use vidcut_core::request::Page;
 use vidcut_core::{Envelope, Store};
 
+#[path = "gui_speed/edits.rs"]
+mod edits;
 #[path = "gui_speed/flame.rs"]
 mod flame;
 
@@ -706,7 +708,7 @@ fn part(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn all() -> Result<()> {
+fn fresh() -> Result<()> {
     if FILES.iter().any(|f| !media(f).exists()) {
         let names = FILES.map(|(folder, _)| folder).join(" ");
         anyhow::bail!("get the videos first: scripts/fetch-test-media.sh {names}");
@@ -718,6 +720,11 @@ fn all() -> Result<()> {
         }
         std::fs::create_dir_all(&folder)?;
     }
+    part("make")
+}
+
+fn all() -> Result<()> {
+    fresh()?;
     let filled = own().join("cache").join("gui-speed-filled");
     let first = !filled.exists();
     let moves: f64 = STEPS.iter().map(|s| s.seconds).sum();
@@ -733,7 +740,6 @@ fn all() -> Result<()> {
          It opens vidcut on the full screen and moves the timeline by itself.",
         moves + waits
     ));
-    part("make")?;
     if first {
         std::fs::create_dir_all(own().join("cache"))?;
         part("fill")?;
@@ -781,12 +787,20 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => all(),
+        ["edits"] => {
+            fresh()?;
+            part("time-edits")
+        }
+        ["time-edits"] => {
+            edits::time(&project())?;
+            Ok(std::fs::write(done(), "")?)
+        }
         ["make"] => {
             make(&project())?;
             Ok(std::fs::write(done(), "")?)
         }
         ["fill"] => run(false),
         ["count"] => run(true),
-        _ => anyhow::bail!("gui_speed takes no arguments"),
+        _ => anyhow::bail!("gui_speed takes no arguments, or `edits`"),
     }
 }

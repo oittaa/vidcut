@@ -1,0 +1,109 @@
+use std::path::Path;
+use std::time::Instant;
+
+use anyhow::{Context as _, Result, anyhow};
+use serde_json::{Value, json};
+use vidcut::env::AvEnv;
+use vidcut_core::store::FileId;
+use vidcut_core::{Editor, Envelope, Store};
+
+const ROUNDS: usize = 9;
+
+struct Open {
+    store: Store,
+    editor: Editor,
+    env: AvEnv,
+    id: Option<FileId>,
+    version: Option<i64>,
+}
+
+impl Open {
+    fn apply(&mut self, method: &str, params: &Value) -> Result<[f64; 2]> {
+        let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
+        let start = Instant::now();
+        let mut edited = 0.0;
+        let out = self.store.mutate_live(
+            &mut self.id,
+            &mut self.version,
+            &mut self.editor,
+            1,
+            |editor| {
+                let done = editor.apply(Envelope::new(request), &self.env, Some(0));
+                edited = start.elapsed().as_secs_f64() * 1000.0;
+                done
+            },
+        );
+        let whole = start.elapsed().as_secs_f64() * 1000.0;
+        let wrong = |e: vidcut_core::Error| anyhow!("{method}: {}", e.message);
+        let out = out.map_err(wrong)?;
+        out.result.map_err(wrong)?;
+        out.saved.context("nothing was saved")?.map_err(wrong)?;
+        Ok([edited, whole - edited])
+    }
+}
+
+pub fn time(project: &Path) -> Result<()> {
+    let wrong = |e: vidcut_core::Error| anyhow!(e.message);
+    let store = Store::open(project).map_err(wrong)?;
+    let (mut id, mut version) = (None, None);
+    let editor = store.load_live(&mut id, &mut version).map_err(wrong)?;
+    let tracks = editor.project().tracks.iter();
+    let all: Vec<String> = tracks
+        .flat_map(|t| t.every_clip())
+        .map(|c| c.id.clone())
+        .collect();
+    let one = all.get(all.len() / 4).context("no clips")?.clone();
+    let mut open = Open {
+        store,
+        editor,
+        env: AvEnv::for_project(project),
+        id,
+        version,
+    };
+    let edits = [
+        (
+            "Switch one clip off",
+            "clip.set",
+            json!({ "clips": [one], "enabled": false }),
+        ),
+        ("Add a marker", "markers.add", json!({ "at": 500 })),
+        (
+            "Delete one clip",
+            "edit.delete",
+            json!({ "clips": [one], "lift": true }),
+        ),
+        (
+            "Cut two seconds out of all tracks",
+            "edit.delete_range",
+            json!({ "range": "100f..148f", "across": true }),
+        ),
+        (
+            "Switch all clips off",
+            "clip.set",
+            json!({ "clips": all, "enabled": false }),
+        ),
+    ];
+    println!("ms, the middle and the slowest of {ROUNDS} runs");
+    print!("{:<34}", "");
+    for part in ["edit", "saving", "undo", "saving"] {
+        print!("{part:>9}{:>9}", "slowest");
+    }
+    println!();
+    for (name, method, params) in edits {
+        let mut times: [Vec<f64>; 4] = Default::default();
+        for _ in 0..ROUNDS {
+            let [edit, saving] = open.apply(method, &params)?;
+            let [undo, back] = open.apply("history.undo", &json!({}))?;
+            for (list, ms) in times.iter_mut().zip([edit, saving, undo, back]) {
+                list.push(ms);
+            }
+        }
+        print!("{name:<34}");
+        for mut list in times {
+            list.sort_by(f64::total_cmp);
+            print!("{:>9.1}{:>9.1}", list[ROUNDS / 2], list[ROUNDS - 1]);
+        }
+        println!();
+    }
+    Ok(())
+}

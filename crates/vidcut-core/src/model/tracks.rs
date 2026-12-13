@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut, Index, Range};
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::shared::SharedVec;
 
-use super::clip_table::{Changed, ClipNo, ClipTable, RowNo};
+use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
 use super::{Clip, ClipMut, Inside, Marker, Placed, Track};
 
@@ -75,6 +76,19 @@ pub struct ClipAt {
 pub struct RowAt {
     pub track: usize,
     pub layer: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot<'a> {
+    pub track: &'a str,
+    pub layer: usize,
+    pub clip: &'a Clip,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Edited<'a> {
+    pub was: Option<Spot<'a>>,
+    pub now: Option<Spot<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -437,6 +451,67 @@ impl Tracks {
 
     pub fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
         self.table.changed(&was.table)
+    }
+
+    fn named_rows(&self) -> HashMap<RowNo, (&str, usize)> {
+        let rows = self.heads.iter().flat_map(|h| {
+            let named = move |(layer, o): (usize, &Order)| (o.row, (h.id.as_str(), layer));
+            orders(h).enumerate().map(named)
+        });
+        rows.collect()
+    }
+
+    pub fn may_be_masked(&self) -> bool {
+        self.table.may_be_masked()
+    }
+
+    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        let (rows, old_rows) = (self.named_rows(), was.named_rows());
+        let spot = |rows: &HashMap<RowNo, (&'a str, usize)>, x: Option<OnRow<'a>>| {
+            let x = x?;
+            let &(track, layer) = rows.get(&x.row)?;
+            let clip = x.clip;
+            Some(Spot { track, layer, clip })
+        };
+        let mut out = Vec::new();
+        let (mut gone, mut come) = (HashMap::new(), Vec::new());
+        for c in self.changed(was) {
+            let (was, now) = (spot(&old_rows, c.was), spot(&rows, c.now));
+            match (was, now) {
+                (Some(a), Some(b)) if a.clip.id == b.clip.id => {
+                    out.extend((a != b).then_some(Edited { was, now }));
+                }
+                (a, b) => {
+                    gone.extend(a.map(|a| (a.clip.id.as_str(), a)));
+                    come.extend(b);
+                }
+            }
+        }
+        for now in come {
+            let (was, now) = (gone.remove(now.clip.id.as_str()), Some(now));
+            out.extend((was != now).then_some(Edited { was, now }));
+        }
+        out.extend((gone.into_values()).map(|was| Edited {
+            was: Some(was),
+            now: None,
+        }));
+        for order in self.heads.iter().flat_map(orders) {
+            let (now, was_named) = (rows[&order.row], old_rows.get(&order.row));
+            let Some(&named) = was_named.filter(|&&named| named != now) else {
+                continue;
+            };
+            let kept = order
+                .all()
+                .filter_map(|c| self.table.kept(&was.table, c.no));
+            out.extend(kept.map(|clip| {
+                let at = |(track, layer)| Some(Spot { track, layer, clip });
+                Edited {
+                    was: at(named),
+                    now: at(now),
+                }
+            }));
+        }
+        out
     }
 
     pub fn nos<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
@@ -919,7 +994,15 @@ impl PartialEq for TrackView<'_> {
 
 impl PartialEq for Tracks {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        if self.same(other) {
+            return true;
+        }
+        if !self.unmoved(other) {
+            return self.len() == other.len() && self.iter().eq(other.iter());
+        }
+        let plain = |h: &Head| h.clone().with_rows((), Vec::new()).0;
+        let heads = self.heads.iter().zip(other.heads.iter());
+        heads.into_iter().all(|(a, b)| plain(a) == plain(b)) && self.edited(other).is_empty()
     }
 }
 

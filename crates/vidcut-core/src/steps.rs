@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
-    Clip, Cue, Marks, Project, Sheet, SubtitleTrack, TimelineSettings, Track, Transition,
+    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, Transition,
     Transitions,
 };
 use crate::request::{Client, ClientKind};
@@ -406,60 +406,68 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
         .map(|t| t.head.id.as_str())
         .collect();
     let mut seen = Vec::new();
-    if before.tracks != after.tracks {
-        for id in tracks {
-            if seen.contains(&id) {
-                continue;
+    let edited = after.tracks.edited(&before.tracks);
+    for id in tracks {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let (ta, tb) = (before.track(id), after.track(id));
+        let on = |from: i64, to: i64| Span {
+            track: Some(id.to_string()),
+            from,
+            to,
+        };
+        let mut here: Vec<(Option<&Clip>, Option<&Clip>)> = (edited.iter())
+            .map(|e| {
+                (
+                    e.was.and_then(|x| low_on(x, id)),
+                    e.now.and_then(|x| low_on(x, id)),
+                )
+            })
+            .filter(|(was, now)| was.is_some() || now.is_some())
+            .collect();
+        here.sort_by_key(|(was, now)| match (was, now) {
+            (Some(c), _) => (0, c.start),
+            (None, n) => (1, n.map_or(0, |n| n.start)),
+        });
+        for (was, now) in here {
+            match (was, now) {
+                (Some(c), None) => spans.push(on(c.start, c.end())),
+                (Some(c), Some(n)) if c.same_but_start(n) => {
+                    shifted.push((n.id.clone(), on(c.start, c.end())));
+                    shifted.push((n.id.clone(), on(n.start, n.end())));
+                }
+                (Some(c), Some(n)) => {
+                    clips.push(n.id.clone());
+                    spans.push(on(c.start.min(n.start), c.end().max(n.end())));
+                }
+                (None, Some(n)) => {
+                    clips.push(n.id.clone());
+                    spans.push(on(n.start, n.end()));
+                }
+                (None, None) => {}
             }
-            seen.push(id);
-            let (ta, tb) = (before.track(id), after.track(id));
-            if ta == tb {
-                continue;
-            }
-            let ((ca, xa), (cb, xb)) = (contents(ta), contents(tb));
-            let on = |from: i64, to: i64| Span {
-                track: Some(id.to_string()),
-                from,
-                to,
-            };
-            let was: HashMap<&str, &Clip> = ca.iter().map(|c| (c.id.as_str(), *c)).collect();
-            let is: HashMap<&str, &Clip> = cb.iter().map(|c| (c.id.as_str(), *c)).collect();
-            for &c in &ca {
-                match is.get(c.id.as_str()) {
-                    None => spans.push(on(c.start, c.end())),
-                    Some(n) if *n == c => {}
-                    Some(n) if only_moved(c, n) => {
-                        shifted.push((n.id.clone(), on(c.start, c.end())));
-                        shifted.push((n.id.clone(), on(n.start, n.end())));
-                    }
-                    Some(n) => {
-                        clips.push(n.id.clone());
-                        spans.push(on(c.start.min(n.start), c.end().max(n.end())));
-                    }
+        }
+        let (xa, xb) = (transitions_on(ta), transitions_on(tb));
+        if xa == xb {
+            continue;
+        }
+        let around = |t: Option<TrackView<'_>>, x: &Transition| {
+            cut(t?, x).map(|at| on(at - x.before, at + x.after))
+        };
+        let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
+        for x in xb {
+            if old.get(x.id.as_str()) != Some(&x) {
+                spans.extend(around(tb, x));
+                if let Some(o) = old.get(x.id.as_str()) {
+                    spans.extend(around(ta, o));
                 }
             }
-            for c in &cb {
-                if !was.contains_key(c.id.as_str()) {
-                    clips.push(c.id.clone());
-                    spans.push(on(c.start, c.end()));
-                }
-            }
-            let around = |clips: &HashMap<&str, &Clip>, x: &Transition| {
-                cut(clips, x).map(|at| on(at - x.before, at + x.after))
-            };
-            let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
-            for x in xb {
-                if old.get(x.id.as_str()) != Some(&x) {
-                    spans.extend(around(&is, x));
-                    if let Some(o) = old.get(x.id.as_str()) {
-                        spans.extend(around(&was, o));
-                    }
-                }
-            }
-            let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
-            for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
-                spans.extend(around(&was, x));
-            }
+        }
+        let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
+        for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
+            spans.extend(around(ta, x));
         }
     }
     if spans.is_empty() && clips.is_empty() {
@@ -796,33 +804,19 @@ fn sheets_of(p: &Project) -> Vec<(String, Sheet<'_>)> {
 }
 
 fn sheet_since(before: Sheet<'_>, after: Sheet<'_>) -> Since {
-    let clips = |p: Sheet<'_>| -> HashMap<String, (String, Clip)> {
-        p.tracks
-            .iter()
-            .flat_map(|t| {
-                t.clips
-                    .iter()
-                    .map(move |c| (c.id.clone(), (t.id.clone(), c.clone())))
-            })
-            .collect()
-    };
-    let (a, b) = (clips(before), clips(after));
-    let mut c = Counts {
-        added: b.keys().filter(|k| !a.contains_key(*k)).count(),
-        deleted: a.keys().filter(|k| !b.contains_key(*k)).count(),
-        ..Counts::default()
-    };
-    for (id, (ta, x)) in &a {
-        let Some((tb, y)) = b.get(id) else { continue };
-        if ta == tb && x == y {
-            continue;
-        }
-        if x.duration != y.duration || x.source_in != y.source_in {
-            c.trimmed += 1;
-        } else if only_moved(x, y) || (ta != tb && x == y) {
-            c.moved += 1;
-        } else {
-            c.changed += 1;
+    let mut c = Counts::default();
+    let low = |x: &Spot<'_>| x.layer == 0;
+    for e in after.tracks.edited(before.tracks) {
+        let (was, now) = (e.was.filter(low), e.now.filter(low));
+        match (was.map(|x| x.clip), now.map(|x| x.clip)) {
+            (None, None) => {}
+            (None, Some(_)) => c.added += 1,
+            (Some(_), None) => c.deleted += 1,
+            (Some(x), Some(y)) if x.same_but_start(y) => c.moved += 1,
+            (Some(x), Some(y)) if (x.duration, x.source_in) != (y.duration, y.source_in) => {
+                c.trimmed += 1;
+            }
+            (Some(_), Some(_)) => c.changed += 1,
         }
     }
     let (qa, qb) = (cues(before), cues(after));
@@ -989,24 +983,16 @@ fn branch_json(b: &Branch<Step>) -> Value {
     })
 }
 
-fn contents(t: Option<TrackView<'_>>) -> (Vec<&Clip>, &[Transition]) {
-    match t {
-        Some(t) => (t.clips.iter().collect(), &t.head.transitions),
-        None => (Vec::new(), &[]),
-    }
+fn low_on<'a>(x: Spot<'a>, track: &str) -> Option<&'a Clip> {
+    (x.layer == 0 && x.track == track).then_some(x.clip)
 }
 
-fn only_moved(a: &Clip, b: &Clip) -> bool {
-    a.start != b.start
-        && *a
-            == Clip {
-                start: a.start,
-                ..b.clone()
-            }
+fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
+    t.map_or(&[], |t| &t.head.transitions)
 }
 
-fn cut(clips: &HashMap<&str, &Clip>, x: &Transition) -> Option<i64> {
-    let clip = |id: &Option<String>| clips.get(id.as_deref()?);
+fn cut(track: TrackView<'_>, x: &Transition) -> Option<i64> {
+    let clip = |id: &Option<String>| track.clip(id.as_deref()?);
     clip(&x.from)
         .map(|c| c.end())
         .or_else(|| clip(&x.to).map(|c| c.start))

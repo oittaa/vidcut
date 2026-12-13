@@ -40,7 +40,7 @@ use super::edits;
 use super::geometry;
 use super::paint;
 use super::smart;
-use super::widgets::{focus, mark_grab, tracks_least, upper_height};
+use super::widgets::{mark_grab, tracks_least, upper_height};
 use super::{
     AUDIO_PAGE_ROW, HEADER, LEAST_ROW, LOWER_ROWS, LOWER_RULER, Layout, PATH_BAR, PICTURES_LEAST,
     TRAY_GAP, UPPER_OTHER, UPPER_RULER, UPPER_TRACK,
@@ -364,7 +364,7 @@ impl Workspace {
         if trimmed.is_none() {
             self.glide_repaint(ui.ctx(), upper_scale.ppf.max(lower_scale.ppf));
         }
-        let lower_scale = match marks.as_ref().filter(|m| m.focus).and_then(focus) {
+        let lower_scale = match marks.as_ref().filter(|m| m.focus).and_then(|m| m.lit.range) {
             Some((from, to))
                 if lower_scale.xf(to) < content.left()
                     || lower_scale.xf(from) > content.right() =>

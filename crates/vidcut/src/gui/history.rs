@@ -14,6 +14,7 @@ use vidcut_core::steps::{
     since_version,
 };
 
+use super::reach::Reach;
 use super::theme;
 use super::workspace::Workspace;
 use crate::live::PreviewAt;
@@ -46,6 +47,7 @@ pub(super) struct HistoryUi {
     parts: HashSet<usize>,
     twigs: HashSet<u64>,
     flash: Option<(u64, f64)>,
+    lit: Option<(LitBy, Arc<Steps>, Arc<Lit>)>,
     follow: bool,
     offset: f32,
     height: f32,
@@ -86,10 +88,74 @@ struct Naming {
 }
 
 pub(super) struct Marks {
-    pub clips: HashSet<String>,
-    pub spans: Vec<Span>,
+    pub lit: Arc<Lit>,
     pub strength: f32,
     pub focus: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LitBy {
+    Version(u64, usize),
+    Step(usize),
+    Undo(u64),
+}
+
+struct Spans {
+    list: Vec<(i64, i64)>,
+    reach: Reach,
+}
+
+impl Spans {
+    fn of(mut list: Vec<(i64, i64)>) -> Self {
+        list.sort_unstable();
+        let reach = Reach::of(list.iter().map(|s| Some(s.1)));
+        Self { list, reach }
+    }
+
+    fn within(&self, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> {
+        let from = self.reach.first_past(a - 1);
+        let near = self.list[from..].iter().take_while(move |s| s.0 <= b);
+        near.filter(move |s| s.1 >= a).copied()
+    }
+}
+
+pub(super) struct Lit {
+    pub clips: HashSet<String>,
+    pub range: Option<(i64, i64)>,
+    everywhere: Spans,
+    tracks: HashMap<String, Spans>,
+}
+
+impl Lit {
+    fn of(clips: &[String], spans: &[Span]) -> Self {
+        let mut everywhere = Vec::new();
+        let mut tracks: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+        for s in spans {
+            let list = match &s.track {
+                Some(track) => tracks.entry(track.clone()).or_default(),
+                None => &mut everywhere,
+            };
+            list.push((s.from, s.to));
+        }
+        let from = spans.iter().map(|s| s.from).min();
+        Self {
+            clips: clips.iter().cloned().collect(),
+            range: from.zip(spans.iter().map(|s| s.to).max()),
+            everywhere: Spans::of(everywhere),
+            tracks: (tracks.into_iter())
+                .map(|(t, list)| (t, Spans::of(list)))
+                .collect(),
+        }
+    }
+
+    pub fn everywhere(&self, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> {
+        self.everywhere.within(a, b)
+    }
+
+    pub fn on(&self, track: &str, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> {
+        let spans = self.tracks.get(track).into_iter();
+        spans.flat_map(move |s| s.within(a, b))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1184,40 +1250,47 @@ impl Workspace {
         (preview.at == at && preview.rev == rev).then(|| preview.project.clone())
     }
 
-    pub(super) fn history_marks(&self, ctx: &egui::Context) -> Option<Marks> {
+    pub(super) fn history_marks(&mut self, ctx: &egui::Context) -> Option<Marks> {
+        let kept = self.history.lit.take();
         let steps = self.steps()?;
-        if let Some((id, k)) = self.history.version {
-            let s = steps.chain(id)?.last()?.steps.get(k)?;
-            return Some(Marks {
-                clips: s.clips.iter().cloned().collect(),
-                spans: s.spans.clone(),
-                strength: 1.0,
-                focus: true,
-            });
-        }
-        if let Some(t) = self.history.target {
-            let s = steps.line.get(t.checked_sub(1)?)?;
-            return Some(Marks {
-                clips: s.clips.iter().cloned().collect(),
-                spans: s.spans.clone(),
-                strength: 1.0,
-                focus: true,
-            });
-        }
-        let f = self.snap.flash.as_ref()?;
-        let (seq, start) = self.history.flash?;
-        let age = ctx.input(|i| i.time) - start;
-        if seq != f.seq || age > FLASH || f.rev != self.project()?.rev {
-            return None;
-        }
-        ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        let t = (age / FLASH) as f32;
+        let (by, strength) = match (self.history.version, self.history.target) {
+            (Some((id, k)), _) => (LitBy::Version(id, k), 1.0),
+            (None, Some(step)) => (LitBy::Step(step), 1.0),
+            (None, None) => {
+                let f = self.snap.flash.as_ref()?;
+                let (seq, start) = self.history.flash?;
+                let age = ctx.input(|i| i.time) - start;
+                if seq != f.seq || age > FLASH || f.rev != self.project()?.rev {
+                    return None;
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                let t = (age / FLASH) as f32;
+                (LitBy::Undo(seq), (1.0 - t * t).max(0.0))
+            }
+        };
+        let same = kept.filter(|(was, of, _)| *was == by && Arc::ptr_eq(of, &steps));
+        let lit = match same {
+            Some((_, _, lit)) => lit,
+            None => Arc::new(self.lit(&steps, by)?),
+        };
+        self.history.lit = Some((by, steps, lit.clone()));
         Some(Marks {
-            clips: f.clips.iter().cloned().collect(),
-            spans: f.spans.clone(),
-            strength: (1.0 - t * t).max(0.0),
-            focus: false,
+            lit,
+            strength,
+            focus: !matches!(by, LitBy::Undo(_)),
         })
+    }
+
+    fn lit(&self, steps: &Steps, by: LitBy) -> Option<Lit> {
+        let of = |s: &Step| Lit::of(&s.clips, &s.spans);
+        match by {
+            LitBy::Version(id, k) => steps.chain(id)?.last()?.steps.get(k).map(of),
+            LitBy::Step(step) => steps.line.get(step.checked_sub(1)?).map(of),
+            LitBy::Undo(_) => {
+                let f = self.snap.flash.as_ref()?;
+                Some(Lit::of(&f.clips, &f.spans))
+            }
+        }
     }
 }
 

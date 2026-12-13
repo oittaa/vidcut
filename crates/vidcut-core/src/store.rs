@@ -14,7 +14,6 @@ use crate::editor::{Editor, Entry, History, Moved};
 use crate::error::{Error, Result};
 use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
 use crate::lru::Lru;
-use crate::model::Clips;
 use crate::model::MediaPool;
 use crate::model::TrackView;
 use crate::model::Tracks;
@@ -74,14 +73,13 @@ CREATE TABLE tracks (
 );
 CREATE TABLE clips (
     owner TEXT NOT NULL,
-    track_id TEXT NOT NULL,
     id TEXT NOT NULL,
-    ord INTEGER NOT NULL,
+    track_id TEXT NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
     media_id TEXT NOT NULL,
     data TEXT NOT NULL,
-    PRIMARY KEY (owner, track_id, id)
+    PRIMARY KEY (owner, id)
 );
 CREATE TABLE subtitles (
     tl_id TEXT NOT NULL,
@@ -1222,14 +1220,14 @@ fn load_project_from_conn(
     let mut clips_by: HashMap<(String, String), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, track_id, data FROM clips ORDER BY ord ASC")
+            .prepare_cached("SELECT owner, track_id, data, start FROM clips ORDER BY start ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
             let track_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
-            let clip = decode_clip(
+            let mut clip = decode_clip(
                 conn,
                 path,
                 &raw,
@@ -1237,6 +1235,7 @@ fn load_project_from_conn(
                 &mut sample_cache,
                 blob_hashes,
             )?;
+            clip.start = r.get(3).map_err(|e| sqlite_err(path, e))?;
             clips_by.entry((owner, track_id)).or_default().push(clip);
         }
     }
@@ -1257,7 +1256,8 @@ fn load_project_from_conn(
                 .remove(&(owner.clone(), tr.id.to_string()))
                 .unwrap_or_default();
             let mut layers = Vec::new();
-            while let Some(l) = clips_by.remove(&(owner.clone(), layer_row(&tr.id, layers.len()))) {
+            let row = |layers: &Vec<_>| row_id(&tr.id, layers.len() + 1).into_owned();
+            while let Some(l) = clips_by.remove(&(owner.clone(), row(&layers))) {
                 layers.push(l.into());
             }
             tracks_by.entry(owner).or_default().push(Track {
@@ -1764,24 +1764,11 @@ fn upsert_track(tx: &Transaction<'_>, owner: &str, ord: usize, tr: TrackView<'_>
     Ok(())
 }
 
-fn layer_row(track: &str, k: usize) -> String {
-    format!("{track}/{}", k + 1)
-}
-
-fn sync_layers(
-    tx: &Transaction<'_>,
-    owner: &str,
-    old: Option<TrackView<'_>>,
-    new: TrackView<'_>,
-    blob_hashes: Option<&BlobHashCache>,
-) -> Result<()> {
-    let had = old.map_or(0, |t| t.layers.len());
-    for k in 0..had.max(new.layers.len()) {
-        let id = layer_row(&new.id, k);
-        let (was, now) = (old.and_then(|t| t.row(k + 1)), new.row(k + 1));
-        sync_clips(tx, owner, &id, was, now, blob_hashes)?;
+fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
+    match layer {
+        0 => track.into(),
+        _ => format!("{track}/{layer}").into(),
     }
-    Ok(())
 }
 
 fn sync_tracks(
@@ -1791,148 +1778,100 @@ fn sync_tracks(
     new: &Tracks,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    if let Some(old) = old {
-        if old.same(new) {
-            return Ok(());
-        }
-        let keep: HashSet<&str> = new.iter().map(|t| t.head.id.as_str()).collect();
-        for t in old {
-            if !keep.contains(t.id.as_str()) {
-                tx.execute(
-                    "DELETE FROM clips WHERE owner = ?1 AND track_id = ?2",
-                    params![owner, t.id],
-                )
-                .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute(
-                    "DELETE FROM clips WHERE owner = ?1 AND track_id LIKE ?2",
-                    params![owner, format!("{}/%", t.id)],
-                )
-                .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute(
-                    "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
-                    params![owner, t.id],
-                )
-                .map_err(|e| Error::internal(e.to_string()))?;
+    let Some(old) = old else {
+        for (ord, t) in new.iter().enumerate() {
+            upsert_track(tx, owner, ord, t)?;
+            for (layer, row) in (0..).map_while(|k| Some((k, t.row(k)?))) {
+                for c in row {
+                    put_clip(tx, owner, &row_id(&t.id, layer), c, blob_hashes)?;
+                }
             }
-        }
-        let old_map: HashMap<&str, (usize, TrackView<'_>)> = old
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.head.id.as_str(), (i, t)))
-            .collect();
-        for (ord, new_tr) in new.iter().enumerate() {
-            let old_entry = old_map.get(new_tr.id.as_str()).copied();
-            if old_entry.is_none_or(|(old_ord, old_tr)| {
-                old_ord != ord || TrackRow::of(old_tr) != TrackRow::of(new_tr)
-            }) {
-                upsert_track(tx, owner, ord, new_tr)?;
-            }
-            sync_clips(
-                tx,
-                owner,
-                &new_tr.id,
-                old_entry.map(|(_, t)| t.clips),
-                Some(new_tr.clips),
-                blob_hashes,
-            )?;
-            sync_layers(tx, owner, old_entry.map(|(_, t)| t), new_tr, blob_hashes)?;
         }
         return Ok(());
+    };
+    if old.same(new) {
+        return Ok(());
     }
-    for (ord, new_tr) in new.iter().enumerate() {
-        upsert_track(tx, owner, ord, new_tr)?;
-        sync_clips(tx, owner, &new_tr.id, None, Some(new_tr.clips), blob_hashes)?;
-        sync_layers(tx, owner, None, new_tr, blob_hashes)?;
+    let keep: HashSet<&str> = new.iter().map(|t| t.head.id.as_str()).collect();
+    for t in old.iter().filter(|t| !keep.contains(t.id.as_str())) {
+        tx.execute(
+            "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
+            params![owner, t.id],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    let old_map: HashMap<&str, (usize, TrackView<'_>)> = old
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.head.id.as_str(), (i, t)))
+        .collect();
+    for (ord, t) in new.iter().enumerate() {
+        let was = old_map.get(t.id.as_str());
+        if was.is_none_or(|&(old_ord, old_t)| {
+            old_ord != ord || TrackRow::of(old_t) != TrackRow::of(t)
+        }) {
+            upsert_track(tx, owner, ord, t)?;
+        }
+    }
+    for e in new.edited(old) {
+        match (e.was, e.now) {
+            (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
+                tx.prepare_cached(
+                    "UPDATE clips SET track_id = ?1, start = ?2 WHERE owner = ?3 AND id = ?4",
+                )
+                .map_err(|e| Error::internal(e.to_string()))?
+                .execute(params![
+                    row_id(now.track, now.layer),
+                    now.clip.start,
+                    owner,
+                    now.clip.id
+                ])
+                .map_err(|e| Error::internal(e.to_string()))?;
+            }
+            (_, Some(now)) => {
+                put_clip(
+                    tx,
+                    owner,
+                    &row_id(now.track, now.layer),
+                    now.clip,
+                    blob_hashes,
+                )?;
+            }
+            (Some(was), None) => {
+                tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
+                    .map_err(|e| Error::internal(e.to_string()))?
+                    .execute(params![owner, was.clip.id])
+                    .map_err(|e| Error::internal(e.to_string()))?;
+            }
+            (None, None) => {}
+        }
     }
     Ok(())
 }
 
-fn sync_clips(
+fn put_clip(
     tx: &Transaction<'_>,
     owner: &str,
-    track_id: &str,
-    old: Option<Clips<'_>>,
-    new: Option<Clips<'_>>,
+    row: &str,
+    clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let same = |old: Clips<'_>| new.is_some_and(|new| old.same(&new));
-    if old.is_some_and(same) {
-        return Ok(());
-    }
-    let new: Vec<&Clip> = new.into_iter().flatten().collect();
-    if let Some(old) = old {
-        let keep: HashSet<&str> = new.iter().map(|c| c.id.as_str()).collect();
-        {
-            let mut del = tx
-                .prepare_cached("DELETE FROM clips WHERE owner = ?1 AND track_id = ?2 AND id = ?3")
-                .map_err(|e| Error::internal(e.to_string()))?;
-            for c in old {
-                if !keep.contains(c.id.as_str()) {
-                    del.execute(params![owner, track_id, c.id])
-                        .map_err(|e| Error::internal(e.to_string()))?;
-                }
-            }
-        }
-        let old_map: HashMap<&str, (usize, &Clip)> = old
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.id.as_str(), (i, c)))
-            .collect();
-        let same = |a: &Clip, b: &Clip| std::ptr::eq(a, b) || a == b;
-        for (ord, &new_c) in new.iter().enumerate() {
-            match old_map.get(new_c.id.as_str()).copied() {
-                Some((old_ord, old_c)) if old_ord == ord && same(old_c, new_c) => {}
-                Some((_, old_c)) if same(old_c, new_c) => {
-                    tx.prepare_cached(
-                        "UPDATE clips SET ord = ?1 WHERE owner = ?2 AND track_id = ?3 AND id = ?4",
-                    )
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![ord as i64, owner, track_id, new_c.id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                }
-                _ => {
-                    let data = encode_clip(tx, new_c, blob_hashes)?;
-                    tx.prepare_cached(
-                        "INSERT OR REPLACE INTO clips \
-                         (owner, track_id, id, ord, start, duration, media_id, data) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    )
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![
-                        owner,
-                        track_id,
-                        new_c.id,
-                        ord as i64,
-                        new_c.start,
-                        new_c.duration,
-                        new_c.media,
-                        data,
-                    ])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                }
-            }
-        }
-        return Ok(());
-    }
-    for (ord, new_c) in new.iter().enumerate() {
-        let data = encode_clip(tx, new_c, blob_hashes)?;
-        tx.prepare_cached(
-            "INSERT INTO clips (owner, track_id, id, ord, start, duration, media_id, data) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        )
-        .map_err(|e| Error::internal(e.to_string()))?
-        .execute(params![
-            owner,
-            track_id,
-            new_c.id,
-            ord as i64,
-            new_c.start,
-            new_c.duration,
-            new_c.media,
-            data,
-        ])
-        .map_err(|e| Error::internal(e.to_string()))?;
-    }
+    let data = encode_clip(tx, clip, blob_hashes)?;
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO clips (owner, id, track_id, start, duration, media_id, data) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .map_err(|e| Error::internal(e.to_string()))?
+    .execute(params![
+        owner,
+        clip.id,
+        row,
+        clip.start,
+        clip.duration,
+        clip.media,
+        data,
+    ])
+    .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
 
@@ -2200,10 +2139,13 @@ fn encode_clip(
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
+    let mut light = Clip {
+        start: 0,
+        ..clip.clone()
+    };
     if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(clip).map_err(json_err);
+        return serde_json::to_string(&light).map_err(json_err);
     }
-    let mut light = clip.clone();
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = light.picture.as_deref_mut() {
