@@ -495,6 +495,10 @@ impl TimelineSettings {
         }
     }
 
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        (self.width, self.height) = timeline_size(width, height);
+    }
+
     pub fn counts_drop_frame(&self) -> bool {
         self.drop_frame && self.fps.has_drop_frame()
     }
@@ -1005,10 +1009,14 @@ impl Settings {
             s.auto_format = false;
         }
         if let Some((w, h)) = size {
-            (s.width, s.height) = timeline_size(w, h);
-            s.auto_format = false;
+            s.set_size(w, h);
         }
         Ok(s)
+    }
+
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        (self.width, self.height) = timeline_size(width, height);
+        self.auto_format = false;
     }
 
     pub fn set_drop_frame(&mut self, on: bool) -> crate::error::Result<()> {
@@ -1082,6 +1090,23 @@ pub fn timeline_size(width: u32, height: u32) -> (u32, u32) {
     } else {
         (width, height)
     }
+}
+
+pub fn timeline_size_for(video: (u32, u32)) -> (u32, u32) {
+    let (least, most) = TIMELINE_SIDE;
+    let (short, long) = (video.0.min(video.1), video.0.max(video.1));
+    let scale = if short < least {
+        f64::from(least) / f64::from(short)
+    } else if long > most {
+        f64::from(most) / f64::from(long)
+    } else {
+        return video;
+    };
+    let scaled = |side: u32| {
+        let even = (f64::from(side) * scale / 2.0).round() * 2.0;
+        (even as u32).clamp(least, most)
+    };
+    (scaled(video.0), scaled(video.1))
 }
 
 pub const PROXY_LONGEST: u32 = 960;
