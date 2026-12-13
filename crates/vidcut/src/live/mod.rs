@@ -434,7 +434,7 @@ impl Live {
                 changed = false;
             }
             Msg::Captured { id, result } => self.captured(id, result),
-            Msg::TaskDone { job, result } => self.finish(job, result),
+            Msg::TaskDone { job, result } => self.answered(job, result),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;
