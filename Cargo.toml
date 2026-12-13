@@ -248,7 +248,7 @@ naga = { version = "30", features = ["wgsl-in"] }
 # GNOME/Wayland, runtime-loaded libwayland), which eframe enables only by default.
 winit = "0.30"
 # Icons for the timeline's controls (Phosphor). MIT or Apache-2.0.
-egui-phosphor = "0.14"
+egui-phosphor = "0.15"
 # Watches the project's and the preferences' folders. On macOS through
 # FSEvents (its only backend there; without it notify doesn't build).
 notify = { version = "9.0", default-features = false, features = ["macos_fsevent"] }
