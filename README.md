@@ -58,6 +58,8 @@ make install    # copy vidcut into ~/.local/bin
 ```
 
 - vidcut works with FFmpeg 8.0 to 9.0. An animated WebP needs FFmpeg 9.0.
+- After a small change, `make run` reuses the last build and is ready much sooner.
+- On Windows, `cargo run --profile fast -p vidcut` does the same as `make run`.
 - On Windows, `cargo build --release` builds `target\release\vidcut.exe`.
 
 ## CLI

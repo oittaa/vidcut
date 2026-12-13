@@ -15,8 +15,8 @@ help: ## List the targets
 build: ## Build vidcut, optimized (the default)
 	cargo build --release -p vidcut --bin vidcut
 
-run: build ## Start the GUI. make run P=talk.vidcut opens a project
-	$(VIDCUT) $(if $(P),-p "$(P)")
+run: ## Build with the fast profile and start the GUI. make run P=talk.vidcut opens a project
+	cargo run --profile fast -p vidcut --bin vidcut -- $(if $(P),-p "$(P)")
 
 check: ## The gate before every commit: binary files, fmt, clippy, unit tests
 	scripts/check.sh
