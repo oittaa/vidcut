@@ -4,6 +4,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
+use vidcut_core::model::TrackView;
 use vidcut_core::store::FileId;
 use vidcut_core::{Editor, Envelope, Store};
 
@@ -52,7 +53,13 @@ pub fn time(project: &Path) -> Result<()> {
         .flat_map(|t| t.every_clip())
         .map(|c| c.id.clone())
         .collect();
-    let one = all.get(all.len() / 4).context("no clips")?.clone();
+    let cut = |t: TrackView<'_>| {
+        let bare = |id: &str| !t.transitions.iter().any(|x| x.to.as_deref() == Some(id));
+        (t.clips.pairs().skip(t.clips.len() / 2))
+            .find(|[a, b]| a.end() == b.start && bare(&b.id))
+            .map(|[_, b]| b.id.clone())
+    };
+    let one = cut(editor.project().tracks.at(0)).context("no cut on V1")?;
     let mut open = Open {
         store,
         editor,
@@ -67,6 +74,31 @@ pub fn time(project: &Path) -> Result<()> {
             json!({ "clips": [one], "enabled": false }),
         ),
         ("Add a marker", "markers.add", json!({ "at": 500 })),
+        (
+            "Add a dissolve",
+            "edit.dissolve",
+            json!({ "clips": [one], "length": 16 }),
+        ),
+        (
+            "Change the zoom of one clip",
+            "picture.set",
+            json!({ "clips": [one], "zoom": 1.4 }),
+        ),
+        (
+            "Change the grade of one clip",
+            "grade.set",
+            json!({ "clips": [one], "saturation": 70.0 }),
+        ),
+        (
+            "Make one clip shorter",
+            "edit.trim",
+            json!({ "clip": one, "edge": "tail", "by": -4, "ripple": false }),
+        ),
+        (
+            "Make one clip shorter, ripple",
+            "edit.trim",
+            json!({ "clip": one, "edge": "tail", "by": -4, "ripple": true }),
+        ),
         (
             "Delete one clip",
             "edit.delete",

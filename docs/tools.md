@@ -42,13 +42,15 @@ cargo run --release -p vidcut --example gui_speed
 ```
 
 - The first command gets the four videos (2.1 GB) and checks them against their checksums. It does nothing if they are there.
-- The second command has no options. It makes the same project of 30,000 clips on 17 tracks each time.
-- It opens vidcut on the full screen of the main monitor and zooms and moves the timeline with mouse wheel events. This takes about 40 seconds, longer if vidcut freezes.
+- The second command has no options. It makes the same project of 30,000 clips on 18 tracks each time.
+- The project has dissolves, dips, wipes, fades, volume keyframes, zooms, color grades and speed changes. It also has compound clips, titles, markers and subtitles.
+- The test adds them with the commands of vidcut and prints how many there are.
+- It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound. This takes about 50 seconds, longer if vidcut freezes.
 - The first time, vidcut opens two times. The first window fills the cache with the thumbnails, for about a minute. Only the second window gives numbers.
 - For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
 - 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
-- It counts only frames that a wheel event moved or zoomed, at least five for each step.
+- It counts only frames that a wheel event moved or zoomed, and the frames while it plays, at least five for each step.
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.

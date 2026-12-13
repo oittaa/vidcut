@@ -18,6 +18,8 @@ use vidcut_core::{Envelope, Store};
 mod edits;
 #[path = "gui_speed/flame.rs"]
 mod flame;
+#[path = "gui_speed/mix.rs"]
+mod mix;
 
 const OPENING: Duration = Duration::from_secs(3);
 const SETTLE: Duration = Duration::from_millis(700);
@@ -50,6 +52,7 @@ const OUT: f64 = 0.01;
 enum Act {
     Zoom,
     Move,
+    Play,
     MoveAll,
 }
 
@@ -61,12 +64,14 @@ struct Step {
     seconds: f64,
 }
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 8] = [
     step("Edit page, zoom in and out", "edit", MIDDLE, Act::Zoom, 5.0),
     step("Cut page, zoom in and out", "cut", MIDDLE, Act::Zoom, 5.0),
     step("Edit page, move", "edit", MIDDLE, Act::Move, 4.0),
     step("Cut page, move", "cut", CLOSE, Act::Move, 4.0),
     step("Edit page, move, zoomed out", "edit", OUT, Act::Move, 4.0),
+    step("Edit page, play", "edit", MIDDLE, Act::Play, 4.0),
+    step("Cut page, play", "cut", MIDDLE, Act::Play, 4.0),
     step(
         "Edit page, move, all selected",
         "edit",
@@ -201,12 +206,14 @@ fn make(project: &Path) -> Result<()> {
         .collect::<Vec<_>>()
         .into();
     fill(&mut p, &sources)?;
+    let p = mix::dressed(p, project)?;
     for side in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
     }
     Store::replace(project, &p).map_err(|e| anyhow!(e.message))?;
     let made: usize = p.tracks.iter().map(|t| t.clips.len()).sum();
     anyhow::ensure!(made == CLIPS, "{made} clips were made, not {CLIPS}");
+    say(&mix::parts(&p));
     Ok(())
 }
 
@@ -217,7 +224,8 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
     let mut ends = [0i64; LANES.len()];
     let mut held = [0usize; LANES.len()];
     let mut made = 0;
-    while made < CLIPS {
+    let most = CLIPS - mix::TITLES;
+    while made < most {
         let k = (0..LANES.len()).min_by_key(|&k| ends[k]).unwrap_or(0);
         let l = &LANES[k];
         if dice.below(100) >= l.joined {
@@ -229,7 +237,7 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
         let from = dice.below((whole - length) as u64) as i64;
         let link = l.audio.map(|_| p.next_id.clip);
         let tracks = std::iter::once(l.video).chain(l.audio);
-        for track in tracks.take(CLIPS - made) {
+        for track in tracks.take(most - made) {
             let video = track == l.video;
             let mut clip = json!({
                 "id": format!("c{}", p.next_id.clip),
@@ -392,6 +400,9 @@ impl Driven {
     fn start(&mut self) -> Stage {
         self.moved.store(false, Ordering::Relaxed);
         self.looks = 0;
+        if STEPS[self.at].act == Act::Play {
+            self.send(vec![("player.play", json!({}))], None);
+        }
         Stage::Running {
             began: Instant::now(),
             last: None,
@@ -434,12 +445,22 @@ impl Driven {
                 return give_up(ctx, "the timeline did not move");
             }
             self.over = true;
+            if step.act == Act::Play {
+                self.send(vec![("player.pause", json!({}))], None);
+            }
             return Stage::Next;
         }
         let next = LOOKS.get(self.looks);
         if next.is_some_and(|&at| part >= at) && self.frames.len() >= 2 {
             self.looks += 1;
             self.look();
+        }
+        let running = Stage::Running {
+            began,
+            last: Some(now),
+        };
+        if step.act == Act::Play {
+            return running;
         }
         let way = match step.act {
             Act::Zoom if !(0.2..0.6).contains(&part) => 1.0,
@@ -464,10 +485,7 @@ impl Driven {
             source: egui::MouseWheelSource::Unknown,
             modifiers,
         });
-        Stage::Running {
-            began,
-            last: Some(now),
-        }
+        running
     }
 
     fn patient(&self, ctx: &egui::Context, since: Instant, stage: Stage) -> Stage {
@@ -501,6 +519,7 @@ impl Driven {
         let mut calls = Vec::new();
         if self.at == 0 {
             calls.push(("gui.layout.load", json!({ "name": LAYOUT })));
+            calls.push(("player.mute", json!({ "mute": true })));
         }
         calls.extend([
             ("selection.set", json!({ "clips": [], "clear": true })),
