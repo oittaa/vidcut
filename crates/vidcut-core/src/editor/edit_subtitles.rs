@@ -10,7 +10,7 @@ use crate::request::{HearFrom, Request};
 use crate::transcript::{self};
 use crate::transcripts;
 
-use super::edit::batch;
+use super::edit::{Pass, batch};
 use super::import::*;
 use super::resolve::*;
 use super::speech::*;
@@ -604,7 +604,7 @@ pub(super) fn try_edit(
                 json!({ "clips": made, "warnings": warnings })
             }
             Request::Apply { commands, .. } => {
-                batch(p, pg, commands, env, playhead, dry_run, None)?
+                batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
             }
             Request::SpeakersSet {
                 person,

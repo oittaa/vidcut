@@ -11,7 +11,7 @@ use crate::render::RenderPlan;
 use crate::request::Request;
 use crate::time::TimeSpec;
 
-use super::edit::{powergrades_for, run};
+use super::edit::{Pass, powergrades_for, run};
 use super::resolve::{
     comp_frame, grade_of, need, resolve, resolve_clip, resolve_clips, speed_at, target_of,
     time_or_playhead,
@@ -47,7 +47,15 @@ pub fn models_after(
 ) -> Result<Models> {
     let mut working = p.clone();
     let mut pg = powergrades_for(request, env)?;
-    run(&mut working, &mut pg, request, env, playhead, true, None)?;
+    run(
+        &mut working,
+        &mut pg,
+        request,
+        env,
+        playhead,
+        Pass::DryRun,
+        None,
+    )?;
     let (retimes, upscalers) = models_used(p);
     let (after, scaled) = models_used(&working);
     Ok((

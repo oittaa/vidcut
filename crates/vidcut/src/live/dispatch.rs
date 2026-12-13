@@ -1818,8 +1818,7 @@ impl Live {
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
                     vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, playhead)
-                        .map(drop)
+                        .prepare(copy, &env, playhead)
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }

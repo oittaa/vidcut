@@ -15,7 +15,7 @@ use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
 use crate::validate;
 
 use super::diff::{changed, climb_with_pg, diff, label_of, shift, to_json, undo_step, what};
-use super::edit::{powergrades_for, run};
+use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, touches_timelines, uses_powergrades};
@@ -513,7 +513,7 @@ impl Editor {
             &request,
             env,
             playhead,
-            dry_run,
+            Pass::edit(dry_run),
             Some(&mut parts),
         )?;
         ops::linked::end_lone(&mut working);
@@ -576,11 +576,15 @@ impl Editor {
         } = envelope;
         if !request.is_mutation() {
             let labels = Labels::default();
-            return query(&self.project, &labels, &request, env, playhead, dry_run).map(drop);
+            return query(&self.project, &labels, &request, env, playhead, true).map(drop);
         }
+        let pass = match dry_run {
+            true => Pass::DryRun,
+            false => Pass::Prepare,
+        };
         let mut pg = powergrades_for(&request, env)?;
         let mut copy = self.project.clone();
-        run(&mut copy, &mut pg, &request, env, playhead, dry_run, None).map(drop)
+        run(&mut copy, &mut pg, &request, env, playhead, pass, None).map(drop)
     }
 
     fn commit_with_pg(

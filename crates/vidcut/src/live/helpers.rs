@@ -152,7 +152,7 @@ pub(super) fn scroll_by(piece: &mut render::VideoPiece, title: &Title, off: i64)
     }
 }
 
-pub(super) fn runs_long(r: &Request) -> bool {
+pub(crate) fn runs_long(r: &Request) -> bool {
     use vidcut_core::model::AngleSync;
     match r {
         Request::ProxyGenerate { .. }

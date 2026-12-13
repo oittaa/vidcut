@@ -793,6 +793,11 @@ pub fn run_with(
                 Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
                 }
+                Request::Apply { ref commands, .. }
+                    if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
+                {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+                }
                 _ => {}
             }
             if envelope.request.is_mutation() {

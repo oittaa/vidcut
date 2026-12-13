@@ -16,18 +16,34 @@ pub(super) fn powergrades_for(request: &Request, env: &dyn Env) -> Result<PowerG
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pass {
+    Prepare,
+    Edit,
+    DryRun,
+}
+
+impl Pass {
+    pub(super) fn edit(dry_run: bool) -> Self {
+        match dry_run {
+            true => Self::DryRun,
+            false => Self::Edit,
+        }
+    }
+}
+
 pub(super) fn run(
     p: &mut Project,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-    dry_run: bool,
+    pass: Pass,
     labels: Option<&mut Vec<String>>,
 ) -> Result<Value> {
     match request {
-        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, dry_run, labels),
-        _ => mutate(p, pg, request, env, playhead, dry_run),
+        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, pass, labels),
+        _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
     }
 }
 
@@ -37,7 +53,7 @@ pub(super) fn batch(
     commands: &[Request],
     env: &dyn Env,
     playhead: Option<i64>,
-    dry_run: bool,
+    pass: Pass,
     mut labels: Option<&mut Vec<String>>,
 ) -> Result<Value> {
     let mut results = Vec::new();
@@ -67,12 +83,13 @@ pub(super) fn batch(
             if cmd.method().starts_with("grade.version.") {
                 ops::grade_versions::stores_filled(p);
             }
-            let r = mutate(p, pg, cmd, env, playhead, dry_run)
+            let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
                 .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
             ops::nested::synced(p);
             r
         } else {
+            let dry_run = pass != Pass::Edit;
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
         };
         results.push(r.map_err(|e| {
