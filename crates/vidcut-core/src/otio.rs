@@ -899,7 +899,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         offline_ref: p.offline_ref().cloned(),
         tracks: Tracks::default(),
         marks: Marks::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         subtitles: Default::default(),
     };
     let timelines: Vec<Timeline> = std::iter::once(timeline)
@@ -918,7 +918,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         compound_path: Vec::new(),
         marks: p.marks.within((a, b)),
         tape_marks: Default::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         subtitles: crate::ops::subtitles::within(&p.subtitles, (a, b)),
         recent: timelines.iter().map(|t| t.id.clone()).collect(),
         timelines: timelines.into(),

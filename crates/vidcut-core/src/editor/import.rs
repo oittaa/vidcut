@@ -317,7 +317,7 @@ pub(super) fn register_imported_compound(
             frames,
             tracks: crate::model::Tracks::default(),
             marks: Marks::default(),
-            markers: Vec::new(),
+            markers: Default::default(),
             kept_otio: Some(ic.stack.clone()),
             multicam: false,
             multicam_audio: Default::default(),
