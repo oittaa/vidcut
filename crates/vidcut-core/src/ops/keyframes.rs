@@ -50,7 +50,7 @@ fn check_keyed_audio(
     has: impl Fn(&ClipAudio) -> bool,
 ) -> Result<()> {
     let clips: Vec<&Clip> = ids.iter().filter_map(|id| p.clip(id)).collect();
-    let all_keyed = clips.iter().all(|c| c.audio.as_ref().is_some_and(&has));
+    let all_keyed = clips.iter().all(|c| c.audio.as_deref().is_some_and(&has));
     if clips.is_empty() || !all_keyed {
         return Ok(());
     }
@@ -186,7 +186,7 @@ impl Number {
             Self::Pan => c.audio.as_ref().map_or(&[], |a| a.pan_keys.as_slice()),
             Self::Center(axis) => gradient(c).map_or(&[], |g| g.keys(axis)),
             Self::Effect(q) => effect_of(c, q).map_or(&[], |e| e.keys_of(q.value)),
-            Self::Title(v) => c.title.as_ref().map_or(&[], |t| Keyed::keys_of(t, v)),
+            Self::Title(v) => c.title.as_deref().map_or(&[], |t| Keyed::keys_of(t, v)),
         }
     }
 
@@ -289,7 +289,7 @@ fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
         for id in ids {
             let (ti, ci) = locate(p, id)?;
             if let Some(t) = p.tracks.clip_mut(ti, ci).title.as_mut() {
-                *t = super::titles::checked(t)?;
+                *t = super::titles::checked(t)?.into();
             }
         }
         return Ok(());
@@ -1602,7 +1602,7 @@ fn holds(p: &Project, id: &str, text: bool) -> bool {
 
 fn picture_of(c: &Clip, text: bool) -> Option<Picture> {
     match text {
-        true => c.title.as_ref().map(Title::as_picture),
+        true => c.title.as_deref().map(Title::as_picture),
         false => c.picture.as_deref().cloned(),
     }
 }
@@ -1649,7 +1649,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
 
 fn title_mut<'a>(p: &'a mut Project, id: &str) -> Option<&'a mut Title> {
     let (ti, ci) = p.find_clip(id)?;
-    p.tracks.content_mut(ti, ci).title.as_mut()
+    p.tracks.content_mut(ti, ci).title.as_deref_mut()
 }
 
 fn bends(c: &Clip, (v, text): Held) -> bool {
@@ -1680,7 +1680,7 @@ fn save(p: &mut Project, id: &str, text: bool, picture: &Picture) -> Result<()> 
         return Ok(());
     };
     t.take_picture(picture);
-    c.title = Some(super::titles::checked(&t)?);
+    c.title = Some(super::titles::checked(&t)?.into());
     Ok(())
 }
 

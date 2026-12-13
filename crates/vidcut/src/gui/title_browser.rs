@@ -11,6 +11,7 @@ use vidcut_core::looks::{Look, LookKind, Styled};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
 use vidcut_core::request::Page;
+use vidcut_core::shared::Shared;
 
 use super::export::Ask;
 use super::library::{cards_area, favorite_star, title_key};
@@ -265,7 +266,7 @@ pub struct Thumbs {
     project: Option<Arc<Project>>,
     fonts: FontSet,
     shown_key: String,
-    kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
+    kept: Lru<(Shared<Title>, u32, u32), TextureHandle, KEPT>,
     shown: Arc<HashMap<String, TextureId>>,
 }
 
@@ -563,7 +564,7 @@ mod tests {
             name: None,
             effects: None,
             generator: None,
-            title: Some(templates(&[])[0].title.clone()),
+            title: Some(templates(&[])[0].title.clone().into()),
             adjustment: false,
             picture: None,
             compound: None,

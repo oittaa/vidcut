@@ -470,11 +470,11 @@ fn pair(a: RowNo, b: RowNo) -> (RowNo, RowNo) {
 
 #[derive(Debug)]
 pub struct Inside<'a> {
-    pub audio: &'a mut Option<ClipAudio>,
+    pub audio: &'a mut Option<Shared<ClipAudio>>,
     pub generator: &'a mut Option<Generator>,
     pub markers: &'a mut Vec<Marker>,
     pub picture: &'a mut Option<Shared<Picture>>,
-    pub title: &'a mut Option<Title>,
+    pub title: &'a mut Option<Shared<Title>>,
 }
 
 #[derive(Debug)]

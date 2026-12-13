@@ -529,7 +529,7 @@ pub(super) fn patch_preview_plan(
     {
         let prev = (base.prepared.tracks.clip_mut(ti, ci))
             .title
-            .replace(title.clone());
+            .replace(title.clone().into());
         saved_title = Some((ti, ci, prev));
     }
     let mut scrolled: Option<(Title, (i64, i64), i64)> = None;
@@ -561,7 +561,7 @@ pub(super) fn patch_preview_plan(
                             None => (cs, ce),
                         });
                     }
-                    if let Some(shown) = c.title.as_ref().filter(|t| t.moves()) {
+                    if let Some(shown) = c.title.as_deref().filter(|t| t.moves()) {
                         let off = (fraction * len as f64).round() as i64 - (at - cs);
                         scrolled = Some((shown.clone(), (cs, ce), off));
                     }

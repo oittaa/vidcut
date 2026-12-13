@@ -771,7 +771,7 @@ pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
     let (clip, media, info) = clip_raw_media(p, id)?;
     let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
         &p.settings.camera_raw,
-        clip.camera_raw.as_ref(),
+        clip.camera_raw.as_deref(),
         info,
         false,
     );
@@ -799,7 +799,7 @@ pub(super) fn raw_set_clip(
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then(|| raw.clone());
+    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then(|| raw.clone().into());
     Ok(())
 }
 
@@ -828,7 +828,7 @@ pub(super) fn raw_sidecar(
         }
         let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
             &p.settings.camera_raw,
-            clip.camera_raw.as_ref(),
+            clip.camera_raw.as_deref(),
             info,
             false,
         );

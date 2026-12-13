@@ -3128,9 +3128,9 @@ mod tests {
         let mut a1 = clip("c11", 0, 100, 0);
         let mut a2 = clip("c12", 100, 100, 200);
         a1.video = false;
-        a1.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        a1.audio = Some(vidcut_core::model::ClipAudio::of(0).into());
         a2.video = false;
-        a2.audio = Some(vidcut_core::model::ClipAudio::of(0));
+        a2.audio = Some(vidcut_core::model::ClipAudio::of(0).into());
         w.p.tracks.push(Track {
             clips: vec![a1, a2].into(),
             ..Track::new("A1", TrackKind::Audio)

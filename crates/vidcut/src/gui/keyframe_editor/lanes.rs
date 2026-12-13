@@ -245,7 +245,7 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Ve
             }
         }
     }
-    if let Some(t) = &clip.title {
+    if let Some(t) = clip.title.as_deref() {
         let high = t.upper_view();
         let lines = match &t.upper {
             Some(_) => vec![

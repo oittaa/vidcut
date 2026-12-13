@@ -302,7 +302,7 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
         zoom: Some([1.4, 1.4]),
         ..Default::default()
     };
-    let mut edited_title = p.clip(&tid).unwrap().title.clone().unwrap();
+    let mut edited_title = p.clip(&tid).unwrap().title.clone().unwrap().into_inner();
     edited_title.text = "World".into();
     let mut drop_title = edited_title.clone();
     drop_title.text = "Drop".into();
@@ -326,7 +326,7 @@ fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
     let (t, c) = full_p.find_clip("c2").unwrap();
     full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
     let (t, c) = full_p.find_clip(&tid).unwrap();
-    full_p.tracks.clip_mut(t, c).title = Some(edited_title);
+    full_p.tracks.clip_mut(t, c).title = Some(edited_title.into());
     let len = vidcut_core::ops::titles::default_length(&full_p);
     vidcut_core::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
         .unwrap();

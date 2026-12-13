@@ -762,7 +762,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
             {
                 audio.channels.clear();
             }
-            clip.audio = Some(audio);
+            clip.audio = Some(audio.into());
             if m.info.audio.len() > 1 {
                 clip.sound_channels = embedded_tracks(&m)
                     .into_iter()

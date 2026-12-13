@@ -3,6 +3,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
+use crate::shared::Shared;
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
@@ -77,15 +78,16 @@ pub fn create(p: &mut Project, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio> {
+fn sound_of(p: &Project, x: &Clip, kept: Option<Shared<ClipAudio>>) -> Option<Shared<ClipAudio>> {
     match (&x.compound, kept) {
-        (Some(_), kept) => Some(ClipAudio {
-            stream: 0,
-            channels: Vec::new(),
-            ..kept.unwrap_or_else(|| ClipAudio::of(0))
-        }),
+        (Some(_), kept) => {
+            let mut a = kept.unwrap_or_else(|| ClipAudio::of(0).into());
+            a.stream = 0;
+            a.channels.clear();
+            Some(a)
+        }
         (None, Some(a)) => Some(a),
-        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
+        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0).into()),
     }
 }
 

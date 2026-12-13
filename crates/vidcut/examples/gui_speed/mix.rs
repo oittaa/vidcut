@@ -313,7 +313,7 @@ pub fn parts(p: &Project) -> String {
     let transitions: usize = p.tracks.iter().map(|t| t.transitions.len()).sum();
     let count = |of: &dyn Fn(&vidcut_core::model::Clip) -> bool| clips().filter(|c| of(c)).count();
     let sound = |of: &dyn Fn(&vidcut_core::model::ClipAudio) -> bool| {
-        count(&|c| c.audio.as_ref().is_some_and(of))
+        count(&|c| c.audio.as_deref().is_some_and(of))
     };
     format!(
         "{} clips: {transitions} transitions, {} with a changed picture, {} with effects, {} in a \

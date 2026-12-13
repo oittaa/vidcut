@@ -4173,7 +4173,7 @@ mod tests {
             duration: 30,
             ..base
         };
-        title.title = Some(vidcut_core::model::Title::new("Hi"));
+        title.title = Some(vidcut_core::model::Title::new("Hi").into());
         let mut v2 = vidcut_core::model::Track::new("V2", vidcut_core::model::TrackKind::Video);
         v2.clips.push(title);
         p.tracks.push(v2);

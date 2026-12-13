@@ -871,7 +871,7 @@ impl<'a> Drawn<'a> {
             profiling::scope!("clip_name");
             let name = p
                 .clip_name(c)
-                .or_else(|| c.title.as_ref().map(vidcut_core::model::Title::label))
+                .or_else(|| c.title.as_deref().map(vidcut_core::model::Title::label))
                 .or_else(|| {
                     c.generator
                         .as_ref()

@@ -1317,7 +1317,7 @@ impl Workspace {
                     ui,
                     "inspector-raw",
                     &p.settings.camera_raw,
-                    clip.camera_raw.as_ref(),
+                    clip.camera_raw.as_deref(),
                     info,
                     true,
                 );

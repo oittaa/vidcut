@@ -180,10 +180,13 @@ mod tests {
                 "source_in": 0, "video": false, "enabled": true
             }))
             .expect("clip");
-            c.audio = Some(ClipAudio {
-                dialogue_leveler: l,
-                ..ClipAudio::of(0)
-            });
+            c.audio = Some(
+                ClipAudio {
+                    dialogue_leveler: l,
+                    ..ClipAudio::of(0)
+                }
+                .into(),
+            );
             c
         };
         let off = DialogueLeveler {

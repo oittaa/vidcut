@@ -533,7 +533,7 @@ fn line_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Title> {
     p.tracks
         .content_mut(ti, ci)
         .title
-        .as_mut()
+        .as_deref_mut()
         .filter(|t| t.kind == TitleKind::LowerThird)
         .ok_or_else(not_one)
 }
@@ -607,7 +607,7 @@ fn set_values(p: &mut Project, id: &str, change: &TitleChange, at: Option<i64>) 
         };
         c.picture = super::picture::checked(&picture)?;
     }
-    c.title = Some(t);
+    c.title = Some(t.into());
     Ok(())
 }
 

@@ -3463,7 +3463,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             .tracks
             .iter()
             .flat_map(|t| t.clips)
-            .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
+            .filter(|c| c.audio.as_deref().is_some_and(heard) && exported(c, a, b))
             .map(|c| c.id.as_str())
             .collect();
         if let Some(message) = metadata_note(what, &named) {

@@ -298,7 +298,7 @@ pub(super) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let (Some(first), Some(last)) = (moving.first(), moving.last()) else {
         let held = first_key as f64;
         y.picture = y.picture.take().map(|p| p.sampled(held).into());
-        y.title = y.title.take().map(|t| t.sampled(held));
+        y.title = y.title.take().map(|t| t.sampled(held).into());
         return;
     };
     let forward = first.rate > 0.0;
@@ -359,7 +359,7 @@ pub(super) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
             title.hold_keys(at, until);
         }
     }
-    if let Some(a) = y.audio.as_mut() {
+    if let Some(a) = y.audio.as_deref_mut() {
         for keys in [&mut a.gain_keys, &mut a.pan_keys] {
             for &k in &splits {
                 crate::keyframes::split_inside(keys, k);

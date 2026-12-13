@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{Clip, Clips, Project, TrackKind};
 
 use super::{MAIN, linked, main_index, split_one, subtitles, tracks};
 
@@ -152,10 +152,17 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
     for (ti, ci, start) in changes.into_iter().rev() {
         match start {
             Some(start) => {
-                let mut c = p.tracks.clip_mut(ti, ci);
-                c.start = start;
-                c.move_head((-start).max(0));
+                let c = p.tracks.at(ti).clips.at(ci);
+                let by = start - c.start;
                 moved.insert(c.id.clone());
+                match start < 0 {
+                    true => {
+                        let mut c = p.tracks.clip_mut(ti, ci);
+                        c.start = start;
+                        c.move_head(-start);
+                    }
+                    false => p.tracks.clips_mut(ti).slide(ci, by),
+                }
             }
             None => drop(p.tracks.clips_mut(ti).remove(ci)),
         }
@@ -229,6 +236,22 @@ fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
     p.markers = stayed;
 }
 
+fn crowded(row: Clips<'_>, moved: &HashSet<String>) -> Vec<usize> {
+    let all: Vec<_> = row.placed().collect();
+    let stays = |k: usize| !moved.contains(&row.at(k).id);
+    let mut until = i64::MIN;
+    let mut out = Vec::new();
+    for (k, c) in all.iter().enumerate() {
+        let mut later = (k + 1..all.len()).take_while(|&n| all[n].start < c.end());
+        let over = c.start < until || later.any(stays);
+        match over && !stays(k) {
+            true => out.push(k),
+            false => until = until.max(c.end()),
+        }
+    }
+    out
+}
+
 pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
@@ -240,13 +263,7 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
             }
             let mut keep = p.tracks.clips_mut(ti);
             keep.sort();
-            let mut bumped = Vec::new();
-            for c in keep.take_if(|c| moved.contains(&c.id)) {
-                match keep.view().any_within(c.start, c.end()) {
-                    true => bumped.push(c),
-                    false => keep.place(c),
-                }
-            }
+            let bumped = keep.take_at(&crowded(keep.view(), moved));
             if !bumped.is_empty() {
                 let mut n = k + 1;
                 loop {

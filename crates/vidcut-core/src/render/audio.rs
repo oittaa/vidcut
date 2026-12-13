@@ -862,7 +862,7 @@ impl AudioPiece {
 }
 
 pub fn heard_audio(c: &Clip) -> Option<&ClipAudio> {
-    (c.audio.as_ref()).filter(|a| !a.muted && (c.enabled || c.compound.is_none()))
+    (c.audio.as_deref()).filter(|a| !a.muted && (c.enabled || c.compound.is_none()))
 }
 
 fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Project>> {

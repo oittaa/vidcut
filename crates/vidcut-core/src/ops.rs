@@ -335,7 +335,7 @@ pub(crate) fn block_clip(
         name: None,
         effects: None,
         generator,
-        title,
+        title: title.map(Into::into),
         adjustment,
         picture: None,
         compound: None,
@@ -446,7 +446,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         source_in: a,
         phase: src.phase,
         video,
-        audio: sound,
+        audio: sound.map(Into::into),
         enabled: true,
         name: None,
         effects: None,
@@ -510,7 +510,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     let mut c = block_clip(p.alloc_clip_id(), (0, b - a), None, None, false);
     c.source_in = a;
     c.video = video;
-    c.audio = (!video).then(|| ClipAudio::of(0));
+    c.audio = (!video).then(|| ClipAudio::of(0).into());
     c.compound = Some(cid.to_string());
     c.angle = multicam.then(|| lead.and_then(|t| t.angle).unwrap_or(1));
     if let Some(t) = lead {
@@ -566,7 +566,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
             }
             clip.video = false;
             if let Some(k) = p.clip_compound(clip).cloned() {
-                clip.audio = Some(ClipAudio::of(0));
+                clip.audio = Some(ClipAudio::of(0).into());
                 if k.multicam {
                     let layout = crate::multicam::audio_layout(p, &k);
                     if let Some(first) = layout.get(src.lead_sound).or_else(|| layout.first()) {
@@ -575,7 +575,8 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
                     }
                 }
             } else {
-                clip.audio = p.media(&clip.media).map(|m| lead_sound(m, src.lead_sound));
+                let media = p.media(&clip.media);
+                clip.audio = media.map(|m| lead_sound(m, src.lead_sound).into());
             }
         }
         if let Some(c) = clips.first() {

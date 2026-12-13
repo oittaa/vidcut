@@ -277,7 +277,7 @@ impl VideoPlan<'_> {
                 held: false,
             };
             let shown = ShownTitle {
-                title: title.clone(),
+                title: (**title).clone(),
                 run: if keyed { run } else { still },
                 source_in: if keyed { c.source_in } else { 0 },
             };
@@ -338,7 +338,7 @@ impl VideoPlan<'_> {
             excluded: false,
             made: None,
             input_lut: m.input_lut.clone().or_else(|| s.input_lut.clone()),
-            camera_raw: raw_for(&s.camera_raw, c.camera_raw.as_ref(), m),
+            camera_raw: raw_for(&s.camera_raw, c.camera_raw.as_deref(), m),
         })
     }
 }

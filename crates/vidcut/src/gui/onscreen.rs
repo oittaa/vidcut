@@ -296,7 +296,7 @@ impl Grab {
 
 impl Workspace {
     pub(super) fn stored_title(&self, clip: &str) -> Option<Title> {
-        self.project()?.clip(clip)?.title.clone()
+        self.project()?.clip(clip)?.title.as_deref().cloned()
     }
 
     fn title_wanted(&self) -> Option<(String, Title)> {

@@ -859,6 +859,12 @@ impl RowMut<'_> {
         }
     }
 
+    pub fn slide(&mut self, at: usize, by: i64) {
+        let mut placed = self.order.clips.get(at).expect("a clip of the row");
+        self.table.slide(&mut placed, by);
+        self.order.clips.set(at, placed);
+    }
+
     pub fn resettle(&mut self, at: usize) {
         let clips = self.view();
         let start = |at: usize| clips.placed_at(at).map(|c| c.start);
@@ -947,7 +953,11 @@ impl RowMut<'_> {
             .collect();
         at.sort_unstable();
         at.dedup();
-        let gone = self.order.clips.take(&at).into_iter();
+        self.take_at(&at)
+    }
+
+    pub fn take_at(&mut self, at: &[usize]) -> Vec<Clip> {
+        let gone = self.order.clips.take(at).into_iter();
         let clips = gone.map(|c| self.table.take(c.no));
         clips.map(Arc::unwrap_or_clone).collect()
     }

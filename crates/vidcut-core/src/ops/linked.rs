@@ -321,7 +321,7 @@ pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
 fn sound_of(c: &Clip, audio: ClipAudio) -> Clip {
     Clip {
         video: false,
-        audio: Some(audio),
+        audio: Some(audio.into()),
         picture: None,
         effects: None,
         retime: ClipRetime::Project,

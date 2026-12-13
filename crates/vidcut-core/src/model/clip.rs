@@ -35,7 +35,7 @@ pub struct Clip {
     /// none: its sound is a linked clip on an audio track. Left out on a
     /// clip with no sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio: Option<ClipAudio>,
+    pub audio: Option<Shared<ClipAudio>>,
     /// Disabled clips are kept but not shown (the D key).
     pub enabled: bool,
     /// Its own name. Left out, it shows the name of its compound clip or of
@@ -54,7 +54,7 @@ pub struct Clip {
     /// over the tracks below it. It has no media (`media` is empty) and no
     /// audio, and any length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<Title>,
+    pub title: Option<Shared<Title>>,
     /// An adjustment clip: it has no media and no sound, and applies its
     /// own picture settings, effects, composition and grade to the tracks
     /// below it.
@@ -119,7 +119,7 @@ pub struct Clip {
     /// Per-clip Camera Raw decode settings. Left out while it follows the
     /// project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub camera_raw: Option<crate::camera_raw::ClipCameraRaw>,
+    pub camera_raw: Option<Shared<crate::camera_raw::ClipCameraRaw>>,
     /// Rendered by an Individual Clips export since its last grade change.
     /// Left out while unrendered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

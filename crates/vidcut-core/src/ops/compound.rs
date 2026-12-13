@@ -434,7 +434,7 @@ fn build(
     let mut put = |p: &mut Project, track: String, video: bool| {
         let mut host = block_clip(p.alloc_clip_id(), (span.0, frames), None, None, false);
         host.video = video;
-        host.audio = (!video).then(|| ClipAudio::of(0));
+        host.audio = (!video).then(|| ClipAudio::of(0).into());
         host.compound = Some(cid.clone());
         host.link = link;
         clips.push(host.id.clone());

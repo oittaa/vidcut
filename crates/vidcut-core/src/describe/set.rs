@@ -969,7 +969,7 @@ impl Words<'_> {
             matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
         let mut s = Set::new(Fields::new(self.clips("clips"), "Clip"), clips, self.params);
         let audio = |c: &Clip, get: fn(&crate::model::ClipAudio) -> Value| {
-            c.audio.as_ref().map_or(Value::Null, get)
+            c.audio.as_deref().map_or(Value::Null, get)
         };
         s.put("enabled", "Enabled", &raw, |c| json!(c.enabled));
         s.put("muted", "Mute", &raw, |c| audio(c, |a| json!(a.muted)));

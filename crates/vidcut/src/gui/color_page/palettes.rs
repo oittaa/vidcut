@@ -439,7 +439,7 @@ impl Workspace {
                 ui,
                 "color-raw",
                 &project_raw,
-                clip_raw.as_ref(),
+                clip_raw.as_deref(),
                 &info,
                 false,
             );

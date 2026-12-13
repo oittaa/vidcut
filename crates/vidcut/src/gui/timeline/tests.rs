@@ -63,7 +63,7 @@ mod suite {
             source_in: 0,
             phase: 0.0,
             video: false,
-            audio: sound.then(|| ClipAudio::of(0)),
+            audio: sound.then(|| ClipAudio::of(0).into()),
             enabled: true,
             name: None,
             effects: None,

@@ -848,7 +848,7 @@ impl Live {
             && let Some((t, c)) = p.find_clip(id)
             && p.tracks.at(t).clips[c].title.is_some()
         {
-            p.tracks.clip_mut(t, c).title = Some(title.clone());
+            p.tracks.clip_mut(t, c).title = Some(title.clone().into());
         }
         let mut scrolled: Option<(Title, (i64, i64), i64)> = None;
         if let Some(FreeTitle {
@@ -862,7 +862,7 @@ impl Live {
             if let Ok((id, _)) =
                 vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
                 && let Some(c) = p.clip(&id)
-                && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
+                && let Some(shown) = c.title.as_deref().filter(|t| t.moves())
             {
                 let off = (fraction * len as f64).round() as i64 - (at - c.start);
                 scrolled = Some((shown.clone(), (c.start, c.end()), off));

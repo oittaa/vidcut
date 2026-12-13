@@ -602,7 +602,7 @@ pub(super) fn place_imported(
                 source_in,
                 phase: 0.0,
                 video: c.video,
-                audio: c.audio.then(|| imported_audio(c, (0, Vec::new()))),
+                audio: (c.audio).then(|| imported_audio(c, (0, Vec::new())).into()),
                 enabled: c.enabled,
                 name: (!c.name.is_empty()).then(|| c.name.clone()),
                 effects: carried(&effects, source_in),
@@ -613,7 +613,7 @@ pub(super) fn place_imported(
                         }
                     })
                 }),
-                title,
+                title: title.map(Into::into),
                 adjustment: c.adjustment,
                 picture: picture.map(Into::into),
                 compound: None,
@@ -751,7 +751,7 @@ pub(super) fn place_imported(
             source_in,
             phase: c.source_rest,
             video: c.video,
-            audio,
+            audio: audio.map(Into::into),
             enabled: c.enabled,
             name,
             effects,
