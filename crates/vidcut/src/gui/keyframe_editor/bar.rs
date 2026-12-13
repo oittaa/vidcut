@@ -1,4 +1,5 @@
 use crate::gui::inspector::Shape as Frame;
+use crate::gui::number::Number;
 use crate::gui::placing::ease_label;
 use crate::gui::workspace::Workspace;
 use crate::gui::workspace::dim;
@@ -196,12 +197,11 @@ impl Workspace {
         let r = ui
             .push_id(("key-strength", out), |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut v)
+                    Number::new(&mut v)
                         .update_while_editing(false)
                         .speed(0.5)
                         .max_decimals(1)
                         .range(0.0..=100.0)
-                        .clamp_existing_to_range(false)
                         .prefix(if out { "Out " } else { "In " })
                         .suffix("%"),
                 )
@@ -275,7 +275,7 @@ impl Workspace {
         };
         let r = ui
             .push_id(("key-value", lane_name(param), on_y), |ui| {
-                let mut drag = egui::DragValue::new(&mut v)
+                let mut drag = Number::new(&mut v)
                     .update_while_editing(false)
                     .speed(speed)
                     .max_decimals(places(param).max(1))

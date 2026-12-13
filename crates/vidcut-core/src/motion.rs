@@ -78,7 +78,9 @@ impl std::fmt::Debug for FollowedPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FollowedPath")
             .field("first", &self.first)
+            .field("reference", &self.reference)
             .field("poses", &self.poses.len())
+            .field("digest", &self.digest())
             .field("hold", &self.hold)
             .field("position", &self.position)
             .field("scale", &self.scale)
@@ -239,38 +241,19 @@ impl FollowedPath {
         }
     }
 
-    pub fn stamp(&self) -> u64 {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut h = DefaultHasher::new();
-        self.first.hash(&mut h);
-        self.hold.hash(&mut h);
-        self.position.hash(&mut h);
-        self.scale.hash(&mut h);
-        self.rotation.hash(&mut h);
-        self.relative.hash(&mut h);
-        for v in self.offset {
-            v.to_bits().hash(&mut h);
-        }
-        for v in self
-            .reference
-            .center
-            .into_iter()
-            .chain(self.reference.size)
-            .chain([self.reference.rotation])
-        {
-            v.to_bits().hash(&mut h);
-        }
-        self.poses.len().hash(&mut h);
-        for p in self.poses.iter() {
-            p.is_some().hash(&mut h);
-            if let Some(p) = p {
-                for v in p.center.into_iter().chain(p.size).chain([p.rotation]) {
-                    v.to_bits().hash(&mut h);
-                }
-            }
-        }
-        h.finish()
+    fn digest(&self) -> u64 {
+        numbers_digest(self.poses.iter().flat_map(|p| match p {
+            Some(p) => [p.center[0], p.center[1], p.size[0], p.size[1], p.rotation],
+            None => [f64::NAN; 5],
+        }))
     }
+}
+
+pub(crate) fn numbers_digest(numbers: impl Iterator<Item = f64>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    numbers.for_each(|v| v.to_bits().hash(&mut hasher));
+    hasher.finish()
 }
 
 pub fn follow_problem(f: &PathFollow) -> Option<String> {

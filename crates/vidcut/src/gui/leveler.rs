@@ -5,6 +5,7 @@ use vidcut_core::model::{DialogueLeveler, Project};
 
 use super::inspector::{label, reset, switched_group};
 use super::workspace::{Workspace, dim};
+use crate::gui::number::Number;
 
 const NAME: &str = "Dialogue Leveler";
 const RESET_GAIN_DB: f64 = 2.0;
@@ -96,7 +97,7 @@ fn rows(
     };
     let r = ui.add_enabled(
         l.reduce_loud,
-        egui::DragValue::new(&mut value)
+        Number::new(&mut value)
             .update_while_editing(false)
             .range(OUTPUT_DB)
             .speed(0.1)

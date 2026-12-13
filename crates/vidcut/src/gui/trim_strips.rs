@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
 use vidcut_core::model::{Clip, Project};
@@ -417,12 +417,8 @@ impl Workspace {
                     .or_else(|| t.nearest(&m.id, height, frame, 2))
             });
             if let Some(texture) = texture {
-                painter.image(
-                    texture,
-                    fit(cell.shrink(1.0), aspect),
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                let rect = fit(cell.shrink(1.0), aspect);
+                texture.paint(painter, rect, Color32::WHITE);
             }
             let bar = Rect::from_min_size(pos2(x, cell.bottom()), vec2(w, BAR));
             let color = if inside { tint } else { Color32::from_gray(90) };

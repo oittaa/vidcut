@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::json;
 
@@ -24,6 +24,10 @@ pub fn active_grade(p: &Project, id: &str) -> Option<(crate::model::Grade, Ratio
 
 pub fn id_of(p: &Project, query: &str) -> Result<String> {
     super::timelines::find(p, query)
+}
+
+pub fn height(p: &Project, id: &str) -> Option<u32> {
+    p.find_timeline(id).map(|t| format(p, t).height)
 }
 
 fn format(p: &Project, t: &Timeline) -> TimelineSettings {
@@ -236,17 +240,17 @@ fn free_name(p: &Project, name: &str) -> String {
         .expect("a free name")
 }
 
-pub fn adopted(p: &mut Project, bin: &str) {
+pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     let found: Vec<Compound> = (p.compounds.iter())
         .filter(|k| !k.tracks.is_empty())
         .filter(|k| (k.kept_otio.as_deref()).is_some_and(crate::otio::is_timeline_stack))
         .cloned()
         .collect();
+    let mut ids: BTreeMap<String, String> = BTreeMap::new();
     if found.is_empty() {
-        return;
+        return ids;
     }
     p.check_in();
-    let mut ids: HashMap<String, String> = HashMap::new();
     for k in found {
         let mut t = p.new_timeline(free_name(p, &k.name), bin.to_string());
         let usual = TimelineSettings::of(&p.settings);
@@ -268,16 +272,21 @@ pub fn adopted(p: &mut Project, bin: &str) {
     }
     p.compounds.retain(|k| !ids.contains_key(&k.id));
     let renamed = |tracks: &mut Tracks| {
-        tracks.each_clip(
-            |c| c.compound_refs().any(|id| ids.contains_key(id)),
-            |c| {
-                for id in c.compound_refs_mut() {
-                    if let Some(new) = ids.get(id.as_str()) {
-                        id.clone_from(new);
-                    }
-                }
-            },
-        );
+        for track in 0..tracks.len() {
+            let mut track = tracks.track_mut(track);
+            for layer in 0..=track.layers.len() {
+                track.row(layer).each(
+                    |c| c.compound_refs().any(|id| ids.contains_key(id)),
+                    |c| {
+                        for id in c.compound_refs_mut() {
+                            if let Some(new) = ids.get(id.as_str()) {
+                                id.clone_from(new);
+                            }
+                        }
+                    },
+                );
+            }
+        }
     };
     for t in p.timelines.iter_mut() {
         renamed(&mut t.tracks);
@@ -287,6 +296,7 @@ pub fn adopted(p: &mut Project, bin: &str) {
     }
     p.check_out();
     synced(p);
+    ids
 }
 
 pub fn span(p: &Project, k: &Compound) -> (i64, i64) {

@@ -14,6 +14,7 @@ use super::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text, own_fader, show
 use super::theme;
 use super::timeline::automation::Span;
 use super::workspace::{Workspace, dim};
+use crate::gui::number::Number;
 
 pub(super) const ROW_HEIGHT: f32 = 64.0;
 pub(super) const PANEL_MAX: f32 = 220.0;
@@ -475,7 +476,7 @@ impl Workspace {
                     }
                     ui.put(
                         fader_rect,
-                        egui::DragValue::new(&mut value)
+                        Number::new(&mut value)
                             .range(vidcut_core::validate::FADER)
                             .speed(0.1)
                             .custom_formatter(|val, _| fader_text(val))

@@ -3,21 +3,21 @@ use std::path::Path;
 use vidcut_core::render::VideoPiece;
 use vidcut_core::time::Rational;
 
+use super::video::Sizes;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, encoder, format};
 
 pub fn png(
     piece: &VideoPiece,
     fps: Rational,
-    ((width, height), frame): ((u32, u32), (u32, u32)),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<Vec<u8>> {
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::RGB24;
-    let mut frames =
-        super::renderer::frames(fps, (width, height), pixel, finish, decoder)?.in_frame(frame);
+    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     let frame = frames
         .next_frame()?
@@ -45,7 +45,8 @@ fn float_frame(
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::GBRPF32LE;
-    let mut frames = super::renderer::frames(fps, size, pixel, finish, decoder)?.in_frame(size);
+    let sizes = Sizes::whole(size);
+    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     frames
         .next_frame()?
@@ -82,10 +83,10 @@ pub(crate) fn floats_of(frame: &crate::ffmpeg::frame::Video) -> (u32, u32, Vec<[
 pub fn rgba(
     piece: &VideoPiece,
     fps: Rational,
-    size: (u32, u32),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
 ) -> Result<crate::thumbs::Image> {
-    super::renderer::FrameReader::default().rgba(piece, fps, size, finish)
+    super::renderer::FrameReader::default().rgba(piece, fps, sizes, finish)
 }
 
 pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
@@ -235,7 +236,7 @@ pub fn exr_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
 pub fn write_png(
     piece: &VideoPiece,
     fps: Rational,
-    sizes: ((u32, u32), (u32, u32)),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
     path: &Path,
     decoder: Option<&crate::hw::GpuDecoder>,
@@ -881,62 +882,10 @@ fn decode_ffmpeg_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
             path.display()
         )));
     }
-    let (w, h) = (frame.width(), frame.height());
-    if frame.format() == format::Pixel::GBRPF32LE {
-        let (fw, fh, rgb) = floats_of(&frame);
-        let mut rgba = Vec::with_capacity(rgb.len() * 4);
-        for [r, g, b] in rgb {
-            rgba.extend_from_slice(&[r, g, b, 1.0]);
-        }
-        return Ok((fw, fh, rgba));
-    }
-    if let Ok(mut scaler) = ffmpeg::software::scaling::Context::get(
-        frame.format(),
-        w,
-        h,
-        format::Pixel::GBRPF32LE,
-        w,
-        h,
-        ffmpeg::software::scaling::Flags::BILINEAR,
-    ) {
-        let mut float_frame = ffmpeg::frame::Video::new(format::Pixel::GBRPF32LE, w, h);
-        scaler
-            .run(&frame, &mut float_frame)
-            .ctx(|| format!("converting {} to float RGB", path.display()))?;
-        let (fw, fh, rgb) = floats_of(&float_frame);
-        let mut rgba = Vec::with_capacity(rgb.len() * 4);
-        for [r, g, b] in rgb {
-            rgba.extend_from_slice(&[r, g, b, 1.0]);
-        }
-        return Ok((fw, fh, rgba));
-    }
-    let mut rgb16 = ffmpeg::frame::Video::new(format::Pixel::RGB48LE, w, h);
-    let mut scaler = ffmpeg::software::scaling::Context::get(
-        frame.format(),
-        w,
-        h,
-        format::Pixel::RGB48LE,
-        w,
-        h,
-        ffmpeg::software::scaling::Flags::BILINEAR,
-    )
-    .ctx(|| format!("converting {} to 16-bit RGB", path.display()))?;
-    scaler
-        .run(&frame, &mut rgb16)
-        .ctx(|| format!("scaling {}", path.display()))?;
-    let stride = rgb16.stride(0);
-    let data = rgb16.data(0);
-    let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
-    for y in 0..h as usize {
-        for x in 0..w as usize {
-            let at = y * stride + x * 6;
-            let r = f32::from(u16::from_le_bytes([data[at], data[at + 1]])) / 65535.0;
-            let g = f32::from(u16::from_le_bytes([data[at + 2], data[at + 3]])) / 65535.0;
-            let b = f32::from(u16::from_le_bytes([data[at + 4], data[at + 5]])) / 65535.0;
-            rgba.extend_from_slice(&[r, g, b, 1.0]);
-        }
-    }
-    Ok((w, h, rgba))
+    let rgba = (crate::codes::rgba(&frame)?.into_iter())
+        .flat_map(|[r, g, b, _]| [r, g, b, 1.0])
+        .collect();
+    Ok((frame.width(), frame.height(), rgba))
 }
 
 fn apply_lut_rgba(rgba: &mut [f32], lut: Option<&vidcut_core::cube::Cube>) {

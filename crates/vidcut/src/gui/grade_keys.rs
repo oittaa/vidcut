@@ -10,6 +10,7 @@ use vidcut_core::shortcuts::Action;
 use super::keyframe_editor::{KeyCmd, diamond, dot};
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::slider;
 use crate::live::PlayerId;
 
 const LABEL: f32 = 112.0;
@@ -856,10 +857,10 @@ impl Workspace {
         super::dialog::window(ctx, "Dynamic Attributes", &mut open, |ui| {
             super::dialog::form(ui, "dynamics-form", |ui| {
                 super::dialog::row(ui, "Start", |ui| {
-                    ui.add(egui::Slider::new(&mut d.start, 0..=LAST_PROFILE));
+                    ui.add(slider(&mut d.start, 0..=LAST_PROFILE));
                 });
                 super::dialog::row(ui, "End", |ui| {
-                    ui.add(egui::Slider::new(&mut d.end, 0..=LAST_PROFILE));
+                    ui.add(slider(&mut d.end, 0..=LAST_PROFILE));
                 });
             });
             curve(ui, d.start, d.end);

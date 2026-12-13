@@ -32,6 +32,7 @@ use super::shortcuts::Fired;
 use super::shuttle::Jkl;
 use super::theme::{self, Deco};
 use super::workspace::{Workspace, dim, fit};
+use crate::gui::number::Number;
 use crate::live::{Answer, PageClock, PageTime, PlayerId};
 
 const GRIP: f32 = 9.0;
@@ -3231,7 +3232,7 @@ impl Workspace {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut n = self.page_at();
-                    let field = egui::DragValue::new(&mut n).range(first..=last).speed(0.25);
+                    let field = Number::new(&mut n).range(first..=last).speed(0.25);
                     let r = ui.add(field);
                     if r.changed() {
                         ask = Some(json!({ "at": n, "fast": r.dragged() }));

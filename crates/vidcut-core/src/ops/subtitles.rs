@@ -1308,6 +1308,29 @@ impl Open {
     }
 }
 
+pub fn within(tracks: &[SubtitleTrack], (a, b): (i64, i64)) -> SharedVec<SubtitleTrack> {
+    let part = |c: &Cue| {
+        let before = match c.end() > b {
+            true => sliced(c, (b, c.end())).0?,
+            false => c.clone(),
+        };
+        let mut part = match before.start < a {
+            true => sliced(&before, (before.start, a)).0?,
+            false => before,
+        };
+        part.start -= a;
+        Some(part)
+    };
+    let cut = |t: &SubtitleTrack| SubtitleTrack {
+        cues: (t.cues.iter())
+            .filter(|c| c.start < b && c.end() > a)
+            .filter_map(part)
+            .collect(),
+        ..t.clone()
+    };
+    tracks.iter().map(cut).collect()
+}
+
 fn sliced(c: &Cue, (a, b): (i64, i64)) -> (Option<Cue>, Option<Cue>) {
     let times = c.times();
     let piece = |s: i64, e: i64| {

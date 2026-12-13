@@ -5,6 +5,7 @@ use vidcut_core::model::{Project, Stabilization, StabilizeMode, Stabilizing};
 use super::dialog;
 use super::inspector::{label, switched_group};
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 const NAME: &str = "Stabilization";
 
@@ -44,7 +45,7 @@ fn number(
     };
     let r = ui.add_enabled(
         on,
-        egui::DragValue::new(&mut value)
+        Number::new(&mut value)
             .update_while_editing(false)
             .range(low..=high)
             .speed(0.005)

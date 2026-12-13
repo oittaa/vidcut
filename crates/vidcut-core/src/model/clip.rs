@@ -338,7 +338,22 @@ impl std::fmt::Debug for MotionPath {
             .field("samples", &self.samples.len())
             .field("tracks", &self.tracks.len())
             .field("bends", &self.bends.len())
+            .field("digest", &self.digest())
             .finish()
+    }
+}
+
+impl MotionPath {
+    fn digest(&self) -> u64 {
+        let samples = self.samples.iter().flat_map(|s| {
+            let [x, y] = s.center;
+            let [w, h] = s.size;
+            [s.frame as f64, x, y, w, h, s.rotation]
+        });
+        let tracks = self.tracks.iter().flatten().map(|&f| f as f64);
+        let bends = (self.bends.iter())
+            .flat_map(|b| [b.after as f64, b.before as f64, b.center[0], b.center[1]]);
+        crate::motion::numbers_digest(samples.chain(tracks).chain(bends))
     }
 }
 

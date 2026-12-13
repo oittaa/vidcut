@@ -1,3 +1,5 @@
+mod pages;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -8,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vidcut_av::export::renderer::{Finish, FrameReader};
+use vidcut_av::export::video::Sizes;
 use vidcut_av::thumbs::Image;
 use vidcut_core::fingerprint::Origin;
-use vidcut_core::lru::{Lru, Uncapped};
+use vidcut_core::lru::Lru;
 use vidcut_core::model::{Media, Project};
 use vidcut_core::preferences::Thumbnails;
 use vidcut_core::render::{Pace, VideoPiece};
@@ -19,6 +22,9 @@ use vidcut_core::time::Rational;
 use crate::paths;
 use crate::preferences::GpuDecoding;
 use crate::thumbcache::{self, TILE_BLOCK};
+use pages::Pages;
+
+pub use pages::{Picture, Spot};
 
 const WORKERS: usize = 4;
 
@@ -168,7 +174,7 @@ pub fn strip_from_samples(mut samples: Vec<(i64, [u8; 3])>) -> ColorStrip {
 }
 
 struct Kept {
-    texture: egui::TextureHandle,
+    spot: Spot,
     bytes: usize,
     avg: [u8; 3],
 }
@@ -192,16 +198,15 @@ struct Queue {
 pub struct Tiles {
     kept: HashMap<String, BTreeMap<(u32, i64), Kept>>,
     strips: RefCell<Lru<String, Arc<ColorStrip>, STRIPS_KEPT>>,
-    used: Uncapped<TileKey, u64>,
+    pages: Pages,
     versions: HashMap<String, Seen>,
     epochs: HashMap<String, u64>,
     thumbs_ready: HashSet<String>,
     clock: u64,
     bytes: usize,
-    budget: usize,
     disk: bool,
     asked: RefCell<Vec<Job>>,
-    shown: RefCell<Vec<TileKey>>,
+    shown: RefCell<Vec<Spot>>,
     pub proxies: Arc<Path>,
     queue: Arc<Queue>,
     results: Receiver<(TileKey, u64, Image)>,
@@ -216,13 +221,12 @@ impl Tiles {
         let mut tiles = Self {
             kept: HashMap::new(),
             strips: RefCell::new(Lru::new()),
-            used: Uncapped::new(),
+            pages: Pages::default(),
             versions: HashMap::new(),
             epochs: HashMap::new(),
             thumbs_ready: HashSet::new(),
             clock: 0,
             bytes: 0,
-            budget: MEMORY,
             disk: false,
             asked: RefCell::default(),
             shown: RefCell::default(),
@@ -318,25 +322,19 @@ impl Tiles {
                 }
             }
         }
+        let gone = self.pages.shrink(self.clock);
+        self.drop_tiles(&gone);
         while let Ok((key, epoch, image)) = self.results.try_recv() {
             if self.epochs.get(&key.media).copied().unwrap_or(0) != epoch {
                 continue;
             }
-            let texture = ctx.load_texture(
-                format!("tile-{}-{}-{}", key.media, key.frame, key.height),
-                egui::ColorImage::from_rgba_unmultiplied(
-                    [image.width as usize, image.height as usize],
-                    &image.rgba,
-                ),
-                egui::TextureOptions::LINEAR,
-            );
+            let Some((spot, gone)) = self.pages.add(ctx, &key, &image, self.clock) else {
+                continue;
+            };
+            self.drop_tiles(&gone);
             let bytes = image.rgba.len();
             let avg = average_rgb(&image);
-            let kept = Kept {
-                texture,
-                bytes,
-                avg,
-            };
+            let kept = Kept { spot, bytes, avg };
             self.strips.borrow_mut().remove(&key.media);
             if let Some(old) = self
                 .kept
@@ -347,9 +345,7 @@ impl Tiles {
                 self.bytes -= old.bytes;
             }
             self.bytes += bytes;
-            self.used.insert(key, self.clock);
         }
-        self.evict();
     }
 
     pub fn color_strip(&self, p: &Project, m: &Media) -> Option<Arc<ColorStrip>> {
@@ -415,18 +411,19 @@ impl Tiles {
         Some(strip)
     }
 
-    pub fn want(
-        &self,
-        key: &TileKey,
-        job: impl FnOnce() -> Option<Job>,
-    ) -> Option<egui::TextureId> {
-        let kept = self
-            .kept
-            .get(&key.media)
-            .and_then(|m| m.get(&(key.height, key.frame)));
-        if let Some(k) = kept {
-            self.shown.borrow_mut().push(key.clone());
-            return Some(k.texture.id());
+    pub fn held(&self, media: &str, height: u32, frame: i64) -> Option<Picture> {
+        let kept = self.kept.get(media)?.get(&(height, frame))?;
+        Some(self.show(kept.spot))
+    }
+
+    fn show(&self, spot: Spot) -> Picture {
+        self.shown.borrow_mut().push(spot);
+        self.pages.show(spot, self.clock)
+    }
+
+    pub fn want(&self, key: &TileKey, job: impl FnOnce() -> Option<Job>) -> Option<Picture> {
+        if let Some(picture) = self.held(&key.media, key.height, key.frame) {
+            return Some(picture);
         }
         if let Some(j) = job() {
             self.asked.borrow_mut().push(j);
@@ -438,12 +435,14 @@ impl Tiles {
         (self.asked.borrow().len(), self.shown.borrow().len())
     }
 
-    pub fn shown_after(&self, first: usize) -> Vec<TileKey> {
-        self.shown.borrow().iter().skip(first).cloned().collect()
+    pub fn shown_after(&self, first: usize) -> Vec<Spot> {
+        let mut spots: Vec<Spot> = self.shown.borrow().iter().skip(first).copied().collect();
+        spots.dedup();
+        spots
     }
 
-    pub fn show_again(&self, keys: &[TileKey]) {
-        self.shown.borrow_mut().extend_from_slice(keys);
+    pub fn show_again(&self, spots: &[Spot]) -> bool {
+        self.pages.use_again(spots, self.clock)
     }
 
     pub fn prefetch(&self, key: &TileKey, job: impl FnOnce() -> Option<Job>) {
@@ -459,13 +458,7 @@ impl Tiles {
         }
     }
 
-    pub fn nearest(
-        &self,
-        media: &str,
-        height: u32,
-        frame: i64,
-        within: i64,
-    ) -> Option<egui::TextureId> {
+    pub fn nearest(&self, media: &str, height: u32, frame: i64, within: i64) -> Option<Picture> {
         let m = self.kept.get(media)?;
         let before = m
             .range((height, frame - within)..=(height, frame))
@@ -481,10 +474,10 @@ impl Tiles {
             }
             (b, a) => b.or(a)?,
         };
-        Some(self.stand_in(media, best))
+        Some(self.show(best.1.spot))
     }
 
-    pub fn nearest_any_height(&self, media: &str, frame: i64) -> Option<egui::TextureId> {
+    pub fn nearest_any_height(&self, media: &str, frame: i64) -> Option<Picture> {
         let m = self.kept.get(media)?;
         let heights = std::iter::successors(m.keys().next().map(|k| k.0), |h| {
             m.range((h + 1, i64::MIN)..).next().map(|(k, _)| k.0)
@@ -496,20 +489,25 @@ impl Tiles {
                 before.into_iter().chain(after)
             })
             .min_by_key(|(k, _)| (k.1 - frame).abs())?;
-        Some(self.stand_in(media, best))
+        Some(self.show(best.1.spot))
     }
 
-    fn stand_in(
-        &self,
-        media: &str,
-        (&(height, frame), kept): (&(u32, i64), &Kept),
-    ) -> egui::TextureId {
-        self.shown.borrow_mut().push(TileKey {
-            media: media.to_string(),
-            frame,
-            height,
-        });
-        kept.texture.id()
+    fn drop_tiles(&mut self, gone: &[TileKey]) {
+        for key in gone {
+            let Some(tiles) = self.kept.get_mut(&key.media) else {
+                continue;
+            };
+            let at = (key.height, key.frame);
+            let lost = |tile: &mut Kept| !self.pages.holds(tile.spot);
+            if tiles.get_mut(&at).is_some_and(lost)
+                && let Some(tile) = tiles.remove(&at)
+            {
+                self.bytes -= tile.bytes;
+            }
+            if tiles.is_empty() {
+                self.kept.remove(&key.media);
+            }
+        }
     }
 
     pub fn thumbs(&self, p: &Project, m: &Media, shows: bool) {
@@ -586,7 +584,7 @@ impl Tiles {
         let mut pieces = Vec::new();
         let proxy = m.fresh_proxy().map(|x| x.path_in(&self.proxies));
         if let (Some(proxy), VideoPiece::Source { path, image, .. }) = (proxy, &piece)
-            && (path != &proxy || image.is_some())
+            && (**path != *proxy || image.is_some())
         {
             let mut from_proxy = piece.clone();
             if let VideoPiece::Source {
@@ -597,7 +595,7 @@ impl Tiles {
                 ..
             } = &mut from_proxy
             {
-                *path = proxy;
+                *path = proxy.into();
                 *image = None;
                 *color_space = Default::default();
                 *camera_raw = None;
@@ -617,12 +615,7 @@ impl Tiles {
     }
 
     pub fn end_frame(&mut self) {
-        let clock = self.clock;
-        for key in self.shown.get_mut().drain(..) {
-            if let Some(used) = self.used.get_mut(&key) {
-                *used = clock;
-            }
-        }
+        self.shown.get_mut().clear();
         let asked = std::mem::take(self.asked.get_mut());
         let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = HashSet::new();
@@ -645,16 +638,8 @@ impl Tiles {
         *self.epochs.entry(media.to_string()).or_default() += 1;
         self.thumbs_ready.remove(media);
         self.strips.borrow_mut().remove(media);
-        let mut key = TileKey {
-            media: media.to_string(),
-            frame: 0,
-            height: 0,
-        };
-        for ((height, frame), tile) in self.kept.remove(media).into_iter().flatten() {
-            (key.height, key.frame) = (height, frame);
-            self.used.remove(&key);
-            self.bytes -= tile.bytes;
-        }
+        let held = self.kept.remove(media).into_iter().flatten();
+        self.bytes -= held.map(|(_, tile)| tile.bytes).sum::<usize>();
         let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let gone: Vec<TileKey> = w
             .failed
@@ -664,33 +649,6 @@ impl Tiles {
             .collect();
         for k in &gone {
             w.failed.remove(k);
-        }
-    }
-
-    fn evict(&mut self) {
-        if self.bytes <= self.budget {
-            return;
-        }
-        let target = self.budget / 10 * 9;
-        while self.bytes > target
-            && self
-                .used
-                .iter()
-                .next()
-                .is_some_and(|(_, used)| used + 1 < self.clock)
-        {
-            let Some((key, _)) = self.used.pop_oldest() else {
-                break;
-            };
-            let Some(tiles) = self.kept.get_mut(&key.media) else {
-                continue;
-            };
-            if let Some(tile) = tiles.remove(&(key.height, key.frame)) {
-                self.bytes -= tile.bytes;
-            }
-            if tiles.is_empty() {
-                self.kept.remove(&key.media);
-            }
         }
     }
 }
@@ -830,7 +788,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                     .rgba(
                         piece,
                         job.fps,
-                        (job.width, job.key.height),
+                        Sizes::whole((job.width, job.key.height)),
                         Finish::default(),
                     )
                     .ok()
@@ -1045,15 +1003,21 @@ mod tests {
         }))
         .unwrap();
         let ctx = egui::Context::default();
-        let tex = ctx.load_texture(
-            "t",
-            egui::ColorImage::example(),
-            egui::TextureOptions::LINEAR,
-        );
+        let key = TileKey {
+            media: "m1".into(),
+            frame: 0,
+            height: 36,
+        };
+        let image = Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        };
+        let (spot, _) = tiles.pages.add(&ctx, &key, &image, 0).unwrap();
         tiles.kept.entry("m1".into()).or_default().insert(
             (36, 0),
             Kept {
-                texture: tex,
+                spot,
                 bytes: 4,
                 avg: [10, 20, 30],
             },

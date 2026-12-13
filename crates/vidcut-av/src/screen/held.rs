@@ -145,6 +145,7 @@ pub(crate) struct Held {
     device: wgpu::Device,
     queue: wgpu::Queue,
     gpu: u64,
+    decoder: Option<crate::hw::Kind>,
     memory: Option<Arc<HeldMemory>>,
     share_id: Option<u64>,
     ready: Option<Arc<CopyReady>>,
@@ -167,6 +168,7 @@ impl Held {
             device: device.clone(),
             queue: queue.clone(),
             gpu,
+            decoder: None,
             memory: None,
             share_id: None,
             ready: None,
@@ -206,6 +208,10 @@ impl Held {
 
     pub(crate) fn buffer(&self) -> &wgpu::Buffer {
         &self.buffer
+    }
+
+    pub(crate) fn decoder(&self) -> Option<crate::hw::Kind> {
+        self.decoder
     }
 
     pub(crate) fn gpu_id(&self) -> u64 {
@@ -282,6 +288,30 @@ pub(crate) fn picture(
     pts: Option<i64>,
     (depth, space): (Depth, TimelineSpace),
 ) -> Result<frame::Video> {
+    let mut f = one_row((w, h), depth)?;
+    super::carried::carry(&mut f, held, &MARK)?;
+    tag(&mut f, space);
+    f.set_pts(pts);
+    Ok(f)
+}
+
+pub(crate) fn picture_like(
+    held: Held,
+    source: &frame::Video,
+    (depth, space): (Depth, TimelineSpace),
+) -> Result<frame::Video> {
+    let held = Held {
+        decoder: crate::hw::Kind::of_frame(source),
+        ..held
+    };
+    let mut f = one_row((source.width(), source.height()), depth)?;
+    crate::hw::props(&mut f, source)?;
+    super::carried::carry(&mut f, held, &MARK)?;
+    tag(&mut f, space);
+    Ok(f)
+}
+
+fn one_row((w, h): (u32, u32), depth: Depth) -> Result<frame::Video> {
     let (pixel, bytes) = rgb_pixel(depth);
     let mut f = frame::Video::empty();
     // SAFETY: fresh `f` takes one zeroed row at no stride.
@@ -299,9 +329,6 @@ pub(crate) fn picture(
         (*raw).linesize[0] = 0;
         (*raw).sample_aspect_ratio = ffi::AVRational { num: 1, den: 1 };
     }
-    super::carried::carry(&mut f, held, &MARK)?;
-    tag(&mut f, space);
-    f.set_pts(pts);
     Ok(f)
 }
 
@@ -378,7 +405,7 @@ pub(crate) fn stop_sharing(why: &str) {
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
     if SHARES.swap(false, Ordering::Relaxed) {
-        eprintln!("vidcut: AI pictures come down from the GPU to be shown: {why}");
+        eprintln!("vidcut: pictures made on the GPU come down to be shown: {why}");
     }
 }
 
@@ -468,6 +495,7 @@ fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
         device: held.device.clone(),
         queue: held.queue.clone(),
         gpu: held.gpu,
+        decoder: held.decoder,
         memory: Some(slot.item.memory.clone()),
         share_id: Some(slot.id),
         ready: Some(ready),

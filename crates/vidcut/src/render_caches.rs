@@ -27,14 +27,17 @@ pub fn known_projects() -> Vec<PathBuf> {
 
 pub fn remember(project: &Path) {
     let path = canonical(project);
-    let mut all = stored();
-    if all.contains(&path) {
+    if stored().contains(&path) {
         return;
     }
-    all.push(path);
     let file = known_file();
-    let written = std::fs::create_dir_all(crate::paths::state_dir())
-        .and_then(|()| vidcut_core::temp::write(&file, json!(all).to_string().as_bytes()));
+    let written = vidcut_core::temp::lock(&file).and_then(|_held| {
+        let mut all = stored();
+        if !all.contains(&path) {
+            all.push(path);
+        }
+        vidcut_core::temp::write(&file, json!(all).to_string().as_bytes())
+    });
     if let Err(e) = written {
         eprintln!("vidcut: {}: {e}", file.display());
     }

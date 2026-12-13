@@ -702,6 +702,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the controls are a strip at the top of the clip on the Audio page, with the speed keyframes and a close button.
   - vidcut: Elastic View goes off after a switch of timelines and after a reopen of the project.
   - vidcut: Varispeed changes the pitch with the speed. The pitch is the pitch of the source times the speed.
+  - vidcut: a tone that a faster Varispeed lifts above half the sample rate of the timeline is left out.
   - vidcut: a drag of a speed keyframe also stops at the end of the clip.
   - vidcut: a drag of the start or the end retimes only while the controls show. Otherwise, it is a trim.
   - vidcut: the linked picture clip retimes with the sound. A clip that is not linked retimes alone.

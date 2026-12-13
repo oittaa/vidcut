@@ -1,4 +1,5 @@
 use crate::gui::dialog;
+use crate::gui::number::Number;
 use crate::gui::placing::ease_label;
 use crate::gui::placing::mode_label;
 use crate::gui::theme;
@@ -1236,7 +1237,7 @@ pub(super) fn effect_mask_fold(
         label(ui, "Softness", next.soft != EffectMask::SOFT);
         dirty |= ui
             .add(
-                egui::DragValue::new(&mut next.soft)
+                Number::new(&mut next.soft)
                     .speed(0.002)
                     .range(0.0..=EffectMask::MOST_SOFT)
                     .fixed_decimals(3),
@@ -1248,7 +1249,7 @@ pub(super) fn effect_mask_fold(
             for v in &mut next.center {
                 dirty |= ui
                     .add(
-                        egui::DragValue::new(v)
+                        Number::new(v)
                             .speed(0.005)
                             .range(-10.0..=10.0)
                             .fixed_decimals(3),
@@ -1263,7 +1264,7 @@ pub(super) fn effect_mask_fold(
                 for v in &mut next.size {
                     dirty |= ui
                         .add(
-                            egui::DragValue::new(v)
+                            Number::new(v)
                                 .speed(0.005)
                                 .range(0.001..=10.0)
                                 .fixed_decimals(3),
@@ -1276,7 +1277,7 @@ pub(super) fn effect_mask_fold(
         label(ui, "Rotation", next.rotation != 0.0);
         dirty |= ui
             .add(
-                egui::DragValue::new(&mut next.rotation)
+                Number::new(&mut next.rotation)
                     .speed(0.5)
                     .range(-3600.0..=3600.0)
                     .fixed_decimals(1),
