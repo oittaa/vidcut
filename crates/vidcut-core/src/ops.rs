@@ -510,6 +510,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     let mut c = block_clip(p.alloc_clip_id(), (0, b - a), None, None, false);
     c.source_in = a;
     c.video = video;
+    c.audio = (!video).then(|| ClipAudio::of(0));
     c.compound = Some(cid.to_string());
     c.angle = multicam.then(|| lead.and_then(|t| t.angle).unwrap_or(1));
     if let Some(t) = lead {
@@ -565,6 +566,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
             }
             clip.video = false;
             if let Some(k) = p.clip_compound(clip).cloned() {
+                clip.audio = Some(ClipAudio::of(0));
                 if k.multicam {
                     let layout = crate::multicam::audio_layout(p, &k);
                     if let Some(first) = layout.get(src.lead_sound).or_else(|| layout.first()) {
@@ -4838,9 +4840,12 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
                 p.compound(cid)
                     .is_none_or(|k| lo < 0 || hi > p.compound_frames(k))
             });
-            if c.duration <= 0 || !c.media.is_empty() || c.audio.is_some() || outside {
+            let sound = c.compound.is_some() && !c.video;
+            let other =
+                c.audio.as_ref().map(|a| (a.stream, a.channels.len())) != sound.then_some((0, 0));
+            if c.duration <= 0 || !c.media.is_empty() || other || outside {
                 return Err(Error::invalid(format!(
-                    "pasted clip {} is a block with media, audio or frames it hasn't",
+                    "pasted clip {} is a block with media, other audio or frames it hasn't",
                     c.id
                 )));
             }
@@ -4862,10 +4867,6 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
                     || a.channels
                         .iter()
                         .any(|&ch| ch >= u32::from(media.info.stream_channels(a.stream)))
-                    || !crate::validate::GAIN.contains(&a.gain_db)
-                    || crate::keyframes::problem(&a.gain_keys).is_some()
-                    || !crate::validate::PAN.contains(&a.pan)
-                    || crate::keyframes::pan_problem(&a.pan_keys).is_some()
             }) {
                 return Err(Error::invalid(format!(
                     "pasted clip {} has invalid audio settings",
@@ -4874,6 +4875,12 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
             }
             media.info.video.is_some()
         };
+        if (c.audio.as_ref()).is_some_and(|a| !crate::validate::sound_problems(&c, a).is_empty()) {
+            return Err(Error::invalid(format!(
+                "pasted clip {} has invalid audio settings",
+                c.id
+            )));
+        }
         let ti = ensure_track(p, &track)?;
         unlocked(p, ti)?;
         let start = at + (c.start - first);

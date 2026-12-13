@@ -1257,7 +1257,7 @@ impl Ready {
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = crate::paths::models_dir();
         if prepared.settings.audio.is_some()
-            && (prepared.outputs.iter()).any(|o| vidcut_av::isolate::wanted(&o.plan.audio))
+            && (prepared.outputs.iter()).any(|o| vidcut_av::isolate::wanted(&o.plan))
         {
             vidcut_av::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
         }

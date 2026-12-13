@@ -1,9 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::keyframes::Gain;
+use crate::duck::Measured;
 use crate::model::{Clip, Project, TrackKind};
-use crate::render::Pace;
+use crate::render::{FileSound, Pace};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -514,7 +514,7 @@ pub struct Loudness {
     pub short_max: f64,
 }
 
-fn linear(db: f64) -> f64 {
+pub(crate) fn linear(db: f64) -> f64 {
     10f64.powf(db / 20.0)
 }
 
@@ -547,10 +547,6 @@ impl Span {
         self.origin + pos / self.fps.as_f64()
     }
 
-    fn time(&self, t: f64) -> f64 {
-        self.at(self.source_in as f64 + self.pace.sound(t - self.start as f64))
-    }
-
     fn frame(&self, x: f64) -> f64 {
         let pos = (x - self.origin) * self.fps.as_f64() - self.source_in as f64;
         self.start as f64 + (pos - self.pace.sound(0.0)) / self.pace.speed()
@@ -561,52 +557,31 @@ impl Span {
     }
 }
 
-pub struct Heard<'a> {
-    pub span: &'a Span,
-    pub levels: &'a AudioLevels,
-    pub gain: Gain<'a>,
-}
+const QUIET_AROUND: f64 = 0.02;
 
-impl Heard<'_> {
-    pub fn peak(&self, frame: f64) -> Option<f64> {
-        let s = self.span;
-        if s.pace.speed() == 0.0 || frame < s.start as f64 || frame >= s.end as f64 {
-            return None;
-        }
-        let rate = f64::from(self.levels.per_second.max(1));
-        let at = s.time(frame);
-        let i = ((at - self.levels.start) * rate).floor() as i64;
-        let peak = usize::try_from(i)
-            .ok()
-            .and_then(|i| self.levels.peaks.get(i))?;
-        Some(f64::from(*peak) * linear(self.gain.at(at)))
+impl AudioLevels {
+    pub fn peak(&self, time: f64) -> Option<f64> {
+        let i = ((time - self.start) * f64::from(self.per_second.max(1))).floor() as i64;
+        let peak = usize::try_from(i).ok().and_then(|i| self.peaks.get(i))?;
+        Some(f64::from(*peak))
+    }
+
+    pub fn peak_around(&self, time: f64) -> f64 {
+        let rate = f64::from(self.per_second.max(1));
+        let i = ((time - self.start) * rate).floor() as i64;
+        let reach = (QUIET_AROUND * rate).round().max(1.0) as i64;
+        let peak = (i - reach..=i + reach)
+            .filter_map(|i| usize::try_from(i).ok().and_then(|i| self.peaks.get(i)))
+            .fold(0.0_f32, |m, &p| m.max(p));
+        f64::from(peak)
     }
 }
 
-const QUIET_AROUND: f64 = 0.02;
-
-pub fn quietest(heard: &[Heard], at: i64, around: std::ops::RangeInclusive<i64>) -> i64 {
+pub fn quietest(level: impl Fn(i64) -> f64, at: i64, around: std::ops::RangeInclusive<i64>) -> i64 {
     around
-        .map(|f| (level_at(heard, f), (f - at).abs(), f))
+        .map(|f| (level(f), (f - at).abs(), f))
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
         .map_or(at, |(_, _, f)| f)
-}
-
-fn level_at(heard: &[Heard], frame: i64) -> f64 {
-    heard
-        .iter()
-        .filter(|h| h.span.pace.speed() != 0.0 && h.span.start <= frame && frame <= h.span.end)
-        .map(|h| {
-            let rate = f64::from(h.levels.per_second.max(1));
-            let at = h.span.time(frame as f64);
-            let i = ((at - h.levels.start) * rate).floor() as i64;
-            let reach = (QUIET_AROUND * rate).round().max(1.0) as i64;
-            let peak = (i - reach..=i + reach)
-                .filter_map(|i| usize::try_from(i).ok().and_then(|i| h.levels.peaks.get(i)))
-                .fold(0.0_f32, |m, &p| m.max(p));
-            f64::from(peak) * linear(h.gain.at(at))
-        })
-        .sum()
 }
 
 pub fn words_in(
@@ -651,14 +626,12 @@ pub fn silences(
     levels: &AudioLevels,
     from: f64,
     to: f64,
-    threshold_db: f64,
-    gain: &Gain,
-    min: f64,
+    limit: impl Fn(f64) -> f64,
 ) -> Vec<(f64, f64)> {
     let rate = f64::from(levels.per_second.max(1));
     let bucket = |x: f64| ((x - levels.start) * rate).floor() as i64;
     let time = |i: i64| levels.start + i as f64 / rate;
-    let limit = limits(gain, threshold_db, rate, &time);
+    let limit = |i: i64| limit(time(i) + 0.5 / rate) as f32;
     let (first, last) = (bucket(from), bucket(to - 1e-9));
     let gap = (CLICK_GAP * rate).round().max(1.0) as usize;
     let lo = first - gap as i64;
@@ -681,31 +654,13 @@ pub fn silences(
             (true, None) => run = Some(i),
             (false, Some(s)) => {
                 let (a, b) = (time(s).max(from), time(i).min(to));
-                if b - a >= min - 1e-9 {
-                    out.push((a, b));
-                }
+                out.push((a, b));
                 run = None;
             }
             _ => {}
         }
     }
     out
-}
-
-fn limits<'a>(
-    gain: &'a Gain,
-    threshold_db: f64,
-    rate: f64,
-    time: &'a dyn Fn(i64) -> f64,
-) -> impl Fn(i64) -> f32 + 'a {
-    let flat = linear(threshold_db - gain.db) as f32;
-    move |i| {
-        if gain.is_flat() {
-            flat
-        } else {
-            linear(threshold_db - gain.at(time(i) + 0.5 / rate)) as f32
-        }
-    }
 }
 
 fn clicks(quiet: &[bool], len: usize, gap: usize) -> Vec<(usize, usize)> {
@@ -835,141 +790,122 @@ pub fn joined(spans: &[Span], f: impl Fn(&Span) -> Vec<(i64, i64)>) -> Vec<(i64,
     out
 }
 
-pub fn silent_parts(
-    span: &Span,
-    levels: &AudioLevels,
-    gain: &Gain,
+pub fn quiet_parts(
+    heard: &[(FileSound, Measured)],
+    (a, b): (i64, i64),
+    per_frame: f64,
     s: &SilenceSettings,
+    speech: Option<&SpeechSettings>,
 ) -> Vec<(i64, i64)> {
-    parts_of(span, s, |from, to, min| {
-        silences(levels, from, to, s.threshold_db, gain, min)
-    })
-}
-
-pub fn non_speech_parts(
-    span: &Span,
-    va: &VoiceActivity,
-    s: &SilenceSettings,
-    speech: &SpeechSettings,
-) -> Vec<(i64, i64)> {
-    let min_speech = speech.min_speech as f64 * span.pace.speed().abs() / span.fps.as_f64();
-    parts_of(span, s, |from, to, min| {
-        non_speech(va, from, to, speech.threshold, min_speech, min)
-    })
-}
-
-pub fn speech_frames(span: &Span, frames: (i64, i64), va: &VoiceActivity) -> Vec<(f64, f64)> {
-    sounding_frames(span, frames, |from, to| {
-        let mut out = Vec::new();
-        let mut at = from;
-        let quiet = non_speech(
-            va,
-            from,
-            to,
-            crate::retime::SPEECH,
-            crate::retime::SHORTEST_SPEECH,
-            crate::retime::SHORTEST_PAUSE,
-        );
-        for (a, b) in quiet.into_iter().chain([(to, to)]) {
-            if a > at {
-                out.push((at, a));
-            }
-            at = at.max(b);
+    let range = (a as f64 * per_frame, b as f64 * per_frame);
+    let mut quiet = vec![range];
+    for (sound, measured) in heard {
+        let (from, to) = (sound.from.max(range.0), sound.to.min(range.1));
+        if from >= to {
+            continue;
         }
-        out
-    })
-}
-
-pub fn loud_frames(
-    span: &Span,
-    frames: (i64, i64),
-    levels: &AudioLevels,
-    threshold_db: f64,
-    gain: &Gain,
-) -> Vec<(f64, f64)> {
-    sounding_frames(span, frames, |from, to| {
-        let rate = f64::from(levels.per_second.max(1));
-        let bucket = |x: f64| ((x - levels.start) * rate).floor() as i64;
-        let time = |i: i64| levels.start + i as f64 / rate;
-        let limit = limits(gain, threshold_db, rate, &time);
-        let (first, last) = (bucket(from), bucket(to - 1e-9));
-        let mut out = Vec::new();
-        let mut run: Option<i64> = None;
-        for i in first..=last + 1 {
-            let loud = i <= last
-                && usize::try_from(i)
-                    .ok()
-                    .and_then(|i| levels.peaks.get(i))
-                    .is_some_and(|&p| p >= limit(i));
-            match (loud, run) {
-                (true, None) => run = Some(i),
-                (false, Some(s)) => {
-                    out.push((time(s).max(from), time(i).min(to)));
-                    run = None;
-                }
-                _ => {}
+        let min = sound.seconds(s.min as f64 * per_frame);
+        let found = sound.parts((from, to), |x, y| match (measured, speech) {
+            (Measured::Speech(va), Some(speech)) => {
+                let min_speech = sound.seconds(speech.min_speech as f64 * per_frame);
+                non_speech(va, x, y, speech.threshold, min_speech, min)
             }
-        }
-        out
-    })
-}
-
-fn sounding_frames(
-    span: &Span,
-    (from, to): (i64, i64),
-    runs: impl FnOnce(f64, f64) -> Vec<(f64, f64)>,
-) -> Vec<(f64, f64)> {
-    if span.pace.speed() == 0.0 || to <= from {
-        return Vec::new();
+            (Measured::Levels(l), None) => silences(l, x, y, sound.limit(s.threshold_db)),
+            _ => Vec::new(),
+        });
+        quiet = quiet_in(&quiet, (from, to), &found);
     }
-    let (x, y) = (span.time(from as f64), span.time(to as f64));
-    runs(x.min(y), x.max(y))
+    let frames = quiet
         .into_iter()
-        .map(|(a, b)| {
-            let (fa, fb) = (span.frame(a), span.frame(b));
-            (fa.min(fb).max(from as f64), fa.max(fb).min(to as f64))
-        })
-        .filter(|(a, b)| b > a)
+        .map(|(x, y)| (x / per_frame, y / per_frame));
+    with_margins(frames, (a, b), s)
+}
+
+fn quiet_in(quiet: &[(f64, f64)], (from, to): (f64, f64), found: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut allowed: Vec<(f64, f64)> = vec![(f64::NEG_INFINITY, from)];
+    for &(x, y) in found.iter().chain([&(to, f64::INFINITY)]) {
+        match allowed.last_mut() {
+            Some(last) if x <= last.1 => last.1 = y,
+            _ => allowed.push((x, y)),
+        }
+    }
+    (quiet.iter())
+        .flat_map(|&(x, y)| allowed.iter().map(move |&(a, b)| (x.max(a), y.min(b))))
+        .filter(|(x, y)| y > x)
         .collect()
 }
 
-fn parts_of(
-    span: &Span,
+fn with_margins(
+    quiet: impl Iterator<Item = (f64, f64)>,
+    (a, b): (i64, i64),
     s: &SilenceSettings,
-    quiet: impl FnOnce(f64, f64, f64) -> Vec<(f64, f64)>,
 ) -> Vec<(i64, i64)> {
-    if span.pace.speed() == 0.0 {
-        return Vec::new();
-    }
-    let f = span.fps.as_f64();
-    let (from, to) = (span.time(span.start as f64), span.time(span.end as f64));
-    let quiet = quiet(
-        from.min(to),
-        from.max(to),
-        s.min as f64 * span.pace.speed().abs() / f,
+    let least = s.min as f64 - 1e-6;
+    (quiet.filter(|(x, y)| y - x >= least))
+        .filter_map(|(x, y)| {
+            let x = match x <= a as f64 + 1e-6 {
+                true => a as f64,
+                false => x + s.post_tail as f64,
+            };
+            let y = match y >= b as f64 - 1e-6 {
+                true => b as f64,
+                false => y - s.pre_head as f64,
+            };
+            let (x, y) = ((x - 1e-6).ceil() as i64, (y + 1e-6).floor() as i64);
+            let (x, y) = (x.max(a), y.min(b));
+            (y > x).then_some((x, y))
+        })
+        .collect()
+}
+
+pub fn speech_parts(va: &VoiceActivity, from: f64, to: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = from;
+    let quiet = non_speech(
+        va,
+        from,
+        to,
+        crate::retime::SPEECH,
+        crate::retime::SHORTEST_SPEECH,
+        crate::retime::SHORTEST_PAUSE,
     );
-    let mut parts = Vec::new();
-    for (a, b) in quiet {
-        let (fa, fb) = (span.frame(a), span.frame(b));
-        let (fa, fb) = (fa.min(fb), fa.max(fb));
-        let x0 = if fa <= span.start as f64 + 1e-6 {
-            span.start as f64
-        } else {
-            fa + s.post_tail as f64
-        };
-        let x1 = if fb >= span.end as f64 - 1e-6 {
-            span.end as f64
-        } else {
-            fb - s.pre_head as f64
-        };
-        let (p0, p1) = ((x0 - 1e-6).ceil() as i64, (x1 + 1e-6).floor() as i64);
-        let (p0, p1) = (p0.max(span.start), p1.min(span.end));
-        if p1 > p0 {
-            parts.push((p0, p1));
+    for (a, b) in quiet.into_iter().chain([(to, to)]) {
+        if a > at {
+            out.push((at, a));
+        }
+        at = at.max(b);
+    }
+    out
+}
+
+pub fn loud_parts(
+    levels: &AudioLevels,
+    from: f64,
+    to: f64,
+    limit: impl Fn(f64) -> f64,
+) -> Vec<(f64, f64)> {
+    let rate = f64::from(levels.per_second.max(1));
+    let bucket = |x: f64| ((x - levels.start) * rate).floor() as i64;
+    let time = |i: i64| levels.start + i as f64 / rate;
+    let (first, last) = (bucket(from), bucket(to - 1e-9));
+    let mut out = Vec::new();
+    let mut run: Option<i64> = None;
+    for i in first..=last + 1 {
+        let loud = i <= last
+            && usize::try_from(i)
+                .ok()
+                .and_then(|i| levels.peaks.get(i))
+                .is_some_and(|&p| p >= limit(time(i) + 0.5 / rate) as f32);
+        match (loud, run) {
+            (true, None) => run = Some(i),
+            (false, Some(s)) => {
+                out.push((time(s).max(from), time(i).min(to)));
+                run = None;
+            }
+            _ => {}
         }
     }
-    parts.sort_unstable();
-    parts
+    out
 }
 
 fn shown(span: &Span, stats: &PictureStats, t: i64) -> usize {
@@ -1069,56 +1005,41 @@ mod tests {
     #[test]
     fn silences_are_runs_below_the_threshold() {
         let l = levels(4.0, &[(1.0, 1.5), (3.0, 3.2)]);
-        let s = silences(&l, 0.0, 4.0, -40.0, &Gain::flat(0.0), 0.9);
+        let found = |from, to, db| silences(&l, from, to, move |_| linear(db));
         assert_eq!(
-            s,
-            vec![(0.0, 1.0), (1.5, 3.0)],
-            "0.8 s at the end is too short"
+            found(0.0, 4.0, -40.0),
+            vec![(0.0, 1.0), (1.5, 3.0), (3.2, 4.0)]
         );
-        assert!(silences(&l, 0.0, 4.0, -40.0, &Gain::flat(30.0), 0.1).is_empty());
-        assert_eq!(
-            silences(&l, 3.5, 5.0, -40.0, &Gain::flat(0.0), 1.0),
-            vec![(3.5, 5.0)]
-        );
+        assert!(found(0.0, 4.0, -70.0).is_empty());
+        assert_eq!(found(3.5, 5.0, -40.0), vec![(3.5, 5.0)]);
     }
 
     #[test]
     fn a_click_in_silence_is_silent() {
         let l = levels(2.0, &[(1.0, 1.02)]);
-        assert_eq!(
-            silences(&l, 0.0, 2.0, -40.0, &Gain::flat(0.0), 0.5),
-            vec![(0.0, 2.0)]
-        );
+        assert_eq!(silences(&l, 0.0, 2.0, |_| linear(-40.0)), vec![(0.0, 2.0)]);
     }
 
     #[test]
     fn a_click_just_after_sound_is_sound() {
         let l = levels(3.0, &[(1.0, 1.5), (1.55, 1.57)]);
         assert_eq!(
-            silences(&l, 0.0, 3.0, -40.0, &Gain::flat(0.0), 0.5),
-            vec![(0.0, 1.0), (1.57, 3.0)]
+            silences(&l, 0.0, 3.0, |_| linear(-40.0)),
+            vec![(0.0, 1.0), (1.5, 1.55), (1.57, 3.0)]
         );
     }
 
     #[test]
     fn silent_parts_keep_heads_and_tails() {
-        let l = levels(4.0, &[(1.0, 1.5), (3.0, 3.2)]);
-        let span = Span {
-            pace: Default::default(),
-            start: 100,
-            end: 140,
-            source_in: 0,
-            origin: 0.0,
-            fps: fps(10),
-        };
         let s = SilenceSettings {
             threshold_db: -40.0,
             pre_head: 2,
             post_tail: 3,
             min: 5,
         };
+        let quiet = [(100.0, 110.0), (115.0, 130.0), (132.0, 140.0)];
         assert_eq!(
-            silent_parts(&span, &l, &Gain::flat(0.0), &s),
+            with_margins(quiet.into_iter(), (100, 140), &s),
             vec![(100, 108), (118, 128), (135, 140)]
         );
     }

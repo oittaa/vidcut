@@ -1384,7 +1384,6 @@ impl Clip {
 
     pub fn unretimed(&self) -> bool {
         !self.video
-            && !self.is_block()
             && self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off())
             && self.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
     }

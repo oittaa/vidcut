@@ -94,6 +94,7 @@ impl Live {
         let detect = d.detect();
         let needed: Vec<(vidcut_core::model::Media, u32)> = match d.on {
             true => vidcut_core::duck::sounds(p, track, &d)
+                .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
                 .filter(|(m, s)| {
@@ -406,11 +407,12 @@ impl Live {
             let Some(c) = resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(&id)) else {
                 continue;
             };
-            let Some(m) = p.media(&c.media) else { continue };
-            match (&c.audio, sound) {
-                (Some(a), true) => needed.push((m.clone(), Some(a.stream))),
-                (_, false) if m.info.video.is_some() => needed.push((m.clone(), None)),
-                _ => {}
+            if sound {
+                let mix = vidcut_core::render::sound_of_clip(p, &c.id).ok()?;
+                let files = mix.files(p).into_iter();
+                needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
+            } else if let Some(m) = p.media(&c.media).filter(|m| m.info.video.is_some()) {
+                needed.push((m.clone(), None));
             }
         }
         Some(plain(move || {

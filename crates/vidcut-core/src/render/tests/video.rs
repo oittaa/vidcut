@@ -837,7 +837,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
 }
 
 #[test]
-fn nested_timeline_audio_emits_submix_with_main_one() {
+fn nested_timeline_audio_is_a_mix_with_its_buses() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap().to_string();
     f.append("m1", 0, 24);
@@ -860,17 +860,8 @@ fn nested_timeline_audio_emits_submix_with_main_one() {
     req(&mut f, "timeline.new", json!({"name": "Host"}));
     req(&mut f, "edit.append", json!({"timeline": t1}));
     let plan = flatten(f.editor.project(), 0, 24).unwrap();
-    let sub = plan
-        .audio
-        .iter()
-        .flatten()
-        .find_map(|pc| match pc {
-            AudioPiece::Submix(s) => Some(s),
-            _ => None,
-        })
-        .expect("nested audio submix");
-    assert_eq!(sub.bus, 0);
-    assert_eq!(sub.buses.len(), 2);
+    let mix = plan.audio[0][0].mix().expect("a nested mix");
+    assert_eq!(mix.buses.len(), 2);
 }
 
 #[test]

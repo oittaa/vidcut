@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use tract_onnx::prelude::*;
-use vidcut_core::render::AudioPiece;
+use vidcut_core::render::{AudioPiece, RenderPlan};
 
 use crate::error::{Error, Result};
 use crate::export::audio::Resampler;
@@ -51,8 +51,9 @@ pub fn inspect(dir: &Path, download: bool) -> Result<()> {
     Model::load(&dir.join(DPDFNET.name)).map(drop)
 }
 
-pub fn wanted(lanes: &[Vec<AudioPiece>]) -> bool {
-    lanes.iter().flatten().any(|p| {
+pub fn wanted(plan: &RenderPlan) -> bool {
+    let mixes = plan.mixes().into_iter();
+    mixes.flat_map(|m| m.audio.iter().flatten()).any(|p| {
         matches!(
             p,
             AudioPiece::Source {
@@ -63,8 +64,8 @@ pub fn wanted(lanes: &[Vec<AudioPiece>]) -> bool {
     })
 }
 
-pub fn check(lanes: &[Vec<AudioPiece>]) -> Result<()> {
-    if wanted(lanes) {
+pub fn check(plan: &RenderPlan) -> Result<()> {
+    if wanted(plan) {
         model()?;
     }
     Ok(())

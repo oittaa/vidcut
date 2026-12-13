@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::render::{AudioPiece, VideoPiece, flatten};
+use crate::render::{VideoPiece, flatten};
 use crate::test_support::Fixture;
 
 fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
@@ -35,10 +35,8 @@ fn use_proxies_does_not_change_the_export_plan() {
         }
         other => panic!("video piece {other:?}"),
     }
-    match &plan.audio[0][0] {
-        AudioPiece::Source { path, .. } => assert_eq!(&**path, &PathBuf::from("/media/1.mp4")),
-        other => panic!("audio piece {other:?}"),
-    }
+    let heard = plan.audio[0][0].file().expect("a file");
+    assert_eq!(&*heard.path, &PathBuf::from("/media/1.mp4"));
 }
 
 #[test]
@@ -131,10 +129,8 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
         }
         other => panic!("video piece {other:?}"),
     }
-    match &plan.audio[0][0] {
-        AudioPiece::Source { path, .. } => assert_eq!(&**path, &PathBuf::from("/media/1.mp4")),
-        other => panic!("audio piece {other:?}"),
-    }
+    let heard = plan.audio[0][0].file().expect("a file");
+    assert_eq!(&*heard.path, &PathBuf::from("/media/1.mp4"));
 }
 
 #[test]
