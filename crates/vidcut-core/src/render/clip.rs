@@ -426,7 +426,7 @@ pub fn media_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
         Some(_) => VideoPiece::Source {
             pace: Default::default(),
             media: m.id.clone(),
-            path: m.path.clone(),
+            path: m.file(),
             origin: m.origin(),
             source_frame: at,
             phase: 0.0,

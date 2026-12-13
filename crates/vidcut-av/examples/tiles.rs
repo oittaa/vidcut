@@ -52,7 +52,7 @@ fn main() {
                 input_lut: None,
                 pace: Default::default(),
                 media: "m".into(),
-                path: path.clone(),
+                path: path.clone().into(),
                 origin,
                 source_frame: at,
                 phase: 0.0,

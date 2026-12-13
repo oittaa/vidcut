@@ -368,13 +368,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                             .effects
                             .iter_mut()
                             .for_each(|e| e.render_cache = false);
-                        let follow = p.follow.as_ref().map(|f| f.stamp());
-                        let effect_follows: Vec<(usize, u64)> = p
-                            .effect_follows
-                            .iter()
-                            .map(|(i, f)| (*i, f.stamp()))
-                            .collect();
-                        (picture, p.mapped, follow, effect_follows)
+                        (picture, p.mapped, &p.follow, &p.effect_follows)
                     })
                     .collect()
             };
@@ -397,8 +391,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 String::new()
             };
             format!(
-                "{}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}{raw}",
-                path.display(),
+                "{path:?}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}{raw}",
                 origin.to_bits(),
                 plan.fps,
                 color_space.key()

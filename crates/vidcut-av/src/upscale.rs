@@ -4,12 +4,14 @@ pub mod macos;
 pub mod nanovsr;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::{Media, Project, Sharpness, TimelineSpace, Upscale, Upscaler, VideoInfo};
+use vidcut_core::model::{
+    Media, MediaFile, Project, Sharpness, TimelineSpace, Upscale, Upscaler, VideoInfo,
+};
 use vidcut_core::render::{RenderPlan, Shape, VideoPiece};
 
 use crate::error::{Error, Result};
@@ -407,7 +409,7 @@ struct Enlarging<'a> {
 }
 
 fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
-    let mut probed: HashMap<PathBuf, Option<Shape>> = HashMap::new();
+    let mut probed: HashMap<MediaFile, Option<Shape>> = HashMap::new();
     let mut work = Vec::new();
     for plan in plans {
         for (layer, _) in plan
@@ -432,7 +434,7 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
             let Some(m) = p.media(media) else {
                 continue;
             };
-            let shape = if path == &m.path {
+            let shape = if **path == *m.path {
                 let Some(v) = m.video_as_read() else {
                     continue;
                 };

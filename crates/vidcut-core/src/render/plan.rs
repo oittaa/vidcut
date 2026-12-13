@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Grade, Hdr, Project, ProjectFont, ResizeFilter, TimelineColors, TimelineSpace, TrackFormat,
+    Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors, TimelineSpace,
+    TrackFormat,
 };
 use crate::time::Rational;
 
@@ -217,6 +218,14 @@ impl RenderPlan {
             .collect()
     }
 
+    /// The name of what the plan makes, for a cache. It changes with each
+    /// setting and with each file that was saved again.
+    pub fn digest(&self) -> Result<String> {
+        let bytes = serde_json::to_vec(&(self, self.lut_stamps()))
+            .map_err(|e| Error::internal(format!("the render plan: {e}")))?;
+        Ok(crate::fingerprint::digest(&bytes))
+    }
+
     pub fn samples(&self) -> i64 {
         self.fps.frame_to_sample(self.frames, self.sample_rate)
     }
@@ -243,7 +252,7 @@ impl RenderPlan {
 }
 
 impl Project {
-    pub(crate) fn media_origin(&self, media: &str) -> Result<(PathBuf, f64)> {
+    pub(crate) fn media_origin(&self, media: &str) -> Result<(MediaFile, f64)> {
         Ok(origin_of(found(self.media(media), media)?))
     }
 

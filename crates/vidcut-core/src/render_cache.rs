@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::lru::ByBytes;
 use crate::model::{
-    AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, Project, RenderCache, Retime,
-    Upscale, Upscaler,
+    AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
+    Retime, Upscale, Upscaler,
 };
 use crate::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
@@ -492,6 +492,7 @@ pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
 }
 
 fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) {
+    let at = piece.position(0);
     match piece {
         VideoPiece::Source {
             media,
@@ -503,7 +504,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             ..
         } => {
             *media = name(media, path);
-            *path = PathBuf::new();
+            *path = MediaFile::default();
             *cache = ClipCache::Auto;
             *excluded = false;
             placed.iter_mut().for_each(|p| plain_placed(p, name, one));
@@ -523,13 +524,22 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
         }
         VideoPiece::Flat {
             pieces,
+            skip,
             placed,
             excluded,
+            grade_from,
+            grade_pace,
             ..
         } => {
             *excluded = false;
             placed.iter_mut().for_each(|p| plain_placed(p, name, one));
             let mut inner = pieces.to_vec();
+            if one {
+                inner = Vec::from_iter(frame_of(pieces, at));
+                *skip = 0;
+                *grade_from += grade_pace.offset(at);
+                *grade_pace = Default::default();
+            }
             inner.iter_mut().for_each(|p| plain(p, name, one));
             *pieces = inner.into();
         }
@@ -540,6 +550,16 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             }
         }
     }
+}
+
+fn frame_of(pieces: &[VideoPiece], mut at: i64) -> Option<VideoPiece> {
+    for piece in pieces {
+        if at < piece.frames() {
+            return Some(piece.part(at, 1));
+        }
+        at -= piece.frames();
+    }
+    None
 }
 
 fn plain_placed(p: &mut Placed, name: &dyn Fn(&str, &Path) -> String, one: bool) {
@@ -1020,7 +1040,7 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
     crate::disk_cache::used(file);
     VideoPiece::Source {
         media: String::new(),
-        path: file.to_path_buf(),
+        path: file.into(),
         origin: 0.0,
         source_frame: i64::from(at),
         phase: 0.0,
@@ -1065,7 +1085,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
     } = layer
     {
         media.clear();
-        *path = file.to_path_buf();
+        *path = file.into();
         *origin = 0.0;
         *source_frame = i64::from(at);
         *phase = 0.0;

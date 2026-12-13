@@ -25,7 +25,7 @@ use vidcut_core::export::{
     AlphaOut, AudioSettings, Container, DataBurnIn, EncoderChoice, ExportSettings, HdrMetadata,
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
-use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
+use vidcut_core::model::{Grade, Hdr, MediaFile, SubtitleStyle};
 use vidcut_core::render::{RenderPlan, Shown, VideoPiece};
 use vidcut_core::temp::Temp;
 use vidcut_core::time::Rational;
@@ -336,7 +336,7 @@ pub fn makes_hdr10plus(v: &VideoSettings, m: &PieceMeta) -> bool {
 pub fn probed_files(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PieceMeta + '_ {
-    let mut known: std::collections::HashMap<PathBuf, PieceMeta> = Default::default();
+    let mut known: std::collections::HashMap<MediaFile, PieceMeta> = Default::default();
     move |piece| {
         let VideoPiece::Source { path, .. } = piece else {
             return PieceMeta::default();
@@ -590,7 +590,7 @@ fn burned(subs: &Subtitles) -> (Vec<subtitles::Cue>, SubtitleStyle) {
 pub fn probed_kinds(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PictureKind + '_ {
-    let mut known: std::collections::HashMap<PathBuf, PictureKind> = Default::default();
+    let mut known: std::collections::HashMap<MediaFile, PictureKind> = Default::default();
     move |piece| {
         let VideoPiece::Source { path, .. } = piece else {
             return PictureKind::default();
@@ -3332,7 +3332,7 @@ mod tests {
             frames: 24,
             video: vec![VideoPiece::Source {
                 media: "m1".into(),
-                path: PathBuf::from("/media/hdr.mp4"),
+                path: "/media/hdr.mp4".into(),
                 origin: 0.0,
                 source_frame: 0,
                 phase: 0.0,
