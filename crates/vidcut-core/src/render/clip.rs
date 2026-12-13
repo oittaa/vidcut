@@ -12,7 +12,7 @@ use crate::ops::conform::{self, Rates};
 use crate::shared::Shared;
 use crate::time::Rational;
 
-use super::audio::{AudioPiece, push_audio};
+use super::audio::{AudioPiece, SoundFile, SoundMix, SoundSource, push_audio};
 use super::pace::{per_frame, shown_frame};
 use super::plan::{RenderPlan, flatten, output_colors, timeline_colors};
 use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for, upscale_of};
@@ -665,11 +665,13 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         joined: false,
         elastic_wave: crate::model::ElasticWave::Off,
         opens: true,
-        media: m.id.as_str().into(),
-        path: Box::new(path),
-        stream: 0,
-        heard: None,
-        origin,
+        from: SoundSource::File(Box::new(SoundFile {
+            media: m.id.clone(),
+            path,
+            stream: 0,
+            heard: None,
+            origin,
+        })),
         source_sample: fps.frame_to_sample(head, p.settings.sample_rate),
         samples,
         gain_db: 0.0,
@@ -687,6 +689,12 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         reverb: None,
         plugins: Box::default(),
     }
+}
+
+pub(crate) fn sound_of_media(p: &Project, m: &Media) -> SoundMix {
+    let fps = m.rate(p.settings.fps);
+    let samples = fps.frame_to_sample(p.clip_frames(m), p.settings.sample_rate);
+    SoundMix::of_lanes(vec![vec![sound_of(p, m, 0, fps, samples)]])
 }
 
 fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan, Vec<TapeEntry>)> {

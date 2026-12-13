@@ -2,14 +2,15 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use crate::analysis::{self, AudioLevels, Heard, Span, VoiceActivity};
+use crate::analysis::{self, AudioLevels, VoiceActivity, linear};
 use crate::editor::Env;
 use crate::error::{Error, Result};
-use crate::keyframes::Gain;
 use crate::model::{Duck, DuckDetect, Media, Project};
-use crate::render::{Dip, DipGrid, DuckSource, Ducking, LaneTrack, RenderPlan};
+use crate::render::{
+    AudioPiece, BusMix, Dip, DipGrid, Ducking, LaneTrack, RenderPlan, SoundMix, Strip,
+    levelled_tracks, with_prepared,
+};
 use crate::request::DuckSet;
-use crate::time::Rational;
 
 pub const AMOUNT_DB: f64 = 2.7;
 pub const LOOKAHEAD_MS: f64 = 15.0;
@@ -269,33 +270,22 @@ pub(crate) fn tidy(p: &mut Project) {
     }
 }
 
-pub fn sounds<'a>(p: &'a Project, target: &str, d: &Duck) -> Vec<(&'a Media, u32)> {
-    let mut out: Vec<(&Media, u32)> = Vec::new();
-    for t in p
-        .tracks
-        .iter()
+pub fn sounds<'a>(p: &'a Project, target: &str, d: &Duck) -> Result<Vec<(&'a Media, u32)>> {
+    with_prepared(p, |prepared| {
+        let sources = sources_of(prepared, target, d);
+        Ok(levelled_tracks(prepared, &sources, (0, prepared.end()))?.files(p))
+    })
+}
+
+fn sources_of(p: &Project, target: &str, d: &Duck) -> Vec<String> {
+    (p.tracks.iter())
         .filter(|t| t.id != target && d.sources.contains(&t.id))
-    {
-        for c in t.clips.iter().filter(|c| !c.is_block()) {
-            let Some(a) = c.audio.as_ref().filter(|a| !a.muted) else {
-                continue;
-            };
-            let Some(m) = p
-                .media(&c.media)
-                .filter(|m| m.info.audio.iter().any(|x| x.index == a.stream))
-            else {
-                continue;
-            };
-            if !out.iter().any(|(x, s)| x.id == m.id && *s == a.stream) {
-                out.push((m, a.stream));
-            }
-        }
-    }
-    out
+        .map(|t| t.id.clone())
+        .collect()
 }
 
 pub fn measure(p: &Project, target: &str, d: &Duck, env: &dyn Env, download: bool) -> Result<()> {
-    for (m, stream) in sounds(p, target, d)
+    for (m, stream) in sounds(p, target, d)?
         .into_iter()
         .filter(|(m, _)| env.present(m))
     {
@@ -307,7 +297,7 @@ pub fn measure(p: &Project, target: &str, d: &Duck, env: &dyn Env, download: boo
     Ok(())
 }
 
-pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], a: i64, b: i64) -> Vec<Ducking> {
+pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], span: (i64, i64)) -> Result<Vec<Ducking>> {
     let mut seen: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for t in &p.tracks {
@@ -327,9 +317,9 @@ pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], a: i64, b: i64) -> Vec<D
         if ducked.is_empty() {
             continue;
         }
-        out.push(ducking_of(p, &t.id, d, ducked, (a, b)));
+        out.push(ducking_of(p, &t.id, d, ducked, span)?);
     }
-    out
+    Ok(out)
 }
 
 fn release_lag(lookahead_ms: f64, rise_ms: f64) -> f64 {
@@ -513,7 +503,7 @@ fn ducking_of(
     d: &Duck,
     lanes: Vec<usize>,
     (a, b): (i64, i64),
-) -> Ducking {
+) -> Result<Ducking> {
     let s = &p.flat_settings();
     let fps = s.fps.as_f64();
     let rate = f64::from(s.sample_rate);
@@ -521,52 +511,12 @@ fn ducking_of(
     let frames = |ms: f64| (ms * fps / 1000.0).ceil() as i64 + 1;
     let any_solo = p.any_solo();
     let (before, after) = reach(d);
-    let (from, to) = (a - frames(before), b + frames(after));
-    let mut sources = Vec::new();
-    for x in p
-        .tracks
-        .iter()
-        .filter(|x| x.id != target && d.sources.contains(&x.id) && p.audible(*x, any_solo))
-    {
-        for c in &x.clips {
-            let Some(au) = c.audio.as_ref().filter(|au| !au.muted) else {
-                continue;
-            };
-            if c.is_block() || c.is_frozen() {
-                continue;
-            }
-            let (x0, x1) = (c.start.max(from), c.end().min(to));
-            if x1 <= x0 {
-                continue;
-            }
-            let Ok((_, origin)) = p.media_origin(&c.media) else {
-                continue;
-            };
-            for (a, b) in c.runs(x0, x1) {
-                let pace = c.pace().after(a - c.start);
-                if pace.speed() == 0.0 {
-                    continue;
-                }
-                sources.push(DuckSource {
-                    media: c.media.clone(),
-                    stream: au.stream,
-                    origin: origin + c.phase / p.fps().as_f64(),
-                    frames: (a, b),
-                    start: a,
-                    source_in: c.source_at(a),
-                    pace,
-                    gain_db: if au.is_keyed() {
-                        p.fader_db(x)
-                    } else {
-                        au.gain_db + p.fader_db(x)
-                    },
-                    keys: au.gain_keys.clone(),
-                    key: c.content_at(a),
-                });
-            }
-        }
-    }
-    Ducking {
+    let from = (a - frames(before)).max(0);
+    let mut heard = sources_of(p, target, d);
+    heard.retain(|id| p.track(id).is_some_and(|t| p.audible(t, any_solo)));
+    let mut sources = levelled_tracks(p, &heard, (from, b + frames(after)))?;
+    sources.lead = s.fps.frame_to_sample(a - from, s.sample_rate);
+    Ok(Ducking {
         lanes,
         dip: Dip {
             amount_db: d.amount(),
@@ -584,7 +534,7 @@ fn ducking_of(
         detect: d.detect(),
         threshold_db: d.threshold(),
         sources,
-    }
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -603,110 +553,138 @@ pub struct Unmeasured {
 pub type Measure<'a> = dyn FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + 'a;
 
 pub fn any(plan: &RenderPlan) -> bool {
-    !plan.ducking.is_empty()
-        || (plan.strips.iter())
-            .filter_map(|s| s.key.as_ref())
-            .any(|k| !k.ducking.is_empty())
-        || (plan.buses.iter())
-            .filter_map(|b| b.key.as_ref())
-            .any(|k| !k.ducking.is_empty())
+    plan.mixes().iter().any(|m| !m.ducking.is_empty())
 }
 
 pub fn hear(plan: &mut RenderPlan, p: &Project, measured: &mut Measure) -> Result<Vec<Unmeasured>> {
-    let clock = Clock {
-        fps: plan.fps,
-        rate: f64::from(plan.sample_rate),
-        first: plan.range.0 - plan.lead,
+    let mut hearing = Hearing {
+        p,
+        rate: plan.sample_rate,
+        measured,
+        missing: Vec::new(),
     };
-    let mut missing: Vec<Unmeasured> = Vec::new();
-    let strip_keys = (plan.strips.iter_mut())
-        .filter_map(|s| s.key.as_mut())
-        .flat_map(|k| k.ducking.iter_mut());
-    let bus_keys = (plan.buses.iter_mut())
-        .filter_map(|b| b.key.as_mut())
-        .flat_map(|k| k.ducking.iter_mut());
-    for d in plan.ducking.iter_mut().chain(strip_keys).chain(bus_keys) {
-        hear_one(d, p, &clock, measured, &mut missing)?;
-    }
-    Ok(missing)
+    hearing.mix(
+        &mut plan.audio,
+        &mut plan.strips,
+        &mut plan.buses,
+        &mut plan.ducking,
+    )?;
+    Ok(hearing.missing)
 }
 
-struct Clock {
-    fps: Rational,
-    rate: f64,
-    first: i64,
+struct Hearing<'a, 'm> {
+    p: &'a Project,
+    rate: u32,
+    measured: &'a mut Measure<'m>,
+    missing: Vec<Unmeasured>,
 }
 
-fn span_of(s: &DuckSource, fps: Rational) -> Span {
-    Span {
-        start: s.start,
-        end: s.frames.1,
-        source_in: s.source_in,
-        origin: s.origin,
-        fps,
-        pace: s.pace.clone(),
-    }
-}
-
-fn gain_of(s: &DuckSource, fps: f64) -> Gain<'_> {
-    Gain {
-        db: s.gain_db,
-        keys: &s.keys,
-        origin: s.origin,
-        fps,
-    }
-    .retimed(&s.pace, s.source_in, s.key)
-}
-
-fn sounding<'a>(p: &'a Project, s: &DuckSource) -> Option<&'a Media> {
-    p.media(&s.media)
-        .filter(|m| m.info.audio.iter().any(|x| x.index == s.stream))
-}
-
-fn hear_one(
-    d: &mut Ducking,
-    p: &Project,
-    clock: &Clock,
-    measured: &mut Measure,
-    missing: &mut Vec<Unmeasured>,
-) -> Result<()> {
-    let f = clock.fps.as_f64();
-    let sample = |frame: f64| ((frame - clock.first as f64) * clock.rate / f).round() as i64;
-    let mut active = Vec::new();
-    for s in &d.sources {
-        let Some(m) = sounding(p, s) else {
-            continue;
-        };
-        let span = span_of(s, clock.fps);
-        let found = match measured(m, s.stream, d.detect)? {
-            Some(Measured::Speech(va)) => analysis::speech_frames(&span, s.frames, &va),
-            Some(Measured::Levels(l)) => {
-                analysis::loud_frames(&span, s.frames, &l, d.threshold_db, &gain_of(s, f))
-            }
-            None => {
-                let u = Unmeasured {
-                    media: s.media.clone(),
-                    stream: s.stream,
-                    detect: d.detect,
-                };
-                if !missing.contains(&u) {
-                    missing.push(u);
-                }
+impl Hearing<'_, '_> {
+    fn mix(
+        &mut self,
+        audio: &mut [Vec<AudioPiece>],
+        strips: &mut [Strip],
+        buses: &mut [BusMix],
+        ducking: &mut [Ducking],
+    ) -> Result<()> {
+        for d in ducking {
+            let active = self.active(&d.sources, d.detect, d.threshold_db)?;
+            d.dip.heard(active);
+        }
+        let keys = (strips.iter_mut().filter_map(|s| s.key.as_mut()))
+            .chain(buses.iter_mut().filter_map(|b| b.key.as_mut()));
+        for key in keys {
+            self.inner(key)?;
+        }
+        let mut last: Option<(Arc<SoundMix>, Arc<SoundMix>)> = None;
+        for mix in audio.iter_mut().flatten().filter_map(AudioPiece::mix_mut) {
+            if let Some((_, heard)) = last.as_ref().filter(|(was, _)| Arc::ptr_eq(was, mix)) {
+                *mix = Arc::clone(heard);
                 continue;
             }
-        };
-        active.extend(found.into_iter().map(|(x, y)| (sample(x), sample(y))));
-    }
-    active.sort_unstable();
-    let mut merged: Vec<(i64, i64)> = Vec::new();
-    for (x, y) in active {
-        match merged.last_mut() {
-            Some(last) if x <= last.1 => last.1 = last.1.max(y),
-            _ => merged.push((x, y)),
+            if mix
+                .parts()
+                .with_inner()
+                .iter()
+                .all(|m| m.ducking.is_empty())
+            {
+                continue;
+            }
+            let was = Arc::clone(mix);
+            self.inner(Arc::make_mut(mix))?;
+            last = Some((was, Arc::clone(mix)));
         }
+        Ok(())
     }
-    d.dip.heard(merged);
-    Ok(())
+
+    fn inner(&mut self, mix: &mut SoundMix) -> Result<()> {
+        self.mix(
+            &mut mix.audio,
+            &mut mix.strips,
+            &mut mix.buses,
+            &mut mix.ducking,
+        )
+    }
+
+    fn active(
+        &mut self,
+        mix: &SoundMix,
+        detect: DuckDetect,
+        threshold_db: f64,
+    ) -> Result<Vec<(i64, i64)>> {
+        let mut active = Vec::new();
+        for s in mix.parts().sounds(self.rate) {
+            let Some(m) = sounding(self.p, &s.file.media, s.file.stream) else {
+                continue;
+            };
+            let Some(measured) = (self.measured)(m, s.file.stream, detect)? else {
+                let u = Unmeasured {
+                    media: s.file.media.clone(),
+                    stream: s.file.stream,
+                    detect,
+                };
+                if !self.missing.contains(&u) {
+                    self.missing.push(u);
+                }
+                continue;
+            };
+            let sample = |x: f64| x.round() as i64 - mix.lead;
+            let found = s.parts((s.from, s.to), |from, to| match &measured {
+                Measured::Speech(va) => analysis::speech_parts(va, from, to),
+                Measured::Levels(l) => analysis::loud_parts(l, from, to, s.limit(threshold_db)),
+            });
+            active.extend(found.into_iter().map(|(x, y)| (sample(x), sample(y))));
+        }
+        active.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (x, y) in active {
+            match merged.last_mut() {
+                Some(last) if x <= last.1 => last.1 = last.1.max(y),
+                _ => merged.push((x, y)),
+            }
+        }
+        Ok(merged)
+    }
+}
+
+fn sounding<'a>(p: &'a Project, media: &str, stream: u32) -> Option<&'a Media> {
+    p.media(media)
+        .filter(|m| m.info.audio.iter().any(|x| x.index == stream))
+}
+
+pub(crate) fn speech_in(
+    p: &Project,
+    mix: &SoundMix,
+    env: &dyn Env,
+    download: bool,
+) -> Result<Vec<(i64, i64)>> {
+    let mut hearing = Hearing {
+        p,
+        rate: p.settings.sample_rate,
+        measured: &mut measuring(env, download),
+        missing: Vec::new(),
+    };
+    hearing.active(mix, DuckDetect::Speech, THRESHOLD_DB)
 }
 
 pub fn measuring(
@@ -752,49 +730,39 @@ pub fn graph(
     (a, b): (i64, i64),
     env: &dyn Env,
 ) -> Result<Graph> {
-    let s = &p.flat_settings();
-    let (fps, f, rate) = (s.fps, s.fps.as_f64(), f64::from(s.sample_rate));
-    let mut ducking = ducking_of(p, target, d, Vec::new(), (a, b));
-    ducking
-        .sources
-        .retain(|x| sounding(p, x).is_some_and(|m| env.present(m)));
-    let clock = Clock {
-        fps,
-        rate,
-        first: a,
-    };
-    hear_one(
-        &mut ducking,
+    let rate = p.settings.sample_rate;
+    let mut ducking = with_prepared(p, |p| ducking_of(p, target, d, Vec::new(), (a, b)))?;
+    let mut present = measuring(env, false);
+    let mut hearing = Hearing {
         p,
-        &clock,
-        &mut measuring(env, false),
-        &mut Vec::new(),
-    )?;
-    let mut sounds = Vec::new();
-    for x in &ducking.sources {
-        if let Some(m) = sounding(p, x) {
-            sounds.push((span_of(x, fps), env.audio_levels(m, x.stream)?, x));
+        rate,
+        measured: &mut |m, stream, detect| match env.present(m) {
+            true => present(m, stream, detect),
+            false => Ok(None),
+        },
+        missing: Vec::new(),
+    };
+    let active = hearing.active(&ducking.sources, d.detect(), d.threshold())?;
+    ducking.dip.heard(active);
+    let mut heard = Vec::new();
+    for s in ducking.sources.parts().sounds(rate) {
+        if let Some(m) = sounding(p, &s.file.media, s.file.stream).filter(|m| env.present(m)) {
+            heard.push((env.audio_levels(m, s.file.stream)?, s));
         }
     }
-    let heard: Vec<Heard> = sounds
-        .iter()
-        .map(|(span, levels, x)| Heard {
-            span,
-            levels,
-            gain: gain_of(x, f),
-        })
-        .collect();
+    let rate = f64::from(rate);
     let every = f64::from(GRAPH_POINTS_PER_SECOND);
-    let points = ((b - a) as f64 / f * every).ceil() as usize;
+    let points = ((b - a) as f64 / p.fps().as_f64() * every).ceil() as usize;
     let mut out = Graph {
         source_db: Vec::with_capacity(points),
         duck_db: Vec::with_capacity(points),
     };
     for i in 0..points {
         let secs = i as f64 / every;
-        let peak = heard
-            .iter()
-            .filter_map(|h| h.peak(a as f64 + secs * f))
+        let at = ducking.sources.lead as f64 + secs * rate;
+        let peak = (heard.iter())
+            .filter(|(_, s)| (s.from..s.to).contains(&at))
+            .filter_map(|(levels, s)| Some(levels.peak(s.time(at))? * linear(s.db(at))))
             .fold(0.0_f64, f64::max);
         out.source_db
             .push((peak > 0.0).then(|| hundredths(20.0 * peak.log10())));

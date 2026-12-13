@@ -4,7 +4,9 @@ use std::path::Path;
 
 use crate::edited;
 use crate::model::TrackView;
-use crate::model::{Clip, Clips, Copied, Generator, Grab, Grade, Project, SharedNode, TrackKind};
+use crate::model::{
+    Clip, ClipAudio, Clips, Copied, Generator, Grab, Grade, Project, SharedNode, TrackKind,
+};
 use crate::time::Rational;
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
@@ -54,6 +56,59 @@ fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
             c.id, t.id
         ));
     }
+}
+
+pub(crate) fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
+    let mut v = Vec::new();
+    if !GAIN.contains(&a.gain_db) {
+        v.push(format!(
+            "{}: gain {} dB outside -100..30 dB",
+            c.id, a.gain_db
+        ));
+    }
+    if !PAN.contains(&a.pan) {
+        v.push(format!("{}: pan {} outside -100..100", c.id, a.pan));
+    }
+    if let Some(why) = a.equalizer.as_ref().and_then(crate::equalizer::problem) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    if let Some(why) = a
+        .dialogue_leveler
+        .as_ref()
+        .and_then(crate::leveler::problem)
+    {
+        v.push(format!("{}: {why}", c.id));
+    }
+    if let Some(why) = a.compressor.as_ref().and_then(crate::compressor::problem) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    if let Some(why) = a
+        .noise_reduction
+        .as_ref()
+        .and_then(crate::noise_reduction::problem)
+    {
+        v.push(format!("{}: {why}", c.id));
+    }
+    if let Some(why) = a.reverb.as_ref().and_then(crate::reverb::problem) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    for plugin in &a.plugins {
+        if let Some(why) = crate::plugins::problem(plugin) {
+            v.push(format!("{}: {why}", c.id));
+        }
+    }
+    if let Some(why) = crate::keyframes::problem(&a.gain_keys) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    if let Some(why) = crate::keyframes::pan_problem(&a.pan_keys) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    for f in a.fade_in.iter().chain(&a.fade_out) {
+        if let Some(why) = crate::fades::problem(f) {
+            v.push(format!("{}: {why}", c.id));
+        }
+    }
+    v
 }
 
 fn compounds(p: &Project, v: &mut Vec<String>) {
@@ -310,6 +365,9 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
     if let Some(e) = crate::ops::motion::violation(c) {
         v.push(e);
     }
+    if let Some(a) = &c.audio {
+        v.extend(sound_problems(c, a));
+    }
     if c.is_block() {
         let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
         let kinds = [
@@ -321,8 +379,14 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
         .into_iter()
         .filter(|&b| b)
         .count();
-        if !c.media.is_empty() || c.audio.is_some() || c.video != video || kinds != 1 {
-            v.push(format!("{}: a block with media, audio or no place", c.id));
+        let sound = c.compound.is_some() && !video;
+        let mixed = (c.audio.as_ref()).map(|a| a.stream == 0 && a.channels.is_empty());
+        let sounds = mixed == sound.then_some(true);
+        if !c.media.is_empty() || !sounds || c.video != video || kinds != 1 {
+            v.push(format!(
+                "{}: a block with media, other audio or no place",
+                c.id
+            ));
         }
         if let Some(title) = &c.title {
             if t.kind != TrackKind::Video {
@@ -379,54 +443,6 @@ fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
                 ));
             }
             if let Some(a) = &c.audio {
-                if !GAIN.contains(&a.gain_db) {
-                    v.push(format!(
-                        "{}: gain {} dB outside -100..30 dB",
-                        c.id, a.gain_db
-                    ));
-                }
-                if !PAN.contains(&a.pan) {
-                    v.push(format!("{}: pan {} outside -100..100", c.id, a.pan));
-                }
-                if let Some(why) = a.equalizer.as_ref().and_then(crate::equalizer::problem) {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                if let Some(why) = a
-                    .dialogue_leveler
-                    .as_ref()
-                    .and_then(crate::leveler::problem)
-                {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                if let Some(why) = a.compressor.as_ref().and_then(crate::compressor::problem) {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                if let Some(why) = a
-                    .noise_reduction
-                    .as_ref()
-                    .and_then(crate::noise_reduction::problem)
-                {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                if let Some(why) = a.reverb.as_ref().and_then(crate::reverb::problem) {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                for plugin in &a.plugins {
-                    if let Some(why) = crate::plugins::problem(plugin) {
-                        v.push(format!("{}: {why}", c.id));
-                    }
-                }
-                if let Some(why) = crate::keyframes::problem(&a.gain_keys) {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                if let Some(why) = crate::keyframes::pan_problem(&a.pan_keys) {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                for f in a.fade_in.iter().chain(&a.fade_out) {
-                    if let Some(why) = crate::fades::problem(f) {
-                        v.push(format!("{}: {why}", c.id));
-                    }
-                }
                 if a.stream as usize >= m.info.audio.len() {
                     v.push(format!(
                         "{}: no audio stream {} in {}",

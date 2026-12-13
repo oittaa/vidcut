@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use transcribe_cpp as tc;
 use vidcut_core::analysis::VoiceActivity;
 use vidcut_core::model::Media;
-use vidcut_core::render::{AudioPiece, RenderPlan};
+use vidcut_core::render::{AudioPiece, RenderPlan, SoundFile, SoundSource};
 use vidcut_core::request::{FindSpeech, SpeakerModel, SpeechModel};
 use vidcut_core::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
 
@@ -665,11 +665,13 @@ pub fn voice_activity(
     };
     let total = (secs * f64::from(RATE)).ceil() as i64;
     let lane = vec![AudioPiece::Source {
-        media: media.id.as_str().into(),
-        path: Box::new(media.path.clone()),
-        stream,
-        heard: None,
-        origin: a.first_pts,
+        from: SoundSource::File(Box::new(SoundFile {
+            media: media.id.clone(),
+            path: media.path.clone(),
+            stream,
+            heard: None,
+            origin: a.first_pts,
+        })),
         source_sample: 0,
         samples: total,
         gain_db: 0.0,

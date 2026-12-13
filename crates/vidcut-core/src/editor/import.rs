@@ -513,6 +513,68 @@ pub(super) fn imported_sound(info: &MediaInfo, c: &otio::ImportedClip) -> (u32, 
     }
 }
 
+fn carried(list: &[Value], first: i64) -> Option<Effects> {
+    (!list.is_empty()).then(|| Effects {
+        from: first,
+        list: list.iter().cloned().map(Kept::from).collect(),
+    })
+}
+
+fn imported_audio(c: &otio::ImportedClip, (stream, channels): (u32, Vec<u32>)) -> ClipAudio {
+    let keys_from = c.key_origin();
+    ClipAudio {
+        stream,
+        channels,
+        gain_db: c.gain_db.clamp(*GAIN.start(), *GAIN.end()),
+        gain_keys: c
+            .gain_keys
+            .iter()
+            .map(|k| crate::model::Keyframe {
+                frame: k.frame + keys_from,
+                ..*k
+            })
+            .collect(),
+        muted: c.muted,
+        pan: c.pan.clamp(*PAN.start(), *PAN.end()),
+        pan_on: c.pan_on,
+        pan_keys: c
+            .pan_keys
+            .iter()
+            .map(|k| crate::model::Keyframe {
+                frame: k.frame + keys_from,
+                ..*k
+            })
+            .collect(),
+        equalizer: c
+            .equalizer
+            .clone()
+            .filter(|e| crate::equalizer::problem(e).is_none()),
+        dialogue_leveler: c
+            .dialogue_leveler
+            .filter(|l| crate::leveler::problem(l).is_none()),
+        compressor: c
+            .compressor
+            .filter(|k| crate::compressor::problem(k).is_none()),
+        noise_reduction: c
+            .noise_reduction
+            .filter(|n| crate::noise_reduction::problem(n).is_none()),
+        reverb: c.reverb.filter(|r| crate::reverb::problem(r).is_none()),
+        plugins: c
+            .audio_plugins
+            .iter()
+            .filter(|x| crate::plugins::problem(x).is_none())
+            .cloned()
+            .collect(),
+        effects: carried(&c.audio_effects, c.source_in),
+        voice_isolation: c
+            .voice_isolation
+            .filter(|v| ops::ISOLATION.contains(&v.amount)),
+        fade_in: c.fade_in.filter(|f| crate::fades::problem(f).is_none()),
+        fade_out: c.fade_out.filter(|f| crate::fades::problem(f).is_none()),
+        elastic_wave: c.elastic_wave,
+    }
+}
+
 pub(super) fn place_imported(
     p: &mut Project,
     t: &otio::Imported,
@@ -548,12 +610,6 @@ pub(super) fn place_imported(
     let mut placed: HashSet<String> = HashSet::new();
     debug_assert_eq!(t.fps, p.fps(), "converted first (at_project_rate)");
     let track_of = |id: &str| tracks.get(id).cloned().unwrap_or_else(|| id.to_string());
-    let carry = |list: &[Value], first: i64| {
-        (!list.is_empty()).then(|| Effects {
-            from: first,
-            list: list.iter().cloned().map(Kept::from).collect(),
-        })
-    };
 
     let mut clips = Vec::new();
     let mut made: HashMap<usize, (String, String)> = HashMap::new();
@@ -600,10 +656,10 @@ pub(super) fn place_imported(
                 source_in,
                 phase: 0.0,
                 video: c.video,
-                audio: None,
+                audio: c.audio.then(|| imported_audio(c, (0, Vec::new()))),
                 enabled: c.enabled,
                 name: (!c.name.is_empty()).then(|| c.name.clone()),
-                effects: carry(&effects, source_in),
+                effects: carried(&effects, source_in),
                 generator: c.generator.as_ref().map(|reference| {
                     otio::generators::read(reference, source_in).unwrap_or_else(|| {
                         Generator::Carried {
@@ -662,7 +718,6 @@ pub(super) fn place_imported(
         let mut start = offset + c.start;
         let end = offset + c.end();
         let mut source_in = c.source_in;
-        let keys_from = c.key_origin();
         if c.video && m.info.video.is_none() {
             warnings.push(format!("{label}: {} has no video; left out", m.name));
             continue;
@@ -699,57 +754,8 @@ pub(super) fn place_imported(
             continue;
         }
         let (stream, channels) = imported_sound(&m.info, c);
-        let audio = (c.audio && !m.info.audio.is_empty()).then(|| ClipAudio {
-            stream,
-            channels: channels.clone(),
-            gain_db: c.gain_db.clamp(*GAIN.start(), *GAIN.end()),
-            gain_keys: c
-                .gain_keys
-                .iter()
-                .map(|k| crate::model::Keyframe {
-                    frame: k.frame + keys_from,
-                    ..*k
-                })
-                .collect(),
-            muted: c.muted,
-            pan: c.pan.clamp(*PAN.start(), *PAN.end()),
-            pan_on: c.pan_on,
-            pan_keys: c
-                .pan_keys
-                .iter()
-                .map(|k| crate::model::Keyframe {
-                    frame: k.frame + keys_from,
-                    ..*k
-                })
-                .collect(),
-            equalizer: c
-                .equalizer
-                .clone()
-                .filter(|e| crate::equalizer::problem(e).is_none()),
-            dialogue_leveler: c
-                .dialogue_leveler
-                .filter(|l| crate::leveler::problem(l).is_none()),
-            compressor: c
-                .compressor
-                .filter(|k| crate::compressor::problem(k).is_none()),
-            noise_reduction: c
-                .noise_reduction
-                .filter(|n| crate::noise_reduction::problem(n).is_none()),
-            reverb: c.reverb.filter(|r| crate::reverb::problem(r).is_none()),
-            plugins: c
-                .audio_plugins
-                .iter()
-                .filter(|x| crate::plugins::problem(x).is_none())
-                .cloned()
-                .collect(),
-            effects: carry(&c.audio_effects, c.source_in),
-            voice_isolation: c
-                .voice_isolation
-                .filter(|v| ops::ISOLATION.contains(&v.amount)),
-            fade_in: c.fade_in.filter(|f| crate::fades::problem(f).is_none()),
-            fade_out: c.fade_out.filter(|f| crate::fades::problem(f).is_none()),
-            elastic_wave: c.elastic_wave,
-        });
+        let audio = (c.audio && !m.info.audio.is_empty())
+            .then(|| imported_audio(c, (stream, channels.clone())));
         if audio.is_some() && !GAIN.contains(&c.gain_db) {
             warnings.push(format!(
                 "{label}: gain {:.1} dB set to the nearest of -100..30 dB",
@@ -764,7 +770,7 @@ pub(super) fn place_imported(
             .then(|| c.name.clone());
         let takes = m.info.video.is_some();
         let (effects, picture) = imported_picture(c, takes, p.frame_size(), warnings);
-        let effects = carry(&effects, c.source_in);
+        let effects = carried(&effects, c.source_in);
         let id = clip_id(p, &c.id);
         clips.push(id.clone());
         made.insert(c.key, (id.clone(), track_of(&c.track)));

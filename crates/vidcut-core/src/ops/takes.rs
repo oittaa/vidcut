@@ -78,7 +78,11 @@ pub fn create(p: &mut Project, id: &str) -> Result<()> {
 
 fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio> {
     match (&x.compound, kept) {
-        (Some(_), _) => None,
+        (Some(_), kept) => Some(ClipAudio {
+            stream: 0,
+            channels: Vec::new(),
+            ..kept.unwrap_or_else(|| ClipAudio::of(0))
+        }),
         (None, Some(a)) => Some(a),
         (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
     }
@@ -271,7 +275,7 @@ fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
         trim_across(p, &[(id.to_string(), Edge::Tail)], by)?;
     } else if by != 0 {
         for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {
-            trim_one(p, &x, Edge::Tail, by, Some(false))?;
+            trim_one(p, &x, Edge::Tail, by, Some(false), &[])?;
         }
     }
     for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {

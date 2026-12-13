@@ -524,16 +524,16 @@ fn sound(under: vec4<f32>, p: vec2<f32>, in: Shape, look: Look, opened: bool) ->
     let area = vec4<f32>(in.span.x, top, in.span.y, row.area.w);
     let tint = style.tints[look.kind & TINT];
     let offline = (look.kind & OFFLINE) != 0u;
-    var out = under;
-    if (look.kind & BLOCK) != 0u {
-        out = over(out, picture_ink(look, tint) * filled(p, parted(area), row.corner));
+    if (look.kind & (AUDIO | BLOCK)) == 0u {
+        return under;
     }
+    let muted = on(MUTED_TRACK) || (in.no & SILENT) != 0u || (look.kind & MUTED) != 0u;
+    let body = select(tint.sound, tint.picture, (look.kind & BLOCK) != 0u);
+    let color = select(select(body, style.disabled, muted), style.offline, offline);
+    var out = over(under, ink(color) * filled(p, parted(area), row.corner));
     if (look.kind & AUDIO) == 0u {
         return out;
     }
-    let muted = on(MUTED_TRACK) || (in.no & SILENT) != 0u || (look.kind & MUTED) != 0u;
-    let color = select(select(tint.sound, style.disabled, muted), style.offline, offline);
-    out = over(out, ink(color) * filled(p, parted(area), row.corner));
     let height = area.w - area.y;
     var first = area.y;
     if !on(FULL) && (look.kind & VIDEO) == 0u && height >= 30.0 * row.ppp {

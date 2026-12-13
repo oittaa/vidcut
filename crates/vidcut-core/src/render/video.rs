@@ -1746,12 +1746,10 @@ pub fn image_of(m: &Media) -> Option<Image> {
 }
 
 pub(crate) fn plays_inside(p: &Project, c: &Clip) -> bool {
-    p.clip_compound(c).is_some_and(|k| match c.video {
-        true => {
+    c.video
+        && p.clip_compound(c).is_some_and(|k| {
             !k.tracks.is_empty()
                 && k.has_picture()
                 && crate::ops::nested::active_grade(p, &k.id).is_none()
-        }
-        false => !k.tracks.is_empty() && k.has_sound() && !crate::ops::nested::is_nested(p, &k.id),
-    })
+        })
 }

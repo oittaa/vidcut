@@ -42,17 +42,6 @@ impl<T> Page<T> {
             Self::Held(items) => items.iter().all(Option::is_none),
         }
     }
-
-    fn last(&self, level: u32) -> Option<u32> {
-        let (at, below) = match self {
-            Self::Held(items) => (items.iter().rposition(Option::is_some)?, 0),
-            Self::Over(pages) => {
-                let at = pages.iter().rposition(Option::is_some)?;
-                (at, pages[at].as_ref()?.last(level - 1)?)
-            }
-        };
-        Some((at as u32) << (BITS * level) | below)
-    }
 }
 
 impl<T> Pages<T> {
@@ -74,10 +63,6 @@ impl<T> Pages<T> {
             }
             level -= 1;
         }
-    }
-
-    pub fn last(&self) -> Option<u32> {
-        self.top.as_ref()?.last(self.levels)
     }
 
     pub fn same(&self, other: &Self) -> bool {

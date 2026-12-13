@@ -477,7 +477,7 @@ pub fn query(
                     ));
                 }
                 let mut out = Vec::new();
-                for target in targets(p, media, clips, playhead, true)? {
+                for target in targets(p, media, clips, playhead, Needs::Words)? {
                     let m = target.media(p)?;
                     let stream = match &target {
                         Target::Media(m) => match stream {
@@ -957,7 +957,7 @@ pub fn query(
             };
             let speech = speech_settings(p, *detect, *speech_threshold, min_speech)?;
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, true)? {
+            for target in targets(p, media, clips, playhead, Needs::Sound)? {
                 let ranges = silent_parts(p, env, &target, &settings, speech.as_ref(), *download)?;
                 out.push(target.json(p, json!({ "ranges": target.ranges(p, &ranges) })));
             }
@@ -969,7 +969,7 @@ pub fn query(
             threshold,
         } => {
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, false)? {
+            for target in targets(p, media, clips, playhead, Needs::Picture)? {
                 let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
                     .into_iter()
                     .map(|(f, score)| json!({ "frame": f, "tc": target.tc(p, f), "score": score }))
@@ -986,7 +986,7 @@ pub fn query(
         } => {
             let min = length(p, min)?.max(1);
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, false)? {
+            for target in targets(p, media, clips, playhead, Needs::Picture)? {
                 let m = target.media(p)?;
                 let stats = env.picture_stats(m)?;
                 let ranges = analysis::joined(&target.spans(p)?, |span| {

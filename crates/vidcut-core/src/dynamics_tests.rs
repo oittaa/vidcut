@@ -155,12 +155,9 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
     let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
     let key = plan.strips[0].key.clone().unwrap();
-    let inner_bus = &key.strips[1];
-    assert_eq!((key.audio.len(), key.strips.len()), (1, 2));
-    assert_eq!(
-        (inner_bus.into, inner_bus.lanes.clone()),
-        (Some(0), vec![0])
-    );
+    let inner = key.audio[0][0].mix().expect("the mix of the compound clip");
+    assert_eq!((key.audio.len(), key.strips.len()), (1, 1));
+    assert_eq!(inner.audio[0][0].file().map(|f| &*f.media), Some("m2"));
 }
 
 #[test]
