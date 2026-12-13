@@ -83,7 +83,7 @@ pub(crate) struct VideoDecoder {
     exr: Option<openexr::Planes>,
     dng: Option<DngDecodeState>,
     hevc_hdr10plus: Option<HevcHdr10PlusState>,
-    reshapes: bool,
+    reshaper: Option<crate::dovi::Reshaper>,
 }
 
 impl VideoDecoder {
@@ -124,8 +124,9 @@ impl VideoDecoder {
             Some(codec) => ctx.decoder().open_as(codec)?.video()?,
             None => ctx.decoder().video()?,
         };
-        let reshapes = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
-            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping);
+        let reshaper = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
+            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping)
+            .then(Default::default);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
             last_meta: None,
@@ -137,7 +138,7 @@ impl VideoDecoder {
             exr,
             dng,
             hevc_hdr10plus,
-            reshapes,
+            reshaper,
         })
     }
 
@@ -315,13 +316,13 @@ impl Decoder for VideoDecoder {
                 }
             }
         }
-        if self.reshapes {
+        if let Some(reshaper) = &mut self.reshaper {
             let mut video = frame::Video::empty();
             // SAFETY: moves the decoded frame into a Video for the reshaping.
             unsafe {
                 ffmpeg::ffi::av_frame_move_ref(video.as_mut_ptr(), frame.as_mut_ptr());
             }
-            if let Err(err) = crate::dovi::reshape(&mut video) {
+            if let Err(err) = reshaper.reshape(&mut video) {
                 return Err(match err {
                     Error::Ffmpeg { source, .. } => source,
                     _ => ffmpeg::Error::InvalidData,
@@ -1228,8 +1229,15 @@ pub(crate) fn in_memory(f: frame::Video) -> Result<frame::Video> {
     }
 }
 
+pub(crate) fn decoder_of(f: &frame::Video) -> Option<crate::hw::Kind> {
+    match crate::screen::held::of(f) {
+        Some(held) => held.decoder(),
+        None => crate::hw::Kind::of_frame(f),
+    }
+}
+
 pub(crate) fn decoded_on(f: &frame::Video, gpu: Option<&crate::hw::GpuDecoder>) -> String {
-    match (gpu, crate::hw::Kind::of_frame(f)) {
+    match (gpu, decoder_of(f)) {
         (Some(gpu), Some(kind)) => gpu.labeled(kind),
         _ => "the CPU".into(),
     }
@@ -1360,9 +1368,8 @@ impl VideoReader {
 
     fn open_on_as(source: &Input, gpu: &crate::hw::GpuDecoder, reading: Reading) -> Result<Self> {
         let mut reader = Self::open_with(source, Some(gpu), reading)?;
-        let pixel = reader.kind.map(crate::hw::Kind::pixel);
-        match reader.pending.as_ref().map(|f| f.format()) {
-            Some(p) if Some(p) == pixel => {
+        match reader.pending.as_ref().and_then(decoder_of) {
+            Some(kind) if Some(kind) == reader.kind => {
                 reader.opened(None);
                 Ok(reader)
             }

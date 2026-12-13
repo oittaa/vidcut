@@ -1487,7 +1487,7 @@ impl Source {
     }
 
     fn kept(&mut self, f: &frame::Video) -> Result<frame::Video> {
-        if !crate::hw::on_gpu(f) {
+        if crate::hw::Kind::of_frame(f).is_none() {
             return frame_ref(f);
         }
         if !self.unkept {

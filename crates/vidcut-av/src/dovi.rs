@@ -888,33 +888,18 @@ fn sample_yuv_norm(f: &frame::Video) -> Option<YuvNorm> {
     let mut y_out = Vec::with_capacity(w * h);
     let mut u_out = Vec::with_capacity(w * h);
     let mut v_out = Vec::with_capacity(w * h);
+    let [site_x, site_y] = crate::screen::chroma_site(f, (x_sub as u32, y_sub as u32));
+    let between = |at: usize, sub: usize, site: f64, count: usize| {
+        let last = count - 1;
+        let c = ((at as f64 + 0.5) / sub as f64 + site - 0.5).clamp(0.0, last as f64);
+        let first = c as usize;
+        (first, (first + 1).min(last), c.fract() as f32)
+    };
+    let columns: Vec<_> = (0..w).map(|x| between(x, x_sub, site_x, cw)).collect();
     for y in 0..h {
-        let (cy0, cy1, fy) = if y_sub == 1 {
-            (y, y, 0.0f32)
-        } else {
-            let cy0 = (y / y_sub).min(ch.saturating_sub(1));
-            let cy1 = (cy0 + usize::from(y % y_sub == 1)).min(ch.saturating_sub(1));
-            let fy = if y % y_sub == 1 && cy1 != cy0 {
-                0.25f32
-            } else {
-                0.0f32
-            };
-            (cy0, cy1, fy)
-        };
-        for x in 0..w {
+        let (cy0, cy1, fy) = between(y, y_sub, site_y, ch);
+        for (x, &(cx0, cx1, fx)) in columns.iter().enumerate() {
             y_out.push(read_plane(0, x, y));
-            let (cx0, cx1, fx) = if x_sub == 1 {
-                (x, x, 0.0f32)
-            } else {
-                let cx0 = (x / x_sub).min(cw.saturating_sub(1));
-                let cx1 = (cx0 + usize::from(x % x_sub == 1)).min(cw.saturating_sub(1));
-                let fx = if x % x_sub == 1 && cx1 != cx0 {
-                    0.5f32
-                } else {
-                    0.0f32
-                };
-                (cx0, cx1, fx)
-            };
             let (u00, v00) = read_uv(cx0, cy0);
             let (u10, v10) = read_uv(cx1, cy0);
             let (u01, v01) = read_uv(cx0, cy1);
@@ -1031,6 +1016,121 @@ fn reshaped(
     write_plane(out.data_mut(1), strides[1], &b_plane);
     write_plane(out.data_mut(2), strides[2], &r_plane);
     Ok(out)
+}
+
+fn curve_floats(curve: &AvDoviReshapingCurve, header: &AvDoviRpuDataHeader) -> Vec<f32> {
+    let pivot = 1.0 / f64::from((1u32 << header.bl_bit_depth.clamp(8, 12)) - 1);
+    let coef = 1.0 / (1u64 << header.coef_log2_denom.min(32)) as f64;
+    let pieces = usize::from(curve.num_pivots)
+        .saturating_sub(1)
+        .min(AV_DOVI_MAX_PIECES);
+    let mut floats = vec![pieces as f32];
+    floats.extend(
+        curve.pivots[1..]
+            .iter()
+            .map(|&p| (f64::from(p) * pivot) as f32),
+    );
+    for p in 0..AV_DOVI_MAX_PIECES {
+        let (order, constant, terms) = if curve.mapping_idc[p] == AV_DOVI_MAPPING_MMR {
+            let order = usize::from(curve.mmr_order[p].clamp(1, 3));
+            (order, curve.mmr_constant[p], curve.mmr_coef[p].concat())
+        } else {
+            let [constant, first, second] = curve.poly_coef[p];
+            let second = if curve.poly_order[p] >= 2 { second } else { 0 };
+            (0, constant, vec![first, second])
+        };
+        floats.push(order as f32);
+        floats.push((constant as f64 * coef) as f32);
+        floats.extend(
+            terms
+                .into_iter()
+                .chain(std::iter::repeat(0))
+                .take(21)
+                .map(|c| (c as f64 * coef) as f32),
+        );
+    }
+    floats
+}
+
+fn reshaping_floats(
+    header: &AvDoviRpuDataHeader,
+    mapping: &AvDoviDataMapping,
+    color: &AvDoviColorMetadata,
+) -> Vec<f32> {
+    let to_lms: [f64; 9] = color.rgb_to_lms_matrix.map(q2f);
+    let to_rgb = (0..9).map(|i| {
+        let (row, column) = (i / 3 * 3, i % 3);
+        (0..3)
+            .map(|k| LMS_TO_BT2020[row + k] * to_lms[3 * k + column])
+            .sum::<f64>()
+    });
+    let mut floats: Vec<f32> = mapping
+        .curves
+        .iter()
+        .flat_map(|curve| curve_floats(curve, header))
+        .collect();
+    floats.extend(color.ycc_to_rgb_offset.map(|v| q2f(v) as f32));
+    floats.extend(color.ycc_to_rgb_matrix.map(|v| q2f(v) as f32));
+    floats.extend(to_rgb.map(|v| v as f32));
+    floats
+}
+
+type OnGpu = (
+    std::sync::Arc<crate::screen::Offscreen>,
+    crate::screen::reshape::Reshaper,
+);
+
+#[derive(Default)]
+pub(crate) struct Reshaper {
+    on: Option<OnGpu>,
+    failed: bool,
+}
+
+impl Reshaper {
+    pub(crate) fn reshape(&mut self, f: &mut frame::Video) -> Result<()> {
+        match self.on_gpu(f) {
+            Some(made) => {
+                *f = made;
+                Ok(())
+            }
+            None => reshape(f),
+        }
+    }
+
+    fn on_gpu(&mut self, f: &frame::Video) -> Option<frame::Video> {
+        if self.failed {
+            return None;
+        }
+        // SAFETY: reads the AVDOVIMetadata of `f`, which lives as long as `f`.
+        let floats = unsafe {
+            let sd = ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);
+            if sd.is_null() || (*sd).size < std::mem::size_of::<AvDoviMetadata>() {
+                return None;
+            }
+            let meta = (*sd).data as *const AvDoviMetadata;
+            reshaping_floats(
+                &*dovi_header(meta),
+                &*dovi_mapping(meta),
+                &*dovi_color(meta),
+            )
+        };
+        let on = crate::screen::offscreen().ok()?;
+        if !crate::screen::reshape::Reshaper::takes(&on.gpu, f) {
+            return None;
+        }
+        if (self.on.as_ref()).is_some_and(|(was, _)| !std::sync::Arc::ptr_eq(was, &on)) {
+            self.on = None;
+        }
+        let (_, reshaper) = (self.on).get_or_insert_with(|| (on.clone(), Default::default()));
+        match reshaper.reshaped(&on.gpu, f, &floats) {
+            Ok(made) => Some(made),
+            Err(e) => {
+                eprintln!("vidcut: Dolby Vision pictures are reshaped on the CPU: {e}");
+                (self.failed, self.on) = (true, None);
+                None
+            }
+        }
+    }
 }
 
 pub fn reshape(f: &mut frame::Video) -> Result<()> {
