@@ -4,9 +4,8 @@ use serde_json::{Value, json};
 
 use crate::analysis::Look;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Media, Project, Subject};
+use crate::model::{Clip, Media, Project, Subject, TrackView};
 use crate::ops::{self};
-use crate::otio;
 use crate::render::RenderPlan;
 use crate::request::Request;
 use crate::time::TimeSpec;
@@ -26,7 +25,7 @@ pub fn models_used(p: &Project) -> Models {
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
         .collect();
-    let media = otio::used_media(p, None);
+    let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
     let mut retimes = ops::ai_retimes(p, &clips);
     for r in ops::smooth_retimes(p) {
         if !retimes.contains(&r) {

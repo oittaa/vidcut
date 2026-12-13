@@ -316,7 +316,10 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str
             color: color.clone(),
         }),
         IndexFilter::ThroughEdits => through(t, c),
-        IndexFilter::Offline => c.is_offline() || gone.iter().any(|id| p.clip_uses(c, id)),
+        IndexFilter::Offline => {
+            c.is_offline()
+                || !gone.is_empty() && p.files_played([c]).iter().any(|id| gone.contains(id))
+        }
         IndexFilter::Speed => {
             c.is_frozen()
                 || c.constant_speed()

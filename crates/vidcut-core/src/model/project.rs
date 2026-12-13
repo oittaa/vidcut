@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -1905,58 +1905,6 @@ impl Project {
             .filter(move |m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
     }
 
-    pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {
-        let gone: Vec<&Media> = self.media.iter().filter(|m| m.removed).collect();
-        let mut out: Vec<&Media> = Vec::new();
-        for c in clips {
-            for m in gone.iter().filter(|m| self.clip_uses(c, &m.id)) {
-                if !out.iter().any(|o| o.id == m.id) {
-                    out.push(m);
-                }
-            }
-        }
-        out
-    }
-
-    fn clip_uses_inner<'a>(
-        &'a self,
-        c: &'a Clip,
-        media: &str,
-        seen: &mut HashSet<&'a str>,
-    ) -> bool {
-        if c.media == media || c.take_sources().any(|s| s.media == media) {
-            return true;
-        }
-        c.compound_refs()
-            .any(|id| self.compound_holds_inner(id, media, seen))
-    }
-
-    fn compound_holds_inner<'a>(
-        &'a self,
-        id: &'a str,
-        media: &str,
-        seen: &mut HashSet<&'a str>,
-    ) -> bool {
-        if !seen.insert(id) {
-            return false;
-        }
-        let Some(k) = self.compound(id) else {
-            return false;
-        };
-        self.compound_tracks(k)
-            .iter()
-            .flat_map(|t| t.clips)
-            .any(|c| self.clip_uses_inner(c, media, seen))
-    }
-
-    pub fn clip_uses(&self, c: &Clip, media: &str) -> bool {
-        self.clip_uses_inner(c, media, &mut HashSet::new())
-    }
-
-    pub fn compound_holds_media(&self, compound_id: &str, media: &str) -> bool {
-        self.compound_holds_inner(compound_id, media, &mut HashSet::new())
-    }
-
     pub fn is_compound_used(&self, compound_id: &str) -> bool {
         let open_tl = self.checked_out_timeline();
         let open_k = self.checked_out_compound();
@@ -1979,36 +1927,6 @@ impl Project {
                 .iter()
                 .filter(|k| k.id != compound_id && Some(k.id.as_str()) != open_k)
                 .any(|k| holds(&k.tracks))
-    }
-
-    pub fn is_used(&self, media: &str) -> bool {
-        self.clips_using(media).next().is_some()
-            || self
-                .compounds
-                .iter()
-                .any(|k| self.compound_holds_media(&k.id, media))
-            || self.timelines_using(media).next().is_some()
-    }
-
-    pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
-        let open = self.checked_out_timeline();
-        (self.timelines.iter()).filter(move |t| {
-            let has_offline = t.offline_ref.as_ref().is_some_and(|r| r.media == media);
-            if Some(t.id.as_str()) == open {
-                has_offline
-            } else {
-                has_offline
-                    || (t.tracks.iter().flat_map(|t| t.every_clip()))
-                        .any(|c| self.clip_uses(c, media))
-            }
-        })
-    }
-
-    pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
-        self.tracks
-            .iter()
-            .flat_map(|t| t.every_clip())
-            .filter(move |c| self.clip_uses(c, media))
     }
 
     pub fn find_clip(&self, id: &str) -> Option<(usize, usize)> {

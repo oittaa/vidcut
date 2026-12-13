@@ -10,7 +10,7 @@ use vidcut_core::export::{
     EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
-use vidcut_core::model::Bus;
+use vidcut_core::model::{Bus, TrackView};
 use vidcut_core::request::{
     ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
 };
@@ -1806,7 +1806,7 @@ impl Workspace {
 
     fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
         s.offline = self.project().map_or_else(Vec::new, |p| {
-            let clips = p.tracks.iter().flat_map(|t| t.clips);
+            let clips = p.tracks.iter().flat_map(TrackView::playing);
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {

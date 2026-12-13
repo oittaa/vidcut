@@ -5,6 +5,7 @@ mod clip;
 mod clip_table;
 mod comp;
 mod effects;
+mod files;
 mod gallery;
 mod grade;
 mod media;

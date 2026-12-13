@@ -4,7 +4,6 @@ use super::effects::{key_frames, keyed, plain, ranged};
 use super::picture::read_keys;
 use super::{EDITOR, VIDCUT};
 use crate::generators::{CENTER, checked_center, name};
-use crate::keyframes::scaled;
 use crate::model::{EbuLevel, Generator, Gradient, Keyframe, hex};
 
 const COLOR: &str = "color";
@@ -247,26 +246,5 @@ pub fn read(reference: &Value, origin: i64) -> Option<Generator> {
             })
         }
         _ => WITH_NO_VALUES.into_iter().find(|g| kind_of(g) == kind),
-    }
-}
-
-pub fn scale_keys(reference: &mut Value, frame: impl Fn(i64) -> i64, ratio: f64) {
-    if reference["generator_kind"] != Generator::FOUR_COLOR_GRADIENT {
-        return;
-    }
-    let Some(groups) = reference
-        .pointer_mut(&format!("/parameters/{EDITOR}"))
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    let parameters = groups
-        .iter_mut()
-        .filter_map(|g| g.get_mut("Parameters")?.as_array_mut())
-        .flatten();
-    for p in parameters {
-        if let Some(keys) = read_keys(p, 0).filter(|keys| !keys.is_empty()) {
-            p["Key Frames"] = key_frames(&scaled(&keys, &frame, ratio), 0);
-        }
     }
 }

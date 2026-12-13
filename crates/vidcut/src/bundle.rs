@@ -14,7 +14,7 @@ const CONTENT: &str = "content.otio";
 const VERSION_FILE: &str = "version.txt";
 const VERSION: &str = "1.0.0";
 const MEDIA: &str = "media";
-const CONTENT_MAX: u64 = 64 << 20;
+const CONTENT_MAX: u64 = 512 << 20;
 const MEDIA_MAX: u64 = 64 << 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,10 +97,10 @@ fn unique(taken: &mut Vec<String>, name: &str) -> String {
     }
 }
 
-pub fn plan(p: &Project, ids: &[String]) -> Result<Vec<Item>> {
+pub fn plan(p: &Project, ids: &[String], played: &[&str]) -> Result<(Vec<Item>, Vec<PathBuf>)> {
     let mut taken = Vec::new();
     let mut items = Vec::new();
-    let mut missing = Vec::new();
+    let (mut missing, mut left_out) = (Vec::new(), Vec::new());
     let size = |path: &Path| {
         std::fs::metadata(path)
             .ok()
@@ -117,6 +117,7 @@ pub fn plan(p: &Project, ids: &[String]) -> Result<Vec<Item>> {
             files: Vec::new(),
             bytes: 0,
         };
+        let mut absent = None;
         match &m.sequence {
             Some(s) => {
                 let dir = m.path.parent().unwrap_or(Path::new("/"));
@@ -137,7 +138,7 @@ pub fn plan(p: &Project, ids: &[String]) -> Result<Vec<Item>> {
                             item.files.push((file, format!("{folder}/{name}")));
                         }
                         None => {
-                            missing.push(file);
+                            absent = Some(file);
                             break;
                         }
                     }
@@ -154,10 +155,14 @@ pub fn plan(p: &Project, ids: &[String]) -> Result<Vec<Item>> {
                     item.bytes = n;
                     item.files.push((m.path.clone(), item.location.clone()));
                 }
-                None => missing.push(m.path.clone()),
+                None => absent = Some(m.path.clone()),
             },
         }
-        items.push(item);
+        match absent {
+            None => items.push(item),
+            Some(path) if played.contains(&id.as_str()) => missing.push(path),
+            Some(path) => left_out.push(path),
+        }
     }
     if !missing.is_empty() {
         return Err(Error::media(format!(
@@ -170,7 +175,7 @@ pub fn plan(p: &Project, ids: &[String]) -> Result<Vec<Item>> {
                 .join(", ")
         )));
     }
-    Ok(items)
+    Ok((items, left_out))
 }
 
 fn copy(
@@ -560,7 +565,7 @@ mod tests {
     use zip::CompressionMethod;
     use zip::write::SimpleFileOptions;
 
-    use super::{Kind, open, plan, write};
+    use super::{CONTENT_MAX, Kind, open, plan, write};
 
     const TEXT: &[u8] = b"{\"ok\":true}";
     const MEDIA_BYTES: &[u8] = b"abcd";
@@ -661,9 +666,10 @@ mod tests {
             count: 1,
         };
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
-        let items = plan(
+        let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
             &["m1".into()],
+            &["m1"],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/_._evil_1.png");
@@ -680,9 +686,10 @@ mod tests {
             count: 1,
         };
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
-        let items = plan(
+        let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
             &["m1".into()],
+            &["m1"],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/frame_0001.png");
@@ -693,7 +700,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let items = plan(&project(media(&src, None)), &["m1".into()]).unwrap();
+        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1"]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(
@@ -754,11 +761,11 @@ mod tests {
     }
 
     #[test]
-    fn open_refuses_timeline_text_over_64_mib() {
+    fn open_refuses_timeline_text_over_the_limit() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("cut.otioz");
         stored(&path, &[("content.otio", TEXT)], None);
-        claim(&path, TEXT.len() as u64, (64u64 << 20) + 1);
+        claim(&path, TEXT.len() as u64, CONTENT_MAX + 1);
         assert_eq!(refuse(&path), ErrorCode::Usage);
     }
 
@@ -817,7 +824,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let items = plan(&project(media(&src, None)), &["m1".into()]).unwrap();
+        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1"]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(

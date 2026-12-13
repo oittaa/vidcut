@@ -655,11 +655,8 @@ impl Live {
                 for r in refs.to_vec() {
                     let id = vidcut_core::editor::resolve_clip(p, &r, playhead)?;
                     if let Some(c) = p.clip(&id) {
-                        let media = match p.clip_compound(c) {
-                            Some(k) => vidcut_core::otio::played_by(p, k),
-                            None => vec![c.media.clone()],
-                        };
-                        ranges.push((c.start, c.end(), Some(media)));
+                        let media = p.files_played([c]).into_iter().map(String::from);
+                        ranges.push((c.start, c.end(), Some(media.collect())));
                     }
                 }
                 self.render.delete_frames(p, &ranges, dry_run)
