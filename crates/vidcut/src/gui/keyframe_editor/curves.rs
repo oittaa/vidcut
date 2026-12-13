@@ -42,23 +42,23 @@ use vidcut_core::request::LoopType;
 use vidcut_core::request::StepType;
 
 use super::lanes::{
-    clip_band, clip_is_retimed, curve_ends_for, lanes_of, near, param_menu, playhead,
+    ParamMenu, clip_band, clip_is_retimed, curve_ends_for, lanes_of, near, playhead,
     retime_frame_at, retime_speed_at, shown_lane, speed_segments,
 };
 use super::model::{
     Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Kind, LEAST_SCALE,
     LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool, ValueMap,
-    ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, groups_of, lane_name, least_span,
-    limits_of, linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places,
-    shown_value, snapped, stored_value, unit, value_text,
+    ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, lane_name, least_span, limits_of,
+    linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places, shown_value,
+    snapped, stored_value, unit, value_text,
 };
+use super::tray::Tray;
 
 pub(super) fn filter_menu(
     ui: &mut egui::Ui,
     filter: &mut KeyframeFilter,
     picked: &mut Vec<KeyParam>,
-    p: Option<&Project>,
-    clips: &[Clip],
+    menu: &ParamMenu,
 ) {
     ui.radio_value(filter, KeyframeFilter::All, "Display All Parameters");
     ui.radio_value(
@@ -71,7 +71,6 @@ pub(super) fn filter_menu(
         KeyframeFilter::Video,
         "Display All Video Parameters",
     );
-    let menu = param_menu(p, clips);
     let label = if *filter == KeyframeFilter::Selected {
         RichText::new("Display Selected Parameters").strong()
     } else {
@@ -140,18 +139,12 @@ pub(super) fn reset_ui_item(ui: &mut egui::Ui, editor: &mut Editor) {
     }
 }
 
-pub(super) fn tray_display_menu(
-    ui: &mut egui::Ui,
-    editor: &mut Editor,
-    p: Option<&Project>,
-    clips: &[Clip],
-) {
+pub(super) fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, p: &Project, tray: &Tray) {
     filter_menu(
         ui,
         &mut editor.tray_filter,
         &mut editor.picked_params,
-        p,
-        clips,
+        tray.menu(p),
     );
     ui.separator();
     if ui.button("Expand All Parameters").clicked() {
@@ -159,12 +152,7 @@ pub(super) fn tray_display_menu(
         ui.close();
     }
     if ui.button("Collapse All Parameters").clicked() {
-        editor.closed.clear();
-        for g in clips.iter().flat_map(groups_of) {
-            if !editor.closed.contains(&g) {
-                editor.closed.push(g);
-            }
-        }
+        editor.closed = tray.groups(p);
         ui.close();
     }
     ui.separator();
@@ -414,6 +402,10 @@ pub(super) fn row(
         ui.allocate_exact_size(vec2(plot.width, h), Sense::click_and_drag())
     })
     .inner
+}
+
+pub(super) fn row_pitch(spacing: &egui::style::Spacing, h: f32) -> f32 {
+    h.max(spacing.interact_size.y) + spacing.item_spacing.y
 }
 
 pub(super) fn lead(label: f32, gap: f32) -> f32 {
