@@ -78,40 +78,24 @@ fn transition(x: &mut Transition, r: Rates) {
     crate::otio::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.ratio());
 }
 
-fn effects(e: &mut Effects, r: Rates) {
-    let ratio = r.ratio();
-    e.from = r.frame(e.from);
-    e.retime(|x| (x * ratio).round());
-    e.scale_handles(ratio);
+fn effects(e: &mut Effects, conv: impl Fn(i64) -> i64, ratio: f64) {
+    e.from = conv(e.from);
+    if ratio != 1.0 {
+        e.retime(|x| (x * ratio).round());
+        e.scale_handles(ratio);
+    }
 }
 
-pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
-    let ratio = r.ratio();
-    let conv = |f: i64| r.frame(f);
-    let (was_start, was_end) = (c.start, c.end());
-    let (start, end) = (conv(was_start), conv(was_end));
-    let drift = c.linked_at.map(|at| was_start - c.source_in - at);
+pub fn keys(c: &mut Clip, conv: impl Fn(i64) -> i64 + Copy, ratio: f64) {
     if let Some(a) = c.audio.as_mut() {
         a.gain_keys = crate::keyframes::scaled(&a.gain_keys, conv, ratio);
         a.pan_keys = crate::keyframes::scaled(&a.pan_keys, conv, ratio);
         if let Some(e) = a.effects.as_mut() {
-            effects(e, r);
+            effects(e, conv, ratio);
         }
-    }
-    let exact = (c.source_in as f64 + c.phase) * ratio;
-    let per = (p.media(&c.media))
-        .map(|m| r.to.over(m.rate(p.settings.fps)))
-        .filter(|per| per.den() != 1);
-    match per {
-        Some(per) => {
-            let units = (exact * per.den() as f64).round() as i64;
-            c.source_in = units.div_euclid(per.den());
-            c.phase = units.rem_euclid(per.den()) as f64 / per.den() as f64;
-        }
-        None => (c.source_in, c.phase) = (exact.round() as i64, 0.0),
     }
     if let Some(e) = c.effects.as_mut() {
-        effects(e, r);
+        effects(e, conv, ratio);
     }
     let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
@@ -134,6 +118,27 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
             let keys = g.keys_mut(axis);
             *keys = crate::keyframes::scaled(keys, conv, ratio);
         }
+    }
+}
+
+pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
+    let ratio = r.ratio();
+    let conv = |f: i64| r.frame(f);
+    let (was_start, was_end) = (c.start, c.end());
+    let (start, end) = (conv(was_start), conv(was_end));
+    let drift = c.linked_at.map(|at| was_start - c.source_in - at);
+    keys(c, conv, ratio);
+    let exact = (c.source_in as f64 + c.phase) * ratio;
+    let per = (p.media(&c.media))
+        .map(|m| r.to.over(m.rate(p.settings.fps)))
+        .filter(|per| per.den() != 1);
+    match per {
+        Some(per) => {
+            let units = (exact * per.den() as f64).round() as i64;
+            c.source_in = units.div_euclid(per.den());
+            c.phase = units.rem_euclid(per.den()) as f64 / per.den() as f64;
+        }
+        None => (c.source_in, c.phase) = (exact.round() as i64, 0.0),
     }
     if let Some(s) = c.speed.as_mut() {
         s.skip = conv(s.skip);

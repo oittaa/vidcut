@@ -11,6 +11,7 @@ use super::dialog;
 use super::look_tiles::{Tiles, Took};
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
+use crate::gui::number::{Number, slider};
 
 const PLAIN: &str = "Plain";
 
@@ -160,7 +161,7 @@ fn find_rows(ui: &mut egui::Ui, s: &mut Settings) {
     if s.find == FindSpeech::Sound {
         dialog::row(ui, "Silence Below", |ui| {
             ui.add(
-                egui::DragValue::new(&mut s.sound_db)
+                Number::new(&mut s.sound_db)
                     .range(-80.0..=-10.0)
                     .speed(0.5)
                     .suffix(" dBFS"),
@@ -219,12 +220,12 @@ fn service_rows(ui: &mut egui::Ui, s: &mut Settings, transcribing: bool) {
                 let mut v = s.xai.vad_threshold.unwrap_or(XAI_VOICE_GATE);
                 ui.label(dim("Keep All"));
                 let slid = ui
-                    .add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false))
+                    .add(slider(&mut v, 0.0..=1.0).show_value(false))
                     .changed();
                 ui.label(dim("Skip Most"));
                 let typed = ui
                     .add(
-                        egui::DragValue::new(&mut v)
+                        Number::new(&mut v)
                             .range(0.0..=1.0)
                             .speed(0.01)
                             .fixed_decimals(2),
@@ -1181,7 +1182,7 @@ impl Workspace {
                             ui.selectable_value(&mut s.lines, 2, "Double");
                         });
                         ui.label(dim("up to"));
-                        ui.add(egui::DragValue::new(&mut s.chars).range(1..=60));
+                        ui.add(Number::new(&mut s.chars).range(1..=60));
                         ui.label(dim("characters"));
                     });
                 });
@@ -1218,11 +1219,7 @@ impl Workspace {
                         }
                         if !transcribing {
                             dialog::row(ui, "Gap", |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut s.gap)
-                                        .range(0..=10)
-                                        .suffix(" frames"),
-                                );
+                                ui.add(Number::new(&mut s.gap).range(0..=10).suffix(" frames"));
                             });
                         }
                         if !instant {

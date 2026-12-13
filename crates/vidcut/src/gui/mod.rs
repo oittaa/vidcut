@@ -62,6 +62,7 @@ mod multicam;
 mod node_editor;
 mod noise;
 mod normalize;
+mod number;
 mod offline_ref;
 mod onscreen;
 mod palette;

@@ -356,6 +356,11 @@ impl<'a> TrackView<'a> {
         self.rows().any(|r| !r.is_empty())
     }
 
+    pub fn playing(self) -> impl Iterator<Item = &'a Clip> {
+        let on = self.kind == super::TrackKind::Audio || self.video_enabled;
+        self.every_clip().filter(move |c| on && c.enabled)
+    }
+
     pub fn end(self) -> i64 {
         self.rows().filter_map(|r| r.end()).max().unwrap_or(0)
     }

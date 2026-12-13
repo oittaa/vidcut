@@ -1,7 +1,7 @@
+use crate::gui::number::Number;
 use crate::gui::theme;
 use egui::Color32;
 use egui::CursorIcon;
-use egui::DragValue;
 use egui::Label;
 use egui::Rect;
 use egui::Response;
@@ -286,7 +286,7 @@ pub(super) fn number(ui: &mut Ui, (text, v): (&str, &mut f64), w: &Wheel) -> boo
             out = true;
         }
         let r = ui.add(
-            DragValue::new(v)
+            Number::new(v)
                 .speed(w.step)
                 .fixed_decimals(2)
                 .update_while_editing(false),
@@ -404,7 +404,7 @@ pub(super) fn bars(ui: &mut Ui, w: &Wheel) -> (Option<Vec<f64>>, Option<(Printer
                         point = Some((PRINTED[i].0, -1.0));
                     }
                     let r = ui.add(
-                        DragValue::new(&mut values[i])
+                        Number::new(&mut values[i])
                             .speed(w.step)
                             .fixed_decimals(2)
                             .update_while_editing(false),
@@ -455,7 +455,7 @@ pub(super) fn slider(
             changed = true;
         }
         let r = ui.add(
-            DragValue::new(&mut v)
+            Number::new(&mut v)
                 .speed(step)
                 .range(range.0..=range.1)
                 .fixed_decimals(3)
@@ -546,7 +546,7 @@ pub(super) fn wheel(ui: &mut Ui, w: &Wheel) -> Option<Vec<f64>> {
             ui.horizontal(|ui| {
                 ui.label("Master");
                 let r = ui.add(
-                    DragValue::new(&mut master)
+                    Number::new(&mut master)
                         .speed(w.step)
                         .fixed_decimals(2)
                         .update_while_editing(false),

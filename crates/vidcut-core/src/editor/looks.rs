@@ -6,15 +6,14 @@ use crate::analysis::Look;
 use crate::error::{Error, Result};
 use crate::model::{Clip, Media, Project, Subject};
 use crate::ops::{self};
-use crate::otio;
 use crate::render::RenderPlan;
 use crate::request::Request;
 use crate::time::TimeSpec;
 
-use super::edit::{batch, mutate};
+use super::edit::{Pass, powergrades_for, run};
 use super::resolve::{
     comp_frame, grade_of, need, resolve, resolve_clip, resolve_clips, speed_at, target_of,
-    time_or_playhead, uses_powergrades,
+    time_or_playhead,
 };
 use super::*;
 
@@ -22,7 +21,7 @@ pub type Models = (Vec<crate::model::Retime>, Vec<crate::model::Upscaler>);
 
 pub fn models_used(p: &Project) -> Models {
     let clips: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
-    let media = otio::used_media(p, None);
+    let media = p.files_played(p.tracks.every_clip());
     let mut retimes = ops::ai_retimes(p, &clips);
     for r in ops::smooth_retimes(p) {
         if !retimes.contains(&r) {
@@ -42,18 +41,16 @@ pub fn models_after(
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
-    let mut pg = match uses_powergrades(request) {
-        true => env.load_powergrades()?,
-        false => crate::model::PowerGrades::default(),
-    };
-    match request {
-        Request::Apply { commands, .. } => {
-            batch(&mut working, &mut pg, commands, env, playhead, true, None)?;
-        }
-        _ => {
-            mutate(&mut working, &mut pg, request, env, playhead, true)?;
-        }
-    }
+    let mut pg = powergrades_for(request, env)?;
+    run(
+        &mut working,
+        &mut pg,
+        request,
+        env,
+        playhead,
+        Pass::DryRun,
+        None,
+    )?;
     let (retimes, upscalers) = models_used(p);
     let (after, scaled) = models_used(&working);
     Ok((

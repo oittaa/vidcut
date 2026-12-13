@@ -969,7 +969,7 @@ impl Live {
     ) {
         self.job_ended(&id, &result, rendered_clips);
         if let Some((job, _)) = self.job_replies.remove(&id) {
-            self.finish(job, result);
+            self.answered(job, result);
         }
     }
 
@@ -1160,7 +1160,16 @@ impl Live {
             .ok_or_else(|| Error::not_found(format!("no job {id}")))
     }
 
+    pub(super) fn open_rev(&self) -> u64 {
+        self.project.as_ref().map_or(0, |p| p.project().rev)
+    }
+
     pub(super) fn finish(&mut self, job: Job, result: Result<Response>) {
+        let rev = self.open_rev();
+        self.answered(job, result.map(|r| Response { rev, ..r }));
+    }
+
+    pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
         if job.method == "luts.list" {
             let read = result.as_ref().ok().map(|r| r.result.clone());
             if let Some(Ok(list)) = read.map(serde_json::from_value) {
@@ -1171,6 +1180,7 @@ impl Live {
             self.schedule_timeline();
             self.player.reread_luts();
         }
+        let rev = self.open_rev();
         let result = result.map(|mut r| {
             r.via = format!("gui:{}", std::process::id());
             for note in job.notes.iter().rev() {
@@ -1178,7 +1188,6 @@ impl Live {
             }
             r
         });
-        let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         let quiet = matches!(
             job.method.as_str(),
             "player.state" | "loudness.get" | "selection.get" | "gui.log" | "gui.state"
@@ -1539,8 +1548,9 @@ impl Live {
         let tx = self.tx.clone();
         let reply = job.reply.take();
         let progress = reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone()));
+        let rev = self.open_rev();
         let _ = crate::threads::spawn("vidcut-task", work, move || {
-            let result = task(progress);
+            let result = task(progress).map(|r| Response { rev, ..r });
             job.reply = reply;
             let _ = tx.send(Msg::TaskDone { job, result });
         });

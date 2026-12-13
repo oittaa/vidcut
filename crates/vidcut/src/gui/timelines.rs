@@ -12,6 +12,7 @@ use super::dialog;
 use super::project::Format;
 use super::theme;
 use super::workspace::{PoolHover, Workspace};
+use crate::gui::number::Number;
 
 const STRIP_HEADER: f32 = 20.0;
 const STRIP_BODY: f32 = 54.0;
@@ -491,10 +492,10 @@ impl Workspace {
                     ui.text_edit_singleline(&mut n.name);
                 });
                 dialog::row(ui, "Video Tracks", |ui| {
-                    ui.add(egui::DragValue::new(&mut n.video).range(1..=VIDEO_TRACKS));
+                    ui.add(Number::new(&mut n.video).range(1..=VIDEO_TRACKS));
                 });
                 dialog::row(ui, "Audio Tracks", |ui| {
-                    ui.add(egui::DragValue::new(&mut n.audio).range(0..=AUDIO_TRACKS));
+                    ui.add(Number::new(&mut n.audio).range(0..=AUDIO_TRACKS));
                 });
             });
             if !n.clips.is_empty() {

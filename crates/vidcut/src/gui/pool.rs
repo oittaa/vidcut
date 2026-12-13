@@ -2289,7 +2289,7 @@ impl Workspace {
                     },
                 ));
             }
-            4 => match video {
+            4 => match video.filter(|v| !v.still) {
                 Some(v) => {
                     ui.label(v.fps.decimal());
                 }

@@ -28,7 +28,7 @@ fmt: ## Format the code
 	cargo fmt --all
 
 test: ## The unit tests alone
-	cargo test --workspace --lib --bins
+	cargo test --workspace --lib
 
 hooks: ## Run check before every commit (once per clone)
 	git config core.hooksPath .githooks

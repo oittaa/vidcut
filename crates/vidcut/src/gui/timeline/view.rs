@@ -11,6 +11,7 @@ use vidcut_core::shortcuts::Action;
 
 use super::paint::Wave;
 use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};
+use crate::gui::number::slider;
 use crate::gui::workspace::Workspace;
 use crate::live::PlayerId;
 
@@ -275,7 +276,7 @@ impl Workspace {
                 TrackKind::Audio => "Audio Tracks",
             };
             let mut h = self.kind_row(kind);
-            if ui.add(egui::Slider::new(&mut h, ROWS).text(name)).changed() {
+            if ui.add(slider(&mut h, ROWS).text(name)).changed() {
                 self.kind_height(kind, h);
             }
         }

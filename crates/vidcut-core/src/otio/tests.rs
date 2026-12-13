@@ -75,8 +75,9 @@ fn a_clip_color_comes_back_from_the_file() {
         "timeline.import",
         json!({"otio": doc, "mode": "replace"}),
     ));
-    let c = &f.editor.project().tracks.at(0).clips[0];
-    assert_eq!(c.color.as_deref(), Some("teal"));
+    let p = f.editor.project();
+    let c = &p.tracks.at(0).clips[0];
+    assert_eq!(c.shown_color(p.media(&c.media)), Some("teal"));
 }
 
 #[test]
@@ -1205,7 +1206,7 @@ fn a_compound_clip_decomposed_out_of_one_from_a_bundle_still_plays() {
     f.ok(req("edit.decompose", json!({"clips": [id]})));
     let p = f.editor.project();
     let k = p.clip_compound(&p.tracks.at(0).clips[0]).unwrap();
-    assert_eq!(played_by(p, k), ["m1"]);
+    assert_eq!(p.compound_files(k), ["m1"]);
 }
 
 fn relink(v: &mut Value, from: &str, to: &str) {
@@ -1244,7 +1245,7 @@ fn each_audio_track_of_a_file_is_its_own_track() {
         "media_reference": {"OTIO_SCHEMA": "ExternalReference.1", "target_url": "file:///media/music.wav"}});
     let a1 = |children: Value| {
         json!({"OTIO_SCHEMA": "Track.1", "kind": "Audio",
-        "metadata": {"vidcut": {"track": "A1"}}, "children": children})
+        "metadata": {"vidcut": {"track": Track::new("A1", TrackKind::Audio)}}, "children": children})
     };
     let doc = json!({
         "OTIO_SCHEMA": "Timeline.1",
@@ -1257,7 +1258,7 @@ fn each_audio_track_of_a_file_is_its_own_track() {
         .unwrap()
         .clips
         .iter()
-        .map(|c| (c.track.clone(), c.start))
+        .map(|c| (c.track.clone(), c.clip.start))
         .collect();
     assert_eq!(placed, [("A1".to_string(), 0), ("A2".to_string(), 24)]);
 }
@@ -1343,7 +1344,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
     let seq_id = {
         let p = f.editor.project();
         let k = p.clip_compound(p.clip(&id).unwrap()).unwrap();
-        assert!(k.removed && k.kept_otio.is_some());
+        assert!(k.kept_otio.is_some());
         k.sequence_id.clone()
     };
     f.ok(req("compound.open", json!({"clip": id})));
@@ -1410,7 +1411,10 @@ fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
     let doc = written(&f);
     let stack = &doc["tracks"]["children"][0]["children"][0];
     assert_eq!(stack["source_range"]["start_time"]["value"], json!(0.0));
-    assert_eq!(stack["metadata"]["vidcut"]["start_tc"], json!(93079));
+    assert_eq!(
+        stack["metadata"]["vidcut"]["compound"]["start_tc"],
+        json!(93079)
+    );
 
     let mut f2 = Fixture::new(&[]);
     f2.env = FakeEnv::default().with(

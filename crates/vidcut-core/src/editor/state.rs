@@ -7,7 +7,7 @@ use crate::change::Change;
 use crate::error::{Error, ErrorCode, Result};
 use crate::history::{Added, EntryCache, HistoryDb};
 use crate::lru::ByBytes;
-use crate::model::Project;
+use crate::model::{PowerGradesDelta, Project};
 use crate::ops::{self};
 use crate::otio;
 use crate::request::{Changes, Client, ClientKind, Envelope, Request, Response};
@@ -15,7 +15,8 @@ use crate::steps::{Branch, Mark, Step, Steps, StepsCache, Tree};
 use crate::validate;
 
 use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
-use super::edit::{batch, mutate};
+use super::edit::{Pass, powergrades_for, run};
+use super::env::HeldPowerGrades;
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
 use super::*;
@@ -26,7 +27,14 @@ pub struct Entry {
     pub step: Step,
     pub change: Change,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub powergrades: Option<Box<crate::model::PowerGradesDelta>>,
+    pub powergrades: Option<Box<PowerGradesDelta>>,
+}
+
+fn powergrades_moved(env: &dyn Env, deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
+    match deltas.is_empty() {
+        true => Ok(()),
+        false => HeldPowerGrades::take(env)?.save(deltas),
+    }
 }
 
 impl Entry {
@@ -490,32 +498,24 @@ impl Editor {
             Request::RenderEnded { .. } => return self.recorded(&request, dry_run),
             _ => {}
         }
+        let held = (uses_powergrades(&request) && !dry_run)
+            .then(|| HeldPowerGrades::take(env))
+            .transpose()?;
+        let mut working_pg = match &held {
+            Some(held) => held.now.clone(),
+            None => powergrades_for(&request, env)?,
+        };
         let mut working = self.project.clone();
-        let before_pg = match uses_powergrades(&request) {
-            true => Some(env.load_powergrades()?),
-            false => None,
-        };
-        let mut working_pg = before_pg.clone().unwrap_or_default();
         let mut parts = Vec::new();
-        let result = match &request {
-            Request::Apply { commands, .. } => batch(
-                &mut working,
-                &mut working_pg,
-                commands,
-                env,
-                playhead,
-                dry_run,
-                Some(&mut parts),
-            )?,
-            _ => mutate(
-                &mut working,
-                &mut working_pg,
-                &request,
-                env,
-                playhead,
-                dry_run,
-            )?,
-        };
+        let result = run(
+            &mut working,
+            &mut working_pg,
+            &request,
+            env,
+            playhead,
+            Pass::edit(dry_run),
+            Some(&mut parts),
+        )?;
         ops::linked::end_lone(&mut working);
         ops::shared::after_edit(&self.project, &mut working);
         if masked(&working) {
@@ -560,11 +560,28 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        let pg_change = before_pg
-            .as_ref()
-            .and_then(|b| crate::model::PowerGradesDelta::between(b, &working_pg))
-            .map(|d| (env, d));
+        let pg_change = held.and_then(|held| {
+            PowerGradesDelta::between(&held.now, &working_pg).map(|delta| (held, delta))
+        });
         self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
+    }
+
+    pub fn prepare(&self, envelope: Envelope, env: &dyn Env, playhead: Option<i64>) -> Result<()> {
+        envelope.check_rev(self.project.rev)?;
+        let Envelope {
+            request, dry_run, ..
+        } = envelope;
+        if !request.is_mutation() {
+            let labels = Labels::default();
+            return query(&self.project, &labels, &request, env, playhead, true).map(drop);
+        }
+        let pass = match dry_run {
+            true => Pass::DryRun,
+            false => Pass::Prepare,
+        };
+        let mut pg = powergrades_for(&request, env)?;
+        let mut copy = self.project.clone();
+        run(&mut copy, &mut pg, &request, env, playhead, pass, None).map(drop)
     }
 
     fn commit_with_pg(
@@ -574,7 +591,7 @@ impl Editor {
         result: Value,
         warnings: Vec<String>,
         dry_run: bool,
-        pg_change: Option<(&dyn Env, crate::model::PowerGradesDelta)>,
+        pg_change: Option<(HeldPowerGrades, PowerGradesDelta)>,
     ) -> Result<Response> {
         ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
@@ -604,8 +621,8 @@ impl Editor {
             }
         };
         let powergrades = match pg_change {
-            Some((env, delta)) => {
-                env.apply_powergrades_deltas(&[(delta.clone(), true)])?;
+            Some((held, delta)) => {
+                held.save(&[(delta.clone(), true)])?;
                 Some(Box::new(delta))
             }
             None => None,
@@ -745,7 +762,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
-        env.apply_powergrades_deltas(&pg_ops)?;
+        powergrades_moved(env, &pg_ops)?;
         let now = now_ms();
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
@@ -856,21 +873,10 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        let pg_change = target.powergrades.as_ref().map(|pg| {
-            let inverted = crate::model::PowerGradesDelta {
-                albums: pg
-                    .albums
-                    .iter()
-                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
-                    .collect(),
-                stills: pg
-                    .stills
-                    .iter()
-                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
-                    .collect(),
-            };
-            (env, inverted)
-        });
+        let pg_change = match &target.powergrades {
+            Some(pg) if !dry_run => Some((HeldPowerGrades::take(env)?, pg.inverted())),
+            _ => None,
+        };
         let label = format!("Revert \u{201c}{}\u{201d}", target.step.label);
         let result = json!({ "reverted": step, "label": target.step.label });
         self.commit_with_pg(
@@ -1045,7 +1051,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
-        env.apply_powergrades_deltas(&pg_ops)?;
+        powergrades_moved(env, &pg_ops)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
         self.project = project;

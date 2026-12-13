@@ -3,9 +3,8 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Media, Project, WordsChange};
+use crate::model::{Media, Project, TrackView, WordsChange};
 use crate::ops::{self};
-use crate::otio;
 use crate::request::Request;
 use crate::time::TimeContext;
 use crate::transcript::{self};
@@ -33,7 +32,7 @@ pub(super) fn try_edit(
                 if set.download && !dry_run {
                     let ids: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
                     ready_retimes(env, p, &ids)?;
-                    let media = crate::otio::used_media(p, None);
+                    let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
                     let set = ops::UpscaleSet::default();
                     for upscaler in ops::ai_upscalers(p, &media, &set) {
                         env.ai_upscaler(upscaler, true)?;
@@ -151,16 +150,9 @@ pub(super) fn try_edit(
                         && p.compound(&cid)
                             .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
                     {
-                        let played = p
-                            .compound(&cid)
-                            .map(|k| otio::played_by(p, k))
-                            .unwrap_or_default();
-                        let at = Lookup {
-                            played: &played,
-                            ..Lookup::default()
-                        };
-                        let mut seen = seeded_compounds(p);
-                        let _ = unpack_compound(p, &cid, env, at, 8, &mut seen, &mut Vec::new());
+                        let at = Lookup::default();
+                        let mut joined = Joined::kept(p);
+                        let _ = unpack_compound(p, &cid, env, at, 8, &mut joined, &mut Vec::new());
                     }
                     ops::compound::open_clip(p, &id)?
                 }

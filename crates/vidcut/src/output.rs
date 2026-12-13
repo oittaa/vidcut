@@ -198,6 +198,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 "{verb} {}",
                 r.result["project"].as_str().unwrap_or_default()
             );
+            warnings(&r.result);
         }
         "track.list" => {
             for t in r.result.as_array().into_iter().flatten() {
@@ -416,9 +417,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     size(b["bytes"].as_u64().unwrap_or(0))
                 );
             }
-            for w in r.result["warnings"].as_array().into_iter().flatten() {
-                println!("  warning: {}", w.as_str().unwrap_or_default());
-            }
+            warnings(&r.result);
         }
         "export.start" if r.result.get("id").is_some() => {
             println!("{}", job_line(&r.result));
@@ -2161,6 +2160,12 @@ fn live(method: &str, r: &Response) -> Option<()> {
     Some(())
 }
 
+fn warnings(result: &Value) {
+    for w in result["warnings"].as_array().into_iter().flatten() {
+        println!("  warning: {}", w.as_str().unwrap_or_default());
+    }
+}
+
 fn found_paths(result: &Value) {
     let patterns = result["patterns"].as_array().map_or(&[][..], Vec::as_slice);
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
@@ -2448,10 +2453,13 @@ fn media_list(m: &Value) {
         let video = match &i["video"] {
             Value::Null => "audio only".to_string(),
             v => format!(
-                "{}x{} {} fps {}",
+                "{}x{}{} {}",
                 v["width"],
                 v["height"],
-                rate(&v["fps"]),
+                match &v["fps"] {
+                    Value::Null => String::new(),
+                    fps => format!(" {} fps", rate(fps)),
+                },
                 v["codec"].as_str().unwrap_or_default()
             ),
         };

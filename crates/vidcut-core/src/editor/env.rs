@@ -6,13 +6,39 @@ use std::sync::Arc;
 use crate::analysis::{AudioLevels, Detections, Look, Loudness, PictureStats, VoiceActivity};
 use crate::error::{Error, ErrorCode, Result};
 use crate::folder::Folder;
-use crate::model::{ImageSequence, Media, MediaInfo, Project, Subject};
+use crate::model::{
+    ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project, Subject,
+};
 use crate::ops::{self};
 use crate::render::RenderPlan;
 use crate::time::Rational;
 use crate::transcript::{self, Speech};
 
 use super::*;
+
+pub(super) struct HeldPowerGrades<'a> {
+    env: &'a dyn Env,
+    pub now: PowerGrades,
+    _lock: Option<std::fs::File>,
+}
+
+impl<'a> HeldPowerGrades<'a> {
+    pub fn take(env: &'a dyn Env) -> Result<Self> {
+        let lock = env.lock_powergrades()?;
+        Ok(Self {
+            env,
+            now: env.load_powergrades()?,
+            _lock: lock,
+        })
+    }
+
+    pub fn save(mut self, deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
+        for (delta, forward) in deltas {
+            delta.apply(&mut self.now, *forward);
+        }
+        self.env.save_powergrades(&self.now)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbedMedia {
@@ -187,19 +213,17 @@ pub trait Env {
         self.proxy_dir().with_file_name("powergrades")
     }
 
-    fn load_powergrades(&self) -> Result<crate::model::PowerGrades> {
+    fn load_powergrades(&self) -> Result<PowerGrades> {
         let path = self.powergrades_dir().join("library.json");
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok(crate::model::PowerGrades::default())
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PowerGrades::default()),
             Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
         }
     }
 
-    fn save_powergrades(&self, pg: &crate::model::PowerGrades) -> Result<()> {
+    fn save_powergrades(&self, pg: &PowerGrades) -> Result<()> {
         let dir = self.powergrades_dir();
         std::fs::create_dir_all(&dir)
             .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
@@ -210,24 +234,11 @@ pub trait Env {
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
-    fn apply_powergrades_deltas(
-        &self,
-        deltas: &[(crate::model::PowerGradesDelta, bool)],
-    ) -> Result<()> {
-        if deltas.is_empty() {
-            return Ok(());
-        }
-        let dir = self.powergrades_dir();
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        let path = dir.join("library.json");
-        let _guard = crate::temp::lock(&path)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-        let mut pg = self.load_powergrades()?;
-        for (delta, forward) in deltas {
-            delta.apply(&mut pg, *forward);
-        }
-        self.save_powergrades(&pg)
+    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
+        let path = self.powergrades_dir().join("library.json");
+        crate::temp::lock(&path)
+            .map(Some)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
     fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {

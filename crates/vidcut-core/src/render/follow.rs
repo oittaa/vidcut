@@ -5,6 +5,7 @@ use crate::model::{
     Clip, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, WindowTrack,
 };
 use crate::motion::{FollowPose, FollowedPath};
+use crate::text_modifiers::tag_clip_context;
 
 use super::video::{FileClock, Placed, Run};
 
@@ -410,6 +411,9 @@ pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64))
     if let Some(follow) = own.picture.follow.as_ref().filter(|f| f.active()) {
         let mut visited = HashSet::from([c.id.clone()]);
         own.follow = resolve_follow_inner(p, follow, span, c.start, true, &mut visited);
+    }
+    if let Some(comp) = own.picture.composition.as_mut() {
+        tag_clip_context(comp, p, c);
     }
     own.effect_follows.clear();
     for (i, e) in own.picture.effects.iter().enumerate() {

@@ -6,6 +6,7 @@ use vidcut_core::request::NormalizeMode;
 use super::dialog;
 use super::export::Ask;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 const MODES: [(NormalizeMode, &str); 14] = [
     (NormalizeMode::SamplePeak, "Sample Peak"),
@@ -102,7 +103,7 @@ fn level(
 ) {
     ui.add_enabled(
         free,
-        egui::DragValue::new(value)
+        Number::new(value)
             .update_while_editing(false)
             .range(range)
             .speed(0.1)

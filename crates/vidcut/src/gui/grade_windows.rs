@@ -1,10 +1,11 @@
-use egui::{CursorIcon, DragValue, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{CursorIcon, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
 use vidcut_core::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
 use vidcut_core::ops::motion::PathOption;
 
 use super::theme;
+use crate::gui::number::Number;
 
 const ADDS: [(WindowKind, &str); 5] = [
     (WindowKind::Linear, "Linear"),
@@ -545,7 +546,7 @@ fn follow_controls(
             for v in &mut next.offset {
                 dirty |= ui
                     .add(
-                        DragValue::new(v)
+                        Number::new(v)
                             .speed(0.005)
                             .range(-10.0..=10.0)
                             .fixed_decimals(3),
@@ -588,10 +589,9 @@ fn field(
     }
     let r = ui.add_enabled(
         live,
-        DragValue::new(&mut v)
+        Number::new(&mut v)
             .speed(step)
             .range(range.0..=range.1)
-            .clamp_existing_to_range(false)
             .fixed_decimals(2)
             .update_while_editing(false),
     );

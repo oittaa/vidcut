@@ -346,7 +346,7 @@ fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
     crate::otio::effects::cut(&mut c.effects, head, tail);
 }
 
-fn piece(c: &Clip, x: i64, y: i64) -> Clip {
+pub(crate) fn piece(c: &Clip, x: i64, y: i64) -> Clip {
     let mut out = c.clone();
     if x > c.start {
         out.move_head(x - c.start);

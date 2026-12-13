@@ -8,6 +8,7 @@ use super::dialog;
 use super::equalizer::Draft;
 use super::timeline::tools::landing;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 #[derive(Debug, Clone, Default)]
 pub struct PathSettingsUi {
@@ -74,7 +75,7 @@ impl Workspace {
                 });
                 dialog::row(ui, "Trim", |ui| {
                     let r = ui.add(
-                        egui::DragValue::new(&mut trim)
+                        Number::new(&mut trim)
                             .range(TRIM_DB)
                             .speed(0.1)
                             .fixed_decimals(1)

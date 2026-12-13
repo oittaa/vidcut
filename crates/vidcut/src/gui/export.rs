@@ -10,7 +10,7 @@ use vidcut_core::export::{
     EncoderChoice, ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec,
     VideoSettings, apply_overrides, validate,
 };
-use vidcut_core::model::Bus;
+use vidcut_core::model::{Bus, TrackView};
 use vidcut_core::request::{
     ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
 };
@@ -20,6 +20,7 @@ use super::export_page::{AddChoice, QueueStep};
 use super::folders::Kind;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
+use crate::gui::number::Number;
 use crate::live::{self, JobInfo, JobState, Origin};
 
 #[derive(Debug)]
@@ -630,6 +631,7 @@ fn fit_codecs(s: &mut ExportSettings) {
             v.filename_digits = None;
             v.first_frame = None;
             v.compression_level = None;
+            fit_quality(v);
             if fixed_format(v.codec) {
                 v.bit_depth = None;
             }
@@ -654,8 +656,21 @@ fn fit_codecs(s: &mut ExportSettings) {
         let ok = audio_codecs(s.container);
         if !ok.contains(&a.codec) {
             a.codec = ok[0];
-            a.bitrate = lossy(a.codec).then_some(a.bitrate.unwrap_or(usual_bitrate(a.codec)));
+            let (low, high) = bit_rates(a.codec).into_inner();
+            let rate = a.bitrate.unwrap_or(usual_bitrate(a.codec));
+            a.bitrate = lossy(a.codec).then_some(rate.clamp(low, high));
         }
+    }
+}
+
+fn fit_quality(v: &mut VideoSettings) {
+    v.quality = v.quality.map(|q| q.min(v.codec.worst_quality()));
+}
+
+fn bit_rates(codec: AudioCodec) -> std::ops::RangeInclusive<u64> {
+    match codec {
+        AudioCodec::Aac => AAC_BITRATES,
+        _ => 32_000..=512_000,
     }
 }
 
@@ -1806,7 +1821,7 @@ impl Workspace {
 
     fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
         s.offline = self.project().map_or_else(Vec::new, |p| {
-            let clips = p.tracks.every_clip();
+            let clips = p.tracks.iter().flat_map(TrackView::playing);
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {
@@ -3508,11 +3523,7 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
             .unwrap_or(vidcut_core::export::DEFAULT_LOOKAHEAD);
         let max = vidcut_core::export::MAX_LOOKAHEAD;
         if ui
-            .add(
-                egui::DragValue::new(&mut n)
-                    .range(0..=max)
-                    .suffix(" frames"),
-            )
+            .add(Number::new(&mut n).range(0..=max).suffix(" frames"))
             .changed()
         {
             v.lookahead = (n != vidcut_core::export::DEFAULT_LOOKAHEAD).then_some(n);
@@ -3921,6 +3932,7 @@ pub(super) fn video_tab(
                         let why = why_video(can, *c, v.encoder);
                         if choice(ui, &mut v.codec, *c, name(c), why).changed() {
                             v.profile = None;
+                            fit_quality(v);
                             if fixed_format(*c) {
                                 v.bit_depth = None;
                             }
@@ -3971,7 +3983,7 @@ pub(super) fn video_tab(
             super::dialog::row(ui, "Quality", |ui| {
                 let mut q = v.quality.unwrap_or(20);
                 if ui
-                    .add(egui::DragValue::new(&mut q).range(0..=v.codec.worst_quality()))
+                    .add(Number::new(&mut q).range(0..=v.codec.worst_quality()))
                     .changed()
                 {
                     v.quality = Some(q);
@@ -3982,7 +3994,7 @@ pub(super) fn video_tab(
                 let mut mbps = v.bitrate.unwrap_or(20_000_000) as f64 / 1e6;
                 if ui
                     .add(
-                        egui::DragValue::new(&mut mbps)
+                        Number::new(&mut mbps)
                             .range(0.1..=500.0)
                             .speed(0.1)
                             .suffix(" Mb/s"),
@@ -4001,7 +4013,7 @@ pub(super) fn video_tab(
                         *target_bpp = cur;
                     }
                     let resp = ui.add(
-                        egui::DragValue::new(target_bpp)
+                        Number::new(target_bpp)
                             .range(0.01..=2.0)
                             .speed(0.005)
                             .fixed_decimals(3),
@@ -4060,9 +4072,9 @@ pub(super) fn video_tab(
         if !at_source && let (Some(w), Some(h)) = (&mut v.width, &mut v.height) {
             super::dialog::row(ui, "", |ui| {
                 let (low, high) = vidcut_core::model::TIMELINE_SIDE;
-                ui.add(egui::DragValue::new(w).range(low..=high));
+                ui.add(Number::new(w).range(low..=high));
                 ui.label("×");
-                ui.add(egui::DragValue::new(h).range(low..=high));
+                ui.add(Number::new(h).range(low..=high));
             });
             super::dialog::row(ui, "", |ui| {
                 let mut vertical = *h > *w;
@@ -4095,10 +4107,7 @@ pub(super) fn video_tab(
         if let Some((default, range)) = v.compression_levels() {
             super::dialog::row(ui, "Compression Level", |ui| {
                 let mut level = v.compression_level.unwrap_or(default);
-                if ui
-                    .add(egui::DragValue::new(&mut level).range(range))
-                    .changed()
-                {
+                if ui.add(Number::new(&mut level).range(range)).changed() {
                     v.compression_level = Some(level);
                 }
                 if v.exr_zip() && level == 0 {
@@ -4248,11 +4257,8 @@ fn manual_hdr_rows(
                  enabled: bool| {
         let mut n = value;
         let changed = super::dialog::row(ui, label, |ui| {
-            ui.add_enabled(
-                enabled,
-                egui::DragValue::new(&mut n).range(range).suffix(nits),
-            )
-            .changed()
+            ui.add_enabled(enabled, Number::new(&mut n).range(range).suffix(nits))
+                .changed()
         });
         (enabled && changed).then_some(n)
     };
@@ -4269,7 +4275,7 @@ fn manual_hdr_rows(
     let changed = super::dialog::row(ui, "Min Luminance", |ui| {
         ui.add_enabled(
             custom_display,
-            egui::DragValue::new(&mut least)
+            Number::new(&mut least)
                 .range(MASTERING_BLACKS)
                 .speed(0.0001)
                 .fixed_decimals(4)
@@ -4473,12 +4479,13 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
         if lossy(a.codec) {
             super::dialog::row(ui, "Bit Rate", |ui| {
                 let mut kbps = a.bitrate.unwrap_or(usual_bitrate(a.codec)) / 1000;
-                let range = match a.codec {
-                    AudioCodec::Aac => AAC_BITRATES.start() / 1000..=AAC_BITRATES.end() / 1000,
-                    _ => 32..=512,
-                };
+                let (low, high) = bit_rates(a.codec).into_inner();
                 if ui
-                    .add(egui::DragValue::new(&mut kbps).range(range).suffix(" kb/s"))
+                    .add(
+                        Number::new(&mut kbps)
+                            .range(low / 1000..=high / 1000)
+                            .suffix(" kb/s"),
+                    )
                     .changed()
                 {
                     a.bitrate = Some(kbps * 1000);
@@ -4549,7 +4556,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
             }
             if let Some(target) = &mut a.loudness {
                 ui.add(
-                    egui::DragValue::new(target)
+                    Number::new(target)
                         .range(vidcut_core::ops::normalize::LOUDNESS)
                         .speed(0.1)
                         .suffix(" LUFS"),
@@ -4659,7 +4666,7 @@ fn clip_folder_rows(ui: &mut egui::Ui, d: &mut Render) {
         });
     }
     super::dialog::row(ui, "Source Folder Levels", |ui| {
-        ui.add(egui::DragValue::new(&mut d.source_levels).range(0..=99))
+        ui.add(Number::new(&mut d.source_levels).range(0..=99))
     });
     if d.source_levels > 0 {
         super::dialog::row(ui, "Count Levels", |ui| {
@@ -4700,7 +4707,7 @@ pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
             super::dialog::row(ui, "Filename Digits", |ui| {
                 let mut digits = v.filename_digits.unwrap_or(FILENAME_DIGITS);
                 if ui
-                    .add(egui::DragValue::new(&mut digits).range(FILENAME_DIGIT_COUNTS))
+                    .add(Number::new(&mut digits).range(FILENAME_DIGIT_COUNTS))
                     .changed()
                 {
                     v.filename_digits = Some(digits);
@@ -4719,7 +4726,7 @@ pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
                     v.first_frame = own.then_some(1);
                 }
                 if let Some(first) = &mut v.first_frame {
-                    ui.add(egui::DragValue::new(first));
+                    ui.add(Number::new(first));
                 }
             });
         }

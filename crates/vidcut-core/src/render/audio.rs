@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use schemars::JsonSchema;
@@ -8,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    BusSend, Clip, ClipAudio, Clips, CompoundTarget, DuckDetect, Keyframe, Media, OpenCompound,
-    Project, TrackFormat, TrackKind, TrackView,
+    BusSend, Clip, ClipAudio, Clips, CompoundTarget, DuckDetect, Keyframe, Media, MediaFile,
+    OpenCompound, Project, TrackFormat, TrackKind, TrackView,
 };
 use crate::otio::transitions;
 use crate::time::Rational;
@@ -455,7 +454,8 @@ impl PartialEq for SoundSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundFile {
     pub media: String,
-    pub path: PathBuf,
+    #[serde(flatten)]
+    pub path: MediaFile,
     /// Which of the media's audio streams.
     pub stream: u32,
     /// The channels of the stream that its track plays. Left out, all of

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::Project;
+use crate::model::{PowerGrades, Project};
 use crate::ops::{self};
 use crate::request::Request;
 
@@ -9,13 +9,51 @@ use super::diff::label_of;
 use super::resolve::{need_timeline, subtitle_mutation, uses_powergrades};
 use super::*;
 
+pub(super) fn powergrades_for(request: &Request, env: &dyn Env) -> Result<PowerGrades> {
+    match uses_powergrades(request) {
+        true => env.load_powergrades(),
+        false => Ok(PowerGrades::default()),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pass {
+    Prepare,
+    Edit,
+    DryRun,
+}
+
+impl Pass {
+    pub(super) fn edit(dry_run: bool) -> Self {
+        match dry_run {
+            true => Self::DryRun,
+            false => Self::Edit,
+        }
+    }
+}
+
+pub(super) fn run(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    pass: Pass,
+    labels: Option<&mut Vec<String>>,
+) -> Result<Value> {
+    match request {
+        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, pass, labels),
+        _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
+    }
+}
+
 pub(super) fn batch(
     p: &mut Project,
-    pg: &mut crate::model::PowerGrades,
+    pg: &mut PowerGrades,
     commands: &[Request],
     env: &dyn Env,
     playhead: Option<i64>,
-    dry_run: bool,
+    pass: Pass,
     mut labels: Option<&mut Vec<String>>,
 ) -> Result<Value> {
     let mut results = Vec::new();
@@ -45,12 +83,13 @@ pub(super) fn batch(
             if cmd.method().starts_with("grade.version.") {
                 ops::grade_versions::stores_filled(p);
             }
-            let r = mutate(p, pg, cmd, env, playhead, dry_run)
+            let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
                 .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
             ops::nested::synced(p);
             r
         } else {
+            let dry_run = pass != Pass::Edit;
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
         };
         results.push(r.map_err(|e| {
@@ -64,11 +103,8 @@ pub(super) fn batch(
 }
 
 pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    let mut pg = match uses_powergrades(request) {
-        true => env.load_powergrades()?,
-        false => crate::model::PowerGrades::default(),
-    };
-    let one = |q: &mut Project, pg: &mut crate::model::PowerGrades, r: &Request| match r {
+    let mut pg = powergrades_for(request, env)?;
+    let one = |q: &mut Project, pg: &mut PowerGrades, r: &Request| match r {
         Request::EditTrim { .. }
         | Request::EditRoll { .. }
         | Request::EditAudioRoll { .. }
@@ -88,7 +124,7 @@ pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project>
 
 pub(super) fn mutate(
     p: &mut Project,
-    pg: &mut crate::model::PowerGrades,
+    pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -112,7 +148,7 @@ pub(super) fn mutate(
 
 pub(super) fn edited(
     p: &mut Project,
-    pg: &mut crate::model::PowerGrades,
+    pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,

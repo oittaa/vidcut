@@ -530,6 +530,19 @@ impl Marks {
         }
     }
 
+    pub fn within(&self, (a, b): (i64, i64)) -> Marks {
+        let cut = |m: MarkPair| MarkPair {
+            mark_in: m.mark_in.filter(|i| (a..b).contains(i)).map(|i| i - a),
+            mark_out: m.mark_out.filter(|o| *o > a && *o <= b).map(|o| o - a),
+        };
+        let MarkPair { mark_in, mark_out } = cut(self.video());
+        Marks {
+            mark_in,
+            mark_out,
+            audio: self.audio.map(cut),
+        }
+    }
+
     pub fn span(&self) -> MarkPair {
         let (v, a) = (self.video(), self.audio());
         MarkPair {

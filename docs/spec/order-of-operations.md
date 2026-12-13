@@ -394,4 +394,5 @@ These rules are for a project that scales a picture to fit.
   - HDR output (D44) is BT.2100 in 10 bits, with SDR white at 203 nits (BT.2408).
   - This is the same as Resolve's "203 nits" option (p. 238).
   - Untagged media are BT.709 when they are 1280 wide or have more than 576 lines. Else they are BT.601.
+  - vidcut: gray media are in limited range when their range tag says so. Else they are in full range.
   - The Input Color Space of a media (§3) stands in for its tags, and drops its HDR metadata.

@@ -374,7 +374,7 @@ fn stats_on(
             if !std::mem::replace(&mut told, true) {
                 let on = crate::decode::decoded_on(decoded, gpu);
                 crate::debug!("decoding", "{}: scene analysis on {on}", path.display());
-                if gpu.is_some() && !crate::hw::on_gpu(decoded) {
+                if gpu.is_some() && crate::decode::decoder_of(decoded).is_none() {
                     refused = true;
                     return Err(Error::Invalid("decoded in memory".into()));
                 }
