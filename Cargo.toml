@@ -307,6 +307,8 @@ transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+# The macOS linker warns about the size of the test program on every build.
+linker_messages = "allow"
 
 # No debug info: it fills the disk and slows every link. For a debugger, build
 # with CARGO_PROFILE_DEV_DEBUG=2.
