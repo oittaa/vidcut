@@ -3,21 +3,21 @@ use std::path::Path;
 use vidcut_core::render::VideoPiece;
 use vidcut_core::time::Rational;
 
+use super::video::Sizes;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, encoder, format};
 
 pub fn png(
     piece: &VideoPiece,
     fps: Rational,
-    ((width, height), frame): ((u32, u32), (u32, u32)),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<Vec<u8>> {
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::RGB24;
-    let mut frames =
-        super::renderer::frames(fps, (width, height), pixel, finish, decoder)?.in_frame(frame);
+    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     let frame = frames
         .next_frame()?
@@ -45,7 +45,8 @@ fn float_frame(
     crate::cancel::stop()?;
     crate::init();
     let pixel = format::Pixel::GBRPF32LE;
-    let mut frames = super::renderer::frames(fps, size, pixel, finish, decoder)?.in_frame(size);
+    let sizes = Sizes::whole(size);
+    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     frames
         .next_frame()?
@@ -82,10 +83,10 @@ pub(crate) fn floats_of(frame: &crate::ffmpeg::frame::Video) -> (u32, u32, Vec<[
 pub fn rgba(
     piece: &VideoPiece,
     fps: Rational,
-    size: (u32, u32),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
 ) -> Result<crate::thumbs::Image> {
-    super::renderer::FrameReader::default().rgba(piece, fps, size, finish)
+    super::renderer::FrameReader::default().rgba(piece, fps, sizes, finish)
 }
 
 pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
@@ -235,7 +236,7 @@ pub fn exr_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
 pub fn write_png(
     piece: &VideoPiece,
     fps: Rational,
-    sizes: ((u32, u32), (u32, u32)),
+    sizes: Sizes,
     finish: super::renderer::Finish<'_>,
     path: &Path,
     decoder: Option<&crate::hw::GpuDecoder>,

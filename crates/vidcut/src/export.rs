@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
 use vidcut_av::export::encode::Availability;
 use vidcut_av::export::renderer::Finish;
+use vidcut_av::export::video::Sizes;
 use vidcut_av::export::{self as engine, Progress, Report};
 use vidcut_av::light::{Lights, Span};
 use vidcut_core::editor::{media_context, source_context};
@@ -3205,7 +3206,10 @@ pub fn frame(
         filter,
         fonts: FontSet::of(&p.fonts()),
     };
-    let sizes = (size, frame_size);
+    let sizes = Sizes {
+        drawn: size,
+        timeline: frame_size,
+    };
     vidcut_av::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
         .map_err(from_av)?;
     Ok(json!({ "path": out, "frame": frame, "width": w, "height": h }))

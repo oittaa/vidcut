@@ -26,6 +26,10 @@ pub fn id_of(p: &Project, query: &str) -> Result<String> {
     super::timelines::find(p, query)
 }
 
+pub fn height(p: &Project, id: &str) -> Option<u32> {
+    p.find_timeline(id).map(|t| format(p, t).height)
+}
+
 fn format(p: &Project, t: &Timeline) -> TimelineSettings {
     t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings))
 }

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vidcut_av::export::renderer::{Finish, FrameReader};
+use vidcut_av::export::video::Sizes;
 use vidcut_av::thumbs::Image;
 use vidcut_core::fingerprint::Origin;
 use vidcut_core::lru::Lru;
@@ -787,7 +788,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                     .rgba(
                         piece,
                         job.fps,
-                        (job.width, job.key.height),
+                        Sizes::whole((job.width, job.key.height)),
                         Finish::default(),
                     )
                     .ok()

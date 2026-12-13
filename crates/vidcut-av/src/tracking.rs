@@ -8,7 +8,7 @@ use vidcut_core::render::{RenderPlan, VideoPiece};
 
 use crate::error::{Error, Result};
 use crate::export::Progress;
-use crate::export::video::VideoFrames;
+use crate::export::video::{Sizes, VideoFrames};
 use crate::ffmpeg::{format, frame};
 use crate::models::{self, Need};
 
@@ -299,9 +299,12 @@ pub(crate) struct Reader<'a> {
 impl Reader<'_> {
     pub(crate) fn run(&self, from: i64, to: i64) -> Result<VideoFrames> {
         let finish = crate::export::renderer::Finish::ungraded(self.plan);
-        let (fps, size, pixel) = (self.plan.fps, self.size, self.pixel);
-        let frames = crate::export::renderer::stream(fps, size, pixel, finish, self.gpu)?;
-        let mut frames = frames.in_frame((self.plan.width, self.plan.height));
+        let (fps, pixel) = (self.plan.fps, self.pixel);
+        let sizes = Sizes {
+            drawn: self.size,
+            timeline: (self.plan.width, self.plan.height),
+        };
+        let mut frames = crate::export::renderer::stream(fps, sizes, pixel, finish, self.gpu)?;
         frames.read_pieces(&pieces(self.plan, from, to));
         Ok(frames)
     }
