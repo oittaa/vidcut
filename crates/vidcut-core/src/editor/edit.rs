@@ -94,6 +94,7 @@ pub(super) fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    crate::values::requested(request)?;
     let before = match request {
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
@@ -110,6 +111,7 @@ pub(super) fn mutate(
     if let Some(before) = before {
         ops::automation::follow(&before, p);
     }
+    crate::values::reached(p)?;
     Ok(out)
 }
 

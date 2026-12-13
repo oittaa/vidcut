@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -155,7 +156,10 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
                     "vidcut-mcp-call",
                     crate::threads::Work::Interactive,
                     move || {
-                        let result = state.call(&params, &cancel, &out);
+                        let call = || state.call(&params, &cancel, &out);
+                        let result = catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| {
+                            failure(&Error::internal("the call crashed (a vidcut bug)"))
+                        });
                         state.lock_running().remove(&id.to_string());
                         if !cancel.load(Ordering::Relaxed) {
                             out.result(&id, result);

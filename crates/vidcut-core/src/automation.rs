@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::fader::{fader_db, fader_px};
+use crate::time::near;
 use crate::validate::{FADER, PAN};
 
 /// A control of an audio track that its automation changes over time.
@@ -257,6 +258,15 @@ impl Automation {
         }
     }
 
+    pub fn end(&self) -> i64 {
+        let last = Param::ALL.map(|param| self.points(param).last());
+        last.into_iter()
+            .flatten()
+            .map(|k| k.frame)
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn points_mut(&mut self, param: Param) -> &mut Vec<Point> {
         match param {
             Param::Fader => &mut self.fader,
@@ -277,6 +287,9 @@ impl Automation {
                     "the {} points are not in the order of their frames",
                     param.title().to_lowercase()
                 ));
+            }
+            if let Some(e) = points.iter().find_map(|p| near(p.frame).err()) {
+                return Some(format!("a {} point: {e}", param.title().to_lowercase()));
             }
             if let Some(p) = points.iter().find(|p| !param.fits(p.value)) {
                 return Some(format!(

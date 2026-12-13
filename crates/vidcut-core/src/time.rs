@@ -11,6 +11,17 @@ pub enum TimeError {
     NoBase(String),
     #[error("invalid frame rate {0:?}")]
     Rate(String),
+    #[error("{0} frames is past the limit of {MOST_FRAMES} frames")]
+    Far(i64),
+}
+
+pub const MOST_FRAMES: i64 = 1_000_000_000;
+
+pub fn near(frames: i64) -> Result<i64, TimeError> {
+    match (-MOST_FRAMES..=MOST_FRAMES).contains(&frames) {
+        true => Ok(frames),
+        false => Err(TimeError::Far(frames)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -298,7 +309,7 @@ pub fn timecode_frames(h: i64, m: i64, s: i64, f: i64, fps: Rational, drop: bool
     if s == 0 && f < dropped && m % 10 != 0 {
         return None;
     }
-    let minutes = h * 60 + m;
+    let minutes = h.min(MOST_FRAMES) * 60 + m;
     Some((minutes * 60 + s) * base + f - dropped * (minutes - minutes / 10))
 }
 
@@ -722,16 +733,16 @@ impl TimeContext {
 
     pub fn resolve_from(&self, spec: &TimeSpec, base: i64) -> Result<i64, TimeError> {
         match spec {
-            TimeSpec::Relative(sign, inner) => Ok(base + sign * self.duration(inner)?),
+            TimeSpec::Relative(sign, inner) => near(base + sign * self.duration(inner)?),
             other => self.resolve_inner(other),
         }
     }
 
     pub fn duration(&self, spec: &TimeSpec) -> Result<i64, TimeError> {
         match spec {
-            TimeSpec::Frames(n) => Ok(*n),
-            TimeSpec::Seconds(s) => Ok(self.fps.secs_to_frames(*s)),
-            TimeSpec::Timecode(..) => Ok(self.resolve_inner(spec)? + self.start_tc),
+            TimeSpec::Frames(n) => near(*n),
+            TimeSpec::Seconds(s) => near(self.fps.secs_to_frames(*s)),
+            TimeSpec::Timecode(..) => near(self.resolve_inner(spec)? + self.start_tc),
             TimeSpec::Relative(sign, inner) => Ok(sign * self.duration(inner)?),
             TimeSpec::Keyword(_) => Err(TimeError::Parse(
                 spec.to_string(),
@@ -741,7 +752,7 @@ impl TimeContext {
     }
 
     fn resolve_inner(&self, spec: &TimeSpec) -> Result<i64, TimeError> {
-        Ok(match spec {
+        near(match spec {
             TimeSpec::Frames(n) => *n,
             TimeSpec::Seconds(s) => self.fps.secs_to_frames(*s),
             TimeSpec::Timecode(h, m, s, f, drop) => {

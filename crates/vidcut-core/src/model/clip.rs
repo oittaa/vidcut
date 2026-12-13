@@ -1087,6 +1087,16 @@ impl Speed {
         (0.0..*Self::RANGE.start()).contains(&speed)
     }
 
+    pub fn problem(&self) -> Option<String> {
+        if self.sections.is_empty() {
+            return Some("its speed has no section".into());
+        }
+        if self.sections.windows(2).any(|w| w[0].at > w[1].at) {
+            return Some("the sections of its speed are out of order".into());
+        }
+        None
+    }
+
     pub fn percent(speed: f64) -> f64 {
         let percent = speed * 100.0;
         let places = if percent.abs() < 1.0 { 100.0 } else { 1.0 };

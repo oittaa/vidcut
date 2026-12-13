@@ -13,7 +13,7 @@ use crate::model::{
     Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
-use crate::time::Rational;
+use crate::time::{MOST_FRAMES, Rational};
 
 pub mod effects;
 pub mod generators;
@@ -2392,7 +2392,8 @@ fn schema(v: &Value) -> &str {
 
 fn time(v: &Value) -> Option<(f64, f64)> {
     let (value, rate) = (v["value"].as_f64()?, v["rate"].as_f64()?);
-    (value.is_finite() && rate.is_finite() && rate > 0.0).then_some((value, rate))
+    let near = |x: f64| x.abs() <= MOST_FRAMES as f64;
+    (near(value) && rate.is_finite() && rate > 0.0 && near(value / rate)).then_some((value, rate))
 }
 
 fn rational(rate: f64) -> Result<Rational> {

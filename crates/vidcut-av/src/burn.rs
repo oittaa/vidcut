@@ -19,6 +19,7 @@ use vidcut_core::rich::Shift;
 use vidcut_core::slate::Coverage;
 use vidcut_core::subtitles::{Piece, Shown, rgb};
 
+mod near;
 mod text_plus;
 mod text_plus_image;
 
@@ -26,6 +27,7 @@ pub use text_plus::{Arrangement, Imaged, Inked, Inks, Lettering, inked, text_plu
 
 const CHORD_LIMIT: f32 = 1.0 / 6.0;
 const CHORD_SHORTEST: f32 = 1.0 / 256.0;
+const CHORD_HALVES: u32 = 12;
 const FAMILIES: &[&str] = &[
     "Open Sans",
     "Segoe UI",
@@ -1687,6 +1689,7 @@ fn chords(
     b: zeno::Vector,
     c: zeno::Vector,
     d: zeno::Vector,
+    halves: u32,
     out: &mut Vec<zeno::Command>,
 ) {
     let (dx, dy) = (d.x - a.x, d.y - a.y);
@@ -1703,7 +1706,7 @@ fn chords(
         && (dy * x2 - dx * y2).abs() <= limit
         && x1 * (x1 - dx) + y1 * (y1 - dy) <= 0.0
         && x2 * (x2 - dx) + y2 * (y2 - dy) <= 0.0;
-    if flat || long < CHORD_SHORTEST {
+    if flat || long < CHORD_SHORTEST || halves == 0 {
         out.push(zeno::Command::LineTo(d));
         return;
     }
@@ -1712,8 +1715,8 @@ fn chords(
     let (ab, bc, cd) = (half(a, b), half(b, c), half(c, d));
     let (abc, bcd) = (half(ab, bc), half(bc, cd));
     let middle = half(abc, bcd);
-    chords(a, ab, abc, middle, out);
-    chords(middle, bcd, cd, d, out);
+    chords(a, ab, abc, middle, halves - 1, out);
+    chords(middle, bcd, cd, d, halves - 1, out);
 }
 
 fn straightened(path: &[zeno::Command]) -> Vec<zeno::Command> {
@@ -1734,11 +1737,11 @@ fn straightened(path: &[zeno::Command]) -> Vec<zeno::Command> {
                 let near = |e: zeno::Vector| {
                     zeno::Vector::new(e.x + 2.0 * (c.x - e.x) / 3.0, e.y + 2.0 * (c.y - e.y) / 3.0)
                 };
-                chords(now, near(now), near(p), p, &mut out);
+                chords(now, near(now), near(p), p, CHORD_HALVES, &mut out);
                 now = p;
             }
             CurveTo(c, d, p) => {
-                chords(now, c, d, p, &mut out);
+                chords(now, c, d, p, CHORD_HALVES, &mut out);
                 now = p;
             }
             Close => out.push(Close),

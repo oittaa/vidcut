@@ -3729,7 +3729,7 @@ fn check_track_color(color: &str) -> Result<()> {
     )))
 }
 
-fn check_clip_color(color: &str) -> Result<()> {
+pub(crate) fn check_clip_color(color: &str) -> Result<()> {
     if CLIP_COLORS.iter().any(|(c, _)| *c == color) {
         return Ok(());
     }
@@ -4834,53 +4834,15 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
     let mut ids = Vec::new();
     let mut links = linked::Relink::new(p);
     for TrackClip { track, clip: c, .. } in clips {
-        let has_video = if c.is_block() {
-            let (lo, hi) = c.shown();
-            let outside = c.compound.as_deref().is_some_and(|cid| {
-                p.compound(cid)
-                    .is_none_or(|k| lo < 0 || hi > p.compound_frames(k))
-            });
-            let sound = c.compound.is_some() && !c.video;
-            let other =
-                c.audio.as_ref().map(|a| (a.stream, a.channels.len())) != sound.then_some((0, 0));
-            if c.duration <= 0 || !c.media.is_empty() || other || outside {
-                return Err(Error::invalid(format!(
-                    "pasted clip {} is a block with media, other audio or frames it hasn't",
-                    c.id
-                )));
-            }
-            c.video
-        } else {
-            let media = p
-                .media(&c.media)
-                .ok_or_else(|| Error::not_found(format!("no media {} in this project", c.media)))?;
-            let have = p.media_range(media, &c);
-            let (lo, hi) = c.shown();
-            if c.duration <= 0 || lo < have.start || hi > have.end {
-                return Err(Error::invalid(format!(
-                    "pasted clip {} is outside {} ({}..{} frames)",
-                    c.id, c.media, have.start, have.end
-                )));
-            }
-            if c.audio.as_ref().is_some_and(|a| {
-                a.stream as usize >= media.info.audio.len()
-                    || a.channels
-                        .iter()
-                        .any(|&ch| ch >= u32::from(media.info.stream_channels(a.stream)))
-            }) {
-                return Err(Error::invalid(format!(
-                    "pasted clip {} has invalid audio settings",
-                    c.id
-                )));
-            }
-            media.info.video.is_some()
-        };
-        if (c.audio.as_ref()).is_some_and(|a| !crate::validate::sound_problems(&c, a).is_empty()) {
-            return Err(Error::invalid(format!(
-                "pasted clip {} has invalid audio settings",
-                c.id
-            )));
+        check_source(p, &c)?;
+        takes::streamed(p, &c)?;
+        if let Some(why) = takes::problem(p, &c) {
+            return Err(Error::invalid(why));
         }
+        let has_video = match p.media(&c.media) {
+            Some(m) => m.info.video.is_some(),
+            None => c.video,
+        };
         let ti = ensure_track(p, &track)?;
         unlocked(p, ti)?;
         let start = at + (c.start - first);
@@ -4903,11 +4865,6 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         }
         if on_video {
             clip.audio = None;
-        }
-        if let Some(why) = motion::violation(&clip) {
-            return Err(Error::invalid(format!(
-                "pasted clip has an invalid motion path: {why}"
-            )));
         }
         if (!clip.video && clip.audio.is_none() && !sound_block) || (sound_block && on_video) {
             return Err(Error::invalid(format!(

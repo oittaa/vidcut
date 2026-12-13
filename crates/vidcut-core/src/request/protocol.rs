@@ -147,6 +147,19 @@ struct Batch {
     label: Option<String>,
 }
 
+const MOST_EXACT: f64 = 9_007_199_254_740_992.0;
+
+fn past_exact(v: &serde_json::Value) -> Option<&serde_json::Number> {
+    match v {
+        serde_json::Value::Number(n) => {
+            n.as_f64().is_none_or(|x| x.abs() > MOST_EXACT).then_some(n)
+        }
+        serde_json::Value::Array(list) => list.iter().find_map(past_exact),
+        serde_json::Value::Object(map) => map.values().find_map(past_exact),
+        _ => None,
+    }
+}
+
 fn batch(params: serde_json::Value) -> Result<Request, String> {
     let Batch { commands, label } =
         serde_json::from_value(params).map_err(|e| format!("invalid params for apply: {e}"))?;
@@ -198,6 +211,11 @@ impl Request {
                     unknown.join(", ")
                 ));
             }
+        }
+        if let Some(n) = past_exact(&params) {
+            return Err(format!(
+                "invalid params for {method}: the number {n} is too large"
+            ));
         }
         if method == "apply" {
             return batch(params);

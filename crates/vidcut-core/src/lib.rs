@@ -76,6 +76,7 @@ mod tone_tables;
 pub mod transcript;
 pub mod transcripts;
 pub mod validate;
+mod values;
 pub mod voices;
 pub mod window_key;
 

@@ -53,6 +53,7 @@ vidcut timeline get --json
 
 - A number without a unit is an error.
   - The exception is a `duration` of `marks set` and `media marks set`. It is in frames, as in the Duration field of the viewer.
+- The last frame is 1,000,000,000. A later time is an error, and so is an edit that puts a clip, a cue or an automation point after it.
 - A time on a media item counts the frames of its video, at the frame rate of the video.
   - This applies to its marks, markers, subclip limits, words and `--media` frames.
   - A still or a sound file counts frames of the project.
