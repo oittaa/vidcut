@@ -584,7 +584,7 @@ impl Tiles {
         let mut pieces = Vec::new();
         let proxy = m.fresh_proxy().map(|x| x.path_in(&self.proxies));
         if let (Some(proxy), VideoPiece::Source { path, image, .. }) = (proxy, &piece)
-            && (path != &proxy || image.is_some())
+            && (**path != *proxy || image.is_some())
         {
             let mut from_proxy = piece.clone();
             if let VideoPiece::Source {
@@ -595,7 +595,7 @@ impl Tiles {
                 ..
             } = &mut from_proxy
             {
-                *path = proxy;
+                *path = proxy.into();
                 *image = None;
                 *color_space = Default::default();
                 *camera_raw = None;

@@ -639,8 +639,6 @@ impl MetadataChoice {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::export::{HdrMode, builtin_presets};
 
@@ -648,7 +646,7 @@ mod tests {
         VideoPiece::Source {
             pace: Default::default(),
             media: media.into(),
-            path: PathBuf::from(format!("/{media}.mkv")),
+            path: format!("/{media}.mkv").into(),
             origin: 0.0,
             source_frame: 0,
             phase: 0.0,

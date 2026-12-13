@@ -95,7 +95,6 @@ impl AvEnv {
         plan: &RenderPlan,
         look: WindowLook,
     ) -> Result<(MeasureKey, Arc<WindowFlow>)> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let finds: String = (look.finds.iter())
             .map(|f| format!("{f:?}"))
             .collect::<Vec<_>>()
@@ -107,7 +106,7 @@ impl AvEnv {
         let key = format!(
             "{}-{}-{}-{}-{}-{:?}-{finds}-{}",
             vidcut_av::stabilize::window::name(),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             look.at,
             look.frames.0,
             look.frames.1,
@@ -176,12 +175,11 @@ impl AvEnv {
             vidcut_av::tracking::get_ready(&dir, download).map_err(av_error)?;
         }
         let area = follow.area.map(|v| (v * 1e5).round() as i64);
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let from = follow.from.map(|f| format!("-from{f}")).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}{from}",
             vidcut_av::tracking::name(follow.point.as_ref()),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             follow.at,
             follow.frames.0,
             follow.frames.1,
@@ -652,10 +650,7 @@ impl Env for AvEnv {
 
     fn auto_balance(&self, plan: &RenderPlan, legacy: bool) -> Result<AutoResult> {
         let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (
-            legacy,
-            vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
-        );
+        let key = (legacy, plan.digest()?);
         if let Some(v) = lock().get(&key) {
             return Ok(*v);
         }
@@ -700,7 +695,7 @@ impl Env for AvEnv {
         }
         let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
         let key: PickKey = (
-            vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
+            plan.digest()?,
             places.iter().map(|p| p.map(f64::to_bits)).collect(),
         );
         if let Some(v) = lock().get(&key) {
@@ -758,9 +753,7 @@ impl Env for AvEnv {
     }
 
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
-        let bytes = serde_json::to_vec(plan)
-            .map_err(|e| Error::internal(format!("the plan of the still: {e}")))?;
-        let name = format!("{}.exr", vidcut_core::fingerprint::digest(&bytes));
+        let name = format!("{}.exr", plan.digest()?);
         let dir = self.stills_dir();
         let path = dir.join(&name);
         if dry_run || path.is_file() {
@@ -915,11 +908,10 @@ impl Env for AvEnv {
     }
 
     fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}",
             vidcut_av::stabilize::name(),
-            vidcut_core::fingerprint::digest(&picture),
+            plan.digest()?,
             look.mode.name(),
             look.frames.0,
             look.frames.1,
@@ -944,12 +936,7 @@ impl Env for AvEnv {
     }
 
     fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
-        let picture = serde_json::to_vec(plan).unwrap_or_default();
-        let key = format!(
-            "{}-{}-{frame}",
-            vidcut_av::lens::name(),
-            vidcut_core::fingerprint::digest(&picture),
-        );
+        let key = format!("{}-{}-{frame}", vidcut_av::lens::name(), plan.digest()?);
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         let v = measured(
             &self.memos.lens,

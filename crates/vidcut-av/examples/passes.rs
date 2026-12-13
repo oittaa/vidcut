@@ -47,7 +47,7 @@ fn main() {
         input_lut: None,
         pace: Default::default(),
         media: "m".into(),
-        path: path.clone(),
+        path: path.clone().into(),
         origin: v.first_frame_time.unwrap_or(0.0),
         source_frame: start,
         phase: 0.0,

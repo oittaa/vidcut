@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, filter, format, frame, media, software::scaling};
-use vidcut_core::model::Media;
+use vidcut_core::model::{Media, MediaFile};
 use vidcut_core::render::{self, Image};
 use vidcut_core::time::Rational;
 
@@ -480,12 +480,12 @@ impl std::hash::Hash for RawInput {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Input {
     File {
-        path: PathBuf,
+        path: MediaFile,
         rate: Option<Rational>,
         raw: Option<RawInput>,
     },
     Sequence {
-        pattern: PathBuf,
+        pattern: MediaFile,
         first: u64,
         rate: Rational,
         raw: Option<RawInput>,
@@ -513,22 +513,25 @@ pub fn ffmpeg_rate(rate: Rational) -> ffmpeg::Rational {
 impl Input {
     pub fn file(path: &Path) -> Self {
         Input::File {
-            path: path.to_path_buf(),
+            path: path.into(),
             rate: None,
             raw: None,
         }
     }
 
-    pub fn of(path: &Path, image: Option<&Image>, rate: Option<Rational>) -> Self {
+    pub fn of(file: &MediaFile, image: Option<&Image>, rate: Option<Rational>) -> Self {
         match image {
             Some(Image::Sequence(numbered)) => Input::Sequence {
-                pattern: numbered.pattern.clone(),
+                pattern: MediaFile {
+                    path: numbered.pattern.clone(),
+                    ..file.clone()
+                },
                 first: numbered.first,
                 rate: numbered.rate,
                 raw: None,
             },
             Some(Image::Still) | None => Input::File {
-                path: path.to_path_buf(),
+                path: file.clone(),
                 rate,
                 raw: None,
             },
@@ -557,7 +560,7 @@ impl Input {
 
     pub fn of_media(m: &Media) -> Self {
         let rate = m.info.video.as_ref().map(|v| v.fps);
-        Self::of(&m.path, render::image_of(m).as_ref(), rate)
+        Self::of(&m.file(), render::image_of(m).as_ref(), rate)
     }
 
     pub fn path(&self) -> &Path {
@@ -2217,7 +2220,7 @@ mod tests {
             std::fs::write(dir.path().join(format!("img_{:04}.png", 10 + k)), png).unwrap();
         }
         let seq = Input::Sequence {
-            pattern: dir.path().join("img_%04d.png"),
+            pattern: dir.path().join("img_%04d.png").into(),
             first: 10,
             rate: vidcut_core::time::Rational::new(24, 1).unwrap(),
             raw: None,

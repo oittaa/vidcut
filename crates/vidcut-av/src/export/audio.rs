@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use vidcut_core::automation::Curve;
@@ -6,8 +5,8 @@ use vidcut_core::dynamics::{Dynamics, DynamicsMeter};
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{
-    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, StripStage,
-    TrackDynamics, TrackEqualizer, TrackFormat,
+    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile,
+    StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, MixParts, PanLaw, RenderPlan, SoundFile,
@@ -720,7 +719,7 @@ impl Resampler {
 }
 
 struct SourceAudio {
-    path: PathBuf,
+    path: MediaFile,
     ordinal: u32,
     heard: Heard,
     input: format::context::Input,
@@ -747,7 +746,7 @@ const DECODE_AHEAD: i64 = 1;
 
 impl SourceAudio {
     fn open(
-        path: &Path,
+        path: &MediaFile,
         ordinal: u32,
         heard: Heard,
         start: f64,
@@ -786,7 +785,7 @@ impl SourceAudio {
             "audio",
         )?;
         let mut s = Self {
-            path: path.to_path_buf(),
+            path: path.clone(),
             ordinal,
             heard,
             input,
@@ -1292,7 +1291,7 @@ struct Lane {
     started: bool,
     source: Option<Feed>,
     paced: Option<Paced>,
-    ahead: Ahead<SourceAudio, (PathBuf, u32, Heard, u64)>,
+    ahead: Ahead<SourceAudio, (MediaFile, u32, Heard, u64)>,
     declick: i64,
     scratch: Vec<f32>,
     trim: f32,

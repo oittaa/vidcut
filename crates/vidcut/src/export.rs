@@ -2247,7 +2247,7 @@ fn filled_project(prepared: &Prepared, p: &Project) -> Project {
         .flat_map(render::VideoPiece::layers)
         .filter_map(|(piece, _)| match piece {
             render::VideoPiece::Source { media, path, .. }
-                if p.media(media).is_some_and(|m| m.path == *path) =>
+                if p.media(media).is_some_and(|m| m.path == **path) =>
             {
                 Some(media.clone())
             }
@@ -2271,7 +2271,7 @@ fn choose_piece_kind(
     piece: &render::VideoPiece,
 ) -> PictureKind {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != *path)
+        && p.media(media).is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -2285,7 +2285,7 @@ fn choose_piece_meta(
     piece: &render::VideoPiece,
 ) -> PieceMeta {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != *path)
+        && p.media(media).is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -3355,7 +3355,7 @@ mod tests {
         assert!(notes(&prepared, &Default::default()).is_empty());
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => {
-                assert_eq!(path, Path::new("/media/orig.mp4"));
+                assert_eq!(**path, *Path::new("/media/orig.mp4"));
             }
             other => panic!("unexpected piece {other:?}"),
         }
@@ -3382,7 +3382,7 @@ mod tests {
             })]
         );
         match &prepared.outputs[0].plan.video[0] {
-            render::VideoPiece::Source { path, .. } => assert_eq!(path, &proxy_file),
+            render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
             other => panic!("unexpected piece {other:?}"),
         }
     }
@@ -3407,7 +3407,7 @@ mod tests {
         );
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => {
-                assert_eq!(path, Path::new("/media/orig.mp4"));
+                assert_eq!(**path, *Path::new("/media/orig.mp4"));
             }
             other => panic!("unexpected piece {other:?}"),
         }
@@ -3423,7 +3423,7 @@ mod tests {
         let prepared = prepare(&p, &params, None, &dir.0).unwrap();
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         match &prepared.outputs[0].plan.video[0] {
-            render::VideoPiece::Source { path, .. } => assert_eq!(path, &proxy_file),
+            render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
             other => panic!("unexpected piece {other:?}"),
         }
     }

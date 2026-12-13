@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
-    Generator, Grade, Gradient, Keyframe, MatteTiming, Media, MediaUpscale, Picture,
+    Generator, Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, MediaUpscale, Picture,
     PictureTransition, Project, PushPreset, Retime, Settings, SlidePreset, SmoothMode, Title,
     Upscale,
 };
@@ -24,7 +24,8 @@ use super::pace::{Pace, grid_slack, shown_frame, source_frame};
 pub enum VideoPiece {
     Source {
         media: String,
-        path: PathBuf,
+        #[serde(flatten)]
+        path: MediaFile,
         /// Raw timestamp (s) of the media's first video frame (`o`).
         origin: f64,
         /// First source position, in project frames from `origin`.
@@ -1248,7 +1249,7 @@ impl VideoPiece {
                 placed,
                 ..
             } => {
-                each(path);
+                each(&mut path.path);
                 input_lut.iter_mut().for_each(&mut *each);
                 placed
             }
@@ -1699,8 +1700,8 @@ pub(super) fn found<'a>(m: Option<&'a Media>, id: &str) -> Result<&'a Media> {
     m.ok_or_else(|| Error::not_found(format!("no media {id}")))
 }
 
-pub(super) fn origin_of(m: &Media) -> (PathBuf, f64) {
-    (m.path.clone(), m.origin())
+pub(super) fn origin_of(m: &Media) -> (MediaFile, f64) {
+    (m.file(), m.origin())
 }
 
 pub fn retime_of(c: &Clip, t: i64, m: &Media, s: &Settings) -> Retime {
