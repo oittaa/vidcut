@@ -216,11 +216,12 @@ step "each command reaches its area"
 lost=$(
   LC_ALL=C awk '
     FILENAME ~ /src\/area[.]rs$/ {
-      if (/^impl /) arms = 0
-      if (/fn parsed\(/) arms = 1
+      if (/fn parsed\(/) inside = 1
+      if (/^    }$/) inside = arms = 0
+      if (inside && /match word /) arms = 1
       if (!arms) next
       line = $0
-      while (match(line, /"[a-z_]+"/)) {
+      while (match(line, /"[a-z0-9_]+"/)) {
         words = words " " substr(line, RSTART + 1, RLENGTH - 2)
         line = substr(line, RSTART + RLENGTH)
       }
@@ -232,7 +233,7 @@ lost=$(
       }
       next
     }
-    /^    #\[serde\(rename = "[a-z_.]+"\)\]/ {
+    /^    #\[serde\(rename = "/ {
       split($0, part, "\"")
       split(part[2], word, ".")
       file = FILENAME
