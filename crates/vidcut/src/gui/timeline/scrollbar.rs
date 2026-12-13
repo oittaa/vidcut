@@ -149,6 +149,45 @@ fn fetch_tile(
     })
 }
 
+fn thin_clips(inner: Rect, scale: &Scale, p: &Project, assets: &Assets) -> Vec<(Rect, Color32)> {
+    let hidden = Color32::TRANSPARENT;
+    let mut columns: Vec<Option<Color32>> = vec![None; inner.width().ceil() as usize];
+    let most = columns.len();
+    let column = |x: f32| (x - inner.left()).max(0.0) as usize;
+    for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
+        let clips = p.tracks.at(ti).clips;
+        for (at, k) in clips.placed().enumerate() {
+            let (x0, x1) = (scale.xf(k.start), scale.xf(k.end()));
+            let thin = x1 - x0 < 1.0;
+            let to = if thin { column(x0) + 1 } else { column(x1) };
+            let Some(own) = columns.get_mut(column(x0)..to.min(most)) else {
+                continue;
+            };
+            if own.iter().all(Option::is_some) || !clips.at(at).video {
+                continue;
+            }
+            let color = if thin {
+                clip_bar_color(clips.at(at), assets)
+            } else {
+                hidden
+            };
+            for c in own {
+                c.get_or_insert(color);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut x = inner.left();
+    for run in columns.chunk_by(|a, b| a == b) {
+        let from = pos2(x, inner.top());
+        x += run.len() as f32;
+        let to = pos2(x.min(inner.right()), inner.bottom());
+        let color = run[0].filter(|&c| c != hidden);
+        out.extend(color.map(|c| (Rect::from_min_max(from, to), c)));
+    }
+    out
+}
+
 fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64, assets: &Assets) {
     let inner = bar.shrink2(vec2(1.0, 2.0));
     if inner.height() < 4.0 {
@@ -161,16 +200,14 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
     );
     let tile_h = inner.height();
     for ti in p.tracks_of(TrackKind::Video) {
-        let track = p.tracks.at(ti);
-        for c in &track.clips {
-            if !c.video {
+        let clips = p.tracks.at(ti).clips;
+        for (at, k) in clips.placed().enumerate() {
+            let x0 = scale.xf(k.start).max(inner.left());
+            let x1 = scale.xf(k.end()).min(inner.right());
+            if x1 - x0 < 1.0 || !clips.at(at).video {
                 continue;
             }
-            let x0 = scale.xf(c.start).max(inner.left());
-            let x1 = scale.xf(c.end()).min(inner.right());
-            if x1 - x0 < 1.0 {
-                continue;
-            }
+            let c = clips.at(at);
             let rect = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
             let color = clip_bar_color(c, assets);
             painter.rect_filled(rect, CornerRadius::same(1), color);
@@ -197,6 +234,9 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
                 }
             }
         }
+    }
+    for (rect, color) in thin_clips(inner, &scale, p, assets) {
+        painter.rect_filled(rect, CornerRadius::ZERO, color);
     }
 }
 
