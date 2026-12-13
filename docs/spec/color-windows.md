@@ -330,6 +330,9 @@
       - A clear keeps the Frame mode keyframes.
     - The window values act on the place of the window before the track. A change of the window offsets it from the tracked path.
     - The track counts source frames, as the keyframes do. It stays on its content through trims, slips and splits.
+      - New subclip limits move the track and the keyframes of the window with the content.
+      - In a timeline at another frame rate, each frame takes the matrix of the picture that it shows. Between two of the old frames, a faster file gets a blend of the two matrices.
+      - A speed change keeps the track at its frames of the clip, as it keeps the keyframes.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size.
     - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.

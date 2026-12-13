@@ -458,6 +458,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: on a row that shows no control, a paste writes the control that the row showed at the copy. `automation.paste` with `param` picks the control.
   - vidcut: a point is on a frame. A point one frame before a paste and one frame after it keeps the line there ([todo](../todo/audio-page.md)).
   - vidcut: `automation.copy`, `automation.cut` and `automation.paste` do these edits. Each cut and each paste is one undo step.
+    - Into a timeline at another frame rate, the points go by time. `fps` gives the rate that they count at.
   - Trim > Nudge: , and . nudge by one frame. Shift+, and Shift+. nudge by five frames.
   - A nudge moves the range and its keyframes. It does not stop at a keyframe. A keyframe that the range gets to moves with it at the next nudge.
   - A nudge adds no keyframes to the line outside the range.
@@ -634,6 +635,13 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: with the layers shown, a paste on the Audio page layers, also with the mode off.
   - vidcut: `edit.raise` puts a clip on top, at its place or at `at`. With `keep_row`, the clip stays on its layer.
   - vidcut: `edit.delete` also deletes a clip on an upper layer.
+  - vidcut: `timeline.get` gives the upper layers of a track in `layers`, from the bottom up.
+  - vidcut: a raised clip keeps the automation under it.
+- **Rules that hold for every layer:**
+  - vidcut: a compound clip of a range takes the clips of all layers, and they stay layers inside it.
+  - vidcut: Decompose in Place brings back the layers of each inner track. They go on the layer of the compound clip and just above it.
+  - vidcut: Position Lock, relinking, the limits of a subclip and the delete of a timeline see the clips on all layers.
+  - vidcut: a timeline can't go into itself, also not through a clip on an upper layer.
 - **Flatten Audio Track Layers** (pp. 3756–3757):
   - Timeline > Flatten Audio Track Layers makes one layer of the layers. It cuts each lower clip at the edges of the clips above it.
   - The clip boundaries stay. Only the fades of the incoming clips stay.

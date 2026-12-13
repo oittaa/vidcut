@@ -19,8 +19,10 @@ use vidcut_core::editor::moved_to;
 use vidcut_core::model::AngleChoice;
 use vidcut_core::model::AngleStep;
 use vidcut_core::model::ApplyKeys;
+use vidcut_core::model::Copied;
 use vidcut_core::model::Format;
 use vidcut_core::model::Marks;
+use vidcut_core::model::TrackClip;
 use vidcut_core::request::GradeLevel;
 use vidcut_core::request::GuiPanel;
 use vidcut_core::request::OneOrMany;
@@ -30,6 +32,7 @@ use vidcut_core::request::ViewerMode;
 use vidcut_core::time::Keyword;
 use vidcut_core::time::TimeSpec;
 
+use super::clipboard::Held;
 use super::helpers::*;
 use super::player;
 use super::*;
@@ -2236,11 +2239,12 @@ impl Live {
         Ok(OneOrMany::Many(targets))
     }
 
-    pub(super) fn copied(&mut self) -> Option<Arc<CopiedClip>> {
-        let first = &self.clipboard.first()?.clip;
+    fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
+        let clips = clips.raw();
+        let first = &clips.first()?.clip;
         let p = self.project.as_ref()?.project();
         self.copies += 1;
-        let source = vidcut_core::ops::attributes::source(&self.clipboard);
+        let source = vidcut_core::ops::attributes::source(clips);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
             picked: vidcut_core::ops::attributes::picked_at_open(p, &source),
@@ -2291,26 +2295,27 @@ impl Live {
                 cues,
                 fps,
                 ..
-            } if clips.is_none() && cues.is_none() => {
-                *fps = fps.or(self.clipboard_fps);
-                if !self.clipboard.is_empty() {
-                    *clips = Some(self.clipboard.clone());
+            } if clips.is_none() && cues.is_none() => match &self.clipboard.held {
+                Held::Clips {
+                    clips: copied,
+                    compounds: used,
+                    ..
+                } => {
+                    (*clips, *fps) = copied.parts();
                     if compounds.is_empty() {
-                        *compounds = self.compound_clipboard.clone();
+                        compounds.clone_from(used);
                     }
-                } else if !self.cue_clipboard.is_empty() {
-                    *cues = Some(self.cue_clipboard.clone());
-                } else {
-                    return Err(Error::usage("the clipboard is empty"));
                 }
-            }
-            Request::ClipPasteAttributes { from, copied, .. }
-                if from.is_none() && copied.is_none() =>
-            {
-                if self.clipboard.is_empty() {
+                Held::Cues(copied) => (*cues, *fps) = copied.parts(),
+                _ => return Err(Error::usage("the clipboard is empty")),
+            },
+            Request::ClipPasteAttributes {
+                from, copied, fps, ..
+            } if from.is_none() && copied.is_none() => {
+                let Held::Clips { clips, .. } = &self.clipboard.held else {
                     return Err(Error::usage("the clipboard has no clip"));
-                }
-                *copied = Some(self.clipboard.clone());
+                };
+                (*copied, *fps) = clips.parts();
             }
             Request::GalleryApply {
                 clips,
@@ -2333,17 +2338,19 @@ impl Live {
             } if clips.is_none() => {
                 *clips = Some(self.color_targets(playhead)?);
             }
-            Request::KeyframesPaste { keyframes, .. } if keyframes.is_none() => {
-                if self.key_clipboard.is_empty() {
+            Request::KeyframesPaste { keyframes, fps, .. } if keyframes.is_none() => {
+                let Held::Keys(copied) = &self.clipboard.held else {
                     return Err(Error::usage("the clipboard has no keyframes"));
-                }
-                *keyframes = Some(self.key_clipboard.clone());
+                };
+                (*keyframes, *fps) = copied.parts();
             }
-            Request::AutomationPaste { automation, .. } if automation.is_none() => {
-                let Some((_, copied)) = &self.automation_clipboard else {
+            Request::AutomationPaste {
+                automation, fps, ..
+            } if automation.is_none() => {
+                let Held::Automation { line, .. } = &self.clipboard.held else {
                     return Err(Error::usage("the clipboard has no automation"));
                 };
-                *automation = Some(copied.clone());
+                (*automation, *fps) = line.parts();
             }
             Request::GalleryGrab {
                 album,
@@ -2356,28 +2363,29 @@ impl Live {
             {
                 *album = self.renderer.gui_state().and_then(|s| s.album);
             }
-            Request::GradePaste { settings, .. } if settings.is_none() => {
-                if self.node_clipboard.is_none() {
+            Request::GradePaste { settings, fps, .. } if settings.is_none() => {
+                let Some(copied) = &self.clipboard.node else {
                     return Err(Error::usage("the clipboard has no node"));
-                }
-                *settings = self.node_clipboard.clone();
+                };
+                (*settings, *fps) = copied.parts();
             }
             Request::GradeApply {
                 from: None,
                 prior: None,
                 grade,
+                fps,
                 ..
             } if grade.is_none() => {
-                if self.grade_clipboard.is_none() {
+                let Some(copied) = &self.clipboard.grade else {
                     return Err(Error::usage("the clipboard has no grade"));
-                }
-                *grade = self.grade_clipboard.clone();
+                };
+                (*grade, *fps) = copied.parts();
             }
             Request::GradeWindowPaste { settings, .. } if settings.is_none() => {
-                if self.window_clipboard.is_none() {
+                if self.clipboard.window.is_none() {
                     return Err(Error::usage("the clipboard has no window"));
                 }
-                *settings = self.window_clipboard.clone();
+                settings.clone_from(&self.clipboard.window);
             }
             Request::MarksClip { timeline, at, .. } if timeline.is_some() && at.is_none() => {
                 let shown = timeline.as_ref().and_then(|q| {
@@ -2511,23 +2519,16 @@ impl Live {
                 Request::EditCopy { .. }
                 | Request::EditCopyRanges { .. }
                 | Request::EditCut { .. } => {
-                    self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
-                    if let Ok(clips) = serde_json::from_value(r.result["clips"].clone()) {
-                        self.clipboard = clips;
-                        self.copied_clip = self.copied();
-                        self.compound_clipboard =
-                            serde_json::from_value(r.result["compounds"].clone())
-                                .unwrap_or_default();
-                        self.key_clipboard.clear();
-                        self.automation_clipboard = None;
-                        self.cue_clipboard.clear();
-                    } else if let Ok(cues) = serde_json::from_value(r.result["cues"].clone()) {
-                        self.cue_clipboard = cues;
-                        self.clipboard.clear();
-                        self.copied_clip = None;
-                        self.compound_clipboard.clear();
-                        self.key_clipboard.clear();
-                        self.automation_clipboard = None;
+                    if let Some(clips) = Copied::read(&r.result, "clips") {
+                        let shown = self.copied(&clips);
+                        let compounds = serde_json::from_value(r.result["compounds"].clone());
+                        self.clipboard.held = Held::Clips {
+                            clips,
+                            compounds: compounds.unwrap_or_default(),
+                            shown,
+                        };
+                    } else if let Some(cues) = Copied::read(&r.result, "cues") {
+                        self.clipboard.held = Held::Cues(cues);
                     }
                     if matches!(
                         request,
@@ -2553,36 +2554,29 @@ impl Live {
                     self.selection.ranges.clear();
                 }
                 Request::GradeCopy { .. } => {
-                    if let Ok(node) = serde_json::from_value(r.result["settings"].clone()) {
-                        self.node_clipboard = Some(node);
+                    if let Some(node) = Copied::read(&r.result, "settings") {
+                        self.clipboard.node = Some(node);
                     }
-                    if let Ok(grade) = serde_json::from_value(r.result["grade"].clone()) {
-                        self.grade_clipboard = Some(grade);
+                    if let Some(grade) = Copied::read(&r.result, "grade") {
+                        self.clipboard.grade = Some(grade);
                     }
                 }
                 Request::GradeWindowCopy { .. } => {
                     if let Ok(w) = serde_json::from_value(r.result["settings"].clone()) {
-                        self.window_clipboard = Some(w);
+                        self.clipboard.window = Some(w);
                     }
                 }
                 Request::KeyframesCopy { .. } | Request::KeyframesCut { .. } => {
-                    if let Ok(keys) = serde_json::from_value(r.result["keyframes"].clone()) {
-                        self.key_clipboard = keys;
-                        self.clipboard.clear();
-                        self.copied_clip = None;
-                        self.compound_clipboard.clear();
-                        self.cue_clipboard.clear();
-                        self.automation_clipboard = None;
+                    if let Some(keys) = Copied::read(&r.result, "keyframes") {
+                        self.clipboard.held = Held::Keys(keys);
                     }
                 }
                 Request::AutomationCopy { track, .. } | Request::AutomationCut { track, .. } => {
-                    if let Ok(copied) = serde_json::from_value(r.result["automation"].clone()) {
-                        self.automation_clipboard = Some((track.clone(), copied));
-                        self.clipboard.clear();
-                        self.copied_clip = None;
-                        self.compound_clipboard.clear();
-                        self.key_clipboard.clear();
-                        self.cue_clipboard.clear();
+                    if let Some(line) = Copied::read(&r.result, "automation") {
+                        self.clipboard.held = Held::Automation {
+                            track: track.clone(),
+                            line,
+                        };
                     }
                 }
                 Request::AutomationRecord { .. } if !r.dry_run => {

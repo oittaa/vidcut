@@ -30,11 +30,7 @@ pub(super) fn try_edit(
             Request::ProjectSet(set) => {
                 project_set(p, set, env)?;
                 if set.download && !dry_run {
-                    let ids: Vec<String> = p
-                        .tracks
-                        .iter()
-                        .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
-                        .collect();
+                    let ids: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
                     ready_retimes(env, p, &ids)?;
                     let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
                     let set = ops::UpscaleSet::default();
@@ -149,8 +145,8 @@ pub(super) fn try_edit(
             }
             Request::CompoundOpen { clip, compound } => match (clip, compound) {
                 (Some(clip), None) => {
-                    let id = resolve_clip(p, clip, playhead)?;
-                    if let Some(cid) = p.clip(&id).and_then(|c| c.compound.clone())
+                    let id = resolve_any_clip(p, clip, playhead)?;
+                    if let Some(cid) = p.any_clip(&id).and_then(|c| c.compound.clone())
                         && p.compound(&cid)
                             .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
                     {

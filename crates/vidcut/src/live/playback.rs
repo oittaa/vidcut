@@ -839,8 +839,7 @@ impl Live {
         self.make_masks(&mut p);
         for (id, picture) in &self.free_pictures {
             if let Some((t, c)) = p.find_clip(id) {
-                p.tracks.clip_mut(t, c).picture =
-                    (!picture.is_usual()).then(|| picture.clone().into());
+                p.tracks.clip_mut(t, c).picture = picture.clone().stored();
             }
         }
         if let Some((id, title)) = &self.title_preview

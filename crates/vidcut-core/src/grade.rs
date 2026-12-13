@@ -1,3 +1,7 @@
+use std::borrow::Cow;
+
+use crate::model::{Copied, SharedNode};
+use crate::time::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -1959,11 +1963,48 @@ pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
         .filter(|g| g.acts())
 }
 
-pub fn graded(p: &Project, c: &Clip) -> Option<(Option<Grade>, Option<Grade>)> {
+pub fn shared_part(s: &SharedNode, fps: Rational) -> Cow<'_, GradeNode> {
+    s.node.at(fps, None)
+}
+
+pub fn copied_shown<'a>(p: &Project, g: &'a Copied<Grade>, fps: Rational) -> Cow<'a, Grade> {
+    let mut g = g.at(fps, None);
+    if let Cow::Owned(g) = &mut g {
+        current(p, g, fps);
+    }
+    g
+}
+
+pub fn current(p: &Project, g: &mut Grade, fps: Rational) {
+    g.visit_nodes_mut(&mut |d| {
+        if d.shared.is_none() {
+            return;
+        }
+        let shared = (p.shared_nodes.iter()).find(|s| Some(s.number) == d.shared);
+        match shared.map(|s| shared_part(s, fps)) {
+            Some(s) if *s != d.shared_part() => d.take_shared(&s),
+            Some(_) => {}
+            None => d.shared = None,
+        }
+    });
+}
+
+pub fn side_shown<'a>(
+    p: &Project,
+    g: &'a ColorGroup,
+    side: GroupGrade,
+    fps: Rational,
+) -> Option<Cow<'a, Grade>> {
+    Some(copied_shown(p, g.grade(side)?, fps))
+}
+
+pub fn graded(p: &Project, c: &Clip, fps: Rational) -> Option<(Option<Grade>, Option<Grade>)> {
     let g = acting(p, c)?;
     let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-    let after = around(None, own, g.post.as_ref(), p.frame_size());
-    Some((g.pre.clone(), after))
+    let post = side_shown(p, g, GroupGrade::Post, fps);
+    let after = around(None, own, post.as_deref(), p.frame_size());
+    let pre = side_shown(p, g, GroupGrade::Pre, fps);
+    Some((pre.map(Cow::into_owned), after))
 }
 
 #[cfg(test)]

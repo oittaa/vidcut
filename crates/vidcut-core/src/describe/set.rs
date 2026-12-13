@@ -1089,10 +1089,9 @@ impl Words<'_> {
         let media = self.marker_media(&id);
         let clip_at = self.project.and_then(|pr| {
             pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
-                crate::ops::index::clip_marker_instances(pr, c)
-                    .into_iter()
-                    .find(|(k, _, _, _)| k.id == id)
-                    .map(|(_, tl_at, _, _)| tl_at)
+                crate::ops::clip_markers::placed(pr, c)
+                    .find(|(k, _)| k.id == id)
+                    .map(|(_, on)| on.start)
             })
         });
         let at = |pr: &Project, n: i64| match (media, clip_at) {

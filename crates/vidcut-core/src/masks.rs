@@ -117,3 +117,5 @@ pub fn value(map: &[f32], [x, y]: [f64; 2]) -> f32 {
     let bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
     top + (bottom - top) * ty
 }
+
+pub const MOST_STROKES: usize = 256;

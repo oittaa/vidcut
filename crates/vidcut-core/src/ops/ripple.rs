@@ -4,8 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::model::{Corrector, KeyInput, KeyOutput, Project, Qualifier};
-use crate::request::CopiedNode;
+use crate::model::{Copied, CopiedNode, Corrector, KeyInput, KeyOutput, Project, Qualifier};
 
 use super::grade::{self, GradeOf};
 
@@ -208,7 +207,7 @@ pub fn ripple(
     p: &mut Project,
     from: &GradeOf,
     n: u32,
-    before: &CopiedNode,
+    before: &Copied<CopiedNode>,
     to: &[GradeOf],
 ) -> Result<Vec<String>> {
     let timeline = |o: &GradeOf| matches!(o, GradeOf::Timeline);
@@ -217,8 +216,8 @@ pub fn ripple(
             "a ripple goes from a clip grade to clip grades",
         ));
     }
-    let now = json(&grade::copy(p, from, n)?)?;
-    let paths = changed(&json(before)?, &now);
+    let now = json(grade::copy(p, from, n)?.raw())?;
+    let paths = changed(&json(&*before.onto(p, grade::shown_file(p, from)))?, &now);
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -236,7 +235,7 @@ pub fn ripple(
         if g.corrector(n).is_none() || g.node(n).is_some_and(|d| d.locked) {
             continue;
         }
-        let mut v = json(&grade::copy(p, one, n)?)?;
+        let mut v = json(grade::copy(p, one, n)?.raw())?;
         let skip_effect = !effect_whole && effect_type(&v) != src_effect;
         for path in &paths {
             if skip_effect && part(path) == Some("effect") {
@@ -251,6 +250,7 @@ pub fn ripple(
         let settings: CopiedNode = serde_json::from_value(v).map_err(|e| {
             Error::invalid(format!("node {n} of {id} does not take the changes: {e}"))
         })?;
+        let settings = Copied::new(settings, p.fps());
         grade::paste(p, std::slice::from_ref(one), n, &settings)?;
         rippled.push(id.clone());
     }

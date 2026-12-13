@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::model::{
     Bus, Clip, ClipFilter, Compound, Format, Grade, GradeTool, Marker, Marks, Media, MediaInfo,
-    Project, SubtitleTrack, Timeline, TimelineSettings, TrackView, Transition, Vca,
+    Project, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
 use crate::ops;
 use crate::otio;
+use crate::renumber::Moved;
 use crate::request::{ImportMode, OneOrMany};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeSpec, rescale};
@@ -223,7 +224,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
-            crate::conform::keys(clip, |f| f + by, 1.0);
+            clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
             crate::conform::clip(p, clip, r);
@@ -272,6 +273,14 @@ pub(super) fn fit_frames(hi: i64, host_fps: Rational, own_fps: Rational) -> i64 
     f
 }
 
+fn with_new_marker_ids(p: &mut Project, markers: &[Marker]) -> Vec<Marker> {
+    let new = |k: &Marker| Marker {
+        id: p.alloc_marker_id(),
+        ..k.clone()
+    };
+    markers.iter().map(new).collect()
+}
+
 pub(super) fn register_imported_compound(
     p: &mut Project,
     c: &otio::ImportedClip,
@@ -293,6 +302,7 @@ pub(super) fn register_imported_compound(
         return id;
     }
     let id = p.alloc_compound_id();
+    let markers = with_new_marker_ids(p, ic.own.as_ref().map_or(&[], |own| &own.markers));
     let made = match &ic.own {
         Some(own) => Compound {
             id: id.clone(),
@@ -302,6 +312,7 @@ pub(super) fn register_imported_compound(
             },
             frames: own.frames.max(need),
             tracks: crate::model::Tracks::default(),
+            markers: markers.into(),
             kept_otio: Some(ic.stack.clone()),
             ..own.clone()
         },
@@ -427,7 +438,10 @@ impl<'a> Joined<'a> {
         }
         for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
             let mut versions = m.remote_versions.clone();
-            for g in versions.iter_mut().filter_map(|v| v.grade.as_mut()) {
+            for g in versions
+                .iter_mut()
+                .filter_map(|v| v.raw_mut().grade.as_mut())
+            {
                 joined.grade(g);
             }
             let x = p.media.get_mut(&joined.media[&m.id]).expect("joined");
@@ -484,7 +498,7 @@ impl<'a> Joined<'a> {
         }
         let mut g = self.from?.color_group(id)?.clone();
         g.id = p.alloc_color_group_id();
-        g.grades_mut().for_each(|g| self.grade(g));
+        g.grades_mut().for_each(|g| self.grade(g.raw_mut()));
         self.groups.insert(id.to_string(), g.id.clone());
         let made = g.id.clone();
         p.color_groups.push(g);
@@ -778,7 +792,7 @@ pub(super) fn place_imported(
     let mut taken: HashSet<String> = HashSet::new();
     if keep_ids {
         for t in &p.tracks {
-            taken.extend(t.clips.iter().map(|c| c.id.clone()));
+            taken.extend(t.every_clip().map(|c| c.id.clone()));
             taken.extend(t.transitions.iter().map(|x| x.id.clone()));
         }
     }
@@ -826,9 +840,8 @@ pub(super) fn place_imported(
             joined.clip(p, &mut clip);
         }
         let size = p.frame_size();
-        clip.picture = (clip.picture.take())
-            .and_then(|x| ops::picture::ungraded_usual(x.into_inner(), size))
-            .map(Into::into);
+        clip.picture =
+            (clip.picture.take()).and_then(|x| ops::picture::ungraded_usual(x.into_inner(), size));
         if !clip.takes_speed() {
             clip.speed = None;
         }
@@ -843,7 +856,7 @@ pub(super) fn place_imported(
         }
         clips.push(clip.id.clone());
         made.insert(c.key, (clip.id.clone(), &c.track));
-        put_imported(p, &c.track, c.layer, clip);
+        put_imported(p, &c.track, c, clip)?;
         placed.insert(&c.track);
     }
     for id in &placed {
@@ -1030,6 +1043,10 @@ pub(super) fn unpack_compound(
     inner.color_groups = std::mem::take(&mut p.color_groups);
     let ready = add_tracks(&mut inner, &t, Some(routes))
         .and_then(|()| place_imported(&mut inner, &t, 0, false, joined, warnings));
+    if !k.multicam {
+        let written = |id: &str| t.own && t.tracks.iter().any(|x| x.id == id);
+        ops::retain_tracks(&mut inner, |tr| tr.has_clips() || written(&tr.id));
+    }
     p.media = std::mem::take(&mut inner.media);
     p.compounds = std::mem::take(&mut inner.compounds);
     p.bins = std::mem::take(&mut inner.bins);
@@ -1038,13 +1055,10 @@ pub(super) fn unpack_compound(
     ready?;
     let children: Vec<String> = inner
         .tracks
-        .iter()
-        .flat_map(TrackView::every_clip)
+        .every_clip()
         .filter_map(|c| c.compound.clone())
         .collect();
-    let mut tracks = std::mem::take(&mut inner.tracks);
-    let written = |id: &str| t.own && t.tracks.iter().any(|x| x.id == id);
-    tracks.retain(|tr| k.multicam || written(&tr.id) || !tr.clips.is_empty());
+    let tracks = std::mem::take(&mut inner.tracks);
     let inner_end = crate::nesting::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
@@ -1095,8 +1109,7 @@ pub(super) fn fill_contents(
     let mut seen = HashSet::new();
     let pending: Vec<(String, String)> = p
         .tracks
-        .iter()
-        .flat_map(TrackView::every_clip)
+        .every_clip()
         .filter(|c| ids.contains(&c.id))
         .filter_map(|c| {
             let cid = c.compound.as_ref()?;
@@ -1351,7 +1364,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     }
     if mode == ImportMode::Replace {
         for track in 0..p.tracks.len() {
-            p.tracks.clips_mut(track).take();
+            p.tracks.track_mut(track).retain_clips(|_| false);
         }
         p.markers.clear();
         p.marks = Default::default();
@@ -1362,7 +1375,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
         let new = p.new_timeline(new_name, timeline_bin.to_string());
         p.add_timeline(new);
     }
-    let empty = p.tracks.iter().all(|t| t.clips.is_empty());
+    let empty = !p.tracks.has_clips();
     if empty {
         if p.settings.auto_format
             && let Some(v) = t
@@ -1459,8 +1472,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
 pub(super) fn compounds_among(p: &Project, ids: &[String]) -> Vec<String> {
     let all: HashSet<&str> = p
         .tracks
-        .iter()
-        .flat_map(|t| t.clips)
+        .every_clip()
         .filter(|c| c.compound.is_some())
         .map(|c| c.id.as_str())
         .collect();
@@ -1533,12 +1545,19 @@ pub(super) fn compound_media(
     Ok(())
 }
 
-pub(super) fn put_imported(p: &mut Project, track: &str, layer: usize, clip: Clip) {
+fn put_imported(p: &mut Project, track: &str, from: &otio::ImportedClip, clip: Clip) -> Result<()> {
+    if let Some(why) = crate::values::alone(&clip) {
+        let name = from.label();
+        return Err(Error::invalid(format!(
+            "clip {name:?} of the OTIO file: {why}"
+        )));
+    }
     let mut t = p.rows_mut(track).expect("made above");
-    while t.layers.len() < layer {
+    while t.layers.len() < from.layer {
         t.insert_layer(t.layers.len(), Vec::new());
     }
-    t.row(layer).push(clip);
+    t.row(from.layer).push(clip);
+    Ok(())
 }
 
 pub(super) struct Routes {

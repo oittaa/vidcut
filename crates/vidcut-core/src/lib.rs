@@ -64,6 +64,7 @@ pub mod reframe;
 pub mod registers;
 pub mod render;
 pub mod render_cache;
+pub mod renumber;
 pub mod request;
 pub mod retime;
 pub mod reverb;
@@ -91,6 +92,7 @@ pub mod transcript;
 pub mod transcripts;
 pub mod transitions;
 pub mod validate;
+mod values;
 pub mod voices;
 pub mod window_key;
 

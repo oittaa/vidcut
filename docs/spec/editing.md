@@ -178,6 +178,8 @@
 - **A Track 1 clip dropped onto another track:** it can only overwrite (p. 721). Track 1 closes up behind it.
 - **Higher-track clips:** they move freely, and leave gaps.
 - Moves between tracks: D25.
+- vidcut: a move that overwrites stops where the first of the linked clips comes to frame 0, as a nudge does.
+  - An insert at the timeline's start puts the clip at frame 0. A linked clip that would then start before frame 0 is cut there.
 - **On the Edit page, with Selection:** a dragged clip overwrites the clip it drops onto (p. 943).
   - A Track 1 clip dragged to Track 2 leaves a gap on Track 1. Its sound goes to A2.
   - A clip dragged past the end of Track 1 goes to the drop point. The gaps stay.
@@ -558,6 +560,7 @@
   - A slide keeps the media of a clip. It makes the clip before it longer as it makes the clip after it shorter (p. 731).
     - On a side with a gap, the gap changes in place of a clip.
     - The slide stops one frame short of an earlier clip that does not touch it. It stops at the timeline's start.
+    - vidcut: the linked clips that start earlier with the slide count too. The first one at frame 0 stops it.
     - A slide right stops in the same way at a later clip.
     - A clip with a gap on both sides also slides. Each gap changes by the amount of the slide, and the other clips do not change.
   - In Slide, L slides the clip right and J slides it left. The clip keeps its source frames.
@@ -826,6 +829,7 @@
   - It also takes 0, which freezes the frame under the playhead.
   - It gives the whole clip one speed. The speed keyframes of the clip go.
   - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
+  - vidcut: a new speed starts from the source that the clip played. Forward, it starts at the start of that source. Backward, it starts at its end.
   - vidcut: each edit of the speed works on the picture and its linked clips as one piece.
     - The linked clips take the speed of the picture. Thus the sound of a J/L cut stays in sync.
     - A linked title or still takes no speed, and it keeps its length. A later clip that moves over its end cuts it.

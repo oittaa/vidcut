@@ -375,13 +375,15 @@ impl Reader<'_> {
 
     fn own(&mut self, item: &Value) -> Option<Clip> {
         let written = item["metadata"][VIDCUT].get("clip")?;
-        match Clip::deserialize(written) {
+        let read = (Clip::deserialize(written).map_err(|e| e.to_string()))
+            .and_then(|c| values::alone(&c).map_or(Ok(c), Err));
+        match read {
             Ok(c) => Some(c),
-            Err(e) => {
+            Err(why) => {
                 warn(
                     &mut self.warnings,
                     &format!(
-                        "{}: what vidcut wrote on it couldn't be read ({e}); read as another \
+                        "{}: what vidcut wrote on it couldn't be read ({why}); read as another \
                          editor's clip",
                         item["name"].as_str().unwrap_or("a clip")
                     ),
@@ -598,7 +600,7 @@ fn changed_speed(c: &mut Clip, pace: &Pace, len: i64) {
     c.duration = len;
     paced(c, pace, c.is_block());
     let by = c.content_at(c.start) - origin;
-    crate::conform::keys(c, |f| f + by, 1.0);
+    c.renumber(&Moved(by));
 }
 
 fn turned(c: &mut Clip, on: bool) {

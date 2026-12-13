@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::edited::{self, Held};
 use crate::shared::SharedVec;
 use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale};
 
@@ -605,7 +606,7 @@ impl Timeline {
     }
 
     pub fn has_clips(&self) -> bool {
-        self.tracks.iter().any(|t| !t.clips.is_empty())
+        self.tracks.has_clips()
     }
 }
 
@@ -1216,6 +1217,12 @@ impl Project {
         self.checked_out_compound().and_then(|id| self.compound(id))
     }
 
+    pub fn open_name(&self) -> &str {
+        let compound = self.open_compound().map(|k| k.name.as_str());
+        let timeline = || self.timeline().map(|t| t.name.as_str());
+        compound.or_else(timeline).unwrap_or("Timeline")
+    }
+
     pub fn compound(&self, id: &str) -> Option<&Compound> {
         (self.compounds.iter())
             .chain(self.nested.iter())
@@ -1376,8 +1383,7 @@ impl Project {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.tracks.iter().any(|t| !t.clips.is_empty())
-            || self.subtitles.iter().any(|t| !t.cues.is_empty())
+        self.tracks.has_clips() || self.subtitles.iter().any(|t| !t.cues.is_empty())
     }
 
     pub fn is_fresh_sheet(&self) -> bool {
@@ -1590,6 +1596,26 @@ impl Project {
 
     pub fn fps(&self) -> Rational {
         self.format().fps
+    }
+
+    pub fn sets(&self) -> impl Iterator<Item = (&Tracks, Rational)> {
+        edited::tracks(self).map(|(held, tracks)| (tracks, edited::rate(self, held)))
+    }
+
+    pub fn change_clips(
+        &mut self,
+        pick: impl Fn(&Clip, Rational) -> bool,
+        mut change: impl FnMut(&mut Clip, Rational),
+    ) {
+        let picked: Vec<(Held, Rational)> = (edited::tracks(self))
+            .map(|(held, tracks)| (held, tracks, edited::rate(self, held)))
+            .filter(|(_, tracks, fps)| tracks.every_clip().any(|c| pick(c, *fps)))
+            .map(|(held, _, fps)| (held, fps))
+            .collect();
+        for (held, fps) in picked {
+            let tracks = edited::tracks_mut(self, held);
+            tracks.each_clip(|c| pick(c, fps), |c| change(c, fps));
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -1931,27 +1957,10 @@ impl Project {
     }
 
     pub fn is_compound_used(&self, compound_id: &str) -> bool {
-        let open_tl = self.checked_out_timeline();
-        let open_k = self.checked_out_compound();
-        let holds = |ts: &Tracks| {
-            ts.iter()
-                .flat_map(|t| t.every_clip())
-                .any(|c| c.compound_refs().any(|k| k == compound_id))
-        };
         self.compound_path
             .iter()
             .any(|oc| oc.compound == compound_id)
-            || holds(&self.tracks)
-            || self
-                .timelines
-                .iter()
-                .filter(|t| Some(t.id.as_str()) != open_tl)
-                .any(|t| holds(&t.tracks))
-            || self
-                .compounds
-                .iter()
-                .filter(|k| k.id != compound_id && Some(k.id.as_str()) != open_k)
-                .any(|k| holds(&k.tracks))
+            || edited::tracks(self).any(|(_, ts)| ts.compounds_held().any(|k| k == compound_id))
     }
 
     pub fn find_clip(&self, id: &str) -> Option<(usize, usize)> {
@@ -2098,12 +2107,7 @@ impl Project {
         self.markers
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
-            .chain(
-                self.tracks
-                    .iter()
-                    .flat_map(|t| t.every_clip())
-                    .flat_map(|c| &c.markers),
-            )
+            .chain((self.tracks.every_clip()).flat_map(|c| &c.markers))
             .find(|k| k.id == id)
     }
 

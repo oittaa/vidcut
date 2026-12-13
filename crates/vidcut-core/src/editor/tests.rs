@@ -28,7 +28,7 @@ fn a_marker_that_only_moved_changes_only_its_time() {
 
 #[test]
 fn project_change_diffs_marker_and_still_and_round_trips() {
-    use crate::model::{ColorGroup, GradeNode, Project, Settings, SharedNode, Still, StillSource};
+    use crate::model::{ColorGroup, Copied, Grab, GradeNode, Project, Settings, SharedNode, Still};
 
     let mut base = Project::new(Settings::default());
     let tl = base.new_timeline("T1".into(), String::new());
@@ -38,26 +38,19 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         album: "a1".into(),
         clip: "c1".into(),
         timeline: "t1".into(),
-        frame: 0,
         track: 1,
         shot: 1,
-        layers: 1,
-        source: StillSource {
-            first: 0,
-            last: 24,
-            at: 0,
-            origin: 0.0,
-        },
-        grade: None,
-        timeline_grade: None,
+        grab: Copied::new(Grab::default(), base.fps()),
         label: "look".into(),
         picture: "s1.exr".into(),
-        timeline_mode: false,
         imported: false,
     });
     base.shared_nodes.push(SharedNode {
         number: 1,
-        node: GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]).shared_part(),
+        node: Copied::new(
+            GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]).shared_part(),
+            base.fps(),
+        ),
     });
     base.color_groups.push(ColorGroup {
         id: "cg1".into(),
@@ -715,11 +708,11 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 
     send_req(
         &mut f,
@@ -728,7 +721,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     )
     .unwrap();
     assert!(f.editor.project().media("m1").is_none());
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 }
 
 #[test]

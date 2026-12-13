@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{Clip, Project, TrackKind, TrackView};
 use crate::pace::Pace;
 use crate::time::Rational;
 
@@ -894,7 +894,7 @@ pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Video)
-        .flat_map(|t| t.clips);
+        .flat_map(TrackView::every_clip);
     let (mut long, mut short) = (Vec::new(), Vec::new());
     for c in clips {
         match shot(c, boring, jump) {

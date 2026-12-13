@@ -1,3 +1,4 @@
+mod clipboard;
 mod dispatch;
 mod drops;
 mod export;
@@ -25,7 +26,7 @@ use handle::{
 pub use handle::{Handle, start};
 use helpers::*;
 pub(crate) use helpers::{render_cache, runs_long};
-pub use jobs::{JobInfo, JobOutput, JobPlan, JobState};
+pub use jobs::{JobDetails, JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
 pub use player::MakeOutput;
 use player::Player;
@@ -131,17 +132,8 @@ struct Live {
     title_preview: Option<(String, Title)>,
     selection: Selection,
     pool: PoolView,
-    clipboard: Vec<vidcut_core::model::TrackClip>,
-    copied_clip: Option<Arc<snapshot::CopiedClip>>,
+    clipboard: clipboard::Clipboard,
     copies: u64,
-    compound_clipboard: Vec<vidcut_core::model::Compound>,
-    key_clipboard: Vec<vidcut_core::request::CopiedKey>,
-    automation_clipboard: Option<(String, vidcut_core::automation::CopiedLine)>,
-    node_clipboard: Option<vidcut_core::request::CopiedNode>,
-    grade_clipboard: Option<vidcut_core::model::Grade>,
-    window_clipboard: Option<vidcut_core::model::GradeWindow>,
-    cue_clipboard: Vec<vidcut_core::model::TrackCue>,
-    clipboard_fps: Option<vidcut_core::time::Rational>,
     log: VecDeque<LogEntry>,
     log_seq: u64,
     notices: Arc<VecDeque<Notice>>,
@@ -1036,14 +1028,14 @@ impl Live {
             tape: self.tape.clone(),
             selection: self.selection.clone(),
             pool: self.pool.clone(),
-            clipboard: self.clipboard.len(),
-            copied_clip: self.copied_clip.clone(),
-            key_clipboard: self.key_clipboard.len(),
-            automation_clipboard: (self.automation_clipboard.as_ref())
+            clipboard: self.clipboard.clips(),
+            copied_clip: self.clipboard.shown(),
+            key_clipboard: self.clipboard.keys(),
+            automation_clipboard: (self.clipboard.automation())
                 .map(|(t, c)| (t.clone(), c.param, c.params())),
-            node_clipboard: self.node_clipboard.is_some(),
-            grade_clipboard: self.grade_clipboard.is_some(),
-            window_clipboard: (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),
+            node_clipboard: self.clipboard.node.is_some(),
+            grade_clipboard: self.clipboard.grade.is_some(),
+            window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
             notices: self.notices.clone(),
             thumbs: self.thumbs.clone(),
             missing: self.missing.clone(),

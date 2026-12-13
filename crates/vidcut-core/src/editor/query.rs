@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::analysis::{self, SilenceSettings};
 use crate::error::{Error, Result};
-use crate::model::{Clip, Marks, Media, Project, TrackKind};
+use crate::model::{Clip, Clips, Marks, Media, Project, TrackKind};
 use crate::ops::{self};
 use crate::otio;
 use crate::request::{Detect, Request};
@@ -38,7 +38,7 @@ pub fn query(
             "rev": p.rev,
             "settings": p.settings,
             "media": p.pool_media().count(),
-            "clips": p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+            "clips": p.tracks.every_clip().count(),
             "tracks": p.tracks.iter().map(|t| &t.head.id).collect::<Vec<_>>(),
             "duration": p.end(),
             "duration_tc": tc(p.end()),
@@ -140,7 +140,8 @@ pub fn query(
             let items: Vec<Value> = p
                 .tracks
                 .iter()
-                .filter_map(|t| Some((t, t.clips.get(t.clip_at(at)?)?)))
+                .flat_map(|t| t.rows().map(move |row| (t, row)))
+                .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
                     let mut v = clip_json(p, c, p.media(&c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
@@ -168,12 +169,16 @@ pub fn query(
         } => {
             let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
             let copied = ops::automation::copy(p, track, *param, &pick)?;
-            json!({ "track": track, "automation": copied })
+            let mut out = copied.reply("automation");
+            out["track"] = json!(track);
+            out
         }
         Request::KeyframesCopy { clip, keys } => {
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
-            json!({ "clip": id, "keyframes": ops::keyframes::copy(p, &id, &picks)? })
+            let mut out = ops::keyframes::copy(p, &id, &picks)?.reply("keyframes");
+            out["clip"] = json!(id);
+            out
         }
         Request::TimelineEditPoints {} => {
             let points = p
@@ -192,7 +197,7 @@ pub fn query(
                 .iter()
                 .map(|t| {
                     let mut v = json!({
-                        "id": t.id, "kind": t.kind, "clips": t.clips.len(),
+                        "id": t.id, "kind": t.kind, "clips": t.clip_count(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
                         "volume_db": t.volume_db, "sync_lock": t.sync_lock,
                         "auto_select": t.auto_select,
@@ -258,7 +263,7 @@ pub fn query(
         Request::GradeCopy { target, node } => match node {
             Some(n) => {
                 let of = target_of(p, target, playhead)?;
-                json!({ "settings": ops::grade::copy(p, &of, *n)? })
+                ops::grade::copy(p, &of, *n)?.reply("settings")
             }
             None => {
                 let r = match (&target.clip, target.timeline, target.layer, target.group) {
@@ -270,7 +275,9 @@ pub fn query(
                     }
                 };
                 let id = resolve_clip(p, r, playhead)?;
-                json!({ "clip": id, "grade": ops::grade::copy_whole(p, &id)? })
+                let mut out = ops::grade::copy_whole(p, &id)?.reply("grade");
+                out["clip"] = json!(id);
+                out
             }
         },
         Request::GradeWindowCopy {
@@ -355,7 +362,7 @@ pub fn query(
                 p.tracks
                     .iter()
                     .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
                     .filter(|(_, c)| c.start < b && c.end() > a)
                     .filter_map(|(t, c)| {
                         let title = c.title.as_ref()?;
@@ -387,7 +394,7 @@ pub fn query(
                 p.tracks
                     .iter()
                     .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
                     .filter(|(_, c)| c.start < b && c.end() > a)
                     .filter_map(|(t, c)| {
                         let g = c.generator.as_ref()?;
@@ -710,14 +717,13 @@ pub fn query(
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == *clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-            let rows: Vec<Value> = ops::index::clip_marker_instances(p, c)
-                .into_iter()
-                .filter(|(k, _, _, _)| color.as_deref().is_none_or(|want| k.color == want))
-                .map(|(k, tl_at, tl_dur, _)| {
+            let rows: Vec<Value> = ops::clip_markers::placed(p, c)
+                .filter(|(k, _)| color.as_deref().is_none_or(|want| k.color == want))
+                .map(|(k, on)| {
                     let mut v = serde_json::to_value(k).unwrap_or_default();
-                    v["at_tc"] = json!(tc(tl_at));
-                    v["timeline_at"] = json!(tl_at);
-                    v["timeline_duration"] = json!(tl_dur);
+                    v["at_tc"] = json!(tc(on.start));
+                    v["timeline_at"] = json!(on.start);
+                    v["timeline_duration"] = json!(on.end - on.start);
                     v
                 })
                 .collect();
@@ -875,7 +881,7 @@ pub fn query(
                 }
                 (None, None, Some(cues)) => {
                     let ids = resolve_cues(src, &cues.to_vec(), at)?;
-                    json!({ "cues": ops::subtitles::copy_cues(src, &ids)?, "fps": src.fps() })
+                    ops::subtitles::copy_cues(src, &ids)?.reply("cues")
                 }
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
@@ -1610,6 +1616,15 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             let mut v = json!({ "id": t.id, "kind": t.kind, "locked": t.locked, "muted": t.muted });
             v["items"] = Value::Array(items);
+            if !t.layers.is_empty() {
+                let shown = |c: &&Clip| c.end() > a && c.start < b;
+                let layer = |row: Clips<'_>| -> Vec<Value> {
+                    (row.iter().filter(shown))
+                        .map(|c| clip_json(p, c, p.media(&c.media), &t.id))
+                        .collect()
+                };
+                v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());
+            }
             if t.solo {
                 v["solo"] = json!(true);
             }

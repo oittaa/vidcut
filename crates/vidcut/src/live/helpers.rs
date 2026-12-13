@@ -308,12 +308,10 @@ pub(super) fn clip_follows_any(
                 .is_some_and(|g| grade_follows_any(g, targets))
     });
     let group = vidcut_core::grade::acting(p, c).is_some_and(|g| {
-        g.pre
-            .as_ref()
-            .is_some_and(|gr| grade_follows_any(gr, targets))
-            || g.post
-                .as_ref()
-                .is_some_and(|gr| grade_follows_any(gr, targets))
+        [&g.pre, &g.post]
+            .into_iter()
+            .flatten()
+            .any(|g| grade_follows_any(g.raw(), targets))
     });
     own || group
 }
@@ -513,11 +511,9 @@ pub(super) fn patch_preview_plan(
     let mut saved_pictures = Vec::with_capacity(free_pictures.len());
     for (id, picture) in free_pictures {
         if let Some((ti, ci)) = base.prepared.find_clip(id) {
-            let next = (!picture.is_usual()).then(|| {
-                let mut pic = picture.clone();
-                sanitize_picture_masks(&mut pic);
-                pic.into()
-            });
+            let mut pic = picture.clone();
+            sanitize_picture_masks(&mut pic);
+            let next = pic.stored();
             let prev = std::mem::replace(&mut base.prepared.tracks.clip_mut(ti, ci).picture, next);
             saved_pictures.push((ti, ci, prev));
         }

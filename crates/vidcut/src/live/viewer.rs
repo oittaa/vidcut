@@ -1827,14 +1827,14 @@ impl Live {
             "guides": self.guides,
             "scopes": self.scopes,
             "two_up": self.renderer.two_up(),
-            "clipboard": self.clipboard.len(),
-            "keyframe_clipboard": self.key_clipboard.len(),
-            "automation_clipboard": (self.automation_clipboard.as_ref())
+            "clipboard": self.clipboard.clips(),
+            "keyframe_clipboard": self.clipboard.keys(),
+            "automation_clipboard": (self.clipboard.automation())
                 .map(|(t, c)| json!({ "track": t, "param": c.param, "params": c.params() })),
-            "node_clipboard": self.node_clipboard.is_some(),
-            "grade_clipboard": self.grade_clipboard.is_some(),
-            "window_clipboard": (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),
-            "cue_clipboard": self.cue_clipboard.len(),
+            "node_clipboard": self.clipboard.node.is_some(),
+            "grade_clipboard": self.clipboard.grade.is_some(),
+            "window_clipboard": (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
+            "cue_clipboard": self.clipboard.cues(),
             "preview": self.preview_error.as_deref().map_or(json!(true), |e| json!(e)),
         })
     }

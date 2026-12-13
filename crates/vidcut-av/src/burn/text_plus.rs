@@ -13,6 +13,7 @@ use vidcut_core::model::{
     TitlePart,
 };
 
+use super::near::near;
 use super::text_plus_image::{
     PictureBuffer, blur_alpha, brush_picture, clip_picture, file_stamp, sample_picture,
 };
@@ -1246,15 +1247,18 @@ fn reach(shapes: &[Shape], pad: f64, size: (f64, f64)) -> Reach<'_> {
 }
 
 fn alphas(path: &[zeno::Command], [x0, y0, x1, y1]: [u32; 4], s: Option<zeno::Stroke>) -> Vec<u8> {
-    let mut mask = zeno::Mask::new(path);
-    mask.format(zeno::Format::Alpha)
+    let mut drawn = Vec::new();
+    let style = s.map_or(zeno::Style::Fill(zeno::Fill::NonZero), zeno::Style::Stroke);
+    zeno::apply(path, style, None, &mut drawn);
+    let shift = zeno::Vector::new(-(x0 as f32), -(y0 as f32));
+    let drawn = transformed(&drawn, |p| p + shift);
+    let size = [x1 - x0, y1 - y0];
+    zeno::Mask::new(&near(&drawn, size))
+        .format(zeno::Format::Alpha)
         .origin(zeno::Origin::TopLeft)
-        .offset(zeno::Vector::new(-(x0 as f32), -(y0 as f32)))
-        .size(x1 - x0, y1 - y0);
-    if let Some(s) = s {
-        mask.style(s);
-    }
-    mask.render().0
+        .size(size[0], size[1])
+        .render()
+        .0
 }
 
 fn tinted(

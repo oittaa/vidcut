@@ -944,23 +944,8 @@ fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) 
     for k in &mut p.nested {
         each_tracks_follow_mut(&mut k.tracks, &mut f);
     }
-    for cg in &mut p.color_groups {
-        if let Some(g) = cg.pre.as_mut() {
-            each_grade_follow_mut(g, &mut f);
-        }
-        if let Some(g) = cg.post.as_mut() {
-            each_grade_follow_mut(g, &mut f);
-        }
-        if let Some(vs) = cg.versions.as_mut() {
-            for v in &mut vs.list {
-                if let Some(g) = v.pre.as_mut() {
-                    each_grade_follow_mut(g, &mut f);
-                }
-                if let Some(g) = v.post.as_mut() {
-                    each_grade_follow_mut(g, &mut f);
-                }
-            }
-        }
+    for g in p.color_groups.iter_mut().flat_map(|g| g.grades_mut()) {
+        each_grade_follow_mut(g.raw_mut(), &mut f);
     }
 }
 
@@ -1610,7 +1595,7 @@ mod tests {
             .iter()
             .find(|x| x.id == gid)
             .unwrap();
-        let node = cg.pre.as_ref().unwrap().node(1).unwrap().windows[2]
+        let node = cg.pre.as_ref().unwrap().raw().node(1).unwrap().windows[2]
             .follow
             .as_ref()
             .unwrap()

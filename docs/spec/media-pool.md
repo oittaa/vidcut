@@ -105,7 +105,7 @@
     - The manual says that media lock the frame rate (pp. 141, 364). They do not.
     - With no timeline, they change again.
   - A timeline with its own settings changes its frame rate and drop-frame only while it has no clips. Its start timecode keeps its label.
-    - Its markers, subtitles and In/Out marks keep their time.
+    - Its markers, subtitles, In/Out marks and the keyframes of its timeline grade keep their time.
   - A compound clip made in a timeline at another rate is converted by time where it goes. Pasted clips are too.
   - File > Import > Timeline makes a new timeline, named after the file, in the open bin, and opens it. A name that a timeline has is refused.
     - The Import window has the timeline's name. vidcut also offers Append, Replace, As a Compound Clip and Media Only.
@@ -430,6 +430,7 @@
   - Its clips are red on the timeline (pp. 509, 530), and the viewer shows Media Offline.
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
+  - vidcut: a file is refused when a clip on any timeline uses a picture, a sound or frames that the file does not have. The message names the clip and its timeline.
   - The new file can have the same name as the old one. All pictures and sound then come from the new file.
   - vidcut checks each file that it finds (deviation X1).
 - **Mattes** (pp. 373–375, 3421):

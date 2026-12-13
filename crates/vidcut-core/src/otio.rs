@@ -16,7 +16,9 @@ use crate::otio_json::{
     EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
     schema, stack_id,
 };
-use crate::time::Rational;
+use crate::renumber::Moved;
+use crate::time::{MOST_FRAMES, Rational, near};
+use crate::values;
 
 mod clip;
 pub mod generators;
@@ -850,7 +852,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         |t| t.id.clone(),
     );
     let mut grade = p.timeline_grade().cloned();
-    grade.iter_mut().for_each(|g| g.map_key_frames(|f| f - a));
+    grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
     let timeline = Timeline {
         id: id.clone(),
         name: name.to_string(),
@@ -1086,7 +1088,8 @@ fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
 }
 
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
-    let own: Option<Compound> = read_json(&item["metadata"][VIDCUT]["compound"]);
+    let own = read_json(&item["metadata"][VIDCUT]["compound"])
+        .filter(|k: &Compound| values::compound(k).is_empty());
     let fps = (own.as_ref().map(|k| k.fps))
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
@@ -1367,17 +1370,42 @@ fn frames(value: f64, rate: f64, fps: Rational) -> i64 {
 }
 
 fn exact_frames(value: f64, rate: f64, fps: Rational) -> f64 {
-    match rational(rate) {
+    within_sums(match rational(rate) {
         Ok(r) if r == fps => value,
         _ => value * fps.as_f64() / rate,
+    })
+}
+
+fn within_sums(frames: f64) -> f64 {
+    let past = 2.0 * MOST_FRAMES as f64;
+    frames.clamp(-past, past)
+}
+
+fn check_near(clips: &[ImportedClip], markers: &[Marker], start_tc: i64) -> Result<()> {
+    let far = |what: String| {
+        Error::invalid(format!(
+            "{what} is past the limit of {MOST_FRAMES} frames in this OTIO file"
+        ))
+    };
+    near(start_tc).map_err(|_| far("the start timecode".into()))?;
+    for k in markers {
+        (near(k.at).and(near(k.at.saturating_add(k.duration))))
+            .map_err(|_| far(format!("marker {:?}", k.name)))?;
     }
+    for c in clips {
+        for at in [c.clip.start, c.clip.source_in] {
+            (near(at).and(near(at.saturating_add(c.clip.duration))))
+                .map_err(|_| far(format!("the time of clip {:?} on {}", c.label(), c.track)))?;
+        }
+    }
+    Ok(())
 }
 
 fn exact_between(from: (f64, f64), to: (f64, f64), fps: Rational) -> f64 {
     if from.1 == to.1 {
         exact_frames(to.0 - from.0, to.1, fps)
     } else {
-        (to.0 / to.1 - from.0 / from.1) * fps.as_f64()
+        within_sums((to.0 / to.1 - from.0 / from.1) * fps.as_f64())
     }
 }
 
@@ -2022,6 +2050,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             }
             p
         });
+    check_near(&clips, &markers, start_tc)?;
     Ok(Imported {
         name: tl["name"].as_str().unwrap_or("").to_string(),
         fps,

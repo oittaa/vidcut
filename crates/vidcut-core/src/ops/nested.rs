@@ -47,11 +47,8 @@ pub fn offline(p: &mut Project, ids: &[String]) {
         .map(|t| (t.id.clone(), t.name.clone()))
         .collect();
     let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(id));
-    let held = |tracks: &Tracks| tracks.iter().flat_map(|t| t.clips).any(gone);
-    let any = held(&p.tracks)
-        || p.timelines.iter().any(|t| held(&t.tracks))
-        || p.compounds.iter().any(|k| held(&k.tracks));
-    if !any {
+    let held = |tracks: &Tracks| tracks.compounds_held().any(|id| names.contains_key(id));
+    if !crate::edited::tracks(p).any(|(_, t)| held(t)) {
         return;
     }
     p.check_in();

@@ -1,17 +1,17 @@
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use vidcut_core::model::PluginFormat;
-use vidcut_core::plugins::{PluginInfo, PluginParamInfo, encode_base64};
+use vidcut_core::plugins::PluginInfo;
 
-use super::au::{self, AuInstance};
-use super::clap::{self, ClapInstance};
+use super::instance::{Changes, Facts, Instance, Settings, Setup};
 use super::native_ui::NativeEditor;
-use super::vst3::{self, Vst3Instance};
+use super::{EditorPoll, au, clap, vst3};
 use crate::error::{Error, Result};
 
 pub const SCAN_FLAG: &str = "--internal-plugin-scan";
@@ -20,20 +20,21 @@ pub const HOST_FLAG: &str = "--internal-plugin-host";
 const SCAN_TIMEOUT: Duration = Duration::from_secs(15);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const WINDOW_LOOK: Duration = Duration::from_millis(100);
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(200);
 const MAX_FRAME_BYTES: usize = 64 << 20;
 
 const TAG_OPEN: u8 = 1;
-const TAG_SET_PARAMS: u8 = 2;
-const TAG_GET_PARAMS: u8 = 3;
-const TAG_SET_STATE: u8 = 4;
-const TAG_GET_STATE: u8 = 5;
-const TAG_RESET: u8 = 6;
-const TAG_PROCESS: u8 = 7;
-const TAG_OPEN_EDITOR: u8 = 8;
-const TAG_CLOSE_EDITOR: u8 = 9;
-const TAG_POLL_EDITOR: u8 = 10;
-const TAG_QUIT: u8 = 11;
+const TAG_APPLY: u8 = 2;
+const TAG_VALUES: u8 = 3;
+const TAG_STATE: u8 = 4;
+const TAG_RESET: u8 = 5;
+const TAG_PROCESS: u8 = 6;
+const TAG_OPEN_EDITOR: u8 = 7;
+const TAG_CLOSE_EDITOR: u8 = 8;
+const TAG_POLL_EDITOR: u8 = 9;
+const TAG_QUIT: u8 = 10;
+const TAG_FACTS: u8 = 11;
 const TAG_ERROR: u8 = 255;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,21 +45,7 @@ struct OpenReq {
     sample_rate: f64,
     channels: u16,
     max_block: usize,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct OpenedInfo {
-    pub(crate) params: Vec<PluginParamInfo>,
-    pub(crate) latency_samples: u32,
-    pub(crate) tail_samples: u32,
-    pub(crate) has_editor: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct EditorPoll {
-    pub(crate) open: bool,
-    pub(crate) edits: Vec<(u32, f64, String)>,
-    pub(crate) state: Option<String>,
+    settings: Settings,
 }
 
 fn write_frame(w: &mut impl Write, tag: u8, payload: &[u8]) -> std::io::Result<()> {
@@ -124,138 +111,6 @@ fn decode_samples(bytes: &[u8]) -> Option<(u16, Vec<f32>)> {
         samples.push(f32::from_le_bytes(*chunk));
     }
     Some((channels, samples))
-}
-
-pub(crate) enum LocalPlugin {
-    Vst3(Box<Vst3Instance>),
-    Clap(Box<ClapInstance>),
-    Au(Box<AuInstance>),
-}
-
-impl LocalPlugin {
-    pub(crate) fn open(
-        format: PluginFormat,
-        path: &Path,
-        id: &str,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        match format {
-            PluginFormat::Vst3 => Ok(Self::Vst3(Box::new(Vst3Instance::open(
-                path,
-                id,
-                sample_rate,
-                channels,
-                max_block,
-            )?))),
-            PluginFormat::Clap => Ok(Self::Clap(Box::new(ClapInstance::open(
-                path,
-                id,
-                sample_rate,
-                channels,
-                max_block,
-            )?))),
-            PluginFormat::Au => Ok(Self::Au(Box::new(AuInstance::open(
-                id,
-                sample_rate,
-                channels,
-                max_block,
-            )?))),
-        }
-    }
-
-    pub(crate) fn opened_info(&self) -> OpenedInfo {
-        match self {
-            Self::Vst3(v) => OpenedInfo {
-                params: v.parameters(),
-                latency_samples: v.latency_samples(),
-                tail_samples: v.tail_samples(),
-                has_editor: v.has_editor(),
-            },
-            Self::Clap(c) => OpenedInfo {
-                params: c.parameters(),
-                latency_samples: c.latency_samples(),
-                tail_samples: c.tail_samples(),
-                has_editor: c.has_editor(),
-            },
-            Self::Au(a) => OpenedInfo {
-                params: a.parameters(),
-                latency_samples: a.latency_samples(),
-                tail_samples: a.tail_samples(),
-                has_editor: false,
-            },
-        }
-    }
-
-    pub(crate) fn set_param(&mut self, id: u32, value: f64) -> String {
-        match self {
-            Self::Vst3(v) => v.set_param(id, value),
-            Self::Clap(c) => c.set_param(id, value),
-            Self::Au(a) => a.set_param(id, value),
-        }
-    }
-
-    pub(crate) fn param_values(&self) -> Vec<(u32, f64, String)> {
-        match self {
-            Self::Vst3(v) => v.param_values(),
-            Self::Clap(c) => c.param_values(),
-            Self::Au(a) => a.param_values(),
-        }
-    }
-
-    pub(crate) fn set_state(&mut self, bytes: &[u8]) {
-        match self {
-            Self::Vst3(v) => v.set_state(bytes),
-            Self::Clap(c) => c.set_state(bytes),
-            Self::Au(a) => a.set_state(bytes),
-        }
-    }
-
-    pub(crate) fn get_state(&self) -> Vec<u8> {
-        match self {
-            Self::Vst3(v) => v.get_state(),
-            Self::Clap(c) => c.get_state(),
-            Self::Au(a) => a.get_state(),
-        }
-    }
-
-    pub(crate) fn reset(&mut self) {
-        match self {
-            Self::Vst3(v) => v.reset(),
-            Self::Clap(c) => c.reset(),
-            Self::Au(a) => a.reset(),
-        }
-    }
-
-    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
-        match self {
-            Self::Vst3(v) => v.process(interleaved),
-            Self::Clap(c) => c.process(interleaved),
-            Self::Au(a) => a.process(interleaved),
-        }
-    }
-
-    fn open_editor(&self, title: &str) -> std::result::Result<NativeEditor, String> {
-        match self {
-            Self::Vst3(v) => {
-                let view = v
-                    .create_view()
-                    .ok_or_else(|| "plugin has no native editor view".to_string())?;
-                NativeEditor::open_vst3(view, title)
-            }
-            Self::Clap(_) | Self::Au(_) => {
-                Err("native editor view is not supported for this format yet".into())
-            }
-        }
-    }
-
-    fn take_editor_edits(&mut self) -> (Vec<(u32, f64, String)>, bool) {
-        match self {
-            Self::Vst3(v) => v.take_editor_edits(),
-            Self::Clap(_) | Self::Au(_) => (Vec::new(), false),
-        }
-    }
 }
 
 #[cfg(unix)]
@@ -374,23 +229,22 @@ pub fn run_host_worker() -> Result<()> {
                     }
                     Ok(None) | Err(_) => {
                         let _ = tx.send(None);
-                        break;
+                        std::thread::sleep(CALL_TIMEOUT);
+                        std::process::exit(1);
                     }
                 }
             }
         })
         .map_err(|e| Error::Invalid(format!("starting plugin worker reader: {e}")))?;
 
-    let mut plugin: Option<LocalPlugin> = None;
-    let mut editor: Option<NativeEditor> = None;
-
+    let mut host = Host::default();
     loop {
-        if let Some(ed) = editor.as_mut()
+        if let Some(ed) = host.editor.as_mut()
             && !ed.pump()
         {
-            editor = None;
+            host.editor = None;
         }
-        let msg = if editor.is_some() {
+        let msg = if host.editor.is_some() {
             match rx.recv_timeout(Duration::from_millis(16)) {
                 Ok(m) => m,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -402,139 +256,94 @@ pub fn run_host_worker() -> Result<()> {
         let Some((tag, payload)) = msg else {
             break;
         };
-        let reply: std::result::Result<(u8, Vec<u8>), String> = match tag {
-            TAG_OPEN => serde_json::from_slice::<OpenReq>(&payload)
-                .map_err(|e| e.to_string())
-                .and_then(|req| {
-                    editor = None;
-                    let inst = LocalPlugin::open(
-                        req.format,
-                        &req.path,
-                        &req.id,
-                        req.sample_rate,
-                        req.channels,
-                        req.max_block,
-                    )
-                    .map_err(|e| e.to_string())?;
-                    let info = inst.opened_info();
-                    plugin = Some(inst);
-                    serde_json::to_vec(&info)
-                        .map(|b| (TAG_OPEN, b))
-                        .map_err(|e| e.to_string())
-                }),
-            TAG_SET_PARAMS => match plugin.as_mut() {
-                Some(p) => serde_json::from_slice::<Vec<(u32, f64)>>(&payload)
-                    .map_err(|e| e.to_string())
-                    .and_then(|pairs| {
-                        let updated: Vec<(u32, f64, String)> = pairs
-                            .into_iter()
-                            .map(|(id, v)| {
-                                let disp = p.set_param(id, v);
-                                (id, v, disp)
-                            })
-                            .collect();
-                        serde_json::to_vec(&updated)
-                            .map(|b| (TAG_SET_PARAMS, b))
-                            .map_err(|e| e.to_string())
-                    }),
-                None => Err("plugin not open".into()),
-            },
-            TAG_GET_PARAMS => match plugin.as_ref() {
-                Some(p) => serde_json::to_vec(&p.param_values())
-                    .map(|b| (TAG_GET_PARAMS, b))
-                    .map_err(|e| e.to_string()),
-                None => Err("plugin not open".into()),
-            },
-            TAG_SET_STATE => match plugin.as_mut() {
-                Some(p) => {
-                    p.set_state(&payload);
-                    Ok((TAG_SET_STATE, Vec::new()))
-                }
-                None => Err("plugin not open".into()),
-            },
-            TAG_GET_STATE => match plugin.as_ref() {
-                Some(p) => Ok((TAG_GET_STATE, p.get_state())),
-                None => Err("plugin not open".into()),
-            },
-            TAG_RESET => match plugin.as_mut() {
-                Some(p) => {
-                    p.reset();
-                    Ok((TAG_RESET, Vec::new()))
-                }
-                None => Err("plugin not open".into()),
-            },
-            TAG_PROCESS => match plugin.as_mut() {
-                Some(p) => match decode_samples(&payload) {
-                    Some((_ch, mut samples)) => {
-                        p.process(&mut samples);
-                        let mut out = Vec::with_capacity(samples.len() * 4);
-                        for s in samples {
-                            out.extend_from_slice(&s.to_le_bytes());
-                        }
-                        Ok((TAG_PROCESS, out))
-                    }
-                    None => Err("malformed audio block".into()),
-                },
-                None => Err("plugin not open".into()),
-            },
-            TAG_OPEN_EDITOR => match plugin.as_ref() {
-                Some(p) => {
-                    let title = String::from_utf8_lossy(&payload).into_owned();
-                    editor = None;
-                    match p.open_editor(&title) {
-                        Ok(ed) => {
-                            editor = Some(ed);
-                            Ok((TAG_OPEN_EDITOR, Vec::new()))
-                        }
-                        Err(e) => Err(e),
-                    }
-                }
-                None => Err("plugin not open".into()),
-            },
-            TAG_CLOSE_EDITOR => {
-                editor = None;
-                Ok((TAG_CLOSE_EDITOR, Vec::new()))
-            }
-            TAG_POLL_EDITOR => match plugin.as_mut() {
-                Some(p) => {
-                    if let Some(ed) = editor.as_mut()
-                        && !ed.pump()
-                    {
-                        editor = None;
-                    }
-                    let (edits, restarted) = p.take_editor_edits();
-                    let state = if !edits.is_empty() || restarted {
-                        let raw = p.get_state();
-                        (!raw.is_empty()).then(|| encode_base64(&raw))
-                    } else {
-                        None
-                    };
-                    let poll = EditorPoll {
-                        open: editor.is_some(),
-                        edits,
-                        state,
-                    };
-                    serde_json::to_vec(&poll)
-                        .map(|b| (TAG_POLL_EDITOR, b))
-                        .map_err(|e| e.to_string())
-                }
-                None => Err("plugin not open".into()),
-            },
-            TAG_QUIT => {
-                let _ = write_frame(&mut writer, TAG_QUIT, &[]);
-                break;
-            }
-            other => Err(format!("unknown plugin worker command {other}")),
-        };
-        let write_ok = match reply {
-            Ok((rtag, data)) => write_frame(&mut writer, rtag, &data),
+        if tag == TAG_QUIT {
+            break;
+        }
+        let reply = host.answer(tag, &payload);
+        let facts = (host.plugin.as_mut())
+            .and_then(Instance::new_facts)
+            .map(serde_json::to_vec);
+        let sent = match facts {
+            Some(Ok(facts)) => write_frame(&mut writer, TAG_FACTS, &facts),
+            _ => Ok(()),
+        }
+        .and_then(|()| match reply {
+            Ok(data) => write_frame(&mut writer, tag, &data),
             Err(msg) => write_frame(&mut writer, TAG_ERROR, msg.as_bytes()),
-        };
-        if write_ok.is_err() {
+        });
+        if sent.is_err() {
             break;
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct Host {
+    editor: Option<NativeEditor>,
+    plugin: Option<Instance>,
+}
+
+impl Host {
+    fn answer(&mut self, tag: u8, payload: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        let text = |e: Error| e.to_string();
+        if tag == TAG_OPEN {
+            let req: OpenReq = serde_json::from_slice(payload).map_err(|e| e.to_string())?;
+            let setup = Setup {
+                rate: req.sample_rate,
+                channels: usize::from(req.channels),
+                max_block: req.max_block,
+            };
+            let plugin = Instance::open(req.format, &req.path, &req.id, setup, &req.settings);
+            self.plugin = Some(plugin.map_err(text)?);
+            return Ok(Vec::new());
+        }
+        let Some(plugin) = self.plugin.as_mut() else {
+            return Err("plugin not open".into());
+        };
+        match tag {
+            TAG_APPLY => {
+                let settings: Settings =
+                    serde_json::from_slice(payload).map_err(|e| e.to_string())?;
+                let values = plugin.apply(&settings).map_err(text)?;
+                serde_json::to_vec(&values).map_err(|e| e.to_string())
+            }
+            TAG_VALUES => serde_json::to_vec(&plugin.values()).map_err(|e| e.to_string()),
+            TAG_STATE => Ok(plugin.state()),
+            TAG_RESET => plugin.clear().map(|()| Vec::new()).map_err(text),
+            TAG_PROCESS => {
+                let Some((_ch, mut samples)) = decode_samples(payload) else {
+                    return Err("malformed audio block".into());
+                };
+                plugin.process(&mut samples).map_err(text)?;
+                Ok(samples.iter().flat_map(|s| s.to_le_bytes()).collect())
+            }
+            TAG_OPEN_EDITOR => {
+                self.editor = None;
+                self.editor = Some(plugin.open_editor(&String::from_utf8_lossy(payload))?);
+                Ok(Vec::new())
+            }
+            TAG_CLOSE_EDITOR => {
+                self.editor = None;
+                Ok(Vec::new())
+            }
+            TAG_POLL_EDITOR => {
+                if let Some(ed) = self.editor.as_mut()
+                    && !ed.pump()
+                {
+                    self.editor = None;
+                }
+                let Changes { edits, state } = plugin.changes().map_err(text)?;
+                serde_json::to_vec(&EditorPoll {
+                    open: self.editor.is_some(),
+                    edits,
+                    state,
+                })
+                .map_err(|e| e.to_string())
+            }
+            other => Err(format!("unknown plugin worker command {other}")),
+        }
+    }
 }
 
 pub(crate) fn worker_exe() -> Option<PathBuf> {
@@ -657,24 +466,35 @@ fn recv_reply(
     rx: &mpsc::Receiver<RpcReply>,
     expected_tag: u8,
     timeout: Duration,
+    window: Option<&AtomicBool>,
+    facts: &mut Facts,
 ) -> std::result::Result<Vec<u8>, (String, bool)> {
-    match rx.recv_timeout(timeout) {
-        Ok(Ok((rtag, data))) => {
-            if rtag == TAG_ERROR {
+    let mut since = Instant::now();
+    loop {
+        let left = timeout.saturating_sub(since.elapsed());
+        match rx.recv_timeout(left.min(WINDOW_LOOK)) {
+            Ok(Ok((TAG_FACTS, data))) => {
+                *facts = serde_json::from_slice(&data).map_err(|e| (e.to_string(), true))?;
+            }
+            Ok(Ok((TAG_ERROR, data))) => {
                 return Err((String::from_utf8_lossy(&data).into_owned(), false));
             }
-            if rtag != expected_tag {
-                return Err((format!("unexpected plugin reply tag {rtag}"), true));
+            Ok(Ok((tag, data))) if tag == expected_tag => return Ok(data),
+            Ok(Ok((tag, _))) => return Err((format!("unexpected plugin reply tag {tag}"), true)),
+            Ok(Err(msg)) => return Err((msg, true)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(("plugin host exited unexpectedly".into(), true));
             }
-            Ok(data)
-        }
-        Ok(Err(msg)) => Err((msg, true)),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err((
-            format!("plugin host timed out after {} ms", timeout.as_millis()),
-            true,
-        )),
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err(("plugin host exited unexpectedly".into(), true))
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if window.is_some_and(|open| open.load(Ordering::Relaxed)) {
+                    since = Instant::now();
+                } else if since.elapsed() >= timeout {
+                    return Err((
+                        format!("plugin host timed out after {} ms", timeout.as_millis()),
+                        true,
+                    ));
+                }
+            }
         }
     }
 }
@@ -685,7 +505,8 @@ pub(crate) struct RemotePlugin {
     resp_rx: mpsc::Receiver<RpcReply>,
     io_thread: Option<std::thread::JoinHandle<()>>,
     channels: u16,
-    info: OpenedInfo,
+    facts: Facts,
+    window: Option<Arc<AtomicBool>>,
 }
 
 impl RemotePlugin {
@@ -696,6 +517,7 @@ impl RemotePlugin {
         sample_rate: f64,
         channels: u16,
         max_block: usize,
+        settings: Settings,
     ) -> std::result::Result<Self, String> {
         let exe =
             worker_exe().ok_or_else(|| "vidcut plugin worker binary not found".to_string())?;
@@ -732,19 +554,14 @@ impl RemotePlugin {
                         let _ = resp_tx.send(Err(format!("plugin host crashed during write: {e}")));
                         break;
                     }
-                    match read_frame(&mut reader) {
-                        Ok(Some(frame)) => {
-                            if resp_tx.send(Ok(frame)).is_err() {
-                                break;
-                            }
-                        }
-                        Ok(None) => {
-                            let _ = resp_tx.send(Err("plugin host exited unexpectedly".into()));
-                            break;
-                        }
-                        Err(e) => {
-                            let _ =
-                                resp_tx.send(Err(format!("plugin host crashed during read: {e}")));
+                    loop {
+                        let frame = match read_frame(&mut reader) {
+                            Ok(Some(frame)) => Ok(frame),
+                            Ok(None) => Err("plugin host exited unexpectedly".into()),
+                            Err(e) => Err(format!("plugin host crashed during read: {e}")),
+                        };
+                        let facts = matches!(frame, Ok((TAG_FACTS, _)));
+                        if resp_tx.send(frame).is_err() || !facts {
                             break;
                         }
                     }
@@ -757,12 +574,8 @@ impl RemotePlugin {
             resp_rx,
             io_thread: Some(io_thread),
             channels,
-            info: OpenedInfo {
-                params: Vec::new(),
-                latency_samples: 0,
-                tail_samples: 0,
-                has_editor: false,
-            },
+            facts: Facts::default(),
+            window: None,
         };
         let req = OpenReq {
             format,
@@ -771,15 +584,15 @@ impl RemotePlugin {
             sample_rate,
             channels,
             max_block,
+            settings,
         };
         let payload = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
-        let reply = remote.call_timeout(TAG_OPEN, &payload, OPEN_TIMEOUT)?;
-        remote.info = serde_json::from_slice(&reply).map_err(|e| e.to_string())?;
+        remote.call_timeout(TAG_OPEN, &payload, OPEN_TIMEOUT)?;
         Ok(remote)
     }
 
-    pub(crate) fn info(&self) -> &OpenedInfo {
-        &self.info
+    pub(crate) fn facts(&self) -> &Facts {
+        &self.facts
     }
 
     pub(crate) fn is_dead(&self) -> bool {
@@ -805,7 +618,8 @@ impl RemotePlugin {
             self.kill_now();
             return Err("plugin host busy or closed".into());
         }
-        match recv_reply(&self.resp_rx, tag, timeout) {
+        let window = self.window.as_deref();
+        match recv_reply(&self.resp_rx, tag, timeout, window, &mut self.facts) {
             Ok(data) => Ok(data),
             Err((msg, fatal)) => {
                 if fatal {
@@ -820,27 +634,22 @@ impl RemotePlugin {
         self.call_timeout(tag, payload, CALL_TIMEOUT)
     }
 
-    pub(crate) fn set_params(
+    pub(crate) fn apply(
         &mut self,
-        pairs: &[(u32, f64)],
+        settings: &Settings,
     ) -> std::result::Result<Vec<(u32, f64, String)>, String> {
-        let payload = serde_json::to_vec(pairs).map_err(|e| e.to_string())?;
-        let reply = self.call(TAG_SET_PARAMS, &payload)?;
+        let payload = serde_json::to_vec(settings).map_err(|e| e.to_string())?;
+        let reply = self.call(TAG_APPLY, &payload)?;
         serde_json::from_slice(&reply).map_err(|e| e.to_string())
     }
 
-    pub(crate) fn get_params(&mut self) -> std::result::Result<Vec<(u32, f64, String)>, String> {
-        let reply = self.call(TAG_GET_PARAMS, &[])?;
+    pub(crate) fn values(&mut self) -> std::result::Result<Vec<(u32, f64, String)>, String> {
+        let reply = self.call(TAG_VALUES, &[])?;
         serde_json::from_slice(&reply).map_err(|e| e.to_string())
     }
 
-    pub(crate) fn set_state(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
-        let _ = self.call(TAG_SET_STATE, bytes)?;
-        Ok(())
-    }
-
-    pub(crate) fn get_state(&mut self) -> std::result::Result<Vec<u8>, String> {
-        self.call(TAG_GET_STATE, &[])
+    pub(crate) fn state(&mut self) -> std::result::Result<Vec<u8>, String> {
+        self.call(TAG_STATE, &[])
     }
 
     pub(crate) fn reset(&mut self) -> std::result::Result<(), String> {
@@ -864,19 +673,32 @@ impl RemotePlugin {
         Ok(())
     }
 
-    pub(crate) fn open_editor(&mut self, title: &str) -> std::result::Result<(), String> {
-        let _ = self.call(TAG_OPEN_EDITOR, title.as_bytes())?;
-        Ok(())
+    pub(crate) fn open_editor(
+        &mut self,
+        title: &str,
+        window: Arc<AtomicBool>,
+    ) -> std::result::Result<(), String> {
+        self.window = Some(window);
+        let opened = self.call(TAG_OPEN_EDITOR, title.as_bytes());
+        if opened.is_err() {
+            self.window = None;
+        }
+        opened.map(|_| ())
     }
 
     pub(crate) fn close_editor(&mut self) -> std::result::Result<(), String> {
-        let _ = self.call(TAG_CLOSE_EDITOR, &[])?;
-        Ok(())
+        let closed = self.call(TAG_CLOSE_EDITOR, &[]);
+        self.window = None;
+        closed.map(|_| ())
     }
 
     pub(crate) fn poll_editor(&mut self) -> std::result::Result<EditorPoll, String> {
         let reply = self.call(TAG_POLL_EDITOR, &[])?;
-        serde_json::from_slice(&reply).map_err(|e| e.to_string())
+        let poll: EditorPoll = serde_json::from_slice(&reply).map_err(|e| e.to_string())?;
+        if !poll.open {
+            self.window = None;
+        }
+        Ok(poll)
     }
 }
 
@@ -910,7 +732,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        TAG_ERROR, TAG_PROCESS, decode_samples, encode_samples, read_frame, recv_reply, write_frame,
+        Facts, TAG_ERROR, TAG_PROCESS, decode_samples, encode_samples, read_frame, recv_reply,
+        write_frame,
     };
 
     #[test]
@@ -935,24 +758,27 @@ mod tests {
     #[test]
     fn recv_reply_distinguishes_plugin_error_from_fatal_timeout() {
         let (tx, rx) = mpsc::channel();
+        let recv = || {
+            recv_reply(
+                &rx,
+                TAG_PROCESS,
+                Duration::ZERO,
+                None,
+                &mut Facts::default(),
+            )
+        };
         tx.send(Ok((TAG_PROCESS, b"ok".to_vec()))).unwrap();
-        assert_eq!(
-            recv_reply(&rx, TAG_PROCESS, Duration::ZERO),
-            Ok(b"ok".to_vec())
-        );
+        assert_eq!(recv(), Ok(b"ok".to_vec()));
 
         tx.send(Ok((TAG_ERROR, b"no hwnd".to_vec()))).unwrap();
-        assert_eq!(
-            recv_reply(&rx, TAG_PROCESS, Duration::ZERO),
-            Err(("no hwnd".into(), false))
-        );
+        assert_eq!(recv(), Err(("no hwnd".into(), false)));
 
-        let err = recv_reply(&rx, TAG_PROCESS, Duration::ZERO).unwrap_err();
+        let err = recv().unwrap_err();
         assert!(err.1);
         assert!(err.0.contains("timed out"));
 
         drop(tx);
-        let closed = recv_reply(&rx, TAG_PROCESS, Duration::ZERO).unwrap_err();
+        let closed = recv().unwrap_err();
         assert!(closed.1);
         assert!(closed.0.contains("exited unexpectedly"));
     }

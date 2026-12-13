@@ -1,8 +1,7 @@
-use super::{
-    Edge, Source, check_source, keys_by, lead_sound, locate, take_out, trim_across, trim_one,
-};
+use super::{Edge, Source, check_source, lead_sound, locate, take_out, trim_across, trim_one};
 use crate::error::{Error, Result};
 use crate::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
+use crate::renumber::Moved;
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
@@ -89,7 +88,7 @@ fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio>
     }
 }
 
-fn streamed(p: &Project, x: &Clip) -> Result<()> {
+pub(super) fn streamed(p: &Project, x: &Clip) -> Result<()> {
     let (Some(a), Some(m)) = (&x.audio, p.media(&x.media)) else {
         return Ok(());
     };
@@ -321,17 +320,23 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     };
     let ripple = takes.ripple;
     let by = new.source_in - c.source_in;
+    let opened = super::attributes::opening(p, &c);
     new.put(&mut c);
+    super::grade_versions::kept(p, &mut c);
     if !c.video {
         c.audio = sound_of(p, &c, c.audio.clone());
     }
-    keys_by(&mut c, by);
+    c.renumber(&Moved(by));
+    let moved = super::attributes::opening(p, &c) - opened;
+    if let Some(k) = c.picture.as_mut().and_then(|x| x.composition.as_mut()) {
+        k.start += moved;
+    }
     c.takes = Some(takes);
     *p.tracks.clip_mut(ti, ci) = c;
     follow(p, id, &offsets)?;
     for (s, _) in &offsets {
         let (ti, ci) = locate(p, s)?;
-        keys_by(&mut p.tracks.clip_mut(ti, ci), by);
+        p.tracks.clip_mut(ti, ci).renumber(&Moved(by));
     }
     resize(p, id, len, ripple)
 }
@@ -444,7 +449,7 @@ pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
     }
 }
 
-pub fn problem(p: &Project, c: &Clip) -> Option<String> {
+pub(crate) fn list_problem(c: &Clip) -> Option<String> {
     let takes = c.takes.as_ref()?;
     if !(1..=takes.list.len()).contains(&takes.current) {
         return Some(format!(
@@ -462,24 +467,28 @@ pub fn problem(p: &Project, c: &Clip) -> Option<String> {
                 return Some(format!("{}: take {n} is in use and has frames", c.id));
             }
             (None, false) => return Some(format!("{}: take {n} has no frames", c.id)),
-            (Some(s), false) => {
-                if let Err(e) = fits(p, c, s) {
-                    return Some(format!("{}: take {n}: {e}", c.id));
-                }
-            }
-            (None, true) => {}
+            (Some(_), false) | (None, true) => {}
         }
     }
     None
 }
 
+pub fn problem(p: &Project, c: &Clip) -> Option<String> {
+    list_problem(c).or_else(|| {
+        let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
+        let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));
+        (sources.map(|(n, s)| (n, fits(p, c, s))))
+            .find_map(|(n, r)| Some(format!("{}: take {n}: {}", c.id, r.err()?)))
+    })
+}
+
 pub fn kept(p: &mut Project, warnings: &mut Vec<String>) {
-    let bad: Vec<(String, String)> = (p.tracks.iter().flat_map(|t| t.clips))
+    let bad: Vec<(String, String)> = (p.tracks.every_clip())
         .filter_map(|c| problem(p, c).map(|e| (c.id.clone(), e)))
         .collect();
     for (id, e) in bad {
-        if let Ok((ti, ci)) = locate(p, &id) {
-            p.tracks.clip_mut(ti, ci).takes = None;
+        if let Some(at) = p.tracks.find(&id) {
+            p.tracks.edit(at).takes = None;
             warnings.push(format!("{id}: its other takes were dropped: {e}"));
         }
     }

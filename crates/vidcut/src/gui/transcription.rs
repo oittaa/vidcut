@@ -442,11 +442,7 @@ fn differences(entry: &Value, at: impl Fn(u64) -> Option<usize>) -> Vec<Differen
 }
 
 fn holes(p: &Project) -> Vec<(i64, i64)> {
-    let mut spans: Vec<(i64, i64)> = p
-        .tracks
-        .iter()
-        .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
-        .collect();
+    let mut spans: Vec<(i64, i64)> = p.tracks.every_clip().map(|c| (c.start, c.end())).collect();
     spans.sort_unstable();
     let mut out = Vec::new();
     let mut reach: Option<i64> = None;
@@ -788,7 +784,7 @@ impl Workspace {
         if self.snap.viewer == ViewerMode::Timeline {
             let mut clips: Vec<(i64, String)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
-            for c in p.tracks.iter().flat_map(|t| t.clips) {
+            for c in p.tracks.low_clips() {
                 if c.audio.is_none() || c.is_block() || p.pooled(&c.media).is_none() {
                     continue;
                 }

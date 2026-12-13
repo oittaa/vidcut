@@ -114,9 +114,7 @@ pub fn synced(p: &mut Project) {
 }
 
 pub fn lowered(p: &Project) -> Option<Project> {
-    let uses = |tracks: &Tracks| {
-        (tracks.iter().flat_map(|t| t.clips)).any(|c| c.compound_refs().any(|id| is_nested(p, id)))
-    };
+    let uses = |tracks: &Tracks| tracks.compounds_held().any(|id| is_nested(p, id));
     if !uses(&p.tracks) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
         return None;
     }
@@ -141,7 +139,7 @@ pub fn plays_track(k: &Compound, c: &Clip, t: TrackView<'_>) -> bool {
 
 pub fn kept(whole: &Tracks, kind: TrackKind) -> Tracks {
     let mut out = whole.clone();
-    out.retain(|t| t.kind == kind && !t.clips.is_empty());
+    out.retain(|t| t.kind == kind && t.has_clips());
     out
 }
 

@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
+use crate::model::Copied;
 use crate::model::Project;
 use crate::ops::{self};
 use crate::request::Request;
@@ -643,12 +644,13 @@ pub(super) fn try_edit(
                 target,
                 node,
                 settings,
+                fps,
             } => {
                 let of = targets_of(p, target, playhead)?;
                 let settings = settings
-                    .as_ref()
+                    .clone()
                     .ok_or_else(|| Error::usage("give `settings`: the clipboard has no node"))?;
-                ops::grade::paste(p, &of, *node, settings)?;
+                ops::grade::paste(p, &of, *node, &Copied::sent(settings, *fps, p))?;
                 Value::Null
             }
             Request::GradeShare { target, node } => {
@@ -677,6 +679,7 @@ pub(super) fn try_edit(
                 layer,
                 node,
                 before,
+                fps,
                 clips,
                 group,
             } => {
@@ -693,7 +696,8 @@ pub(super) fn try_edit(
                 };
                 let from = GradeOf::Clip(from_id, layer);
                 let to: Vec<GradeOf> = ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect();
-                json!({ "clips": ops::ripple::ripple(p, &from, *node, before, &to)? })
+                let before = Copied::sent(before.clone(), *fps, p);
+                json!({ "clips": ops::ripple::ripple(p, &from, *node, &before, &to)? })
             }
             Request::GradeAppendNode {
                 clip,
@@ -714,10 +718,12 @@ pub(super) fn try_edit(
                 from,
                 prior,
                 grade,
+                fps,
                 clips,
                 level,
                 exact,
             } => {
+                let grade = grade.clone().map(|g| Copied::sent(g, *fps, p));
                 let at =
                     || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
                 if *exact {
@@ -726,15 +732,14 @@ pub(super) fn try_edit(
                             "give `grade` with `exact`, not `from` or `prior`",
                         ));
                     }
-                    let g = grade
-                        .as_ref()
-                        .ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
+                    let g = grade.ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
                     match level {
                         crate::request::GradeLevel::Timeline => {
                             if clips.is_some() {
                                 return Err(Error::usage("give `clips` or `timeline`, not both"));
                             }
-                            ops::grade::store(p, &ops::grade::GradeOf::Timeline, g)?;
+                            let g = g.onto(p, None);
+                            ops::grade::store(p, &ops::grade::GradeOf::Timeline, &g)?;
                             return Ok(json!({ "clips": [] }));
                         }
                         l if l.group().is_some() => {
@@ -743,8 +748,9 @@ pub(super) fn try_edit(
                                 Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
                                 None => vec![ops::gallery::graded_clip(p, at()?)?],
                             };
+                            let g = g.onto(p, None);
                             for of in ops::color_groups::grades_of(p, &to, side)? {
-                                ops::grade::store(p, &of, g)?;
+                                ops::grade::store(p, &of, &g)?;
                             }
                             return Ok(json!({ "clips": to }));
                         }
@@ -754,7 +760,8 @@ pub(super) fn try_edit(
                                 None => vec![ops::gallery::graded_clip(p, at()?)?],
                             };
                             for clip in &to {
-                                ops::grade::put_whole(p, clip, g.clone())?;
+                                let g = g.onto(p, ops::grade::file_of(p, clip));
+                                ops::grade::put_whole(p, clip, g.into_owned())?;
                             }
                             return Ok(json!({ "clips": to }));
                         }
@@ -781,7 +788,7 @@ pub(super) fn try_edit(
                         let id = resolve_clip(p, r, playhead)?;
                         ops::grade::copy_whole(p, &id)?
                     }
-                    (None, None, Some(g)) => g.clone(),
+                    (None, None, Some(g)) => g,
                     (None, None, None) => {
                         return Err(Error::usage(
                             "give `from`, `prior` or `grade`: the clipboard has no grade",

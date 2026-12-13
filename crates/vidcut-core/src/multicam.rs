@@ -12,7 +12,9 @@ use crate::model::{
     GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind,
 };
+use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
+use crate::pace::per_frame;
 use crate::sources::Sources;
 use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
@@ -122,10 +124,15 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
+fn marked(p: &Project, m: &Media, k: &Marker) -> Option<Range<i64>> {
+    let per = per_frame(m, p.settings.fps, p.settings.fps);
+    (k.at < p.clip_frames(m)).then(|| in_whole_file(per, file_frames(p, m), k))
+}
+
 fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
     m.markers
         .iter()
-        .map(|k| p.on_rate(m, (k.at, k.at), p.settings.fps).0.0)
+        .filter_map(|k| Some(marked(p, m, k)?.start))
         .filter(|at| part.contains(at))
         .min()
         .unwrap_or(part.start)
@@ -657,14 +664,14 @@ fn clip_name(p: &Project, name: Option<&str>) -> String {
 fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
     m.markers
         .iter()
-        .map(|k| {
-            let ((at, end), _) = p.on_rate(m, (k.at, k.at + k.duration.max(1)), p.settings.fps);
-            Marker {
+        .filter_map(|k| {
+            let on = marked(p, m, k)?;
+            Some(Marker {
                 id: p.alloc_marker_id(),
-                at,
-                duration: (end - at).max(1),
+                at: on.start,
+                duration: on.end - on.start,
                 ..k.clone()
-            }
+            })
         })
         .collect()
 }
@@ -2341,14 +2348,14 @@ mod tests {
             .unwrap()
             .to_string();
         let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
-        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (1, 2));
+        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
         let r = crate::conform::Rates::new(
             Rational::new(24, 1).unwrap(),
             Rational::new(48, 1).unwrap(),
         )
         .unwrap();
         crate::conform::clip(ed.project(), &mut clip, r);
-        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 4));
+        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (4, 4));
     }
 
     #[test]

@@ -51,8 +51,7 @@ impl TimelinesUi {
 }
 
 fn has_clips(p: &Project, id: &str) -> bool {
-    p.sheets()
-        .any(|(t, s)| t.id == id && s.tracks.iter().any(|t| !t.clips.is_empty()))
+    p.sheets().any(|(t, s)| t.id == id && s.tracks.has_clips())
 }
 
 fn length_frames(p: &Project, id: &str) -> i64 {

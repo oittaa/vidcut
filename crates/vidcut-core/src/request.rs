@@ -15,6 +15,7 @@ mod timeline;
 pub use crate::composition::NodeInput;
 pub use crate::export::{ExportParams, LevelsFrom, SubtitlesAs, UniqueAs};
 pub use crate::grade::{GradeLevel, GroupGrade};
+pub use crate::model::{CopiedKey, CopiedNode, EffectParam, KeyParam, KeyValue};
 pub use crate::preferences::IndexColumn;
 pub use crate::sound_sets::*;
 pub use crate::speech::*;

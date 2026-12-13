@@ -621,10 +621,7 @@ impl Effects {
         self.list.retain(|k| in_use(k) || (eq_on && is_eq_band(k)));
     }
 
-    pub fn scale_handles(&mut self, ratio: f64) {
-        if ratio == 1.0 {
-            return;
-        }
+    fn scale_handles(&mut self, ratio: f64) {
         for p in params_mut(&mut self.list) {
             let Some(Value::Object(keys)) = p.get_mut("Key Frames") else {
                 continue;
@@ -644,7 +641,14 @@ impl Effects {
         }
     }
 
-    pub fn retime(&mut self, f: impl Fn(f64) -> f64) {
+    pub fn stretch(&mut self, ratio: f64) {
+        if ratio != 1.0 {
+            self.retime(|x| (x * ratio).round());
+            self.scale_handles(ratio);
+        }
+    }
+
+    fn retime(&mut self, f: impl Fn(f64) -> f64) {
         move_keys(&mut self.list, &f);
         for p in params_mut(&mut self.list) {
             if is_fade(p)

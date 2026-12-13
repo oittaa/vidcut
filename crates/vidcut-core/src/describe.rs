@@ -1643,11 +1643,14 @@ impl Words<'_> {
             .tracks
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
-            .flat_map(|t| t.clips.iter().map(move |c| (c, t.head.id.as_str())))
-            .filter(|(c, _)| only.is_empty() || only.contains(&c.id))
+            .flat_map(|t| t.every_clip().map(move |c| (c, t)))
+            .filter(|(c, t)| match only.is_empty() {
+                true => t.clip(&c.id).is_some(),
+                false => only.contains(&c.id),
+            })
             .filter(|(c, _)| frames.iter().any(|&f| c.start < f && f < c.end()))
             .filter(|(c, _)| c.link.is_none_or(|l| groups.insert(l)))
-            .map(|(c, t)| (c.id.clone(), t))
+            .map(|(c, t)| (c.id.clone(), t.head.id.as_str()))
             .collect();
         match cut.as_slice() {
             [] => format!("Split at {at}"),

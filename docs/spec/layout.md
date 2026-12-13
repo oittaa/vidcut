@@ -182,6 +182,7 @@
       - With more than one clip selected, each clip takes the keyframes at the same frames from its start. The earliest selected clip sets these frames.
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
+      - vidcut: into a timeline at another frame rate, the keyframes go by time. `fps` gives the rate that they count at.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
       - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
@@ -443,6 +444,9 @@
   - The tab has a Thumbnail view and a List view. Export as PDF writes a Markers Report PDF with frame references, color counts and a 9-column table (pp. 809–810).
   - vidcut: `markers.add` with `clip` adds a clip marker, and `keywords` sets marker keywords on `markers.add` and `markers.set`.
   - vidcut: `markers.list` with `all` or `clip` lists clip markers, and `color` filters by color. `markers.export` writes the Markers Report PDF.
+  - vidcut: a marker of the source file is on the timeline frames that show its pictures.
+    - This is also so when the file has another frame rate or the clip another speed.
+    - If no frame shows its picture, it is on the nearest frame of the clip.
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
   - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.

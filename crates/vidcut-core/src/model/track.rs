@@ -320,11 +320,9 @@ impl Compound {
     }
 
     pub fn has_sound(&self) -> bool {
-        self.tracks.iter().any(|t| {
-            t.clips
-                .iter()
-                .any(|c| c.audio.is_some() || c.is_sound_block())
-        })
+        self.tracks
+            .every_clip()
+            .any(|c| c.audio.is_some() || c.is_sound_block())
     }
 }
 
@@ -721,13 +719,25 @@ impl Track {
     }
 
     pub fn sort(&mut self) {
-        self.clips.sort_by_key(|c| c.start);
+        for row in std::iter::once(&mut self.clips).chain(&mut self.layers) {
+            row.sort_by_key(|c| c.start);
+        }
     }
 
     pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
         self.clips
             .iter()
             .chain(self.layers.iter().flat_map(|l| l.iter()))
+    }
+
+    pub fn every_clip_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
+        self.clips
+            .iter_mut()
+            .chain(self.layers.iter_mut().flat_map(|l| l.iter_mut()))
+    }
+
+    pub fn has_clips(&self) -> bool {
+        self.every_clip().next().is_some()
     }
 
     pub fn layer_of(&self, id: &str) -> Option<(usize, usize)> {

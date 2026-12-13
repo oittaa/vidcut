@@ -1356,7 +1356,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(&id).unwrap()).unwrap();
     assert_eq!(k.sequence_id, seq_id);
-    assert_eq!(crate::validate::everywhere(p), Vec::<String>::new());
+    assert_eq!(crate::validate::violations(p), Vec::<String>::new());
     let doc = written(&f);
     let inner = doc["tracks"]["children"][0]["children"][0]["children"][0]["children"]
         .as_array()
@@ -1397,7 +1397,7 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
     assert_eq!(f2.editor.project().markers.len(), 1);
     assert_eq!(f2.editor.project().markers[0].name, "inner");
     assert_eq!(
-        crate::validate::everywhere(f2.editor.project()),
+        crate::validate::violations(f2.editor.project()),
         Vec::<String>::new()
     );
 }
@@ -1484,7 +1484,7 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     f2.env = FakeEnv::default().with("/media/p25.mp4", media_info(4.0, r25, true));
     f2.ok(req("timeline.import", json!({"otio": doc})));
     let p2 = f2.editor.project();
-    assert_eq!(crate::validate::everywhere(p2), Vec::<String>::new());
+    assert_eq!(crate::validate::violations(p2), Vec::<String>::new());
     assert!(p2.compounds.iter().any(|k| k.fps == r25));
     assert!(p2.compounds.iter().any(|k| k.fps == r24));
     assert!(crate::render::flatten(p2, 0, p2.end()).is_ok());
@@ -1505,7 +1505,7 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     assert_eq!(f3.editor.project().fps(), r25);
     f3.ok(req("compound.close", json!({"to": 0})));
     let p3 = f3.editor.project();
-    assert_eq!(crate::validate::everywhere(p3), Vec::<String>::new());
+    assert_eq!(crate::validate::violations(p3), Vec::<String>::new());
     assert!(crate::render::flatten(p3, 0, p3.end()).is_ok());
 }
 

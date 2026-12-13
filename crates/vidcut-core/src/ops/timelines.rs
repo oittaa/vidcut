@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Marks, Project, RenderRange, Settings, TimelineSettings, TrackKind};
+use crate::model::{Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind};
 use crate::request::{TimelineFormat, TimelineNew, TimelineSet};
 
 pub const RECENT_SHOWN: usize = 10;
@@ -399,7 +399,7 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<String> {
 fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
     let mut clips = std::collections::HashMap::new();
     let mut tracks = std::mem::take(&mut t.tracks).into_vec();
-    for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
+    for c in tracks.iter_mut().flat_map(Track::every_clip_mut) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
         c.rendered = false;
@@ -611,6 +611,9 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
         cues.for_each(|c| crate::conform::cue(c, r));
         crate::conform::marks(&mut t.marks, r);
+        if let Some(g) = t.grade.as_mut() {
+            g.renumber(&r);
+        }
         if let Some(or) = t.offline_ref.as_mut() {
             or.offset = crate::time::rescale(or.offset, before.fps, after.fps);
         }

@@ -194,9 +194,9 @@ step "parts of vidcut-core"
 # all of them. Add a new module to its part here.
 part_err=$(
   grep -E '^crates/vidcut-core/src/' "$tmp_check/rs_files" | LC_ALL=C xargs awk \
-    -v data="analysis auto_color automation camera_raw catalog change clf clip_effects color_spaces composition compressor conform cube cue_text curves dirs disk_cache duck dynamics edited effect_keys equalizer error export fader fades fingerprint folder generators grade grade_keys insert_memory keyframes layers lens leveler looks loudness lru luts masks model motion nesting noise_reduction otio_json pace patch plugins preferences retime reverb rich sequence shared shortcuts slate sound_sets sources speakers speech stabilize tape temp text_modifiers time tone_tables tracker transcript transitions voices window_key" \
+    -v data="analysis auto_color automation camera_raw catalog change clf clip_effects color_spaces composition compressor conform cube cue_text curves dirs disk_cache duck dynamics edited effect_keys equalizer error export fader fades fingerprint folder generators grade grade_keys insert_memory keyframes layers lens leveler looks loudness lru luts masks model motion nesting noise_reduction otio_json pace patch plugins preferences retime renumber reverb rich sequence shared shortcuts slate sound_sets sources speakers speech stabilize tape temp text_modifiers time tone_tables tracker transcript transitions voices window_key" \
     -v plan="place preview reframe render render_cache" \
-    -v rules="key_file key_sets layouts multicam ops registers request subtitles validate" \
+    -v rules="key_file key_sets layouts multicam ops registers request subtitles validate values" \
     -v project="describe editor history otio past steps store transcripts" '
     function belong(list, name,    n, i, m) {
       n = split(list, m, " ")

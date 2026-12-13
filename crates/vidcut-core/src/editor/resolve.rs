@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Compound, Generator, Marks, Media, Project, TrackKind};
+use crate::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
 use crate::ops::{self, Source};
 use crate::request::{
     ClipRef, FindSpeech, HearFrom, NewTrack, OneOrMany, Request, SourceParams, SpeechModel,
@@ -490,11 +490,11 @@ pub(super) fn key_holders(
     p: &Project,
     refs: &[ClipRef],
     playhead: Option<i64>,
-    param: crate::request::KeyParam,
+    param: crate::model::KeyParam,
 ) -> Result<Vec<String>> {
     let ids = resolve_holders(p, refs, playhead)?;
     Ok(match param {
-        crate::request::KeyParam::Volume | crate::request::KeyParam::Pan => {
+        crate::model::KeyParam::Volume | crate::model::KeyParam::Pan => {
             ops::linked::sounds(p, &ids)
         }
         _ => ids,
@@ -974,26 +974,6 @@ pub(super) fn remove_media(p: &mut Project, media: &[String]) {
     }
 }
 
-pub(super) fn touches_timelines(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::TimelineNew(_)
-            | Request::TimelineOpen { .. }
-            | Request::TimelineRename { .. }
-            | Request::TimelineDuplicate { .. }
-            | Request::TimelineDelete { .. }
-            | Request::TimelineSet(_)
-            | Request::TimelineImport { .. }
-            | Request::CompoundOpen { .. }
-            | Request::CompoundClose { .. }
-            | Request::CompoundSet { .. }
-            | Request::BinsRemove { .. }
-            | Request::BinsRename { .. }
-            | Request::MediaMove { .. }
-            | Request::ProjectSet(_)
-    )
-}
-
 pub(super) fn subtitle_mutation(request: &Request) -> bool {
     match request {
         Request::TrackAdd {
@@ -1049,7 +1029,7 @@ pub(super) fn copied_json(
     clips: Vec<crate::model::TrackClip>,
     compounds: Vec<Compound>,
 ) -> Value {
-    let mut out = json!({ "clips": clips, "fps": p.fps() });
+    let mut out = Copied::new(clips, p.fps()).reply("clips");
     if !compounds.is_empty() {
         out["compounds"] = json!(compounds);
     }

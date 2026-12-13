@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::conform::{self, Rates};
 use crate::error::Result;
 use crate::model::TrackView;
 use crate::model::Tracks;
@@ -10,6 +11,7 @@ use crate::model::{
 };
 use crate::nesting::{NESTED, Run, inside, seen, stretches};
 use crate::shared::Shared;
+use crate::time::Rational;
 use crate::transitions;
 
 use super::follow::attach_follows;
@@ -371,29 +373,25 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
 }
 
 pub(super) fn grouped(p: &Project) -> Option<Project> {
-    let tracks = || {
-        (p.tracks.iter())
-            .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
-            .flat_map(|t| t.clips.iter())
-    };
-    let acts = |c: &Clip| crate::grade::graded(p, c).is_some();
-    if !tracks().any(acts) {
+    let mut tracks = (p.tracks.iter())
+        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
+        .flat_map(|t| t.clips.iter());
+    if !tracks.any(|c| crate::grade::acting(p, c).is_some()) {
         return None;
     }
     let mut out = p.clone();
-    joined(p, &mut out.tracks);
+    joined(p, &mut out.tracks, p.fps());
     for k in out.compounds.iter_mut() {
-        joined(p, &mut k.tracks);
+        joined(p, &mut k.tracks, k.fps);
     }
     Some(out)
 }
 
-pub(super) fn joined(p: &Project, tracks: &mut Tracks) {
-    let graded = |c: &Clip| crate::grade::graded(p, c);
+pub(super) fn joined(p: &Project, tracks: &mut Tracks, fps: Rational) {
     tracks.each_clip(
-        |c| graded(c).is_some(),
+        |c| crate::grade::acting(p, c).is_some(),
         |c| {
-            let Some((pre, grade)) = graded(c) else {
+            let Some((pre, grade)) = crate::grade::graded(p, c, fps) else {
                 return;
             };
             c.color_group = None;
@@ -436,10 +434,9 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let host_fps = out.fps();
     let mut compounds = std::mem::take(&mut out.compounds);
     for k in &mut compounds {
-        if let Some(r) = crate::conform::Rates::new(k.fps, host_fps) {
-            for ti in 0..k.tracks.len() {
-                crate::conform::track(p, k.tracks.track_mut(ti), r);
-            }
+        let rates = Rates::new(k.fps, host_fps);
+        conform::played(p, &mut k.tracks, rates);
+        if let Some(r) = rates {
             k.frames = r.frame(k.frames);
             k.fps = host_fps;
         }
@@ -765,15 +762,8 @@ pub(super) fn nested_flat_pieces(
         t.grade = None;
     }
     let pieces = super::plan::video_span(&alone, frames.0, frames.1)?;
-    if let Some(r) = crate::conform::Rates::new(inner_fps, p.fps()) {
-        grade.map_key_frames(|f| r.frame(f));
-        grade.visit_nodes_mut(&mut |d| {
-            for w in &mut d.windows {
-                if let Some(f) = w.follow.as_mut() {
-                    f.reference = f.reference.map(|t| r.frame(t));
-                }
-            }
-        });
+    if let Some(r) = Rates::new(inner_fps, p.fps()) {
+        grade.renumber(&r);
     }
     let grade_from = clip.source_at(frames.0);
     let grade_pace = clip.pace().after(frames.0 - clip.start);
@@ -789,11 +779,7 @@ pub(super) fn nested_flat_pieces(
             .clip_compound(&clip)
             .map(|k| (p.compound_tracks(k).clone(), k.fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
-        if let Some(r) = crate::conform::Rates::new(tracks_fps, p.fps()) {
-            for ti in 0..inner_tracks.len() {
-                crate::conform::track(p, inner_tracks.track_mut(ti), r);
-            }
-        }
+        conform::played(p, &mut inner_tracks, Rates::new(tracks_fps, p.fps()));
         inner_p.tracks = inner_tracks;
         let flat = crate::layers::flattened(&inner_p);
         let target = flat.as_ref().unwrap_or(&inner_p);

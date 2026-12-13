@@ -101,7 +101,7 @@ pub fn strip_at<'a>(
     };
     let mut clips: Vec<_> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
-        .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+        .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(_, c)| !c.is_generator() && meets(c))
         .collect();
     clips.sort_by_key(|(t, c)| (c.start, c.end(), t.number()));
@@ -173,19 +173,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         })
     };
     let marked = |color: Option<&str>| {
-        let (lo, hi) = c.shown();
-        let on_clip = (c.markers.iter())
-            .filter(|k| k.at < hi && k.at + k.duration.max(1) > lo)
-            .any(|k| color.is_none_or(|x| k.color == x));
-        if on_clip {
-            return true;
-        }
-        let Some(m) = media else {
-            return false;
-        };
-        (m.markers.iter())
-            .filter(|k| k.at < hi && k.at + k.duration.max(1) > lo)
-            .any(|k| color.is_none_or(|x| k.color == x))
+        super::clip_markers::shown(p, c).any(|k| color.is_none_or(|want| k.color == want))
     };
     let sizing = |x: &crate::model::Picture| {
         [
@@ -353,7 +341,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     let from_open_tl = from.checked_out_timeline();
     let from_open_k = from.checked_out_compound();
     let mut collect = |tracks: &Tracks| {
-        for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+        for c in tracks.every_clip() {
             if c.rendered {
                 rendered.insert(c.id.clone());
             }
@@ -431,7 +419,7 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         .collect();
     if !changed_groups.is_empty() {
         for (held, tracks) in edited::tracks(after) {
-            let clips = tracks.iter().flat_map(|t| t.clips);
+            let clips = tracks.every_clip();
             let grouped = clips.filter(|c| {
                 let group = c.color_group.as_ref();
                 group.is_some_and(|g| changed_groups.contains(g))

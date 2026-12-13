@@ -2,6 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::model::Copied;
 
 /// A still album of the Gallery: a named set of stills.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -373,11 +374,11 @@ pub struct ColorGroup {
     /// The Pre-Clip grade. It has no keyframes. Left out at its usual
     /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pre: Option<Grade>,
+    pub pre: Option<Copied<Grade>>,
     /// The Post-Clip grade. It has no keyframes. Left out at its usual
     /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post: Option<Grade>,
+    pub post: Option<Copied<Grade>>,
     /// The versions of the group grades. Left out while the group has one
     /// version, `Version 1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,15 +401,15 @@ pub struct GroupVersion {
     /// The Pre-Clip grade. Left out at its usual value. The version in use
     /// also leaves it out: its grade is the `pre` grade of the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pre: Option<Grade>,
+    pub pre: Option<Copied<Grade>>,
     /// The Post-Clip grade. Left out at its usual value. The version in use
     /// also leaves it out: its grade is the `post` grade of the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post: Option<Grade>,
+    pub post: Option<Copied<Grade>>,
 }
 
 impl ColorGroup {
-    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+    pub fn grades(&self) -> impl Iterator<Item = &Copied<Grade>> {
         let stored = (self.versions.iter())
             .flat_map(|v| v.list.iter())
             .flat_map(|x| [x.pre.as_ref(), x.post.as_ref()]);
@@ -418,7 +419,7 @@ impl ColorGroup {
             .flatten()
     }
 
-    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Copied<Grade>> {
         let stored = (self.versions.iter_mut())
             .flat_map(|v| v.list.iter_mut())
             .flat_map(|x| [x.pre.as_mut(), x.post.as_mut()]);
@@ -428,14 +429,14 @@ impl ColorGroup {
             .flatten()
     }
 
-    pub fn grade(&self, side: crate::grade::GroupGrade) -> Option<&Grade> {
+    pub fn grade(&self, side: crate::grade::GroupGrade) -> Option<&Copied<Grade>> {
         match side {
             crate::grade::GroupGrade::Pre => self.pre.as_ref(),
             crate::grade::GroupGrade::Post => self.post.as_ref(),
         }
     }
 
-    pub fn grade_mut(&mut self, side: crate::grade::GroupGrade) -> &mut Option<Grade> {
+    pub fn grade_mut(&mut self, side: crate::grade::GroupGrade) -> &mut Option<Copied<Grade>> {
         match side {
             crate::grade::GroupGrade::Pre => &mut self.pre,
             crate::grade::GroupGrade::Post => &mut self.post,
@@ -445,6 +446,30 @@ impl ColorGroup {
     pub fn acts(&self) -> bool {
         self.pre.is_some() || self.post.is_some()
     }
+}
+
+/// What a still, a memory and a still file hold: the grades on the grabbed
+/// frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Grab {
+    /// The frame of the timeline.
+    pub frame: i64,
+    /// The number of node stack layers of its clip grade: those of the
+    /// project at the grab, or 1 for a grade of a color group.
+    pub layers: usize,
+    /// The frames of the clip, counted as the keyframes of its grade are.
+    pub source: StillSource,
+    /// The whole grade of the clip: each node stack layer, with its
+    /// keyframes. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<Grade>,
+    /// The timeline grade, with its keyframes. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_grade: Option<Grade>,
+    /// Grabbed while the Node Editor was in Timeline mode. The ID of its
+    /// still ends with `.T`. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_mode: bool,
 }
 
 /// A still of the Gallery: a picture of a frame of a timeline, and the
@@ -459,8 +484,6 @@ pub struct Still {
     pub clip: String,
     /// The timeline of the clip.
     pub timeline: String,
-    /// The frame of the timeline.
-    pub frame: i64,
     /// The video track of the clip at the grab: the first number of the
     /// still ID.
     pub track: usize,
@@ -468,18 +491,8 @@ pub struct Still {
     /// number of the still ID. Generators, titles and adjustment clips do
     /// not count.
     pub shot: usize,
-    /// The number of node stack layers of its clip grade: those of the
-    /// project at the grab, or 1 for a grade of a color group.
-    pub layers: usize,
-    /// The frames of the clip, counted as the keyframes of its grade are.
-    pub source: StillSource,
-    /// The whole grade of the clip: each node stack layer, with its
-    /// keyframes. Left out at its usual value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grade: Option<Grade>,
-    /// The timeline grade, with its keyframes. Left out at its usual value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_grade: Option<Grade>,
+    #[serde(flatten)]
+    pub grab: Copied<Grab>,
     /// The label under the picture. A new still has none, and leaves it
     /// out.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -488,10 +501,6 @@ pub struct Still {
     /// the viewer shows it, at the size of the timeline, in 32-bit float
     /// OpenEXR.
     pub picture: String,
-    /// Grabbed while the Node Editor was in Timeline mode. Its still ID
-    /// ends with `.T`. Left out when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub timeline_mode: bool,
     /// Imported from disk (`gallery.import`). Its still ID shows as `1.Still`
     /// instead of `track.shot.ver`. Left out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -607,50 +616,47 @@ pub struct StillSidecar {
     pub schema: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
-    pub frame: i64,
-    pub layers: usize,
-    pub source: StillSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grade: Option<Grade>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_grade: Option<Grade>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub timeline_mode: bool,
+    #[serde(flatten)]
+    pub grab: Copied<Grab>,
 }
 
-fn unshared(grade: &Option<Grade>) -> Option<Grade> {
-    grade.clone().map(|mut g| {
-        g.visit_nodes_mut(&mut |d| d.shared = None);
-        g
-    })
-}
-
-impl Default for StillSource {
+impl Default for Grab {
     fn default() -> Self {
         Self {
-            first: 0,
-            last: 0,
-            at: 0,
-            origin: 0.0,
+            frame: 0,
+            layers: 1,
+            source: StillSource::default(),
+            grade: None,
+            timeline_grade: None,
+            timeline_mode: false,
+        }
+    }
+}
+
+impl Grab {
+    pub fn clip_layer(&self, layer: usize, size: [f64; 2]) -> Grade {
+        (self.grade.as_ref()).map_or_else(|| Grade::usual(size), |g| g.layer(layer, size))
+    }
+
+    pub fn unshare(&mut self) {
+        for g in self.grade.iter_mut().chain(&mut self.timeline_grade) {
+            g.unshared();
         }
     }
 }
 
 impl StillSidecar {
     pub fn of_still(s: &Still) -> Self {
+        let mut grab = s.grab.clone();
+        grab.raw_mut().unshare();
         Self {
             schema: STILL_SIDECAR_SCHEMA.to_string(),
             label: s.label.clone(),
-            frame: s.frame,
-            layers: s.layers.max(1),
-            source: s.source,
-            grade: unshared(&s.grade),
-            timeline_grade: unshared(&s.timeline_grade),
-            timeline_mode: s.timeline_mode,
+            grab,
         }
     }
 
-    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+    pub fn parse(bytes: &[u8], fps: Rational) -> Result<Self, String> {
         if let Ok(sidecar) = serde_json::from_slice::<Self>(bytes) {
             return Ok(sidecar);
         }
@@ -661,12 +667,7 @@ impl StillSidecar {
             return Ok(Self {
                 schema: String::new(),
                 label,
-                frame: 0,
-                layers: 1,
-                source: StillSource::default(),
-                grade: None,
-                timeline_grade: None,
-                timeline_mode: false,
+                grab: Copied::new(Grab::default(), fps),
             });
         }
         Err("unrecognized .drx still sidecar".into())
@@ -698,30 +699,15 @@ pub struct Memory {
     pub clip: String,
     /// The timeline of the clip.
     pub timeline: String,
-    /// The frame of the timeline.
-    pub frame: i64,
-    /// The frames of the clip, counted as the keyframes of its grade are.
-    pub source: StillSource,
-    /// The number of node stack layers of its clip grade: those of the
-    /// project at the grab, or 1 for a grade of a color group.
-    pub layers: usize,
-    /// The whole grade of the clip: each node stack layer, with its
-    /// keyframes. Left out at its usual value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grade: Option<Grade>,
-    /// The timeline grade, with its keyframes. Left out at its usual value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_grade: Option<Grade>,
+    #[serde(flatten)]
+    pub grab: Copied<Grab>,
     /// The file name of the picture in the `stills` folder.
     pub picture: String,
-    /// Grabbed while the Node Editor was in Timeline mode. Left out when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub timeline_mode: bool,
 }
 
 /// The frames of the clip of a still, counted as the keyframes of its grade
 /// are. Apply Grade places the keyframes from them.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StillSource {
     /// The first frame of the clip.
     pub first: i64,
@@ -734,6 +720,17 @@ pub struct StillSource {
     pub origin: f64,
 }
 
+impl StillSource {
+    pub fn frame(at: i64) -> Self {
+        Self {
+            first: at.min(0),
+            last: at,
+            at,
+            origin: 0.0,
+        }
+    }
+}
+
 /// A shared node: a corrector that has copies in clip grades and group
 /// grades. A change of one copy goes to each copy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -742,5 +739,5 @@ pub struct SharedNode {
     pub number: u64,
     /// The settings of each copy: all but its links, its place and its
     /// Magic Mask.
-    pub node: GradeNode,
+    pub node: Copied<GradeNode>,
 }

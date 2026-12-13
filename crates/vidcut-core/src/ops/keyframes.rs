@@ -13,10 +13,11 @@ use crate::keyframes::{
     tilt, value_limits,
 };
 use crate::model::{
-    Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, Inside, KeyRepeat,
-    KeyStep, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
+    Gradient, Handle, Inside, KeyParam, KeyRepeat, KeyStep, KeyValue, Keyframe, LowerThirdLine,
+    Picture, Project, Title, TitleKind,
 };
-use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeySkew, KeyValue};
+use crate::request::{KeyPicks, KeyScale, KeySkew};
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
 const SMOOTH_POSITION: &str = "`smooth` takes the position of a clip";
@@ -695,7 +696,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
     let named: Option<HashSet<&String>> = ids.map(|ids| ids.iter().collect());
     let wants = |id: &String| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in &p.tracks {
-        for c in &t.clips {
+        for c in t.every_clip() {
             let wanted = wants(&c.id);
             if !wanted {
                 continue;
@@ -1055,7 +1056,11 @@ fn shape_one(
     Ok(())
 }
 
-pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
+pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Copied<Vec<CopiedKey>>> {
+    Ok(Copied::new(taken(p, id, picks)?, p.fps()))
+}
+
+fn taken(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
     let whole = &holder(p, id)?;
     let mut rows = Vec::new();
     for (param, frames) in picks {
@@ -1119,7 +1124,7 @@ pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Va
     let Some(at) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = copy(p, id, picks)?;
+    let copied = taken(p, id, picks)?;
     let ids = [id.to_string()];
     for (param, frames) in picks {
         let pick = Pick {
@@ -1147,7 +1152,7 @@ pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Va
             ..*k
         })
         .collect();
-    paste(p, &ids, at, &reversed)
+    put(p, &ids, at, &reversed)
 }
 
 fn first_time(whole: &Clip, picks: &[ChosenKeys]) -> Option<i64> {
@@ -1259,7 +1264,7 @@ fn skew_keys(p: &mut Project, id: &str, picks: &[ChosenKeys], skew: KeySkew) -> 
     let Some(first) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = copy(p, id, picks)?;
+    let copied = taken(p, id, picks)?;
     let far = (i64::MAX / 4) as f64;
     let mapped = copied
         .iter()
@@ -1325,7 +1330,7 @@ fn skew_keys(p: &mut Project, id: &str, picks: &[ChosenKeys], skew: KeySkew) -> 
         };
         on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
     }
-    paste(p, &ids, low, &skewed)
+    put(p, &ids, low, &skewed)
 }
 
 pub fn scale(
@@ -1360,7 +1365,7 @@ pub fn scale(
     let Some(first) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = copy(p, id, picks)?;
+    let copied = taken(p, id, picks)?;
     let far = (i64::MAX / 4) as f64;
     let moved = copied
         .iter()
@@ -1431,7 +1436,7 @@ pub fn scale(
         };
         on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
     }
-    paste(p, &ids, low, &scaled)
+    put(p, &ids, low, &scaled)
 }
 
 fn pastes_on_its_kind(c: &Clip, id: &str, k: &CopiedKey) -> Result<()> {
@@ -1447,7 +1452,17 @@ fn pastes_on_its_kind(c: &Clip, id: &str, k: &CopiedKey) -> Result<()> {
     }
 }
 
-pub fn paste(p: &mut Project, ids: &[String], at: i64, keys: &[CopiedKey]) -> Result<Vec<Value>> {
+pub fn paste(
+    p: &mut Project,
+    ids: &[String],
+    at: i64,
+    copied: &Copied<Vec<CopiedKey>>,
+) -> Result<Vec<Value>> {
+    let keys = copied.onto(p, None);
+    put(p, ids, at, &keys)
+}
+
+fn put(p: &mut Project, ids: &[String], at: i64, keys: &[CopiedKey]) -> Result<Vec<Value>> {
     let Some(first) = keys.iter().map(|k| k.offset).min() else {
         return Err(Error::usage("keyframes.paste needs keyframes"));
     };
@@ -2094,7 +2109,7 @@ mod tests {
         let mut new = old.clone();
         new.source_in = 30;
         let mut e = effect(&f);
-        e.retime_keys(&old, &new);
+        e.renumber(&crate::renumber::Moved::between(&old, &new));
         assert_eq!(e.keys_of(EffectValue::Strength)[0].frame, 40);
     }
 

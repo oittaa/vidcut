@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::fader::{FADER, PAN};
 use crate::fader::{fader_db, fader_px};
+use crate::time::near;
 
 /// A control of an audio track that its automation changes over time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -173,6 +174,25 @@ impl CopiedLine {
     pub fn params(&self) -> Vec<Param> {
         self.lines.iter().map(|l| l.param).collect()
     }
+
+    pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
+        for l in &mut self.lines {
+            retimed(&mut l.points, &frame);
+        }
+    }
+}
+
+fn retimed(points: &mut Vec<Point>, frame: &impl Fn(i64) -> i64) {
+    for k in points.iter_mut() {
+        k.frame = frame(k.frame);
+    }
+    points.dedup_by(|b, a| {
+        let same = a.frame == b.frame;
+        if same {
+            a.value = b.value;
+        }
+        same
+    });
 }
 
 /// A control of an audio track or VCA that a pass of automation recording moved.
@@ -257,6 +277,15 @@ impl Automation {
         }
     }
 
+    pub fn end(&self) -> i64 {
+        let last = Param::ALL.map(|param| self.points(param).last());
+        last.into_iter()
+            .flatten()
+            .map(|k| k.frame)
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn points_mut(&mut self, param: Param) -> &mut Vec<Point> {
         match param {
             Param::Fader => &mut self.fader,
@@ -277,6 +306,9 @@ impl Automation {
                     "the {} points are not in the order of their frames",
                     param.title().to_lowercase()
                 ));
+            }
+            if let Some(e) = points.iter().find_map(|p| near(p.frame).err()) {
+                return Some(format!("a {} point: {e}", param.title().to_lowercase()));
             }
             if let Some(p) = points.iter().find(|p| !param.fits(p.value)) {
                 return Some(format!(
@@ -302,17 +334,7 @@ impl Automation {
 
     pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
         for param in Param::ALL {
-            let points = self.points_mut(param);
-            for k in points.iter_mut() {
-                k.frame = frame(k.frame);
-            }
-            points.dedup_by(|b, a| {
-                let same = a.frame == b.frame;
-                if same {
-                    a.value = b.value;
-                }
-                same
-            });
+            retimed(self.points_mut(param), &frame);
         }
     }
 

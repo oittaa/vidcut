@@ -63,7 +63,7 @@ pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(Placed, i64, i64)> {
 }
 
 pub fn covered(t: TrackView<'_>, c: &Clip) -> bool {
-    t.over().flatten().any(|x| overlaps(x, c.start, c.end()))
+    t.over().any(|row| row.any_within(c.start, c.end()))
 }
 
 fn cut_sides(c: &mut Clip, head: bool, tail: bool) {

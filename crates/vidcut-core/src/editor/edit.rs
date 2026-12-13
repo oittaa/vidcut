@@ -6,7 +6,7 @@ use crate::ops::{self};
 use crate::request::Request;
 
 use super::diff::label_of;
-use super::resolve::{need_timeline, subtitle_mutation, touches_timelines, uses_powergrades};
+use super::resolve::{need_timeline, subtitle_mutation, uses_powergrades};
 use super::*;
 
 pub(super) fn powergrades_for(request: &Request, env: &dyn Env) -> Result<PowerGrades> {
@@ -130,14 +130,12 @@ pub(super) fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    crate::values::requested(request)?;
     let before = match request {
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
     };
-    let swapped = match touches_timelines(request) {
-        true => None,
-        false => ops::layers::swap_in(p, request)?,
-    };
+    let swapped = ops::layers::swap_in(p, request)?;
     let out = edited(p, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, s);
@@ -146,6 +144,7 @@ pub(super) fn mutate(
     if let Some(before) = before {
         ops::automation::follow(&before, p);
     }
+    crate::values::reached(p)?;
     Ok(out)
 }
 

@@ -12,7 +12,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::speed::{Stretch, paced};
-use vidcut_core::ops::{Edge, filmstrip};
+use vidcut_core::ops::{Edge, filmstrip, move_room};
 use vidcut_core::request::GeneratorSettings;
 
 use super::edits::{Plan, Ripple, Trim, applied};
@@ -57,6 +57,7 @@ pub enum Gesture {
         grab: f64,
         start: i64,
         len: i64,
+        least: LeastStart,
     },
     Trim {
         clip: String,
@@ -90,6 +91,7 @@ pub enum Gesture {
     Slide {
         clip: String,
         clips: Vec<String>,
+        room: Option<(i64, i64)>,
     },
     GapTrim {
         track: String,
@@ -259,6 +261,22 @@ pub struct Preview {
     pub elastic: Option<Elastic>,
     pub note: Option<String>,
     pub range: Option<(i64, i64)>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LeastStart {
+    along: i64,
+    across: i64,
+}
+
+impl LeastStart {
+    pub fn of(p: &Project, clips: &[String], start: i64, gap: bool) -> Self {
+        let least = |stays| (start + move_room(p, clips, stays, gap)).max(0);
+        Self {
+            along: least(true),
+            across: least(false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -537,7 +555,17 @@ impl Drag {
                 grab,
                 start,
                 len,
-            } => move_preview(ctx, pos, clips, from, *grab, *start, *len, &under, &hovered),
+                least,
+            } => move_preview(
+                ctx,
+                pos,
+                clips,
+                from,
+                *grab,
+                (*start, *len, *least),
+                &under,
+                &hovered,
+            ),
             Gesture::Media {
                 media,
                 range,
@@ -635,7 +663,9 @@ impl Drag {
                 edits_preview(ctx, target, (edits, *lead), *each)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
-            Gesture::Slide { clip, clips } => slide_preview(ctx, pos, self.press, clip, clips),
+            Gesture::Slide { clip, clips, room } => {
+                slide_preview(ctx, pos, self.press, clip, clips, *room)
+            }
             Gesture::GapTrim { track, gap, edge } => {
                 let from = if *edge == Edge::Head { gap.0 } else { gap.1 };
                 gap_preview(ctx, from + moved(ctx, self.press, pos), track, *gap, *edge)
@@ -1025,8 +1055,7 @@ fn move_preview(
     clips: &[String],
     from: &str,
     grab: f64,
-    start: i64,
-    len: i64,
+    (start, len, least): (i64, i64, LeastStart),
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
 ) -> Preview {
@@ -1050,13 +1079,18 @@ fn move_preview(
     if dest.starts_with('A') && clips.iter().any(|c| ctx.clip(c).is_some_and(|c| c.video)) {
         return Preview::default();
     }
+    let least = if dest == from {
+        least.along
+    } else {
+        least.across
+    };
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
-    let raw = (start + delta).max(0);
+    let raw = (start + delta).max(least);
     let (ghost, snapped) = match ctx.snap {
         Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
-    let ghost = ghost.max(0);
+    let ghost = ghost.max(least);
     let row = Some(dest.clone());
     let elsewhere = (dest != from).then(|| dest.clone());
     let with_track = |mut params: Value| {
@@ -2359,11 +2393,18 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     }
 }
 
-fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str, clips: &[String]) -> Preview {
+fn slide_preview(
+    ctx: &Ctx,
+    pos: Pos2,
+    press: Pos2,
+    clip: &str,
+    clips: &[String],
+    room: Option<(i64, i64)>,
+) -> Preview {
     let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
         return Preview::default();
     };
-    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clips) else {
+    let Some((least, most)) = room else {
         return Preview::default();
     };
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
@@ -2821,6 +2862,7 @@ mod tests {
             grab: f64::from(grab_x) / 2.0,
             start,
             len,
+            least: LeastStart::default(),
         }
     }
 
@@ -3056,6 +3098,7 @@ mod tests {
                 grab: 320.0,
                 start: 300,
                 len: 40,
+                least: LeastStart::default(),
             },
             pos2(640.0, 60.0),
         );

@@ -2,11 +2,10 @@ use std::collections::HashSet;
 
 use crate::composition::Corner;
 use crate::keyframes::{
-    drop_channel, ease_mark, hold_channel, put_pair, retarget_channel, retime_channel,
-    scale_channel, split_channel, value_at, value_paired,
+    drop_channel, ease_mark, hold_channel, put_pair, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, BitmapMask, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys,
+    Background, BitmapMask, Blur, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys,
     EffectKind, EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask,
     Merge, MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen,
     TextPlus, TextStroke, Title, TitleKind, TitleShadow, Tool, Vignette,
@@ -586,7 +585,7 @@ impl EffectValue {
 }
 
 impl EffectKeys {
-    fn channel(&mut self) -> (&mut Vec<Keyframe>, Option<&mut Vec<f64>>) {
+    pub(crate) fn channel(&mut self) -> (&mut Vec<Keyframe>, Option<&mut Vec<f64>>) {
         let pair = self.value.pair();
         (&mut self.keys, pair.then_some(&mut self.y))
     }
@@ -810,27 +809,6 @@ pub trait Keyed: Clone {
         for k in self.key_list_mut() {
             let (keys, y) = k.channel();
             hold_channel(keys, y, at, until);
-        }
-    }
-
-    fn scale_key_times(&mut self, conv: &impl Fn(i64) -> i64, ratio: &impl Fn(i64) -> f64) {
-        for k in self.key_list_mut() {
-            let (keys, y) = k.channel();
-            scale_channel(keys, y, conv, ratio);
-        }
-    }
-
-    fn retime_keys(&mut self, old: &Clip, new: &Clip) {
-        for k in self.key_list_mut() {
-            let (keys, y) = k.channel();
-            retime_channel(keys, y, old, new);
-        }
-    }
-
-    fn retarget_keys(&mut self, map: &impl Fn(i64) -> i64) {
-        for k in self.key_list_mut() {
-            let (keys, y) = k.channel();
-            retarget_channel(keys, y, map);
         }
     }
 }

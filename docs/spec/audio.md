@@ -89,7 +89,14 @@
     - Clip FX stop at the last sample of the clip. Their tails do not ring into a gap after the clip.
   - vidcut: Preferences > Audio Plugins manages plugin formats, scan folders, enabled status, categories and rescanning.
   - vidcut: plugin scanning and audio processing run in isolated worker processes. A crashing or missing plugin bypasses with a warning.
+    - A plugin that gives no answer for 5 seconds is ended and bypassed. The time does not count while its native window is open, for example with a menu or a file dialog.
+    - The native window has its own copy of the plugin. The sound goes on while the window waits.
+  - vidcut: the delay of an audio plugin on a clip or an audio track is compensated, also after the plugin changes its delay during playback.
+  - vidcut: the main input and the main output of an audio plugin must take the channels of the track. Else the plugin bypasses with a warning.
+    - On a mono track, a stereo-only plugin gets the mono sound on both sides, and the track gets the mean of them.
+    - The other inputs, for example a sidechain, get silence. The other outputs are not heard.
   - vidcut: Controls on a plugin opens the floating plugin window with parameters, Reset, On/Off and native Plugin UI when supported.
+    - The window shows the values that the plugin has now. A read-only value has no slider.
   - vidcut: `track.set` sets `effects_in`, `effects_order`, `trim_db`, `polarity` and `inserts`. `track.list` gives all of them.
   - vidcut: `bus.set` sets `effects_in`, `effects_order`, `inserts` and `dynamics`. `bus.list` gives all of them.
   - vidcut: Path Settings (`gui.show` with `path_settings` and `track`) sets input Polarity (`Ø`), Trim (−18 to +24 dB) and Insert (`effects_in`).

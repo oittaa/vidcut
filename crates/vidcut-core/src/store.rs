@@ -3397,6 +3397,7 @@ mod tests {
         let reg = crate::registers::Register {
             name: "Color Pass".into(),
             clips: Vec::new(),
+            fps: Settings::default().fps,
             attributes: vec![crate::request::ClipAttribute::Opacity],
             keyframes: crate::request::PasteKeyTiming::None,
             ripple: false,
@@ -3436,6 +3437,7 @@ mod tests {
         let reg = crate::registers::Register {
             name: "Look".into(),
             clips: Vec::new(),
+            fps: Settings::default().fps,
             attributes: vec![crate::request::ClipAttribute::Opacity],
             keyframes: crate::request::PasteKeyTiming::Maintain,
             ripple: false,

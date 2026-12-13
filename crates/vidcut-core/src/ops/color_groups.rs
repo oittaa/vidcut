@@ -1,11 +1,11 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::grade::GroupGrade;
-use crate::model::Tracks;
-use crate::model::{Clip, ColorGroup, Grade, Project};
+use crate::model::{Clip, ColorGroup, Grade, Project, TrackView, Tracks};
 
 use super::grade::{self, GradeOf};
 use super::locate;
@@ -22,7 +22,7 @@ pub fn peers(p: &Project, clip: &str) -> Result<Vec<String>> {
     Ok(p.tracks
         .iter()
         .filter(|t| t.kind == crate::model::TrackKind::Video)
-        .flat_map(|t| t.clips.iter())
+        .flat_map(TrackView::every_clip)
         .filter(|c| {
             c.id != clip
                 && c.color_group.as_deref() == Some(gid.as_str())
@@ -46,6 +46,15 @@ pub fn grades_of(p: &Project, clips: &[String], side: GroupGrade) -> Result<Vec<
         }
     }
     Ok(out)
+}
+
+pub fn side_of<'a>(p: &'a Project, clip: &str, side: GroupGrade) -> Result<Option<Cow<'a, Grade>>> {
+    Ok(crate::grade::side_shown(
+        p,
+        of_clip(p, clip)?,
+        side,
+        p.fps(),
+    ))
 }
 
 fn named(name: &str) -> Result<String> {
@@ -179,9 +188,11 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
     for id in &clips {
         let g = of_clip(p, id)?;
         let own = grade::stored(p, &GradeOf::Clip((*id).clone(), 1))?;
-        let mut flat = g.pre.clone().unwrap_or_else(|| usual.clone());
+        let side =
+            |side| crate::grade::side_shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual));
+        let mut flat = side(GroupGrade::Pre).into_owned();
         grade::appended(&mut flat, &own);
-        grade::appended(&mut flat, g.post.as_ref().unwrap_or(&usual));
+        grade::appended(&mut flat, &side(GroupGrade::Post));
         grade::checked(&flat)?;
         flats.push(flat);
     }
@@ -194,8 +205,7 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
 }
 
 pub fn get(p: &Project) -> Value {
-    let mut clips: Vec<&Clip> = (p.tracks.iter())
-        .flat_map(|t| t.clips.iter())
+    let mut clips: Vec<&Clip> = (p.tracks.every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);
