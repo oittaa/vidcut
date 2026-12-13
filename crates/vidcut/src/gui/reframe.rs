@@ -9,6 +9,7 @@ use super::inspector::{Wanted, label, switched_group};
 use super::placing::{Overlay, overlay_button};
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 pub(super) const NAME: &str = "Smart Reframe";
 const SUBJECTS: [(Option<Subject>, &str); 5] = [
@@ -164,7 +165,7 @@ fn rows(ui: &mut egui::Ui, r: &mut Reframing, clips: usize) -> bool {
     }
     label(ui, "Smooth", r.smooth != USUAL_SMOOTH);
     ui.add(
-        egui::DragValue::new(&mut r.smooth)
+        Number::new(&mut r.smooth)
             .range(SMOOTH.0..=SMOOTH.1)
             .speed(0.01)
             .fixed_decimals(2)

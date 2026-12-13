@@ -469,10 +469,10 @@ impl Workspace {
         let drawn: &Project = &drawn_arc;
         let edits_on: &Project = before.as_deref().unwrap_or(&p);
         let cached = self.snap.render_cache.clone();
-        let cache_line: &[Part] = if Arc::ptr_eq(&drawn_arc, &p) {
+        let cache_line: &Arc<Vec<Part>> = if Arc::ptr_eq(&drawn_arc, &p) {
             &cached
         } else {
-            &[]
+            &Arc::default()
         };
         let tiles = self.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
@@ -530,6 +530,7 @@ impl Workspace {
         let shown = Shown {
             project: drawn,
             missing: &missing,
+            transcribed: &transcribed,
             waveforms: &waveforms,
             picked: &selection.clips,
             trims: Some(&audio_trim),
@@ -560,9 +561,15 @@ impl Workspace {
                 smart.as_ref(),
                 preview_mark,
                 true,
+                stage.as_mut(),
             );
-            paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
+            if let Some(stage) = &mut stage {
+                paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line, stage);
+            }
             for row in &layout.upper.rows {
+                let Some(stage) = &mut stage else {
+                    continue;
+                };
                 if let Some(s) = drawn.subtitle_track(&row.track) {
                     cues::paint_track(
                         &painter,
@@ -573,6 +580,7 @@ impl Workspace {
                         &selection.cues,
                         true,
                         &typing,
+                        stage,
                     );
                     continue;
                 }
@@ -589,22 +597,22 @@ impl Workspace {
                     target: self.is_target(&row.track),
                     ..look
                 };
-                if let Some(stage) = &mut stage {
-                    paint::track(
-                        &painter,
-                        &row.rect,
-                        &upper_scale,
-                        drawn,
-                        t,
-                        &overview,
-                        compact,
-                        &layout.upper.bands,
-                        stage,
-                    );
-                }
+                paint::track(
+                    &painter,
+                    &row.rect,
+                    &upper_scale,
+                    drawn,
+                    t,
+                    &overview,
+                    compact,
+                    &layout.upper.bands,
+                    stage,
+                );
             }
-            self.paint_boring(&painter, &layout.upper, &upper_scale, drawn);
-            self.paint_silence(&painter, &layout.upper, &upper_scale, drawn);
+            if let Some(stage) = &mut stage {
+                self.paint_boring(&painter, &layout.upper, &upper_scale, drawn, stage);
+                self.paint_silence(&painter, &layout.upper, &upper_scale, drawn, stage);
+            }
             if let Some(m) = &marks {
                 paint::marks(&painter, &layout.upper, &upper_scale, drawn, m);
             }
@@ -665,8 +673,11 @@ impl Workspace {
                 smart.as_ref(),
                 preview_mark,
                 false,
+                stage.as_mut(),
             );
-            paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
+            if let Some(stage) = &mut stage {
+                paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line, stage);
+            }
             let open_path = self.snap.project.as_ref().map(|p| p.path.as_path());
             if drawn.compound_path.is_empty()
                 && let Some(job) = self.snap.jobs.iter().rev().find(|j| {
@@ -692,6 +703,9 @@ impl Workspace {
                 );
             }
             for row in &layout.lower.rows {
+                let Some(stage) = &mut stage else {
+                    continue;
+                };
                 if let Some(s) = drawn.subtitle_track(&row.track) {
                     cues::paint_track(
                         &painter,
@@ -702,6 +716,7 @@ impl Workspace {
                         &selection.cues,
                         false,
                         &typing,
+                        stage,
                     );
                     continue;
                 }
@@ -719,22 +734,20 @@ impl Workspace {
                     target: self.is_target(&row.track),
                     ..look
                 };
-                if let Some(stage) = &mut stage {
-                    paint::track(
-                        &painter,
-                        &row.rect,
-                        &lower_scale,
-                        drawn,
-                        t,
-                        &assets,
-                        look,
-                        &layout.lower.bands,
-                        stage,
-                    );
-                }
+                paint::track(
+                    &painter,
+                    &row.rect,
+                    &lower_scale,
+                    drawn,
+                    t,
+                    &assets,
+                    look,
+                    &layout.lower.bands,
+                    stage,
+                );
             }
-            if audio_page {
-                self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
+            if audio_page && let Some(stage) = &mut stage {
+                self.paint_automation(&painter, &layout.lower, &lower_scale, drawn, stage);
             }
             if let Some(s) = &smart {
                 smart::flash(&painter, &layout.lower, &lower_scale, s);
@@ -768,7 +781,9 @@ impl Workspace {
                     egui::StrokeKind::Inside,
                 );
             }
-            self.paint_silence(&painter, &layout.lower, &lower_scale, drawn);
+            if let Some(stage) = &mut stage {
+                self.paint_silence(&painter, &layout.lower, &lower_scale, drawn, stage);
+            }
             let live_range = self
                 .timeline
                 .drag
@@ -820,6 +835,7 @@ impl Workspace {
             ui.advance_cursor_after_rect(strip);
         }
         self.tiles = tiles;
+        drop(stage);
         self.timeline.board = board;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
         headers.set_clip_rect(rows_clip.intersect(ui.clip_rect()));

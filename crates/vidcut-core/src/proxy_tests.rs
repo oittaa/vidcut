@@ -28,7 +28,7 @@ fn use_proxies_does_not_change_the_export_plan() {
             image,
             ..
         } => {
-            assert_eq!(path, &PathBuf::from("/media/1.mp4"));
+            assert_eq!(**path, *PathBuf::from("/media/1.mp4"));
             assert_eq!(*origin, 0.0);
             assert_eq!(*source_frame, 0);
             assert!(image.is_none());
@@ -123,7 +123,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
             color_space,
             ..
         } => {
-            assert_eq!(path, &proxy_path("m1"));
+            assert_eq!(**path, *proxy_path("m1"));
             assert!(image.is_none());
             assert_eq!(*color_space, crate::model::ColorSpace::Tagged);
         }
@@ -148,7 +148,7 @@ fn use_proxies_keeps_original_when_proxy_file_is_missing() {
     );
     assert!(used.is_empty());
     match &plan.video[0] {
-        VideoPiece::Source { path, .. } => assert_eq!(path, &PathBuf::from("/media/1.mp4")),
+        VideoPiece::Source { path, .. } => assert_eq!(**path, *PathBuf::from("/media/1.mp4")),
         other => panic!("video piece {other:?}"),
     }
 }
@@ -165,7 +165,7 @@ fn use_proxies_skips_stale_proxy() {
         crate::preview::use_proxies(&mut plan, &p, Path::new("/proxies"), |_| true, |_, _| false);
     assert!(used.is_empty());
     match &plan.video[0] {
-        VideoPiece::Source { path, .. } => assert_eq!(path, &PathBuf::from("/media/1.mp4")),
+        VideoPiece::Source { path, .. } => assert_eq!(**path, *PathBuf::from("/media/1.mp4")),
         other => panic!("video piece {other:?}"),
     }
 }
@@ -187,10 +187,10 @@ fn use_proxies_replaces_sources_inside_compound_clip() {
     assert_eq!(used, vec!["m1".to_string()]);
     assert!(
         plan.video[0].layers().into_iter().any(
-            |(p, _)| matches!(p, VideoPiece::Source { path, .. } if path == &proxy_path("m1"))
+            |(p, _)| matches!(p, VideoPiece::Source { path, .. } if **path == *proxy_path("m1"))
         )
     );
     assert!(!plan.video[0].layers().into_iter().any(
-        |(p, _)| matches!(p, VideoPiece::Source { path, .. } if path == Path::new("/media/1.mp4"))
+        |(p, _)| matches!(p, VideoPiece::Source { path, .. } if **path == *Path::new("/media/1.mp4"))
     ));
 }

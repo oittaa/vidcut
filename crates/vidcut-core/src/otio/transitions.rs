@@ -995,10 +995,18 @@ pub fn dropped(n: usize) -> String {
 }
 
 fn written(t: &Transition, rate: f64) -> Value {
-    let mut v = (*t.otio).clone();
-    v["in_offset"] = rt(t.before as f64, rate);
-    v["out_offset"] = rt(t.after as f64, rate);
-    v["metadata"][VIDCUT]["transition"] = Value::String(t.id.clone());
+    let Transition {
+        id,
+        from: _,
+        to: _,
+        before,
+        after,
+        otio,
+    } = t;
+    let mut v = (**otio).clone();
+    v["in_offset"] = rt(*before as f64, rate);
+    v["out_offset"] = rt(*after as f64, rate);
+    v["metadata"][VIDCUT]["transition"] = Value::String(id.clone());
     v
 }
 
@@ -1057,7 +1065,7 @@ pub(super) fn tail(p: &Project, edits: &Edits, c: &Clip, e: i64, rate: f64) -> O
 }
 
 fn is_clip_of(item: &Value, id: &str) -> bool {
-    item["metadata"][VIDCUT]["clip"] == id
+    item["metadata"][VIDCUT]["clip"]["id"] == id
 }
 
 pub(super) fn close(items: &mut Vec<Value>, rate: f64) {

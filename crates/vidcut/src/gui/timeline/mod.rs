@@ -1,6 +1,7 @@
 pub mod automation;
 pub mod board;
 pub mod cues;
+mod details;
 mod dialogs;
 mod drag;
 mod edit_points;

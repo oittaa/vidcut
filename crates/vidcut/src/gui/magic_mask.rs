@@ -16,6 +16,7 @@ use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 use super::inspector::Wanted;
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::{Number, slider};
 
 const DOT: f32 = 4.0;
 const DOT_PICKED: f32 = 6.0;
@@ -434,7 +435,7 @@ fn count(ui: &mut Ui, (text, on): (&str, bool), v: &mut u32, (low, high, usual):
     if finesse_label(ui, text, on) {
         *v = usual;
     }
-    ui.add_enabled(on, egui::DragValue::new(v).range(low..=high).speed(0.05));
+    ui.add_enabled(on, Number::new(v).range(low..=high).speed(0.05));
 }
 
 fn amount(ui: &mut Ui, (text, on): (&str, bool), v: &mut f64, (low, high, usual): (f64, f64, f64)) {
@@ -442,7 +443,7 @@ fn amount(ui: &mut Ui, (text, on): (&str, bool), v: &mut f64, (low, high, usual)
         *v = usual;
     }
     let speed = (high - low) / 400.0;
-    let d = egui::DragValue::new(v)
+    let d = Number::new(v)
         .range(low..=high)
         .speed(speed)
         .fixed_decimals(1)
@@ -849,7 +850,7 @@ impl Workspace {
             }
             ui.add_enabled_ui(tool.paints(), |ui| {
                 let size = ui.menu_button(icon::CARET_DOWN, |ui| {
-                    ui.add(egui::Slider::new(&mut knob, 0.0..=1.0).show_value(false));
+                    ui.add(slider(&mut knob, 0.0..=1.0).show_value(false));
                 });
                 size.response.on_hover_text("Brush Size");
             });

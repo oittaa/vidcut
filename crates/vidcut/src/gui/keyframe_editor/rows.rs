@@ -1,5 +1,6 @@
 use crate::gui::inspector::Shape as Frame;
 use crate::gui::inspector::key_diamond;
+use crate::gui::number::slider;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use crate::live::PlayerId;
@@ -973,9 +974,7 @@ impl Workspace {
         ui.spacing_mut().slider_width = bar.height();
         let r = ui.put(
             bar,
-            egui::Slider::new(&mut pan, 0.0..=1.0)
-                .vertical()
-                .show_value(false),
+            slider(&mut pan, 0.0..=1.0).vertical().show_value(false),
         );
         ui.spacing_mut().slider_width = keep;
         if r.changed() {

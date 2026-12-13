@@ -358,7 +358,10 @@ pub(super) fn per_chroma(layout: Layout) -> (u32, u32) {
     }
 }
 
-pub(super) fn chroma_site(frame: &crate::ffmpeg::frame::Video, layout: Layout) -> [f64; 2] {
+pub(crate) fn chroma_site(
+    frame: &crate::ffmpeg::frame::Video,
+    (across, down): (u32, u32),
+) -> [f64; 2] {
     // SAFETY: a plain field of a live frame.
     let at = unsafe { (*frame.as_ptr()).chroma_location };
     let (mut x, mut y) = (0, 0);
@@ -366,7 +369,6 @@ pub(super) fn chroma_site(frame: &crate::ffmpeg::frame::Video, layout: Layout) -
     if unsafe { crate::ffmpeg::ffi::av_chroma_location_enum_to_pos(&mut x, &mut y, at) } < 0 {
         return [0.0; 2];
     }
-    let (across, down) = per_chroma(layout);
     let moved = |per: u32, at: i32| {
         if per > 1 {
             0.5 - (0.5 + f64::from(at) / 256.0) / f64::from(per)
@@ -473,7 +475,7 @@ pub(super) fn params_of(
     };
     floats.extend(made);
     floats.extend(part);
-    let site = chroma_site(picture.frame(), layout);
+    let site = chroma_site(picture.frame(), (across, down));
     let alpha_mode = match picture.alpha_mode() {
         AlphaMode::Straight => 0.0,
         AlphaMode::None => 1.0,

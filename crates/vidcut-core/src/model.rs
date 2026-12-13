@@ -5,6 +5,8 @@ mod clip;
 mod clip_table;
 mod comp;
 mod effects;
+mod files;
+pub(crate) use files::Files;
 mod gallery;
 mod grade;
 mod media;

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use vidcut_core::automation::Curve;
@@ -7,8 +6,8 @@ use vidcut_core::dynamics::{Dynamics, DynamicsMeter};
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{
-    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, StripStage,
-    TrackDynamics, TrackEqualizer, TrackFormat,
+    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile,
+    StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, MixParts, PanLaw, RenderPlan, SoundFile,
@@ -721,7 +720,7 @@ impl Resampler {
 }
 
 struct SourceAudio {
-    path: PathBuf,
+    path: MediaFile,
     ordinal: u32,
     heard: Heard,
     input: format::context::Input,
@@ -748,7 +747,7 @@ const DECODE_AHEAD: i64 = 1;
 
 impl SourceAudio {
     fn open(
-        path: &Path,
+        path: &MediaFile,
         ordinal: u32,
         heard: Heard,
         start: f64,
@@ -787,7 +786,7 @@ impl SourceAudio {
             "audio",
         )?;
         let mut s = Self {
-            path: path.to_path_buf(),
+            path: path.clone(),
             ordinal,
             heard,
             input,
@@ -1037,6 +1036,7 @@ struct Paced {
     origin: f64,
     next: i64,
     bound: i64,
+    reach: i64,
     made: Vec<f32>,
     scratch: Vec<f32>,
     cursor: usize,
@@ -1047,41 +1047,53 @@ impl Paced {
     fn new(
         (speed, wave): (f64, ElasticWave),
         origin: f64,
-        (next, bound): (i64, i64),
+        span: (i64, i64),
         drop: usize,
         rate: u32,
         channels: u16,
     ) -> Self {
         let stretch = (speed.abs() != 1.0)
             .then(|| Stretch::mapped(vec![(0.0, 0.0, speed.abs())], wave, rate, channels));
-        Self {
-            speed,
-            stretch,
-            origin,
-            next,
-            bound,
-            made: Vec::new(),
-            scratch: Vec::new(),
-            cursor: 0,
-            drop,
-        }
+        Self::fed(speed, stretch, origin, span, drop)
     }
 
     fn mapped(
         (speed, wave): (f64, ElasticWave),
         map: Vec<(f64, f64, f64)>,
         origin: f64,
-        (next, bound): (i64, i64),
+        span: (i64, i64),
         drop: usize,
         rate: u32,
         channels: u16,
     ) -> Self {
+        let stretch = Stretch::mapped(map, wave, rate, channels);
+        Self::fed(speed, Some(stretch), origin, span, drop)
+    }
+
+    fn fed(
+        speed: f64,
+        mut stretch: Option<Stretch>,
+        origin: f64,
+        (at, bound): (i64, i64),
+        drop: usize,
+    ) -> Self {
+        let reach = stretch.as_ref().map_or(0, Stretch::reach);
+        let (lead, next) = if speed < 0.0 {
+            (reach, at + reach)
+        } else {
+            let lead = reach.min(at.max(0));
+            (lead, at - lead)
+        };
+        if let Some(stretch) = &mut stretch {
+            stretch.lead(lead);
+        }
         Self {
             speed,
-            stretch: Some(Stretch::mapped(map, wave, rate, channels)),
+            stretch,
             origin,
             next,
             bound,
+            reach,
             made: Vec::new(),
             scratch: Vec::new(),
             cursor: 0,
@@ -1091,7 +1103,7 @@ impl Paced {
 
     fn start(&self, rate: u32) -> f64 {
         let first = if self.speed < 0.0 {
-            (self.next - back_samples(rate)).max(self.bound)
+            (self.next - back_samples(rate)).max(self.bound - self.reach)
         } else {
             self.next
         };
@@ -1109,13 +1121,15 @@ impl Paced {
             self.scratch.clear();
             let chunk = (rate / 10).max(1) as i64;
             if self.speed > 0.0 {
-                let len = chunk.min(self.bound - self.next).max(0) as usize;
+                let len = chunk.min(self.bound + self.reach - self.next).max(0) as usize;
                 source.read(len, &mut self.scratch)?;
                 self.next += len as i64;
                 self.scratch
                     .resize(self.scratch.len().max(chunk as usize * ch), 0.0);
             } else {
-                let from = (self.next - back_samples(rate)).max(self.bound).max(0);
+                let from = (self.next - back_samples(rate))
+                    .max(self.bound - self.reach)
+                    .max(0);
                 let len = (self.next - from) as usize;
                 if len == 0 {
                     self.scratch.resize(chunk as usize * ch, 0.0);
@@ -1278,7 +1292,7 @@ struct Lane {
     started: bool,
     source: Option<Feed>,
     paced: Option<Paced>,
-    ahead: Ahead<SourceAudio, (PathBuf, u32, Heard, u64)>,
+    ahead: Ahead<SourceAudio, (MediaFile, u32, Heard, u64)>,
     declick: i64,
     scratch: Vec<f32>,
     trim: f32,
@@ -1502,14 +1516,18 @@ impl Lane {
                             let mut map = Vec::new();
                             let mut out = -first;
                             let mut bound = at;
+                            let mut end = f64::INFINITY;
                             for (n, s, v) in run {
                                 let skip = (-out).max(0);
+                                let from = (s - at) as f64;
+                                let from = if (from - end).abs() <= 1.0 { end } else { from };
                                 map.push((
                                     (out + skip) as f64,
-                                    ((s - at) as f64 + skip as f64 * v).abs(),
+                                    (from + skip as f64 * v).abs(),
                                     v.abs(),
                                 ));
                                 out += n;
+                                end = from + n as f64 * v;
                                 bound = s + (n as f64 * v).round() as i64;
                             }
                             let pace = (*speed, *elastic_wave);

@@ -25,7 +25,7 @@ use vidcut_core::export::{
     AlphaOut, AudioSettings, Container, DataBurnIn, EncoderChoice, ExportSettings, HdrMetadata,
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
-use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
+use vidcut_core::model::{Grade, Hdr, MediaFile, SubtitleStyle};
 use vidcut_core::render::{RenderPlan, Shown, VideoPiece};
 use vidcut_core::temp::Temp;
 use vidcut_core::time::Rational;
@@ -38,7 +38,7 @@ use audio::AudioMix;
 pub use control::RenderControl;
 use encode::{AudioEncoder, Availability, Upload};
 use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
-use video::VideoFrames;
+use video::{Sizes, VideoFrames};
 use worker::{Inbox, Worker};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -336,7 +336,7 @@ pub fn makes_hdr10plus(v: &VideoSettings, m: &PieceMeta) -> bool {
 pub fn probed_files(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PieceMeta + '_ {
-    let mut known: std::collections::HashMap<PathBuf, PieceMeta> = Default::default();
+    let mut known: std::collections::HashMap<MediaFile, PieceMeta> = Default::default();
     move |piece| {
         let VideoPiece::Source { path, .. } = piece else {
             return PieceMeta::default();
@@ -558,13 +558,14 @@ fn frames_of(
     let frames = VideoFrames::new(
         &plan.video,
         plan.fps,
-        drawn.0,
-        drawn.1,
+        Sizes {
+            drawn,
+            timeline: (plan.width, plan.height),
+        },
         pixel,
         enc.output_space,
     )
     .written_at(written)
-    .in_frame((plan.width, plan.height))
     .with_resize_filter(plan.resize_filter)
     .with_fonts(&FontSet::of(&plan.fonts))
     .with_timeline(plan.colors)
@@ -573,7 +574,7 @@ fn frames_of(
     .with_fields(plan.fields)
     .grading_from(plan.range.0)
     .with_dynamic(enc.dynamic)
-    .with_burn(burn.0, burn.1, plan.height);
+    .with_burn(burn.0, burn.1);
     Ok(match decoder {
         Some(d) => frames.decode_on(d.clone()),
         None => frames,
@@ -590,7 +591,7 @@ fn burned(subs: &Subtitles) -> (Vec<subtitles::Cue>, SubtitleStyle) {
 pub fn probed_kinds(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> impl FnMut(&VideoPiece) -> PictureKind + '_ {
-    let mut known: std::collections::HashMap<PathBuf, PictureKind> = Default::default();
+    let mut known: std::collections::HashMap<MediaFile, PictureKind> = Default::default();
     move |piece| {
         let VideoPiece::Source { path, .. } = piece else {
             return PictureKind::default();
@@ -3332,7 +3333,7 @@ mod tests {
             frames: 24,
             video: vec![VideoPiece::Source {
                 media: "m1".into(),
-                path: PathBuf::from("/media/hdr.mp4"),
+                path: "/media/hdr.mp4".into(),
                 origin: 0.0,
                 source_frame: 0,
                 phase: 0.0,

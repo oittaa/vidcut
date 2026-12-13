@@ -23,8 +23,8 @@ use handle::{
     media_version, nested_timeline_marks, start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
-pub(crate) use helpers::render_cache;
 use helpers::*;
+pub(crate) use helpers::{render_cache, runs_long};
 pub use jobs::{JobDetails, JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
 pub use player::MakeOutput;
@@ -434,7 +434,7 @@ impl Live {
                 changed = false;
             }
             Msg::Captured { id, result } => self.captured(id, result),
-            Msg::TaskDone { job, result } => self.finish(job, result),
+            Msg::TaskDone { job, result } => self.answered(job, result),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;

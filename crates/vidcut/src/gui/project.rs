@@ -14,6 +14,7 @@ use vidcut_core::time::{Rational, STANDARD_RATES, TimeSpec};
 use super::export::{Ask, Picked, near_center};
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 const SIZES: [(&str, u32, u32); 7] = [
     ("UHD", 3840, 2160),
@@ -325,7 +326,7 @@ impl Format {
                         (&mut self.dynamics.end, "End"),
                     ] {
                         ui.label(name);
-                        let r = ui.add(egui::DragValue::new(v).range(0..=last).speed(0.1));
+                        let r = ui.add(Number::new(v).range(0..=last).speed(0.1));
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::SpinButton, true, name)
                         });
@@ -342,7 +343,7 @@ impl Format {
             .show(ui, |ui| {
                 let label = ui.label("Target Loudness Level");
                 ui.add(
-                    egui::DragValue::new(&mut self.target_loudness)
+                    Number::new(&mut self.target_loudness)
                         .range(vidcut_core::ops::normalize::LOUDNESS)
                         .speed(0.1)
                         .fixed_decimals(1)
@@ -617,7 +618,7 @@ impl Format {
                         .labelled_by(label.id);
                     for (side, name) in [(&mut self.width, "Width"), (&mut self.height, "Height")] {
                         let r = ui.add(
-                            egui::DragValue::new(side)
+                            Number::new(side)
                                 .range(SIDE_FIELD.0..=SIDE_FIELD.1)
                                 .speed(1.0)
                                 .suffix(" px"),

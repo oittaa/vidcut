@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
 use vidcut_av::export::encode::Availability;
 use vidcut_av::export::renderer::Finish;
+use vidcut_av::export::video::Sizes;
 use vidcut_av::export::{self as engine, Progress, Report};
 use vidcut_av::light::{Lights, Span};
 use vidcut_core::editor::{media_context, source_context};
@@ -17,7 +18,7 @@ use vidcut_core::export::{
 };
 use vidcut_core::fingerprint::short_digest;
 use vidcut_core::looks::checked_name;
-use vidcut_core::model::{Clip, Cue, Generator, padded_frame};
+use vidcut_core::model::{Clip, Cue, Generator, TrackView, padded_frame};
 use vidcut_core::ops::conform::Rates;
 use vidcut_core::ops::grade_versions;
 use vidcut_core::ops::titles::default_length;
@@ -385,9 +386,9 @@ pub fn timeline(
     )?;
     refuse_existing(&subtitles, params.overwrite)?;
     let ids = otio::used_media(p, span);
-    let items = match format {
-        TimelineFormat::Otio => Vec::new(),
-        TimelineFormat::Bundle(_) => bundle::plan(p, &ids)?,
+    let (items, absent) = match format {
+        TimelineFormat::Otio => (Vec::new(), Vec::new()),
+        TimelineFormat::Bundle(_) => bundle::plan(p, &ids, &otio::played_media(p, span))?,
     };
     let names: HashMap<String, String> = items
         .iter()
@@ -414,8 +415,36 @@ pub fn timeline(
         summary["bytes"] = json!(items.iter().map(|i| i.bytes).sum::<u64>());
     }
     let mut notes = subtitle_notes(&subtitles);
-    for (code, message) in otio::unheard(p, span) {
+    let mut note = |code: &str, message: String| {
         notes.push(json!({ "code": code, "message": message }));
+    };
+    for (code, message) in otio::unheard(p, span) {
+        note(code, message);
+    }
+    if !absent.is_empty() {
+        let names: Vec<String> = absent.iter().map(|f| f.display().to_string()).collect();
+        note(
+            "bundle_files_missing",
+            format!(
+                "{} file(s) that the timeline holds but doesn't play aren't there, so they stay \
+                 out of the bundle: {}",
+                names.len(),
+                names.join(", ")
+            ),
+        );
+    }
+    if matches!(format, TimelineFormat::Bundle(_)) && span.is_none() {
+        let others = (p.media.iter()).filter(|m| !m.removed && !ids.contains(&m.id));
+        match others.count() {
+            0 => {}
+            n => note(
+                "bundle_other_media",
+                format!(
+                    "{n} other media file(s) of the project stay out of the bundle: it has only \
+                     the files of this timeline"
+                ),
+            ),
+        }
     }
     let Some(writing) = write else {
         return Ok(json!({
@@ -1905,7 +1934,7 @@ pub fn prepare(
         let from = a - plan.lead;
         let heard =
             |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
-        offline = p.offline_in(p.tracks.iter().flat_map(|t| t.clips).filter(heard));
+        offline = p.offline_in(p.tracks.iter().flat_map(TrackView::playing).filter(heard));
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
             None => p.start_tc(),
@@ -2246,7 +2275,7 @@ fn filled_project(prepared: &Prepared, p: &Project) -> Project {
         .flat_map(render::VideoPiece::layers)
         .filter_map(|(piece, _)| match piece {
             render::VideoPiece::Source { media, path, .. }
-                if p.media(media).is_some_and(|m| m.path == *path) =>
+                if p.media(media).is_some_and(|m| m.path == **path) =>
             {
                 Some(media.clone())
             }
@@ -2270,7 +2299,7 @@ fn choose_piece_kind(
     piece: &render::VideoPiece,
 ) -> PictureKind {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != *path)
+        && p.media(media).is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -2284,7 +2313,7 @@ fn choose_piece_meta(
     piece: &render::VideoPiece,
 ) -> PieceMeta {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != *path)
+        && p.media(media).is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -3205,7 +3234,10 @@ pub fn frame(
         filter,
         fonts: FontSet::of(&p.fonts()),
     };
-    let sizes = (size, frame_size);
+    let sizes = Sizes {
+        drawn: size,
+        timeline: frame_size,
+    };
     vidcut_av::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
         .map_err(from_av)?;
     Ok(json!({ "path": out, "frame": frame, "width": w, "height": h }))
@@ -3351,7 +3383,7 @@ mod tests {
         assert!(notes(&prepared, &Default::default()).is_empty());
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => {
-                assert_eq!(path, Path::new("/media/orig.mp4"));
+                assert_eq!(**path, *Path::new("/media/orig.mp4"));
             }
             other => panic!("unexpected piece {other:?}"),
         }
@@ -3378,7 +3410,7 @@ mod tests {
             })]
         );
         match &prepared.outputs[0].plan.video[0] {
-            render::VideoPiece::Source { path, .. } => assert_eq!(path, &proxy_file),
+            render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
             other => panic!("unexpected piece {other:?}"),
         }
     }
@@ -3403,7 +3435,7 @@ mod tests {
         );
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => {
-                assert_eq!(path, Path::new("/media/orig.mp4"));
+                assert_eq!(**path, *Path::new("/media/orig.mp4"));
             }
             other => panic!("unexpected piece {other:?}"),
         }
@@ -3419,7 +3451,7 @@ mod tests {
         let prepared = prepare(&p, &params, None, &dir.0).unwrap();
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         match &prepared.outputs[0].plan.video[0] {
-            render::VideoPiece::Source { path, .. } => assert_eq!(path, &proxy_file),
+            render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
             other => panic!("unexpected piece {other:?}"),
         }
     }

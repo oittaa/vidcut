@@ -493,11 +493,10 @@ impl Pictures {
     ) -> Result<Self> {
         crate::cancel::stop()?;
         crate::init();
-        let size = (plan.width, plan.height);
+        let size = crate::export::video::Sizes::whole((plan.width, plan.height));
         let finish = crate::export::renderer::Finish::ungraded(plan);
         let pixel = crate::ffmpeg::format::Pixel::GBRPF32LE;
-        let frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?;
-        let mut frames = frames.in_frame(size);
+        let mut frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?;
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));
         Ok(Self { frames })
     }
@@ -509,12 +508,11 @@ impl Pictures {
     ) -> Result<Self> {
         crate::cancel::stop()?;
         crate::init();
-        let size = (plan.width, plan.height);
+        let size = crate::export::video::Sizes::whole((plan.width, plan.height));
         let finish = crate::export::renderer::Finish::ungraded(plan);
         let pixel = crate::ffmpeg::format::Pixel::RGBAF32LE;
-        let frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?
+        let mut frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?
             .encode_on(Some(crate::export::video::Handoff::Held));
-        let mut frames = frames.in_frame(size);
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));
         Ok(Self { frames })
     }

@@ -84,14 +84,21 @@ pub fn read(path: &Path) -> Result<Library> {
     serde_json::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))
 }
 
-pub fn write(path: &Path, lib: &Library) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::internal(format!("{}: {e}", parent.display())))?;
+pub fn change<T>(
+    path: &Path,
+    dry_run: bool,
+    edit: impl FnOnce(&mut Library) -> Result<T>,
+) -> Result<T> {
+    if dry_run {
+        return edit(&mut read(path)?);
     }
-    let text = serde_json::to_string_pretty(lib).map_err(|e| Error::internal(e.to_string()))?;
-    crate::temp::write(path, text.as_bytes())
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
+    let failed = |e: std::io::Error| Error::internal(format!("{}: {e}", path.display()));
+    let _held = crate::temp::lock(path).map_err(failed)?;
+    let mut lib = read(path)?;
+    let done = edit(&mut lib)?;
+    let text = serde_json::to_string_pretty(&lib).map_err(|e| Error::internal(e.to_string()))?;
+    crate::temp::write(path, text.as_bytes()).map_err(failed)?;
+    Ok(done)
 }
 
 impl Library {
@@ -902,7 +909,11 @@ mod tests {
             .unwrap();
         assert_eq!(renamed.name, "Alice Smith");
         assert_eq!(renamed.color.as_deref(), Some("#00ff00"));
-        write(&file, &lib).unwrap();
+        change(&file, false, |saved| {
+            *saved = lib;
+            Ok(())
+        })
+        .unwrap();
         let back = read(&file).unwrap();
         assert_eq!(back.voices.len(), 1);
         assert_eq!(back.voices[0].name, "Alice Smith");
