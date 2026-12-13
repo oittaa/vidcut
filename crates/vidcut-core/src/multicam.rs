@@ -13,7 +13,9 @@ use crate::model::{
     GroupClip, GroupRow, Marker, Marks, Media, MediaInfo, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind,
 };
+use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
+use crate::render::per_frame;
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -121,10 +123,14 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
+fn file_rate(p: &Project, m: &Media) -> Rational {
+    per_frame(m, p.settings.fps, p.settings.fps)
+}
+
 fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
     m.markers
         .iter()
-        .map(|k| p.on_rate(m, (k.at, k.at), p.settings.fps).0.0)
+        .map(|k| in_whole_file(file_rate(p, m), k).start)
         .filter(|at| part.contains(at))
         .min()
         .unwrap_or(part.start)
@@ -661,11 +667,11 @@ fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
     m.markers
         .iter()
         .map(|k| {
-            let ((at, end), _) = p.on_rate(m, (k.at, k.at + k.duration.max(1)), p.settings.fps);
+            let on = in_whole_file(file_rate(p, m), k);
             Marker {
                 id: p.alloc_marker_id(),
-                at,
-                duration: (end - at).max(1),
+                at: on.start,
+                duration: on.end - on.start,
                 ..k.clone()
             }
         })
@@ -2380,14 +2386,14 @@ mod tests {
             .unwrap()
             .to_string();
         let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
-        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (1, 2));
+        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
         let r = crate::ops::conform::Rates::new(
             Rational::new(24, 1).unwrap(),
             Rational::new(48, 1).unwrap(),
         )
         .unwrap();
         crate::ops::conform::clip(ed.project(), &mut clip, r);
-        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 4));
+        assert_eq!((clip.markers[0].at, clip.markers[0].duration), (4, 4));
     }
 
     #[test]

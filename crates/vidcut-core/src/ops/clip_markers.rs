@@ -33,15 +33,25 @@ impl<'a> Sheet<'a> {
         })
     }
 
+    fn source(&self, t: i64) -> f64 {
+        self.clip.source_in as f64 + self.pace.exact(t - self.clip.start) + self.phase
+    }
+
     fn at(&self, t: i64) -> i64 {
-        let source = self.clip.source_in as f64 + self.pace.exact(t - self.clip.start);
-        shown_frame(self.per, source + self.phase)
+        shown_frame(self.per, self.source(t))
     }
 
     fn covers(&self) -> Range<i64> {
-        let (lo, hi) = self.clip.shown();
-        let at = |source: i64| shown_frame(self.per, source as f64 + self.phase);
-        at(lo)..at(hi).max(at(hi - 1) + 1)
+        let c = self.clip;
+        let ends = c.runs(c.start, c.end());
+        let ends = ends.into_iter().flat_map(|(a, b)| [a, b - 1]);
+        let each = ends.map(|t| {
+            let from = self.at(t);
+            let until = shown_frame(self.per, self.source(t) + c.speed_at(t).abs());
+            from..until.max(from + 1)
+        });
+        each.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+            .unwrap_or(0..0)
     }
 
     fn shown(&self) -> impl Iterator<Item = &'a Marker> + use<'a> {
@@ -95,6 +105,26 @@ pub fn placed<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = (&'a Mark
         let place = |k| (k, s.place(k));
         s.shown().map(place).collect::<Vec<_>>()
     })
+}
+
+pub fn in_whole_file(per: Rational, k: &Marker) -> Range<i64> {
+    let shows = |t: i64| shown_frame(per, t as f64);
+    let first = |frame: i64| {
+        let mut t = (frame as f64 / per.as_f64()).floor() as i64;
+        while shows(t) >= frame {
+            t -= 1;
+        }
+        while shows(t) < frame {
+            t += 1;
+        }
+        t
+    };
+    let (a, b) = (first(k.at), first(k.at + k.duration.max(1)));
+    match a < b {
+        true => a..b,
+        false if k.at - shows(a - 1) <= shows(a) - k.at => a - 1..a,
+        false => a..a + 1,
+    }
 }
 
 pub fn media_frame(p: &Project, c: &Clip, t: i64) -> Option<i64> {
