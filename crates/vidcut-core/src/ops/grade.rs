@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
 use crate::auto_color::AutoResult;
@@ -5,10 +7,10 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::Tracks;
 use crate::model::{
-    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Ease, Effect,
-    EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve,
-    KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming, MatteTransform,
-    Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Copied, Corrector, DynamicsProfile, Ease,
+    Effect, EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
+    HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
+    MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::renumber::Moved;
@@ -16,6 +18,8 @@ use crate::request::{
     CopiedNode, EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
     GroupGrade, PrinterColor,
 };
+
+use crate::time::Rational;
 
 use super::locate;
 use super::picture::{effect_checked, takes};
@@ -1074,8 +1078,8 @@ pub fn stored(p: &Project, of: &GradeOf) -> Result<Grade> {
         }
         GradeOf::Group(id, side) => {
             whole(p, id)?;
-            let g = super::color_groups::of_clip(p, id)?;
-            Ok((g.grade(*side).cloned()).unwrap_or_else(|| Grade::usual(frame)))
+            let g = super::color_groups::side_of(p, id, *side)?;
+            Ok(g.map_or_else(|| Grade::usual(frame), Cow::into_owned))
         }
     }
 }
@@ -1124,7 +1128,7 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
             whole(p, id)?;
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
             let mut own = grade.layer(1, frame);
-            super::shared::current(p, &mut own);
+            super::shared::current(p, &mut own, p.fps());
             if own
                 .every_node()
                 .any(|d| !d.keys.is_empty() || d.effect.as_ref().is_some_and(Effect::has_keys))
@@ -1132,8 +1136,11 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
                 return Err(Error::invalid("a group grade has no keyframes"));
             }
             let own = (!own.is_usual(frame)).then_some(own);
-            let g = p.color_group_mut(&gid).expect("found above");
-            *g.grade_mut(*side) = own;
+            if super::color_groups::side_of(p, id, *side)?.as_deref() != own.as_ref() {
+                let own = own.map(|g| Copied::new(g, p.fps()));
+                let g = p.color_group_mut(&gid).expect("found above");
+                *g.grade_mut(*side) = own;
+            }
         }
     }
     Ok(())
@@ -1181,11 +1188,11 @@ pub fn count_layers(p: &mut Project, count: usize) {
         counted(&mut k.tracks);
     }
     p.media.each(
-        |m| m.remote_versions.iter().any(|v| v.grade.is_some()),
+        |m| (m.remote_versions.iter()).any(|v| v.raw().grade.is_some()),
         |m| {
             let stored = m.remote_versions.iter_mut();
             stored
-                .filter_map(|v| v.grade.as_mut())
+                .filter_map(|v| v.raw_mut().grade.as_mut())
                 .for_each(|g| g.counted(count, frame));
         },
     );
@@ -2201,7 +2208,7 @@ pub fn insert_graph(
     compound: Option<String>,
 ) -> Result<()> {
     let mut add = add.clone();
-    super::shared::current(p, &mut add);
+    super::shared::current(p, &mut add, p.fps());
     let mut to_add = match compound {
         Some(label) => {
             if add.nodes.is_empty() {
@@ -2486,7 +2493,18 @@ fn values(d: &GradeNode, n: u32) -> Result<&Corrector> {
     }
 }
 
-pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
+pub fn file_of(p: &Project, id: &str) -> Option<Rational> {
+    super::conform::file_of(p, p.clip(id)?)
+}
+
+pub(super) fn shown_file(p: &Project, of: &GradeOf) -> Option<Rational> {
+    match of {
+        GradeOf::Clip(id, _) => file_of(p, id),
+        GradeOf::Group(..) | GradeOf::Timeline => None,
+    }
+}
+
+pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<Copied<CopiedNode>> {
     let g = stored(p, of)?;
     let mut d = g.node(n).ok_or_else(|| no_node(n))?.clone();
     let (values, animated) = (values(&d, n)?.clone(), d.is_animated());
@@ -2510,7 +2528,7 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         effect,
         shared,
     } = d;
-    Ok(CopiedNode {
+    let copied = CopiedNode {
         values,
         keys,
         label,
@@ -2522,15 +2540,17 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         windows,
         effect,
         shared,
-    })
+    };
+    Ok(Copied::new(copied, p.fps()))
 }
 
-pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Result<()> {
-    let part = (copied.shared)
+pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &Copied<CopiedNode>) -> Result<()> {
+    let shared = (copied.raw().shared)
         .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
-        .map(|x| x.node.clone());
+        .cloned();
     for one in of {
-        let mut copied = copied.clone();
+        let part = (shared.as_ref()).map(|s| super::shared::part(s, p.fps()));
+        let mut copied = copied.onto(p, shown_file(p, one)).into_owned();
         copied.renumber(&Moved(start_of(p, one)?));
         edited(p, one, |g| {
             let d = unlocked(g, n)?;
@@ -2555,8 +2575,9 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
     Ok(())
 }
 
-pub fn copy_whole(p: &Project, id: &str) -> Result<Grade> {
-    Ok(whole(p, id)?.unwrap_or_else(|| Grade::usual(p.frame_size())))
+pub fn copy_whole(p: &Project, id: &str) -> Result<Copied<Grade>> {
+    let grade = whole(p, id)?.unwrap_or_else(|| Grade::usual(p.frame_size()));
+    Ok(Copied::new(grade, p.fps()))
 }
 
 fn kept_nodes(s: &Grade, t: &Grade, n: usize, frame: [f64; 2]) -> Result<Grade> {
@@ -2632,17 +2653,17 @@ pub fn apply_layer(p: &mut Project, grade: &Grade, layer: usize, to: &[String]) 
     Ok(())
 }
 
-pub fn apply(p: &mut Project, grade: &Grade, to: &[String]) -> Result<()> {
-    checked(grade)?;
+pub fn apply(p: &mut Project, copied: &Copied<Grade>, to: &[String]) -> Result<()> {
+    checked(copied.raw())?;
     let frame = p.frame_size();
     let layers = p.settings.node_stack_layers.len();
     let n = usize::from(p.settings.preserve_nodes);
-    let mut fitted = grade.clone();
-    fitted.counted(layers, frame);
     for id in to {
+        let mut fitted = copied.onto(p, file_of(p, id)).into_owned();
+        fitted.counted(layers, frame);
         let was = whole(p, id)?;
         let g = match n {
-            0 => fitted.clone(),
+            0 => fitted,
             n => {
                 let was = was.unwrap_or_else(|| Grade::usual(frame));
                 preserved(&fitted, &was, (n, layers), frame)?

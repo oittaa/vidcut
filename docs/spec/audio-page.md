@@ -458,6 +458,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: on a row that shows no control, a paste writes the control that the row showed at the copy. `automation.paste` with `param` picks the control.
   - vidcut: a point is on a frame. A point one frame before a paste and one frame after it keeps the line there ([todo](../todo/audio-page.md)).
   - vidcut: `automation.copy`, `automation.cut` and `automation.paste` do these edits. Each cut and each paste is one undo step.
+    - Into a timeline at another frame rate, the points go by time. `fps` gives the rate that they count at.
   - Trim > Nudge: , and . nudge by one frame. Shift+, and Shift+. nudge by five frames.
   - A nudge moves the range and its keyframes. It does not stop at a keyframe. A keyframe that the range gets to moves with it at the next nudge.
   - A nudge adds no keyframes to the line outside the range.

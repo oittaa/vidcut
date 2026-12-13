@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::model::Copied;
 use crate::time::{Rational, label_frames};
 
 use super::*;
@@ -219,7 +220,7 @@ pub struct Media {
     /// first. The clips that use the same remote version share its grade,
     /// in every timeline. Left out while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub remote_versions: Vec<GradeVersion>,
+    pub remote_versions: Vec<Copied<GradeVersion>>,
 }
 
 /// A font file in the media pool, as the text of a render plan uses it.

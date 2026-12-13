@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use crate::model::TrackView;
-use crate::model::{Generator, Grade, Project, StillSource, TrackKind};
+use crate::model::{Copied, Generator, Grab, Project, SharedNode, TrackKind};
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
 pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
@@ -651,7 +651,7 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             .into_iter()
             .chain(stored)
         {
-            let Some(grade) = grade else {
+            let Some(grade) = grade.as_ref().map(Copied::raw) else {
                 continue;
             };
             if let Err(e) = crate::ops::grade::checked(grade) {
@@ -671,10 +671,11 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             }
         }
     }
-    let tracks = (p.tracks.iter())
-        .chain(p.timelines.iter().flat_map(|t| t.tracks.iter()))
-        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()));
-    for c in tracks.flat_map(|t| t.clips.iter()) {
+    let clips = (p.sets()).flat_map(|(tracks, fps)| {
+        let clips = tracks.iter().flat_map(|t| t.clips.iter());
+        clips.map(move |c| (c, fps))
+    });
+    for (c, fps) in clips {
         if let Some(g) = c.color_group.as_deref().filter(|g| !ids.contains(g)) {
             v.push(format!("{} is in unknown color group {g}", c.id));
         }
@@ -685,7 +686,9 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             v.push(format!("{} has a Pre-Clip grade of its own", c.id));
         }
         let versions = c.versions.as_ref();
-        if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, c, x)) {
+        if let Some(why) =
+            versions.and_then(|x| crate::ops::grade_versions::problem(p, (c, fps), x))
+        {
             v.push(format!("{}: {why}", c.id));
         }
     }
@@ -747,12 +750,7 @@ fn stills(p: &Project, v: &mut Vec<String>) {
             v.push(format!("still {} has a track or a shot of 0", s.id));
         }
         let name = format!("still {}", s.id);
-        held(
-            v,
-            &name,
-            (&s.picture, s.layers, &s.source),
-            (&s.grade, &s.timeline_grade),
-        );
+        held(v, &name, &s.picture, s.grab.raw());
     }
     let mut slots = HashSet::new();
     for m in &p.memories {
@@ -760,26 +758,23 @@ fn stills(p: &Project, v: &mut Vec<String>) {
             v.push(format!("memory {} is not one slot from A to Z", m.slot));
         }
         let name = format!("memory {}", m.slot);
-        held(
-            v,
-            &name,
-            (&m.picture, m.layers, &m.source),
-            (&m.grade, &m.timeline_grade),
-        );
+        held(v, &name, &m.picture, m.grab.raw());
     }
 }
 
-fn held(
-    v: &mut Vec<String>,
-    name: &str,
-    (picture, layers, f): (&str, usize, &StillSource),
-    (grade, timeline_grade): (&Option<Grade>, &Option<Grade>),
-) {
+fn held(v: &mut Vec<String>, name: &str, picture: &str, grab: &Grab) {
+    let Grab {
+        layers,
+        source: f,
+        grade,
+        timeline_grade,
+        ..
+    } = grab;
     let named = Path::new(picture).file_name() == Some(OsStr::new(picture));
     if picture.is_empty() || !named {
         v.push(format!("{name} has no file name: {picture:?}"));
     }
-    if layers == 0 {
+    if *layers == 0 {
         v.push(format!("{name} has 0 node stack layers"));
     }
     if !(f.first <= f.at && f.at <= f.last && f.origin.is_finite()) {
@@ -818,34 +813,41 @@ fn shared(p: &Project, v: &mut Vec<String>) {
                 p.next_id.shared.saturating_sub(1)
             ));
         }
-        if s.node.tool.is_mixer() || s.node != s.node.shared_part() {
+        let node = s.node.raw();
+        if node.tool.is_mixer() || *node != node.shared_part() {
             v.push(format!("shared node {} is not a lone corrector", s.number));
         }
-        if s.node.label.is_empty() {
+        if node.label.is_empty() {
             v.push(format!("shared node {} has no label", s.number));
         }
-        if (p.shared_nodes.iter()).any(|o| o.number < s.number && o.node.label == s.node.label) {
+        let same = |o: &SharedNode| o.number < s.number && o.node.raw().label == node.label;
+        if p.shared_nodes.iter().any(same) {
             v.push(format!("shared node {} has the label of another", s.number));
         }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
+    let open = p.fps();
     let clips = (p.tracks.iter())
         .flat_map(|t| t.clips)
-        .flat_map(|c| c.grades().map(|g| ("clip", c.id.as_str(), g)));
+        .flat_map(|c| c.grades().map(move |g| ("clip", c.id.as_str(), g, open)));
     let groups = (p.color_groups.iter())
-        .flat_map(|g| g.grades().map(move |x| ("color group", g.id.as_str(), x)));
-    let timelines =
-        (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
-    let media = (p.media.iter()).flat_map(|m| {
-        (m.remote_versions.iter())
-            .filter_map(move |x| Some(("media", m.id.as_str(), x.grade.as_ref()?)))
+        .flat_map(|g| (g.grades()).map(move |x| ("color group", g.id.as_str(), x.raw(), x.fps())));
+    let timelines = (p.timelines.iter()).filter_map(|t| {
+        let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+        Some(("timeline", t.id.as_str(), t.grade.as_ref()?, fps))
     });
-    for (kind, id, g) in clips.chain(groups).chain(timelines).chain(media) {
+    let media = (p.media.iter()).flat_map(|m| {
+        (m.remote_versions.iter()).filter_map(move |x| {
+            let grade = x.raw().grade.as_ref()?;
+            Some(("media", m.id.as_str(), grade, x.fps()))
+        })
+    });
+    for (kind, id, g, fps) in clips.chain(groups).chain(timelines).chain(media) {
         for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {
                 None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
-                Some(s) if s.node != d.shared_part() => {
+                Some(s) if *crate::ops::shared::part(s, fps) != d.shared_part() => {
                     v.push(format!("{kind} {id} has an old copy of shared node {n}"));
                 }
                 Some(_) => {}

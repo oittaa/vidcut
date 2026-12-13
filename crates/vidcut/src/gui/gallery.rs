@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -10,8 +11,8 @@ use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Album, AlbumKind, AlbumSort, ApplyKeys, Grade, GradeLink, PowerGrades, Project, Settings,
-    SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
+    Album, AlbumKind, AlbumSort, ApplyKeys, Copied, Grade, GradeLink, PowerGrades, Project,
+    Settings, SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
 };
 use vidcut_core::ops::gallery::{is_powergrade_album, numbered_in};
 use vidcut_core::ops::grade::{GradeOf, PRESERVED_NODES};
@@ -67,7 +68,7 @@ struct ExportStills {
 pub(super) struct PreviewSnapshot {
     pub(super) level: GradeLevel,
     pub(super) clip: Option<String>,
-    pub(super) grade: Grade,
+    pub(super) grade: Copied<Grade>,
 }
 
 #[derive(Clone, Copy)]
@@ -466,10 +467,10 @@ impl Workspace {
                             return;
                         };
                         let g = match level.group() {
-                            Some(side) => vidcut_core::ops::color_groups::of_clip(p, &clip)
+                            Some(side) => vidcut_core::ops::color_groups::side_of(p, &clip, side)
                                 .ok()
-                                .and_then(|cg| cg.grade(side).cloned())
-                                .unwrap_or_else(|| Grade::usual(size)),
+                                .flatten()
+                                .map_or_else(|| Grade::usual(size), Cow::into_owned),
                             None => vidcut_core::ops::grade::whole(p, &clip)
                                 .ok()
                                 .flatten()
@@ -478,6 +479,7 @@ impl Workspace {
                         (Some(clip), g)
                     }
                 };
+                let grade = Copied::new(grade, p.fps());
                 self.gallery.preview_memory = Some(PreviewSnapshot { level, clip, grade });
             }
             false => {
@@ -485,7 +487,8 @@ impl Workspace {
                     return;
                 };
                 let mut params = json!({
-                    "grade": snap.grade,
+                    "grade": snap.grade.raw(),
+                    "fps": snap.grade.fps(),
                     "level": snap.level,
                     "exact": true,
                 });
@@ -1955,21 +1958,15 @@ fn version_split_projects(
     let (active_ver, names): (usize, Vec<String>) = match clip_ref.and_then(|c| c.versions.as_ref())
     {
         Some(v) => {
-            let list = match v.remote {
-                true => clip_ref
-                    .and_then(|c| p.media(&c.media))
-                    .map(|m| m.remote_versions.as_slice())
-                    .unwrap_or(&[]),
-                false => v.local.as_slice(),
-            };
-            let names = match list.is_empty() {
-                true => vec!["Version 1".into()],
-                false => list
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| x.shown(i + 1))
-                    .collect(),
-            };
+            let remote = clip_ref.into_iter().filter(|_| v.remote);
+            let remote = remote.flat_map(|c| vidcut_core::ops::grade_versions::remote(p, c));
+            let local = v.local.iter().filter(|_| !v.remote);
+            let mut names: Vec<String> = (remote.chain(local).enumerate())
+                .map(|(i, x)| x.shown(i + 1))
+                .collect();
+            if names.is_empty() {
+                names.push("Version 1".into());
+            }
             (v.current, names)
         }
         None => (1, vec!["Version 1".into()]),

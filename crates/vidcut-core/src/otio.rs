@@ -9,8 +9,8 @@ use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::Tracks;
 use crate::model::{
-    Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
-    Project, Section, Settings, Speed, Title, TrackKind,
+    Bus, Clip, ClipAudio, Compound, Copied, Grade, ImageSequence, Kept, Keyframe, Marks, Media,
+    Picture, Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
@@ -2001,7 +2001,7 @@ pub struct ImportedClip {
     pub color_group: Option<String>,
     pub versions: Option<crate::model::GradeVersions>,
     pub takes: Option<crate::model::Takes>,
-    pub remote_versions: Vec<crate::model::GradeVersion>,
+    pub remote_versions: Vec<Copied<crate::model::GradeVersion>>,
     pub effects: Vec<Value>,
     pub audio_effects: Vec<Value>,
     pub generator: Option<Value>,
@@ -2832,13 +2832,13 @@ fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
     (fits && fine).then_some(v)
 }
 
-fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
+fn our_remote_versions(item: &Value) -> Vec<Copied<crate::model::GradeVersion>> {
     let Some(v) = item["metadata"][VIDCUT].get("remote_versions") else {
         return Vec::new();
     };
-    let mut v: Vec<crate::model::GradeVersion> = read_json(v).unwrap_or_default();
+    let mut v: Vec<Copied<crate::model::GradeVersion>> = read_json(v).unwrap_or_default();
     for x in &mut v {
-        x.grade.iter_mut().for_each(Grade::unshared);
+        x.raw_mut().grade.iter_mut().for_each(Grade::unshared);
     }
     match crate::ops::grade_versions::store_problem(&v) {
         None => v,

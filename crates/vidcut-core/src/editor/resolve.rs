@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Compound, Generator, Marks, Media, Project, TrackKind};
+use crate::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
 use crate::ops::{self, Source};
 use crate::request::{
     ClipRef, FindSpeech, HearFrom, NewTrack, OneOrMany, Request, SourceParams, SpeechModel,
@@ -1047,7 +1047,7 @@ pub(super) fn copied_json(
     clips: Vec<crate::model::TrackClip>,
     compounds: Vec<Compound>,
 ) -> Value {
-    let mut out = json!({ "clips": clips, "fps": p.fps() });
+    let mut out = Copied::new(clips, p.fps()).reply("clips");
     if !compounds.is_empty() {
         out["compounds"] = json!(compounds);
     }

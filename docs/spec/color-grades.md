@@ -231,6 +231,7 @@
     - With `current_frame`, the grabbed frame goes on `at`, or on the playhead. Each target must be at that frame. With no `clips`, the target is the clip there.
     - `current_frame` shifts every node uniformly by the distance from the grabbed frame to `at` ([gotchas](../gotchas.md#resolves-edits)).
     - The rule for a node with no keyframe in the clip also holds for Start Frames and Align Keyframes to Current Frame.
+    - A still, a memory and a still file keep the frame rate of their timeline. Into a timeline at another frame rate, their keyframes, tracks and masks go by time.
     - Source timecode compares in frames of the open timeline. A clip with no start timecode starts at 0.
   - `project.set` with `preserve_nodes` sets Preserve Number Of Nodes, from 0 to 10. Preserve Number Of Nodes in the menu of the Gallery area does too.
     - A new project has 0.
@@ -450,6 +451,7 @@
   - A pasted clip keeps its color group. When the project has no such group, the clip comes in with no group.
   - The grade requests take `group`, `pre` or `post`. They then change that grade of the group of the clip.
     - A group grade has one layer and no keyframes. `grade.keys.*` take no `group`, and `at` adds no keyframe there.
+    - A pasted node keeps its window tracks in a group grade. The clips in timelines at other frame rates show them at the same times.
     - In the group modes, the keyframe items are grey, and the Keyframes panel is dim.
     - A group grade takes no Magic Mask. The Magic Mask requests refuse a group grade, with a message.
     - It holds copies of shared nodes. `grade.share` and `grade.shared.add` take `group`. The node menu has no Convert to Corrector there.
@@ -557,8 +559,9 @@
   - The `remote_versions` of a media item hold its remote versions and their grades.
     - After each request, a change of the grade of a clip goes into the remote version that the clip uses.
     - Each clip in each timeline that uses that remote version then gets the grade.
-    - The keyframes of a remote grade stay on the source frames of the media. A speed change of one clip does not move them.
-    - A paste at another frame rate and a source move of one clip do not move them either. New subclip limits move them with the source frames.
+    - The keyframes of a remote grade stay on the source frames of the media. A speed change and a source move of one clip do not move them.
+    - New subclip limits move them with the source frames.
+    - Timelines at other frame rates show a remote grade at the same times. A change of the grade puts its keyframes on the frames of the open timeline.
   - `grade.version.add` adds a version of `kind` to each clip, and the clip then uses it. Its name is `name`, or "Version" and a number as above.
     - `first_mark_only` keeps the first keyframe of each node and each window, as p. 3357 says.
   - `grade.version.load`, `grade.version.rename` and `grade.version.remove` act on a version of `kind`. Without `kind`, they act on the kind in use.

@@ -84,6 +84,10 @@ impl Renumber for OnFile {
     }
 }
 
+pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
+    p.media(&c.media).map(|m| m.rate(p.settings.fps))
+}
+
 pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
     for c in list {
         clip(p, &mut c.clip, r);
@@ -196,8 +200,13 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     let (was_start, was_end) = (c.start, c.end());
     let (start, end) = (conv(was_start), conv(was_end));
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
-    let file = p.media(&c.media).map(|m| m.rate(p.settings.fps));
+    let file = file_of(p, c);
     c.renumber(&r.on(file));
+    if c.shares_grade()
+        && let Some(g) = c.picture.as_mut().and_then(|x| x.grade.as_mut())
+    {
+        g.renumber(&r.on(file));
+    }
     if let (None, Some(picture)) = (file, c.picture.as_mut()) {
         picture.keep_rate(r.from, r.to);
     }

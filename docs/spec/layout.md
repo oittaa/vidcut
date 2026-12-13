@@ -182,6 +182,7 @@
       - With more than one clip selected, each clip takes the keyframes at the same frames from its start. The earliest selected clip sets these frames.
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
+      - vidcut: into a timeline at another frame rate, the keyframes go by time. `fps` gives the rate that they count at.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
       - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.

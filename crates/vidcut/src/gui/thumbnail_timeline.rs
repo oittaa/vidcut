@@ -625,26 +625,13 @@ mod tests {
             },
         }))
         .unwrap();
-        m.remote_versions = vec![
-            GradeVersion {
-                name: "R1".into(),
-                grade: None,
-                render_disabled: false,
-                flat_pass: false,
-            },
-            GradeVersion {
-                name: "R2".into(),
-                grade: None,
-                render_disabled: false,
-                flat_pass: false,
-            },
-            GradeVersion {
-                name: "R3".into(),
-                grade: None,
-                render_disabled: false,
-                flat_pass: false,
-            },
-        ];
+        m.remote_versions = ["R1", "R2", "R3"]
+            .map(|name| GradeVersion {
+                name: name.into(),
+                ..Default::default()
+            })
+            .map(|v| vidcut_core::model::Copied::new(v, p.fps()))
+            .into();
         p.media.push(m);
         let mut c: Clip = serde_json::from_value(json!({
             "id": "c1",

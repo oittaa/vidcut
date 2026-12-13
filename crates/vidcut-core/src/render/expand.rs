@@ -11,6 +11,7 @@ use crate::model::{
 use crate::ops::conform::{self, Rates};
 use crate::otio::transitions;
 use crate::shared::Shared;
+use crate::time::Rational;
 
 use super::audio::{AudioPiece, Curve, Strip};
 use super::follow::attach_follows;
@@ -440,29 +441,25 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
 }
 
 pub(super) fn grouped(p: &Project) -> Option<Project> {
-    let tracks = || {
-        (p.tracks.iter())
-            .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
-            .flat_map(|t| t.clips.iter())
-    };
-    let acts = |c: &Clip| crate::ops::color_groups::graded(p, c).is_some();
-    if !tracks().any(acts) {
+    let mut tracks = (p.tracks.iter())
+        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
+        .flat_map(|t| t.clips.iter());
+    if !tracks.any(|c| crate::ops::color_groups::acting(p, c).is_some()) {
         return None;
     }
     let mut out = p.clone();
-    joined(p, &mut out.tracks);
+    joined(p, &mut out.tracks, p.fps());
     for k in out.compounds.iter_mut() {
-        joined(p, &mut k.tracks);
+        joined(p, &mut k.tracks, k.fps);
     }
     Some(out)
 }
 
-pub(super) fn joined(p: &Project, tracks: &mut Tracks) {
-    let graded = |c: &Clip| crate::ops::color_groups::graded(p, c);
+pub(super) fn joined(p: &Project, tracks: &mut Tracks, fps: Rational) {
     tracks.each_clip(
-        |c| graded(c).is_some(),
+        |c| crate::ops::color_groups::acting(p, c).is_some(),
         |c| {
-            let Some((pre, grade)) = graded(c) else {
+            let Some((pre, grade)) = crate::ops::color_groups::graded(p, c, fps) else {
                 return;
             };
             c.color_group = None;

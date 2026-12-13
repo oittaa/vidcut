@@ -10,7 +10,7 @@ use vidcut_core::composition::Frames;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Background, BackgroundFill, Clip, Composition, EffectValue, Mask, Merge, Node, Pattern,
+    Background, BackgroundFill, Clip, Composition, Copied, EffectValue, Mask, Merge, Node, Pattern,
     PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_core::motion::Area;
@@ -19,7 +19,7 @@ use vidcut_core::ops::picture::takes_effects;
 use vidcut_core::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_core::render::RenderPlan;
 use vidcut_core::request::{
-    GradeLevel, GradePalette, NodeInput, Page, PathTool, PrimariesView, Viewers,
+    CopiedNode, GradeLevel, GradePalette, NodeInput, Page, PathTool, PrimariesView, Viewers,
 };
 use vidcut_core::shortcuts::{Action, Panel};
 
@@ -184,7 +184,7 @@ pub(super) struct EffectsPage {
     pub(super) grade_seen: Option<(String, GradeOf, Option<String>)>,
     pub(super) grade_left: Lru<(String, GradeOf), u32, GRADES_LEFT_KEPT>,
     pub(super) grade_coming: Option<(u32, Instant)>,
-    pub(super) ripple_base: Option<((GradeOf, u32), vidcut_core::request::CopiedNode)>,
+    pub(super) ripple_base: Option<((GradeOf, u32), Copied<CopiedNode>)>,
     pub(super) grade_view: NodeView<Port>,
     pub(super) grade_list: bool,
     pub(super) grade_wide: bool,

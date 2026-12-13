@@ -356,10 +356,10 @@ pub(super) fn stale_mask(p: &Project, failed: &[(ops::grade::GradeOf, u32)]) -> 
 }
 
 pub fn masks_made_only(p: &mut Project) {
-    let unmade = |d: &crate::model::GradeNode| {
+    let unmade = |d: &crate::model::GradeNode, _| {
         (d.magic_mask.as_ref()).is_some_and(|m| m.maps.iter().any(|v| !crate::masks::has(&v.name)))
     };
-    ops::shared::each_node(p, unmade, |d| {
+    ops::shared::each_node(p, unmade, |d, _| {
         if let Some(m) = &mut d.magic_mask {
             for v in m.maps.iter_mut().filter(|v| !crate::masks::has(&v.name)) {
                 v.name = crate::masks::UNMADE.to_string();

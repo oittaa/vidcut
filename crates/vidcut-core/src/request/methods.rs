@@ -2998,8 +2998,8 @@ pub enum Request {
     /// the points of each control in `range`, with the values of the line at
     /// its start and its end, or the points of `param` at the times `at`.
     /// Without both, all points of `param`. Returns the `track` and the copy
-    /// (`automation`), with its frames from its start. The GUI keeps the
-    /// copy for `automation.paste`.
+    /// (`automation`), with its frames from its start at `fps`, the rate of
+    /// the timeline. The GUI keeps the copy for `automation.paste`.
     #[serde(rename = "automation.copy")]
     AutomationCopy {
         /// The audio track (`A1`) or VCA (`VCA1`).
@@ -3050,6 +3050,10 @@ pub enum Request {
         /// clipboard.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         automation: Option<crate::automation::CopiedLine>,
+        /// The frame rate that `automation` counts its frames at, as `automation.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
     },
     /// Record a pass of automation: the moves of the controls of audio
     /// tracks or VCAs while the timeline played, as the project's Mode,
@@ -3580,8 +3584,9 @@ pub enum Request {
         target: KeyframesPick,
     },
     /// Copy keyframes of `clip` (Ctrl+C in the Keyframes tab): returns them
-    /// as `keyframes`, ready for `keyframes.paste`. The GUI also keeps them
-    /// on its clipboard. Without `keys`, every keyframe of the clip.
+    /// as `keyframes`, and the rate of the timeline as `fps`, ready for
+    /// `keyframes.paste`. The GUI also keeps them on its clipboard. Without
+    /// `keys`, every keyframe of the clip.
     #[serde(rename = "keyframes.copy")]
     KeyframesCopy {
         clip: ClipRef,
@@ -3675,6 +3680,10 @@ pub enum Request {
         at: Option<TimeSpec>,
         #[serde(default)]
         keyframes: Option<Vec<CopiedKey>>,
+        /// The frame rate that `keyframes` counts its frames at, as `keyframes.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
     },
     /// The timeline's In and Out marks. With `media`, also the source
     /// marks of that media and the preview mark: the fourth point that
@@ -4889,7 +4898,8 @@ pub enum Request {
     /// as `settings`, ready for `grade.paste`. Without `node`, copy the
     /// whole clip grade of `clip`, with each node stack layer (Ctrl+C in
     /// the Thumbnail timeline). Returns it as `grade`, ready for
-    /// `grade.apply`. The GUI also keeps them on its clipboard.
+    /// `grade.apply`. Both come with the rate of the timeline as `fps`. The
+    /// GUI also keeps them on its clipboard.
     #[serde(rename = "grade.copy")]
     GradeCopy {
         #[serde(flatten)]
@@ -4916,6 +4926,10 @@ pub enum Request {
         /// A whole clip grade, as `grade.copy` without `node` gives it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grade: Option<Grade>,
+        /// The frame rate that `grade` counts its frames at, as `grade.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
         /// The clips that take the grade. Left out: the clip of the
         /// Thumbnail timeline at the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4939,6 +4953,10 @@ pub enum Request {
         node: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<CopiedNode>,
+        /// The frame rate that `settings` counts its frames at, as `grade.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
     },
     /// Make a corrector of a grade a shared node (Save as Shared Node), and
     /// lock it. A node with no label gets the label `Shared Node` and the
@@ -4996,6 +5014,10 @@ pub enum Request {
         /// The settings of the corrector before the changes, as
         /// `grade.copy` gives them.
         before: CopiedNode,
+        /// The frame rate that `before` counts its frames at, as `grade.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
         /// The clips that take the changes. Not with `group`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clips: Option<OneOrMany<ClipRef>>,

@@ -27,7 +27,8 @@ fn groups_of(f: &Fixture, clips: &[String]) -> Vec<Option<String>> {
 
 fn group_grade(f: &Fixture, pre: bool) -> Grade {
     let g = &f.editor.project().color_groups[0];
-    (if pre { &g.pre } else { &g.post }).clone().unwrap()
+    let held = if pre { &g.pre } else { &g.post };
+    held.as_ref().unwrap().raw().clone()
 }
 
 fn clip_grade(f: &Fixture, id: &str) -> Grade {
@@ -195,7 +196,7 @@ fn an_old_group_copy_of_a_shared_node_is_a_violation() {
     shared_in_post(&mut f);
     let mut p = f.editor.project().clone();
     let g = p.color_groups[0].post.as_mut().unwrap();
-    if let GradeTool::Corrector(c) = &mut g.node_mut(2).unwrap().tool {
+    if let GradeTool::Corrector(c) = &mut g.raw_mut().node_mut(2).unwrap().tool {
         c.saturation = 30.0;
     }
     assert_eq!(

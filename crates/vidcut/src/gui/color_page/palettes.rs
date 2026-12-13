@@ -12,6 +12,7 @@ use egui::Vec2;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
+use std::borrow::Cow;
 use std::time::Instant;
 use vidcut_av::screen::CurveHistWanted;
 use vidcut_av::screen::ShotsOf;
@@ -82,8 +83,8 @@ impl Workspace {
         checked(&h.grade).ok()?;
         let frame = p.frame_size();
         let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
-        let mut pre = group.and_then(|g| g.pre.clone());
-        let mut post = group.and_then(|g| g.post.clone());
+        let side = |side| color_groups::shown(p, group?, side, p.fps()).map(Cow::into_owned);
+        let (mut pre, mut post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         match &h.of {
             GradeOf::Clip(_, layer) => {
                 let was = picture.grade.take().unwrap_or_else(|| Grade::usual(frame));
@@ -107,9 +108,11 @@ impl Workspace {
         let p = self.project();
         if let Some((p, g)) = p.and_then(|p| Some((p, color_groups::acting(p, p.clip(&id)?)?))) {
             let own = picture.grade.take();
-            let post = g.post.as_ref();
-            picture.grade = color_groups::around(None, own.as_ref(), post, p.frame_size());
-            picture.pre_clip_grade = g.pre.clone();
+            let side = |side| color_groups::shown(p, g, side, p.fps());
+            let post = side(GroupGrade::Post);
+            picture.grade =
+                color_groups::around(None, own.as_ref(), post.as_deref(), p.frame_size());
+            picture.pre_clip_grade = side(GroupGrade::Pre).map(Cow::into_owned);
         }
         (id, picture)
     }
@@ -161,8 +164,9 @@ impl Workspace {
         let frame = p.frame_size();
         let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
         let group = color_groups::acting(p, c);
-        let pre = group.and_then(|g| g.pre.as_ref());
-        let post = group.and_then(|g| g.post.as_ref());
+        let side = |side| color_groups::shown(p, group?, side, p.fps());
+        let (pre, post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
+        let (pre, post) = (pre.as_deref(), post.as_deref());
         let made = |post| {
             color_groups::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
         };
@@ -218,8 +222,8 @@ impl Workspace {
                 let id = self.color_clip()?;
                 let side = level.group()?;
                 let g = color_groups::of_clip(p, &id).ok()?;
-                let usual = || Grade::usual(p.frame_size());
-                let stored = g.grade(side).cloned().unwrap_or_else(usual);
+                let stored = color_groups::shown(p, g, side, p.fps())
+                    .map_or_else(|| Grade::usual(p.frame_size()), Cow::into_owned);
                 Some((GradeOf::Group(id, side), g.name.clone(), stored))
             }
             GradeLevel::Clip => {

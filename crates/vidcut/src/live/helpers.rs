@@ -308,12 +308,10 @@ pub(super) fn clip_follows_any(
                 .is_some_and(|g| grade_follows_any(g, targets))
     });
     let group = vidcut_core::ops::color_groups::acting(p, c).is_some_and(|g| {
-        g.pre
-            .as_ref()
-            .is_some_and(|gr| grade_follows_any(gr, targets))
-            || g.post
-                .as_ref()
-                .is_some_and(|gr| grade_follows_any(gr, targets))
+        [&g.pre, &g.post]
+            .into_iter()
+            .flatten()
+            .any(|g| grade_follows_any(g.raw(), targets))
     });
     own || group
 }

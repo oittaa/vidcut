@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::ops::grade_masks::MOST_STROKES;
 use crate::render::source_frame;
-use crate::request::CopiedNode;
+use crate::request::{CopiedKey, CopiedNode};
 
 pub trait Renumber {
     fn key(&self, frame: i64) -> i64;
@@ -481,6 +481,30 @@ impl Grade {
         }
         for layer in layers.iter_mut().chain(kept_layers) {
             layer.renumber(by);
+        }
+    }
+}
+
+impl CopiedKey {
+    pub fn renumber(&mut self, by: &dyn Renumber) {
+        let CopiedKey {
+            param: _,
+            kind: _,
+            offset,
+            value: _,
+            ease: _,
+            in_handle,
+            out_handle,
+            in_point: _,
+            out_point: _,
+        } = self;
+        let was = *offset;
+        *offset = by.key(was);
+        if let Some(h) = in_handle {
+            h.frames *= by.ratio(was - 1);
+        }
+        if let Some(h) = out_handle {
+            h.frames *= by.ratio(was + 1);
         }
     }
 }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Cue, CueWord, Place, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
+    Copied, Cue, CueWord, Place, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
     SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::request::SubtitleTimeBase;
@@ -793,12 +793,12 @@ pub fn move_cues(
     Ok(())
 }
 
-pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Vec<TrackCue>> {
+pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to copy"));
     }
     let at = places(p, ids);
-    ids.iter()
+    let cues = (ids.iter())
         .map(|id| {
             let (ti, ci) = find_in(&at, id)?;
             let t = &p.subtitles[ti];
@@ -807,7 +807,8 @@ pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Vec<TrackCue>> {
                 cue: t.cues[ci].clone(),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Copied::new(cues, p.fps()))
 }
 
 fn paste_track(p: &mut Project, from: &str) -> usize {
@@ -831,7 +832,8 @@ pub(crate) fn overwrite(p: &mut Project, ti: usize, parts: impl IntoIterator<Ite
     row.back(&mut p.subtitles[ti]);
 }
 
-pub fn paste_cues(p: &mut Project, cues: &[TrackCue], at: i64) -> Result<Vec<String>> {
+pub fn paste_cues(p: &mut Project, copied: &Copied<Vec<TrackCue>>, at: i64) -> Result<Vec<String>> {
+    let cues = copied.onto(p, None);
     let Some(first) = cues.iter().map(|c| c.cue.start).min() else {
         return Err(Error::usage("no cues to paste"));
     };
@@ -840,7 +842,7 @@ pub fn paste_cues(p: &mut Project, cues: &[TrackCue], at: i64) -> Result<Vec<Str
     }
     let mut ids = Vec::new();
     let mut rows: HashMap<usize, Row> = HashMap::new();
-    for c in cues {
+    for c in cues.iter() {
         let ti = paste_track(p, &c.track);
         unlocked(p, ti)?;
         let start = at + c.cue.start - first;

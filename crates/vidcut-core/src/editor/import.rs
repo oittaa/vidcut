@@ -221,7 +221,7 @@ fn renumbered(p: &Project, c: &mut ImportedClip, file: Option<Rational>, r: Rate
         color_group: _,
         versions,
         takes,
-        remote_versions,
+        remote_versions: _,
         effects,
         audio_effects,
         generator,
@@ -249,9 +249,7 @@ fn renumbered(p: &Project, c: &mut ImportedClip, file: Option<Rational>, r: Rate
         e.stretch(by.ratio(0));
         *list = e.list.into_iter().map(Kept::into_value).collect();
     }
-    let local = versions.iter_mut().flat_map(GradeVersions::grades_mut);
-    let remote = (remote_versions.iter_mut()).filter_map(|v| v.grade.as_mut());
-    for g in local.chain(remote) {
+    for g in versions.iter_mut().flat_map(GradeVersions::grades_mut) {
         g.renumber(&by);
     }
     if let Some(t) = takes {
@@ -1827,7 +1825,7 @@ pub fn open_otio(
     p.groups = meta.groups;
     p.color_groups = meta.color_groups;
     for g in &mut p.color_groups {
-        g.grades_mut().for_each(crate::model::Grade::unshared);
+        g.grades_mut().for_each(|g| g.raw_mut().unshared());
     }
     p.tape_marks = meta.tape_marks;
     let mut timelines = meta.timelines;

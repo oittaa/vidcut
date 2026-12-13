@@ -1567,6 +1567,45 @@ impl Project {
         self.format().fps
     }
 
+    pub fn sets(&self) -> impl Iterator<Item = (&Tracks, Rational)> {
+        let whole = self.settings.fps;
+        let timelines =
+            (self.timelines.iter()).map(move |t| (&t.tracks, t.own.map_or(whole, |o| o.fps)));
+        std::iter::once((&self.tracks, self.fps()))
+            .chain(timelines)
+            .chain(self.compounds.iter().map(|k| (&k.tracks, k.fps)))
+    }
+
+    pub fn change_clips(
+        &mut self,
+        pick: impl Fn(&Clip, Rational) -> bool,
+        mut change: impl FnMut(&mut Clip, Rational),
+    ) {
+        let (whole, open) = (self.settings.fps, self.fps());
+        let any = |tracks: &Tracks, fps| {
+            (tracks.iter())
+                .flat_map(|t| t.clips.iter())
+                .any(|c| pick(c, fps))
+        };
+        let mut changed =
+            |tracks: &mut Tracks, fps| tracks.each_clip(|c| pick(c, fps), |c| change(c, fps));
+        if any(&self.tracks, open) {
+            changed(&mut self.tracks, open);
+        }
+        for i in 0..self.timelines.len() {
+            let fps = self.timelines[i].own.map_or(whole, |o| o.fps);
+            if any(&self.timelines[i].tracks, fps) {
+                changed(&mut self.timelines[i].tracks, fps);
+            }
+        }
+        for i in 0..self.compounds.len() {
+            let fps = self.compounds[i].fps;
+            if any(&self.compounds[i].tracks, fps) {
+                changed(&mut self.compounds[i].tracks, fps);
+            }
+        }
+    }
+
     pub fn width(&self) -> u32 {
         self.format().width
     }

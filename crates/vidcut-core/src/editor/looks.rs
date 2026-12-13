@@ -315,8 +315,8 @@ pub(super) fn solo_plan(
         None => w.clone(),
     };
     let own = ops::grade::whole(p, id)?.map(|w| at(&w));
-    let group = ops::color_groups::of_clip(p, id).ok();
-    let pre = group.and_then(|k| k.pre.as_ref()).map(at);
+    let group = ops::color_groups::side_of(p, id, GroupGrade::Pre).ok();
+    let pre = group.flatten().map(|g| at(&g));
     let (pre, g) = match of {
         GradeOf::Clip(_, layer) => {
             let clip = (own.unwrap_or_else(|| Grade::usual(size))).below(*layer, g, size);

@@ -4513,13 +4513,11 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     for k in &mut m.markers {
         k.at += by;
     }
-    let moved = (by * open.num()).div_euclid(open.den());
-    for g in m
-        .remote_versions
-        .iter_mut()
-        .filter_map(|v| v.grade.as_mut())
-    {
-        g.renumber(&Moved(moved));
+    for v in &mut m.remote_versions {
+        let per = v.fps().over(rate);
+        if let Some(g) = &mut v.raw_mut().grade {
+            g.renumber(&Moved((by * per.num()).div_euclid(per.den())));
+        }
     }
     for (x, y) in &mut m.left_out {
         *x += by;
