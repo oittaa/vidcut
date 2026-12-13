@@ -287,6 +287,7 @@ The Edit page has them (p. 1050).
 - **vidcut:**
   - The requests are `take.create`, `take.add`, `take.select`, `take.remove`, `take.slip`, `take.ripple` and `take.finalize`. Each is one undo step.
   - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
+    - A remote version belongs to its source. A take with another grade there, or a compound clip, gives the clip a new local version with the grade that it had.
   - `take.add` makes a plain clip a take selector. The new take goes in use.
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
   - A take is media, a compound clip, or a timeline of the Media Pool.
