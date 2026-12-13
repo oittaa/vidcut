@@ -1,17 +1,21 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::Mutex;
 
 use vidcut_core::model::PluginFormat;
 use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
 
+use super::instance::{Abi, Planes, Ports, Setup, Told};
 use crate::error::{Error, Result};
 
 const CLAP_EVENT_PARAM_VALUE: u16 = 5;
 const CLAP_PARAM_IS_STEPPED: u32 = 1 << 0;
-const CLAP_PARAM_IS_READONLY: u32 = 1 << 6;
-const CLAP_PARAM_IS_BYPASS: u32 = 1 << 7;
 const CLAP_PARAM_IS_HIDDEN: u32 = 1 << 2;
+const CLAP_PARAM_IS_READONLY: u32 = 1 << 3;
+const CLAP_PARAM_IS_BYPASS: u32 = 1 << 4;
+const CLAP_PARAM_RESCAN_VALUES: u32 = 1 << 0;
+const CLAP_NAME_SIZE: usize = 256;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -193,31 +197,171 @@ struct ClapPluginLatency {
 }
 
 #[repr(C)]
-struct ClapPluginTail {
-    get: unsafe extern "C" fn(*const ClapPlugin) -> u32,
+struct ClapAudioPortInfo {
+    id: u32,
+    name: [c_char; CLAP_NAME_SIZE],
+    flags: u32,
+    channel_count: u32,
+    port_type: *const c_char,
+    in_place_pair: u32,
 }
+
+#[repr(C)]
+struct ClapPluginAudioPorts {
+    count: unsafe extern "C" fn(*const ClapPlugin, bool) -> u32,
+    get: unsafe extern "C" fn(*const ClapPlugin, u32, bool, *mut ClapAudioPortInfo) -> bool,
+}
+
+#[repr(C)]
+struct ClapAudioPortsConfig {
+    id: u32,
+    name: [c_char; CLAP_NAME_SIZE],
+    input_port_count: u32,
+    output_port_count: u32,
+    has_main_input: bool,
+    main_input_channel_count: u32,
+    main_input_port_type: *const c_char,
+    has_main_output: bool,
+    main_output_channel_count: u32,
+    main_output_port_type: *const c_char,
+}
+
+#[repr(C)]
+struct ClapPluginAudioPortsConfig {
+    count: unsafe extern "C" fn(*const ClapPlugin) -> u32,
+    get: unsafe extern "C" fn(*const ClapPlugin, u32, *mut ClapAudioPortsConfig) -> bool,
+    select: unsafe extern "C" fn(*const ClapPlugin, u32) -> bool,
+}
+
+#[repr(C)]
+struct ClapAudioPortRequest {
+    is_input: bool,
+    port_index: u32,
+    channel_count: u32,
+    port_type: *const c_char,
+    port_details: *const c_void,
+}
+
+#[repr(C)]
+struct ClapPluginConfigurableAudioPorts {
+    can_apply: unsafe extern "C" fn(*const ClapPlugin, *const ClapAudioPortRequest, u32) -> bool,
+    apply: unsafe extern "C" fn(*const ClapPlugin, *const ClapAudioPortRequest, u32) -> bool,
+}
+
+#[repr(C)]
+struct ClapHostLatency {
+    changed: unsafe extern "C" fn(*const ClapHost),
+}
+
+#[repr(C)]
+struct ClapHostParams {
+    rescan: unsafe extern "C" fn(*const ClapHost, u32),
+    clear: unsafe extern "C" fn(*const ClapHost, u32, u32),
+    request_flush: unsafe extern "C" fn(*const ClapHost),
+}
+
+#[repr(C)]
+struct ClapHostAudioPorts {
+    is_rescan_flag_supported: unsafe extern "C" fn(*const ClapHost, u32) -> bool,
+    rescan: unsafe extern "C" fn(*const ClapHost, u32),
+}
+
+#[derive(Default)]
+struct Asked {
+    callback: bool,
+    flush: bool,
+    told: Told,
+}
+
+static HOST_LATENCY: ClapHostLatency = ClapHostLatency {
+    changed: host_restart,
+};
+
+static HOST_PARAMS: ClapHostParams = ClapHostParams {
+    rescan: host_params_rescan,
+    clear: host_params_clear,
+    request_flush: host_request_flush,
+};
+
+static HOST_AUDIO_PORTS: ClapHostAudioPorts = ClapHostAudioPorts {
+    is_rescan_flag_supported: host_ports_flag_supported,
+    rescan: host_ports_rescan,
+};
 
 unsafe extern "C" fn host_get_extension(
     _host: *const ClapHost,
-    _id: *const c_char,
+    id: *const c_char,
 ) -> *const c_void {
-    ptr::null()
+    if id.is_null() {
+        return ptr::null();
+    }
+    // SAFETY: `id` is a NUL-terminated extension name passed by the plugin.
+    match unsafe { CStr::from_ptr(id) }.to_bytes() {
+        b"clap.latency" => &raw const HOST_LATENCY as *const c_void,
+        b"clap.params" => &raw const HOST_PARAMS as *const c_void,
+        b"clap.audio-ports" => &raw const HOST_AUDIO_PORTS as *const c_void,
+        _ => ptr::null(),
+    }
+}
+
+unsafe fn host_asked(host: *const ClapHost, ask: impl FnOnce(&mut Asked)) {
+    // SAFETY: `host_data` points to the `Mutex<Asked>` that lives as long as the plugin.
+    let asked = unsafe { &*((*host).host_data as *const Mutex<Asked>) };
+    if let Ok(mut asked) = asked.lock() {
+        ask(&mut asked);
+    }
+}
+
+unsafe extern "C" fn host_restart(host: *const ClapHost) {
+    // SAFETY: `host` is the live host that the plugin was made with.
+    unsafe { host_asked(host, |a| a.told.restart = true) };
+}
+
+unsafe extern "C" fn host_request_callback(host: *const ClapHost) {
+    // SAFETY: `host` is the live host that the plugin was made with.
+    unsafe { host_asked(host, |a| a.callback = true) };
+}
+
+unsafe extern "C" fn host_request_flush(host: *const ClapHost) {
+    // SAFETY: `host` is the live host that the plugin was made with.
+    unsafe { host_asked(host, |a| a.flush = true) };
+}
+
+unsafe extern "C" fn host_params_rescan(host: *const ClapHost, flags: u32) {
+    // SAFETY: `host` is the live host that the plugin was made with.
+    unsafe {
+        host_asked(host, |a| {
+            a.told.values |= flags & CLAP_PARAM_RESCAN_VALUES != 0;
+            a.told.params |= flags & !CLAP_PARAM_RESCAN_VALUES != 0;
+        });
+    }
+}
+
+unsafe extern "C" fn host_params_clear(_host: *const ClapHost, _id: u32, _flags: u32) {}
+
+unsafe extern "C" fn host_ports_flag_supported(_host: *const ClapHost, _flag: u32) -> bool {
+    true
+}
+
+unsafe extern "C" fn host_ports_rescan(host: *const ClapHost, _flags: u32) {
+    // SAFETY: `host` is the live host that the plugin was made with.
+    unsafe { host_restart(host) };
 }
 
 unsafe extern "C" fn host_noop(_host: *const ClapHost) {}
 
-fn make_host() -> Box<ClapHost> {
+fn make_host(asked: &Mutex<Asked>) -> Box<ClapHost> {
     Box::new(ClapHost {
         clap_version: CLAP_VERSION,
-        host_data: ptr::null_mut(),
+        host_data: ptr::from_ref(asked).cast_mut().cast(),
         name: c"vidcut".as_ptr(),
         vendor: c"vidcut".as_ptr(),
         url: c"".as_ptr(),
         version: c"0.1.0".as_ptr(),
         get_extension: host_get_extension,
-        request_restart: host_noop,
+        request_restart: host_restart,
         request_process: host_noop,
-        request_callback: host_noop,
+        request_callback: host_request_callback,
     })
 }
 
@@ -424,11 +568,8 @@ pub(crate) fn scan_module(path: &Path) -> Result<Vec<PluginInfo>> {
             continue;
         }
         let category = features.join("|");
-        let (parameters, has_editor) =
-            match ClapInstance::open_from_module(&module, &id, 48_000.0, 2, 512) {
-                Ok(inst) => (inst.parameters(), inst.has_editor()),
-                Err(_) => (Vec::new(), false),
-            };
+        let parameters =
+            ClapInstance::create(&module, &id).map_or_else(|_| Vec::new(), |inst| inst.params());
         found.push(PluginInfo {
             format: PluginFormat::Clap,
             id,
@@ -437,58 +578,41 @@ pub(crate) fn scan_module(path: &Path) -> Result<Vec<PluginInfo>> {
             category,
             version,
             path: path.to_path_buf(),
-            has_editor,
+            has_editor: false,
             parameters,
         });
     }
     Ok(found)
 }
 
-pub(crate) struct ClapInstance {
-    _module: Option<ClapModule>,
-    _host: Box<ClapHost>,
+struct ClapInstance {
     plugin: *const ClapPlugin,
     params_ext: *const ClapPluginParams,
     state_ext: *const ClapPluginState,
     latency_ext: *const ClapPluginLatency,
-    tail_ext: *const ClapPluginTail,
-    channels: usize,
-    max_block: usize,
-    in_bufs: Vec<Vec<f32>>,
-    out_bufs: Vec<Vec<f32>>,
-    in_ptrs: Vec<*mut f32>,
-    out_ptrs: Vec<*mut f32>,
-    pending: Vec<ClapEventParamValue>,
+    ports_ext: *const ClapPluginAudioPorts,
+    configs_ext: *const ClapPluginAudioPortsConfig,
+    configurable_ext: *const ClapPluginConfigurableAudioPorts,
     steady_time: i64,
-    activated: bool,
+    active: bool,
     processing: bool,
+    _host: Box<ClapHost>,
+    asked: Box<Mutex<Asked>>,
+    _module: Option<ClapModule>,
+}
+
+pub(crate) fn open(path: &Path, id: &str) -> Result<Box<dyn Abi>> {
+    let module = ClapModule::open(path)?;
+    let mut inst = ClapInstance::create(&module, id)?;
+    inst._module = Some(module);
+    Ok(Box::new(inst))
 }
 
 impl ClapInstance {
-    pub(crate) fn open(
-        path: &Path,
-        id: &str,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        let module = ClapModule::open(path)?;
-        let mut inst = Self::open_from_module(&module, id, sample_rate, channels, max_block)?;
-        inst._module = Some(module);
-        Ok(inst)
-    }
-
-    fn open_from_module(
-        module: &ClapModule,
-        id: &str,
-        sample_rate: f64,
-        channels: u16,
-        max_block: usize,
-    ) -> Result<Self> {
-        let channels = usize::from(channels.max(1));
-        let max_block = max_block.max(64);
+    fn create(module: &ClapModule, id: &str) -> Result<Self> {
         let cid = CString::new(id).map_err(|_| Error::Invalid("CLAP id contains NUL".into()))?;
-        let host = make_host();
+        let asked = Box::new(Mutex::new(Asked::default()));
+        let host = make_host(&asked);
         // SAFETY: creating CLAP plugin instance with a boxed host that outlives it.
         let plugin = unsafe {
             ((*module.factory).create_plugin)(module.factory, host.as_ref(), cid.as_ptr())
@@ -502,67 +626,167 @@ impl ClapInstance {
             unsafe { ((*plugin).destroy)(plugin) };
             return Err(Error::Invalid("CLAP plugin init failed".into()));
         }
-        // SAFETY: querying standard CLAP extensions.
-        let (params_ext, state_ext, latency_ext, tail_ext) = unsafe {
-            let ext = (*plugin).get_extension;
-            (
-                ext(plugin, c"clap.params".as_ptr()) as *const ClapPluginParams,
-                ext(plugin, c"clap.state".as_ptr()) as *const ClapPluginState,
-                ext(plugin, c"clap.latency".as_ptr()) as *const ClapPluginLatency,
-                ext(plugin, c"clap.tail".as_ptr()) as *const ClapPluginTail,
-            )
-        };
-        // SAFETY: activating CLAP plugin for audio processing.
-        if !unsafe { ((*plugin).activate)(plugin, sample_rate, 1, max_block as u32) } {
-            // SAFETY: destroying plugin that failed to activate.
-            unsafe { ((*plugin).destroy)(plugin) };
-            return Err(Error::Invalid("CLAP activate failed".into()));
-        }
-        // SAFETY: starting audio processing.
-        let processing = unsafe { ((*plugin).start_processing)(plugin) };
+        // SAFETY: querying an extension of the initialized plugin.
+        let ext = |name: &CStr| unsafe { ((*plugin).get_extension)(plugin, name.as_ptr()) };
         Ok(Self {
-            _module: None,
-            _host: host,
             plugin,
-            params_ext,
-            state_ext,
-            latency_ext,
-            tail_ext,
-            channels,
-            max_block,
-            in_bufs: (0..channels).map(|_| vec![0.0f32; max_block]).collect(),
-            out_bufs: (0..channels).map(|_| vec![0.0f32; max_block]).collect(),
-            in_ptrs: vec![ptr::null_mut(); channels],
-            out_ptrs: vec![ptr::null_mut(); channels],
-            pending: Vec::new(),
+            params_ext: ext(c"clap.params").cast(),
+            state_ext: ext(c"clap.state").cast(),
+            latency_ext: ext(c"clap.latency").cast(),
+            ports_ext: ext(c"clap.audio-ports").cast(),
+            configs_ext: ext(c"clap.audio-ports-config").cast(),
+            configurable_ext: ext(c"clap.configurable-audio-ports/1").cast(),
             steady_time: 0,
-            activated: true,
-            processing,
+            active: false,
+            processing: false,
+            _host: host,
+            asked,
+            _module: None,
         })
     }
 
-    pub(crate) fn has_editor(&self) -> bool {
-        false
+    fn read_ports(&self, is_input: bool) -> Vec<usize> {
+        if self.ports_ext.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: counting the audio ports of the inactive plugin.
+        let count = unsafe { ((*self.ports_ext).count)(self.plugin, is_input) };
+        (0..count)
+            .map(|i| {
+                // SAFETY: zero-initialized `ClapAudioPortInfo` filled by `get`.
+                let mut info: ClapAudioPortInfo = unsafe { std::mem::zeroed() };
+                // SAFETY: querying audio port `i` of the inactive plugin.
+                let ok = unsafe { ((*self.ports_ext).get)(self.plugin, i, is_input, &mut info) };
+                if ok { info.channel_count as usize } else { 0 }
+            })
+            .collect()
     }
 
-    pub(crate) fn latency_samples(&self) -> u32 {
+    fn main_channels(&self) -> [Option<usize>; 2] {
+        [true, false].map(|is_input| self.read_ports(is_input).first().copied())
+    }
+
+    fn select_config(&self, channels: u32) -> bool {
+        if self.configs_ext.is_null() {
+            return false;
+        }
+        // SAFETY: counting the audio port configurations of the inactive plugin.
+        let count = unsafe { ((*self.configs_ext).count)(self.plugin) };
+        (0..count).any(|i| {
+            // SAFETY: zero-initialized `ClapAudioPortsConfig` filled by `get`.
+            let mut config: ClapAudioPortsConfig = unsafe { std::mem::zeroed() };
+            // SAFETY: querying configuration `i` of the inactive plugin, and selecting it.
+            unsafe {
+                ((*self.configs_ext).get)(self.plugin, i, &mut config)
+                    && config.has_main_input
+                    && config.has_main_output
+                    && config.main_input_channel_count == channels
+                    && config.main_output_channel_count == channels
+                    && ((*self.configs_ext).select)(self.plugin, config.id)
+            }
+        })
+    }
+
+    fn request_channels(&self, channels: u32) -> bool {
+        if self.configurable_ext.is_null() {
+            return false;
+        }
+        let port_type = match channels {
+            1 => c"mono".as_ptr(),
+            2 => c"stereo".as_ptr(),
+            _ => ptr::null(),
+        };
+        let requests = [true, false].map(|is_input| ClapAudioPortRequest {
+            is_input,
+            port_index: 0,
+            channel_count: channels,
+            port_type,
+            port_details: ptr::null(),
+        });
+        let count = requests.len() as u32;
+        // SAFETY: asking the inactive plugin for the channels of its main ports.
+        unsafe {
+            ((*self.configurable_ext).can_apply)(self.plugin, requests.as_ptr(), count)
+                && ((*self.configurable_ext).apply)(self.plugin, requests.as_ptr(), count)
+        }
+    }
+
+    fn flush(&self, event: Option<ClapEventParamValue>) {
+        if self.params_ext.is_null() {
+            return;
+        }
+        let mut events: Vec<ClapEventParamValue> = event.into_iter().collect();
+        let (in_ev, out_ev) = event_lists(&mut events);
+        // SAFETY: handing parameter changes to the plugin between two blocks.
+        unsafe { ((*self.params_ext).flush)(self.plugin, &in_ev, &out_ev) };
+    }
+}
+
+fn event_lists(events: &mut Vec<ClapEventParamValue>) -> (ClapInputEvents, ClapOutputEvents) {
+    (
+        ClapInputEvents {
+            ctx: ptr::from_mut(events).cast(),
+            size: in_events_size,
+            get: in_events_get,
+        },
+        ClapOutputEvents {
+            ctx: ptr::null_mut(),
+            try_push: out_events_push,
+        },
+    )
+}
+
+impl Abi for ClapInstance {
+    fn ports(&mut self, setup: &Setup) -> Result<Ports> {
+        let channels = setup.channels as u32;
+        if self.main_channels() != [Some(setup.channels); 2] && !self.select_config(channels) {
+            self.request_channels(channels);
+        }
+        Ok(Ports {
+            inputs: self.read_ports(true),
+            outputs: self.read_ports(false),
+        })
+    }
+
+    fn activate(&mut self, setup: &Setup) -> Result<()> {
+        let most = setup.max_block as u32;
+        // SAFETY: activating the inactive CLAP plugin for audio processing.
+        if !unsafe { ((*self.plugin).activate)(self.plugin, setup.rate, 1, most) } {
+            return Err(Error::Invalid("CLAP activate failed".into()));
+        }
+        self.active = true;
+        // SAFETY: starting audio processing.
+        self.processing = unsafe { ((*self.plugin).start_processing)(self.plugin) };
+        Ok(())
+    }
+
+    fn deactivate(&mut self) {
+        // SAFETY: stopping and deactivating the CLAP plugin that was activated.
+        unsafe {
+            if std::mem::take(&mut self.processing) {
+                ((*self.plugin).stop_processing)(self.plugin);
+            }
+            if std::mem::take(&mut self.active) {
+                ((*self.plugin).deactivate)(self.plugin);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        // SAFETY: calling CLAP `reset`.
+        unsafe { ((*self.plugin).reset)(self.plugin) };
+        self.steady_time = 0;
+    }
+
+    fn latency(&self) -> u32 {
         if self.latency_ext.is_null() {
             return 0;
         }
-        // SAFETY: calling `clap.latency.get`.
+        // SAFETY: calling `clap.latency.get` on the active plugin.
         unsafe { ((*self.latency_ext).get)(self.plugin) }
     }
 
-    pub(crate) fn tail_samples(&self) -> u32 {
-        if self.tail_ext.is_null() {
-            return 0;
-        }
-        // SAFETY: calling `clap.tail.get`.
-        let raw = unsafe { ((*self.tail_ext).get)(self.plugin) };
-        if raw == u32::MAX { 0 } else { raw }
-    }
-
-    pub(crate) fn parameters(&self) -> Vec<PluginParamInfo> {
+    fn params(&self) -> Vec<PluginParamInfo> {
         if self.params_ext.is_null() {
             return Vec::new();
         }
@@ -584,8 +808,7 @@ impl ClapInstance {
             } else {
                 0
             };
-            let display = self.format_param(info.id, info.default_value);
-            out.push(PluginParamInfo {
+            let mut param = PluginParamInfo {
                 id: info.id,
                 name: c_buf_str(&info.name),
                 units: String::new(),
@@ -595,20 +818,31 @@ impl ClapInstance {
                 step_count,
                 read_only: info.flags & CLAP_PARAM_IS_READONLY != 0,
                 bypass: info.flags & CLAP_PARAM_IS_BYPASS != 0,
-                display,
-            });
+                display: String::new(),
+            };
+            param.display = self.text(&param, param.default);
+            out.push(param);
         }
         out
     }
 
-    pub(crate) fn format_param(&self, id: u32, value: f64) -> String {
+    fn value(&self, id: u32) -> Option<f64> {
+        if self.params_ext.is_null() {
+            return None;
+        }
+        let mut value = 0.0;
+        // SAFETY: querying current parameter value.
+        unsafe { ((*self.params_ext).get_value)(self.plugin, id, &mut value) }.then_some(value)
+    }
+
+    fn text(&self, param: &PluginParamInfo, value: f64) -> String {
         if !self.params_ext.is_null() {
             let mut buf = [0 as c_char; 128];
             // SAFETY: formatting parameter value via `clap.params.value_to_text`.
             if unsafe {
                 ((*self.params_ext).value_to_text)(
                     self.plugin,
-                    id,
+                    param.id,
                     value,
                     buf.as_mut_ptr(),
                     buf.len() as u32,
@@ -623,25 +857,8 @@ impl ClapInstance {
         format!("{value:.3}")
     }
 
-    pub(crate) fn param_values(&self) -> Vec<(u32, f64, String)> {
-        if self.params_ext.is_null() {
-            return Vec::new();
-        }
-        self.parameters()
-            .into_iter()
-            .map(|p| {
-                let mut v = p.default;
-                // SAFETY: querying current parameter value.
-                let _ = unsafe { ((*self.params_ext).get_value)(self.plugin, p.id, &mut v) };
-                let v = if v.is_finite() { v } else { p.default };
-                let text = self.format_param(p.id, v);
-                (p.id, v, text)
-            })
-            .collect()
-    }
-
-    pub(crate) fn set_param(&mut self, id: u32, value: f64) -> String {
-        let ev = ClapEventParamValue {
+    fn write(&mut self, id: u32, value: f64) {
+        self.flush(Some(ClapEventParamValue {
             header: ClapEventHeader {
                 size: size_of::<ClapEventParamValue>() as u32,
                 time: 0,
@@ -656,26 +873,10 @@ impl ClapInstance {
             channel: -1,
             key: -1,
             value,
-        };
-        self.pending.push(ev);
-        if !self.params_ext.is_null() {
-            let in_ev = ClapInputEvents {
-                ctx: &raw mut self.pending as *mut c_void,
-                size: in_events_size,
-                get: in_events_get,
-            };
-            let out_ev = ClapOutputEvents {
-                ctx: ptr::null_mut(),
-                try_push: out_events_push,
-            };
-            // SAFETY: flushing parameter change to plugin.
-            unsafe { ((*self.params_ext).flush)(self.plugin, &in_ev, &out_ev) };
-            self.pending.clear();
-        }
-        self.format_param(id, value)
+        }));
     }
 
-    pub(crate) fn get_state(&self) -> Vec<u8> {
+    fn state(&self) -> Vec<u8> {
         if self.state_ext.is_null() {
             return Vec::new();
         }
@@ -689,12 +890,12 @@ impl ClapInstance {
         if ok { out } else { Vec::new() }
     }
 
-    pub(crate) fn set_state(&mut self, bytes: &[u8]) {
-        if self.state_ext.is_null() || bytes.is_empty() {
+    fn load(&mut self, state: &[u8]) {
+        if self.state_ext.is_null() {
             return;
         }
         let mut cur = ReadCursor {
-            data: bytes,
+            data: state,
             pos: 0,
         };
         let stream = ClapIStream {
@@ -705,93 +906,62 @@ impl ClapInstance {
         let _ = unsafe { ((*self.state_ext).load)(self.plugin, &stream) };
     }
 
-    pub(crate) fn reset(&mut self) {
-        // SAFETY: calling CLAP `reset`.
-        unsafe { ((*self.plugin).reset)(self.plugin) };
-        self.steady_time = 0;
+    fn process(&mut self, ins: &mut Planes, outs: &mut Planes, frames: usize) -> bool {
+        let [inputs, mut outputs] = [ins, outs].map(|planes| {
+            (planes.ports().into_iter())
+                .map(|(channels, data32)| ClapAudioBuffer {
+                    data32,
+                    data64: ptr::null_mut(),
+                    channel_count: channels as u32,
+                    latency: 0,
+                    constant_mask: 0,
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut events = Vec::new();
+        let (in_ev, out_ev) = event_lists(&mut events);
+        let proc = ClapProcess {
+            steady_time: self.steady_time,
+            frames_count: frames as u32,
+            transport: ptr::null(),
+            audio_inputs: inputs.as_ptr(),
+            audio_outputs: outputs.as_mut_ptr(),
+            audio_inputs_count: inputs.len() as u32,
+            audio_outputs_count: outputs.len() as u32,
+            in_events: &in_ev,
+            out_events: &out_ev,
+        };
+        const CLAP_PROCESS_ERROR: i32 = 0;
+        // SAFETY: all buffers and event lists live for the `process` call.
+        let status = unsafe { ((*self.plugin).process)(self.plugin, &proc) };
+        self.steady_time += frames as i64;
+        status != CLAP_PROCESS_ERROR
     }
 
-    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
-        let ch = self.channels;
-        if ch == 0 || interleaved.is_empty() {
-            return;
+    fn told(&mut self) -> Told {
+        let (callback, flush) = self.asked.lock().map_or((false, false), |mut asked| {
+            (
+                std::mem::take(&mut asked.callback),
+                std::mem::take(&mut asked.flush),
+            )
+        });
+        if callback {
+            // SAFETY: calling `on_main_thread` from the only thread that calls the plugin.
+            unsafe { ((*self.plugin).on_main_thread)(self.plugin) };
         }
-        let total = interleaved.len() / ch;
-        let mut offset = 0;
-        while offset < total {
-            let frames = (total - offset).min(self.max_block);
-            for c in 0..ch {
-                let dst = &mut self.in_bufs[c][..frames];
-                for f in 0..frames {
-                    dst[f] = interleaved[(offset + f) * ch + c];
-                }
-                self.out_bufs[c][..frames].fill(0.0);
-                self.in_ptrs[c] = self.in_bufs[c].as_mut_ptr();
-                self.out_ptrs[c] = self.out_bufs[c].as_mut_ptr();
-            }
-            let in_bus = ClapAudioBuffer {
-                data32: self.in_ptrs.as_mut_ptr(),
-                data64: ptr::null_mut(),
-                channel_count: ch as u32,
-                latency: 0,
-                constant_mask: 0,
-            };
-            let mut out_bus = ClapAudioBuffer {
-                data32: self.out_ptrs.as_mut_ptr(),
-                data64: ptr::null_mut(),
-                channel_count: ch as u32,
-                latency: 0,
-                constant_mask: 0,
-            };
-            let in_ev = ClapInputEvents {
-                ctx: &raw mut self.pending as *mut c_void,
-                size: in_events_size,
-                get: in_events_get,
-            };
-            let out_ev = ClapOutputEvents {
-                ctx: ptr::null_mut(),
-                try_push: out_events_push,
-            };
-            let proc = ClapProcess {
-                steady_time: self.steady_time,
-                frames_count: frames as u32,
-                transport: ptr::null(),
-                audio_inputs: &in_bus,
-                audio_outputs: &mut out_bus,
-                audio_inputs_count: 1,
-                audio_outputs_count: 1,
-                in_events: &in_ev,
-                out_events: &out_ev,
-            };
-            const CLAP_PROCESS_ERROR: i32 = 0;
-            // SAFETY: all buffers and event lists live for the `process` call.
-            let status = unsafe { ((*self.plugin).process)(self.plugin, &proc) };
-            self.pending.clear();
-            if status != CLAP_PROCESS_ERROR {
-                for f in 0..frames {
-                    for c in 0..ch {
-                        let s = self.out_bufs[c][f];
-                        interleaved[(offset + f) * ch + c] = if s.is_finite() { s } else { 0.0 };
-                    }
-                }
-            }
-            self.steady_time += frames as i64;
-            offset += frames;
+        if flush {
+            self.flush(None);
         }
+        (self.asked.lock())
+            .map(|mut asked| std::mem::take(&mut asked.told))
+            .unwrap_or_default()
     }
 }
 
 impl Drop for ClapInstance {
     fn drop(&mut self) {
-        // SAFETY: cleanly stopping, deactivating, and destroying the CLAP plugin instance.
-        unsafe {
-            if self.processing {
-                ((*self.plugin).stop_processing)(self.plugin);
-            }
-            if self.activated {
-                ((*self.plugin).deactivate)(self.plugin);
-            }
-            ((*self.plugin).destroy)(self.plugin);
-        }
+        self.deactivate();
+        // SAFETY: destroying the inactive CLAP plugin instance.
+        unsafe { ((*self.plugin).destroy)(self.plugin) };
     }
 }

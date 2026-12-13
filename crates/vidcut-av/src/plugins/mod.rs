@@ -1,20 +1,24 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{AudioPlugin, PluginFormat};
 use vidcut_core::plugins::{
-    FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, decode_base64,
-    default_paths, file_stamp,
+    FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, default_paths,
+    file_stamp,
 };
 
 mod au;
 mod clap;
+mod instance;
 mod native_ui;
 mod vst3;
 pub mod worker;
 
+use instance::{Facts, Instance, Settings, Setup};
 pub use worker::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};
 
 #[derive(Debug, Clone)]
@@ -311,20 +315,21 @@ pub fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
     cat
 }
 
+const RESTARTS_MOST: u32 = 8;
+
 enum Backend {
     Remote(Box<worker::RemotePlugin>),
-    Local(worker::LocalPlugin),
+    Local(Box<Instance>),
     #[cfg(test)]
-    Delay(std::collections::VecDeque<f32>),
+    Delay(std::collections::VecDeque<f32>, Facts),
     #[cfg(test)]
     Echo {
         queue: std::collections::VecDeque<f32>,
-        delay_samples: usize,
         gain: f32,
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorPoll {
     pub open: bool,
     pub edits: Vec<(u32, f64, String)>,
@@ -337,14 +342,23 @@ pub struct HostedPlugin {
     channels: u16,
     max_block: usize,
     backend: Option<Backend>,
-    params: Vec<PluginParamInfo>,
-    latency_samples: u32,
-    pending_skip: usize,
     adc: bool,
-    tail_samples: u32,
-    has_editor: bool,
+    ahead: Vec<f32>,
+    fed: usize,
+    runs: u32,
     faulted: Option<String>,
     warned: bool,
+}
+
+fn settings_of(spec: &AudioPlugin) -> Settings {
+    Settings {
+        state: spec.state.clone(),
+        params: spec
+            .params
+            .iter()
+            .map(|(&id, &value)| (id, value))
+            .collect(),
+    }
 }
 
 impl HostedPlugin {
@@ -404,6 +418,8 @@ impl HostedPlugin {
             spec.name.clone()
         };
         let max_block = max_block.max(64);
+        let channels = channels.max(1);
+        let settings = settings_of(spec);
         let opened = if worker::worker_exe().is_some() {
             worker::RemotePlugin::open(
                 info.format,
@@ -412,66 +428,48 @@ impl HostedPlugin {
                 f64::from(sample_rate),
                 channels,
                 max_block,
+                settings,
             )
-            .map(|r| {
-                let meta = (
-                    r.info().params.clone(),
-                    r.info().latency_samples,
-                    r.info().tail_samples,
-                    r.info().has_editor,
-                );
-                (Backend::Remote(Box::new(r)), meta)
-            })
+            .map(|r| Backend::Remote(Box::new(r)))
         } else {
-            worker::LocalPlugin::open(
-                info.format,
-                &info.path,
-                &info.id,
-                f64::from(sample_rate),
-                channels,
+            let setup = Setup {
+                rate: f64::from(sample_rate),
+                channels: usize::from(channels),
                 max_block,
-            )
-            .map(|l| {
-                let opened = l.opened_info();
-                let meta = (
-                    opened.params,
-                    opened.latency_samples,
-                    opened.tail_samples,
-                    opened.has_editor,
-                );
-                (Backend::Local(l), meta)
-            })
-            .map_err(|e| e.to_string())
+            };
+            Instance::open(info.format, &info.path, &info.id, setup, &settings)
+                .map(|l| Backend::Local(Box::new(l)))
+                .map_err(|e| e.to_string())
         };
-        let (backend, (params, latency_samples, tail_samples, has_editor)) = match opened {
-            Ok(ok) => ok,
+        match opened {
+            Ok(backend) => Self::running(name, spec.clone(), channels, max_block, backend),
             Err(why) => {
-                return Self::bypassed(
-                    name.clone(),
-                    spec.clone(),
-                    channels,
-                    max_block,
-                    format!("Audio plugin '{name}' failed to load: {why}"),
-                );
+                let reason = format!("Audio plugin '{name}' failed to load: {why}");
+                Self::bypassed(name, spec.clone(), channels, max_block, reason)
             }
-        };
-        let mut host = Self {
+        }
+    }
+
+    fn running(
+        name: String,
+        spec: AudioPlugin,
+        channels: u16,
+        max_block: usize,
+        backend: Backend,
+    ) -> Self {
+        Self {
             name,
-            spec: spec.clone(),
-            channels: channels.max(1),
+            spec,
+            channels,
             max_block,
             backend: Some(backend),
-            params,
-            latency_samples,
-            pending_skip: latency_samples as usize,
             adc: true,
-            tail_samples,
-            has_editor,
+            ahead: Vec::new(),
+            fed: 0,
+            runs: 0,
             faulted: None,
             warned: false,
-        };
-        host.apply_spec(spec);
-        host
+        }
     }
 
     fn bypassed(
@@ -487,12 +485,10 @@ impl HostedPlugin {
             channels: channels.max(1),
             max_block: max_block.max(64),
             backend: None,
-            params: Vec::new(),
-            latency_samples: 0,
-            pending_skip: 0,
             adc: true,
-            tail_samples: 0,
-            has_editor: false,
+            ahead: Vec::new(),
+            fed: 0,
+            runs: 0,
             faulted: Some(reason),
             warned: false,
         }
@@ -503,46 +499,30 @@ impl HostedPlugin {
         let ch = channels.max(1);
         let queue =
             std::iter::repeat_n(0.0f32, latency_samples as usize * usize::from(ch)).collect();
-        Self {
-            name: "Delay".into(),
-            spec: AudioPlugin::new(PluginFormat::Clap, "test.delay", "Delay"),
-            channels: ch,
-            max_block: 512,
-            backend: Some(Backend::Delay(queue)),
-            params: Vec::new(),
+        let facts = Facts {
             latency_samples,
-            pending_skip: latency_samples as usize,
-            adc: true,
-            tail_samples: 0,
-            has_editor: false,
-            faulted: None,
-            warned: false,
-        }
+            ..Facts::default()
+        };
+        Self::running(
+            "Delay".into(),
+            AudioPlugin::new(PluginFormat::Clap, "test.delay", "Delay"),
+            ch,
+            512,
+            Backend::Delay(queue, facts),
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn test_echo(delay_samples: usize, gain: f32, channels: u16) -> Self {
         let ch = channels.max(1);
         let queue = std::iter::repeat_n(0.0f32, delay_samples * usize::from(ch)).collect();
-        Self {
-            name: "Echo".into(),
-            spec: AudioPlugin::new(PluginFormat::Clap, "test.echo", "Echo"),
-            channels: ch,
-            max_block: 512,
-            backend: Some(Backend::Echo {
-                queue,
-                delay_samples,
-                gain,
-            }),
-            params: Vec::new(),
-            latency_samples: 0,
-            pending_skip: 0,
-            adc: true,
-            tail_samples: delay_samples as u32,
-            has_editor: false,
-            faulted: None,
-            warned: false,
-        }
+        Self::running(
+            "Echo".into(),
+            AudioPlugin::new(PluginFormat::Clap, "test.echo", "Echo"),
+            ch,
+            512,
+            Backend::Echo { queue, gain },
+        )
     }
 
     pub fn can_update(&self, next: &AudioPlugin) -> bool {
@@ -562,62 +542,61 @@ impl HostedPlugin {
         if !self.can_update(next) {
             return false;
         }
-        if self.backend.is_some() {
-            if next.state != self.spec.state
-                && let Some(state_b64) = &next.state
-                && let Some(bytes) = decode_base64(state_b64)
-            {
-                self.set_state(&bytes);
-            }
-            let changed: Vec<(u32, f64)> = next
-                .params
-                .iter()
-                .filter(|(k, v)| self.spec.params.get(k) != Some(*v))
-                .map(|(&k, &v)| (k, v))
-                .collect();
-            if !changed.is_empty() {
-                let _ = self.set_params(&changed);
-            }
+        let mut settings = settings_of(next);
+        if next.state == self.spec.state {
+            settings.state = None;
         }
+        self.apply(&settings);
         self.spec = next.clone();
         true
     }
 
-    pub fn apply_spec(&mut self, spec: &AudioPlugin) {
-        if let Some(state_b64) = &spec.state
-            && let Some(bytes) = decode_base64(state_b64)
-        {
-            self.set_state(&bytes);
-        }
-        if !spec.params.is_empty() {
-            let pairs: Vec<(u32, f64)> = spec.params.iter().map(|(&k, &v)| (k, v)).collect();
-            let _ = self.set_params(&pairs);
+    fn apply(&mut self, settings: &Settings) -> Vec<(u32, f64, String)> {
+        let values = match self.backend.as_mut() {
+            Some(Backend::Remote(r)) => r.apply(settings),
+            Some(Backend::Local(l)) => l.apply(settings).map_err(|e| e.to_string()),
+            _ => Ok(Vec::new()),
+        };
+        self.answered(values).unwrap_or_default()
+    }
+
+    fn answered<T>(&mut self, answer: std::result::Result<T, String>) -> Option<T> {
+        answer.map_err(|why| self.fail(why)).ok()
+    }
+
+    fn facts(&self) -> Option<&Facts> {
+        match self.backend.as_ref()? {
+            Backend::Remote(r) => Some(r.facts()),
+            Backend::Local(l) => Some(l.facts()),
+            #[cfg(test)]
+            Backend::Delay(_, facts) => Some(facts),
+            #[cfg(test)]
+            Backend::Echo { .. } => None,
         }
     }
 
     pub fn parameters(&self) -> &[PluginParamInfo] {
-        &self.params
+        self.facts().map_or(&[], |f| &f.params)
     }
 
-    pub fn latency_samples(&self) -> u32 {
-        self.latency_samples
+    fn lead(&self) -> usize {
+        self.facts()
+            .filter(|_| self.adc)
+            .map_or(0, |f| f.latency_samples as usize)
+    }
+
+    pub fn reads_ahead(&self) -> bool {
+        self.lead() > 0 || !self.ahead.is_empty()
     }
 
     pub fn set_adc(&mut self, on: bool) {
         self.adc = on;
-        self.pending_skip = if on && self.backend.is_some() {
-            self.latency_samples as usize
-        } else {
-            0
-        };
-    }
-
-    pub fn tail_samples(&self) -> u32 {
-        self.tail_samples
+        self.ahead.clear();
+        self.fed = 0;
     }
 
     pub fn has_editor(&self) -> bool {
-        self.has_editor && matches!(self.backend, Some(Backend::Remote(_)))
+        matches!(&self.backend, Some(Backend::Remote(r)) if r.facts().has_editor)
     }
 
     pub fn take_warning(&mut self) -> Option<String> {
@@ -634,118 +613,51 @@ impl HostedPlugin {
     }
 
     pub fn set_params(&mut self, pairs: &[(u32, f64)]) -> Vec<(u32, f64, String)> {
-        let Some(backend) = self.backend.as_mut() else {
-            return Vec::new();
-        };
-        match backend {
-            Backend::Remote(r) => match r.set_params(pairs) {
-                Ok(v) => v,
-                Err(e) => {
-                    self.fail(e);
-                    Vec::new()
-                }
-            },
-            Backend::Local(l) => pairs
-                .iter()
-                .map(|&(id, v)| {
-                    let disp = l.set_param(id, v);
-                    (id, v, disp)
-                })
-                .collect(),
-            #[cfg(test)]
-            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
-        }
+        self.apply(&Settings {
+            state: None,
+            params: pairs.to_vec(),
+        })
     }
 
     pub fn get_params(&mut self) -> Vec<(u32, f64, String)> {
-        let Some(backend) = self.backend.as_mut() else {
-            return Vec::new();
+        let values = match self.backend.as_mut() {
+            Some(Backend::Remote(r)) => r.values(),
+            Some(Backend::Local(l)) => Ok(l.values()),
+            _ => Ok(Vec::new()),
         };
-        match backend {
-            Backend::Remote(r) => match r.get_params() {
-                Ok(v) => v,
-                Err(e) => {
-                    self.fail(e);
-                    Vec::new()
-                }
-            },
-            Backend::Local(l) => l.param_values(),
-            #[cfg(test)]
-            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
-        }
-    }
-
-    pub fn set_state(&mut self, bytes: &[u8]) {
-        let Some(backend) = self.backend.as_mut() else {
-            return;
-        };
-        match backend {
-            Backend::Remote(r) => {
-                if let Err(e) = r.set_state(bytes) {
-                    self.fail(e);
-                }
-            }
-            Backend::Local(l) => l.set_state(bytes),
-            #[cfg(test)]
-            Backend::Delay(_) | Backend::Echo { .. } => {}
-        }
+        self.answered(values).unwrap_or_default()
     }
 
     pub fn get_state(&mut self) -> Vec<u8> {
-        let Some(backend) = self.backend.as_mut() else {
-            return Vec::new();
+        let state = match self.backend.as_mut() {
+            Some(Backend::Remote(r)) => r.state(),
+            Some(Backend::Local(l)) => Ok(l.state()),
+            _ => Ok(Vec::new()),
         };
-        match backend {
-            Backend::Remote(r) => match r.get_state() {
-                Ok(b) => b,
-                Err(e) => {
-                    self.fail(e);
-                    Vec::new()
-                }
-            },
-            Backend::Local(l) => l.get_state(),
-            #[cfg(test)]
-            Backend::Delay(_) | Backend::Echo { .. } => Vec::new(),
-        }
+        self.answered(state).unwrap_or_default()
     }
 
     pub fn reset(&mut self) {
-        self.pending_skip = if self.adc && self.backend.is_some() {
-            self.latency_samples as usize
-        } else {
-            0
-        };
+        self.ahead.clear();
+        self.fed = 0;
         let Some(backend) = self.backend.as_mut() else {
             return;
         };
-        match backend {
-            Backend::Remote(r) => {
-                if let Err(e) = r.reset() {
-                    self.fail(e);
-                }
-            }
-            Backend::Local(l) => l.reset(),
+        let cleared = match backend {
+            Backend::Remote(r) => r.reset(),
+            Backend::Local(l) => l.clear().map_err(|e| e.to_string()),
             #[cfg(test)]
-            Backend::Delay(q) => {
-                q.clear();
-                q.extend(std::iter::repeat_n(
-                    0.0f32,
-                    self.latency_samples as usize * usize::from(self.channels.max(1)),
-                ));
+            Backend::Delay(q, _) => {
+                q.iter_mut().for_each(|s| *s = 0.0);
+                Ok(())
             }
             #[cfg(test)]
-            Backend::Echo {
-                queue,
-                delay_samples,
-                ..
-            } => {
-                queue.clear();
-                queue.extend(std::iter::repeat_n(
-                    0.0f32,
-                    *delay_samples * usize::from(self.channels.max(1)),
-                ));
+            Backend::Echo { queue, .. } => {
+                queue.iter_mut().for_each(|s| *s = 0.0);
+                Ok(())
             }
-        }
+        };
+        self.answered(cleared);
     }
 
     pub fn read(
@@ -757,24 +669,46 @@ impl HostedPlugin {
         if n == 0 {
             return Ok(());
         }
-        let ch = usize::from(self.channels.max(1));
-        let skip = if self.backend.is_some() {
-            self.pending_skip
-        } else {
-            0
-        };
-        let total = n + skip;
-        let mut buf = Vec::with_capacity(total * ch);
-        pull(total, &mut buf)?;
-        buf.resize(total * ch, 0.0);
-        if self.backend.is_some() {
-            self.process(&mut buf);
-        }
-        self.pending_skip = 0;
-        if self.backend.is_some() {
-            out.extend_from_slice(&buf[skip * ch..]);
-        } else {
-            out.extend_from_slice(&buf[..n * ch]);
+        let ch = usize::from(self.channels);
+        let mut left = n;
+        let mut restarts = 0;
+        while left > 0 {
+            let runs = self.facts().map_or(0, |f| f.restarts);
+            if runs != self.runs {
+                self.runs = runs;
+                self.fed = 0;
+                restarts += 1;
+                if restarts > RESTARTS_MOST {
+                    self.fail("it restarts again and again".into());
+                }
+            }
+            let lead = self.lead();
+            let need = left + lead;
+            let have = self.ahead.len() / ch;
+            if need > have {
+                let mut more = Vec::with_capacity((need - have) * ch);
+                pull(need - have, &mut more)?;
+                self.ahead.append(&mut more);
+                self.ahead.resize(need * ch, 0.0);
+            }
+            if self.backend.is_none() {
+                out.extend(self.ahead.drain(..left * ch));
+                break;
+            }
+            let step = (need - self.fed).min(self.max_block);
+            let mut block = self.ahead[self.fed * ch..(self.fed + step) * ch].to_vec();
+            self.process(&mut block);
+            if self.backend.is_none() {
+                continue;
+            }
+            let made = step - lead.saturating_sub(self.fed).min(step);
+            out.extend_from_slice(&block[(step - made) * ch..]);
+            self.ahead.drain(..made * ch);
+            self.fed += step - made;
+            left -= made;
+            if made > 0 {
+                restarts = 0;
+            }
         }
         Ok(())
     }
@@ -783,7 +717,7 @@ impl HostedPlugin {
         if self.backend.is_none() || interleaved.is_empty() {
             return;
         }
-        let step = self.max_block.max(1) * usize::from(self.channels.max(1));
+        let step = self.max_block * usize::from(self.channels);
         for chunk in interleaved.chunks_mut(step) {
             let Some(backend) = self.backend.as_mut() else {
                 return;
@@ -795,16 +729,21 @@ impl HostedPlugin {
                         return;
                     }
                 }
-                Backend::Local(l) => l.process(chunk),
+                Backend::Local(l) => {
+                    if let Err(e) = l.process(chunk) {
+                        self.fail(e.to_string());
+                        return;
+                    }
+                }
                 #[cfg(test)]
-                Backend::Delay(q) => {
+                Backend::Delay(q, _) => {
                     for s in chunk.iter_mut() {
                         q.push_back(*s);
                         *s = q.pop_front().unwrap_or(0.0);
                     }
                 }
                 #[cfg(test)]
-                Backend::Echo { queue, gain, .. } => {
+                Backend::Echo { queue, gain } => {
                     for s in chunk.iter_mut() {
                         let dry = *s;
                         queue.push_back(dry);
@@ -816,11 +755,15 @@ impl HostedPlugin {
         }
     }
 
-    pub fn open_editor(&mut self, title: &str) -> std::result::Result<(), String> {
+    pub fn open_editor(
+        &mut self,
+        title: &str,
+        window: Arc<AtomicBool>,
+    ) -> std::result::Result<(), String> {
         let Some(Backend::Remote(r)) = self.backend.as_mut() else {
             return Err("native editor requires out-of-process plugin host".into());
         };
-        match r.open_editor(title) {
+        match r.open_editor(title, window) {
             Ok(()) => Ok(()),
             Err(e) => {
                 if r.is_dead() {
@@ -849,26 +792,14 @@ impl HostedPlugin {
         let Some(Backend::Remote(r)) = self.backend.as_mut() else {
             return None;
         };
-        match r.poll_editor() {
-            Ok(p) => Some(EditorPoll {
-                open: p.open,
-                edits: p.edits,
-                state: p.state,
-            }),
-            Err(e) => {
-                self.fail(e);
-                None
-            }
-        }
+        let poll = r.poll_editor();
+        self.answered(poll)
     }
 
     fn fail(&mut self, why: String) {
         self.backend = None;
-        self.pending_skip = 0;
-        self.faulted = Some(format!(
-            "Audio plugin '{}' crashed and was bypassed: {why}",
-            self.name
-        ));
+        self.fed = 0;
+        self.faulted = Some(format!("Audio plugin '{}' was bypassed: {why}", self.name));
     }
 }
 

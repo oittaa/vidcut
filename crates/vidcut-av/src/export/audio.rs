@@ -2239,7 +2239,7 @@ impl Inserted {
         }
         match &self.run {
             Some(Fx::Denoise(_)) => true,
-            Some(Fx::Plugin(p)) => p.latency_samples() > 0,
+            Some(Fx::Plugin(p)) => p.reads_ahead(),
             _ => false,
         }
     }
