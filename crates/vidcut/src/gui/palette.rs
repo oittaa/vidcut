@@ -835,6 +835,11 @@ impl Workspace {
             .collect()
     }
 
+    fn own_key(&self, picker: SubPicker, id: &str) -> String {
+        let project = self.snap.project.as_ref().map(|p| p.path.display());
+        picker.key(&project.map_or_else(String::new, |path| format!("{path}:{id}")))
+    }
+
     fn build_picker_entries(&self, picker: SubPicker) -> Vec<PaletteEntry> {
         match picker {
             SubPicker::Pages => [
@@ -922,7 +927,7 @@ impl Workspace {
                 p.timelines
                     .iter()
                     .map(|t| PaletteEntry {
-                        key: picker.key(&t.id),
+                        key: self.own_key(picker, &t.id),
                         label: t.name.clone(),
                         category: "Timeline",
                         filter: PaletteFilter::Navigate,
@@ -949,7 +954,7 @@ impl Workspace {
                             format!("{} ({tc})", m.name)
                         };
                         PaletteEntry {
-                            key: picker.key(&m.id),
+                            key: self.own_key(picker, &m.id),
                             label: name,
                             category: "Marker",
                             filter: PaletteFilter::Navigate,
