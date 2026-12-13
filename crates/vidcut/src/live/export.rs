@@ -1170,14 +1170,15 @@ impl Live {
             self.schedule_timeline();
             self.player.reread_luts();
         }
+        let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         let result = result.map(|mut r| {
+            r.rev = rev;
             r.via = format!("gui:{}", std::process::id());
             for note in job.notes.iter().rev() {
                 crate::session::noted(&mut r, Some(note.clone()));
             }
             r
         });
-        let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         let quiet = matches!(
             job.method.as_str(),
             "player.state" | "loudness.get" | "selection.get" | "gui.log" | "gui.state"

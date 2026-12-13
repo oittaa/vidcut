@@ -108,10 +108,20 @@ pub fn run_with(
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
     let envelope = envelope.normalized();
-    let open = |project: Option<&Path>| -> Result<Store> {
+    let rev = std::cell::Cell::new(0);
+    let open = || -> Result<Store> {
         let path = project
             .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
-        Store::open(path)
+        let store = Store::open(path)?;
+        rev.set(store.rev()?);
+        envelope.check_rev(rev.get())?;
+        Ok(store)
+    };
+    let read = || -> Result<(Store, Editor)> {
+        let store = open()?;
+        let editor = store.load_project()?;
+        envelope.check_rev(editor.project().rev)?;
+        Ok((store, editor))
     };
     if envelope.request.is_live() {
         return Err(Error::no_instance(format!(
@@ -387,8 +397,8 @@ pub fn run_with(
         Request::RegistersList { scope } => {
             let store = match scope {
                 Some(vidcut_core::registers::RegisterScope::Global) => None,
-                Some(vidcut_core::registers::RegisterScope::Project) => Some(open(project)?),
-                None => project.map(Store::open).transpose()?,
+                Some(vidcut_core::registers::RegisterScope::Project) => Some(open()?),
+                None => project.map(|_| open()).transpose()?,
             };
             answer(crate::registers::list(
                 store.as_ref(),
@@ -405,8 +415,7 @@ pub fn run_with(
             keyframes,
             ripple,
         } => {
-            let store = open(project)?;
-            let editor = store.load_project()?;
+            let (store, editor) = read()?;
             let Some(clip_ref) = clip.as_ref() else {
                 return Err(Error::usage("headless registers.save requires `clip`"));
             };
@@ -436,7 +445,7 @@ pub fn run_with(
             keyframes,
             ripple,
         } => {
-            let store = open(project)?;
+            let store = open()?;
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
                 Some(&store),
@@ -455,7 +464,7 @@ pub fn run_with(
         }
         Request::RegistersClear { slot, scope } => {
             let store = match scope {
-                vidcut_core::registers::RegisterScope::Project => Some(open(project)?),
+                vidcut_core::registers::RegisterScope::Project => Some(open()?),
                 vidcut_core::registers::RegisterScope::Global => None,
             };
             let (reply, _) = crate::registers::clear(
@@ -681,9 +690,9 @@ pub fn run_with(
             again,
             replace,
         } => {
-            let store = open(project)?;
+            let opened = read()?;
             let jobs = jobs.as_ref().map(|j| j.to_vec());
-            render_queue(&store, jobs.as_deref(), *again, *replace, dry_run, hooks)?
+            render_queue(opened, jobs.as_deref(), *again, *replace, dry_run, hooks)?
         }
         Request::ExportStart(params) if params.background => {
             return Err(Error::no_instance(
@@ -692,9 +701,7 @@ pub fn run_with(
             ));
         }
         Request::ExportStart(params) => {
-            let store = open(project)?;
-            let editor = store.load_project()?;
-            envelope.check_rev(editor.project().rev)?;
+            let (store, editor) = read()?;
             let proxies = AvEnv::for_project(store.path()).proxy_dir();
             let exports = std::iter::once((editor.project(), params));
             let first = match dry_run {
@@ -721,15 +728,11 @@ pub fn run_with(
         | Request::AnalyzeBlack { .. }
         | Request::AnalyzeLoudness { .. }
         | Request::AnalyzeDucking { .. } => {
-            let store = open(project)?;
-            let editor = store.load_project()?;
-            envelope.check_rev(editor.project().rev)?;
+            let (store, editor) = read()?;
             render(editor.project(), store.path(), &envelope, hooks)?
         }
         Request::CacheRender {} => {
-            let store = open(project)?;
-            let editor = store.load_project()?;
-            envelope.check_rev(editor.project().rev)?;
+            let (store, editor) = read()?;
             answer(crate::live::render_cache(
                 (editor.project(), store.path()),
                 hooks.cancel.clone(),
@@ -737,9 +740,8 @@ pub fn run_with(
             )?)
         }
         Request::RenderAdd(params) | Request::RenderUpdate { export: params, .. } => {
-            let store = open(project)?;
+            let (store, editor) = read()?;
             let env = AvEnv::for_project(store.path());
-            let editor = store.load_project()?;
             let job = crate::queue::updated(&envelope.request);
             let files = crate::queue::existing(editor.project(), job, params, &env.proxy_dir())?;
             if envelope.dry_run {
@@ -757,7 +759,7 @@ pub fn run_with(
             editor.apply(envelope, &AvEnv::new(), None)?
         }
         _ => {
-            let store = open(project)?;
+            let store = open()?;
             let env = AvEnv::for_project(store.path());
             match envelope.request {
                 Request::ProxyGenerate { .. } if !envelope.dry_run => {
@@ -816,13 +818,14 @@ pub fn run_with(
             }
         }
     };
+    response.rev = response.rev.max(rev.get());
     response.via = "headless".into();
     response.dry_run |= dry_run;
     Ok(response)
 }
 
 fn render_queue(
-    store: &Store,
+    (store, mut editor): (Store, Editor),
     jobs: Option<&[String]>,
     again: Option<bool>,
     replace: bool,
@@ -830,7 +833,6 @@ fn render_queue(
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
     let env = AvEnv::for_project(store.path());
-    let editor = store.load_project()?;
     let mut plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     if dry_run {
         return Ok(answer(plan.json()));
@@ -839,13 +841,14 @@ fn render_queue(
     let exports = plan.render.iter().map(|j| (&j.project, &j.params));
     let first = masks_first(editor.project(), &env.proxy_dir(), exports);
     let tracked = first.is_some();
-    let note = tracked_first(store, first)?;
+    let note = tracked_first(&store, first)?;
     if tracked {
-        let editor = store.load_project()?;
+        editor = store.load_project()?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     }
     let mut rendered = Vec::new();
     let mut failed = None;
+    let mut rev = editor.project().rev;
     for picked in &plan.render {
         if hooks.cancel.load(Ordering::Relaxed) {
             break;
@@ -866,7 +869,9 @@ fn render_queue(
             status: status.clone(),
             rendered_clips,
         });
-        store.transact(|editor| editor.apply(ended, &env, None))?;
+        rev = store
+            .transact(|editor| editor.apply(ended, &env, None))?
+            .rev;
         rendered.push(json!({ "job": picked.job, "status": status }));
         if let Err(e) = result
             && failed.is_none()
@@ -878,6 +883,7 @@ fn render_queue(
         Some(e) => Err(e),
         None => {
             let mut r = answer(json!({ "rendered": rendered, "skipped": plan.skipped }));
+            r.rev = rev;
             noted(&mut r, note);
             Ok(r)
         }
