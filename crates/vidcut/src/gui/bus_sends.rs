@@ -11,6 +11,7 @@ use super::dialog;
 use super::mixer::{send_level, send_text};
 use super::track_pan::{pan_text, typed_pan};
 use super::workspace::{Workspace, dim};
+use crate::gui::number::{Number, slider};
 
 const WIDTH: f32 = 440.0;
 const LIST_HEIGHT: f32 = 340.0;
@@ -285,7 +286,7 @@ fn send_card(
             ui.label("Send Level");
             let mut pos = FADER_TRAVEL - fader_px(level);
             let slider = ui.add(
-                egui::Slider::new(&mut pos, 0.0..=FADER_TRAVEL)
+                slider(&mut pos, 0.0..=FADER_TRAVEL)
                     .show_value(false)
                     .smart_aim(false),
             );
@@ -294,7 +295,7 @@ fn send_card(
                 dragging.insert(level_key.clone(), level);
             }
             let field = ui.add(
-                egui::DragValue::new(&mut level)
+                Number::new(&mut level)
                     .range(vidcut_core::validate::FADER)
                     .speed(0.1)
                     .update_while_editing(false)
@@ -328,7 +329,7 @@ fn send_card(
             ui.horizontal(|ui| {
                 ui.label("Pan");
                 let slider = ui.add(
-                    egui::Slider::new(&mut pan, vidcut_core::validate::PAN)
+                    slider(&mut pan, vidcut_core::validate::PAN)
                         .show_value(false)
                         .smart_aim(false),
                 );
@@ -337,7 +338,7 @@ fn send_card(
                     dragging.insert(pan_key.clone(), pan);
                 }
                 let field = ui.add(
-                    egui::DragValue::new(&mut pan)
+                    Number::new(&mut pan)
                         .range(vidcut_core::validate::PAN)
                         .speed(1.0)
                         .update_while_editing(false)

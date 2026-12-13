@@ -201,6 +201,7 @@ pub fn takes(p: &Project, t: &mut Takes, r: Rates) {
     for f in [&mut t.length, &mut t.out, &mut t.shown] {
         *f = r.frame(*f);
     }
+    t.length = t.length.max(1);
 }
 
 pub fn clip(p: &Project, c: &mut Clip, r: Rates) {

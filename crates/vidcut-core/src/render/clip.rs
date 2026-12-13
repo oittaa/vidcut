@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSpace, Tool, TrackKind,
+    Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSettings, TimelineSpace, Tool,
+    TrackKind,
 };
 use crate::ops::conform::{self, Rates};
 use crate::shared::Shared;
@@ -89,13 +90,14 @@ fn alone(
     let clock = &frames.clock;
     let mut alone = p.clone();
     alone.settings = p.flat_settings();
-    alone.timelines.clear();
     alone.recent.clear();
+    for t in alone.timelines.iter_mut() {
+        t.own.get_or_insert(TimelineSettings::of(&p.settings));
+    }
     (alone.settings.width, alone.settings.height) = composition_size(p, &c);
-    let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
     let rates = clock.rates.and_then(|[from, to]| Rates::new(from, to));
     if let Some(r) = rates.filter(|_| !c.adjustment) {
-        alone.settings.fps = own.map_or(r.to, |v| v.fps);
+        alone.settings.fps = r.to;
     }
     let length = frames.last - frames.first + 1;
     let owner = c
@@ -215,7 +217,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     let (a, b) = alone
         .clip(&c.id)
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
-    let mut plan = flatten(&alone, a, b)?;
+    let (mut plan, _) = super::plan::colored(&alone, (a, b), p.height(), false)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
         g.renumber(&r);
     }
@@ -436,7 +438,7 @@ pub fn media_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
         Some(_) => VideoPiece::Source {
             pace: Default::default(),
             media: m.id.clone(),
-            path: m.path.clone(),
+            path: m.file(),
             origin: m.origin(),
             source_frame: at,
             phase: 0.0,

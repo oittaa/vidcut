@@ -7,6 +7,7 @@ use vidcut_core::ops::grade::GradeOf;
 use super::magic_mask::{clip_frames, ruler, time_of};
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::slider;
 
 pub(super) const COLORS: [Color32; 5] = [
     Color32::from_rgb(230, 95, 95),
@@ -311,7 +312,7 @@ impl Workspace {
             });
             ui.scope(|ui| {
                 ui.spacing_mut().slider_width = GRAPH;
-                let tall = egui::Slider::new(&mut tracker.tall, 1.0..=MOST)
+                let tall = slider(&mut tracker.tall, 1.0..=MOST)
                     .vertical()
                     .logarithmic(true)
                     .show_value(false);
@@ -320,7 +321,7 @@ impl Workspace {
         });
         ui.scope(|ui| {
             ui.spacing_mut().slider_width = width;
-            let wide = egui::Slider::new(&mut tracker.wide, 1.0..=MOST)
+            let wide = slider(&mut tracker.wide, 1.0..=MOST)
                 .logarithmic(true)
                 .show_value(false);
             ui.add(wide).on_hover_text("Time Zoom");

@@ -9,6 +9,7 @@ use vidcut_core::camera_raw::{
 };
 
 use super::dialog;
+use crate::gui::number::Number;
 
 #[derive(Default)]
 pub(super) struct ClipRawAction {
@@ -301,7 +302,7 @@ fn dng_fields(
                     let from_meta = meta.as_ref().is_some_and(|m| *m.0);
                     ui.add_enabled(
                         !from_meta,
-                        egui::DragValue::new(&mut s.exposure)
+                        Number::new(&mut s.exposure)
                             .range(EXPOSURE_RANGE)
                             .speed(0.05)
                             .fixed_decimals(2),
@@ -318,7 +319,7 @@ fn dng_fields(
                     if ui
                         .add_enabled(
                             !from_meta,
-                            egui::DragValue::new(&mut s.color_temp)
+                            Number::new(&mut s.color_temp)
                                 .range(KELVIN_RANGE)
                                 .speed(25.0)
                                 .fixed_decimals(0)
@@ -340,7 +341,7 @@ fn dng_fields(
                     if ui
                         .add_enabled(
                             !from_meta,
-                            egui::DragValue::new(&mut s.tint)
+                            Number::new(&mut s.tint)
                                 .range(TINT_RANGE)
                                 .speed(0.5)
                                 .fixed_decimals(1),
@@ -476,7 +477,7 @@ fn braw_fields(
                     let from_meta = meta.as_ref().is_some_and(|m| *m.0);
                     ui.add_enabled(
                         !from_meta,
-                        egui::DragValue::new(&mut s.exposure)
+                        Number::new(&mut s.exposure)
                             .range(EXPOSURE_RANGE)
                             .speed(0.05)
                             .fixed_decimals(2),
@@ -493,7 +494,7 @@ fn braw_fields(
                     if ui
                         .add_enabled(
                             !from_meta,
-                            egui::DragValue::new(&mut s.color_temp)
+                            Number::new(&mut s.color_temp)
                                 .range(KELVIN_RANGE)
                                 .speed(25.0)
                                 .fixed_decimals(0)
@@ -515,7 +516,7 @@ fn braw_fields(
                     if ui
                         .add_enabled(
                             !from_meta,
-                            egui::DragValue::new(&mut s.tint)
+                            Number::new(&mut s.tint)
                                 .range(TINT_RANGE)
                                 .speed(0.5)
                                 .fixed_decimals(1),
@@ -607,7 +608,7 @@ fn slider_row(
 ) {
     ui.label(name);
     ui.add(
-        egui::DragValue::new(value)
+        Number::new(value)
             .range(range)
             .speed(speed)
             .fixed_decimals(2),

@@ -1,5 +1,6 @@
 use super::geometry::Rows;
 use super::geometry::Scale;
+use crate::gui::number::Number;
 use crate::gui::shortcuts::Fired;
 use crate::gui::workspace::Workspace;
 use eframe::egui;
@@ -614,7 +615,7 @@ impl Workspace {
             crate::gui::dialog::form(ui, "section-speed-form", |ui| {
                 crate::gui::dialog::row(ui, "Speed", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut s.percent)
+                        Number::new(&mut s.percent)
                             .range(SpeedDialog::PERCENT)
                             .speed(1.0)
                             .suffix(" %"),
@@ -664,7 +665,7 @@ impl Workspace {
                 crate::gui::dialog::row(ui, "Speed", |ui| {
                     ui.add_enabled(
                         !d.freeze,
-                        egui::DragValue::new(&mut d.percent)
+                        Number::new(&mut d.percent)
                             .range(SpeedDialog::PERCENT)
                             .speed(1.0)
                             .suffix(" %"),

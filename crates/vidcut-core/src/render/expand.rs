@@ -15,9 +15,8 @@ use crate::time::Rational;
 
 use super::follow::attach_follows;
 use super::pace::{FRAME_SLACK, Pace, paced, paced_keys, shown_between};
-use super::plan::plan_lanes;
 use super::video::{Move, Placed, Ramp, Run, VideoPiece, plays_inside};
-use super::video_plan::middle;
+use super::video_plan::{middle, planned_video};
 
 #[derive(Debug, Clone)]
 pub(super) struct Edge {
@@ -112,6 +111,7 @@ pub(super) struct Nest {
     pub(super) run: Option<Run>,
     pub(super) flat: Option<Box<Clip>>,
     pub(super) opened: usize,
+    pub(super) height: Option<u32>,
 }
 
 pub(super) fn run_of(c: &Clip, run: Option<Run>) -> Run {
@@ -464,7 +464,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             frames,
             tracks: Tracks::default(),
             marks: Default::default(),
-            markers: Vec::new(),
+            markers: Default::default(),
             kept_otio: None,
             multicam: false,
             multicam_audio: Default::default(),
@@ -526,13 +526,16 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                         run: nest.run,
                         flat: Some(Box::new(wide.clone())),
                         opened,
+                        height: nest.height,
                     },
                     false => Nest {
                         flat: crossed.then(|| Box::new(wide.clone())),
+                        height: nest.height,
                         ..Nest::default()
                     },
                 });
                 let k = out.clip_compound(c).expect("plays inside");
+                let height = crate::ops::nested::height(&out, &k.id).or(nest.height);
                 let cut = stretches(wide, TrackKind::Video);
                 let parts = if cut.is_empty() {
                     std::slice::from_ref(wide)
@@ -558,6 +561,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                                 run: Some(run),
                                 flat: None,
                                 opened: 0,
+                                height,
                             };
                             (y, nest)
                         })
@@ -821,6 +825,7 @@ pub(super) fn flat_pieces(
     t: TrackView<'_>,
     whole: &Clip,
     frames: (i64, i64),
+    height: u32,
 ) -> Result<Arc<[VideoPiece]>> {
     let mut clip = whole.clone();
     clip.audio = None;
@@ -829,8 +834,11 @@ pub(super) fn flat_pieces(
     track.transitions.clear();
     let mut alone = p.clone();
     alone.tracks = vec![track].into();
-    let (plan, _) = plan_lanes(&alone, frames.0, frames.1, false)?;
-    Ok(plan.video.into())
+    let pieces = match expanded(&alone) {
+        Some((p, within)) => planned_video(&p, Some(&within), height, frames)?,
+        None => planned_video(&alone, None, height, frames)?,
+    };
+    Ok(pieces.into())
 }
 
 pub(super) fn outer_at(nest: Option<&Nest>, x: i64) -> Vec<Placed> {

@@ -1030,9 +1030,11 @@ pub(super) fn drop_unused_removed(p: &mut Project) {
     if !p.media.iter().any(|m| m.removed) {
         return;
     }
+    let used: HashSet<String> = p.files_used().into_iter().map(String::from).collect();
     loop {
         let unused: HashSet<String> = (p.media.iter())
-            .filter(|m| m.removed && !p.is_used(&m.id) && p.clip_mattes_kept(&m.id).is_none())
+            .filter(|m| m.removed && !used.contains(&m.id))
+            .filter(|m| p.clip_mattes_kept(&m.id).is_none())
             .map(|m| m.id.clone())
             .collect();
         if unused.is_empty() {

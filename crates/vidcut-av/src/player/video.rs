@@ -12,7 +12,7 @@ use super::{Busy, Decoder as Decoding, Mode, Shared, Snap, lock, ms};
 use crate::error::{Error, Result};
 use crate::export::is_cancelled;
 use crate::export::renderer::{at, window};
-use crate::export::video::{Layer, VideoFrames};
+use crate::export::video::{Layer, Sizes, VideoFrames};
 use crate::ffmpeg::format;
 
 const PAUSED_AHEAD: i64 = 3;
@@ -691,8 +691,7 @@ impl Decoder {
         let frames = VideoFrames::new(
             &[],
             p.fps,
-            p.width,
-            p.height,
+            Sizes::whole((p.width, p.height)),
             format::Pixel::YUV420P,
             vidcut_core::model::TimelineSpace::Sdr,
         )

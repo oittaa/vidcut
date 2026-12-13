@@ -14,6 +14,7 @@ use vidcut_core::preferences::{
 
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::slider;
 
 const COLUMN: f32 = 0.3;
 
@@ -131,9 +132,7 @@ impl Workspace {
         let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(value);
         ui.horizontal(|ui| {
             ui.label(label);
-            let slider = egui::Slider::new(&mut v, range)
-                .show_value(false)
-                .clamping(egui::SliderClamping::Always);
+            let slider = slider(&mut v, range).show_value(false);
             let r = ui.add(slider);
             if r.dragged() {
                 ui.data_mut(|d| d.insert_temp(id, v));

@@ -1,6 +1,7 @@
 pub(crate) use vidcut_core::place::fit;
 
 use super::video::frame_ref;
+use crate::codes::Channel;
 use crate::decode::Reading;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, filter, format, frame};
@@ -81,24 +82,23 @@ pub(crate) fn displayable(p: format::Pixel) -> bool {
     )
 }
 
-fn spread_to(p: format::Pixel) -> Option<format::Pixel> {
+fn spread_to(src: &frame::Video) -> Option<format::Pixel> {
     use format::Pixel as P;
-    match p {
-        P::GRAYF16LE => Some(P::GBRPF16LE),
-        P::YAF16LE => Some(P::GBRAPF16LE),
-        P::GRAYF32LE => Some(P::GBRPF32LE),
-        P::YAF32LE => Some(P::GBRAPF32LE),
-        _ => None,
+    let form = src.format();
+    if !crate::color::is_gray(form) {
+        return None;
     }
+    let (plain, with_alpha) = match form {
+        P::GRAYF16LE | P::GRAYF16BE | P::YAF16LE | P::YAF16BE => (P::GBRPF16LE, P::GBRAPF16LE),
+        P::GRAYF32LE | P::GRAYF32BE | P::YAF32LE | P::YAF32BE => (P::GBRPF32LE, P::GBRAPF32LE),
+        _ if crate::color::colors_of(src).full_range => (P::GBRP16LE, P::GBRAP16LE),
+        _ => (P::GBRPF32LE, P::GBRAPF32LE),
+    };
+    Some(if has_alpha(form) { with_alpha } else { plain })
 }
 
 fn spread(src: &frame::Video, to: format::Pixel) -> Result<frame::Video> {
-    let size = match to {
-        format::Pixel::GBRPF16LE | format::Pixel::GBRAPF16LE => 2,
-        _ => 4,
-    };
-    let step = if has_alpha(to) { 2 * size } else { size };
-    let (w, h) = (src.width() as usize, src.height() as usize);
+    use format::Pixel as P;
     let mut out = frame::Video::new(to, src.width(), src.height());
     // SAFETY: two live frames; FFmpeg copies the fields that are not pictures.
     let ret = unsafe { ffmpeg::ffi::av_frame_copy_props(out.as_mut_ptr(), src.as_ptr()) };
@@ -108,26 +108,52 @@ fn spread(src: &frame::Video, to: format::Pixel) -> Result<frame::Video> {
             source: ffmpeg::Error::from(ret),
         });
     }
-    let (from, stride) = (src.data(0), src.stride(0));
-    for plane in 0..out.planes() {
-        let at = if plane == 3 { size } else { 0 };
-        let row = out.stride(plane);
-        let to = out.data_mut(plane);
-        for y in 0..h {
-            let line = &from[y * stride..y * stride + w * step];
-            let samples = to[y * row..y * row + w * size].chunks_exact_mut(size);
-            for (sample, pixel) in samples.zip(line.chunks_exact(step)) {
-                sample.copy_from_slice(&pixel[at..at + size]);
+    let w = src.width() as usize;
+    let (mut codes, mut values) = (vec![0; w], vec![0.0; w]);
+    let whole = matches!(to, P::GBRP16LE | P::GBRAP16LE);
+    let half = matches!(to, P::GBRPF16LE | P::GBRAPF16LE);
+    let mut line = vec![0; w * if whole || half { 2 } else { 4 }];
+    for (index, planes) in [0..3, 3..out.planes()].into_iter().enumerate() {
+        if planes.is_empty() {
+            continue;
+        }
+        let channel = Channel::of(src, index)?;
+        for y in 0..src.height() as usize {
+            channel.read(y, &mut codes);
+            channel.values(&codes, &mut values);
+            if half {
+                put(&mut line, codes.iter().map(|&c| (c as u16).to_le_bytes()));
+            } else if whole {
+                let code = |v: &f32| (v * 65535.0 + 0.5) as u16;
+                put(&mut line, values.iter().map(|v| code(v).to_le_bytes()));
+            } else {
+                put(&mut line, values.iter().map(|v| v.to_le_bytes()));
+            }
+            for plane in planes.clone() {
+                let at = y * out.stride(plane);
+                out.data_mut(plane)[at..at + line.len()].copy_from_slice(&line);
             }
         }
     }
     Ok(out)
 }
 
+fn put<const N: usize>(line: &mut [u8], samples: impl Iterator<Item = [u8; N]>) {
+    for (to, sample) in line.as_chunks_mut().0.iter_mut().zip(samples) {
+        *to = sample;
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Recipe {
+    source: String,
+    filters: String,
+}
+
 pub(crate) struct Relayout {
     passes: fn(format::Pixel) -> bool,
     keeps_chroma: bool,
-    graph: Option<(filter::Graph, (u32, u32, format::Pixel))>,
+    graph: Option<(filter::Graph, Recipe)>,
 }
 
 impl Relayout {
@@ -151,12 +177,12 @@ impl Relayout {
         if (self.passes)(fmt) {
             return frame_ref(src);
         }
-        if let Some(to) = spread_to(fmt).filter(|&to| (self.passes)(to)) {
+        if let Some(to) = spread_to(src) {
             return spread(src, to);
         }
-        let key = (src.width(), src.height(), fmt);
-        if self.graph.as_ref().is_none_or(|(_, k)| *k != key) {
-            self.graph = Some((Self::build(src, reading, self.keeps_chroma)?, key));
+        let recipe = Recipe::of(src, self.keeps_chroma)?;
+        if self.graph.as_ref().is_none_or(|(_, made)| *made != recipe) {
+            self.graph = Some((recipe.graph(reading)?, recipe));
         }
         let (graph, _) = self.graph.as_mut().expect("built");
         graph
@@ -177,18 +203,19 @@ impl Relayout {
         }
         Ok(out)
     }
+}
 
-    fn build(src: &frame::Video, reading: Reading, keeps_chroma: bool) -> Result<filter::Graph> {
+impl Recipe {
+    fn of(src: &frame::Video, keeps_chroma: bool) -> Result<Self> {
         let desc = src
             .format()
             .descriptor()
             .ok_or_else(|| Error::Invalid("unknown pixel format".into()))?;
-        let (depth, rgb, gray, chroma) = unsafe {
+        let (depth, rgb, chroma) = unsafe {
             let d = &*desc.as_ptr();
             (
                 d.comp[0].depth,
                 d.flags & (ffmpeg::ffi::AV_PIX_FMT_FLAG_RGB as u64) != 0,
-                d.nb_components <= 2 && d.flags & (ffmpeg::ffi::AV_PIX_FMT_FLAG_FLOAT as u64) == 0,
                 (d.log2_chroma_w, d.log2_chroma_h),
             )
         };
@@ -203,23 +230,26 @@ impl Relayout {
             (false, _, _, _, false) => "yuv420p",
         };
         let flags = crate::color::CONVERT;
-        let (wide, planar) = match (alpha, gray) {
-            (true, _) => ("rgba64le", "gbrap16le"),
-            (false, true) => ("gray16le", "gbrp16le"),
-            (false, false) => ("rgb48le", "gbrp16le"),
+        let (wide, planar) = if alpha {
+            ("rgba64le", "gbrap16le")
+        } else {
+            ("rgb48le", "gbrp16le")
         };
-        let spec = match (rgb || gray, depth) {
+        let filters = match (rgb, depth) {
             (true, 16..) => format!("scale=flags={flags},format={planar}"),
             (true, 9..16) => {
                 format!("scale=flags={flags},format={wide},scale=flags={flags},format={planar}")
             }
-            _ if rgb => format!(
-                "scale=out_color_matrix=bt709:out_range=limited:flags={flags},format={target}"
-            ),
-            _ => format!("scale={},format={target}", crate::color::keep(src)),
+            (true, _) => {
+                let whole = if depth < 8 { "format=rgb24," } else { "" };
+                format!(
+                    "{whole}scale=out_color_matrix=bt709:out_range=limited:flags={flags},format={target}"
+                )
+            }
+            (false, _) => format!("scale={},format={target}", crate::color::keep(src)),
         };
         let sar = src.aspect_ratio();
-        let args = format!(
+        let source = format!(
             "video_size={}x{}:pix_fmt={}:time_base=1/1000000:pixel_aspect={}/{}",
             src.width(),
             src.height(),
@@ -227,20 +257,24 @@ impl Relayout {
             sar.numerator().max(1),
             sar.denominator().max(1)
         );
+        Ok(Self { source, filters })
+    }
+
+    fn graph(&self, reading: Reading) -> Result<filter::Graph> {
         let find = |name: &str| {
             filter::find(name).ok_or_else(|| Error::Invalid(format!("no {name} filter")))
         };
         let mut graph = crate::pool::graph(reading);
         graph
-            .add(&find("buffer")?, "in", &args)
+            .add(&find("buffer")?, "in", &self.source)
             .ctx(|| "creating video source".into())?;
         graph
             .add(&find("buffersink")?, "out", "")
             .ctx(|| "creating video sink".into())?;
-        crate::parts::parse_filters(&mut graph, &spec)?;
+        crate::parts::parse_filters(&mut graph, &self.filters)?;
         graph
             .validate()
-            .ctx(|| format!("configuring filter {spec}"))?;
+            .ctx(|| format!("configuring filter {}", self.filters))?;
         Ok(graph)
     }
 }

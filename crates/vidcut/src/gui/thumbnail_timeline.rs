@@ -281,8 +281,7 @@ impl Workspace {
                                 let aspect =
                                     tiles::media_aspect(m).unwrap_or(PICTURE.x / PICTURE.y);
                                 let shown = Rect::from_center_size(rect.center(), fit(aspect));
-                                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                                painter.image(texture, shown, uv, egui::Color32::WHITE);
+                                texture.paint(&painter, shown, egui::Color32::WHITE);
                             }
                             if selected.contains(&t.clip) {
                                 let stroke = egui::Stroke::new(2.0, colors.error);
@@ -443,7 +442,7 @@ impl Workspace {
         p: &Project,
         m: &Media,
         t: &Thumb,
-    ) -> Option<egui::TextureId> {
+    ) -> Option<tiles::Picture> {
         let kept = self.tiles.as_ref()?;
         let aspect = tiles::media_aspect(m)?;
         let height = tiles::tile_height(PICTURE.y * ctx.pixels_per_point());

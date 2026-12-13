@@ -1,10 +1,10 @@
 use crate::gui::grade_curves;
 use crate::gui::grade_windows;
 use crate::gui::grade_windows::WindowAct;
+use crate::gui::number::Number;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use egui::Color32;
-use egui::DragValue;
 use egui::Rect;
 use egui::Sense;
 use egui::Ui;
@@ -1228,7 +1228,7 @@ impl Workspace {
                         let mut offset = ui
                             .data(|d| d.get_temp::<i64>(id))
                             .unwrap_or(m.timing.offset);
-                        let r = ui.add(DragValue::new(&mut offset).speed(0.25));
+                        let r = ui.add(Number::new(&mut offset).speed(0.25));
                         if r.dragged() {
                             ui.data_mut(|d| d.insert_temp(id, offset));
                         }
@@ -1262,7 +1262,7 @@ impl Workspace {
                                     ui.label(label);
                                     let before = *v;
                                     let r = ui.add(
-                                        DragValue::new(v)
+                                        Number::new(v)
                                             .range(a..=b)
                                             .speed(speed)
                                             .fixed_decimals(decimals),

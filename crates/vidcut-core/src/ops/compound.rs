@@ -11,6 +11,7 @@ use crate::model::{
     Project, Settings, Track, TrackClip, TrackKind, Transition,
 };
 use crate::otio;
+use crate::shared::SharedVec;
 use crate::time::{Rational, TimeSpec, format_timecode, rescale};
 
 #[derive(Debug, Default)]
@@ -465,7 +466,7 @@ fn build(
         frames,
         tracks: whole,
         marks: Marks::default(),
-        markers: Vec::new(),
+        markers: Default::default(),
         kept_otio: None,
         multicam: false,
         multicam_audio: Default::default(),
@@ -1041,9 +1042,7 @@ pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip])
         return Ok(());
     }
     let hit = clips.iter().filter_map(|c| c.compound.as_ref()).any(|k| {
-        k.compound_id
-            .as_deref()
-            .is_some_and(|id| open_ids.contains(id))
+        (k.own.as_ref()).is_some_and(|own| open_ids.contains(&own.id))
             || open_seq.contains(&k.sequence_id)
             || otio::stack_holds_any(&k.stack, &open_seq)
     });
@@ -1302,8 +1301,8 @@ fn prepare_open_tracks(
     p: &mut Project,
     skip_compound: &str,
     raw_tracks: Vec<Track>,
-    raw_markers: Vec<Marker>,
-) -> (Vec<Track>, Vec<Marker>) {
+    raw_markers: SharedVec<Marker>,
+) -> (Vec<Track>, SharedVec<Marker>) {
     let (mut used_clips, mut used_transitions, mut used_markers) =
         (HashSet::new(), HashSet::new(), HashSet::new());
     collect_ids(
@@ -2978,7 +2977,7 @@ mod tests {
         let copy_id = f2.editor.project().tracks.at(0).clips[1].id.clone();
         let p2 = f2.editor.project();
         let outer_k = p2.clip_compound(p2.clip(&outer_id).unwrap()).unwrap();
-        assert!(outer_k.removed && outer_k.kept_otio.is_some());
+        assert!(outer_k.kept_otio.is_some());
         f2.ok(req(
             "compound.set",
             json!({"clip": copy_id, "start_tc": "02:30:00:00"}),
@@ -3236,6 +3235,8 @@ mod tests {
         let mut f = Fixture::new(&[(4.0, true)]);
         let a = f.append("m1", 0, 40);
         nest(&mut f, &[&a]);
+        let pooled = f.editor.project().compounds[0].id.clone();
+        f.ok(req("media.compound_remove", json!({"compound": pooled})));
         let doc = crate::otio::export(
             f.editor.project(),
             "T1",

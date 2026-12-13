@@ -11,6 +11,7 @@ use super::dialog;
 use super::export::{Ask, Picked, near_center};
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 #[derive(Clone)]
 struct Capture {
@@ -1456,7 +1457,7 @@ fn color(
                     for v in &mut values {
                         let r = ui.add_enabled(
                             !busy,
-                            egui::DragValue::new(v)
+                            Number::new(v)
                                 .speed(0.0)
                                 .fixed_decimals(2)
                                 .update_while_editing(false),

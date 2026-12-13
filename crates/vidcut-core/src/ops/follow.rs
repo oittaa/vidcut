@@ -226,7 +226,7 @@ fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
     stayed.retain(|m| !landed.contains(&m.at));
     stayed.append(&mut later);
     stayed.sort_by_key(|m| m.at);
-    p.markers = stayed;
+    p.markers = stayed.into();
 }
 
 pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {

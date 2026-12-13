@@ -20,6 +20,28 @@
     - It keeps tracks and their names, link groups, J/L cuts, clip gain, markers, stills, image sequences and the timecode of sources.
     - It also keeps clip effects and their keyframes, transitions, generators, speeds, and compound clips with their picture and sound linked.
   - vidcut's OTIO uses the shapes that Resolve writes and needs: source ranges in media timecode, plain paths, link groups, marker notes.
+  - **An OTIO file of vidcut** holds the standard fields that each editor can read. Its `vidcut` metadata holds the rest:
+    - Each clip has the whole clip of vidcut, with its takes, grade, versions, mattes, Camera Raw, sound and cache settings. Each track and each marker also has all its settings.
+    - A `Stack` has the settings of its compound clip in the Media Pool.
+    - The timeline has the project: its settings, its Media Pool, its other timelines, color groups, shared nodes, stills and Render Queue. It also has the subtitles and the In and Out marks.
+    - The file of a range or of an open compound clip has a smaller project. It holds that timeline and what its clips hold.
+    - `project create --from` gives the project of the file. The pictures of stills are files beside the project, and they do not go into the file.
+  - **A file of vidcut that another editor changed:**
+    - vidcut takes these from the standard fields of a clip: place, length, source start, speed, name, color, markers, link group and file.
+    - It also takes from them if the clip is on or off.
+    - Keyframes stay on their source frame. When the speed changed, they keep their distance from the start of the clip.
+    - The other settings come from the `vidcut` metadata. A change of a level, a Transform or an effect is not read.
+    - A clip with `vidcut` metadata that cannot be read comes in as a clip of another editor, with a warning.
+  - **An import of a file of vidcut into a project** (`timeline.import`):
+    - It brings the Media Pool items that the timeline holds, with their bins, and its color groups, compound clips and nested timelines.
+    - A shared node comes in as a plain node, with a warning.
+    - An empty timeline also takes the subtitles, the timeline grade, the mixer, the clip filter, the render range and the offline reference of the file.
+    - For a timeline with clips and for a new compound clip, a warning names what was left out of these.
+  - **A bundle** has each file that the timeline holds, also the files that do not play now:
+    - These are the media of the clips, the takes that are not in use and the mattes.
+    - It also has the fonts of titles and subtitles, the offline reference, and the files in compound clips and in nested timelines.
+    - Other files of the Media Pool stay out. The export tells their count in the note `bundle_other_media`.
+    - The export is refused when a file that plays is missing. A missing file that does not play stays out, with the note `bundle_files_missing`.
   - **A file with tracks and no clips.** Resolve imports it as an empty timeline, with V1, A1 and the start timecode of the file.
     - `project create --from` and `timeline.import` with `new` or `replace` make an empty timeline. It takes the start timecode of the file.
     - `timeline.import` with `append`, `compound` or `media` refuses such a file. Resolve has no such modes for an OTIO file.

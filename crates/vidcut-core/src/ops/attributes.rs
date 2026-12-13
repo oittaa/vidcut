@@ -223,6 +223,9 @@ fn put(
     moved.renumber(&Pasted::between(from.0, to, timing));
     let shows = takes(p, ti, to).is_ok();
     let made = shows && !to.generates();
+    let rate = (to.media.is_empty())
+        .then(|| FileClock::of(p, from.0).rates.map(|[_, file]| file))
+        .flatten();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
     for &attribute in attributes {
         if (picture_only(attribute) && !shows) || (made_only(attribute) && !made) {
@@ -239,16 +242,21 @@ fn put(
             (A::FlipHorizontal, _) => picture.flip_horizontal = moved.flip_horizontal,
             (A::VideoEffects, _) => picture.effects.clone_from(&moved.effects),
             (A::Grade, _) => {
+                picture.grade = None;
+                if !picture.counts_frames() {
+                    picture.rate = rate;
+                }
                 picture.grade.clone_from(&moved.grade);
                 if let Some(g) = &mut picture.grade {
                     g.counted(p.settings.node_stack_layers.len(), p.frame_size());
                 }
             }
             (A::Composition, _) => {
-                picture.composition.clone_from(&moved.composition);
-                if to.media.is_empty() && picture.stabilization.is_none() {
-                    picture.rate = FileClock::of(p, from.0).rates.map(|[_, file]| file);
+                picture.composition = None;
+                if !picture.counts_frames() {
+                    picture.rate = rate;
                 }
+                picture.composition.clone_from(&moved.composition);
                 let by = opening(p, to) - opening(p, from.0);
                 if let Some(c) = to.picture.as_mut().and_then(|x| x.composition.as_mut()) {
                     c.start += by;

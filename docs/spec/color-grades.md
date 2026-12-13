@@ -302,6 +302,7 @@
     - A drag of a selected still moves all the selected stills of the open album.
     - `gallery.album.remove` deletes an album and each still in it. Remove Current Album does it, after a Delete prompt.
     - The last still album and the last PowerGrade album stay. Their removal gives an error.
+    - Projects share the PowerGrade albums. Thus an undo of `gallery.album.add` keeps the album while it holds stills of another project.
     - `gallery.album.list` gives each still and PowerGrade album, with its `kind` and count of stills.
     - Each add, rename, move and removal is one undo step.
   - Gallery wipes and split screen:
@@ -589,5 +590,6 @@
   - Each version request is one undo step, also `grade.version.use` and `grade.version.copy` ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each clip and the remote versions of its media in the metadata of vidcut.
     - An import keeps the versions and the grade of each clip. New Clips does not act on an imported clip.
+    - An import brings the remote versions of a media file with it, when the file has none in the project.
     - An imported clip on a remote version keeps it when the project has that remote version with the same grade.
     - Otherwise, the clip goes to a new local version with its grade.

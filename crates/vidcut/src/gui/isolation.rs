@@ -3,6 +3,7 @@ use serde_json::json;
 use vidcut_core::Project;
 
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Isolate {
@@ -124,7 +125,7 @@ impl Workspace {
                 _ => stored,
             };
             let r = ui.add(
-                egui::DragValue::new(&mut value)
+                Number::new(&mut value)
                     .update_while_editing(false)
                     .range(vidcut_core::ops::ISOLATION)
                     .speed(0.5)

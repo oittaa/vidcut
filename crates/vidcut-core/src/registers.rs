@@ -147,7 +147,6 @@ pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Resul
     let idx = check_slot(slot)?;
     let path = global_path(config_dir);
     let failed = |e: &dyn std::fmt::Display| Error::internal(format!("{}: {e}", path.display()));
-    std::fs::create_dir_all(config_dir).map_err(|e| failed(&e))?;
     let _held = crate::temp::lock(&path).map_err(|e| failed(&e))?;
     let mut raw = read_raw(&path)?.unwrap_or_default();
     raw[idx] = match reg {

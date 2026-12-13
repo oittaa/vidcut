@@ -1821,8 +1821,7 @@ impl Live {
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
                     vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, playhead)
-                        .map(drop)
+                        .prepare(copy, &env, playhead)
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }
@@ -1984,9 +1983,7 @@ impl Live {
                 let copy = envelope.clone();
                 let encode = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, None)
-                        .map(drop)
+                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
                 };
                 Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
             }
@@ -2003,9 +2000,7 @@ impl Live {
                 let copy = envelope.clone();
                 let hear = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, None)
-                        .map(drop)
+                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
                 };
                 let (title, kind) = match &envelope.request {
                     Request::AnalyzeWords { .. } => ("Words in the speech", "words"),
@@ -2060,9 +2055,7 @@ impl Live {
                 let copy = envelope.clone();
                 let hear = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, None)
-                        .map(drop)
+                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
                 };
                 let (title, kind) = match &envelope.request {
                     Request::SubtitlesTimeWords { cues: Some(_), .. } => {
@@ -2126,9 +2119,7 @@ impl Live {
                 let copy = envelope.clone();
                 let hear = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .apply(copy, &env, None)
-                        .map(drop)
+                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
                 };
                 match envelope.request {
                     Request::MulticamCreate { .. } | Request::MulticamClip { .. } => Step::Encode(

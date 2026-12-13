@@ -1487,7 +1487,7 @@ impl Source {
     }
 
     fn kept(&mut self, f: &frame::Video) -> Result<frame::Video> {
-        if !crate::hw::on_gpu(f) {
+        if crate::hw::Kind::of_frame(f).is_none() {
             return frame_ref(f);
         }
         if !self.unkept {
@@ -1846,6 +1846,21 @@ impl ColorSides {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sizes {
+    pub drawn: (u32, u32),
+    pub timeline: (u32, u32),
+}
+
+impl Sizes {
+    pub fn whole(size: (u32, u32)) -> Self {
+        Self {
+            drawn: size,
+            timeline: size,
+        }
+    }
+}
+
 pub struct VideoFrames {
     pieces: Vec<VideoPiece>,
     fps: Rational,
@@ -1875,7 +1890,6 @@ pub struct VideoFrames {
     timeline: TimelineSpace,
     titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
     subtitles: crate::player::Subtitles,
-    timeline_height: u32,
     drawer: Option<Drawer>,
     drawn: i64,
     encoder: Option<Handoff>,
@@ -1892,7 +1906,7 @@ pub struct VideoFrames {
     graded_from: i64,
     grade_pace: Pace,
     fields: bool,
-    frame_size: Option<(u32, u32)>,
+    timeline_size: (u32, u32),
     resize_filter: vidcut_core::model::ResizeFilter,
     fonts: FontSet,
     whole: Option<(u32, u32)>,
@@ -2438,11 +2452,11 @@ impl VideoFrames {
     pub fn new(
         pieces: &[VideoPiece],
         fps: Rational,
-        width: u32,
-        height: u32,
+        sizes: Sizes,
         pixel: format::Pixel,
         target: TimelineSpace,
     ) -> Self {
+        let (width, height) = sizes.drawn;
         Self {
             pieces: pieces.to_vec(),
             fps,
@@ -2476,7 +2490,6 @@ impl VideoFrames {
             timeline: TimelineSpace::Sdr,
             titled: Lru::new(),
             subtitles: Default::default(),
-            timeline_height: height,
             drawer: None,
             drawn: 0,
             encoder: None,
@@ -2493,7 +2506,7 @@ impl VideoFrames {
             graded_from: 0,
             grade_pace: Pace::default(),
             fields: false,
-            frame_size: None,
+            timeline_size: sizes.timeline,
             resize_filter: Default::default(),
             fonts: Default::default(),
             whole: None,
@@ -2572,11 +2585,6 @@ impl VideoFrames {
         self
     }
 
-    pub fn in_frame(mut self, size: (u32, u32)) -> Self {
-        self.frame_size = Some(size);
-        self
-    }
-
     pub fn with_resize_filter(mut self, filter: vidcut_core::model::ResizeFilter) -> Self {
         self.set_resize_filter(filter);
         self
@@ -2614,7 +2622,7 @@ impl VideoFrames {
         Canvas {
             fps: self.fps.as_f64(),
             size: (w, h),
-            timeline: self.timeline_height,
+            timeline: self.timeline_size.1,
             fonts: self.fonts.clone(),
         }
     }
@@ -2622,14 +2630,14 @@ impl VideoFrames {
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
         let (w, h, _) = self.maker.out();
         let most = self.max_texture?;
-        self.frame_size.filter(|&(fw, fh)| {
-            let sized = (f64::from(fw), f64::from(fh));
-            let fits = fw <= most && fh <= most;
-            (w < fw || h < fh)
-                && fits
-                && !self.colors
-                && vidcut_core::place::whole_frame(placed, sized)
-        })
+        let (fw, fh) = self.timeline_size;
+        let sized = (f64::from(fw), f64::from(fh));
+        let fits = fw <= most && fh <= most;
+        let wanted = (w < fw || h < fh)
+            && fits
+            && !self.colors
+            && vidcut_core::place::whole_frame(placed, sized);
+        wanted.then_some((fw, fh))
     }
 
     fn made_size(&self) -> (u32, u32) {
@@ -2637,13 +2645,14 @@ impl VideoFrames {
         self.whole.unwrap_or((w, h))
     }
 
-    pub fn with_burn(
-        mut self,
-        cues: Vec<super::subtitles::Cue>,
-        style: SubtitleStyle,
-        timeline_height: u32,
-    ) -> Self {
-        self.timeline_height = timeline_height;
+    fn made_sizes(&self) -> Sizes {
+        Sizes {
+            drawn: self.made_size(),
+            timeline: self.timeline_size,
+        }
+    }
+
+    pub fn with_burn(self, cues: Vec<super::subtitles::Cue>, style: SubtitleStyle) -> Self {
         let frames = self.pieces.iter().map(VideoPiece::frames).sum();
         self.subtitles
             .burn_ahead(&cues, &style, self.canvas(), frames);
@@ -2767,7 +2776,7 @@ impl VideoFrames {
             drawer
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
-            drawer.screen.set_frame_size(self.frame_size);
+            drawer.screen.set_frame_size(Some(self.timeline_size));
             drawer.screen.set_resize_filter(self.resize_filter);
             drawer.screen.set_fonts(&self.fonts);
             self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
@@ -3280,13 +3289,8 @@ impl VideoFrames {
 
     fn title_frame(&mut self, shown: &ShownTitle) -> Result<(frame::Video, Placed)> {
         let (w, h) = self.made_size();
-        let (placing, moved) = crate::player::titles::laid(
-            shown,
-            (w, h),
-            self.timeline_height,
-            self.timeline,
-            &self.fonts,
-        );
+        let (placing, moved) =
+            crate::player::titles::laid(shown, (w, h), self.timeline, &self.fonts);
         if !self.titled.contains(&placing) {
             let made = crate::player::titles::frame(&placing, &self.fonts);
             self.titled.insert(placing.clone(), made);
@@ -4086,10 +4090,11 @@ impl VideoFrames {
         }
         if !self.flats.contains(&key) {
             let pixel = format::Pixel::GBRAPF32LE;
-            let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
-                .writing_alpha(Some(AlphaOut::Premultiplied))
-                .with_resize_filter(self.resize_filter)
-                .with_fonts(&self.fonts);
+            let mut reader =
+                VideoFrames::new(pieces, self.fps, self.made_sizes(), pixel, self.timeline)
+                    .writing_alpha(Some(AlphaOut::Premultiplied))
+                    .with_resize_filter(self.resize_filter)
+                    .with_fonts(&self.fonts);
             if let Some((g, from, pace)) = grade {
                 reader = reader
                     .with_timeline_grade(Some(g))
@@ -4122,11 +4127,12 @@ impl VideoFrames {
         }
         if !self.mattes.contains(&key) {
             let pixel = format::Pixel::RGBAF32LE;
-            let mut reader = VideoFrames::new(pieces, rate, w, h, pixel, self.timeline)
-                .writing_alpha(alpha.then_some(AlphaOut::Premultiplied))
-                .encode_on((!alpha).then_some(Handoff::Held))
-                .with_resize_filter(self.resize_filter)
-                .with_fonts(&self.fonts);
+            let mut reader =
+                VideoFrames::new(pieces, rate, self.made_sizes(), pixel, self.timeline)
+                    .writing_alpha(alpha.then_some(AlphaOut::Premultiplied))
+                    .encode_on((!alpha).then_some(Handoff::Held))
+                    .with_resize_filter(self.resize_filter)
+                    .with_fonts(&self.fonts);
             reader.decoder = self.decoder.clone();
             self.mattes.insert(key, FlatSide::new(pieces, reader));
         }
@@ -4691,7 +4697,7 @@ mod tests {
 
     #[test]
     fn set_resize_filter_propagates_and_clears_cached_sub_readers() {
-        use super::{FlatSide, VideoFrames};
+        use super::{FlatSide, Sizes, VideoFrames};
         use vidcut_core::model::{ResizeFilter, TimelineSpace};
         use vidcut_core::render::VideoPiece;
         use vidcut_core::time::Rational;
@@ -4699,8 +4705,7 @@ mod tests {
         let mut frames = VideoFrames::new(
             &[],
             Rational::new(24, 1).unwrap(),
-            64,
-            36,
+            Sizes::whole((64, 36)),
             Pixel::RGBA,
             TimelineSpace::Sdr,
         )
@@ -4710,8 +4715,7 @@ mod tests {
         let sub_a = VideoFrames::new(
             &pieces,
             frames.fps,
-            64,
-            36,
+            Sizes::whole((64, 36)),
             Pixel::GBRAPF32LE,
             TimelineSpace::Sdr,
         )
@@ -4719,8 +4723,7 @@ mod tests {
         let sub_b = VideoFrames::new(
             &pieces,
             frames.fps,
-            64,
-            36,
+            Sizes::whole((64, 36)),
             Pixel::RGBAF32LE,
             TimelineSpace::Sdr,
         )
@@ -4742,7 +4745,7 @@ mod tests {
 
     #[test]
     fn ready_picture_samples_keyed_timeline_grade_with_pace() {
-        use super::VideoFrames;
+        use super::{Sizes, VideoFrames};
         use vidcut_core::model::{Corrector, Grade, GradeKey, GradeKeyKind, TimelineSpace};
         use vidcut_core::render::Pace;
         use vidcut_core::time::Rational;
@@ -4774,8 +4777,7 @@ mod tests {
             let mut vf = VideoFrames::new(
                 &[],
                 Rational::new(24, 1).unwrap(),
-                16,
-                16,
+                Sizes::whole((16, 16)),
                 Pixel::RGBA,
                 TimelineSpace::Sdr,
             )

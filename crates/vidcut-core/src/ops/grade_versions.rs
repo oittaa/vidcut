@@ -397,7 +397,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
             c.color_group = None;
             if let Some(mut picture) = c.picture.take() {
                 picture.grade = None;
-                c.picture = (!picture.is_usual()).then_some(picture);
+                c.picture = picture.into_inner().stored();
             }
         },
     );
@@ -890,7 +890,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             if let Some(g) = want(c, fps) {
                 let mut picture = c.picture.take().unwrap_or_default();
                 picture.grade = g.clone();
-                c.picture = (!picture.is_usual()).then_some(picture);
+                c.picture = picture.into_inner().stored();
             }
         },
     );

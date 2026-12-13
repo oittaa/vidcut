@@ -152,7 +152,7 @@ pub(super) fn scroll_by(piece: &mut render::VideoPiece, title: &Title, off: i64)
     }
 }
 
-pub(super) fn runs_long(r: &Request) -> bool {
+pub(crate) fn runs_long(r: &Request) -> bool {
     use vidcut_core::model::AngleSync;
     match r {
         Request::ProxyGenerate { .. }
@@ -511,11 +511,9 @@ pub(super) fn patch_preview_plan(
     let mut saved_pictures = Vec::with_capacity(free_pictures.len());
     for (id, picture) in free_pictures {
         if let Some((ti, ci)) = base.prepared.find_clip(id) {
-            let next = (!picture.is_usual()).then(|| {
-                let mut pic = picture.clone();
-                sanitize_picture_masks(&mut pic);
-                pic.into()
-            });
+            let mut pic = picture.clone();
+            sanitize_picture_masks(&mut pic);
+            let next = pic.stored();
             let prev = std::mem::replace(&mut base.prepared.tracks.clip_mut(ti, ci).picture, next);
             saved_pictures.push((ti, ci, prev));
         }

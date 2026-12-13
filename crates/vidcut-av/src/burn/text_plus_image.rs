@@ -5,9 +5,9 @@ use std::time::UNIX_EPOCH;
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{BrushImage, ClipExtend, Hdr, ImageEdges, ImageSampling, TimelineSpace};
 
-use crate::color::{Colors, Matrix, ShaderColors};
+use crate::color::{Colors, ShaderColors};
 use crate::decode::{Input, Reading, VideoReader};
-use crate::ffmpeg::{self, format, frame, software::scaling};
+use crate::ffmpeg::{self, frame};
 
 use super::text_plus::Imaged;
 
@@ -346,30 +346,6 @@ fn decode_clip_frame(
     frame_to_picture(frame?, rotation, timeline)
 }
 
-fn f16_to_f32(bits: u16) -> f32 {
-    let sign = u32::from(bits >> 15) << 31;
-    let exp = u32::from((bits >> 10) & 0x1f);
-    let mant = u32::from(bits & 0x3ff);
-    let out = if exp == 0 {
-        if mant == 0 {
-            sign
-        } else {
-            let mut e = 127 - 14;
-            let mut m = mant;
-            while (m & 0x400) == 0 {
-                m <<= 1;
-                e -= 1;
-            }
-            sign | (e << 23) | ((m & 0x3ff) << 13)
-        }
-    } else if exp == 31 {
-        sign | (0xff << 23) | (mant << 13)
-    } else {
-        sign | ((exp + 127 - 15) << 23) | (mant << 13)
-    };
-    f32::from_bits(out)
-}
-
 fn signed_pow(v: f64, g: f64) -> f64 {
     if v == 0.0 {
         0.0
@@ -510,149 +486,13 @@ impl ColorConverter {
         }
     }
 
-    fn premultiply(&self, r: f32, g: f32, b: f32, a: f32) -> [f32; 4] {
+    fn premultiply(&self, [r, g, b, a]: [f32; 4]) -> [f32; 4] {
         let [r, g, b] = if self.passthrough {
             [r, g, b]
         } else {
             self.convert([r, g, b])
         };
         [r * a, g * a, b * a, a]
-    }
-}
-
-fn configure_sws(scaler: &mut scaling::Context, src_colors: Colors, rgb: bool) {
-    if rgb {
-        return;
-    }
-    let cs = match src_colors.matrix {
-        Matrix::Bt709 => ffmpeg::ffi::SWS_CS_ITU709,
-        Matrix::Bt2020 => ffmpeg::ffi::SWS_CS_BT2020,
-        Matrix::Bt601 => ffmpeg::ffi::SWS_CS_ITU601,
-    } as std::ffi::c_int;
-    let src_range = i32::from(src_colors.full_range);
-    // SAFETY: scaler is a live SwsContext and sws_getCoefficients returns static FFmpeg tables.
-    unsafe {
-        let inv = ffmpeg::ffi::sws_getCoefficients(cs);
-        let tbl = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT as std::ffi::c_int);
-        ffmpeg::ffi::sws_setColorspaceDetails(
-            scaler.as_mut_ptr(),
-            inv,
-            src_range,
-            tbl,
-            1,
-            0,
-            1 << 16,
-            1 << 16,
-        );
-    }
-}
-
-fn float_pixels(src: &frame::Video, conv: &ColorConverter) -> Option<Vec<[f32; 4]>> {
-    use format::Pixel as P;
-    let (w, h) = (src.width() as usize, src.height() as usize);
-    let mut pixels = Vec::with_capacity(w * h);
-    match src.format() {
-        P::GBRPF32LE | P::GBRAPF32LE => {
-            let has_alpha = src.format() == P::GBRAPF32LE;
-            let (sg, sb, sr) = (src.stride(0), src.stride(1), src.stride(2));
-            let (dg, db, dr) = (src.data(0), src.data(1), src.data(2));
-            let alpha_plane = has_alpha.then(|| (src.stride(3), src.data(3)));
-            for y in 0..h {
-                let rg = &dg[y * sg..y * sg + w * 4];
-                let rb = &db[y * sb..y * sb + w * 4];
-                let rr = &dr[y * sr..y * sr + w * 4];
-                let ra = alpha_plane.map(|(sa, da)| &da[y * sa..y * sa + w * 4]);
-                for x in 0..w {
-                    let at = |plane: &[u8]| {
-                        let o = x * 4;
-                        f32::from_le_bytes([plane[o], plane[o + 1], plane[o + 2], plane[o + 3]])
-                    };
-                    pixels.push(conv.premultiply(at(rr), at(rg), at(rb), ra.map_or(1.0, at)));
-                }
-            }
-            Some(pixels)
-        }
-        P::GBRPF16LE | P::GBRAPF16LE => {
-            let has_alpha = src.format() == P::GBRAPF16LE;
-            let (sg, sb, sr) = (src.stride(0), src.stride(1), src.stride(2));
-            let (dg, db, dr) = (src.data(0), src.data(1), src.data(2));
-            let alpha_plane = has_alpha.then(|| (src.stride(3), src.data(3)));
-            for y in 0..h {
-                let rg = &dg[y * sg..y * sg + w * 2];
-                let rb = &db[y * sb..y * sb + w * 2];
-                let rr = &dr[y * sr..y * sr + w * 2];
-                let ra = alpha_plane.map(|(sa, da)| &da[y * sa..y * sa + w * 2]);
-                for x in 0..w {
-                    let at = |plane: &[u8]| {
-                        let o = x * 2;
-                        f16_to_f32(u16::from_le_bytes([plane[o], plane[o + 1]]))
-                    };
-                    pixels.push(conv.premultiply(at(rr), at(rg), at(rb), ra.map_or(1.0, at)));
-                }
-            }
-            Some(pixels)
-        }
-        P::GRAYF32LE => {
-            let (stride, data) = (src.stride(0), src.data(0));
-            for y in 0..h {
-                let row = &data[y * stride..y * stride + w * 4];
-                for px in row.as_chunks::<4>().0 {
-                    let v = f32::from_le_bytes(*px);
-                    pixels.push(conv.premultiply(v, v, v, 1.0));
-                }
-            }
-            Some(pixels)
-        }
-        P::YAF32LE => {
-            let (stride, data) = (src.stride(0), src.data(0));
-            for y in 0..h {
-                let row = &data[y * stride..y * stride + w * 8];
-                for px in row.as_chunks::<8>().0 {
-                    let v = f32::from_le_bytes([px[0], px[1], px[2], px[3]]);
-                    let a = f32::from_le_bytes([px[4], px[5], px[6], px[7]]);
-                    pixels.push(conv.premultiply(v, v, v, a));
-                }
-            }
-            Some(pixels)
-        }
-        P::GRAYF16LE => {
-            let (stride, data) = (src.stride(0), src.data(0));
-            for y in 0..h {
-                let row = &data[y * stride..y * stride + w * 2];
-                for px in row.as_chunks::<2>().0 {
-                    let v = f16_to_f32(u16::from_le_bytes(*px));
-                    pixels.push(conv.premultiply(v, v, v, 1.0));
-                }
-            }
-            Some(pixels)
-        }
-        P::YAF16LE => {
-            let (stride, data) = (src.stride(0), src.data(0));
-            for y in 0..h {
-                let row = &data[y * stride..y * stride + w * 4];
-                for px in row.as_chunks::<4>().0 {
-                    let v = f16_to_f32(u16::from_le_bytes([px[0], px[1]]));
-                    let a = f16_to_f32(u16::from_le_bytes([px[2], px[3]]));
-                    pixels.push(conv.premultiply(v, v, v, a));
-                }
-            }
-            Some(pixels)
-        }
-        P::RGBAF32LE => {
-            let (stride, data) = (src.stride(0), src.data(0));
-            for y in 0..h {
-                let row = &data[y * stride..y * stride + w * 16];
-                for px in row.as_chunks::<16>().0 {
-                    let r = f32::from_le_bytes([px[0], px[1], px[2], px[3]]);
-                    let g = f32::from_le_bytes([px[4], px[5], px[6], px[7]]);
-                    let b = f32::from_le_bytes([px[8], px[9], px[10], px[11]]);
-                    let a = f32::from_le_bytes([px[12], px[13], px[14], px[15]]);
-                    pixels.push(conv.premultiply(r, g, b, a));
-                }
-            }
-            Some(pixels)
-        }
-        _ => None,
     }
 }
 
@@ -671,66 +511,9 @@ fn frame_to_picture(
         return None;
     }
     let conv = ColorConverter::new(&src, timeline);
-    if let Some(pixels) = float_pixels(&src, &conv) {
-        return Some(rotate_picture(
-            PictureBuffer {
-                width: w,
-                height: h,
-                pixels,
-            },
-            rotation,
-        ));
-    }
-    let src_fmt = src.format();
-    let is_rgb = crate::color::is_rgb(src_fmt);
-    let flags =
-        scaling::Flags::BICUBIC | scaling::Flags::ACCURATE_RND | scaling::Flags::FULL_CHR_H_INT;
-    let mut pixels = Vec::with_capacity((w * h) as usize);
-    if let Ok(mut scaler) =
-        scaling::Context::get(src_fmt, w, h, format::Pixel::RGBA64LE, w, h, flags)
-    {
-        configure_sws(&mut scaler, conv.src_colors, is_rgb);
-        let mut rgba = frame::Video::empty();
-        if scaler.run(&src, &mut rgba).is_ok() {
-            let stride = rgba.stride(0);
-            let data = rgba.data(0);
-            let inv = 1.0_f32 / 65535.0_f32;
-            for y in 0..h as usize {
-                let row = &data[y * stride..y * stride + w as usize * 8];
-                for px in row.as_chunks::<8>().0 {
-                    let r = f32::from(u16::from_le_bytes([px[0], px[1]])) * inv;
-                    let g = f32::from(u16::from_le_bytes([px[2], px[3]])) * inv;
-                    let b = f32::from(u16::from_le_bytes([px[4], px[5]])) * inv;
-                    let a = f32::from(u16::from_le_bytes([px[6], px[7]])) * inv;
-                    pixels.push(conv.premultiply(r, g, b, a));
-                }
-            }
-            return Some(rotate_picture(
-                PictureBuffer {
-                    width: w,
-                    height: h,
-                    pixels,
-                },
-                rotation,
-            ));
-        }
-    }
-    let mut scaler = scaling::Context::get(src_fmt, w, h, format::Pixel::RGBA, w, h, flags).ok()?;
-    configure_sws(&mut scaler, conv.src_colors, is_rgb);
-    let mut rgba = frame::Video::empty();
-    scaler.run(&src, &mut rgba).ok()?;
-    let stride = rgba.stride(0);
-    let data = rgba.data(0);
-    let inv = 1.0_f32 / 255.0_f32;
-    for y in 0..h as usize {
-        let row = &data[y * stride..y * stride + w as usize * 4];
-        for px in row.as_chunks::<4>().0 {
-            let r = f32::from(px[0]) * inv;
-            let g = f32::from(px[1]) * inv;
-            let b = f32::from(px[2]) * inv;
-            let a = f32::from(px[3]) * inv;
-            pixels.push(conv.premultiply(r, g, b, a));
-        }
+    let mut pixels = crate::codes::rgba(&src).ok()?;
+    for pixel in &mut pixels {
+        *pixel = conv.premultiply(*pixel);
     }
     Some(rotate_picture(
         PictureBuffer {
@@ -1072,17 +855,13 @@ mod tests {
 
     #[test]
     fn half_float_and_gray_float_frames_preserve_hdr_without_clamping() {
-        use super::{f16_to_f32, frame_to_picture};
+        use super::frame_to_picture;
         use crate::ffmpeg::{format, frame};
         use vidcut_core::model::TimelineSpace;
 
         let h_2_5: u16 = 0x4100;
         let h_neg_q: u16 = 0xb400;
         let h_half: u16 = 0x3800;
-        assert_eq!(f16_to_f32(h_2_5), 2.5);
-        assert_eq!(f16_to_f32(h_neg_q), -0.25);
-        assert_eq!(f16_to_f32(h_half), 0.5);
-        assert_eq!(f16_to_f32(0x0001), 2.0_f32.powi(-24));
 
         let mut gbr = frame::Video::new(format::Pixel::GBRPF16LE, 1, 1);
         gbr.data_mut(0)[..2].copy_from_slice(&h_neg_q.to_le_bytes());

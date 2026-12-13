@@ -218,7 +218,7 @@ pub struct Compound {
     pub marks: Marks,
     /// Timeline markers inside the compound clip. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub markers: Vec<Marker>,
+    pub markers: SharedVec<Marker>,
     /// Preserved OTIO `Stack` from an imported file (foreign metadata, or
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,6 +529,19 @@ impl Marks {
             mark_in: v.mark_in,
             mark_out: v.mark_out,
             audio: (a != v).then_some(a),
+        }
+    }
+
+    pub fn within(&self, (a, b): (i64, i64)) -> Marks {
+        let cut = |m: MarkPair| MarkPair {
+            mark_in: m.mark_in.filter(|i| (a..b).contains(i)).map(|i| i - a),
+            mark_out: m.mark_out.filter(|o| *o > a && *o <= b).map(|o| o - a),
+        };
+        let MarkPair { mark_in, mark_out } = cut(self.video());
+        Marks {
+            mark_in,
+            mark_out,
+            audio: self.audio.map(cut),
         }
     }
 

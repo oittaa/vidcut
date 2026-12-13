@@ -1,4 +1,3 @@
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use schemars::JsonSchema;
@@ -377,15 +376,12 @@ impl PartialEq for Stabilized {
 
 impl std::fmt::Debug for Stabilized {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut hasher = std::hash::DefaultHasher::new();
-        for v in self.frames.iter().flatten() {
-            v.to_bits().hash(&mut hasher);
-        }
+        let numbers = self.frames.iter().flatten().map(|&v| f64::from(v));
         f.debug_struct("Stabilized")
             .field("with", &self.with)
             .field("first", &self.first)
             .field("frames", &self.frames.len())
-            .field("digest", &hasher.finish())
+            .field("digest", &crate::motion::numbers_digest(numbers))
             .finish()
     }
 }

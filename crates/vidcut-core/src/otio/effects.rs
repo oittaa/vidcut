@@ -425,15 +425,6 @@ pub(super) fn key_frames(keys: &[Keyframe], origin: i64) -> Value {
     Value::Object(out)
 }
 
-pub(super) fn relative(keys: &[Keyframe], source: i64) -> Vec<Keyframe> {
-    keys.iter()
-        .map(|k| Keyframe {
-            frame: k.frame - source,
-            ..*k
-        })
-        .collect()
-}
-
 pub(super) fn read(item: &Value) -> (Vec<Value>, Option<Value>) {
     let (mut kept, mut speed) = (Vec::new(), None);
     let all = item["effects"].as_array();
@@ -668,9 +659,9 @@ impl Effects {
         }
     }
 
-    pub fn written(&self, source: i64, head: bool, tail: bool) -> Vec<Value> {
+    pub fn written(&self, origin: i64, head: bool, tail: bool) -> Vec<Value> {
         let mut e = self.clone();
-        let by = (self.from - source) as f64;
+        let by = (self.from - origin) as f64;
         if by != 0.0 {
             move_keys(&mut e.list, &|at| at + by);
         }
@@ -681,16 +672,11 @@ impl Effects {
     }
 }
 
-pub(super) fn sound(
-    au: &ClipAudio,
-    source: i64,
-    (head, tail): (bool, bool),
-    origin: i64,
-) -> Vec<Value> {
+pub(super) fn sound(au: &ClipAudio, (head, tail): (bool, bool), origin: i64) -> Vec<Value> {
     let mut list = au
         .effects
         .as_ref()
-        .map_or_else(Vec::new, |e| e.written(source, head, tail));
+        .map_or_else(Vec::new, |e| e.written(origin, head, tail));
     let db = au.gain_keys.first().map_or(au.gain_db, |k| k.value);
     let fades = fade_params(au, (head, tail));
     let mut level = volume(db)["metadata"][EDITOR]["Parameters"][0].clone();

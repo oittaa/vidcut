@@ -6,6 +6,7 @@ use crate::model::{
     Node, Picture, PositionHandles, Title, TitleKind,
 };
 use crate::otio::effects::rounded;
+use crate::shared::Shared;
 use crate::time::Rational;
 use crate::validate::{GAIN, PAN};
 
@@ -1132,8 +1133,13 @@ impl Picture {
     }
 
     pub fn keep_rate(&mut self, from: Rational, to: Rational) {
-        let rate = self.counts_frames().then(|| self.rate.unwrap_or(from));
-        self.rate = rate.filter(|rate| *rate != to);
+        self.rate =
+            Some(self.rate.unwrap_or(from)).filter(|rate| *rate != to && self.counts_frames());
+    }
+
+    pub fn stored(mut self) -> Option<Shared<Self>> {
+        self.rate = self.rate.filter(|_| self.counts_frames());
+        (!self.is_usual()).then(|| Shared::new(self))
     }
 
     pub fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {

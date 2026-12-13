@@ -322,8 +322,6 @@ pub fn keep_hdr_settings(v: &VideoSettings, transfer: Hdr) -> (Vec<String>, Vide
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::export::EncoderChoice;
 
@@ -331,7 +329,7 @@ mod tests {
         VideoPiece::Source {
             pace: Default::default(),
             media: media.into(),
-            path: PathBuf::from(format!("/{media}.mov")),
+            path: format!("/{media}.mov").into(),
             origin: 0.0,
             source_frame: 0,
             phase: 0.0,

@@ -8,6 +8,7 @@ use vidcut_core::noise_reduction::{
 use super::dialog;
 use super::inserts::{Applies, CopiedEffect};
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 #[derive(Debug, Clone)]
 pub struct NoiseDialog {
@@ -48,7 +49,7 @@ fn number(
     let speed = (range.end() - range.start()) / 300.0;
     dialog::row(ui, name, |ui| {
         ui.add(
-            egui::DragValue::new(value)
+            Number::new(value)
                 .update_while_editing(false)
                 .range(range)
                 .speed(speed)

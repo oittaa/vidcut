@@ -1154,7 +1154,7 @@ pub fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
     let mut c = p.tracks.clip_mut(ti, ci);
     let mut picture = c.picture.take().unwrap_or_default();
     picture.grade = grade;
-    c.picture = (!picture.is_usual()).then_some(picture);
+    c.picture = picture.into_inner().stored();
     Ok(())
 }
 

@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use vidcut_av::decode::VideoReader;
-use vidcut_av::export::{self, video::VideoFrames};
+use vidcut_av::export::{
+    self,
+    video::{Sizes, VideoFrames},
+};
 use vidcut_av::ffmpeg::format::Pixel;
 use vidcut_av::ffmpeg::frame;
 use vidcut_core::export::{ExportSettings, apply_overrides, builtin_presets};
@@ -44,7 +47,7 @@ fn main() {
         input_lut: None,
         pace: Default::default(),
         media: "m".into(),
-        path: path.clone(),
+        path: path.clone().into(),
         origin: v.first_frame_time.unwrap_or(0.0),
         source_frame: start,
         phase: 0.0,
@@ -132,8 +135,7 @@ fn main() {
     let mut source = VideoFrames::new(
         &[piece],
         fps,
-        v.width,
-        v.height,
+        Sizes::whole((v.width, v.height)),
         Pixel::YUV420P,
         vidcut_core::model::TimelineSpace::Sdr,
     );
