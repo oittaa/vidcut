@@ -162,7 +162,7 @@ The schema describes the parameters, not the results. This list gives the result
   - `upscaled[]`: each file that Upscale enlarged (`path`), and `how`: the upscaler, with its model or its Sharpness. Examples: `AI Fast (NanoVSR 5.4M)`, `Classic, sharpness high`.
   - `notes[]`: `code`, `message`.
     - With `video.use_proxy_media` on, `proxy_media` names the media whose proxy files the export reads, or reports a fallback to the originals.
-    - `plugin_bypassed` names an audio plugin that the export left out, and why.
+    - `effect_not_heard` names an audio plugin or a Voice Isolation that the export left out, and why.
 - `export plan`:
   - `settings`, `video_encoder` and `notes`.
   - `outputs[]`, with `color`, `metadata` and `rounded`.

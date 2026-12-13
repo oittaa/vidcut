@@ -27,6 +27,7 @@ pub(crate) struct Facts {
     pub(crate) latency_samples: u32,
     pub(crate) has_editor: bool,
     pub(crate) restarts: u32,
+    pub(crate) refused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -379,6 +380,9 @@ impl Instance {
                     frame[c] = if s.is_finite() { s } else { 0.0 };
                 }
             }
+        } else if !self.facts.refused {
+            self.facts.refused = true;
+            self.facts_new = true;
         }
         self.settle()
     }

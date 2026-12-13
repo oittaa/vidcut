@@ -8,7 +8,7 @@ use vidcut_core::lru::Lru;
 use vidcut_core::model::{AudioPlugin, PluginFormat};
 use vidcut_core::plugins::{
     FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, default_paths,
-    file_stamp,
+    encode_base64, file_stamp,
 };
 
 mod au;
@@ -347,7 +347,7 @@ pub struct HostedPlugin {
     fed: usize,
     runs: u32,
     faulted: Option<String>,
-    warned: bool,
+    warned: Option<String>,
 }
 
 fn settings_of(spec: &AudioPlugin) -> Settings {
@@ -468,7 +468,7 @@ impl HostedPlugin {
             fed: 0,
             runs: 0,
             faulted: None,
-            warned: false,
+            warned: None,
         }
     }
 
@@ -490,7 +490,7 @@ impl HostedPlugin {
             fed: 0,
             runs: 0,
             faulted: Some(reason),
-            warned: false,
+            warned: None,
         }
     }
 
@@ -600,12 +600,11 @@ impl HostedPlugin {
     }
 
     pub fn take_warning(&mut self) -> Option<String> {
-        if self.warned {
-            return None;
-        }
-        let msg = self.faulted.clone()?;
-        self.warned = true;
-        Some(msg)
+        let refused = self.facts().is_some_and(|f| f.refused);
+        let refused =
+            refused.then(|| format!("Audio plugin '{}' refused a part of the sound", self.name));
+        let now = self.faulted.clone().or(refused)?;
+        (self.warned.as_ref() != Some(&now)).then(|| self.warned.insert(now).clone())
     }
 
     pub fn is_faulted(&self) -> bool {
@@ -613,6 +612,7 @@ impl HostedPlugin {
     }
 
     pub fn set_params(&mut self, pairs: &[(u32, f64)]) -> Vec<(u32, f64, String)> {
+        self.spec.params.extend(pairs.iter().copied());
         self.apply(&Settings {
             state: None,
             params: pairs.to_vec(),
@@ -628,13 +628,15 @@ impl HostedPlugin {
         self.answered(values).unwrap_or_default()
     }
 
-    pub fn get_state(&mut self) -> Vec<u8> {
+    pub fn get_state(&mut self) -> Option<String> {
         let state = match self.backend.as_mut() {
             Some(Backend::Remote(r)) => r.state(),
             Some(Backend::Local(l)) => Ok(l.state()),
             _ => Ok(Vec::new()),
         };
-        self.answered(state).unwrap_or_default()
+        let state = self.answered(state).filter(|raw| !raw.is_empty())?;
+        self.spec.state = Some(encode_base64(&state));
+        self.spec.state.clone()
     }
 
     pub fn reset(&mut self) {
@@ -793,7 +795,12 @@ impl HostedPlugin {
             return None;
         };
         let poll = r.poll_editor();
-        self.answered(poll)
+        let poll = self.answered(poll)?;
+        (self.spec.params).extend(poll.edits.iter().map(|&(id, value, _)| (id, value)));
+        if poll.state.is_some() {
+            self.spec.state.clone_from(&poll.state);
+        }
+        Some(poll)
     }
 
     fn fail(&mut self, why: String) {

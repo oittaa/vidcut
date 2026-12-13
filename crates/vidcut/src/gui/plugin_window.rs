@@ -279,8 +279,7 @@ impl UiWorker {
             }
             UiCmd::SetParams(pairs) => self.set_params(&pairs),
             UiCmd::CaptureState(params) => {
-                let raw = self.host.get_state();
-                let state = (!raw.is_empty()).then(|| vidcut_core::plugins::encode_base64(&raw));
+                let state = self.host.get_state();
                 self.send(UiEvent::StateCaptured { params, state })
             }
             UiCmd::OpenNative(ask) => self.open_native(ask),

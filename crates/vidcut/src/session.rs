@@ -1210,8 +1210,8 @@ pub fn export_media(
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));
     let told = told.lock().map(|t| t.clone()).unwrap_or_default();
-    let bypassed = |message| json!({ "code": "plugin_bypassed", "message": message });
-    notes.extend(told.plugins.iter().map(bypassed));
+    let not_heard = |message| json!({ "code": "effect_not_heard", "message": message });
+    notes.extend(told.not_heard.iter().map(not_heard));
     let mut r = answer(json!({
         "outputs": reports,
         "upscaled": told.upscaled,

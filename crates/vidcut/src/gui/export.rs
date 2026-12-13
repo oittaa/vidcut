@@ -2990,7 +2990,7 @@ fn job_details(ui: &mut egui::Ui, j: &JobInfo, rate: Option<f64>, project: Optio
 
 fn job_warnings(j: &JobInfo) -> Vec<String> {
     let mut lines = job_lines(j, "warnings");
-    lines.extend(j.details.plugins.iter().cloned());
+    lines.extend(j.details.not_heard.iter().cloned());
     lines
 }
 
