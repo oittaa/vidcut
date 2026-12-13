@@ -1103,8 +1103,8 @@ pub fn timeline_size_for(video: (u32, u32)) -> (u32, u32) {
         return video;
     };
     let scaled = |side: u32| {
-        let even = (f64::from(side) * scale / 2.0).round() as u32 * 2;
-        even.clamp(least, most)
+        let even = (f64::from(side) * scale / 2.0).round() * 2.0;
+        (even as u32).clamp(least, most)
     };
     (scaled(video.0), scaled(video.1))
 }
