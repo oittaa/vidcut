@@ -10,6 +10,7 @@ use super::dialog;
 use super::export::Ask;
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 const GRAPH_HEIGHT: f32 = 110.0;
 const SHOWN_SECS: f64 = 8.0;
@@ -206,7 +207,7 @@ fn sources_label(p: &Project, d: &Duck) -> String {
 
 fn millis(ui: &mut egui::Ui, value: &mut f64, range: RangeInclusive<f64>) -> egui::Response {
     ui.add(
-        egui::DragValue::new(value)
+        Number::new(value)
             .update_while_editing(false)
             .range(range)
             .speed(1.0)
@@ -293,7 +294,7 @@ impl Workspace {
             _ => stored,
         };
         let r = ui.add(
-            egui::DragValue::new(&mut value)
+            Number::new(&mut value)
                 .update_while_editing(false)
                 .range(duck::AMOUNT)
                 .speed(0.1)
@@ -414,7 +415,7 @@ impl Workspace {
                 if a.detect == DuckDetect::Level {
                     dialog::row(ui, "Threshold", |ui| {
                         ui.add(
-                            egui::DragValue::new(&mut a.threshold_db)
+                            Number::new(&mut a.threshold_db)
                                 .update_while_editing(false)
                                 .range(duck::THRESHOLD)
                                 .speed(0.5)

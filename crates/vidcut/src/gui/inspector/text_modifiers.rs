@@ -16,6 +16,7 @@ use super::controls::{Act, Inspector, KeyMark, Look, key_acts, label, reset};
 use super::effects::{icon, rows};
 use super::fields::{FIELD_WIDTH, Key, NAME_WIDTH, Part, TEXT_SIZE_SPEED};
 use super::nodes::{Sight, TRANSFORM_ROWS, keyed_row, node_set, node_speed, slot_node};
+use crate::gui::number::Number;
 use crate::gui::subtitles::shown_fonts;
 
 pub(super) fn modifier_set(slot: usize, m: u32, put: &str, value: Value) -> Act {
@@ -247,7 +248,7 @@ fn time_code_rows(
         let (lo, hi) = TimeCodeModifier::START_OFFSETS;
         let r = ui.add_sized(
             [FIELD_WIDTH, 18.0],
-            egui::DragValue::new(&mut val).speed(1.0).range(lo..=hi),
+            Number::new(&mut val).speed(1.0).range(lo..=hi),
         );
         if r.dragged() {
             ui.data_mut(|d| d.insert_temp(off_id, val));
@@ -272,7 +273,7 @@ fn time_code_rows(
         let (lo, hi) = TimeCodeModifier::FPS_RANGE;
         let r = ui.add_sized(
             [FIELD_WIDTH, 18.0],
-            egui::DragValue::new(&mut fv).speed(0.1).range(lo..=hi),
+            Number::new(&mut fv).speed(0.1).range(lo..=hi),
         );
         if r.dragged() {
             ui.data_mut(|d| d.insert_temp(fps_id, fv));
@@ -296,7 +297,7 @@ fn time_code_rows(
         let (lo, hi) = TimeCodeModifier::PAD_RANGE;
         let r = ui.add_sized(
             [FIELD_WIDTH, 18.0],
-            egui::DragValue::new(&mut pv).speed(0.2).range(lo..=hi),
+            Number::new(&mut pv).speed(0.2).range(lo..=hi),
         );
         if r.changed() {
             let mut n = tc.clone();
@@ -398,10 +399,7 @@ fn text_timer_rows(
             let mut h = tt.hrs_start();
             label(ui, "Start Hours", h != 0);
             if ui
-                .add_sized(
-                    [FIELD_WIDTH, 18.0],
-                    egui::DragValue::new(&mut h).range(0..=23),
-                )
+                .add_sized([FIELD_WIDTH, 18.0], Number::new(&mut h).range(0..=23))
                 .changed()
             {
                 let mut n = tt.clone();
@@ -421,10 +419,7 @@ fn text_timer_rows(
                 m != TextTimerModifier::START_MINS_USUAL,
             );
             if ui
-                .add_sized(
-                    [FIELD_WIDTH, 18.0],
-                    egui::DragValue::new(&mut m).range(0..=59),
-                )
+                .add_sized([FIELD_WIDTH, 18.0], Number::new(&mut m).range(0..=59))
                 .changed()
             {
                 let mut n = tt.clone();
@@ -440,10 +435,7 @@ fn text_timer_rows(
             let mut s = tt.secs_start();
             label(ui, "Start Seconds", s != 0);
             if ui
-                .add_sized(
-                    [FIELD_WIDTH, 18.0],
-                    egui::DragValue::new(&mut s).range(0..=59),
-                )
+                .add_sized([FIELD_WIDTH, 18.0], Number::new(&mut s).range(0..=59))
                 .changed()
             {
                 let mut n = tt.clone();
@@ -792,7 +784,7 @@ fn follower_timing_rows(
             if ui
                 .add_sized(
                     [FIELD_WIDTH, 18.0],
-                    egui::DragValue::new(&mut first).range(0..=FollowerModifier::INDEX_MAX),
+                    Number::new(&mut first).range(0..=FollowerModifier::INDEX_MAX),
                 )
                 .changed()
             {
@@ -811,7 +803,7 @@ fn follower_timing_rows(
             if ui
                 .add_sized(
                     [FIELD_WIDTH, 18.0],
-                    egui::DragValue::new(&mut last).range(0..=FollowerModifier::INDEX_MAX),
+                    Number::new(&mut last).range(0..=FollowerModifier::INDEX_MAX),
                 )
                 .changed()
             {
@@ -871,7 +863,7 @@ fn follower_timing_rows(
         let (lo, hi) = TextPlus::VALUES;
         let r = ui.add_sized(
             [FIELD_WIDTH, 18.0],
-            egui::DragValue::new(&mut dv).speed(0.1).range(lo..=hi),
+            Number::new(&mut dv).speed(0.1).range(lo..=hi),
         );
         if r.dragged() {
             ui.data_mut(|d| d.insert_temp(d_id, dv));
@@ -920,10 +912,10 @@ fn cls_rows(
             let max_i = total.max(1);
             ui.add_sized(
                 [46.0, 18.0],
-                egui::DragValue::new(&mut a).range(0..=max_i.saturating_sub(1)),
+                Number::new(&mut a).range(0..=max_i.saturating_sub(1)),
             );
             ui.label("to");
-            ui.add_sized([46.0, 18.0], egui::DragValue::new(&mut b).range(1..=max_i));
+            ui.add_sized([46.0, 18.0], Number::new(&mut b).range(1..=max_i));
             range = (a, b.max(a + 1));
         });
         if let Some(k) = slot_node(slot)
@@ -1346,7 +1338,7 @@ fn cls_num_row(
     let mut val = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(now);
     let r = ui.add_sized(
         [FIELD_WIDTH, 18.0],
-        egui::DragValue::new(&mut val)
+        Number::new(&mut val)
             .speed(speed)
             .range(lo..=hi)
             .fixed_decimals(3),
@@ -1380,10 +1372,7 @@ fn cls_pair_row(
         for v in &mut val {
             let r = ui.add_sized(
                 [FIELD_WIDTH, 18.0],
-                egui::DragValue::new(v)
-                    .speed(speed)
-                    .range(lo..=hi)
-                    .fixed_decimals(3),
+                Number::new(v).speed(speed).range(lo..=hi).fixed_decimals(3),
             );
             if r.dragged() {
                 dragged = true;

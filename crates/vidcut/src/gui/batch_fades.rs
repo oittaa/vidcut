@@ -6,6 +6,7 @@ use super::dialog;
 use super::export::Ask;
 use super::theme;
 use super::workspace::Workspace;
+use crate::gui::number::Number;
 
 const LINEAR: usize = 2;
 
@@ -140,7 +141,7 @@ fn side_rows(ui: &mut egui::Ui, name: &str, s: &mut Side, falling: bool) {
         });
         dialog::row(ui, "Length", |ui| {
             ui.add(
-                egui::DragValue::new(&mut s.frames)
+                Number::new(&mut s.frames)
                     .range(1..=100_000)
                     .suffix(" frames"),
             )
@@ -204,7 +205,7 @@ impl Workspace {
                         });
                         dialog::row(ui, "Length", |ui| {
                             ui.add(
-                                egui::DragValue::new(&mut c.frames)
+                                Number::new(&mut c.frames)
                                     .range(1..=100_000)
                                     .suffix(" frames"),
                             )

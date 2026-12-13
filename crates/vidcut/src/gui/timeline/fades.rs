@@ -11,6 +11,7 @@ use vidcut_core::time::{Rational, format_timecode, parse_media_timecode};
 
 use super::{EditSel, TrackRef, geometry};
 use crate::gui::inspector::key_diamond;
+use crate::gui::number::Number;
 use crate::gui::workspace::Workspace;
 use crate::live::PlayerId;
 
@@ -398,7 +399,7 @@ impl Workspace {
             });
             dialog::row(ui, "Duration", |ui| {
                 let r = ui.add(
-                    egui::DragValue::new(&mut frames)
+                    Number::new(&mut frames)
                         .range(1..=i64::MAX / 4)
                         .suffix(" frames"),
                 );
@@ -499,7 +500,7 @@ impl Workspace {
             });
             dialog::row(ui, "Duration", |ui| {
                 let r = ui.add(
-                    egui::DragValue::new(&mut frames)
+                    Number::new(&mut frames)
                         .range(1..=i64::MAX / 4)
                         .suffix(" frames"),
                 );
@@ -688,7 +689,7 @@ fn motion_rows(
             });
         }
         PictureTransition::Wipe { wipe } => dialog::row(ui, "Angle", |ui| {
-            let r = ui.add(egui::DragValue::new(&mut wipe.angle).range(-MAX_ANGLE..=MAX_ANGLE));
+            let r = ui.add(Number::new(&mut wipe.angle).range(-MAX_ANGLE..=MAX_ANGLE));
             changed |= r.changed();
             done |= r.drag_stopped() || r.lost_focus();
         }),
@@ -715,7 +716,7 @@ fn motion_rows(
         dialog::row(ui, "Border", |ui| {
             let mut shown = *border * width;
             let r = ui.add(
-                egui::DragValue::new(&mut shown)
+                Number::new(&mut shown)
                     .range(0.0..=MAX_BORDER * width)
                     .max_decimals(1),
             );
@@ -733,7 +734,7 @@ fn motion_rows(
     if let Some(m) = k.motion_mut() {
         dialog::row(ui, "Motion Blur", |ui| {
             let r = ui.add(
-                egui::DragValue::new(&mut m.motion_blur)
+                Number::new(&mut m.motion_blur)
                     .range(0.0..=1.0)
                     .speed(0.01)
                     .max_decimals(3),
@@ -755,7 +756,7 @@ fn motion_rows(
     dialog::row(ui, "Transition Curve", |ui| {
         let mut v = transitions::progress_at(m, frames, at);
         let r = ui.add(
-            egui::DragValue::new(&mut v)
+            Number::new(&mut v)
                 .range(0.0..=1.0)
                 .speed(0.01)
                 .max_decimals(3),

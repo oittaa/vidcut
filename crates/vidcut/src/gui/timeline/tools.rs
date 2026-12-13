@@ -8,6 +8,7 @@ use vidcut_core::shortcuts::Action;
 
 use super::{EditSel, Side, TrackRef};
 use crate::gui::export::Ask;
+use crate::gui::number::{Number, slider};
 use crate::gui::shortcuts::Fired;
 use crate::gui::shuttle::Jkl;
 use crate::gui::timeline::geometry::{Rows, Scale};
@@ -711,7 +712,7 @@ impl Workspace {
                 dialog::row(ui, "Threshold", |ui| {
                     if speech {
                         ui.add(
-                            egui::DragValue::new(&mut d.speech_threshold)
+                            Number::new(&mut d.speech_threshold)
                                 .update_while_editing(false)
                                 .range(0.0..=1.0)
                                 .speed(0.01)
@@ -720,7 +721,7 @@ impl Workspace {
                         ui.label(dim("speech from this probability"));
                     } else {
                         ui.add(
-                            egui::DragValue::new(&mut d.threshold_db)
+                            Number::new(&mut d.threshold_db)
                                 .update_while_editing(false)
                                 .range(analysis::SILENCE_LEVELS)
                                 .speed(0.5)
@@ -732,7 +733,7 @@ impl Workspace {
                 if speech {
                     dialog::row(ui, "Shortest Speech", |ui| {
                         ui.add(
-                            egui::DragValue::new(&mut d.min_speech)
+                            Number::new(&mut d.min_speech)
                                 .update_while_editing(false)
                                 .range(0.0..=5.0)
                                 .speed(0.01)
@@ -742,7 +743,7 @@ impl Workspace {
                 }
                 let seconds = |ui: &mut egui::Ui, v: &mut f64, low: f64, high: f64| {
                     ui.add(
-                        egui::DragValue::new(v)
+                        Number::new(v)
                             .update_while_editing(false)
                             .range(low..=high)
                             .speed(0.01)
@@ -751,7 +752,7 @@ impl Workspace {
                 };
                 let frames = |ui: &mut egui::Ui, v: &mut i64, range| {
                     ui.add(
-                        egui::DragValue::new(v)
+                        Number::new(v)
                             .update_while_editing(false)
                             .range(range)
                             .speed(0.25)
@@ -1078,14 +1079,14 @@ impl Workspace {
             dialog::form(ui, "boring-form", |ui| {
                 dialog::row(ui, "Boring Clips", |ui| {
                     ui.add(
-                        egui::Slider::new(&mut secs, super::BORING_SECS)
+                        slider(&mut secs, super::BORING_SECS)
                             .logarithmic(true)
                             .suffix(" s"),
                     );
                     ui.label(dim("longer shows gray"));
                 });
                 dialog::row(ui, "Jump Cuts", |ui| {
-                    ui.add(egui::Slider::new(&mut frames, super::JUMP_FRAMES).suffix(" frames"));
+                    ui.add(slider(&mut frames, super::JUMP_FRAMES).suffix(" frames"));
                     ui.label(dim("shorter shows red"));
                 });
             });

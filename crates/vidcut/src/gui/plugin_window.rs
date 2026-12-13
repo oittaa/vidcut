@@ -12,6 +12,7 @@ use vidcut_core::preferences::AudioPluginPrefs;
 use super::inserts::CopiedEffect;
 use super::theme;
 use super::workspace::{Workspace, dim};
+use crate::gui::number::slider;
 
 const NATIVE_POLL: Duration = Duration::from_millis(50);
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -993,8 +994,7 @@ impl Workspace {
                                             r
                                         } else {
                                             let mut slider =
-                                                egui::Slider::new(&mut val, p.min..=p.max)
-                                                    .show_value(false);
+                                                slider(&mut val, p.min..=p.max).show_value(false);
                                             if p.step_count > 1 && p.step_count <= 24 {
                                                 let step =
                                                     (p.max - p.min) / f64::from(p.step_count);

@@ -1,4 +1,5 @@
 use crate::gui::dialog;
+use crate::gui::number::Number;
 use crate::gui::theme;
 use crate::gui::workspace::Workspace;
 use crate::gui::workspace::dim;
@@ -700,7 +701,7 @@ pub(super) fn operation_rows(
         let key = id("custom");
         let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(now);
         let (lo, hi) = Tracker::TIMES;
-        let r = ui.add(egui::DragValue::new(&mut v).range(lo..=hi).speed(1.0));
+        let r = ui.add(Number::new(&mut v).range(lo..=hi).speed(1.0));
         if r.dragged() {
             ui.data_mut(|d| d.insert_temp(key, v));
         }
@@ -1169,7 +1170,7 @@ impl Workspace {
                         let mut shown = pattern.selected();
                         ui.add_enabled_ui(false, |ui| {
                             let size = vec2(FIELD_WIDTH, ui.spacing().interact_size.y);
-                            ui.add(egui::DragValue::new(&mut shown).min_size(size));
+                            ui.add(Number::new(&mut shown).min_size(size));
                         });
                         if ui.button("Go").clicked() {
                             go = Some(pattern.selected());

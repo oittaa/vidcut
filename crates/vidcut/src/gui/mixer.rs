@@ -18,6 +18,7 @@ use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_m
 use super::theme;
 use super::vca_assign::can_assign_vca_strip;
 use super::workspace::{Workspace, dim};
+use crate::gui::number::{Number, slider};
 
 const HOLDS_KEPT: usize = 1024;
 
@@ -488,7 +489,7 @@ impl Workspace {
         let mut value = self.mixer.dragging.get(&t.id).copied().unwrap_or(shown);
         let r = ui.put(
             at,
-            egui::DragValue::new(&mut value)
+            Number::new(&mut value)
                 .range(vidcut_core::validate::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
@@ -536,7 +537,7 @@ impl Workspace {
         let mut value = self.mixer.dragging.get(&id).copied().unwrap_or(shown);
         let r = ui.put(
             at,
-            egui::DragValue::new(&mut value)
+            Number::new(&mut value)
                 .range(vidcut_core::validate::FADER)
                 .speed(0.1)
                 .custom_formatter(|v, _| fader_text(v))
@@ -898,7 +899,7 @@ impl Workspace {
         let under = ui.painter().add(egui::Shape::Noop);
         let mut up = FADER_TRAVEL - fader_px(value);
         let r = ui.add(
-            egui::Slider::new(&mut up, 0.0..=FADER_TRAVEL)
+            slider(&mut up, 0.0..=FADER_TRAVEL)
                 .vertical()
                 .show_value(false)
                 .smart_aim(false),
@@ -1468,7 +1469,7 @@ impl Workspace {
         ui.add_enabled_ui(f.can, |ui| {
             ui.horizontal(|ui| {
                 ui.label(f.label);
-                let field = egui::DragValue::new(&mut v)
+                let field = Number::new(&mut v)
                     .range(f.range)
                     .speed(0.1)
                     .update_while_editing(false)
