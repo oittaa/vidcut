@@ -390,4 +390,40 @@ case "$mode" in
     ;;
 esac
 
+step "the refactor plan keeps its steps"
+# docs/refactor-plan.md is compared with the one on master. Only the ticks, the
+# status column and the lines that start with "Results:" may change, and the
+# boxes get their ticks from top to bottom.
+plan=docs/refactor-plan.md
+if [[ -n "${CI:-}" ]] && ! git rev-parse -q --verify origin/master > /dev/null; then
+  git fetch --quiet --depth=1 origin +refs/heads/master:refs/remotes/origin/master
+fi
+plan_steps() {
+  tr -d '\r' | sed -E -e 's/^- \[x\] /- [ ] /' -e 's/^Results: .*/Results:/' -e 's/^(\| [0-9]+ \| .* \|) [^|]* \|$/\1/'
+}
+if git cat-file -e "origin/master:$plan" 2> /dev/null; then
+  if [[ ! -f "$plan" ]]; then
+    echo "The plan was removed: $plan" >&2
+    exit 1
+  fi
+  git show "origin/master:$plan" | plan_steps > "$tmp_check/plan_master"
+  plan_steps < "$plan" > "$tmp_check/plan_here"
+  if ! plan_diff=$(diff "$tmp_check/plan_master" "$tmp_check/plan_here"); then
+    echo "The plan was changed ($plan). Only the owner may merge this. < is master, > is this change:" >&2
+    printf '%s\n' "$plan_diff" | grep '^[<>]' | sed 's/^/  /' >&2
+    exit 1
+  fi
+fi
+skipped=$(
+  awk '
+    /^- \[ \] / && !open { open = FNR; step = substr($0, 7) }
+    /^- \[x\] / && open { printf "Line %d is ticked, but line %d is still open: %s\n", FNR, open, step; exit }
+  ' "$plan"
+)
+if [[ -n "$skipped" ]]; then
+  echo "A step of the plan was skipped ($plan)." >&2
+  echo "  $skipped" >&2
+  exit 1
+fi
+
 printf '\n\033[1;32mcheck (%s): OK\033[0m\n' "$mode"

@@ -322,3 +322,8 @@ debug = false
 # crates stay at opt-level 0 for fast incremental builds.
 [profile.dev.package."*"]
 opt-level = 2
+
+# The release build for daily work: it reuses the last build after a change.
+[profile.fast]
+inherits = "release"
+incremental = true
