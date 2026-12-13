@@ -210,6 +210,45 @@ if [[ -n "$long_list" ]]; then
   exit 1
 fi
 
+step "each command reaches its area"
+# The function Request::parsed in area.rs picks the area by the first word of
+# a command name. Each word must lead to the file that has the command.
+lost=$(
+  LC_ALL=C awk '
+    FILENAME ~ /src\/area[.]rs$/ {
+      if (/^impl /) arms = 0
+      if (/fn parsed\(/) arms = 1
+      if (!arms) next
+      line = $0
+      while (match(line, /"[a-z_]+"/)) {
+        words = words " " substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+      }
+      if (match($0, /Self::[A-Z][a-z]+\(/)) {
+        area = tolower(substr($0, RSTART + 6, RLENGTH - 7))
+        count = split(words, list, " ")
+        for (i = 1; i <= count; i++) leads[list[i]] = area
+        words = ""
+      }
+      next
+    }
+    /^    #\[serde\(rename = "[a-z_.]+"\)\]/ {
+      split($0, part, "\"")
+      split(part[2], word, ".")
+      file = FILENAME
+      sub(/.*\//, "", file)
+      sub(/[.]rs$/, "", file)
+      area = (word[1] in leads) ? leads[word[1]] : "project"
+      if (area != file) printf "  %s is in %s.rs, but \"%s\" leads to %s\n", part[2], file, word[1], area
+    }
+  ' crates/vidcut-commands/src/area.rs crates/vidcut-commands/src/area/*.rs
+)
+if [[ -n "$lost" ]]; then
+  echo "A command is not where its first word leads (crates/vidcut-commands/src/area.rs):" >&2
+  printf '%s\n' "$lost" >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '
