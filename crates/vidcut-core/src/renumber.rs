@@ -20,6 +20,8 @@ pub trait Renumber {
 
     fn time(&self, t: i64) -> i64;
 
+    fn tracked(&self) -> &dyn Renumber;
+
     fn reach(&self, first: i64, last: i64) -> (i64, i64) {
         let shows = |n: i64| source_frame(self.seen(n));
         let mut lo = self.key(first);
@@ -65,6 +67,10 @@ impl Renumber for Moved {
     fn time(&self, t: i64) -> i64 {
         t
     }
+
+    fn tracked(&self) -> &dyn Renumber {
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,6 +95,10 @@ impl Renumber for Stretched {
 
     fn time(&self, t: i64) -> i64 {
         t
+    }
+
+    fn tracked(&self) -> &dyn Renumber {
+        self
     }
 }
 
@@ -570,7 +580,7 @@ impl GradeNode {
             w.renumber(by);
         }
         if let Some(m) = magic_mask {
-            m.renumber(by);
+            m.renumber(by.tracked());
         }
         if let Some(e) = effect {
             e.renumber(by);
@@ -599,12 +609,12 @@ impl GradeWindow {
             auto_key: _,
         } = self;
         if let Some(t) = track {
-            t.renumber(by);
+            t.renumber(by.tracked());
         }
         if let Some(f) = follow {
             f.renumber(by);
         }
-        marks(moves, |m| &mut m.frame, by);
+        marks(moves, |m| &mut m.frame, by.tracked());
         marks(keys, |k| &mut k.frame, by);
     }
 }

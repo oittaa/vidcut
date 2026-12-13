@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use crate::keyframes::{PictureValue, plain_channel};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
 use crate::render::FileClock;
-use crate::renumber::{self, Stretched};
+use crate::renumber::{self, Moved, Renumber, Stretched};
 use crate::request::{ClipAttribute, KeyTiming, PasteKeyTiming};
 
 use super::picture::takes;
@@ -136,14 +136,47 @@ pub(super) fn opening(p: &Project, c: &Clip) -> i64 {
     FileClock::of(p, c).frame(c.content_at(c.start))
 }
 
-fn timed(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> Stretched {
-    Stretched {
-        from: from.content_at(from.start),
-        to: to.content_at(to.start),
-        ratio: match timing {
-            PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
-            PasteKeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
-        },
+struct Pasted {
+    keys: Stretched,
+    tracks: Moved,
+}
+
+impl Pasted {
+    fn between(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> Self {
+        let [a, b] = [from, to].map(|c| c.content_at(c.start));
+        Self {
+            keys: Stretched {
+                from: a,
+                to: b,
+                ratio: match timing {
+                    PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
+                    PasteKeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
+                },
+            },
+            tracks: Moved(b - a),
+        }
+    }
+}
+
+impl Renumber for Pasted {
+    fn key(&self, frame: i64) -> i64 {
+        self.keys.key(frame)
+    }
+
+    fn ratio(&self, frame: i64) -> f64 {
+        self.keys.ratio(frame)
+    }
+
+    fn seen(&self, frame: i64) -> f64 {
+        self.keys.seen(frame)
+    }
+
+    fn time(&self, t: i64) -> i64 {
+        t
+    }
+
+    fn tracked(&self) -> &dyn Renumber {
+        &self.tracks
     }
 }
 
@@ -183,14 +216,11 @@ fn put(
         return;
     };
     let from = (first, heard(from));
-    let moved = match timing {
+    let mut moved = match timing {
         PasteKeyTiming::None => baked_picture(p, from.0),
-        _ => {
-            let mut m: Picture = from.0.picture.as_deref().cloned().unwrap_or_default();
-            m.renumber(&timed(from.0, to, timing));
-            m
-        }
+        _ => from.0.picture.as_deref().cloned().unwrap_or_default(),
     };
+    moved.renumber(&Pasted::between(from.0, to, timing));
     let shows = takes(p, ti, to).is_ok();
     let made = shows && !to.generates();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
@@ -240,7 +270,7 @@ fn put(
                 let Some(source) = from.1 else {
                     continue;
                 };
-                let by = timed(source, to, timing);
+                let by = Pasted::between(source, to, timing);
                 let (Some(had), Some(sound)) = (&source.audio, to.audio.as_mut()) else {
                     continue;
                 };

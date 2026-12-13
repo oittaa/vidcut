@@ -56,6 +56,10 @@ impl Renumber for Rates {
     fn time(&self, t: i64) -> i64 {
         self.frame(t)
     }
+
+    fn tracked(&self) -> &dyn Renumber {
+        self
+    }
 }
 
 pub struct OnFile {
@@ -81,6 +85,10 @@ impl Renumber for OnFile {
 
     fn time(&self, t: i64) -> i64 {
         self.rates.time(t)
+    }
+
+    fn tracked(&self) -> &dyn Renumber {
+        self
     }
 }
 

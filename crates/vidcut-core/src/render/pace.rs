@@ -334,6 +334,10 @@ impl Renumber for Paced<'_> {
         t
     }
 
+    fn tracked(&self) -> &dyn Renumber {
+        self
+    }
+
     fn reach(&self, first: i64, last: i64) -> (i64, i64) {
         let shows = |n: &i64| (first..=last).contains(&(self.seen(*n) as i64));
         let mut shown = (self.to..self.to + self.host.duration).filter(shows);
