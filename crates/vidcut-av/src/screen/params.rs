@@ -1,5 +1,6 @@
 use crate::color::shader_colors;
 use crate::player::{AlphaUse, Layout, Picture, Sampling};
+use vidcut_core::color_spaces::timeline_matrix;
 use vidcut_core::model::{AlphaMode, Hdr, TimelineSpace};
 use vidcut_core::place::{Level, Placing, Working};
 
@@ -97,20 +98,6 @@ pub(super) fn transfer_of(colors: TimelineSpace) -> f64 {
     }
 }
 
-pub(super) fn space_code(colors: TimelineSpace) -> f64 {
-    match colors {
-        TimelineSpace::Sdr => 0.0,
-        TimelineSpace::Pq => 1.0,
-        TimelineSpace::Hlg => 2.0,
-        TimelineSpace::DaVinciWideGamut => 3.0,
-        TimelineSpace::P3D65 => 4.0,
-        TimelineSpace::P3D65Gamma24 => 5.0,
-        TimelineSpace::P3Dci => 6.0,
-        TimelineSpace::P3D60 => 7.0,
-        TimelineSpace::Rec2020 => 8.0,
-    }
-}
-
 const PER_LEVEL: usize = 8;
 
 pub(super) const PARAMS: usize = (15 + PER_LEVEL) * 16;
@@ -119,7 +106,7 @@ pub(super) const COMPOSED_ALPHA: usize = 39 * 4;
 
 pub(super) const COMPOSED_MODE: usize = 54 * 4;
 
-pub(super) const LETTERING: usize = 4 * 16;
+pub(super) const LETTERING: usize = 7 * 16;
 pub(super) const KEEP_ALL: [f64; 4] = [-1e6, -1e6, 1e6, 1e6];
 
 pub(super) fn plain_one_to_one(
@@ -260,9 +247,13 @@ pub(super) fn lettering_of(
     colors: TimelineSpace,
 ) -> Vec<u8> {
     let [a, b, e, c, d, f, g, h] = map;
-    let space = space_code(colors);
-    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, space, 0.0];
+    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, 0.0, 0.0];
     floats.extend(keep);
+    let gamut = timeline_matrix(TimelineSpace::Sdr, colors);
+    for (row, last) in gamut.into_iter().zip([transfer_of(colors), 0.0, 0.0]) {
+        floats.extend(row);
+        floats.push(last);
+    }
     floats
         .into_iter()
         .flat_map(|v| (v as f32).to_le_bytes())
