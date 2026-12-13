@@ -1,4 +1,6 @@
-use crate::model::{Clip, Edited, Project, Tracks};
+use std::collections::HashMap;
+
+use crate::model::{Clip, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,26 +17,63 @@ pub struct EditedClip<'a> {
     pub now: &'a Clip,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Of<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Of<'a> {
     Timeline(&'a str),
     Compound(&'a str),
 }
 
-fn all(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, &Tracks)> {
+impl<'a> Of<'a> {
+    pub fn id(self) -> &'a str {
+        match self {
+            Self::Timeline(id) | Self::Compound(id) => id,
+        }
+    }
+}
+
+pub fn sheets(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, Sheet<'_>)> {
     let (open_t, open_k) = (p.checked_out_timeline(), p.checked_out_compound());
     let open = open_k.map(Of::Compound).or(open_t.map(Of::Timeline));
     let timelines = p.timelines.iter().enumerate();
     let timelines = timelines.filter(move |(_, t)| Some(t.id.as_str()) != open_t);
     let compounds = p.compounds.iter().enumerate();
     let compounds = compounds.filter(move |(_, k)| Some(k.id.as_str()) != open_k);
-    std::iter::once((Held::Open, open, &p.tracks))
-        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), &t.tracks)))
-        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), &k.tracks)))
+    std::iter::once((Held::Open, open, p.sheet()))
+        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), t.sheet())))
+        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), k.sheet())))
 }
 
 pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
-    all(p).map(|(held, _, tracks)| (held, tracks))
+    sheets(p).map(|(held, _, s)| (held, s.tracks))
+}
+
+pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
+    let closed: Vec<Of<'_>> = sheets(p).skip(1).filter_map(|(_, of, _)| of).collect();
+    if closed.is_empty() {
+        return;
+    }
+    let mut q = p.clone();
+    q.check_in();
+    for of in closed {
+        match of {
+            Of::Timeline(id) => {
+                q.compound_path.clear();
+                q.recent.retain(|r| r != id);
+                q.recent.insert(0, id.to_string());
+            }
+            Of::Compound(id) => {
+                q.compound_path = vec![OpenCompound {
+                    compound: id.to_string(),
+                    target: CompoundTarget::Pooled {
+                        compound: id.to_string(),
+                    },
+                }];
+            }
+        }
+        q.check_out();
+        see(of, &q);
+        q.check_in();
+    }
 }
 
 pub fn rate(p: &Project, held: Held) -> Rational {
@@ -54,33 +93,26 @@ pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
 }
 
 pub fn clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
-    tracks(p).find_map(|(_, t)| t.low_clip(id))
+    tracks(p).find_map(|(_, t)| t.clip(id))
 }
 
 pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
-    let old: Vec<(Option<Of<'_>>, &Tracks)> = all(before).map(|(_, of, t)| (of, t)).collect();
+    let old: HashMap<Option<Of<'_>>, &Tracks> =
+        sheets(before).map(|(_, of, s)| (of, s.tracks)).collect();
     let mut out = Vec::new();
-    for (held, of, tracks) in all(after) {
-        let was = old.iter().find(|(o, _)| *o == of).map(|(_, t)| *t);
+    for (held, of, Sheet { tracks, .. }) in sheets(after) {
+        let was = old.get(&of).copied();
         if was.is_some_and(|was| was.same(tracks)) {
             continue;
         }
-        let low = |e: Edited<'a>| {
-            let now = e.now.filter(|x| x.layer == 0)?.clip;
-            let was = e.was.filter(|x| x.layer == 0).map(|x| x.clip);
+        let one = |now: &'a Clip, was: Option<&'a Clip>| {
             let was = was.or_else(|| clip(before, &now.id));
-            Some(EditedClip { held, was, now })
+            EditedClip { held, was, now }
         };
+        let edit = |e: Edited<'a>| Some(one(e.now?.clip, e.was.map(|x| x.clip)));
         match was {
-            Some(was) => out.extend(tracks.edited(was).into_iter().filter_map(low)),
-            None => {
-                let clips = tracks.iter().flat_map(|t| t.clips);
-                out.extend(clips.map(|now| EditedClip {
-                    held,
-                    was: clip(before, &now.id),
-                    now,
-                }));
-            }
+            Some(was) => out.extend(tracks.edited(was).into_iter().filter_map(edit)),
+            None => out.extend(tracks.every_clip().map(|now| one(now, None))),
         }
     }
     out

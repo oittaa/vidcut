@@ -5,7 +5,6 @@ use crate::edited::{self, EditedClip};
 use crate::error::{Error, Result};
 use crate::export::FlatPass;
 use crate::model::MediaNo;
-use crate::model::Tracks;
 use crate::model::{Clip, Copied, Grade, GradeVersion, GradeVersions, Media, Project, VersionKind};
 use crate::time::Rational;
 
@@ -361,14 +360,12 @@ pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
 }
 
 pub fn rendered_with(p: &mut Project, id: &str, (kind, n): (VersionKind, usize)) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    let v = p.tracks.at(ti).clips[ci]
-        .versions
-        .clone()
-        .unwrap_or_else(lone);
+    let c = (p.any_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let v = c.versions.clone().unwrap_or_else(lone);
     if kind_of(&v) == kind && v.current == n {
         return Ok(());
     }
+    p.tracks.heads_mut().for_each(|t| t.locked = false);
     load(p, &[id.to_string()], n, Some(kind))
 }
 
@@ -380,7 +377,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
     }
     let mut flat: HashSet<String> = HashSet::new();
     for (tracks, _) in p.sets() {
-        for c in clips(tracks) {
+        for c in tracks.every_clip() {
             let graded =
                 c.color_group.is_some() || (c.picture.as_ref()).is_some_and(|x| x.grade.is_some());
             if graded && is_flat(p, c, how) {
@@ -511,7 +508,7 @@ impl Shared {
     fn of(p: &Project) -> Self {
         let mut out = Self::default();
         for (tracks, _) in p.sets() {
-            for c in clips(tracks) {
+            for c in tracks.every_clip() {
                 if let Some(v) = c.versions.as_ref().filter(|v| v.remote) {
                     let on = out.users.entry(c.media.clone()).or_default();
                     on.push((c.id.clone(), v.current));
@@ -789,10 +786,19 @@ pub fn imported(
     v
 }
 
+pub(super) fn kept(p: &Project, c: &mut Clip) {
+    c.versions = (c.versions.take()).map(|v| imported(p, &c.media, v, live(c)));
+}
+
 pub fn stores_filled(p: &mut Project) {
     let mut used: Vec<String> = Vec::new();
     for (tracks, _) in p.sets() {
-        used.extend(clips(tracks).filter_map(key).map(|(m, _)| m.to_string()));
+        used.extend(
+            tracks
+                .every_clip()
+                .filter_map(key)
+                .map(|(m, _)| m.to_string()),
+        );
     }
     for m in used {
         if let Some(i) = p.media.no(&m)
@@ -802,10 +808,6 @@ pub fn stores_filled(p: &mut Project) {
             p.media[i].remote_versions.push(first);
         }
     }
-}
-
-fn clips(tracks: &Tracks) -> impl Iterator<Item = &Clip> {
-    tracks.iter().flat_map(|t| t.clips.iter())
 }
 
 fn same(p: &Project, (a, from): (&Clip, Rational), (b, to): (&Clip, Rational)) -> bool {
@@ -835,7 +837,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     }
     let mut old: HashMap<&str, ((&str, usize), &Clip, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
-        for c in clips(tracks) {
+        for c in tracks.every_clip() {
             if let Some(k) = key(c) {
                 old.insert(c.id.as_str(), (k, c, fps));
             }
@@ -843,7 +845,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     }
     let mut edits: Vec<(String, usize, Copied<Option<Grade>>)> = Vec::new();
     for (tracks, fps) in p.sets() {
-        for c in clips(tracks) {
+        for c in tracks.every_clip() {
             let Some((m, n)) = key(c) else {
                 continue;
             };
@@ -868,7 +870,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     }
     let mut store: HashMap<String, Vec<(usize, Rational, Option<Grade>)>> = HashMap::new();
     for (tracks, fps) in p.sets() {
-        for (m, n) in clips(tracks).filter_map(key) {
+        for (m, n) in tracks.every_clip().filter_map(key) {
             let made = |list: &Vec<_>| list.iter().any(|(k, r, _)| (*k, *r) == (n, fps));
             if !store.get(m).is_some_and(made)
                 && let Some(media) = p.media(m)

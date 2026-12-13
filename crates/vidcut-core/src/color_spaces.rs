@@ -132,24 +132,37 @@ pub fn convert_timeline_rgb(rgb: [f64; 3], from: TimelineSpace, to: TimelineSpac
             rgb.map(|v| signed_pow(v, g))
         }
     };
-    let moved = mul(timeline_matrix(from, to), lin);
     let nits = if from.is_sdr_range() && to.hdr().is_some() {
         SDR_PEAK
     } else {
         REFERENCE_WHITE
     };
-    match to {
-        TimelineSpace::DaVinciWideGamut => moved.map(di_encode),
-        TimelineSpace::Pq => moved.map(|v| pq_encode_val(v * nits / PQ_PEAK)),
+    coded(mul(timeline_matrix(from, to), lin), to, nits)
+}
+
+pub fn sdr_picture_code(rgb: [f64; 3], space: TimelineSpace) -> [f64; 3] {
+    if space == TimelineSpace::Sdr {
+        return rgb;
+    }
+    let light = rgb.map(|v| signed_pow(v, 2.4));
+    let moved = mul(timeline_matrix(TimelineSpace::Sdr, space), light);
+    coded(moved, space, REFERENCE_WHITE)
+}
+
+fn coded(light: [f64; 3], space: TimelineSpace, white: f64) -> [f64; 3] {
+    match space {
+        TimelineSpace::DaVinciWideGamut => light.map(di_encode),
+        TimelineSpace::Pq => light.map(|v| pq_encode_val(v * white / PQ_PEAK)),
         TimelineSpace::Hlg => {
-            moved.map(|v| hlg_encode_val((v.max(0.0) * nits / HLG_PEAK).powf(1.0 / HLG_GAMMA)))
+            light.map(|v| hlg_encode_val((v.max(0.0) * white / HLG_PEAK).powf(1.0 / HLG_GAMMA)))
         }
         other => {
             let g = other.gamma().expect("sdr range gamma");
-            moved.map(|v| signed_pow(v, 1.0 / g))
+            light.map(|v| signed_pow(v, 1.0 / g))
         }
     }
 }
+
 const PQ_PEAK: f64 = 10000.0;
 const HLG_PEAK: f64 = 1000.0;
 const NOMINAL_PEAK: f64 = 1000.0;

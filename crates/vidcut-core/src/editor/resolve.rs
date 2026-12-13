@@ -974,26 +974,6 @@ pub(super) fn remove_media(p: &mut Project, media: &[String]) {
     }
 }
 
-pub(super) fn touches_timelines(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::TimelineNew(_)
-            | Request::TimelineOpen { .. }
-            | Request::TimelineRename { .. }
-            | Request::TimelineDuplicate { .. }
-            | Request::TimelineDelete { .. }
-            | Request::TimelineSet(_)
-            | Request::TimelineImport { .. }
-            | Request::CompoundOpen { .. }
-            | Request::CompoundClose { .. }
-            | Request::CompoundSet { .. }
-            | Request::BinsRemove { .. }
-            | Request::BinsRename { .. }
-            | Request::MediaMove { .. }
-            | Request::ProjectSet(_)
-    )
-}
-
 pub(super) fn subtitle_mutation(request: &Request) -> bool {
     match request {
         Request::TrackAdd {

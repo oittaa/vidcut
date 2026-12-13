@@ -3,6 +3,7 @@ pub mod automation;
 pub mod beside;
 pub mod buses;
 pub mod clip_filter;
+pub mod clip_markers;
 pub mod close_up;
 pub mod color_groups;
 pub mod comp;
@@ -64,6 +65,7 @@ use serde_json::json;
 pub use source_overwrite::{
     Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
 };
+pub(crate) use tracks::retain_tracks;
 pub use tracks::{
     TrackProps, add_track, denoise_latency_samples, last_of_kind, move_track, remove_track,
     set_track, track_latency_samples,
@@ -87,7 +89,7 @@ use crate::otio::effects::{self, cut};
 use crate::renumber::{Moved, Stretched};
 use crate::request::KeyTiming;
 use follow::{Rider, Steps};
-use repace::{backward, repace};
+use repace::repace;
 use tails::{Later, Tail, fit_in, gaps_across, tails_across, trim_tails};
 
 pub const MAIN: &str = "V1";
@@ -1593,35 +1595,57 @@ impl Slid {
     }
 }
 
+struct SlideRun {
+    leads: Vec<String>,
+    slid: HashMap<String, Vec<Slid>>,
+    ties: Vec<(String, String)>,
+}
+
+impl SlideRun {
+    fn of(p: &Project, blocks: &[(usize, usize, usize)]) -> Self {
+        let mut slid: HashMap<String, Vec<Slid>> = HashMap::new();
+        let mut leads = Vec::new();
+        for &(ti, i0, i1) in blocks {
+            let t = p.tracks.at(ti);
+            let (left, right) = slide_sides(t, i0, i1);
+            let left = left.map(|i| (i, Slid::Tail));
+            let right = right.map(|i| (i, Slid::Head));
+            let all = (left.into_iter().chain((i0..=i1).map(|i| (i, Slid::Whole)))).chain(right);
+            for (i, how) in all {
+                let id = &t.clips[i].id;
+                let hows = slid.entry(id.clone()).or_default();
+                if hows.is_empty() {
+                    leads.push(id.clone());
+                }
+                hows.push(how);
+            }
+        }
+        let ties = linked::tied_to_run(p, &leads);
+        Self { leads, slid, ties }
+    }
+
+    fn least(&self, p: &Project) -> i64 {
+        let starts = |lead: &String| self.slid[lead].iter().any(|how| !matches!(how, Slid::Tail));
+        let ties = self.ties.iter().filter(|(_, lead)| starts(lead));
+        let first = ties.filter_map(|(id, _)| p.clip(id)).map(|c| c.start).min();
+        first.map_or(i64::MIN, |start| -start)
+    }
+}
+
 pub fn slide(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
     let blocks = slide_blocks(p, ids)?;
-    let (least, most) = (blocks.iter()).fold((i64::MIN, i64::MAX), |(lo, hi), &(ti, i0, i1)| {
-        let (l, m) = slide_gaps(p.tracks.at(ti), i0, i1);
-        (lo.max(l), hi.min(m))
-    });
+    let run = SlideRun::of(p, &blocks);
+    let (least, most) =
+        (blocks.iter()).fold((run.least(p), i64::MAX), |(lo, hi), &(ti, i0, i1)| {
+            let (l, m) = slide_gaps(p.tracks.at(ti), i0, i1);
+            (lo.max(l), hi.min(m))
+        });
     let by = by.clamp(least, most.max(least));
     if by == 0 {
         return Ok(());
     }
-    let mut run: Vec<(String, Slid)> = Vec::new();
-    for &(ti, i0, i1) in &blocks {
-        let t = p.tracks.at(ti);
-        let (left, right) = slide_sides(t, i0, i1);
-        let left = left.map(|i| (i, Slid::Tail));
-        let right = right.map(|i| (i, Slid::Head));
-        let all = (left.into_iter().chain((i0..=i1).map(|i| (i, Slid::Whole)))).chain(right);
-        run.extend(all.map(|(i, how)| (t.clips[i].id.clone(), how)));
-    }
-    let mut slid: HashMap<&str, Vec<Slid>> = HashMap::new();
-    let mut leads = Vec::new();
-    for (id, how) in &run {
-        let all = slid.entry(id).or_default();
-        if all.is_empty() {
-            leads.push(id.clone());
-        }
-        all.push(*how);
-    }
-    let taken = linked::take(p, &linked::tied_to_run(p, &leads))?;
+    let SlideRun { leads, slid, ties } = run;
+    let taken = linked::take(p, &ties)?;
     let main = main_index(p);
     let mut next = Vec::new();
     let mut went = Vec::new();
@@ -1702,13 +1726,18 @@ fn slide_gaps(t: TrackView<'_>, i0: usize, i1: usize) -> (i64, i64) {
     (least, most)
 }
 
-pub fn slide_room(p: &Project, ids: &[String]) -> Option<(i64, i64)> {
+pub fn slide_room(p: &Project, ids: &[String], alone: bool) -> Option<(i64, i64)> {
+    if alone {
+        let near: Vec<String> = ids.iter().flat_map(|id| linked::touching(p, id)).collect();
+        let room = |p: &mut Project| Ok(slide_room(p, ids, false));
+        return linked::alone(&mut p.clone(), &near, room).ok().flatten();
+    }
     let blocks = slide_blocks(p, ids).ok()?;
     let have = |x: &Clip| {
         p.media(&x.media)
             .map_or(0..i64::MAX / 4, |m| p.media_range(m, x))
     };
-    let (mut least, mut most) = (i64::MIN, i64::MAX);
+    let (mut least, mut most) = (SlideRun::of(p, &blocks).least(p), i64::MAX);
     for &(ti, i0, i1) in &blocks {
         let t = &p.tracks.at(ti);
         let (l, m) = slide_gaps(*t, i0, i1);
@@ -1868,9 +1897,14 @@ fn take_out(
 }
 
 pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
-    let next = t.clips.partition_point(|c| c.start <= f);
-    let prev = next.checked_sub(1).map_or(0, |i| t.clips[i].end());
-    (prev <= f.max(0)).then_some((prev, t.clips.get(next)?.start))
+    let beside = t.rows().map(|row| {
+        let next = row.partition_point(|c| c.start <= f);
+        let prev = next.checked_sub(1).map_or(0, |i| row[i].end());
+        (prev, row.get(next).map(|c| c.start))
+    });
+    let (prev, next): (Vec<i64>, Vec<Option<i64>>) = beside.unzip();
+    let prev = prev.into_iter().max().unwrap_or(0);
+    (prev <= f.max(0)).then_some((prev, next.into_iter().flatten().min()?))
 }
 
 pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
@@ -1878,7 +1912,8 @@ pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
         p.tracks
             .iter()
             .filter(|t| !auto_select || t.auto_select)
-            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+            .flat_map(TrackView::every_clip)
+            .map(|c| (c.start, c.end()))
             .collect(),
     );
     let mut gaps = Vec::new();
@@ -1902,7 +1937,7 @@ pub fn mark_clip_span_on(tracks: &Tracks, at: i64, auto_select: bool) -> Option<
     });
     tracks
         .iter()
-        .find_map(|t| t.clip_at(at).map(|i| (t.clips[i].start, t.clips[i].end())))
+        .find_map(|t| t.top_at(at).map(|c| (c.start, c.end())))
         .or_else(|| tracks.iter().find_map(|t| gap_at(*t, at)))
 }
 
@@ -1941,8 +1976,8 @@ pub fn mark_clip_timeline(
 
 pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
     let filled = merged(
-        (p.tracks.iter())
-            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+        (p.tracks.every_clip())
+            .map(|c| (c.start, c.end()))
             .collect(),
     );
     let gaps: Vec<(i64, i64)> = filled.windows(2).map(|w| (w[0].1, w[1].0)).collect();
@@ -1950,8 +1985,7 @@ pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
         return Err(Error::invalid("the timeline has no gap between its clips"));
     }
     let first = gaps[0].1;
-    let moves = (p.tracks.iter())
-        .any(|t| !t.locked && t.sync_lock && t.clips.last().is_some_and(|c| c.end() > first));
+    let moves = (p.tracks.iter()).any(|t| !t.locked && t.sync_lock && t.end() > first);
     if !moves {
         return Err(Error::invalid(
             "no unlocked track with Sync Lock on has clips after a gap",
@@ -2033,6 +2067,24 @@ fn onto_main(p: &Project, track: Option<&str>, leads: &[String]) -> bool {
     }
 }
 
+fn least_move(p: &Project, parts: &linked::Parts, stays: bool, gap: bool) -> i64 {
+    let main = p.tracks.at(main_index(p));
+    let on_main = |id: &String| main.index_of(id).is_some();
+    let along = stays && !gap && parts.leads.iter().any(on_main);
+    let goes = |lead: &String| !along || on_main(lead);
+    let leads = parts.leads.iter().filter(|lead| goes(lead));
+    let rest = parts.rest.iter().filter(|(_, lead)| goes(lead));
+    let moved: Vec<String> = leads.chain(rest.map(|(id, _)| id)).cloned().collect();
+    -first_start(p, &moved, true)
+}
+
+pub fn move_room(p: &Project, ids: &[String], stays: bool, gap: bool) -> i64 {
+    let mut parts = linked::parts(p, ids);
+    let free = |id: &String| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks.at(ti).locked);
+    parts.rest.retain(|(id, _)| free(id));
+    least_move(p, &parts, stays, gap)
+}
+
 pub fn move_clips(
     p: &mut Project,
     ids: &[String],
@@ -2041,6 +2093,9 @@ pub fn move_clips(
     track: Option<&str>,
     gap: bool,
 ) -> Result<()> {
+    if to < 0 {
+        return Err(Error::invalid("move target before 0"));
+    }
     let parts = linked::parts(p, ids);
     if parts.rest.is_empty() {
         if mode == MoveMode::Insert && onto_main(p, track, &parts.leads) {
@@ -2073,7 +2128,22 @@ pub fn move_clips(
         rest.push((id, lead));
         goes.push(target);
     }
-    if rest.is_empty() {
+    let parts = linked::Parts {
+        leads: parts.leads,
+        rest,
+    };
+    let stays = shift.is_none_or(|n| n == 0);
+    let on_main = |id: &String| p.tracks.at(main_index(p)).index_of(id).is_some();
+    let inserts = lead_track.as_deref() == Some(MAIN) || stays && parts.leads.iter().any(on_main);
+    let mode = if inserts { mode } else { MoveMode::Overwrite };
+    let to = match mode {
+        MoveMode::Insert => to,
+        MoveMode::Overwrite => {
+            let by = to - first_start(p, ids, true);
+            first_start(p, &parts.leads, true) + by.max(least_move(p, &parts, stays, gap))
+        }
+    };
+    if parts.rest.is_empty() {
         return move_leads(p, &parts.leads, to, mode, lead_track.as_deref(), gap);
     }
     let from: HashMap<String, i64> = parts
@@ -2081,7 +2151,7 @@ pub fn move_clips(
         .iter()
         .filter_map(|id| Some((id.clone(), p.clip(id)?.start)))
         .collect();
-    let taken = linked::take(p, &rest)?;
+    let taken = linked::take(p, &parts.rest)?;
     move_leads(p, &parts.leads, to, mode, lead_track.as_deref(), gap)?;
     for (part, target) in taken.into_iter().zip(goes) {
         let mut c = part.clip;
@@ -2105,9 +2175,6 @@ fn move_leads(
         return Err(Error::usage("no clips to move"));
     }
     let magnetic = p.settings.ripple_on && !gap;
-    if to < 0 {
-        return Err(Error::invalid("move target before 0"));
-    }
     let dest = track.map(|id| tracks::resolve(p, id)).transpose()?;
     let main = main_index(p);
     let mut clips: Vec<(usize, Clip)> = Vec::new();
@@ -3195,14 +3262,19 @@ pub(super) fn plain_speed_edit(
         .into_iter()
         .map(|(a, b)| (b - a) as f64 * c.speed_at(a).abs())
         .sum();
-    n.source_in = if speed == 0.0 {
-        at.filter(|&t| c.start <= t && t < c.end())
-            .map_or(c.source_in, |t| c.source_at(t))
-    } else if (speed < 0.0) != backward(c) {
-        c.source_at(c.end() - 1)
+    if speed == 0.0 {
+        let held = at.filter(|&t| c.start <= t && t < c.end());
+        n.source_in = held.map_or(c.source_in, |t| c.source_at(t));
     } else {
-        c.source_in
-    };
+        let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
+        let low = a.min(b);
+        let from = match speed < 0.0 {
+            true => (a.max(b).max(low + 1.0) + speed.floor()).max(0.0),
+            false => low,
+        };
+        n.source_in = (from + 1e-6).floor() as i64;
+        n.phase = (from - n.source_in as f64).max(0.0);
+    }
     n.speed = (speed != 1.0).then(|| Speed {
         effect: c
             .speed
@@ -4275,7 +4347,7 @@ pub fn is_date(text: &str) -> bool {
 }
 
 fn clip_outside(tracks: &Tracks, media: &str, part: (f64, f64)) -> Option<String> {
-    for c in tracks.iter().flat_map(|t| t.clips) {
+    for c in tracks.every_clip() {
         if c.media == media {
             let (lo, hi) = c.shown();
             let (lo, hi) = (lo as f64 + c.phase, hi as f64 + c.phase);

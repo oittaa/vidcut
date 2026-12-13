@@ -545,7 +545,7 @@ impl Hear {
         let solo = p.any_solo();
         p.tracks
             .iter()
-            .filter(|t| t.clips.iter().any(|c| c.audio.is_some()))
+            .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
             .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
             .map(|t| t.id.clone())
             .collect()
@@ -558,7 +558,7 @@ impl Hear {
             let sounding: Vec<_> = p
                 .tracks
                 .iter()
-                .filter(|t| t.clips.iter().any(|c| c.audio.is_some()))
+                .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
                 .collect();
             if sounding.is_empty() {
                 ui.label(dim("No track has sound"));
@@ -632,11 +632,11 @@ fn heard_files(
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in p.tracks.iter().filter(|t| heard.contains(&t.id)) {
-        for c in &t.clips {
+        for (layer, at, from, to) in vidcut_core::ops::layers::showing(t) {
+            let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
             };
-            let (from, to) = (c.start, c.end());
             if c.enabled
                 && !sound.muted
                 && !c.is_block()

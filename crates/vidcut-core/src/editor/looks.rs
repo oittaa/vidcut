@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::analysis::Look;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Media, Project, Subject, TrackView};
+use crate::model::{Clip, Media, Project, Subject};
 use crate::ops::{self};
 use crate::render::RenderPlan;
 use crate::request::Request;
@@ -20,12 +20,8 @@ use super::*;
 pub type Models = (Vec<crate::model::Retime>, Vec<crate::model::Upscaler>);
 
 pub fn models_used(p: &Project) -> Models {
-    let clips: Vec<String> = p
-        .tracks
-        .iter()
-        .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
-        .collect();
-    let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
+    let clips: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
+    let media = p.files_played(p.tracks.every_clip());
     let mut retimes = ops::ai_retimes(p, &clips);
     for r in ops::smooth_retimes(p) {
         if !retimes.contains(&r) {
@@ -348,10 +344,10 @@ pub(super) fn solo_render(
     solo.subtitles.clear();
     for track in 0..solo.tracks.len() {
         let mut track = solo.tracks.track_mut(track);
-        track.clips().retain(|k| k.id == id);
+        track.retain_clips(|k| k.id == id);
         track.transitions.clear();
         track.video_enabled = true;
-        track.clips().each(
+        track.each_clip(
             |_| true,
             |k| {
                 k.enabled = true;

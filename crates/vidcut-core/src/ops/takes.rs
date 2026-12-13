@@ -322,6 +322,7 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     let by = new.source_in - c.source_in;
     let opened = super::attributes::opening(p, &c);
     new.put(&mut c);
+    super::grade_versions::kept(p, &mut c);
     if !c.video {
         c.audio = sound_of(p, &c, c.audio.clone());
     }
@@ -482,12 +483,12 @@ pub fn problem(p: &Project, c: &Clip) -> Option<String> {
 }
 
 pub fn kept(p: &mut Project, warnings: &mut Vec<String>) {
-    let bad: Vec<(String, String)> = (p.tracks.iter().flat_map(|t| t.clips))
+    let bad: Vec<(String, String)> = (p.tracks.every_clip())
         .filter_map(|c| problem(p, c).map(|e| (c.id.clone(), e)))
         .collect();
     for (id, e) in bad {
-        if let Ok((ti, ci)) = locate(p, &id) {
-            p.tracks.clip_mut(ti, ci).takes = None;
+        if let Some(at) = p.tracks.find(&id) {
+            p.tracks.edit(at).takes = None;
             warnings.push(format!("{id}: its other takes were dropped: {e}"));
         }
     }

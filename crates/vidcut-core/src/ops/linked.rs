@@ -33,12 +33,7 @@ impl Relink {
         Self {
             next: 1,
             given: HashMap::new(),
-            used: p
-                .tracks
-                .iter()
-                .flat_map(|t| t.clips)
-                .filter_map(|c| c.link)
-                .collect(),
+            used: p.tracks.every_clip().filter_map(|c| c.link).collect(),
         }
     }
 

@@ -57,6 +57,7 @@
   - The edge moves evenly from the first corner of the frame that it touches to the far corner. It moves by the progress of the transition.
   - Ease and Transition Curve give the progress, as for a Push. With Ease None, frame f of N frames is at f/N of the way.
   - Border puts a band of Color on the edge, centered on it. Its width is a part of the timeline width. Color is white unless set.
+  - vidcut: the band of a wipe, a Push or a Slide has the code values of a Solid Color ([generators](generators.md)).
   - The band makes the way of the edge longer by the width of the band.
     - The middle of the band starts half a band before the first corner. It ends half a band past the far corner.
   - Feather fades the incoming picture into the outgoing picture linearly across the band. The band then shows no color.

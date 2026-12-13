@@ -2304,7 +2304,7 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
 fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
     match p.clip_compound(c) {
         Some(k) => {
-            for inner in p.compound_tracks(k).iter().flat_map(|t| t.clips) {
+            for inner in p.compound_tracks(k).every_clip() {
                 inside(p, inner, all);
             }
         }

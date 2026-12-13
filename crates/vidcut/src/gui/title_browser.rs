@@ -300,7 +300,7 @@ impl Thumbs {
             as u32)
             .max(1);
         let mut shown = HashMap::new();
-        for c in p.tracks.iter().flat_map(|t| t.clips) {
+        for c in p.tracks.every_clip() {
             let Some(t) = &c.title else {
                 continue;
             };

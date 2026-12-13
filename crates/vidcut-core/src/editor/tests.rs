@@ -708,11 +708,11 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 
     send_req(
         &mut f,
@@ -721,7 +721,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     )
     .unwrap();
     assert!(f.editor.project().media("m1").is_none());
-    assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    assert!(crate::validate::violations(f.editor.project()).is_empty());
 }
 
 #[test]

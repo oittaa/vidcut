@@ -935,7 +935,8 @@ pub enum Request {
 
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
     /// link group gives its `link` number, and a clip of a multicam clip its
-    /// `angle`.
+    /// `angle`. An audio track with layers also gives the clips of its `layers`,
+    /// from the lowest to the top one.
     #[serde(rename = "timeline.get")]
     TimelineGet {
         #[serde(default)]
@@ -1611,12 +1612,14 @@ pub enum Request {
     #[serde(rename = "edit.delete_gaps")]
     EditDeleteGaps {},
     /// Move clips to an edit point (`insert`) or over whatever is there
-    /// (`overwrite`). `to` is where the first clip starts, in the timeline as
-    /// it is before the move; `track` moves them to another track (the next
-    /// new track is made). Each linked clip moves by the same count of tracks
-    /// of its own kind. A linked clip on a locked track stays. Only V1
-    /// inserts; elsewhere clips overwrite. With Ripple On, V1 closes where
-    /// its clips were, and a move past the end of V1 goes to that end.
+    /// (`overwrite`). `to` is where the first of `clips` starts, in the
+    /// timeline as it is before the move; `track` moves them to another track
+    /// (the next new track is made). Each linked clip moves by the same count
+    /// of tracks of its own kind. A linked clip on a locked track stays. Only
+    /// V1 inserts; elsewhere clips overwrite. With Ripple On, V1 closes where
+    /// its clips were, and a move past the end of V1 goes to that end. A move
+    /// stops where the first linked clip comes to frame 0. An insert on V1
+    /// cuts that clip there, and `to` is where its first picture starts.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,
@@ -1893,8 +1896,8 @@ pub enum Request {
     /// clip before it getting longer and the one after it shorter (or the
     /// reverse). Clips of one track that touch slide together as one. On a
     /// side with a gap, the gap changes in place of a clip. The slide stops
-    /// one frame short of a clip that does not touch it, and at the
-    /// timeline's start.
+    /// one frame short of a clip that does not touch it, and where the first
+    /// of these clips or their linked clips comes to the timeline's start.
     #[serde(rename = "edit.slide")]
     EditSlide {
         clips: OneOrMany<ClipRef>,
@@ -4561,13 +4564,14 @@ pub enum Request {
     },
     /// Change the Camera Raw settings of RAW clips: decode quality, decode
     /// mode (`project`, `camera_metadata`, `clip` or `format_default`) and
-    /// format-specific development parameters.
+    /// format-specific development parameters. Each value that is left out
+    /// stays. Development parameters set the decode mode to `clip`.
     #[serde(rename = "raw.set")]
     RawSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clips: Option<OneOrMany<ClipRef>>,
         #[serde(flatten)]
-        raw: Box<crate::camera_raw::ClipCameraRaw>,
+        raw: Box<crate::camera_raw::ClipRawChange>,
     },
     /// Reset the Camera Raw settings of RAW clips back to Project defaults.
     #[serde(rename = "raw.reset")]

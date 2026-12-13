@@ -191,7 +191,7 @@ impl Workspace {
                 T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
-                    p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+                    p.tracks.iter().map(TrackView::clip_count).sum::<usize>(),
                     ws.tc(p.end())
                 ))),
                 T::ZoomIn => {
@@ -1186,7 +1186,7 @@ impl Workspace {
                 );
             }
             if edit && r.height() >= geometry::TWO_LINES {
-                let n = t.clips.len();
+                let n = t.clip_count();
                 let text = match n {
                     1 => "1 Clip".to_string(),
                     _ => format!("{n} Clips"),
@@ -1236,7 +1236,7 @@ impl Workspace {
                             .filter(|a| a.number() == t.number()),
                     )
                     .collect();
-                let n: usize = pair.iter().map(|x| x.clips.len()).sum();
+                let n: usize = pair.iter().map(|x| x.clip_count()).sum();
                 let text = if n == 0 {
                     "Delete Track".to_string()
                 } else {
@@ -1658,15 +1658,15 @@ impl Workspace {
         self.clear_automation_item(ui, t);
         self.audio_header_bus_menu(ui, p, t);
         self.track_type_menu(ui, t);
-        let text = match t.clips.len() {
+        let text = match t.clip_count() {
             0 => "Delete Track".to_string(),
             n => format!("Delete Track and Its {n} Clip(s)"),
         };
         if ui.button(text).clicked() {
-            match (ops::last_of_kind(p, t), t.clips.is_empty()) {
+            match (ops::last_of_kind(p, t), t.has_clips()) {
                 (true, _) => {}
-                (false, false) => self.timeline.delete_track = Some(t.id.clone()),
-                (false, true) => self.remove_track(&t.id),
+                (false, true) => self.timeline.delete_track = Some(t.id.clone()),
+                (false, false) => self.remove_track(&t.id),
             }
             ui.close();
         }

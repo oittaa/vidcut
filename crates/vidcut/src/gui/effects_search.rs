@@ -300,12 +300,12 @@ impl Workspace {
         let has_video_track = self.project().is_some_and(|p| {
             p.tracks
                 .iter()
-                .any(|t| t.kind == TrackKind::Video && !t.clips.is_empty())
+                .any(|t| t.kind == TrackKind::Video && t.has_clips())
         });
         let has_audio_track = self.project().is_some_and(|p| {
             p.tracks
                 .iter()
-                .any(|t| t.kind == TrackKind::Audio && !t.clips.is_empty())
+                .any(|t| t.kind == TrackKind::Audio && t.has_clips())
         });
         let audio_only_edit = self.timeline.edit.is_some_and(|e| e.side == Side::Audio);
         let has_selection = !self.snap.selection.clips.is_empty();

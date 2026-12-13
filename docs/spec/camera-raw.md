@@ -24,6 +24,19 @@ Camera Raw decoding runs first in source processing, before color space conversi
 - Blackmagic RAW supports `Full Res.`, `Half Res.`, `Quarter Res.` and `Eighth Res.`.
 - Export `Force Debayer Highest Quality` decodes every RAW clip at `Full Res.` during export. It is on by default (p. 4121).
 
+### Changes to the controls
+
+- A `White Balance` preset sets `Color Temp` and `Tint` (pp. 171, 176).
+- `Color Temp` and `Tint` count only with `Custom`.
+- vidcut: a change of `Color Temp` or `Tint` sets `White Balance` to `Custom`. The other one keeps the value that the clip shows.
+- vidcut: `Clip` as `Decode Using` starts from the values that the clip shows. A clip with values of its own from before gets them back.
+- vidcut: `raw.set` and `project.set` follow the same rules.
+  - They change only the values that they get. The other values stay.
+  - A value of a control sets `Decode Using` to `Clip` in `raw.set`, and to `Project` in `project.set`.
+  - A `Color Temp` or `Tint` together with another preset than `Custom` is refused.
+  - In the project settings, an `Exposure`, `Color Temp` or `Tint` turns off its `Use Camera Metadata`. A preset turns it off for `Color Temp` and `Tint`.
+  - A project `Color Temp` on `As Shot` turns on `Use Camera Metadata` for `Tint`, and a `Tint` for `Color Temp`. So each clip keeps its own other value.
+
 ### CinemaDNG controls
 
 - `Color Science`: `Camera Metadata` (default) or `Gen 4`.

@@ -1102,8 +1102,9 @@ patch_struct! {
         /// "uh"]}`): a list replaces the preferences' or built-in one for that
         /// language, `null` goes back to them.
         fillers: std::collections::BTreeMap<String, Option<Vec<String>>>,
-        /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW.
-        camera_raw: Box<crate::camera_raw::ProjectCameraRaw>,
+        /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW. Each
+        /// value that is left out stays.
+        camera_raw: Box<crate::camera_raw::ProjectCameraRawChange>,
         ;
         /// The Color Viewer LUT follows the Video Monitor LUT again, as in a new
         /// project. Not with `color_viewer_lut`.

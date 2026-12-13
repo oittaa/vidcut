@@ -421,8 +421,8 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
         let mut here: Vec<(Option<&Clip>, Option<&Clip>)> = (edited.iter())
             .map(|e| {
                 (
-                    e.was.and_then(|x| low_on(x, id)),
-                    e.now.and_then(|x| low_on(x, id)),
+                    e.was.and_then(|x| clip_on(x, id)),
+                    e.now.and_then(|x| clip_on(x, id)),
                 )
             })
             .filter(|(was, now)| was.is_some() || now.is_some())
@@ -805,10 +805,8 @@ fn sheets_of(p: &Project) -> Vec<(String, Sheet<'_>)> {
 
 fn sheet_since(before: Sheet<'_>, after: Sheet<'_>) -> Since {
     let mut c = Counts::default();
-    let low = |x: &Spot<'_>| x.layer == 0;
     for e in after.tracks.edited(before.tracks) {
-        let (was, now) = (e.was.filter(low), e.now.filter(low));
-        match (was.map(|x| x.clip), now.map(|x| x.clip)) {
+        match (e.was.map(|x| x.clip), e.now.map(|x| x.clip)) {
             (None, None) => {}
             (None, Some(_)) => c.added += 1,
             (Some(_), None) => c.deleted += 1,
@@ -983,8 +981,8 @@ fn branch_json(b: &Branch<Step>) -> Value {
     })
 }
 
-fn low_on<'a>(x: Spot<'a>, track: &str) -> Option<&'a Clip> {
-    (x.layer == 0 && x.track == track).then_some(x.clip)
+fn clip_on<'a>(x: Spot<'a>, track: &str) -> Option<&'a Clip> {
+    (x.track == track).then_some(x.clip)
 }
 
 fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {

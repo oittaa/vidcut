@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use crate::player::{TitleOver, TitlePicture};
 use crate::thumbs::Image;
+use vidcut_core::generators::timeline_code;
 use vidcut_core::model::{CompositeMode, TimelineSpace, WipeParams};
 use vidcut_core::place::{Mix, MixPart, Placing, Working, chain, lettered};
 use vidcut_core::render::{Moving, Placed, Shift};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
-use super::params::{KEEP_ALL, bared, lettering_of, space_code, transfer_of};
+use super::params::{KEEP_ALL, bared, lettering_of, transfer_of};
 use super::{MIXING, TARGET, blur};
 
 pub(super) struct Target {
@@ -223,7 +224,7 @@ fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> 
         still,
         wipe,
     } = m.shift(size);
-    let [r, g, b] = m.color.map(|c| f64::from(c) / 255.0);
+    let [r, g, b] = timeline_code(m.color, colors);
     let wipe = wipe.map_or([0.0; 4], |[x, y, at]| [x, y, at, 1.0]);
     let floats: [[f64; 4]; 7] = [
         [upper[0], upper[1], lower[0], lower[1]],
@@ -231,7 +232,7 @@ fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> 
         band,
         [edge[0], edge[1], facing[0], facing[1]],
         [blur[0], blur[1], blur[2], border],
-        [r, g, b, space_code(colors)],
+        [r, g, b, 0.0],
         wipe,
     ];
     let flags = [upper_in, feather, mixes_blur, still].map(u32::from);

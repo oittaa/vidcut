@@ -64,11 +64,13 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     - PQ timeline: P(0.01) × P(M · P⁻¹(c))
     - HLG timeline: H(0.1^(1/1.2)) × H(S(M · D(H⁻¹(c))))
     - vidcut, DaVinci Wide Gamut timeline: DI(W · c^2.4), matching a still of that color.
+    - vidcut, P3 and Rec.2020 SDR timelines: (N · c^2.4)^(1/γ), matching a still of that color.
   - The parts of these sums:
     - P is the PQ curve, with 1.0 at 10000 nits.
     - H is the HLG curve.
     - DI is the DaVinci Intermediate curve.
     - M is the matrix from BT.709 to BT.2020. W is the matrix from BT.709 to DaVinci Wide Gamut.
+    - N is the matrix from BT.709 to the primaries of the timeline. γ is its gamma ([dissolves](dissolves.md)).
     - D changes HLG scene light to display light, with a system gamma of 1.2. S is its inverse. Both use the BT.2020 luma weights.
   - In an HLG timeline, the code value of white is 0.6296.
 - **Four Color Gradient:**
