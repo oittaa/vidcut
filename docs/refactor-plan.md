@@ -119,7 +119,7 @@ Steps:
 Done when:
 
 - [ ] The schema lists the same 508 commands and the same types, and each entry is the same byte for byte.
-- [ ] A wrong name, a missing value and a wrong value give the same error messages as before.
+- [ ] A wrong name, a missing value and a wrong value give the same error messages as before. Only the name of a Rust type inside a message may differ.
 - [ ] A changed command builds faster than 344 s. Both times are with reuse, so PR 1 does not count as a gain here.
 - [ ] No test is lost (2,695 today).
 - [ ] The edits test is as fast as before the split.
@@ -309,7 +309,7 @@ Done when:
 - [ ] Program code without tests has fewer lines than today's 472,786.
 - [ ] No test is lost.
 - [ ] The window test, the edits test and one playback run are as fast as before the split.
-- [ ] "Switch all clips off" in the edits test takes 189 ms again, or less.
+- [ ] "Switch all clips off" in the edits test is as fast as in `aa854ac90`. Both versions run three times in turns, and the fastest runs are compared.
 
 Results: none yet.
 
@@ -340,6 +340,7 @@ When the owner wants a different plan, that PR is red on purpose, and only the o
 - `debug` was in the wrong part of the table in PR 6. `lib.rs` has a place now.
 - PR 6 has steps for all links against the direction. Six groups of links had none.
 - PR 2 names everything that moves with the commands.
-- PR 9 has a box for the time that the split cost, and rule 6 allows that work.
+- PR 9 has a box for the time that the split may have cost, and rule 6 allows that work. The times of this edit vary between runs, so both versions are compared.
+- PR 2 allows another type name in an error message. When the parameters are only a text, the message says `expected struct variant Request::…` today. That name is now the one of the area.
 - The speed on the Mac is a baseline for later, not a condition of this plan.
 - The check of this file runs last, so a changed plan does not hide other errors.
