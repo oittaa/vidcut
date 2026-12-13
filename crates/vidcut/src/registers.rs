@@ -168,6 +168,7 @@ pub fn paste_envelope(
             clips,
             from: None,
             copied: Some(reg.clips.clone()),
+            fps: Some(reg.fps),
             flags: attrs
                 .contains(&ClipAttribute::Flags)
                 .then(|| reg.flags.clone()),

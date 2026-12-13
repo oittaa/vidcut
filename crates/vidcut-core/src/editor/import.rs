@@ -7,11 +7,13 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, ClipAudio, Compound, Effects, Format, Generator, Kept, Marker, Marks, Media, MediaInfo,
-    Picture, Project, Transition,
+    Clip, ClipAudio, Compound, Effects, Format, Generator, GradeVersions, Kept, Marker, Marks,
+    Media, MediaInfo, Picture, Project, Transition,
 };
+use crate::ops::conform::{self, Rates};
 use crate::ops::{self};
-use crate::otio;
+use crate::otio::{self, ImportedClip};
+use crate::renumber::{self, Renumber as _};
 use crate::request::{ImportMode, OneOrMany};
 use crate::time::{Rational, TimeSpec, rescale};
 use crate::validate;
@@ -178,6 +180,100 @@ pub(super) fn exact_parts(exact: f64, den: i64) -> (i64, f64) {
     }
 }
 
+fn renumbered(p: &Project, c: &mut ImportedClip, file: Option<Rational>, r: Rates) {
+    let ImportedClip {
+        key: _,
+        id: _,
+        media_id: _,
+        track: _,
+        media: _,
+        name: _,
+        start: _,
+        duration: _,
+        source_in: _,
+        source_rest: _,
+        counted: _,
+        video: _,
+        enabled: _,
+        audio: _,
+        stream: _,
+        channels: _,
+        sound_channels: _,
+        sources: _,
+        gain_db: _,
+        gain_keys,
+        muted: _,
+        pan: _,
+        pan_on: _,
+        pan_keys,
+        equalizer: _,
+        dialogue_leveler: _,
+        compressor: _,
+        noise_reduction: _,
+        reverb: _,
+        audio_plugins: _,
+        voice_isolation: _,
+        fade_in,
+        fade_out,
+        elastic_wave: _,
+        link: _,
+        linked_at: _,
+        color_group: _,
+        versions,
+        takes,
+        remote_versions,
+        effects,
+        audio_effects,
+        generator,
+        title,
+        title_from: _,
+        adjustment: _,
+        picture,
+        compound: _,
+        speed,
+        retime: _,
+        color: _,
+        own_color: _,
+        layer: _,
+        markers: _,
+    } = c;
+    let by = r.on(file);
+    renumber::channel(gain_keys, None, &by);
+    renumber::channel(pan_keys, None, &by);
+    conform::fades([fade_in, fade_out], r);
+    for list in [effects, audio_effects] {
+        let mut e = Effects {
+            from: 0,
+            list: std::mem::take(list).into_iter().map(Kept::from).collect(),
+        };
+        e.stretch(by.ratio(0));
+        *list = e.list.into_iter().map(Kept::into_value).collect();
+    }
+    let local = versions.iter_mut().flat_map(GradeVersions::grades_mut);
+    let remote = (remote_versions.iter_mut()).filter_map(|v| v.grade.as_mut());
+    for g in local.chain(remote) {
+        g.renumber(&by);
+    }
+    if let Some(t) = takes {
+        conform::takes(p, t, r);
+    }
+    if let Some(reference) = generator {
+        otio::generators::scale_keys(reference, |f| r.frame(f), by.ratio(0));
+    }
+    if let Some(t) = title {
+        t.renumber(&by);
+    }
+    if let Some(picture) = picture {
+        picture.renumber(&by);
+        if file.is_none() {
+            picture.keep_rate(r.from, r.to);
+        }
+    }
+    if let Some(s) = speed {
+        conform::speed(s, r);
+    }
+}
+
 pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
     let pool: HashMap<&str, &Media> = p.media.iter().map(|m| (m.id.as_str(), m)).collect();
     let (from, to) = (t.fps, p.fps());
@@ -188,17 +284,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     };
     let ratio = to.as_f64() / from.as_f64();
     let scaled = from != to && !keep;
-    let retime = |list: &mut Vec<Value>| {
-        if scaled && !list.is_empty() {
-            let mut e = Effects {
-                from: 0,
-                list: std::mem::take(list).into_iter().map(Kept::from).collect(),
-            };
-            e.retime(|x| (x * ratio).round());
-            e.scale_handles(ratio);
-            *list = e.list.into_iter().map(Kept::into_value).collect();
-        }
-    };
+    let rates = Rates { from, to };
     for c in &mut t.clips {
         let m = match c.is_block() {
             true => None,
@@ -211,18 +297,20 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         };
         c.counted = otio::Counted::InItem;
         let (start, end) = (conv(c.start), conv(c.end()));
+        let source = c.source_in - tc.round() as i64;
+        let drift = c.linked_at.map(|at| conv(c.start - source - at));
         let plays = c.compound.is_some() || m.is_some_and(|m| !m.is_still());
         let paced = (keep && plays).then(|| faster(c.speed.as_ref(), ratio));
         let (was, now) = paced.as_ref().map_or((0, 0), |(_, was, now)| (*was, *now));
         let exact = ((c.source_in - was) as f64 + c.source_rest - tc) * ratio;
         let den = m.map_or(1, |m| to.over(m.rate(to)).den());
         (c.source_in, c.source_rest) = match (keep, paced.is_some(), den) {
-            (true, false, _) => (c.source_in - tc.round() as i64, 0.0),
+            (true, false, _) => (source, 0.0),
             (true, true, den) => {
                 let (whole, rest) = exact_parts(exact, den);
                 (whole + now, rest)
             }
-            (false, _, 1) => (conv(c.source_in - tc.round() as i64), 0.0),
+            (false, _, 1) => (conv(source), 0.0),
             (false, _, den) => on_grid(exact, den),
         };
         if let Some(ic) = c.compound.as_mut() {
@@ -235,44 +323,8 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         if let Some((speed, ..)) = paced {
             c.speed = (speed.scalar() != Some(1.0)).then_some(speed);
         }
-        retime(&mut c.effects);
-        retime(&mut c.audio_effects);
         if scaled {
-            c.gain_keys = crate::keyframes::scaled(&c.gain_keys, conv, ratio);
-            c.pan_keys = crate::keyframes::scaled(&c.pan_keys, conv, ratio);
-            for k in &mut c.markers {
-                k.at = conv(k.at);
-                k.duration = conv(k.duration).max(1);
-            }
-            if let Some(picture) = c.picture.as_mut() {
-                picture.scale_times(&conv, &|_| ratio);
-            }
-            for g in c
-                .versions
-                .iter_mut()
-                .flat_map(crate::model::GradeVersions::grades_mut)
-            {
-                g.map_key_frames(conv);
-            }
-            for g in c
-                .remote_versions
-                .iter_mut()
-                .filter_map(|v| v.grade.as_mut())
-            {
-                g.map_key_frames(conv);
-            }
-            if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
-                title.each_line(|line| {
-                    let mut picture = line.as_picture();
-                    picture.scale_times(&conv, &|_| ratio);
-                    line.move_handles(conv);
-                    line.take_picture(&picture);
-                });
-                crate::effect_keys::Keyed::scale_key_times(title, &conv, &|_| ratio);
-            }
-            if let Some(reference) = c.generator.as_mut() {
-                otio::generators::scale_keys(reference, conv, ratio);
-            }
+            renumbered(p, c, m.map(|m| m.rate(to)), rates);
         }
         for k in &mut c.markers {
             let shifted = k.at - tc.round() as i64;
@@ -282,6 +334,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             }
         }
         (c.start, c.duration) = (start, end - start);
+        c.linked_at = drift.map(|d| start - c.source_in - d);
     }
     for x in &mut t.transitions {
         (x.before, x.after) = (conv(x.before), conv(x.after));
@@ -293,6 +346,9 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         (k.at, k.duration) = (conv(k.at), conv(k.duration).max(1));
     }
     if scaled {
+        if let Some(g) = t.grade.as_mut() {
+            g.renumber(&rates);
+        }
         for track in &mut t.tracks {
             track.automation.retimed(conv);
         }

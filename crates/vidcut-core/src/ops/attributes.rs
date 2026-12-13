@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use crate::error::{Error, Result};
-use crate::keyframes::{PictureValue, plain_channel, scaled};
+use crate::keyframes::{PictureValue, plain_channel};
 use crate::model::{Clip, ClipRetime, Picture, Project, TrackClip};
 use crate::render::FileClock;
+use crate::renumber::{self, Stretched};
 use crate::request::{ClipAttribute, KeyTiming, PasteKeyTiming};
 
 use super::picture::takes;
@@ -131,21 +132,19 @@ pub fn picked_at_open(p: &Project, from: &[Clip]) -> Vec<ClipAttribute> {
         .collect()
 }
 
-fn opening(p: &Project, c: &Clip) -> i64 {
+pub(super) fn opening(p: &Project, c: &Clip) -> i64 {
     FileClock::of(p, c).frame(c.content_at(c.start))
 }
 
-fn timed(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> (impl Fn(i64) -> i64 + use<>, f64) {
-    let a = from.content_at(from.start);
-    let b = to.content_at(to.start);
-    let ratio = match timing {
-        PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
-        PasteKeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
-    };
-    (
-        move |f: i64| b + ((f - a) as f64 * ratio).round() as i64,
-        ratio,
-    )
+fn timed(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> Stretched {
+    Stretched {
+        from: from.content_at(from.start),
+        to: to.content_at(to.start),
+        ratio: match timing {
+            PasteKeyTiming::Maintain | PasteKeyTiming::None => 1.0,
+            PasteKeyTiming::Stretch => to.duration as f64 / from.duration.max(1) as f64,
+        },
+    }
 }
 
 fn baked_picture(p: &Project, from: &Clip) -> Picture {
@@ -184,19 +183,17 @@ fn put(
         return;
     };
     let from = (first, heard(from));
-    let (conv, ratio) = timed(from.0, to, timing);
     let moved = match timing {
         PasteKeyTiming::None => baked_picture(p, from.0),
         _ => {
             let mut m: Picture = from.0.picture.as_deref().cloned().unwrap_or_default();
-            m.scale_times(&conv, &|_| ratio);
+            m.renumber(&timed(from.0, to, timing));
             m
         }
     };
     let shows = takes(p, ti, to).is_ok();
     let made = shows && !to.generates();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
-    let comp_start = opening(p, to) - opening(p, from.0);
     for &attribute in attributes {
         if (picture_only(attribute) && !shows) || (made_only(attribute) && !made) {
             continue;
@@ -218,10 +215,14 @@ fn put(
                 }
             }
             (A::Composition, _) => {
-                picture.composition = moved.composition.clone().map(|mut c| {
-                    c.start += comp_start;
-                    c
-                })
+                picture.composition.clone_from(&moved.composition);
+                if to.media.is_empty() && picture.stabilization.is_none() {
+                    picture.rate = FileClock::of(p, from.0).rates.map(|[_, file]| file);
+                }
+                let by = opening(p, to) - opening(p, from.0);
+                if let Some(c) = to.picture.as_mut().and_then(|x| x.composition.as_mut()) {
+                    c.start += by;
+                }
             }
             (A::ClipColor, _) => {
                 to.color = if from.0.media.is_empty() {
@@ -239,7 +240,7 @@ fn put(
                 let Some(source) = from.1 else {
                     continue;
                 };
-                let (conv, ratio) = timed(source, to, timing);
+                let by = timed(source, to, timing);
                 let (Some(had), Some(sound)) = (&source.audio, to.audio.as_mut()) else {
                     continue;
                 };
@@ -251,7 +252,8 @@ fn put(
                             sound.gain_keys.clear();
                         } else {
                             sound.gain_db = had.gain_db;
-                            sound.gain_keys = scaled(&had.gain_keys, conv, ratio);
+                            sound.gain_keys.clone_from(&had.gain_keys);
+                            renumber::channel(&mut sound.gain_keys, None, &by);
                         }
                     }
                     A::AudioEffects => {

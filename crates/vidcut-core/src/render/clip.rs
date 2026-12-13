@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSpace, Tool, TrackKind,
 };
+use crate::ops::conform::{self, Rates};
 use crate::shared::Shared;
 use crate::time::Rational;
 
@@ -92,8 +93,9 @@ fn alone(
     alone.recent.clear();
     (alone.settings.width, alone.settings.height) = composition_size(p, &c);
     let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
-    if let Some(v) = own.filter(|_| clock.rates.is_some()) {
-        alone.settings.fps = v.fps;
+    let rates = clock.rates.and_then(|[from, to]| Rates::new(from, to));
+    if let Some(r) = rates.filter(|_| !c.adjustment) {
+        alone.settings.fps = own.map_or(r.to, |v| v.fps);
     }
     let length = frames.last - frames.first + 1;
     let owner = c
@@ -119,6 +121,7 @@ fn alone(
                     x.speed = None;
                 }
                 x.audio = None;
+                let rate = x.picture.as_ref().and_then(|p| p.rate);
                 x.picture = keep_composition
                     .then(|| x.picture.take())
                     .flatten()
@@ -129,16 +132,19 @@ fn alone(
                         }
                         Shared::new(Picture {
                             composition: Some(composition),
+                            rate: rate.filter(|_| c.adjustment),
                             ..Picture::default()
                         })
                     });
             },
         );
     }
-    let (from, to) = match c.adjustment {
-        true => (c.start, c.end()),
-        false => (0, length),
-    };
+    if let Some(r) = rates.filter(|_| c.adjustment) {
+        at_rate(p, &mut alone, r);
+    }
+    let (from, to) = alone
+        .clip(&c.id)
+        .map_or((0, length), |x| (x.start, x.end()));
     let mut plan = flatten(&alone, from, to)?;
     plan.audio.clear();
     plan.strips.clear();
@@ -211,7 +217,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
     let mut plan = flatten(&alone, a, b)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
-        g.map_key_frames(|f| r.frame(f));
+        g.renumber(&r);
     }
     plan.colors = timeline_colors(p);
     super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
@@ -226,7 +232,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     Ok(plan)
 }
 
-fn own_rates(p: &Project, c: &Clip) -> Option<(Option<crate::ops::conform::Rates>, bool)> {
+fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
     let m = p.media(&c.media).filter(|m| !m.is_still())?;
     let fields = m.info.video.as_ref()?.fields.is_some();
     let rate = m.rate(p.settings.fps);
@@ -234,14 +240,13 @@ fn own_rates(p: &Project, c: &Clip) -> Option<(Option<crate::ops::conform::Rates
         true => Rational::new(rate.num() * 2, rate.den()).ok()?,
         false => rate,
     };
-    Some((crate::ops::conform::Rates::new(p.fps(), rate), fields))
+    Some((Rates::new(p.fps(), rate), fields))
 }
 
-fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::conform::Rates) {
+fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: Rates) {
     let per = r.to.over(r.from);
     let x = c.source_in as f64 + c.phase;
     let lead = x - shown_frame(per, x) as f64 / per.as_f64();
-    alone.set_open_fps(r.to);
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
         t.clips().each(
@@ -253,8 +258,13 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: crate::ops::confor
                 }
             },
         );
-        crate::ops::conform::track(p, t, r);
     }
+    at_rate(p, alone, r);
+}
+
+fn at_rate(p: &Project, alone: &mut Project, r: Rates) {
+    alone.set_open_fps(r.to);
+    conform::played(p, &mut alone.tracks, Some(r));
 }
 
 pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Result<RenderPlan> {

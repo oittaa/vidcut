@@ -4,7 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::effect_keys::Keyed as _;
-use crate::model::{Clip, Media, Picture, Section};
+use crate::model::{Clip, Keyframe, Media, Picture, Section, Title};
+use crate::renumber::Renumber;
 use crate::time::Rational;
 
 /// How a picture piece walks its source (decision D48): frame `k` of it
@@ -275,11 +276,95 @@ impl Pace {
     }
 }
 
+#[derive(Clone, Copy)]
 struct PaceStep {
     at: i64,
     end: i64,
     source: i64,
     rate: f64,
+}
+
+struct Paced<'a> {
+    host: &'a Clip,
+    steps: Vec<PaceStep>,
+    moving: Vec<PaceStep>,
+    from: i64,
+    to: i64,
+}
+
+impl Paced<'_> {
+    fn past(&self, q: i64) -> usize {
+        self.moving.partition_point(|s| match s.rate > 0.0 {
+            true => s.source <= q,
+            false => s.source >= q,
+        })
+    }
+
+    fn section(&self, q: i64) -> PaceStep {
+        self.moving[self.past(q).saturating_sub(1)]
+    }
+}
+
+impl Renumber for Paced<'_> {
+    fn key(&self, frame: i64) -> i64 {
+        let q = self.from + frame;
+        if let Some(s) = self.steps.iter().find(|s| s.source == q) {
+            return self.to + s.at;
+        }
+        let s = self.section(q);
+        let at = if self.past(q) == 0 { 0 } else { s.at };
+        let t = at + ((q - s.source) as f64 / s.rate).round() as i64;
+        let last = self.moving[self.moving.len() - 1].end;
+        self.to
+            + match t > last {
+                true => t + self.host.duration - last,
+                false => t,
+            }
+    }
+
+    fn ratio(&self, frame: i64) -> f64 {
+        1.0 / self.section(self.from + frame).rate
+    }
+
+    fn seen(&self, frame: i64) -> f64 {
+        (self.host.source_at(self.host.start + frame - self.to) - self.from) as f64
+    }
+
+    fn time(&self, t: i64) -> i64 {
+        t
+    }
+
+    fn reach(&self, first: i64, last: i64) -> (i64, i64) {
+        let shows = |n: &i64| (first..=last).contains(&(self.seen(*n) as i64));
+        let mut shown = (self.to..self.to + self.host.duration).filter(shows);
+        match shown.next() {
+            Some(lo) => (lo, shown.next_back().unwrap_or(lo)),
+            None => (self.key(first), self.key(first)),
+        }
+    }
+}
+
+fn each_list(
+    y: &mut Clip,
+    picture: impl Fn(&mut Picture),
+    title: impl Fn(&mut Title),
+    sound: impl Fn(&mut Vec<Keyframe>),
+) {
+    if let Some(p) = y.picture.as_mut() {
+        picture(p);
+    }
+    if let Some(t) = y.title.as_mut().filter(|t| t.is_keyed()) {
+        t.each_line(|line| {
+            let mut lines = line.as_picture();
+            picture(&mut lines);
+            line.take_picture(&lines);
+        });
+        title(t);
+    }
+    if let Some(a) = y.audio.as_mut() {
+        sound(&mut a.gain_keys);
+        sound(&mut a.pan_keys);
+    }
 }
 
 pub(super) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
@@ -294,81 +379,42 @@ pub(super) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
             rate: pace.rate(a - c.start),
         })
         .collect();
-    let moving: Vec<&PaceStep> = steps.iter().filter(|s| s.rate != 0.0).collect();
-    let (Some(first), Some(last)) = (moving.first(), moving.last()) else {
+    let moving: Vec<PaceStep> = (steps.iter().copied()).filter(|s| s.rate != 0.0).collect();
+    if moving.is_empty() {
         let held = first_key as f64;
         y.picture = y.picture.take().map(|p| p.sampled(held).into());
         y.title = y.title.take().map(|t| t.sampled(held));
         return;
-    };
-    let forward = first.rate > 0.0;
-    let tail = c.duration - last.end;
-    let from = c.source_at(c.start + k0) - first_key;
-    let to = y.content_at(y.start) - k0;
-    let past = |q: i64| {
-        moving.partition_point(|s| {
-            if forward {
-                s.source <= q
-            } else {
-                s.source >= q
-            }
-        })
-    };
-    let section = |q: i64| moving[past(q).saturating_sub(1)];
-    let conv = |k: i64| {
-        let q = from + k;
-        if let Some(s) = steps.iter().find(|s| s.source == q) {
-            return to + s.at;
-        }
-        let s = section(q);
-        let at = if past(q) == 0 { 0 } else { s.at };
-        let t = at + ((q - s.source) as f64 / s.rate).round() as i64;
-        to + if t > last.end { t + tail } else { t }
-    };
-    let ratio = |k: i64| 1.0 / section(from + k).rate;
-    let splits: Vec<i64> = steps[1..].iter().map(|s| s.source - from).collect();
-    let holds: Vec<(i64, i64)> = steps
-        .iter()
-        .filter(|s| s.rate == 0.0)
-        .map(|s| (to + s.at, to + s.end))
-        .collect();
-    let pace_picture = |picture: &mut Picture| {
-        for &k in &splits {
-            picture.split_keys(k);
-        }
-        picture.scale_times(&conv, &ratio);
-        for &(at, until) in &holds {
-            picture.hold_keys(at, until);
-        }
-    };
-    if let Some(picture) = y.picture.as_mut() {
-        pace_picture(picture);
     }
-    if let Some(title) = y.title.as_mut().filter(|t| t.is_keyed()) {
-        title.each_line(|line| {
-            let mut picture = line.as_picture();
-            pace_picture(&mut picture);
-            line.move_handles(conv);
-            line.take_picture(&picture);
-        });
-        for &k in &splits {
-            title.split_keys(k);
-        }
-        title.scale_key_times(&conv, &ratio);
-        for &(at, until) in &holds {
-            title.hold_keys(at, until);
-        }
-    }
-    if let Some(a) = y.audio.as_mut() {
-        for keys in [&mut a.gain_keys, &mut a.pan_keys] {
-            for &k in &splits {
+    let by = Paced {
+        host: c,
+        moving,
+        from: c.source_at(c.start + k0) - first_key,
+        to: y.content_at(y.start) - k0,
+        steps,
+    };
+    for s in &by.steps[1..] {
+        let k = s.source - by.from;
+        each_list(
+            y,
+            |p| p.split_keys(k),
+            |t| t.split_keys(k),
+            |keys| {
                 crate::keyframes::split_inside(keys, k);
-            }
-            *keys = crate::keyframes::scaled_by(keys, conv, &ratio);
-            for &(at, until) in &holds {
+            },
+        );
+    }
+    y.renumber(&by);
+    for s in by.steps.iter().filter(|s| s.rate == 0.0) {
+        let (at, until) = (by.to + s.at, by.to + s.end);
+        each_list(
+            y,
+            |p| p.hold_keys(at, until),
+            |t| t.hold_keys(at, until),
+            |keys| {
                 crate::keyframes::hold(keys, at, until);
-            }
-        }
+            },
+        );
     }
 }
 

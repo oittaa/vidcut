@@ -3283,6 +3283,10 @@ pub enum Request {
         from: Option<ClipRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copied: Option<Vec<crate::model::TrackClip>>,
+        /// The frame rate that `copied` counts its frames at, as `edit.copy`
+        /// returns it. Default: the rate of the timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fps: Option<Rational>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         flags: Option<Vec<String>>,
         attributes: Vec<ClipAttribute>,

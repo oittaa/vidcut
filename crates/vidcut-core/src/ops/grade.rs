@@ -6,11 +6,12 @@ use crate::error::{Error, Result};
 use crate::model::Tracks;
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Ease, Effect,
-    EffectType, FULL_INTENSITY, Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow,
-    HslCurve, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming,
-    MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
+    EffectType, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve,
+    KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming, MatteTransform,
+    Picture, Project, Qualifier, SPLIT_OUTPUTS, SoftClip, WindowKind,
 };
 use crate::preferences::ColorPrefs;
+use crate::renumber::Moved;
 use crate::request::{
     CopiedNode, EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
     GroupGrade, PrinterColor,
@@ -2485,29 +2486,11 @@ fn values(d: &GradeNode, n: u32) -> Result<&Corrector> {
     }
 }
 
-fn shifted_keys(keys: &[GradeKey], by: i64) -> Vec<GradeKey> {
-    keys.iter()
-        .map(|k| GradeKey {
-            frame: k.frame + by,
-            ..k.clone()
-        })
-        .collect()
-}
-
-fn shifted_effect(effect: &Effect, by: i64) -> Effect {
-    let mut out = effect.clone();
-    for c in &mut out.keys {
-        for k in &mut c.keys {
-            k.frame += by;
-        }
-    }
-    out
-}
-
 pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
     let g = stored(p, of)?;
-    let d = g.node(n).ok_or_else(|| no_node(n))?;
-    let start = start_of(p, of)?;
+    let mut d = g.node(n).ok_or_else(|| no_node(n))?.clone();
+    let (values, animated) = (values(&d, n)?.clone(), d.is_animated());
+    d.renumber(&Moved(-start_of(p, of)?));
     let GradeNode {
         tool: _,
         inputs: _,
@@ -2528,38 +2511,18 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         shared,
     } = d;
     Ok(CopiedNode {
-        values: values(d, n)?.clone(),
-        keys: shifted_keys(keys, -start),
-        label: label.clone(),
-        on: *on,
-        animated: d.is_animated(),
-        key: *key,
-        key_input: *key_input,
-        qualifier: qualifier.clone(),
-        windows: shifted_windows(windows, -start),
-        effect: effect.as_ref().map(|e| shifted_effect(e, -start)),
-        shared: *shared,
+        values,
+        keys,
+        label,
+        on,
+        animated,
+        key,
+        key_input,
+        qualifier,
+        windows,
+        effect,
+        shared,
     })
-}
-
-pub(super) fn shift_tracks<'a>(windows: impl Iterator<Item = &'a mut GradeWindow>, by: i64) {
-    for w in windows {
-        if let Some(t) = w.track.as_mut() {
-            t.first += by;
-        }
-        for m in &mut w.moves {
-            m.frame += by;
-        }
-        for k in &mut w.keys {
-            k.frame += by;
-        }
-    }
-}
-
-fn shifted_windows(windows: &[GradeWindow], by: i64) -> Vec<GradeWindow> {
-    let mut out = windows.to_vec();
-    shift_tracks(out.iter_mut(), by);
-    out
 }
 
 pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Result<()> {
@@ -2567,20 +2530,21 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
         .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
         .map(|x| x.node.clone());
     for one in of {
-        let start = start_of(p, one)?;
+        let mut copied = copied.clone();
+        copied.renumber(&Moved(start_of(p, one)?));
         edited(p, one, |g| {
             let d = unlocked(g, n)?;
             values(d, n)?;
-            d.tool = GradeTool::Corrector(Box::new(copied.values.clone()));
-            d.keys = shifted_keys(&copied.keys, start);
-            d.label = copied.label.clone();
+            d.tool = GradeTool::Corrector(Box::new(copied.values));
+            d.keys = copied.keys;
+            d.label = copied.label;
             d.on = copied.on;
             d.animated = copied.animated;
             d.key = copied.key;
             d.key_input = copied.key_input;
-            d.qualifier = copied.qualifier.clone();
-            d.windows = shifted_windows(&copied.windows, start);
-            d.effect = copied.effect.as_ref().map(|e| shifted_effect(e, start));
+            d.qualifier = copied.qualifier;
+            d.windows = copied.windows;
+            d.effect = copied.effect;
             if let Some(part) = &part {
                 d.take_shared(part);
                 d.shared = copied.shared;

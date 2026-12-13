@@ -13,8 +13,8 @@ use super::expand::{
 use super::follow::attach_follows;
 use super::pace::{Pace, per_frame};
 use super::video::{
-    FileClock, Generated, Over, Placed, Ramp, Run, ShownTitle, Smooth, VideoPiece, found, image_of,
-    mattes_of, origin_of, push_video, raw_for, retime_of, upscale_of,
+    Generated, Over, Placed, Ramp, Run, ShownTitle, Smooth, VideoPiece, found, image_of, mattes_of,
+    origin_of, push_video, raw_for, retime_of, upscale_of,
 };
 
 enum Layer {
@@ -313,7 +313,6 @@ impl VideoPlan<'_> {
         let (path, origin) = origin_of(m);
         let mut placed = placed_of(c, nest, fills, crossed, x);
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
-            own.clock = FileClock::of(self.p, c);
             own.mapped = self.mapped(c, m);
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);

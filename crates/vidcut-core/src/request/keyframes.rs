@@ -226,7 +226,7 @@ pub enum KeyParam {
 }
 
 impl KeyParam {
-    pub const ALL: [KeyParam; 41] = [
+    pub const ALL: [KeyParam; 42] = [
         KeyParam::Volume,
         KeyParam::Pan,
         KeyParam::ZoomX,
@@ -242,6 +242,7 @@ impl KeyParam {
         KeyParam::CropTop,
         KeyParam::CropBottom,
         KeyParam::CropSoftness,
+        KeyParam::Distortion,
         KeyParam::Opacity,
         KeyParam::Speed,
         KeyParam::TextPosition,

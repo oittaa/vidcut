@@ -87,6 +87,7 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
             .transpose()?,
         stabilization,
         input_sizing,
+        rate: p.rate.filter(|_| p.counts_frames()),
         ..p.clone()
     };
     Ok((!out.is_usual()).then(|| Shared::new(out)))
@@ -2725,6 +2726,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             scaling: old.scaling,
             resize_filter: old.resize_filter,
             stabilization: old.stabilization,
+            rate: old.rate,
             input_sizing: old.input_sizing,
             follow: old.follow,
             ..Picture::default()

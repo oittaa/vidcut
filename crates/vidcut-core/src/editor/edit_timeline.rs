@@ -1147,6 +1147,7 @@ pub(super) fn try_edit(
                 clips,
                 from,
                 copied,
+                fps,
                 flags,
                 attributes,
                 keyframes,
@@ -1161,7 +1162,13 @@ pub(super) fn try_edit(
                             .filter_map(|x| p.clip(&x).cloned())
                             .collect()
                     }
-                    (None, Some(t)) => ops::attributes::source(t),
+                    (None, Some(t)) => {
+                        let mut clips = t.clone();
+                        if let Some(r) = fps.and_then(|f| ops::conform::Rates::new(f, p.fps())) {
+                            ops::conform::clips(p, &mut clips, r);
+                        }
+                        ops::attributes::source(&clips)
+                    }
                     (None, None) => return Err(Error::invalid("no clip is copied")),
                     (Some(_), Some(_)) => {
                         return Err(Error::usage("give `from` or `copied`, not both"));

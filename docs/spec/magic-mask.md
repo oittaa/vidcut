@@ -256,6 +256,8 @@
   - The viewer and the export always use the same maps:
     - A change before the node makes all the maps of the mask again from the new picture, the tracked maps too.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
+    - New subclip limits move the clicks, the tracks, the maps and the strokes with the content.
+    - In a timeline at another frame rate, each frame takes the map and the strokes of the picture that it shows.
     - The viewer makes the missing maps in the background. Until a map is made, the key leaves it out.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
     - An export and a render that make a picture first track the red frames again. This is one undo step, `grade.mask.retrack`.

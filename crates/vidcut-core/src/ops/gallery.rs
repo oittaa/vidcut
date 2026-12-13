@@ -10,6 +10,7 @@ use crate::model::{
     Album, AlbumKind, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory,
     PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource, TrackKind,
 };
+use crate::renumber::Moved;
 use crate::request::{GradeLevel, GroupGrade};
 
 use super::grade::{self, GradeOf};
@@ -644,40 +645,24 @@ fn held(d: &mut GradeNode, frame: i64) {
 }
 
 fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) {
-    match by {
-        Some(by) => g.visit_nodes_mut(&mut |d| {
-            grade::shift_tracks(d.windows.iter_mut(), by);
-        }),
-        None => {
-            g.visit_nodes_mut(&mut |d| {
-                for i in 0..d.windows.len() {
-                    d.fold_moves(i, from.at as f64);
-                    let w = &mut d.windows[i];
-                    w.track = w.track.as_ref().and_then(|t| t.held(from.at));
-                }
-            });
-        }
+    if let Some(by) = by {
+        g.renumber(&Moved(by));
+        g.visit_nodes_mut(&mut |d| {
+            let frames = d.key_frames();
+            if !frames.is_empty() && !(frames.iter()).any(|f| (to.first..=to.last).contains(f)) {
+                held(d, to.first);
+            }
+        });
+        return;
     }
     g.visit_nodes_mut(&mut |d| {
-        if d.key_frames().is_empty() {
-            return;
+        for i in 0..d.windows.len() {
+            d.fold_moves(i, from.at as f64);
+            let w = &mut d.windows[i];
+            w.track = w.track.as_ref().and_then(|t| t.held(from.at));
         }
-        let Some(by) = by else {
+        if !d.key_frames().is_empty() {
             held(d, from.at);
-            return;
-        };
-        for k in &mut d.keys {
-            k.frame += by;
-        }
-        if let Some(e) = &mut d.effect {
-            for c in &mut e.keys {
-                for k in &mut c.keys {
-                    k.frame += by;
-                }
-            }
-        }
-        if !(d.key_frames().iter()).any(|f| (to.first..=to.last).contains(f)) {
-            held(d, to.first);
         }
     });
 }

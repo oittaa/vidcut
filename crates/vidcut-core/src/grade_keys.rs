@@ -1304,14 +1304,6 @@ impl InputSizing {
             .map(|k| (k.frame, k.kind == GradeKeyKind::Dynamic))
             .collect()
     }
-
-    pub fn map_key_frames(&mut self, map: impl Fn(i64) -> i64) {
-        for k in &mut self.keys {
-            k.frame = map(k.frame);
-        }
-        self.keys.sort_by_key(|k| k.frame);
-        self.keys.dedup_by_key(|k| k.frame);
-    }
 }
 
 fn changed_key<K: Keyed>(keys: &[K], frame: i64) -> Option<usize> {
@@ -1823,56 +1815,5 @@ impl Grade {
         frames.sort_unstable();
         frames.dedup();
         frames
-    }
-
-    pub fn map_key_frames(&mut self, map: impl Fn(i64) -> i64) {
-        self.map_frames(&map);
-    }
-
-    fn map_frames(&mut self, map: &dyn Fn(i64) -> i64) {
-        for d in &mut self.nodes {
-            for k in &mut d.keys {
-                k.frame = map(k.frame);
-            }
-            d.keys.sort_by_key(|k| k.frame);
-            d.keys.dedup_by_key(|k| k.frame);
-            for w in &mut d.windows {
-                for k in &mut w.keys {
-                    k.frame = map(k.frame);
-                }
-                w.keys.sort_by_key(|k| k.frame);
-                w.keys.dedup_by_key(|k| k.frame);
-            }
-            if let Some(e) = &mut d.effect {
-                for c in &mut e.keys {
-                    if c.y.len() == c.keys.len() {
-                        let mut pairs: Vec<_> = (c.keys.drain(..).zip(c.y.drain(..)))
-                            .map(|(mut k, y)| {
-                                k.frame = map(k.frame);
-                                (k, y)
-                            })
-                            .collect();
-                        pairs.sort_by_key(|(k, _)| k.frame);
-                        pairs.dedup_by_key(|(k, _)| k.frame);
-                        for (k, y) in pairs {
-                            c.keys.push(k);
-                            c.y.push(y);
-                        }
-                    } else {
-                        for k in &mut c.keys {
-                            k.frame = map(k.frame);
-                        }
-                        c.keys.sort_by_key(|k| k.frame);
-                        c.keys.dedup_by_key(|k| k.frame);
-                    }
-                }
-            }
-            if let Some(inner) = d.tool.compound_mut() {
-                inner.map_frames(map);
-            }
-        }
-        for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
-            layer.map_frames(map);
-        }
     }
 }

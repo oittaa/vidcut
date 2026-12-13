@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, Cue, Effects, Generator, Marker, Marks, Project, TrackClip, TrackCue, TrackMut,
-    Transition,
+    Clip, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip, TrackCue,
+    TrackMut, Tracks, Transition,
 };
+use crate::render::source_frame;
+use crate::renumber::Renumber;
 use crate::time::{Rational, rescale};
 
 #[derive(Clone, Copy)]
@@ -21,8 +23,64 @@ impl Rates {
         rescale(f, self.from, self.to)
     }
 
-    fn ratio(self) -> f64 {
+    pub fn on(self, file: Option<Rational>) -> OnFile {
+        OnFile {
+            rates: self,
+            finer: file.is_some_and(|f| f.as_f64() > self.from.as_f64()),
+        }
+    }
+
+    fn scale(self) -> f64 {
         self.to.as_f64() / self.from.as_f64()
+    }
+
+    fn was(self, f: i64) -> f64 {
+        let per = self.from.over(self.to);
+        (f * per.num()) as f64 / per.den() as f64
+    }
+}
+
+impl Renumber for Rates {
+    fn key(&self, frame: i64) -> i64 {
+        self.frame(frame)
+    }
+
+    fn ratio(&self, _: i64) -> f64 {
+        self.scale()
+    }
+
+    fn seen(&self, frame: i64) -> f64 {
+        source_frame(self.was(frame)) as f64
+    }
+
+    fn time(&self, t: i64) -> i64 {
+        self.frame(t)
+    }
+}
+
+pub struct OnFile {
+    rates: Rates,
+    finer: bool,
+}
+
+impl Renumber for OnFile {
+    fn key(&self, frame: i64) -> i64 {
+        self.rates.key(frame)
+    }
+
+    fn ratio(&self, frame: i64) -> f64 {
+        self.rates.ratio(frame)
+    }
+
+    fn seen(&self, frame: i64) -> f64 {
+        match self.finer {
+            true => self.rates.was(frame),
+            false => self.rates.seen(frame),
+        }
+    }
+
+    fn time(&self, t: i64) -> i64 {
+        self.rates.time(t)
     }
 }
 
@@ -47,6 +105,15 @@ pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
     t.transitions.retain(|x| x.before > 0 || x.after > 0);
 }
 
+pub fn played(p: &Project, tracks: &mut Tracks, rates: Option<Rates>) {
+    tracks.each_clip(|c| c.versions.is_some(), |c| c.versions = None);
+    if let Some(r) = rates {
+        for ti in 0..tracks.len() {
+            track(p, tracks.track_mut(ti), r);
+        }
+    }
+}
+
 pub fn cues(list: &mut [TrackCue], r: Rates) {
     for c in list.iter_mut().map(|c| &mut c.cue) {
         cue(c, r);
@@ -59,9 +126,7 @@ pub fn cue(c: &mut Cue, r: Rates) {
     for w in &mut c.words {
         w.at = w.at.map(|a| r.frame(a));
     }
-    if let Some(picture) = c.picture.as_mut() {
-        picture.scale_times(&|f| r.frame(f), &|_| r.ratio());
-    }
+    c.renumber(&r);
 }
 
 pub fn marks(m: &mut Marks, r: Rates) {
@@ -75,79 +140,82 @@ pub fn marker(k: &mut Marker, r: Rates) {
 
 fn transition(x: &mut Transition, r: Rates) {
     (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-    crate::otio::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.ratio());
+    crate::otio::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.scale());
 }
 
-fn effects(e: &mut Effects, r: Rates) {
-    let ratio = r.ratio();
-    e.from = r.frame(e.from);
-    e.retime(|x| (x * ratio).round());
-    e.scale_handles(ratio);
+fn source(file: Option<Rational>, (at, phase): (i64, f64), r: Rates) -> (i64, f64) {
+    let exact = (at as f64 + phase) * r.scale();
+    match file
+        .map(|rate| r.to.over(rate))
+        .filter(|per| per.den() != 1)
+    {
+        Some(per) => {
+            let units = (exact * per.den() as f64).round() as i64;
+            (
+                units.div_euclid(per.den()),
+                units.rem_euclid(per.den()) as f64 / per.den() as f64,
+            )
+        }
+        None => (exact.round() as i64, 0.0),
+    }
+}
+
+pub fn speed(s: &mut Speed, r: Rates) {
+    let ratio = r.scale();
+    s.skip = r.frame(s.skip);
+    let sections: Vec<_> = (s.sections.iter())
+        .map(|x| Section {
+            at: r.frame(x.at),
+            from: x.from * ratio,
+            ease: x.ease.map(|[a, b]| [a * ratio, b * ratio]),
+            ..*x
+        })
+        .collect();
+    s.sections = sections.into();
+}
+
+pub fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>>, r: Rates) {
+    for f in list.into_iter().flatten() {
+        f.frames *= r.scale();
+    }
+}
+
+pub fn takes(p: &Project, t: &mut Takes, r: Rates) {
+    for s in t.list.iter_mut().filter_map(|x| x.source.as_mut()) {
+        let file = p.media(&s.media).map(|m| m.rate(p.settings.fps));
+        (s.source_in, s.phase) = source(file, (s.source_in, s.phase), r);
+        s.duration = r.frame(s.duration).max(1);
+    }
+    for f in [&mut t.length, &mut t.out, &mut t.shown] {
+        *f = r.frame(*f);
+    }
 }
 
 pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
-    let ratio = r.ratio();
     let conv = |f: i64| r.frame(f);
     let (was_start, was_end) = (c.start, c.end());
     let (start, end) = (conv(was_start), conv(was_end));
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
+    let file = p.media(&c.media).map(|m| m.rate(p.settings.fps));
+    c.renumber(&r.on(file));
+    if let (None, Some(picture)) = (file, c.picture.as_mut()) {
+        picture.keep_rate(r.from, r.to);
+    }
     if let Some(a) = c.audio.as_mut() {
-        a.gain_keys = crate::keyframes::scaled(&a.gain_keys, conv, ratio);
-        a.pan_keys = crate::keyframes::scaled(&a.pan_keys, conv, ratio);
-        if let Some(e) = a.effects.as_mut() {
-            effects(e, r);
-        }
+        fades([&mut a.fade_in, &mut a.fade_out], r);
     }
-    let exact = (c.source_in as f64 + c.phase) * ratio;
-    let per = (p.media(&c.media))
-        .map(|m| r.to.over(m.rate(p.settings.fps)))
-        .filter(|per| per.den() != 1);
-    match per {
-        Some(per) => {
-            let units = (exact * per.den() as f64).round() as i64;
-            c.source_in = units.div_euclid(per.den());
-            c.phase = units.rem_euclid(per.den()) as f64 / per.den() as f64;
-        }
-        None => (c.source_in, c.phase) = (exact.round() as i64, 0.0),
-    }
-    if let Some(e) = c.effects.as_mut() {
-        effects(e, r);
-    }
-    let shared = c.shares_grade();
-    if let Some(picture) = c.picture.as_mut() {
-        picture.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| ratio));
-    }
-    for g in c.kept_grades_mut() {
-        g.map_key_frames(conv);
-    }
-    if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
-        title.each_line(|line| {
-            let mut picture = line.as_picture();
-            picture.scale_times(&conv, &|_| ratio);
-            line.move_handles(conv);
-            line.take_picture(&picture);
-        });
-        crate::effect_keys::Keyed::scale_key_times(title, &conv, &|_| ratio);
-    }
-    if let Some(Generator::FourColorGradient(g)) = c.generator.as_mut() {
-        for axis in [crate::generators::Axis::X, crate::generators::Axis::Y] {
-            let keys = g.keys_mut(axis);
-            *keys = crate::keyframes::scaled(keys, conv, ratio);
-        }
-    }
+    (c.source_in, c.phase) = source(file, (c.source_in, c.phase), r);
     if let Some(s) = c.speed.as_mut() {
-        s.skip = conv(s.skip);
-        let sections: Vec<_> = (s.sections.iter())
-            .map(|x| crate::model::Section {
-                at: conv(x.at),
-                from: x.from * ratio,
-                ease: x.ease.map(|[a, b]| [a * ratio, b * ratio]),
-                ..*x
-            })
-            .collect();
-        s.sections = sections.into();
+        speed(s, r);
     }
     (c.start, c.duration) = (start, end - start);
+    if let Some(t) = c.takes.as_mut() {
+        let untrimmed = t.shown == was_end - was_start;
+        takes(p, t, r);
+        if untrimmed {
+            t.shown = c.duration;
+        }
+    }
     for k in &mut c.markers {
         let marker_end = conv(k.at + k.duration.max(1));
         k.at = conv(k.at);

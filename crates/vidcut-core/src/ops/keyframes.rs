@@ -2113,7 +2113,7 @@ mod tests {
         let mut new = old.clone();
         new.source_in = 30;
         let mut e = effect(&f);
-        e.retime_keys(&old, &new);
+        e.renumber(&crate::renumber::Moved::between(&old, &new));
         assert_eq!(e.keys_of(EffectValue::Strength)[0].frame, 40);
     }
 

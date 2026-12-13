@@ -2314,12 +2314,13 @@ impl Live {
                     return Err(Error::usage("the clipboard is empty"));
                 }
             }
-            Request::ClipPasteAttributes { from, copied, .. }
-                if from.is_none() && copied.is_none() =>
-            {
+            Request::ClipPasteAttributes {
+                from, copied, fps, ..
+            } if from.is_none() && copied.is_none() => {
                 if self.clipboard.is_empty() {
                     return Err(Error::usage("the clipboard has no clip"));
                 }
+                *fps = fps.or(self.clipboard_fps);
                 *copied = Some(self.clipboard.clone());
             }
             Request::GalleryApply {

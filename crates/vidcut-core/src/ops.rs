@@ -83,6 +83,7 @@ use crate::model::{
     Project, Sharpness, Speed, Subclip, Title, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
 use crate::otio::effects::{self, cut};
+use crate::renumber::{Moved, Stretched};
 use crate::request::KeyTiming;
 use follow::{Before, Edit};
 use tails::{Later, gaps_across, tails_across, trim_tails};
@@ -3344,36 +3345,13 @@ pub(super) fn stretch_clip_keys(p: &mut Project, old: &Clip, id: &str) -> Result
     if cur.duration == old.duration && cur.start == old.start {
         return Ok(());
     }
-    let mut new = cur.clone();
-    let r = new.duration as f64 / old.duration.max(1) as f64;
-    let conv = |k: i64| {
-        let t_old = cur.key_time(k);
-        let t_new = cur.start as f64 + (t_old - old.start as f64) * r;
-        cur.key_at(t_new).round() as i64
+    let to = cur.content_at(cur.start);
+    let by = Stretched {
+        from: to + old.start - cur.start,
+        to,
+        ratio: cur.duration as f64 / old.duration.max(1) as f64,
     };
-    let keys = new.audio.as_ref().map(|a| {
-        (
-            crate::keyframes::scaled(&a.gain_keys, conv, r),
-            crate::keyframes::scaled(&a.pan_keys, conv, r),
-        )
-    });
-    if let (Some(a), Some((gain, pan))) = (new.audio.as_mut(), keys) {
-        a.gain_keys = gain;
-        a.pan_keys = pan;
-    }
-    if new.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
-        let shared = new.shares_grade();
-        let mut pic = new.picture.take().expect("keyed");
-        pic.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| r));
-        new.picture = Some(pic);
-    }
-    if let Some(mut v) = new.versions.take() {
-        for g in v.grades_mut() {
-            g.map_key_frames(conv);
-        }
-        new.versions = Some(v);
-    }
-    *p.tracks.clip_mut(ti, ci) = new;
+    p.tracks.clip_mut(ti, ci).renumber(&by);
     Ok(())
 }
 
@@ -3420,28 +3398,7 @@ fn fitting(p: &Project, c: &Clip, n: &Clip, want: i64, how: &str) -> Result<i64>
 
 fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Result<i64> {
     let lo = fitting(p, c, &n, want, how)?;
-    let keys = n.audio.as_ref().map(|a| {
-        (
-            crate::keyframes::retimed(&a.gain_keys, c, &n),
-            crate::keyframes::retimed(&a.pan_keys, c, &n),
-        )
-    });
-    if let (Some(a), Some((gain, pan))) = (n.audio.as_mut(), keys) {
-        a.gain_keys = gain;
-        a.pan_keys = pan;
-    }
-    if n.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
-        let shared = n.shares_grade();
-        let mut pic = n.picture.take().expect("keyed");
-        pic.keeping_grade(shared, |pic| pic.retimed_to(c, &n));
-        n.picture = Some(pic);
-    }
-    if let Some(mut v) = n.versions.take() {
-        for g in v.grades_mut() {
-            g.map_key_frames(|f| n.key_at(c.key_time(f)).round() as i64);
-        }
-        n.versions = Some(v);
-    }
+    n.renumber(&Moved::between(c, &n));
     let (ti, ci) = locate(p, &c.id)?;
     *p.tracks.clip_mut(ti, ci) = n;
     Ok(lo)
@@ -4455,33 +4412,8 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if let Some(m) = steady.and_then(|s| s.made.as_mut()) {
         m.first += file_by;
     }
-    if c.speed.is_some() {
-        return;
-    }
-    keys_by(c, by);
-}
-
-fn keys_by(c: &mut Clip, by: i64) {
-    let shared = c.shares_grade();
-    if let Some(picture) = c.picture.as_mut() {
-        picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
-    }
-    for g in c.kept_grades_mut() {
-        g.map_key_frames(|f| f + by);
-    }
-    if let Some(e) = c.effects.as_mut() {
-        e.from += by;
-    }
-    if let Some(a) = c.audio.as_mut() {
-        for k in &mut a.gain_keys {
-            k.frame += by;
-        }
-        for k in &mut a.pan_keys {
-            k.frame += by;
-        }
-        if let Some(e) = a.effects.as_mut() {
-            e.from += by;
-        }
+    if c.speed.is_none() {
+        c.renumber(&Moved(by));
     }
 }
 
@@ -4587,7 +4519,7 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
         .iter_mut()
         .filter_map(|v| v.grade.as_mut())
     {
-        g.map_key_frames(|f| f + moved);
+        g.renumber(&Moved(moved));
     }
     for (x, y) in &mut m.left_out {
         *x += by;

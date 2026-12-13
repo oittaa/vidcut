@@ -606,6 +606,7 @@ impl FileClock {
         let file = p
             .media(&c.media)
             .map(|m| m.rate(p.settings.fps))
+            .or_else(|| c.picture.as_ref()?.rate)
             .filter(|f| f.num() > 0 && *f != fps);
         Self {
             pace: c.pace(),

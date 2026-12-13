@@ -193,6 +193,13 @@ pub struct Picture {
     /// values with no correction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilization: Option<Stabilization>,
+    /// The frame rate that its composition, its stabilization and the mattes
+    /// of its grade count their frames at, on a compound clip or an
+    /// adjustment clip that came from a timeline of another rate. A clip of
+    /// a file counts the frames of the file. Left out at the rate of the
+    /// timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<Rational>,
     /// The Input Sizing of the Color page: a transform of the picture
     /// after its transform and its stabilization, before its effects and
     /// its grade. Left out at the usual values with no keyframes.

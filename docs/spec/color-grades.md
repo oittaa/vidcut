@@ -94,6 +94,7 @@
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
   - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.
+  - Into a timeline at another frame rate, the keyframes and the tracks go by time. `fps` gives the rate that the `copied` clips count at. A register keeps the rate of its clip.
   - A composition keeps its keyframes at their distance from the start with Maintain Timing and Stretch to Fit.
   - A clip takes only what it can have. A clip with no sound takes no volume, and a clip with no source takes no speed.
   - A clip on a track of more than 2 channels takes no Reverb.
