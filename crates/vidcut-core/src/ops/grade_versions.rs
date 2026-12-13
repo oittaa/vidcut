@@ -787,6 +787,10 @@ pub fn imported(
     v
 }
 
+pub(super) fn kept(p: &Project, c: &mut Clip) {
+    c.versions = (c.versions.take()).map(|v| imported(p, &c.media, v, live(c)));
+}
+
 pub fn stores_filled(p: &mut Project) {
     let mut used: Vec<String> = Vec::new();
     each_set(p, |tracks| {

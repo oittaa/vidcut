@@ -1073,6 +1073,6 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         json!({"clips": [host_c], "speed": -1.0, "at": "0f"}),
     );
     let (sr, firstr, lenr, mr_a, mr_b) = inspect(f.editor.project());
-    assert_eq!((sr, firstr, lenr), (vec![38, 37, 36, 35, 34], 29, 10));
+    assert_eq!((sr, firstr, lenr), (vec![39, 38, 37, 36, 35], 30, 10));
     assert_ne!(mr_a, mr_b);
 }

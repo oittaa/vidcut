@@ -7,6 +7,7 @@ use super::gesture::Ctx;
 use super::gesture::Drag;
 use super::gesture::Gesture;
 use super::gesture::HELD_FRAME;
+use super::gesture::LeastStart;
 use super::gesture::Preview;
 use super::gesture::swipe;
 use crate::gui::compound::NewCompound;
@@ -247,17 +248,21 @@ impl Workspace {
                     edge,
                 },
                 Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
-                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide {
-                    clips: if self.snap.selection.clips.contains(&clip) {
+                Hit::Clip(clip) if tool == Some(EditTool::Trim) => {
+                    let clips = if self.snap.selection.clips.contains(&clip) {
                         if !self.snap.selection.ranges.is_empty() {
                             self.send("selection.set", json!({ "ranges": [] }));
                         }
                         self.snap.selection.clips.to_vec()
                     } else {
                         vec![clip.clone()]
-                    },
-                    clip,
-                },
+                    };
+                    Gesture::Slide {
+                        room: ops::slide_room(p, &clips, !self.linked_selection()),
+                        clip,
+                        clips,
+                    }
+                }
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         if !self.snap.selection.ranges.is_empty() {
@@ -278,12 +283,18 @@ impl Workspace {
                         .filter_map(|c| p.any_clip(c))
                         .map(|c| c.duration)
                         .sum();
+                    let gap = self.effects_page.page == Page::Edit;
+                    let least = match self.linked_selection() {
+                        true => LeastStart::of(p, &clips, start, gap),
+                        false => LeastStart::default(),
+                    };
                     Gesture::Move {
                         clips,
                         from: track,
                         grab: scale.frame(press.x),
                         start,
                         len,
+                        least,
                     }
                 }
                 Hit::Empty if upper => Gesture::Scrub {

@@ -322,6 +322,7 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     let ripple = takes.ripple;
     let by = new.source_in - c.source_in;
     new.put(&mut c);
+    super::grade_versions::kept(p, &mut c);
     if !c.video {
         c.audio = sound_of(p, &c, c.audio.clone());
     }
