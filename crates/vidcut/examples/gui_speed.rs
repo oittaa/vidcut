@@ -48,7 +48,7 @@ const CLOSE: f64 = 4.0;
 const MIDDLE: f64 = 0.3;
 const OUT: f64 = 0.01;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
     Zoom,
     Move,
@@ -56,6 +56,7 @@ enum Act {
     MoveAll,
 }
 
+#[derive(Debug)]
 struct Step {
     name: &'static str,
     page: &'static str,
@@ -168,7 +169,7 @@ fn call(live: &Handle, method: &str, params: Value) -> Result<Value> {
         .map_err(|e| anyhow!("{method}: {}", e.message))
 }
 
-fn make(project: &Path) -> Result<()> {
+fn make(project: &Path) -> Result<String> {
     let files: Vec<PathBuf> = FILES.iter().map(media).collect();
     let (live, session) = live::start(live::Config {
         project: Some(project.to_path_buf()),
@@ -211,10 +212,10 @@ fn make(project: &Path) -> Result<()> {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
     }
     Store::replace(project, &p).map_err(|e| anyhow!(e.message))?;
-    let made: usize = p.tracks.iter().map(|t| t.clips.len()).sum();
+    let made: usize = p.tracks.iter().map(|t| t.every_clip().count()).sum();
     anyhow::ensure!(made == CLIPS, "{made} clips were made, not {CLIPS}");
     say(&mix::parts(&p));
-    Ok(())
+    mix::checksum(&p)
 }
 
 fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
@@ -445,9 +446,6 @@ impl Driven {
                 return give_up(ctx, "the timeline did not move");
             }
             self.over = true;
-            if step.act == Act::Play {
-                self.send(vec![("player.pause", json!({}))], None);
-            }
             return Stage::Next;
         }
         let next = LOOKS.get(self.looks);
@@ -499,8 +497,8 @@ impl Driven {
         let size = self.screen.size() * self.scale;
         say(&format!("{}, {}", system::BUILD, system::version()));
         say(&format!(
-            "{} clips, screen {} x {} pixels, scale {}",
-            self.clips, size.x, size.y, self.scale
+            "{CLIPS} clips, screen {} x {} pixels, scale {}",
+            size.x, size.y, self.scale
         ));
         say(&format!(
             "{:<32}{:>7}{:>13}{:>13}{:>13}{:>10}{:>15}",
@@ -516,7 +514,7 @@ impl Driven {
 
     fn prepare(&self) {
         let step = &STEPS[self.at];
-        let mut calls = Vec::new();
+        let mut calls = vec![("player.pause", json!({}))];
         if self.at == 0 {
             calls.push(("gui.layout.load", json!({ "name": LAYOUT })));
             calls.push(("player.mute", json!({ "mute": true })));
@@ -712,7 +710,7 @@ fn media((folder, file): &(&str, &str)) -> PathBuf {
     root.join("media").join(folder).join(file)
 }
 
-fn part(name: &str) -> Result<()> {
+fn part(name: &str) -> Result<String> {
     let mut again = std::process::Command::new(std::env::current_exe()?);
     again.arg(name);
     for (name, folder) in FOLDERS {
@@ -724,10 +722,10 @@ fn part(name: &str) -> Result<()> {
         ended.success() && done().exists(),
         "the test stopped early, so it gives no result"
     );
-    Ok(())
+    Ok(std::fs::read_to_string(done())?)
 }
 
-fn fresh() -> Result<()> {
+fn fresh() -> Result<String> {
     if FILES.iter().any(|f| !media(f).exists()) {
         let names = FILES.map(|(folder, _)| folder).join(" ");
         anyhow::bail!("get the videos first: scripts/fetch-test-media.sh {names}");
@@ -739,18 +737,20 @@ fn fresh() -> Result<()> {
         }
         std::fs::create_dir_all(&folder)?;
     }
-    part("make")
+    let made = part("make")?;
+    say(&format!("checksum of the project: {made}"));
+    Ok(made)
 }
 
 fn all() -> Result<()> {
-    fresh()?;
+    let seen = format!("{} {STEPS:?}", fresh()?);
     let filled = own().join("cache").join("gui-speed-filled");
-    let first = !filled.exists();
+    let first = std::fs::read_to_string(&filled).ok().as_deref() != Some(&seen);
     let moves: f64 = STEPS.iter().map(|s| s.seconds).sum();
     let waits = (OPENING + SETTLE * 2 * STEPS.len() as u32).as_secs_f64();
     if first {
         say(&format!(
-            "First run: vidcut opens two times. The first time fills the cache, about {:.0} seconds.",
+            "New project: vidcut opens two times. The first time fills the cache, about {:.0} seconds.",
             moves / FILL_PACE + waits
         ));
     }
@@ -762,9 +762,10 @@ fn all() -> Result<()> {
     if first {
         std::fs::create_dir_all(own().join("cache"))?;
         part("fill")?;
-        std::fs::write(&filled, "")?;
+        std::fs::write(&filled, seen)?;
     }
-    part("count")
+    part("count")?;
+    Ok(())
 }
 
 fn run(counts: bool) -> Result<()> {
@@ -808,16 +809,14 @@ fn main() -> Result<()> {
         [] => all(),
         ["edits"] => {
             fresh()?;
-            part("time-edits")
+            part("time-edits")?;
+            Ok(())
         }
         ["time-edits"] => {
             edits::time(&project())?;
             Ok(std::fs::write(done(), "")?)
         }
-        ["make"] => {
-            make(&project())?;
-            Ok(std::fs::write(done(), "")?)
-        }
+        ["make"] => Ok(std::fs::write(done(), make(&project())?)?),
         ["fill"] => run(false),
         ["count"] => run(true),
         _ => anyhow::bail!("gui_speed takes no arguments, or `edits`"),

@@ -1,8 +1,9 @@
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut::env::AvEnv;
+use vidcut_core::fingerprint;
 use vidcut_core::model::{Project, TrackKind};
 use vidcut_core::{Editor, Envelope, History};
 
@@ -12,9 +13,12 @@ pub const TITLES: usize = 900;
 const COMPOUNDS: usize = 40;
 const MARKERS: usize = 300;
 const SUBTITLES: usize = 2000;
+const CLOCK: [&str; 2] = ["edited", "grade_modified"];
 
 struct Seen {
     id: String,
+    track: String,
+    media: String,
     start: i64,
     duration: i64,
 }
@@ -26,11 +30,11 @@ struct Mix {
 }
 
 impl Mix {
-    fn run(&mut self, method: &str, params: Value) -> Result<()> {
+    fn run(&mut self, method: &str, params: Value) -> Result<Value> {
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
         self.editor
             .apply(Envelope::new(request), &self.env, None)
-            .map(|_| ())
+            .map(|done| done.result)
             .map_err(|e| anyhow!("{method}: {}", e.message))
     }
 
@@ -38,17 +42,20 @@ impl Mix {
         let commands: Vec<Value> = (commands.into_iter())
             .map(|(method, params)| json!({ "method": method, "params": params }))
             .collect();
-        self.run("apply", json!({ "commands": commands }))
+        self.run("apply", json!({ "commands": commands }))?;
+        Ok(())
     }
 
     fn some(&mut self, kind: TrackKind, percent: u64) -> Vec<Seen> {
         let tracks = self.editor.project().tracks.iter();
         let clips: Vec<Seen> = tracks
             .filter(|t| t.kind == kind)
-            .flat_map(|t| t.clips)
-            .filter(|c| c.compound.is_none())
-            .map(|c| Seen {
+            .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
+            .filter(|(_, c)| c.compound.is_none())
+            .map(|(t, c)| Seen {
                 id: c.id.clone(),
+                track: t.id.clone(),
+                media: c.media.clone(),
                 start: c.start,
                 duration: c.duration,
             })
@@ -150,8 +157,76 @@ impl Mix {
         }
         let clips = self.ids(Video, 1);
         self.run("clip.set", json!({ "clips": clips, "enabled": false }))?;
+        self.effects()?;
+        self.shared_grades()?;
+        self.layers()?;
         self.markers()?;
-        self.texts()
+        self.texts()?;
+        self.second_timeline()
+    }
+
+    fn effects(&mut self) -> Result<()> {
+        for (percent, kind) in [(3, "vignette"), (2, "gaussian_blur")] {
+            let clips = self.ids(TrackKind::Video, percent);
+            self.run("effects.add", json!({ "clips": clips, "kind": kind }))?;
+        }
+        let clips = self.ids(TrackKind::Audio, 4);
+        let bands = json!([{ "band": 2, "on": true, "gain": 4.0 }]);
+        let equalizer = json!({ "on": true, "bands": bands });
+        self.run(
+            "clip.set",
+            json!({ "clips": clips, "equalizer": equalizer }),
+        )?;
+        Ok(())
+    }
+
+    fn shared_grades(&mut self) -> Result<()> {
+        for (name, look) in [
+            ("Day", json!({ "temp": 200.0 })),
+            ("Night", json!({ "contrast": 1.2 })),
+            ("Studio", json!({ "saturation": 40.0 })),
+        ] {
+            let clips = self.ids(TrackKind::Video, 3);
+            self.run("color_group.add", json!({ "clips": clips, "name": name }))?;
+            let mut params = look;
+            params["clips"] = json!([clips[0]]);
+            params["group"] = json!("post");
+            self.run("grade.set", params)?;
+        }
+        let clips = self.ids(TrackKind::Video, 1);
+        let (first, others) = clips
+            .split_first()
+            .context("no clips on the video tracks")?;
+        let made = self.run("grade.share", json!({ "clip": first, "node": 1 }))?;
+        let copies = others.iter().map(|clip| {
+            let params = json!({ "clip": clip, "node": 1, "shared": made["shared"] });
+            ("grade.shared.add", params)
+        });
+        self.batch(copies.collect())
+    }
+
+    fn layers(&mut self) -> Result<()> {
+        let clips = self.some(TrackKind::Audio, 1).into_iter();
+        let sounds = clips.map(|c| {
+            let params = json!({
+                "media": c.media,
+                "range": "100f..160f",
+                "at": c.start + c.duration / 2,
+                "track": c.track,
+                "audio_only": true,
+                "layered": true,
+                "use_marks": false,
+            });
+            ("edit.overwrite", params)
+        });
+        self.batch(sounds.collect())
+    }
+
+    fn second_timeline(&mut self) -> Result<()> {
+        let open = self.editor.project().timelines[0].id.clone();
+        self.run("timeline.duplicate", json!({}))?;
+        self.run("timeline.open", json!({ "timeline": open }))?;
+        Ok(())
     }
 
     fn markers(&mut self) -> Result<()> {
@@ -181,7 +256,7 @@ impl Mix {
         let (videos, clips) = tracks.fold((0, 0), |(v, n), t| {
             (
                 v + usize::from(t.kind == TrackKind::Video),
-                n + t.clips.len(),
+                n + t.every_clip().count(),
             )
         });
         let titles = CLIPS.saturating_sub(clips);
@@ -214,25 +289,50 @@ pub fn dressed(p: Project, path: &Path) -> Result<Project> {
     Ok(mix.editor.project().clone())
 }
 
+pub fn checksum(p: &Project) -> Result<String> {
+    fn settle(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                map.retain(|k, _| !CLOCK.contains(&k.as_str()));
+                map.values_mut().for_each(settle);
+            }
+            Value::Array(all) => all.iter_mut().for_each(settle),
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(p)?;
+    if let Value::Object(map) = &mut v {
+        map.remove("media");
+    }
+    settle(&mut v);
+    Ok(fingerprint::short_digest(&serde_json::to_vec(&v)?))
+}
+
 pub fn parts(p: &Project) -> String {
-    let clips = || p.tracks.iter().flat_map(|t| t.clips.iter());
+    let clips = || p.tracks.iter().flat_map(|t| t.every_clip());
     let transitions: usize = p.tracks.iter().map(|t| t.transitions.len()).sum();
     let count = |of: &dyn Fn(&vidcut_core::model::Clip) -> bool| clips().filter(|c| of(c)).count();
     let sound = |of: &dyn Fn(&vidcut_core::model::ClipAudio) -> bool| {
         count(&|c| c.audio.as_ref().is_some_and(of))
     };
     format!(
-        "{} clips: {transitions} transitions, {} with a changed picture, {} titles, {} with a \
-         speed, {} compound clips, {} sounds with a fade, {} with volume keyframes; {} markers, \
-         {} subtitles",
+        "{} clips: {transitions} transitions, {} with a changed picture, {} with effects, {} in a \
+         color group, {} titles, {} with a speed, {} compound clips; {} sounds with a fade, {} \
+         with volume keyframes, {} with an equalizer, {} on a layer; {} markers, {} subtitles, {} \
+         timelines",
         clips().count(),
         count(&|c| c.picture.is_some()),
+        count(&|c| c.picture.as_ref().is_some_and(|x| !x.effects.is_empty())),
+        count(&|c| c.color_group.is_some()),
         count(&|c| c.title.is_some()),
-        count(&|c| c.speed.is_some()),
-        count(&|c| c.compound.is_some()),
+        count(&|c| c.video && c.speed.is_some()),
+        count(&|c| c.video && c.compound.is_some()),
         sound(&|a| a.fade_in.is_some() || a.fade_out.is_some()),
         sound(&|a| !a.gain_keys.is_empty()),
+        sound(&|a| a.equalizer.is_some()),
+        clips().count() - p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
         p.markers.len() + clips().map(|c| c.markers.len()).sum::<usize>(),
         p.subtitles.iter().map(|t| t.cues.len()).sum::<usize>(),
+        p.timelines.len(),
     )
 }
