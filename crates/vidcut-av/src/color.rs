@@ -259,6 +259,14 @@ pub(crate) fn is_rgb(p: format::Pixel) -> bool {
         .is_some_and(|d| unsafe { (*d.as_ptr()).flags } & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0)
 }
 
+pub(crate) fn is_gray(p: format::Pixel) -> bool {
+    p.descriptor().is_some_and(|d| {
+        // SAFETY: FFmpeg's static descriptor of the format.
+        let d = unsafe { &*d.as_ptr() };
+        (1..=2).contains(&d.nb_components) && d.flags & ffi::AV_PIX_FMT_FLAG_PAL as u64 == 0
+    })
+}
+
 fn is_deep_rgb(p: format::Pixel) -> bool {
     p.descriptor().is_some_and(|d| {
         // SAFETY: FFmpeg's static descriptor of the format.
@@ -548,7 +556,8 @@ impl Source {
             gamma26,
             matrix,
             full_range: range == ffi::AVColorRange::AVCOL_RANGE_JPEG
-                || matches!(pixel, Px::YUVJ420P | Px::YUVJ422P | Px::YUVJ444P),
+                || matches!(pixel, Px::YUVJ420P | Px::YUVJ422P | Px::YUVJ444P)
+                || is_gray(pixel) && range != ffi::AVColorRange::AVCOL_RANGE_MPEG,
             rgb: is_rgb(pixel),
         }
     }
