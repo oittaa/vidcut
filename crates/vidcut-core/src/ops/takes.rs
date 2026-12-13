@@ -88,7 +88,7 @@ fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio>
     }
 }
 
-fn streamed(p: &Project, x: &Clip) -> Result<()> {
+pub(super) fn streamed(p: &Project, x: &Clip) -> Result<()> {
     let (Some(a), Some(m)) = (&x.audio, p.media(&x.media)) else {
         return Ok(());
     };
@@ -449,7 +449,7 @@ pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
     }
 }
 
-pub fn problem(p: &Project, c: &Clip) -> Option<String> {
+pub(crate) fn list_problem(c: &Clip) -> Option<String> {
     let takes = c.takes.as_ref()?;
     if !(1..=takes.list.len()).contains(&takes.current) {
         return Some(format!(
@@ -467,15 +467,19 @@ pub fn problem(p: &Project, c: &Clip) -> Option<String> {
                 return Some(format!("{}: take {n} is in use and has frames", c.id));
             }
             (None, false) => return Some(format!("{}: take {n} has no frames", c.id)),
-            (Some(s), false) => {
-                if let Err(e) = fits(p, c, s) {
-                    return Some(format!("{}: take {n}: {e}", c.id));
-                }
-            }
-            (None, true) => {}
+            (Some(_), false) | (None, true) => {}
         }
     }
     None
+}
+
+pub fn problem(p: &Project, c: &Clip) -> Option<String> {
+    list_problem(c).or_else(|| {
+        let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
+        let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));
+        (sources.map(|(n, s)| (n, fits(p, c, s))))
+            .find_map(|(n, r)| Some(format!("{}: take {n}: {}", c.id, r.err()?)))
+    })
 }
 
 pub fn kept(p: &mut Project, warnings: &mut Vec<String>) {

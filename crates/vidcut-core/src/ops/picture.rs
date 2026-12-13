@@ -3058,9 +3058,7 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
             c.id
         ));
     }
-    checked(picture)
-        .err()
-        .map(|e| format!("{}: {}", c.id, e.message))
+    None
 }
 
 #[cfg(test)]

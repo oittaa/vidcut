@@ -66,8 +66,8 @@ pub struct Clip {
     pub picture: Option<Shared<Picture>>,
     /// The id of a compound clip definition in [`Project::compounds`], or of
     /// a timeline (`t<N>`) for a nested timeline. It is a block with no
-    /// media and no audio of its own. On an audio track it stands for the
-    /// sound of what it holds (`video` false).
+    /// media. On an audio track it stands for the sound of what it holds:
+    /// `video` is false, and `audio` holds the gain, pan and fades.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
     /// Its speed, when not 100% forward: one speed, or sections between
@@ -1100,6 +1100,16 @@ impl Speed {
 
     pub fn freezes(speed: f64) -> bool {
         (0.0..*Self::RANGE.start()).contains(&speed)
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        if self.sections.is_empty() {
+            return Some("its speed has no section".into());
+        }
+        if self.sections.windows(2).any(|w| w[0].at > w[1].at) {
+            return Some("the sections of its speed are out of order".into());
+        }
+        None
     }
 
     pub fn percent(speed: f64) -> f64 {

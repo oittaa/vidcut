@@ -1133,9 +1133,6 @@ pub(crate) fn restore_copied(
         if remap.contains_key(&k.id) {
             continue;
         }
-        if k.sequence_id.trim().is_empty() {
-            return Err(Error::invalid("compound clip sequence_id is empty"));
-        }
         let existing = p
             .compound(&k.id)
             .filter(|e| e.sequence_id == k.sequence_id)
@@ -1143,24 +1140,6 @@ pub(crate) fn restore_copied(
         if let Some(e) = existing {
             remap.insert(k.id.clone(), e.id.clone());
             continue;
-        }
-        if k.id.is_empty() {
-            return Err(Error::invalid("compound clip id is empty"));
-        }
-        if k.drop_frame && !k.fps.has_drop_frame() {
-            return Err(Error::invalid(format!(
-                "compound {} counts drop-frame at {}",
-                k.id, k.fps
-            )));
-        }
-        if k.start_tc < 0 {
-            return Err(Error::invalid("compound clip starts before 00:00:00:00"));
-        }
-        if k.frames < 0 {
-            return Err(Error::invalid(format!(
-                "compound {} has negative length {}",
-                k.id, k.frames
-            )));
         }
         let new_id = p.alloc_compound_id();
         let mut copy = k.clone();
