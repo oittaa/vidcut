@@ -828,7 +828,7 @@
   - vidcut: each edit of the speed works on the picture and its linked clips as one piece.
     - The linked clips take the speed of the picture. Thus the sound of a J/L cut stays in sync.
     - A linked title or still takes no speed, and it keeps its length. A later clip that moves over its end cuts it.
-    - With ripple, a title or a still on Track 1 that is linked only to sound gets the new length of that sound. Thus the later clips stay in sync.
+    - With ripple, a title or a still on Track 1 that is linked only to sound leads the edit. It keeps its start, and its length changes in step with the sound. Thus the later clips stay in sync.
     - With ripple, an edge of the sound keeps its distance in source frames to the edge of the picture.
     - With ripple, the sound is cut at the clips next to it on its track. With no room between them, it goes whole to the next free track.
     - The sound is also cut at frame 0 and at the ends of its media.

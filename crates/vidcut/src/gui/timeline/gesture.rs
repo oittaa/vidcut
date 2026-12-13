@@ -850,12 +850,12 @@ impl Drag {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
-        let stretch = Stretch::of(ctx.project, id, edge, ctx.alone).ok();
+        let how = effective_ripple(ctx.project, how, self.ripple_flipped);
+        let ripple = how.rippling(ctx.project, id);
+        let stretch = Stretch::of(ctx.project, id, edge, (ctx.alone, ripple)).ok();
         let Some(stretch) = stretch.filter(|_| paced(ctx.project, c)) else {
             return Preview::default();
         };
-        let how = effective_ripple(ctx.project, how, self.ripple_flipped);
-        let ripple = how.rippling(ctx.project, id);
         let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
         let mut raw_target = match edge {
             Edge::Head if !ripple => raw.max(0),

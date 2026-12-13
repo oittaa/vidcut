@@ -1,6 +1,7 @@
 use super::keyframes::{Pick, picked_as};
 use super::repace::{
-    backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, speed_leads, voiced,
+    anchor, backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, speed_leads,
+    voiced,
 };
 use super::{
     Edge, Refit, change_speed, check_source, linked, locate, plain_speed_edit, split_clip,
@@ -743,31 +744,38 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
 
 pub struct Stretch {
     pub lead: Clip,
+    anchor: String,
     hold: i64,
     at: i64,
 }
 
 impl Stretch {
-    pub fn of(p: &Project, id: &str, edge: Edge, alone: bool) -> Result<Self> {
+    pub fn of(p: &Project, id: &str, edge: Edge, (alone, ripples): (bool, bool)) -> Result<Self> {
         let c = clip_of(p, id)?;
         let lead = match alone {
             true => c.clone(),
             false => clip_of(p, &speed_leads(p, std::slice::from_ref(&c.id))[0])?,
         };
+        let anchor = anchor(p, &lead, ripples && !alone).clone();
         let (hold, at) = match edge {
-            Edge::Head => (lead.end(), c.start),
-            Edge::Tail => (lead.start, c.end()),
+            Edge::Head => (anchor.end(), c.start),
+            Edge::Tail => (anchor.start, c.end()),
         };
         let reaches = match edge {
             Edge::Head => at < hold,
             Edge::Tail => at > hold,
         };
         match reaches {
-            true => Ok(Self { lead, hold, at }),
+            true => Ok(Self {
+                lead,
+                anchor: anchor.id,
+                hold,
+                at,
+            }),
             false => Err(Error::invalid(format!(
                 "this edge of {id} is past the other end of {}, its linked clip: \
                  stretch {} or turn Linked Selection off",
-                lead.id, lead.id
+                anchor.id, anchor.id
             ))),
         }
     }
@@ -791,15 +799,15 @@ pub fn rate_stretch(
     fit: Refit,
     timing: KeyTiming,
 ) -> Result<()> {
-    let stretch = Stretch::of(p, id, edge, false)?;
+    let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
+    let stretch = Stretch::of(p, id, edge, (false, ripples))?;
     for id in linked::with_ties(p, &[id.to_string()]) {
         let (ti, ci) = locate(p, &id)?;
         let t = p.tracks.at(ti);
-        if t.locked && paced(p, t.clips.at(ci)) {
+        if t.locked && (id == stretch.anchor || paced(p, t.clips.at(ci))) {
             return Err(Error::invalid(format!("{} is locked", t.id)));
         }
     }
-    let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
     let length = stretch.length(to);
     let c = stretch.lead;
     let (grip, d) = match edge {

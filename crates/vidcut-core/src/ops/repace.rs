@@ -22,12 +22,15 @@ pub(super) fn repace(
             _ => edges(&old, new, c),
         };
         let mut forms = forms(p, (&old, new), range, &keys, &how)?;
-        if let [lead, rest @ ..] = forms.as_mut_slice()
-            && let Some(c) = rest.iter_mut().find(|c| c.id == id)
+        if id != old.id
+            && let Some(at) = forms.iter().position(|c| c.id == id)
         {
-            let (start, end) = range(lead, c);
-            c.move_head(start - c.start);
-            c.duration = end - start;
+            let (start, end) = range(&forms[0], &forms[at]);
+            let by = forms[at].start - start;
+            forms[at].duration = end - start;
+            for c in forms.iter_mut().filter(|c| paced(p, c)) {
+                c.start += by;
+            }
         }
         Ok(forms)
     };
@@ -48,18 +51,11 @@ pub(super) fn repace(
             own,
         }))
     };
-    let mut heads = speed_leads(p, ids);
-    if matches!(fit, Refit::Ripple | Refit::RippleAcross) {
-        let main = p.tracks.at(main_index(p));
-        for head in &mut heads {
-            if p.clip(head).is_some_and(|c| !c.video)
-                && let Some(id) = p.tied(head).into_iter().find(|id| main.clip(id).is_some())
-            {
-                *head = id;
-            }
-        }
-    }
-    let groups = by_end(p, &heads)?;
+    let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
+    let leads = speed_leads(p, ids);
+    let anchors = leads.iter().filter_map(|id| p.clip(id));
+    let anchors: Vec<_> = anchors.map(|c| anchor(p, c, ripples).id.clone()).collect();
+    let groups = by_end(p, &anchors)?;
     match fit {
         Refit::Keep | Refit::Overwrite => {
             for id in groups.iter().flatten() {
@@ -91,6 +87,15 @@ fn speed_lead(p: &Project, id: &str) -> Option<Clip> {
     let ties = linked::with_ties(p, &[id.to_string()]);
     let mut all = ties.iter().filter_map(|id| p.clip(id));
     Some(all.find(|c| paced(p, c)).unwrap_or(own).clone())
+}
+
+pub(super) fn anchor<'a>(p: &'a Project, lead: &'a Clip, ripples: bool) -> &'a Clip {
+    let main = p.tracks.at(main_index(p));
+    let ties = match ripples && !lead.video {
+        true => p.tied(&lead.id),
+        false => Vec::new(),
+    };
+    ties.iter().find_map(|id| main.clip(id)).unwrap_or(lead)
 }
 
 pub(super) fn speed_leads(p: &Project, ids: &[String]) -> Vec<String> {
