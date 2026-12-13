@@ -20,7 +20,7 @@ use super::board::{self, How, Item, Keyed, Kind, Of, Pen, Place, Spot, Spread, S
 use super::details::{Detail, Placed, is_keyed};
 use super::geometry::{
     ALL, Bands, Rows, Scale, TrackRect, chosen_on, elastic, handle_point, heard_on, in_band,
-    key_point, layer_row, sound_of, volume_level,
+    key_point, layer_row, sound_band, sound_of, volume_level,
 };
 use super::gesture::{Preview, Target};
 use crate::gui::theme;
@@ -346,7 +346,7 @@ pub fn ruler(
 }
 
 const LEAST_DETAIL: f64 = 12.0;
-const LEAST_STRIP: f64 = 3.0;
+const LEAST_NARROW: f64 = 3.0;
 const CUT_LEAST: f32 = 4.0;
 
 type CutsFrom = (u64, Transitions);
@@ -433,6 +433,7 @@ pub fn track(
             let laid = drawn.lay(stage, seen);
             drawn.pictures(stage, &laid);
             drawn.keys(stage, list);
+            drawn.chosen(stage.clips_in(list, (a, b)));
             drawn.details(stage, &laid);
             stage.outlines(spread, t, list, how);
         }
@@ -459,6 +460,7 @@ pub fn track(
     let laid = drawn.lay(stage, seen);
     drawn.pictures(stage, &laid);
     drawn.keys(stage, t.clips);
+    drawn.chosen(stage.clips_in(t.clips, (a, b)));
     drawn.details(stage, &laid);
     stage.outlines(spread, t, t.clips, how);
     if !t.transitions.is_empty() && rect.height() >= CUT_LEAST {
@@ -494,6 +496,7 @@ pub fn track(
             shown.pictures(stage, laid);
         }
         drawn.part_keys(stage);
+        drawn.chosen(stage.parts_in(t, (a, b)).iter().map(|[_, part]| part));
         for (shown, laid) in &laid {
             shown.details(stage, laid);
         }
@@ -513,7 +516,7 @@ pub fn track(
 
 fn least(scale: &Scale, look: Look) -> i32 {
     let strips = look.speed_keyframes || look.clip_view == ClipView::ColorStrip;
-    let least = if strips { LEAST_STRIP } else { LEAST_DETAIL };
+    let least = if strips { LEAST_NARROW } else { LEAST_DETAIL };
     (least / scale.ppf).ceil() as i32
 }
 
@@ -736,21 +739,49 @@ impl<'a> Drawn<'a> {
         });
     }
 
-    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
-        let (rect, scale) = (self.tr.rect, self.scale);
+    fn chosen<'b>(&self, places: impl IntoIterator<Item = &'b Place>) {
+        let (keys, scale) = (self.assets.keys, self.scale);
+        if !self.look.volume || keys.is_empty() {
+            return;
+        }
+        let least = (LEAST_NARROW / scale.ppf).ceil() as i32;
+        for x in places.into_iter().filter(|x| x.end - x.start >= least) {
+            let keyed = |c: &&Clip| c.audio.as_ref().is_some_and(|a| a.is_keyed());
+            let Some(c) = self.p.tracks.numbered(x.clip()).filter(keyed) else {
+                continue;
+            };
+            let Some(band) = sound_band(&self.room(c), scale, c) else {
+                continue;
+            };
+            let [left, right] = [x.start, x.end].map(|at| scale.xf(i64::from(at)));
+            let shown = Rect::from_x_y_ranges(left..=right, band.y_range()).expand(1.0);
+            let shown = shown.intersect(self.tr.rect);
+            let painter = (self.painter).with_clip_rect(shown.intersect(self.painter.clip_rect()));
+            chosen_keys(&painter, band, scale, c, keys);
+        }
+    }
+
+    fn room(&self, c: &Clip) -> TrackRect {
+        let rect = self.tr.rect;
         let heard = || c.audio.is_some() || self.heard && sound_of(self.p, c).is_some();
         let sound_only = self.assets.trims_sound(c) && heard();
         let audio_top = match sound_only {
             true => rect.top(),
             false => self.tr.audio_top,
         };
+        TrackRect { rect, audio_top }
+    }
+
+    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
+        let (tr, scale) = (self.room(c), self.scale);
+        let TrackRect { rect, audio_top } = tr;
         let x0 = scale.xf(c.start);
         let x1 = scale.xf(c.end()).max(x0 + 1.0);
         let seen = Rect::from_x_y_ranges((x0 - 1.0)..=(x1 + 1.0), rect.y_range());
         Laid {
             c,
             detail: self.detail(stage, no, c),
-            tr: TrackRect { rect, audio_top },
+            tr,
             video: Rect::from_x_y_ranges(x0..=x1, rect.top()..=audio_top - 1.0),
             own: self.painter.clip_rect().intersect(rect).intersect(seen),
         }
@@ -819,13 +850,7 @@ fn key_items<'a>(
     clip.into_iter().chain(keys)
 }
 
-pub fn chosen_keys(
-    painter: &Painter,
-    band: Rect,
-    scale: &Scale,
-    c: &Clip,
-    chosen: &[(String, i64)],
-) {
+fn chosen_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(String, i64)]) {
     let Some(a) = c.audio.as_ref().filter(|a| a.is_keyed()) else {
         return;
     };

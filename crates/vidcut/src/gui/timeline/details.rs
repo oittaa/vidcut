@@ -10,7 +10,7 @@ use super::geometry::{
     FADE_HANDLE, KEY_GRAB, Scale, TrackRect, VOLUME_BAND, elastic_close, elastic_strip,
     fade_handle, fade_point, sound_band, speed_keyframes, speed_labels, speed_strip,
 };
-use super::paint::{Assets, Look, chosen_keys, ink_on, marker_color};
+use super::paint::{Assets, Look, ink_on, marker_color};
 use crate::gui::theme;
 
 const NAME: Font = Font::plain(11.0);
@@ -214,10 +214,6 @@ impl Detail {
         let own = tr.rect.intersect(audio.expand(1.0));
         let own = own.intersect(at.painter.clip_rect());
         let muted = c.audio.as_ref().is_some_and(|x| x.muted) || at.silent;
-        if look.volume && at.locked.is_some() && !assets.keys.is_empty() {
-            let painter = at.painter.with_clip_rect(own);
-            chosen_keys(&painter, audio, scale, c, assets.keys);
-        }
         let near = assets.fading == Some(c.id.as_str())
             || (assets.pointer).is_some_and(|q| audio.expand(KEY_GRAB).contains(q));
         if look.fades && near && at.locked == Some(false) && audio.height() >= VOLUME_BAND {

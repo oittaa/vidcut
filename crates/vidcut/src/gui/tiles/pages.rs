@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use eframe::egui::{Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureId, pos2};
 use eframe::egui::{TextureOptions, vec2};
@@ -19,8 +20,7 @@ pub struct Picture {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
-    pub page: usize,
-    made: u64,
+    page: u64,
     from: [u16; 2],
     size: [u16; 2],
 }
@@ -37,12 +37,11 @@ struct Page {
     shelves: Vec<Shelf>,
     held: Vec<TileKey>,
     used: Cell<u64>,
-    made: u64,
 }
 
 #[derive(Default)]
 pub struct Pages {
-    pages: Vec<Page>,
+    pages: BTreeMap<u64, Page>,
     made: u64,
 }
 
@@ -59,7 +58,7 @@ impl Picture {
 }
 
 impl Page {
-    fn new(ctx: &Context, side: [usize; 2], made: u64) -> Self {
+    fn new(ctx: &Context, side: [usize; 2]) -> Self {
         let empty = ColorImage::filled(side, Color32::TRANSPARENT);
         Self {
             texture: ctx.load_texture("thumbnails", empty, TextureOptions::LINEAR),
@@ -67,7 +66,6 @@ impl Page {
             shelves: Vec::new(),
             held: Vec::new(),
             used: Cell::new(0),
-            made,
         }
     }
 
@@ -117,17 +115,35 @@ impl Pages {
         }
         let size = [image.width, image.height].map(|v| v as usize + 2);
         let (page, at, gone) = self.place(ctx, size, clock);
-        let held = &mut self.pages[page];
+        let held = self.pages.get_mut(&page)?;
         held.used.set(clock);
         held.held.push(key.clone());
         (held.texture).set_partial(at, edged(image, size), TextureOptions::LINEAR);
         let spot = Spot {
             page,
-            made: held.made,
             from: at.map(|v| v as u16 + 1),
             size: [image.width as u16, image.height as u16],
         };
         Some((spot, gone))
+    }
+
+    fn oldest(&self, clock: u64, fits: impl Fn(&Page) -> bool) -> Option<u64> {
+        let resting = |p: &Page| p.used.get() + 1 < clock;
+        (self.pages.iter())
+            .filter(|(_, p)| resting(p) && fits(p))
+            .min_by_key(|(_, p)| p.used.get())
+            .map(|(&made, _)| made)
+    }
+
+    pub fn shrink(&mut self, clock: u64) -> Vec<TileKey> {
+        let mut gone = Vec::new();
+        while self.pages.len() > MOST
+            && let Some(made) = self.oldest(clock, |_| true)
+            && let Some(page) = self.pages.remove(&made)
+        {
+            gone.extend(page.held);
+        }
+        gone
     }
 
     fn place(
@@ -135,37 +151,28 @@ impl Pages {
         ctx: &Context,
         size: [usize; 2],
         clock: u64,
-    ) -> (usize, [usize; 2], Vec<TileKey>) {
-        for (i, page) in self.pages.iter_mut().enumerate() {
+    ) -> (u64, [usize; 2], Vec<TileKey>) {
+        for (&made, page) in &mut self.pages {
             if let Some(at) = page.room(size) {
-                return (i, at, Vec::new());
+                return (made, at, Vec::new());
             }
         }
-        self.made += 1;
-        let resting = |p: &Page| p.used.get() + 1 < clock;
         let fits = |p: &Page| size[0] <= p.side[0] && size[1] <= p.side[1];
-        let oldest = (self.pages.iter().enumerate())
-            .filter(|(_, p)| resting(p) && fits(p))
-            .min_by_key(|(_, p)| p.used.get())
-            .map(|(i, _)| i)
-            .filter(|_| self.pages.len() >= MOST);
-        let Some(i) = oldest else {
-            let side = size.map(|v| v.max(SIDE));
-            let mut page = Page::new(ctx, side, self.made);
-            let at = page.room(size).expect("made to hold it");
-            self.pages.push(page);
-            return (self.pages.len() - 1, at, Vec::new());
+        let oldest = (self.oldest(clock, fits)).filter(|_| self.pages.len() >= MOST);
+        let mut page = match oldest.and_then(|made| self.pages.remove(&made)) {
+            Some(page) => page,
+            None => Page::new(ctx, size.map(|v| v.max(SIDE))),
         };
-        let page = &mut self.pages[i];
-        page.made = self.made;
         page.shelves.clear();
         let gone = std::mem::take(&mut page.held);
         let at = page.room(size).expect("an empty page holds it");
-        (i, at, gone)
+        self.made += 1;
+        self.pages.insert(self.made, page);
+        (self.made, at, gone)
     }
 
     pub fn show(&self, spot: Spot, clock: u64) -> Picture {
-        let page = &self.pages[spot.page];
+        let page = &self.pages[&spot.page];
         page.used.set(clock);
         Picture {
             texture: page.texture.id(),
@@ -176,13 +183,13 @@ impl Pages {
     }
 
     pub fn holds(&self, spot: Spot) -> bool {
-        self.pages[spot.page].made == spot.made
+        self.pages.contains_key(&spot.page)
     }
 
     pub fn use_again(&self, spots: &[Spot], clock: u64) -> bool {
         let held = spots.iter().all(|&s| self.holds(s));
         if held {
-            (spots.iter()).for_each(|s| self.pages[s.page].used.set(clock));
+            (spots.iter()).for_each(|s| self.pages[&s.page].used.set(clock));
         }
         held
     }

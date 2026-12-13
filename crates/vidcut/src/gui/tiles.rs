@@ -321,6 +321,8 @@ impl Tiles {
                 }
             }
         }
+        let gone = self.pages.shrink(self.clock);
+        self.drop_tiles(&gone);
         while let Ok((key, epoch, image)) = self.results.try_recv() {
             if self.epochs.get(&key.media).copied().unwrap_or(0) != epoch {
                 continue;
@@ -414,10 +416,7 @@ impl Tiles {
     }
 
     fn show(&self, spot: Spot) -> Picture {
-        let mut shown = self.shown.borrow_mut();
-        if shown.last() != Some(&spot) {
-            shown.push(spot);
-        }
+        self.shown.borrow_mut().push(spot);
         self.pages.show(spot, self.clock)
     }
 
@@ -436,7 +435,9 @@ impl Tiles {
     }
 
     pub fn shown_after(&self, first: usize) -> Vec<Spot> {
-        self.shown.borrow().iter().skip(first).copied().collect()
+        let mut spots: Vec<Spot> = self.shown.borrow().iter().skip(first).copied().collect();
+        spots.dedup();
+        spots
     }
 
     pub fn show_again(&self, spots: &[Spot]) -> bool {

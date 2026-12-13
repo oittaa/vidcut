@@ -14,7 +14,7 @@ use super::{EditSel, Side, TrackRef};
 use crate::gui::export::Ask;
 use crate::gui::shortcuts::Fired;
 use crate::gui::shuttle::Jkl;
-use crate::gui::timeline::geometry::{Rows, Scale, TrackRect};
+use crate::gui::timeline::geometry::{Bands, Rows, Scale, TrackRect};
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::{Audition, MAX_SPEED, PlayerId};
 
@@ -292,6 +292,12 @@ impl SilenceDialog {
             .fold(c.end(), i64::min);
         Some((lo, hi))
     }
+}
+
+struct StripesFrom {
+    version: u64,
+    stripes: SharedVec<Stripe>,
+    bands: Bands,
 }
 
 fn stripe_row<'a>(p: &'a Project, rows: &'a Rows, s: &Stripe) -> Option<&'a str> {
@@ -1043,12 +1049,19 @@ impl Workspace {
                 continue;
             };
             let version = stage.version();
-            let same = |was: &(u64, SharedVec<Stripe>)| {
-                was.0 == version && SharedVec::ptr_eq(&was.1, &d.stripes)
+            let same = |was: &StripesFrom| {
+                was.version == version
+                    && SharedVec::ptr_eq(&was.stripes, &d.stripes)
+                    && was.bands == rows.bands
             };
             let of = Of::Silence(t.clips.order().row());
             stage.items(spot(painter, &row.rect, scale), of, same, || {
-                ((version, d.stripes.clone()), on_row(&row.track))
+                let from = StripesFrom {
+                    version,
+                    stripes: d.stripes.clone(),
+                    bands: rows.bands.clone(),
+                };
+                (from, on_row(&row.track))
             });
         }
         if let Some((held, edge)) = d.held

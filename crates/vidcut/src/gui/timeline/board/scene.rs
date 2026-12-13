@@ -155,7 +155,8 @@ struct Seen {
     media: MediaPool,
     missing: Arc<HashSet<String>>,
     transcribed: Arc<HashSet<String>>,
-    compounds: [SharedVec<Compound>; 2],
+    compounds: SharedVec<Compound>,
+    nested: Vec<(String, String)>,
     waveforms: Arc<HashMap<String, Arc<Waveform>>>,
     fps: Rational,
 }
@@ -373,8 +374,9 @@ impl Scene {
             || (self.seen.as_ref()).is_some_and(|s| !Arc::ptr_eq(&s.waveforms, shown.waveforms));
         let told = (self.seen.as_ref()).is_none_or(|s| {
             !Arc::ptr_eq(&s.transcribed, shown.transcribed)
-                || !SharedVec::ptr_eq(&s.compounds[0], &p.compounds)
-                || !SharedVec::ptr_eq(&s.compounds[1], &p.nested)
+                || !SharedVec::ptr_eq(&s.compounds, &p.compounds)
+                || !(s.nested.iter().map(|(id, name)| (id, name)))
+                    .eq(p.nested.iter().map(|k| (&k.id, &k.name)))
         });
         if told || fresh {
             self.details.clear();
@@ -388,7 +390,10 @@ impl Scene {
                 media: p.media.clone(),
                 missing: shown.missing.clone(),
                 transcribed: shown.transcribed.clone(),
-                compounds: [p.compounds.clone(), p.nested.clone()],
+                compounds: p.compounds.clone(),
+                nested: (p.nested.iter())
+                    .map(|k| (k.id.clone(), k.name.clone()))
+                    .collect(),
                 waveforms: shown.waveforms.clone(),
                 fps: p.fps(),
             };
