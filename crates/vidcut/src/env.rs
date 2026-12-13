@@ -239,7 +239,6 @@ static PICKS: Mutex<Lru<PickKey, Vec<[f64; 3]>, PICKS_KEPT>> = Mutex::new(Lru::n
 const VOICE_SIGS_KEPT: usize = 32;
 type VoiceSigs = std::collections::BTreeMap<u32, vidcut_core::voices::Signature>;
 static VOICE_SIGS: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>> = Mutex::new(Lru::new());
-pub(crate) static VOICES_LOCK: Mutex<()> = Mutex::new(());
 
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -1232,7 +1231,6 @@ impl Env for AvEnv {
     }
 
     fn known_voices(&self) -> Result<vidcut_core::voices::Library> {
-        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         vidcut_core::voices::read(&vidcut_core::voices::path())
     }
 
@@ -1245,13 +1243,10 @@ impl Env for AvEnv {
         model: &str,
         dry_run: bool,
     ) -> Result<(vidcut_core::voices::KnownVoice, bool, PathBuf)> {
-        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let path = vidcut_core::voices::path();
-        let mut lib = vidcut_core::voices::read(&path)?;
-        let (saved, created) = lib.enroll(voice, name, color, sample, model)?;
-        if !dry_run {
-            vidcut_core::voices::write(&path, &lib)?;
-        }
+        let (saved, created) = vidcut_core::voices::change(&path, dry_run, |lib| {
+            lib.enroll(voice, name, color, sample, model)
+        })?;
         Ok((saved, created, path))
     }
 

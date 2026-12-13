@@ -334,9 +334,6 @@ pub fn run_with(
             answer(json!({ "deleted": name.trim(), "path": path }))
         }
         Request::VoicesList {} => {
-            let _guard = crate::env::VOICES_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
             let path = vidcut_core::voices::path();
             let lib = vidcut_core::voices::read(&path)?;
             let list: Vec<Value> = lib
@@ -355,30 +352,19 @@ pub fn run_with(
                         .unwrap_or_default(),
                 )),
             };
-            let _guard = crate::env::VOICES_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
             let path = vidcut_core::voices::path();
-            let mut lib = vidcut_core::voices::read(&path)?;
-            let updated = lib.rename(voice, name.as_deref(), color_patch)?;
-            if !envelope.dry_run {
-                vidcut_core::voices::write(&path, &lib)?;
-            }
+            let updated = vidcut_core::voices::change(&path, envelope.dry_run, |lib| {
+                lib.rename(voice, name.as_deref(), color_patch)
+            })?;
             answer(json!({
                 "voice": vidcut_core::editor::known_voice_json(&updated),
                 "path": path,
             }))
         }
         Request::VoicesRemove { voice } => {
-            let _guard = crate::env::VOICES_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
             let path = vidcut_core::voices::path();
-            let mut lib = vidcut_core::voices::read(&path)?;
-            let removed = lib.remove(voice)?;
-            if !envelope.dry_run {
-                vidcut_core::voices::write(&path, &lib)?;
-            }
+            let removed =
+                vidcut_core::voices::change(&path, envelope.dry_run, |lib| lib.remove(voice))?;
             answer(json!({
                 "removed": vidcut_core::editor::known_voice_json(&removed),
                 "path": path,
@@ -807,6 +793,11 @@ pub fn run_with(
                 Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
                 }
+                Request::Apply { ref commands, .. }
+                    if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
+                {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+                }
                 _ => {}
             }
             if envelope.request.is_mutation() {
@@ -941,7 +932,7 @@ fn work_first(
     hooks: &mut Hooks<'_>,
     thread: &str,
 ) -> Result<()> {
-    let mut copy = store.load_project()?;
+    let copy = store.load_project()?;
     let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
     let cancel = hooks.cancel.clone();
     std::thread::scope(|scope| {
@@ -950,7 +941,7 @@ fn work_first(
             let _report = vidcut_av::progress::Guard::set(Box::new(move |out: &Path, p| {
                 let _ = tx.send((out.to_path_buf(), p));
             }));
-            copy.apply(envelope.clone(), env, None).map(drop)
+            copy.prepare(envelope.clone(), env, None)
         })
         .map_err(|e| Error::internal(format!("starting {thread}: {e}")))?;
         for (out, p) in rx {

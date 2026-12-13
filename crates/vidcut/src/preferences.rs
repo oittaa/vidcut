@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use vidcut_core::disk_cache::{self, Policy};
@@ -20,7 +22,26 @@ struct OwnLayoutWrite {
     active: String,
 }
 
-static SETTING: std::sync::Mutex<Option<OwnLayoutWrite>> = std::sync::Mutex::new(None);
+static SETTING: Mutex<Option<OwnLayoutWrite>> = Mutex::new(None);
+
+struct Setting {
+    last: MutexGuard<'static, Option<OwnLayoutWrite>>,
+    _file: Option<File>,
+}
+
+fn last_write() -> MutexGuard<'static, Option<OwnLayoutWrite>> {
+    SETTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn setting(dry_run: bool) -> Result<Setting> {
+    let last = last_write();
+    let path = path();
+    let file = (!dry_run)
+        .then(|| vidcut_core::temp::lock(&path))
+        .transpose()
+        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    Ok(Setting { last, _file: file })
+}
 
 pub fn path() -> PathBuf {
     paths::config_dir().join("preferences.toml")
@@ -71,7 +92,7 @@ fn load_with_own_layout_check_in(
 
 pub fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     let (p, own) = {
-        let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = last_write();
         load_with_own_layout_check_in(&path(), &mut last)?
     };
     apply_runtime(&p);
@@ -262,7 +283,7 @@ pub fn get() -> Result<Value> {
 }
 
 pub fn reset(dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let path = path();
     let backup = path.exists().then(|| free_backup(&path));
     let p = Preferences::default();
@@ -271,8 +292,8 @@ pub fn reset(dry_run: bool) -> Result<Value> {
             std::fs::copy(&path, b)
                 .map_err(|e| Error::internal(format!("{}: {e}", b.display())))?;
         }
-        write(&p, &mut last)?;
-        *last = None;
+        write(&p, &mut held.last)?;
+        *held.last = None;
     }
     let mut v = describe(&p);
     v["backup"] = json!(backup);
@@ -288,7 +309,7 @@ fn free_backup(path: &std::path::Path) -> PathBuf {
 }
 
 pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
         if themes::is_file(theme) {
@@ -301,29 +322,29 @@ pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
     if dry_run {
         return Ok(describe(&p));
     }
-    write(&p, &mut last)?;
+    write(&p, &mut held.last)?;
     Ok(describe(&p))
 }
 
 pub fn set_guides(patch: vidcut_core::preferences::GuidesPatch, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.guides = p.viewer.guides.applied(&patch);
     p.check()?;
     if dry_run {
         return Ok(json!({ "guides": p.viewer.guides }));
     }
-    write(&p, &mut last)?;
+    write(&p, &mut held.last)?;
     Ok(json!({ "guides": p.viewer.guides }))
 }
 
 pub fn set_scopes(patch: vidcut_core::preferences::ScopesPatch, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.scopes = p.viewer.scopes.patched(&patch);
     p.check()?;
     if !dry_run && patch != Default::default() {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "scopes": p.viewer.scopes }))
 }
@@ -341,7 +362,7 @@ pub fn set_favorite_effects(
             "effects.favorites takes at most one of `add`, `remove` or `toggle`",
         ));
     }
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = p.favorite_effects.clone();
     let trimmed = |raw: &str| -> Result<String> {
@@ -369,7 +390,7 @@ pub fn set_favorite_effects(
     }
     p.check()?;
     if !dry_run && p.favorite_effects != before {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "favorites": p.favorite_effects }))
 }
@@ -470,19 +491,19 @@ fn keys_changed(
 }
 
 pub fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
     p.keys = before.set(action, keys)?;
-    keys_changed(&p, &before, dry_run, &mut last)
+    keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
 pub fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
     p.keys = before.reset(action)?;
-    keys_changed(&p, &before, dry_run, &mut last)
+    keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
 pub fn keys_sets() -> Result<Value> {
@@ -518,13 +539,13 @@ fn named_set(name: &str) -> Option<String> {
 }
 
 pub fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
     let found = key_sets::find(&key_sets::dir(), set)?;
     p.keys = found.keys;
     p.key_set = named_set(&found.name);
-    keys_changed(&p, &before, dry_run, &mut last)
+    keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
 pub fn keys_save(
@@ -534,7 +555,7 @@ pub fn keys_save(
     from: Option<&str>,
     dry_run: bool,
 ) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let keys = match keys {
         Some(keys) => Bindings::of(keys)?.changes(),
@@ -554,13 +575,13 @@ pub fn keys_save(
     p.key_set = Some(set.name.clone());
     p.check()?;
     if !dry_run {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "saved": set.name, "path": path }))
 }
 
 pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
     let was_in_force = p
@@ -571,7 +592,7 @@ pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
         p.key_set = None;
         p.keys = Custom::new();
         if !dry_run {
-            write(&p, &mut last)?;
+            write(&p, &mut held.last)?;
         }
     }
     Ok(json!({ "deleted": name.trim(), "path": path, "was_in_force": was_in_force }))
@@ -588,13 +609,13 @@ pub fn keys_import(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
     let (set, path, read) = key_sets::import(&key_sets::dir(), from, name, overwrite, dry_run)?;
     p.keys = set.keys;
     p.key_set = named_set(&set.name);
-    let mut out = keys_changed(&p, &before, dry_run, &mut last)?;
+    let mut out = keys_changed(&p, &before, dry_run, &mut held.last)?;
     out["imported"] = json!(set.name);
     out["path"] = json!(path);
     out["unknown_commands"] = json!(read.unknown);
@@ -627,7 +648,7 @@ pub fn index_layouts_save(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let name = name.trim().to_string();
     let layout = IndexColumnLayout {
         columns: columns.to_vec(),
@@ -644,13 +665,13 @@ pub fn index_layouts_save(
     p.index_layout = Some(name.clone());
     p.check()?;
     if !dry_run {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "name": name, "layout": layout }))
 }
 
 pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let mut p = load()?;
     let active = name.map(str::trim).filter(|s| !s.is_empty());
     let layout = match active {
@@ -669,13 +690,13 @@ pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
         }
     };
     if !dry_run {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "active": p.index_layout, "layout": layout }))
 }
 
 pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = setting(dry_run)?;
     let name = name.trim();
     let mut p = load()?;
     if p.index_layouts.remove(name).is_none() {
@@ -686,7 +707,7 @@ pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
         p.index_layout = None;
     }
     if !dry_run {
-        write(&p, &mut last)?;
+        write(&p, &mut held.last)?;
     }
     Ok(json!({ "deleted": name, "was_active": was_active }))
 }
@@ -732,8 +753,8 @@ fn set_layout_in(
 }
 
 pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
-    let mut last = SETTING.lock().unwrap_or_else(|e| e.into_inner());
-    set_layout_in(&path(), &mut last, locked, active)
+    let mut held = setting(false)?;
+    set_layout_in(&path(), &mut held.last, locked, active)
 }
 
 fn write_in(

@@ -23,8 +23,8 @@ use handle::{
     media_version, nested_timeline_marks, start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
-pub(crate) use helpers::render_cache;
 use helpers::*;
+pub(crate) use helpers::{render_cache, runs_long};
 pub use jobs::{JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
 pub use player::MakeOutput;
