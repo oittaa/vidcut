@@ -780,7 +780,8 @@ pub(super) fn try_edit(
                         let mut parts = Vec::new();
                         for id in &ops::linked::sounds(p, &ids) {
                             let c = p.clip(id).expect("resolved");
-                            if c.is_block() || c.is_frozen() {
+                            let mute = c.is_block() && c.audio.is_none();
+                            if mute || c.is_frozen() {
                                 continue;
                             }
                             let found = silent_parts(

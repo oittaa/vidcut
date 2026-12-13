@@ -500,7 +500,10 @@ impl Scene {
             (c.is_sound_block(), BLOCK),
             (offline, OFFLINE),
             (c.enabled, ENABLED),
-            (c.audio.as_ref().is_some_and(|a| a.muted), MUTED),
+            (
+                c.audio.is_some() && vidcut_core::render::heard_audio(c).is_none(),
+                MUTED,
+            ),
         ];
         let mut look = Look {
             kind: flags

@@ -11,10 +11,12 @@ use crate::model::{
 use crate::time::Rational;
 
 use super::audio::{
-    AudioPiece, BusMix, Ducking, Strip, is_first, lead_for, no_lead, planned_audio, planned_buses,
+    AudioPiece, BusMix, Ducking, SoundMix, Strip, is_first, lead_for, no_lead, planned_audio,
+    planned_buses,
 };
 use super::expand::{Within, expanded, grouped, offline};
 use super::follow::resolve_grade_follows;
+use super::sounds::MixParts;
 use super::video::{Image, VideoPiece, found, image_of, origin_of, push_video};
 use super::video_plan::planned_video;
 
@@ -155,6 +157,16 @@ pub(super) fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
 }
 
 impl RenderPlan {
+    pub fn mixes(&self) -> Vec<MixParts<'_>> {
+        let own = MixParts {
+            audio: &self.audio,
+            strips: &self.strips,
+            buses: &self.buses,
+            ducking: &self.ducking,
+        };
+        own.with_inner()
+    }
+
     pub fn broken_composition(&self) -> Option<&str> {
         self.video
             .iter()
@@ -289,14 +301,10 @@ pub fn flatten_video_in_colors(
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p, within| {
+    with_prepared(p, |p| {
         let s = &p.flat_settings();
-        let mut video = planned_video(p, within, (a, b))?;
+        let (mut video, timeline_grade) = planned_picture(p, (a, b))?;
         tag_text_clip_colors(&mut video, colors);
-        let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
-            resolve_grade_follows(p, &mut g, (a, b), a, None);
-            g
-        });
         Ok(RenderPlan {
             fps: s.fps,
             width: s.width,
@@ -328,7 +336,9 @@ pub fn video_span(p: &Project, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p, within| planned_video(p, within, (a, b)))
+    with_prepared(p, |p| {
+        with_expanded(p, |p, within| planned_video(p, within, (a, b)))
+    })
 }
 
 pub fn patch_video(
@@ -433,10 +443,7 @@ fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<La
     Ok((plan, lanes))
 }
 
-pub(super) fn with_prepared<T>(
-    p: &Project,
-    f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
-) -> Result<T> {
+pub(crate) fn with_prepared<T>(p: &Project, f: impl FnOnce(&Project) -> Result<T>) -> Result<T> {
     let lowered = crate::ops::nested::lowered(p);
     let p = lowered.as_ref().unwrap_or(p);
     let flat = crate::ops::layers::flattened(p);
@@ -444,52 +451,45 @@ pub(super) fn with_prepared<T>(
     let offline = offline(p);
     let p = offline.as_ref().unwrap_or(p);
     let grouped = grouped(p);
-    let p = grouped.as_ref().unwrap_or(p);
-    let expanded = expanded(p);
-    let (p, within) = match &expanded {
-        Some((q, w)) => (q, Some(w)),
-        None => (p, None),
-    };
-    f(p, within)
+    f(grouped.as_ref().unwrap_or(p))
 }
 
-pub(super) struct AudioSubplan {
-    pub(super) audio: Vec<Vec<AudioPiece>>,
-    pub(super) strips: Vec<Strip>,
-    pub(super) buses: Vec<BusMix>,
-    pub(super) ducking: Vec<Ducking>,
-    pub(super) lead: i64,
-    pub(super) channels: u16,
-}
-
-pub(super) fn plan_submix(p: &Project, a: i64, b: i64) -> Result<AudioSubplan> {
-    if a < 0 || b <= a {
-        return Ok(AudioSubplan {
-            audio: Vec::new(),
-            strips: Vec::new(),
-            buses: Vec::new(),
-            ducking: Vec::new(),
-            lead: 0,
-            channels: p.settings.channels,
-        });
+fn with_expanded<T>(
+    p: &Project,
+    f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
+) -> Result<T> {
+    match &expanded(p) {
+        Some((q, w)) => f(q, Some(w)),
+        None => f(p, None),
     }
-    with_prepared(p, |p, within| {
-        let s = &p.flat_settings();
-        let lead = lead_for(p, within, a, s.fps);
-        let (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
-        let buses = planned_buses(p, within, (a - lead, b))?;
-        let ducking = crate::duck::planned(p, &lanes, a - lead, b);
-        let channels = buses
-            .first()
-            .map_or(s.channels, |b| b.format.channels() as u16);
-        Ok(AudioSubplan {
+}
+
+fn planned_picture(p: &Project, (a, b): (i64, i64)) -> Result<(Vec<VideoPiece>, Option<Grade>)> {
+    with_expanded(p, |p, within| {
+        let video = planned_video(p, within, (a, b))?;
+        let grade = p.timeline_grade().cloned().map(|mut g| {
+            resolve_grade_follows(p, &mut g, (a, b), a, None);
+            g
+        });
+        Ok((video, grade))
+    })
+}
+
+pub(super) fn sound_mix(p: &Project, a: i64, b: i64) -> Result<(SoundMix, i64)> {
+    with_prepared(p, |p| {
+        let s = p.flat_settings();
+        let lead = lead_for(p, a, s.fps);
+        let span = (a - lead, b);
+        let (audio, lanes, strips) = planned_audio(p, span)?;
+        let mix = SoundMix {
             audio,
             strips,
-            buses,
-            ducking,
-            lead,
-            channels,
-        })
+            buses: planned_buses(p, span)?,
+            ducking: crate::duck::planned(p, &lanes, span)?,
+            lead: s.fps.frame_to_sample(a, s.sample_rate)
+                - s.fps.frame_to_sample(a - lead, s.sample_rate),
+        };
+        Ok((mix, lead))
     })
 }
 
@@ -502,15 +502,16 @@ pub(super) fn plan_lanes(
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p, within| {
+    with_prepared(p, |p| {
         let s = &p.flat_settings();
-        let video = planned_video(p, within, (a, b))?;
+        let (video, timeline_grade) = planned_picture(p, (a, b))?;
         let lead = match led {
-            true => lead_for(p, within, a, s.fps),
+            true => lead_for(p, a, s.fps),
             false => 0,
         };
-        let (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
-        let mut buses = planned_buses(p, within, (a - lead, b))?;
+        let span = (a - lead, b);
+        let (audio, lanes, strips) = planned_audio(p, span)?;
+        let mut buses = planned_buses(p, span)?;
         let bus = match p.monitor_track() {
             Some(id) => {
                 let idx = buses.len();
@@ -535,11 +536,7 @@ pub(super) fn plan_lanes(
             }
             None => p.monitor(),
         };
-        let ducking = crate::duck::planned(p, &lanes, a - lead, b);
-        let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
-            resolve_grade_follows(p, &mut g, (a, b), a, None);
-            g
-        });
+        let ducking = crate::duck::planned(p, &lanes, span)?;
         let plan = RenderPlan {
             fps: s.fps,
             width: s.width,

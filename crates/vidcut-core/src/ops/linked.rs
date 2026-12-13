@@ -5,9 +5,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::TrackView;
-use crate::model::{
-    Clip, ClipAudio, ClipCache, ClipRetime, Project, SoundTrack, TrackFormat, TrackKind,
-};
+use crate::model::{Clip, ClipAudio, ClipCache, ClipRetime, Project, TrackFormat, TrackKind};
 
 const MOST_LINK: u32 = 1 << 20;
 
@@ -302,10 +300,10 @@ pub(super) fn put(p: &mut Project, track: &str, c: Clip) -> Result<()> {
     Ok(())
 }
 
-fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
+fn sound_of(c: &Clip, audio: ClipAudio) -> Clip {
     Clip {
         video: false,
-        audio: track.map(ClipAudio::of_track),
+        audio: Some(audio),
         picture: None,
         effects: None,
         retime: ClipRetime::Project,
@@ -341,7 +339,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
                 .enumerate()
                 .filter(|&(row, _)| c.video || row != lead)
                 .map(|(row, mt)| {
-                    let mut clip = sound_of(c, None);
+                    let mut clip = sound_of(c, ClipAudio::of(0));
                     clip.angle = mt.angle.or(c.angle);
                     clip.sound_channels = mt.channels;
                     Part {
@@ -356,7 +354,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         let heard = c.video && k.has_sound();
         let parts = heard.then(|| Part {
             row: 0,
-            clip: sound_of(c, None),
+            clip: sound_of(c, ClipAudio::of(0)),
             format: TrackFormat::Stereo,
         });
         return (0, parts.into_iter().collect());
@@ -376,7 +374,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         .filter(|(_, t)| Some((t.stream, &t.channels)) != own)
         .map(|(row, t)| Part {
             row,
-            clip: sound_of(c, Some(t)),
+            clip: sound_of(c, ClipAudio::of_track(t)),
             format: t.format,
         })
         .collect();

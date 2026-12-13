@@ -73,23 +73,24 @@ pub(super) fn heard(plan: &RenderPlan) -> Vec<Vec<String>> {
             lane.iter()
                 .map(|p| match p {
                     AudioPiece::Source {
-                        media,
                         source_sample,
                         samples,
                         fade,
                         ..
-                    } => match fade {
-                        None => format!("{media}@{source_sample}+{samples}"),
-                        Some(f) => format!(
-                            "{media}@{source_sample}+{samples} {} {:?} at {}/{}",
-                            if f.falling { "falling" } else { "rising" },
-                            f.curve,
-                            f.at,
-                            f.of
-                        ),
-                    },
+                    } => {
+                        let name = p.file().map_or("mix", |f| &f.media);
+                        match fade {
+                            None => format!("{name}@{source_sample}+{samples}"),
+                            Some(f) => format!(
+                                "{name}@{source_sample}+{samples} {} {:?} at {}/{}",
+                                if f.falling { "falling" } else { "rising" },
+                                f.curve,
+                                f.at,
+                                f.of
+                            ),
+                        }
+                    }
                     AudioPiece::Silence { samples } => format!("silence+{samples}"),
-                    AudioPiece::Submix(s) => format!("submix+{}", s.samples),
                 })
                 .collect()
         })

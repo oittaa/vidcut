@@ -171,6 +171,7 @@ pub fn offline(p: &mut Project, ids: &[String]) {
             reference["name"] = json!(name);
             c.name.get_or_insert_with(|| name.clone());
             c.compound = None;
+            c.audio = None;
             c.takes = None;
             c.generator = Some(Generator::Carried {
                 reference: reference.into(),
@@ -255,7 +256,12 @@ pub fn adopted(p: &mut Project, bin: &str) {
             ..usual
         };
         t.own = (own != usual).then_some(own);
-        (t.start_tc, t.tracks, t.marks, t.markers) = (k.start_tc, k.tracks, k.marks, k.markers);
+        if k.tracks.iter().any(|x| x.kind == TrackKind::Video) {
+            t.tracks = k.tracks;
+        } else {
+            t.tracks.append(k.tracks);
+        }
+        (t.start_tc, t.marks, t.markers) = (k.start_tc, k.marks, k.markers);
         ids.insert(k.id, t.id.clone());
         p.recent.push(t.id.clone());
         p.timelines.push(t);

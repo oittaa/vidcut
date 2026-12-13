@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
-    GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
+    GroupClip, GroupRow, Marker, Marks, Media, MediaInfo, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind,
 };
 use crate::ops::{self, has_bin};
@@ -670,6 +670,25 @@ fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
             }
         })
         .collect()
+}
+
+pub(crate) type Stream = (u32, Vec<u32>, Vec<u32>);
+
+pub(crate) fn streams_of(info: &MediaInfo, channels: &[u32]) -> Vec<Stream> {
+    let mut out: Vec<Stream> = Vec::new();
+    for (slot, &ch) in channels.iter().enumerate() {
+        let Some((stream, ch)) = info.of_embedded(ch + 1) else {
+            continue;
+        };
+        match out.iter_mut().find(|s| s.0 == stream) {
+            Some((_, channels, slots)) => {
+                channels.push(ch);
+                slots.push(slot as u32);
+            }
+            None => out.push((stream, vec![ch], vec![slot as u32])),
+        }
+    }
+    out
 }
 
 fn embedded_tracks(m: &Media) -> Vec<(TrackFormat, Vec<u32>)> {
@@ -2068,17 +2087,14 @@ mod tests {
             .to_string();
         ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
         let plan = crate::render::flatten(ed.project(), 0, ed.project().end()).unwrap();
-        let heard: Vec<(u32, Vec<u32>, Vec<u32>)> = plan
+        let mix = plan.audio[0][0].mix().expect("the mix of the angle");
+        let heard: Vec<(u32, Vec<u32>, Vec<u32>)> = mix
             .audio
             .iter()
             .filter_map(|lane| {
-                lane.iter().find_map(|piece| match piece {
-                    crate::render::AudioPiece::Source { stream, heard, .. } => {
-                        let h = heard.as_ref()?;
-                        Some((*stream, h.channels.clone(), h.slots.clone()))
-                    }
-                    _ => None,
-                })
+                let file = lane.iter().find_map(crate::render::AudioPiece::file)?;
+                let h = file.heard.as_ref()?;
+                Some((file.stream, h.channels.clone(), h.slots.clone()))
             })
             .collect();
         assert_eq!(heard, vec![(0, vec![0], vec![0]), (1, vec![0], vec![1])]);
@@ -2281,13 +2297,9 @@ mod tests {
             .audio
             .iter()
             .filter_map(|lane| {
-                lane.iter().find_map(|p| match p {
-                    crate::render::AudioPiece::Source { stream, heard, .. } => {
-                        let h = heard.as_ref()?;
-                        Some((*stream, h.channels.clone(), h.slots.clone()))
-                    }
-                    _ => None,
-                })
+                let file = lane.iter().find_map(crate::render::AudioPiece::file)?;
+                let h = file.heard.as_ref()?;
+                Some((file.stream, h.channels.clone(), h.slots.clone()))
             })
             .collect();
         assert_eq!(
@@ -2296,11 +2308,8 @@ mod tests {
         );
         ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
         let plan = crate::render::flatten(ed.project(), 0, ed.project().end()).unwrap();
-        let a2_format = plan.audio[1].iter().find_map(|p| match p {
-            crate::render::AudioPiece::Source { heard, .. } => heard.as_ref().map(|h| h.format),
-            _ => None,
-        });
-        assert_eq!(a2_format, None);
+        let a2_inner = plan.audio[1][0].mix().expect("the mix of the angle");
+        assert_eq!(a2_inner.strips[0].format, Some(TrackFormat::Mono));
         let a2_strip = plan.strips.iter().find(|s| s.lanes == [1]).unwrap();
         assert_eq!(a2_strip.format, Some(TrackFormat::Mono));
         assert_eq!(a2_strip.law, crate::render::PanLaw::Mono);

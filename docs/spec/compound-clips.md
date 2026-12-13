@@ -208,6 +208,12 @@ The Edit page has them (p. 1052).
   - The sound fade of a picture edit also fades the sound of the compound clip on its audio track.
   - A Smooth Cut acts as on a plain clip too. The compound clip is one picture of the frame size.
   - vidcut also takes a dip to color at an edge.
+- **The sound of a compound clip:**
+  - vidcut: the sound of a compound clip is the mix of its audio tracks, with their faders, effects, ducking and Sidechain.
+  - vidcut: it takes the sound settings of a plain clip: Volume, Pan, Mute, fades, keyframes and effects. They work on the mix.
+  - vidcut: Normalize Audio Levels and Ripple Delete Silence work on it.
+  - vidcut: an export asks for the model that a Voice Isolation inside needs, at each depth.
+  - vidcut: an OTIO file holds its sound settings on the `Stack`, as on a clip.
 - **A speed on a compound clip:**
   - Its tracks play at that speed. At 50%, a dissolve inside it takes twice as many frames, with a new level on each frame.
   - The Retime Process of the compound clip does nothing. With Frame Blend, a hard cut inside it stays a hard cut.
@@ -346,7 +352,7 @@ The Edit page has them (p. 1050).
   - The Filmstrip of the Media Pool sets and clears the shared In and Out of a timeline.
   - `timeline.new` takes `clips` and `use_marks`. Create Timeline Using Selected Clips places timelines, compound clips and media in pool sort order.
   - `marks.clip` takes `timeline`. `viewer.match_frame` matches nested timelines, and `inner` finds the source clip inside.
-  - Nested timeline sound renders its own mix to Main 1, then passes through the host clip and track.
+  - Nested timeline sound renders its own mix to Main 1, then passes through the host clip and track. The host clip has the sound settings of a compound clip.
   - `edit.decompose` also places the subtitles of a nested timeline onto subtitle tracks.
   - A nested timeline applies its own timeline grade before host effects and shows its subtitles ungraded. Exports burn nested subtitles in only with burn-in on.
   - Inner clips render at the host timeline's frame size, so a nested timeline of another size fills a UHD frame with no bars.
