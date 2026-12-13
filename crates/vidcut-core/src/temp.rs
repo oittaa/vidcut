@@ -123,6 +123,9 @@ pub fn remove_left() {
 }
 
 pub fn lock(path: &Path) -> Result<File> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
     let f = OpenOptions::new()

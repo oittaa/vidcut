@@ -135,27 +135,35 @@ impl PowerGradesDelta {
         }
     }
 
+    pub fn inverted(&self) -> Self {
+        fn turned<T: Clone>(
+            list: &[(String, Option<T>, Option<T>)],
+        ) -> Vec<(String, Option<T>, Option<T>)> {
+            (list.iter())
+                .map(|(id, before, after)| (id.clone(), after.clone(), before.clone()))
+                .collect()
+        }
+        Self {
+            albums: turned(&self.albums),
+            stills: turned(&self.stills),
+        }
+    }
+
     pub fn apply(&self, pg: &mut PowerGrades, forward: bool) {
         let advance = |next: &mut u64, id: &str, prefix: &str| {
             if let Some(n) = id.strip_prefix(prefix).and_then(|s| s.parse::<u64>().ok()) {
                 *next = (*next).max(n + 1);
             }
         };
-        for (id, before, after) in &self.albums {
-            let target = if forward { after } else { before };
-            match target {
-                Some(a) => {
-                    advance(&mut pg.next_album, &a.id, "p");
-                    if let Some(cur) = pg.albums.iter_mut().find(|x| x.id == *id) {
-                        *cur = a.clone();
-                    } else {
-                        pg.albums.push(a.clone());
-                    }
-                }
-                None => {
-                    if pg.albums.len() > 1 {
-                        pg.albums.retain(|x| x.id != *id);
-                    }
+        let albums = (self.albums.iter())
+            .map(|(id, before, after)| (id, if forward { after } else { before }.as_ref()));
+        for (id, target) in albums.clone() {
+            if let Some(a) = target {
+                advance(&mut pg.next_album, &a.id, "p");
+                if let Some(cur) = pg.albums.iter_mut().find(|x| x.id == *id) {
+                    *cur = a.clone();
+                } else {
+                    pg.albums.push(a.clone());
                 }
             }
         }
@@ -171,6 +179,20 @@ impl PowerGradesDelta {
                     }
                 }
                 None => pg.stills.retain(|x| x.id != *id),
+            }
+        }
+        for (id, target) in albums {
+            let holds = pg.stills.iter().any(|s| s.album == *id);
+            if target.is_none() && !holds && pg.albums.len() > 1 {
+                pg.albums.retain(|x| x.id != *id);
+            }
+        }
+        let first = pg.albums.first().map(|a| a.id.clone());
+        for s in &mut pg.stills {
+            if let Some(first) = &first
+                && !pg.albums.iter().any(|a| a.id == s.album)
+            {
+                s.album.clone_from(first);
             }
         }
     }
