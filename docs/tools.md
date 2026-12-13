@@ -57,6 +57,15 @@ cargo run --release -p vidcut --example gui_speed
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
 
+To time the edits and the saving in the same project, add `edits`. This opens no window:
+
+```
+cargo run --release -p vidcut --example gui_speed -- edits
+```
+
+- It does each edit and its undo nine times, with saving to the disk, and prints the middle and the slowest time of each.
+- "Edit" is the time until the project in memory has the edit, with its step in the history and the check of the project.
+
 To see which part of a frame is slow, add `--features profile`:
 
 ```

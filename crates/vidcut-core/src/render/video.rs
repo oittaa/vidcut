@@ -500,6 +500,12 @@ pub struct MatteFile {
 }
 
 impl MatteFile {
+    pub fn pieces_mut(&mut self) -> impl Iterator<Item = &mut VideoPiece> {
+        std::iter::once(&mut self.pieces)
+            .chain(&mut self.alpha)
+            .flat_map(|pieces| Arc::make_mut(pieces).iter_mut())
+    }
+
     pub fn of(p: &Project, m: &Media, timing: MatteTiming, alpha: bool) -> Option<Self> {
         if m.removed || m.info.video.is_none() {
             return None;
@@ -1227,6 +1233,41 @@ impl VideoPiece {
             | Self::Adjustment { placed, .. }
             | Self::Flat { placed, .. } => placed,
             _ => &[],
+        }
+    }
+
+    pub fn each_file(&mut self, each: &mut dyn FnMut(&mut PathBuf)) {
+        let placed = match self {
+            Self::Black { .. } => return,
+            Self::Source {
+                path,
+                input_lut,
+                placed,
+                ..
+            } => {
+                each(path);
+                input_lut.iter_mut().for_each(&mut *each);
+                placed
+            }
+            Self::Generated { placed, .. } | Self::Adjustment { placed, .. } => placed,
+            Self::Flat { pieces, placed, .. } => {
+                for piece in Arc::make_mut(pieces) {
+                    piece.each_file(each);
+                }
+                placed
+            }
+            Self::Mix { under, over } => {
+                under.each_file(each);
+                for o in over {
+                    o.piece.each_file(each);
+                }
+                return;
+            }
+        };
+        for matte in placed.iter_mut().flat_map(|p| &mut p.mattes) {
+            for piece in matte.pieces_mut() {
+                piece.each_file(each);
+            }
         }
     }
 

@@ -4170,19 +4170,19 @@ fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<
     })
 }
 
-pub fn build_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<Marker>> {
-    let mut taken: HashSet<String> = p
-        .markers
-        .iter()
+fn marker_ids(p: &Project) -> HashSet<String> {
+    let on_clips = p.tracks.iter().flat_map(|t| t.every_clip());
+    let markers = (p.markers.iter())
         .chain(p.media.iter().flat_map(|m| &m.markers))
-        .chain(
-            p.tracks
-                .iter()
-                .flat_map(|t| t.every_clip())
-                .flat_map(|c| &c.markers),
-        )
-        .map(|m| m.id.clone())
-        .collect();
+        .chain(on_clips.flat_map(|c| &c.markers));
+    markers.map(|m| m.id.clone()).collect()
+}
+
+pub fn build_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<Marker>> {
+    let mut taken = match markers.iter().any(|k| k.kept.is_some()) {
+        true => marker_ids(p),
+        false => HashSet::new(),
+    };
     let mut out = Vec::with_capacity(markers.len());
     for k in markers {
         let marker = new_marker(p, k, &taken)?;

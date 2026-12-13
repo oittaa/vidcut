@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
+use crate::edited;
 use crate::model::TrackView;
-use crate::model::{Copied, Generator, Grab, Project, SharedNode, TrackKind};
+use crate::model::{Clip, Clips, Copied, Generator, Grab, Grade, Project, SharedNode, TrackKind};
+use crate::time::Rational;
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
 pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
@@ -43,13 +45,14 @@ fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
-    for c in &t.clips {
-        if c.audio.is_some() || !c.video {
-            v.push(format!(
-                "{}: a clip on video track {} has sound or no picture",
-                c.id, t.id
-            ));
-        }
+}
+
+fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
+    if t.kind == TrackKind::Video && (c.audio.is_some() || !c.video) {
+        v.push(format!(
+            "{}: a clip on video track {} has sound or no picture",
+            c.id, t.id
+        ));
     }
 }
 
@@ -82,6 +85,7 @@ fn compounds(p: &Project, v: &mut Vec<String>) {
         }
         for t in &k.tracks {
             sound_on_video(t, v);
+            t.clips.iter().for_each(|c| sound_of_video(t, c, v));
             if let Some(vca) = &t.vca {
                 v.push(format!("track {} of compound {} is on {vca}", t.id, k.id));
             }
@@ -139,6 +143,325 @@ fn compound_cycle<'a>(
 
 pub fn violations(p: &Project) -> Vec<String> {
     let mut v = Vec::new();
+    let mut ids = HashSet::new();
+    apart_from_clips(p, &mut ids, &mut v);
+    for (i, t) in p.tracks.iter().enumerate() {
+        for layer in t.over() {
+            if layer.is_empty() {
+                v.push(format!("an empty layer on {}", t.id));
+            }
+            let mut end: Option<i64> = None;
+            for c in layer.iter() {
+                names(c, &mut ids, &mut v);
+                over_clip(p, t, c, &mut v);
+                if end.is_some_and(|e| c.start < e) {
+                    v.push(format!(
+                        "{} overlaps the previous clip of its layer on {}",
+                        c.id, t.id
+                    ));
+                }
+                end = Some(c.end());
+            }
+        }
+        let mut end: Option<i64> = None;
+        for c in &t.clips {
+            names(c, &mut ids, &mut v);
+            if end.is_some_and(|e| c.start < e) {
+                v.push(format!("{} overlaps the previous clip on {}", c.id, t.id));
+            }
+            end = Some(c.end());
+            low_clip(p, i, c, &mut v);
+        }
+    }
+    compounds(p, &mut v);
+    let groups = color_group_ids(p);
+    for (tracks, fps) in p.sets() {
+        for c in tracks.iter().flat_map(|t| t.clips) {
+            graded(p, &groups, (c, fps), &mut v);
+        }
+    }
+    v
+}
+
+pub fn after_edit(before: &Project, p: &Project) -> Vec<String> {
+    if !(same_ground(before, p) && edits_fit(before, p)) {
+        return violations(p);
+    }
+    debug_assert_eq!(violations(p), Vec::<String>::new());
+    Vec::new()
+}
+
+fn same_ground(a: &Project, b: &Project) -> bool {
+    let own = |p: &Project| p.timeline().map(|t| t.own);
+    let nested = |p: &Project| -> Vec<(String, Rational, i64)> {
+        let shown = p.nested.iter();
+        shown.map(|k| (k.id.clone(), k.fps, k.frames)).collect()
+    };
+    a.media.same(&b.media)
+        && a.open_id() == b.open_id()
+        && a.compound_path == b.compound_path
+        && own(a) == own(b)
+        && a.settings == b.settings
+        && a.bins == b.bins
+        && a.color_groups == b.color_groups
+        && a.shared_nodes == b.shared_nodes
+        && a.compounds == b.compounds
+        && nested(a) == nested(b)
+}
+
+fn edits_fit(before: &Project, p: &Project) -> bool {
+    let (mut v, mut ids) = (Vec::new(), HashSet::new());
+    apart_from_clips(p, &mut ids, &mut v);
+    if !v.is_empty() || ids.iter().any(|id| p.tracks.find(id).is_some()) {
+        return false;
+    }
+    let places: HashMap<&str, usize> = (p.tracks.iter().enumerate())
+        .map(|(i, t)| (t.head.id.as_str(), i))
+        .collect();
+    let mut new_markers = HashSet::new();
+    for e in p.tracks.edited(&before.tracks) {
+        let Some(now) = e.now else {
+            continue;
+        };
+        let c = now.clip;
+        let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
+            let row = p.tracks.at(i).row(now.layer)?;
+            Some((i, row, row.position_of(c)?))
+        }) else {
+            return false;
+        };
+        if !apart(row, at) || p.tracks.nos(&c.id).count() != 1 {
+            return false;
+        }
+        names(c, &mut ids, &mut v);
+        let old = e.was.map_or(&[][..], |was| &was.clip.markers);
+        let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
+        new_markers.extend(new.map(|k| k.id.as_str()));
+        match now.layer {
+            0 => low_clip(p, i, c, &mut v),
+            _ => over_clip(p, p.tracks.at(i), c, &mut v),
+        }
+        let held: Vec<&str> = e
+            .was
+            .map_or(Vec::new(), |was| was.clip.compound_refs().collect());
+        if c.compound_refs().any(|id| !held.contains(&id)) || !v.is_empty() {
+            return false;
+        }
+    }
+    let clips = p.tracks.iter().flat_map(|t| t.every_clip());
+    let held = |c: &Clip| {
+        let markers = c.markers.iter();
+        markers
+            .filter(|k| new_markers.contains(k.id.as_str()))
+            .count()
+    };
+    if !new_markers.is_empty() && clips.map(held).sum::<usize>() != new_markers.len() {
+        return false;
+    }
+    let groups = color_group_ids(p);
+    for e in edited::clips(before, p) {
+        graded(p, &groups, (e.now, edited::rate(p, e.held)), &mut v);
+    }
+    v.is_empty()
+}
+
+fn apart(row: Clips<'_>, at: usize) -> bool {
+    let c = row.at(at);
+    let last = at.checked_sub(1).and_then(|at| row.get(at));
+    last.is_none_or(|l| l.end() <= c.start) && row.get(at + 1).is_none_or(|n| c.end() <= n.start)
+}
+
+fn names<'a>(c: &'a Clip, ids: &mut HashSet<&'a str>, v: &mut Vec<String>) {
+    for id in std::iter::once(&c.id).chain(c.markers.iter().map(|k| &k.id)) {
+        if !ids.insert(id.as_str()) {
+            v.push(format!("duplicate id {id}"));
+        }
+    }
+}
+
+fn over_clip(p: &Project, t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
+    if c.duration < 1 || c.start < 0 {
+        v.push(format!(
+            "{}: {}..{} on a layer of {}",
+            c.id,
+            c.start,
+            c.end(),
+            t.id
+        ));
+    }
+    if !c.media.is_empty() && p.media(&c.media).is_none() {
+        v.push(format!("{}: unknown media {}", c.id, c.media));
+    }
+}
+
+fn low_clip(p: &Project, i: usize, c: &Clip, v: &mut Vec<String>) {
+    let t = p.tracks.at(i);
+    sound_of_video(t, c, v);
+    if c.duration < 1 {
+        v.push(format!("{}: duration {} < 1", c.id, c.duration));
+    }
+    if c.start < 0 {
+        v.push(format!("{}: starts before 0 ({})", c.id, c.start));
+    }
+    copies(p, ("clip", &c.id), c.grades().map(|g| (g, p.fps())), v);
+    if let Some(e) = crate::ops::picture::violation(p, i, c) {
+        v.push(e);
+    }
+    if let Some(e) = crate::ops::motion::violation(c) {
+        v.push(e);
+    }
+    if c.is_block() {
+        let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
+        let kinds = [
+            c.generator.is_some(),
+            c.title.is_some(),
+            c.compound.is_some(),
+            c.adjustment,
+        ]
+        .into_iter()
+        .filter(|&b| b)
+        .count();
+        if !c.media.is_empty() || c.audio.is_some() || c.video != video || kinds != 1 {
+            v.push(format!("{}: a block with media, audio or no place", c.id));
+        }
+        if let Some(title) = &c.title {
+            if t.kind != TrackKind::Video {
+                v.push(format!("{}: a title on audio track {}", c.id, t.id));
+            }
+            if let Err(e) = crate::ops::titles::checked(title) {
+                v.push(format!("{}: {}", c.id, e.message));
+            }
+        }
+        if c.adjustment && t.kind != TrackKind::Video {
+            v.push(format!(
+                "{}: an adjustment clip on audio track {}",
+                c.id, t.id
+            ));
+        }
+        if c.speed.is_some() && !c.takes_speed() {
+            v.push(format!("{}: a clip with no source media has a speed", c.id));
+        }
+        if let Some(Generator::FourColorGradient(g)) = &c.generator
+            && let Some(why) = g.problem()
+        {
+            v.push(format!("{}: {why}", c.id));
+        }
+        let (lo, hi) = c.shown();
+        if let Some(cid) = &c.compound {
+            match p.compound(cid) {
+                None => v.push(format!("{}: unknown compound {cid}", c.id)),
+                Some(k) => {
+                    let frames = p.compound_frames(k);
+                    if lo < 0 || hi > frames {
+                        v.push(format!(
+                            "{}: source {lo}..{hi} outside its compound (0..{frames})",
+                            c.id
+                        ));
+                    }
+                }
+            }
+        }
+        return;
+    }
+    match p.media(&c.media) {
+        None => v.push(format!("{}: unknown media {}", c.id, c.media)),
+        Some(m) => {
+            let frames = p.media_limit(m);
+            if c.video && m.info.video.is_none() {
+                v.push(format!("{}: video clip of audio-only media {}", c.id, m.id));
+            }
+            let (lo, hi) = c.shown();
+            let have = p.media_range(m, c);
+            if c.video && (lo < have.start || hi > have.end) {
+                v.push(format!(
+                    "{}: source {lo}..{hi} outside media {} ({}..{})",
+                    c.id, m.id, have.start, have.end
+                ));
+            }
+            if let Some(a) = &c.audio {
+                if !GAIN.contains(&a.gain_db) {
+                    v.push(format!(
+                        "{}: gain {} dB outside -100..30 dB",
+                        c.id, a.gain_db
+                    ));
+                }
+                if !PAN.contains(&a.pan) {
+                    v.push(format!("{}: pan {} outside -100..100", c.id, a.pan));
+                }
+                if let Some(why) = a.equalizer.as_ref().and_then(crate::equalizer::problem) {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                if let Some(why) = a
+                    .dialogue_leveler
+                    .as_ref()
+                    .and_then(crate::leveler::problem)
+                {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                if let Some(why) = a.compressor.as_ref().and_then(crate::compressor::problem) {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                if let Some(why) = a
+                    .noise_reduction
+                    .as_ref()
+                    .and_then(crate::noise_reduction::problem)
+                {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                if let Some(why) = a.reverb.as_ref().and_then(crate::reverb::problem) {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                for plugin in &a.plugins {
+                    if let Some(why) = crate::plugins::problem(plugin) {
+                        v.push(format!("{}: {why}", c.id));
+                    }
+                }
+                if let Some(why) = crate::keyframes::problem(&a.gain_keys) {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                if let Some(why) = crate::keyframes::pan_problem(&a.pan_keys) {
+                    v.push(format!("{}: {why}", c.id));
+                }
+                for f in a.fade_in.iter().chain(&a.fade_out) {
+                    if let Some(why) = crate::fades::problem(f) {
+                        v.push(format!("{}: {why}", c.id));
+                    }
+                }
+                if a.stream as usize >= m.info.audio.len() {
+                    v.push(format!(
+                        "{}: no audio stream {} in {}",
+                        c.id, a.stream, m.id
+                    ));
+                }
+                let held = u32::from(m.info.stream_channels(a.stream));
+                if let Some(ch) = a.channels.iter().find(|&&ch| ch >= held) {
+                    v.push(format!(
+                        "{}: no channel {ch} in audio stream {} of {}",
+                        c.id, a.stream, m.id
+                    ));
+                }
+                let (s, e) = c.heard().sound_span().unwrap_or((0.0, 1.0));
+                if s < -1e-6 || e > frames as f64 + 1e-6 {
+                    v.push(format!(
+                        "{}: audio source {}..{} outside media {} (0..{frames})",
+                        c.id,
+                        s.floor(),
+                        e.ceil(),
+                        m.id
+                    ));
+                }
+            }
+            if !c.video && c.audio.is_none() {
+                v.push(format!("{}: has neither video nor audio", c.id));
+            }
+        }
+    }
+    if t.kind == TrackKind::Audio && c.video {
+        v.push(format!("{}: video clip on audio track {}", c.id, t.id));
+    }
+}
+
+fn apart_from_clips<'a>(p: &'a Project, ids: &mut HashSet<&'a str>, v: &mut Vec<String>) {
     let layers = &p.settings.node_stack_layers;
     let most = crate::ops::grade::NODE_STACK_LAYERS;
     if layers.is_empty() || layers.len() > most || layers.iter().any(|n| n.trim().is_empty()) {
@@ -160,7 +483,6 @@ pub fn violations(p: &Project) -> Vec<String> {
     if names.iter().any(|n| n.is_empty() || n.trim() != n) {
         v.push("a version name is empty or has spaces at its ends".into());
     }
-    let mut ids = HashSet::new();
     for m in &p.media {
         if !ids.insert(m.id.as_str()) {
             v.push(format!("duplicate id {}", m.id));
@@ -197,7 +519,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         if i > 0 && t.kind == TrackKind::Video && p.tracks.at(i - 1).kind == TrackKind::Audio {
             v.push(format!("video track {} after audio tracks", t.id));
         }
-        sound_on_video(t, &mut v);
+        sound_on_video(t, v);
         if t.kind == TrackKind::Audio
             && p.compound_path.is_empty()
             && let Some(why) = crate::ops::buses::outputs_problem(&buses, &t.outputs, None)
@@ -274,220 +596,6 @@ pub fn violations(p: &Project) -> Vec<String> {
         if !t.layers.is_empty() && t.kind != TrackKind::Audio {
             v.push(format!("video track {} has layers", t.id));
         }
-        for layer in t.over() {
-            if layer.is_empty() {
-                v.push(format!("an empty layer on {}", t.id));
-            }
-            let mut end: Option<i64> = None;
-            for c in layer.iter() {
-                if !ids.insert(c.id.as_str()) {
-                    v.push(format!("duplicate id {}", c.id));
-                }
-                for k in &c.markers {
-                    if !ids.insert(k.id.as_str()) {
-                        v.push(format!("duplicate id {}", k.id));
-                    }
-                }
-                if c.duration < 1 || c.start < 0 {
-                    v.push(format!(
-                        "{}: {}..{} on a layer of {}",
-                        c.id,
-                        c.start,
-                        c.end(),
-                        t.id
-                    ));
-                }
-                if end.is_some_and(|e| c.start < e) {
-                    v.push(format!(
-                        "{} overlaps the previous clip of its layer on {}",
-                        c.id, t.id
-                    ));
-                }
-                end = Some(c.end());
-                if !c.media.is_empty() && p.media(&c.media).is_none() {
-                    v.push(format!("{}: unknown media {}", c.id, c.media));
-                }
-            }
-        }
-        let mut prev_end: Option<i64> = None;
-        for c in &t.clips {
-            if !ids.insert(c.id.as_str()) {
-                v.push(format!("duplicate id {}", c.id));
-            }
-            for k in &c.markers {
-                if !ids.insert(k.id.as_str()) {
-                    v.push(format!("duplicate id {}", k.id));
-                }
-            }
-            if c.duration < 1 {
-                v.push(format!("{}: duration {} < 1", c.id, c.duration));
-            }
-            if c.start < 0 {
-                v.push(format!("{}: starts before 0 ({})", c.id, c.start));
-            }
-            if prev_end.is_some_and(|e| c.start < e) {
-                v.push(format!("{} overlaps the previous clip on {}", c.id, t.id));
-            }
-            prev_end = Some(c.end());
-            if let Some(e) = crate::ops::picture::violation(p, i, c) {
-                v.push(e);
-            }
-            if let Some(e) = crate::ops::motion::violation(c) {
-                v.push(e);
-            }
-            if c.is_block() {
-                let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
-                let kinds = [
-                    c.generator.is_some(),
-                    c.title.is_some(),
-                    c.compound.is_some(),
-                    c.adjustment,
-                ]
-                .into_iter()
-                .filter(|&b| b)
-                .count();
-                if !c.media.is_empty() || c.audio.is_some() || c.video != video || kinds != 1 {
-                    v.push(format!("{}: a block with media, audio or no place", c.id));
-                }
-                if let Some(title) = &c.title {
-                    if t.kind != TrackKind::Video {
-                        v.push(format!("{}: a title on audio track {}", c.id, t.id));
-                    }
-                    if let Err(e) = crate::ops::titles::checked(title) {
-                        v.push(format!("{}: {}", c.id, e.message));
-                    }
-                }
-                if c.adjustment && t.kind != TrackKind::Video {
-                    v.push(format!(
-                        "{}: an adjustment clip on audio track {}",
-                        c.id, t.id
-                    ));
-                }
-                if c.speed.is_some() && !c.takes_speed() {
-                    v.push(format!("{}: a clip with no source media has a speed", c.id));
-                }
-                if let Some(Generator::FourColorGradient(g)) = &c.generator
-                    && let Some(why) = g.problem()
-                {
-                    v.push(format!("{}: {why}", c.id));
-                }
-                let (lo, hi) = c.shown();
-                if let Some(cid) = &c.compound {
-                    match p.compound(cid) {
-                        None => v.push(format!("{}: unknown compound {cid}", c.id)),
-                        Some(k) => {
-                            let frames = p.compound_frames(k);
-                            if lo < 0 || hi > frames {
-                                v.push(format!(
-                                    "{}: source {lo}..{hi} outside its compound (0..{frames})",
-                                    c.id
-                                ));
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            match p.media(&c.media) {
-                None => v.push(format!("{}: unknown media {}", c.id, c.media)),
-                Some(m) => {
-                    let frames = p.media_limit(m);
-                    if c.video && m.info.video.is_none() {
-                        v.push(format!("{}: video clip of audio-only media {}", c.id, m.id));
-                    }
-                    let (lo, hi) = c.shown();
-                    let have = p.media_range(m, c);
-                    if c.video && (lo < have.start || hi > have.end) {
-                        v.push(format!(
-                            "{}: source {lo}..{hi} outside media {} ({}..{})",
-                            c.id, m.id, have.start, have.end
-                        ));
-                    }
-                    if let Some(a) = &c.audio {
-                        if !GAIN.contains(&a.gain_db) {
-                            v.push(format!(
-                                "{}: gain {} dB outside -100..30 dB",
-                                c.id, a.gain_db
-                            ));
-                        }
-                        if !PAN.contains(&a.pan) {
-                            v.push(format!("{}: pan {} outside -100..100", c.id, a.pan));
-                        }
-                        if let Some(why) = a.equalizer.as_ref().and_then(crate::equalizer::problem)
-                        {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        if let Some(why) = a
-                            .dialogue_leveler
-                            .as_ref()
-                            .and_then(crate::leveler::problem)
-                        {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        if let Some(why) =
-                            a.compressor.as_ref().and_then(crate::compressor::problem)
-                        {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        if let Some(why) = a
-                            .noise_reduction
-                            .as_ref()
-                            .and_then(crate::noise_reduction::problem)
-                        {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        if let Some(why) = a.reverb.as_ref().and_then(crate::reverb::problem) {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        for plugin in &a.plugins {
-                            if let Some(why) = crate::plugins::problem(plugin) {
-                                v.push(format!("{}: {why}", c.id));
-                            }
-                        }
-                        if let Some(why) = crate::keyframes::problem(&a.gain_keys) {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        if let Some(why) = crate::keyframes::pan_problem(&a.pan_keys) {
-                            v.push(format!("{}: {why}", c.id));
-                        }
-                        for f in a.fade_in.iter().chain(&a.fade_out) {
-                            if let Some(why) = crate::fades::problem(f) {
-                                v.push(format!("{}: {why}", c.id));
-                            }
-                        }
-                        if a.stream as usize >= m.info.audio.len() {
-                            v.push(format!(
-                                "{}: no audio stream {} in {}",
-                                c.id, a.stream, m.id
-                            ));
-                        }
-                        let held = u32::from(m.info.stream_channels(a.stream));
-                        if let Some(ch) = a.channels.iter().find(|&&ch| ch >= held) {
-                            v.push(format!(
-                                "{}: no channel {ch} in audio stream {} of {}",
-                                c.id, a.stream, m.id
-                            ));
-                        }
-                        let (s, e) = c.heard().sound_span().unwrap_or((0.0, 1.0));
-                        if s < -1e-6 || e > frames as f64 + 1e-6 {
-                            v.push(format!(
-                                "{}: audio source {}..{} outside media {} (0..{frames})",
-                                c.id,
-                                s.floor(),
-                                e.ceil(),
-                                m.id
-                            ));
-                        }
-                    }
-                    if !c.video && c.audio.is_none() {
-                        v.push(format!("{}: has neither video nor audio", c.id));
-                    }
-                }
-            }
-            if t.kind == TrackKind::Audio && c.video {
-                v.push(format!("{}: video clip on audio track {}", c.id, t.id));
-            }
-        }
     }
     for (kind, prefix) in [(TrackKind::Video, 'V'), (TrackKind::Audio, 'A')] {
         for (n, i) in p.tracks_of(kind).into_iter().enumerate() {
@@ -536,7 +644,6 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("{} is in unknown bin {:?}", m.id, m.bin));
         }
     }
-    compounds(p, &mut v);
     for m in &p.media {
         let of = m.matte.as_ref().and_then(|x| x.of.as_deref());
         if let Some(of) = of
@@ -617,12 +724,10 @@ pub fn violations(p: &Project) -> Vec<String> {
     {
         v.push(format!("tape In {i} is not before Out {o}"));
     }
-    timelines(p, &mut v);
-    stills(p, &mut v);
-    color_groups(p, &mut v);
-    takes(p, &mut v);
-    shared(p, &mut v);
-    v
+    timelines(p, v);
+    stills(p, v);
+    color_groups(p, v);
+    shared(p, v);
 }
 
 fn color_groups(p: &Project, v: &mut Vec<String>) {
@@ -671,38 +776,26 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             }
         }
     }
-    let clips = (p.sets()).flat_map(|(tracks, fps)| {
-        let clips = tracks.iter().flat_map(|t| t.clips.iter());
-        clips.map(move |c| (c, fps))
-    });
-    for (c, fps) in clips {
-        if let Some(g) = c.color_group.as_deref().filter(|g| !ids.contains(g)) {
-            v.push(format!("{} is in unknown color group {g}", c.id));
-        }
-        if c.picture
-            .as_ref()
-            .is_some_and(|x| x.pre_clip_grade.is_some())
-        {
-            v.push(format!("{} has a Pre-Clip grade of its own", c.id));
-        }
-        let versions = c.versions.as_ref();
-        if let Some(why) =
-            versions.and_then(|x| crate::ops::grade_versions::problem(p, (c, fps), x))
-        {
-            v.push(format!("{}: {why}", c.id));
-        }
-    }
 }
 
-fn takes(p: &Project, v: &mut Vec<String>) {
-    let tracks = (p.tracks.iter())
-        .chain(p.timelines.iter().flat_map(|t| t.tracks.iter()))
-        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()));
-    for c in tracks.flat_map(|t| t.clips.iter()) {
-        if let Some(why) = crate::ops::takes::problem(p, c) {
-            v.push(why);
-        }
+fn color_group_ids(p: &Project) -> HashSet<&str> {
+    p.color_groups.iter().map(|g| g.id.as_str()).collect()
+}
+
+fn graded(p: &Project, groups: &HashSet<&str>, (c, fps): (&Clip, Rational), v: &mut Vec<String>) {
+    let group = c.color_group.as_deref();
+    if let Some(g) = group.filter(|g| !groups.contains(g)) {
+        v.push(format!("{} is in unknown color group {g}", c.id));
     }
+    let picture = c.picture.as_ref();
+    if picture.is_some_and(|x| x.pre_clip_grade.is_some()) {
+        v.push(format!("{} has a Pre-Clip grade of its own", c.id));
+    }
+    let versions = c.versions.as_ref();
+    if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, (c, fps), x)) {
+        v.push(format!("{}: {why}", c.id));
+    }
+    v.extend(crate::ops::takes::problem(p, c));
 }
 
 fn albums(p: &Project, v: &mut Vec<String>) {
@@ -825,33 +918,40 @@ fn shared(p: &Project, v: &mut Vec<String>) {
             v.push(format!("shared node {} has the label of another", s.number));
         }
     }
-    let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
-    let open = p.fps();
-    let clips = (p.tracks.iter())
-        .flat_map(|t| t.clips)
-        .flat_map(|c| c.grades().map(move |g| ("clip", c.id.as_str(), g, open)));
-    let groups = (p.color_groups.iter())
-        .flat_map(|g| (g.grades()).map(move |x| ("color group", g.id.as_str(), x.raw(), x.fps())));
-    let timelines = (p.timelines.iter()).filter_map(|t| {
+    for g in &p.color_groups {
+        copies(
+            p,
+            ("color group", &g.id),
+            g.grades().map(|x| (x.raw(), x.fps())),
+            v,
+        );
+    }
+    for t in &p.timelines {
         let fps = t.own.map_or(p.settings.fps, |o| o.fps);
-        Some(("timeline", t.id.as_str(), t.grade.as_ref()?, fps))
-    });
-    let media = (p.media.iter()).flat_map(|m| {
-        (m.remote_versions.iter()).filter_map(move |x| {
-            let grade = x.raw().grade.as_ref()?;
-            Some(("media", m.id.as_str(), grade, x.fps()))
-        })
-    });
-    for (kind, id, g, fps) in clips.chain(groups).chain(timelines).chain(media) {
-        for d in g.every_node() {
-            let Some(n) = d.shared else { continue };
-            match part(n) {
-                None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
-                Some(s) if *crate::ops::shared::part(s, fps) != d.shared_part() => {
-                    v.push(format!("{kind} {id} has an old copy of shared node {n}"));
-                }
-                Some(_) => {}
+        let grades = t.grade.iter().map(|g| (g, fps));
+        copies(p, ("timeline", &t.id), grades, v);
+    }
+    for m in &p.media {
+        let versions = m.remote_versions.iter();
+        let grades = versions.filter_map(|x| Some((x.raw().grade.as_ref()?, x.fps())));
+        copies(p, ("media", &m.id), grades, v);
+    }
+}
+
+fn copies<'a>(
+    p: &Project,
+    (kind, id): (&str, &str),
+    grades: impl Iterator<Item = (&'a Grade, Rational)>,
+    v: &mut Vec<String>,
+) {
+    for (d, fps) in grades.flat_map(|(g, fps)| g.every_node().map(move |d| (d, fps))) {
+        let Some(n) = d.shared else { continue };
+        match p.shared_nodes.iter().find(|s| s.number == n) {
+            None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
+            Some(s) if *crate::ops::shared::part(s, fps) != d.shared_part() => {
+                v.push(format!("{kind} {id} has an old copy of shared node {n}"));
             }
+            Some(_) => {}
         }
     }
 }
@@ -991,11 +1091,8 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                     p.compound(&p.compound_path[i - 1].compound)
                         .map(|pk| &pk.tracks)
                 };
-                let ok = tracks.is_some_and(|ts| {
-                    ts.iter().flat_map(|t| t.clips).any(|x| {
-                        &x.id == clip && x.compound.as_deref() == Some(oc.compound.as_str())
-                    })
-                });
+                let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
+                let ok = tracks.and_then(|ts| ts.low_clip(clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));
                 }

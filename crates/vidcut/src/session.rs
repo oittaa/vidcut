@@ -3,13 +3,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
-use vidcut_av::export::Progress;
+use vidcut_av::export::{Note, Progress, Ran, RenderControl};
 use vidcut_core::looks;
 use vidcut_core::model::Format;
 use vidcut_core::store::{Store, state_dir};
 use vidcut_core::{Editor, Env, Envelope, Error, ErrorCode, Project, Request, Response, Result};
 
 use crate::env::AvEnv;
+use crate::live::{JobOutput, JobPlan};
 use crate::threads::Work;
 
 use crate::export;
@@ -80,13 +81,11 @@ fn list_looks(kind: Option<looks::LookKind>) -> Value {
     json!({ "looks": found, "refused": refused })
 }
 
-#[allow(clippy::type_complexity)]
 pub struct Hooks<'a> {
     pub cancel: &'a Arc<AtomicBool>,
-    pub control: Option<Arc<vidcut_av::export::RenderControl>>,
+    pub control: Option<Arc<RenderControl>>,
     pub latest_project: Option<Arc<std::sync::Mutex<Option<Project>>>>,
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
-    pub planned: Option<&'a mut dyn FnMut(Option<(i64, i64)>, bool)>,
 }
 
 pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
@@ -99,7 +98,6 @@ pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
             control: None,
             latest_project: None,
             progress: &mut |_, _, _, _| {},
-            planned: None,
         },
     )
 }
@@ -1108,17 +1106,20 @@ pub fn export_media(
     params: &vidcut_core::request::ExportParams,
     hooks: &mut Hooks<'_>,
     rendered_clips: &mut Vec<String>,
-    started: &mut dyn FnMut(Vec<crate::live::JobOutput>) -> Result<()>,
+    started: &mut dyn FnMut(JobPlan) -> Result<()>,
 ) -> Result<Response> {
     if export::timeline_format(&params.output).is_some() {
         let name = export::timeline_name(p, path);
         let plan = export::timeline(p, &name, params, None, None)?;
         let frames = plan["outputs"][0]["frames"].as_i64().unwrap_or(0);
-        started(vec![crate::live::JobOutput {
-            path: params.output.clone(),
-            frames,
-            more: Vec::new(),
-        }])?;
+        started(JobPlan {
+            outputs: vec![JobOutput {
+                path: params.output.clone(),
+                frames,
+                more: Vec::new(),
+            }],
+            ..JobPlan::default()
+        })?;
         let clock = std::time::Instant::now();
         let output = params.output.clone();
         let progress = &mut *hooks.progress;
@@ -1150,189 +1151,64 @@ pub fn export_media(
         return Ok(r);
     }
     export::refuse_written_twice(params)?;
-    let env = AvEnv::for_project(path);
-    let mut fresh = p.clone();
-    vidcut_core::editor::masks_refreshed(&mut fresh);
-    let p = &fresh;
-    let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
-    let subtitles = Arc::new(std::sync::Mutex::new(export::subtitles_beside(
-        p, &prepared, params,
-    )?));
-    {
-        let subs = subtitles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        export::refuse_existing(&subs, params.overwrite)?;
-    }
-    if prepared.settings.audio.is_some()
-        && prepared
-            .outputs
-            .iter()
-            .any(|o| vidcut_av::isolate::wanted(&o.plan.audio))
-    {
-        vidcut_av::isolate::get_ready(&crate::paths::models_dir(), params.download)
-            .map_err(|e| export::av_error(&e, ErrorCode::Export, String::new()))?;
-    }
-    vidcut_av::upscale::check(
-        p,
-        prepared.outputs.iter().map(|o| &o.plan),
-        &crate::paths::models_dir(),
-        params.download,
-    )
-    .map_err(|e| export::av_error(&e, ErrorCode::Export, String::new()))?;
-    vidcut_av::interpolate::check(
-        p,
-        prepared.outputs.iter().map(|o| &o.plan),
-        &crate::paths::models_dir(),
-        params.download,
-    )
-    .map_err(|e| export::av_error(&e, ErrorCode::Export, String::new()))?;
-    if prepared.settings.video.is_some() {
-        masks_remade(p, &env, params.download)?;
-    }
-    if prepared.settings.audio.is_some() {
-        for o in &mut prepared.outputs {
-            vidcut_core::duck::hear_with(&mut o.plan, p, &env, params.download)?;
-        }
-    }
-    export::as_preferred(&mut prepared, crate::preferences::gpu_acceleration());
-    let available = if export::needs_gpu_info(&prepared) {
-        export::availability(false)
-    } else {
-        Default::default()
-    };
-    let single_output = !params.per_clip && prepared.outputs.len() == 1;
-    let range = single_output.then(|| prepared.outputs[0].range);
-    let rewindable = single_output
-        && p.compound_path.is_empty()
-        && prepared.outputs[0].more.is_empty()
-        && !prepared.outputs[0].settings.container.image_sequence()
-        && prepared.outputs[0]
-            .settings
-            .video
-            .as_ref()
-            .is_some_and(|v| {
-                vidcut_av::export::encode::resolve_video(v, &available)
-                    .ok()
-                    .is_some_and(|enc| enc.passes.runs() == 1)
-            });
-    let mut planned = hooks.planned.take();
-    if let Some(planned) = planned.as_mut() {
-        planned(range, rewindable);
-    }
-    started(
-        prepared
-            .outputs
-            .iter()
-            .map(|o| crate::live::JobOutput {
-                path: o.written(),
-                frames: o.plan.frames,
-                more: o.more.iter().map(export::More::written).collect(),
-            })
-            .collect(),
-    )?;
-    let count = prepared.outputs.len();
-    let clock = std::time::Instant::now();
-    let first = prepared.outputs[0].written();
-    let progress = &mut *hooks.progress;
+    let control =
+        (hooks.control.clone()).unwrap_or_else(|| RenderControl::new(hooks.cancel.clone()));
     let decoder = crate::preferences::gpu_decoding().own_decoder();
-    export::choose_colors(
-        &mut prepared,
-        p,
-        &available,
-        Some(export::Measuring {
-            decoder: decoder.as_ref(),
-            cancel: hooks.cancel,
-            progress: &mut |share| {
-                progress(
-                    0,
-                    count,
-                    &first,
-                    Progress::measuring(share, clock.elapsed()),
-                )
-            },
-        }),
-    )?;
     let upscaled = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let project_path_reload = path.to_path_buf();
-    let params_reload = params.clone();
-    let latest_lock = hooks.latest_project.clone();
-    let mut latest_snapshot = fresh.clone();
-    let subs_reload = subtitles.clone();
-    let mut reload_cb = move || -> std::result::Result<(vidcut_core::render::RenderPlan, vidcut_av::export::subtitles::Subtitles), String> {
-        if let Some(next) = latest_lock
-            .as_ref()
-            .and_then(|m| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take())
+    let (kept, before) = (upscaled.clone(), vidcut_av::progress::notes());
+    let _noting = vidcut_av::progress::Noting::set(Arc::new(move |note| {
+        if let Note::Upscaled(u) = &note
+            && let Ok(mut kept) = kept.lock()
+            && !kept.contains(u)
         {
-            latest_snapshot = next;
+            kept.push(u.clone());
         }
-        let mut refreshed = latest_snapshot.clone();
-        vidcut_core::editor::masks_refreshed(&mut refreshed);
-        let env = AvEnv::for_project(&project_path_reload);
-        let mut next =
-            export::prepare(&refreshed, &params_reload, None, &env.proxy_dir())
-                .map_err(|e| e.message)?;
-        if next.settings.video.is_some() {
-            masks_remade(&refreshed, &env, params_reload.download).map_err(|e| e.message)?;
+        if let Some(before) = &before {
+            before(note);
         }
-        let next_subs =
-            export::subtitles_beside(&refreshed, &next, &params_reload).map_err(|e| e.message)?;
-        export::refuse_existing(&next_subs, params_reload.overwrite).map_err(|e| e.message)?;
-        if next.settings.audio.is_some() {
-            for o in &mut next.outputs {
-                vidcut_core::duck::hear_with(&mut o.plan, &refreshed, &env, params_reload.download)
-                    .map_err(|e| e.message)?;
-            }
-        }
-        export::as_preferred(&mut next, crate::preferences::gpu_acceleration());
-        let Some(o) = next.outputs.into_iter().next() else {
-            return Err("no output to rewind".into());
-        };
-        if let Some(planned) = planned.as_mut() {
-            planned(Some(o.range), true);
-        }
-        *subs_reload
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = next_subs;
-        Ok((o.plan, o.subtitles))
-    };
-    let reload_ref: Option<
-        &mut dyn FnMut() -> std::result::Result<
-            (
-                vidcut_core::render::RenderPlan,
-                vidcut_av::export::subtitles::Subtitles,
-            ),
-            String,
-        >,
-    > = rewindable.then_some(&mut reload_cb as &mut _);
-    let control_ref = hooks.control.as_deref();
-    let reports = {
-        let (kept, before) = (upscaled.clone(), vidcut_av::progress::notes());
-        let _noting = vidcut_av::progress::Noting::set(Arc::new(move |note| {
-            if let vidcut_av::export::Note::Upscaled(u) = &note
-                && let Ok(mut kept) = kept.lock()
-                && !kept.contains(u)
-            {
-                kept.push(u.clone());
-            }
-            if let Some(before) = &before {
-                before(note);
-            }
-        }));
-        export::run_controlled(
-            &prepared,
-            &available,
+    }));
+    let with = (path, params, decoder.as_ref(), &*control);
+    let mut ready = Ready::of(p, with, hooks.progress, started)?;
+    let mut unfinished = None;
+    let reports = loop {
+        let count = ready.prepared.outputs.len();
+        let ran = export::run(
+            &ready.prepared,
+            &ready.available,
             decoder.as_ref(),
-            hooks.cancel,
-            control_ref,
-            reload_ref,
+            &control,
+            unfinished.take(),
             rendered_clips,
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),
-        )?
+        )?;
+        let mut back = match ran {
+            Ran::Done(reports) => break reports,
+            Ran::Rewound(back) => back,
+        };
+        let latest = hooks.latest_project.as_ref().and_then(|m| {
+            m.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        });
+        match latest.map(|p| Ready::of(&p, with, hooks.progress, started)) {
+            None => {}
+            Some(Ok(next)) => ready = next,
+            Some(Err(e)) if control.is_cancelled() => return Err(e),
+            Some(Err(e)) => {
+                started(ready.plan.clone())?;
+                vidcut_av::progress::note(Note::NotRewound { why: e.message });
+                back.keep_all();
+            }
+        }
+        unfinished = Some(back);
     };
-    let subtitles = subtitles
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ready {
+        prepared,
+        subtitles,
+        available,
+        rev,
+        ..
+    } = ready;
     export::write_subtitles(&subtitles)?;
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));
@@ -1343,16 +1219,136 @@ pub fn export_media(
         "notes": notes,
         "subtitles": export::subtitle_files(&subtitles),
     }));
-    r.rev = p.rev;
+    r.rev = rev;
     Ok(r)
 }
 
-fn masks_remade(p: &Project, env: &AvEnv, download: bool) -> Result<()> {
+struct Ready {
+    prepared: export::Prepared,
+    subtitles: Vec<vidcut_core::subtitles::Beside>,
+    available: vidcut_av::export::encode::Availability,
+    plan: JobPlan,
+    rev: u64,
+}
+
+impl Ready {
+    fn of(
+        p: &Project,
+        (path, params, decoder, control): (
+            &Path,
+            &vidcut_core::request::ExportParams,
+            Option<&vidcut_av::hw::GpuDecoder>,
+            &RenderControl,
+        ),
+        progress: &mut dyn FnMut(usize, usize, &Path, Progress),
+        started: &mut dyn FnMut(JobPlan) -> Result<()>,
+    ) -> Result<Self> {
+        let go_on = || control.wait_if_paused().map_err(export::from_av);
+        let env = AvEnv::for_project(path);
+        let mut p = p.clone();
+        if let Some(first) = masks_first(&p, &env.proxy_dir(), std::iter::once((&p, params))) {
+            let mut editor = Editor::new(p, Default::default());
+            editor.apply(Envelope::new(first), &env, None)?;
+            p = editor.project().clone();
+        }
+        vidcut_core::editor::masks_refreshed(&mut p);
+        let mut prepared = export::prepare(&p, params, None, &env.proxy_dir())?;
+        let subtitles = export::subtitles_beside(&p, &prepared, params)?;
+        export::refuse_existing(&subtitles, params.overwrite)?;
+        let models = crate::paths::models_dir();
+        if prepared.settings.audio.is_some()
+            && (prepared.outputs.iter()).any(|o| vidcut_av::isolate::wanted(&o.plan.audio))
+        {
+            vidcut_av::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
+        }
+        let plans = || prepared.outputs.iter().map(|o| &o.plan);
+        vidcut_av::upscale::check(&p, plans(), &models, params.download)
+            .map_err(export::from_av)?;
+        vidcut_av::interpolate::check(&p, plans(), &models, params.download)
+            .map_err(export::from_av)?;
+        if prepared.settings.video.is_some() {
+            masks_remade(&p, &env, params.download, &go_on)?;
+        }
+        if prepared.settings.audio.is_some() {
+            let mut measure = vidcut_core::duck::measuring(&env, params.download);
+            for o in &mut prepared.outputs {
+                vidcut_core::duck::hear(&mut o.plan, &p, &mut |m, stream, detect| {
+                    go_on()?;
+                    measure(m, stream, detect)
+                })?;
+            }
+        }
+        export::as_preferred(&mut prepared, crate::preferences::gpu_acceleration());
+        let available = if export::needs_gpu_info(&prepared) {
+            export::availability(false)
+        } else {
+            Default::default()
+        };
+        let one = (!params.per_clip && prepared.outputs.len() == 1).then(|| &prepared.outputs[0]);
+        let plan = JobPlan {
+            outputs: (prepared.outputs.iter())
+                .map(|o| JobOutput {
+                    path: o.written(),
+                    frames: o.plan.frames,
+                    more: o.more.iter().map(export::More::written).collect(),
+                })
+                .collect(),
+            range: one.map(|o| o.range),
+            rewindable: p.compound_path.is_empty()
+                && one.is_some_and(|o| {
+                    o.more.is_empty()
+                        && !o.settings.container.image_sequence()
+                        && o.settings.video.as_ref().is_some_and(|v| {
+                            vidcut_av::export::encode::resolve_video(v, &available)
+                                .is_ok_and(|enc| enc.passes.runs() == 1)
+                        })
+                }),
+        };
+        started(plan.clone())?;
+        let count = prepared.outputs.len();
+        let clock = std::time::Instant::now();
+        let first = prepared.outputs[0].written();
+        let progress = &mut |share| {
+            progress(
+                0,
+                count,
+                &first,
+                Progress::measuring(share, clock.elapsed()),
+            )
+        };
+        export::choose_colors(
+            &mut prepared,
+            &p,
+            &available,
+            Some(export::Measuring {
+                decoder,
+                control,
+                progress,
+            }),
+        )?;
+        Ok(Self {
+            prepared,
+            subtitles,
+            available,
+            plan,
+            rev: p.rev,
+        })
+    }
+}
+
+fn masks_remade(
+    p: &Project,
+    env: &AvEnv,
+    download: bool,
+    go_on: &dyn Fn() -> Result<()>,
+) -> Result<()> {
     let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, download);
     for need in &clicks {
+        go_on()?;
         vidcut_core::editor::mask_made(env, need)?;
     }
     for need in &tracks {
+        go_on()?;
         vidcut_core::editor::mask_tracked(env, need)?;
     }
     Ok(())
@@ -1362,7 +1358,7 @@ fn masks_made(project: &Project, path: &Path) -> Result<Project> {
     let env = AvEnv::for_project(path);
     let mut p = project.clone();
     vidcut_core::editor::masks_refreshed(&mut p);
-    masks_remade(&p, &env, false)?;
+    masks_remade(&p, &env, false, &|| Ok(()))?;
     Ok(p)
 }
 

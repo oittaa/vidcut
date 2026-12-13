@@ -434,6 +434,18 @@ impl Tiles {
         None
     }
 
+    pub fn wanted(&self) -> (usize, usize) {
+        (self.asked.borrow().len(), self.shown.borrow().len())
+    }
+
+    pub fn shown_after(&self, first: usize) -> Vec<TileKey> {
+        self.shown.borrow().iter().skip(first).cloned().collect()
+    }
+
+    pub fn show_again(&self, keys: &[TileKey]) {
+        self.shown.borrow_mut().extend_from_slice(keys);
+    }
+
     pub fn prefetch(&self, key: &TileKey, job: impl FnOnce() -> Option<Job>) {
         let kept = self
             .kept

@@ -259,8 +259,8 @@ pub(super) fn mask_count(tracks: &crate::model::Tracks) -> usize {
 }
 
 pub fn masked(p: &Project) -> bool {
-    let sheets = std::iter::once(&p.tracks).chain(p.compounds.iter().map(|k| &k.tracks));
-    sheets.map(mask_count).sum::<usize>() > 0
+    let mut sheets = std::iter::once(&p.tracks).chain(p.compounds.iter().map(|k| &k.tracks));
+    sheets.any(crate::model::Tracks::may_be_masked)
 }
 
 pub fn masks_refreshed(p: &mut Project) -> bool {

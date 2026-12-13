@@ -3,7 +3,7 @@ use eframe::egui::{
     StrokeKind, TextStyle, TextureHandle, TextureOptions, pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::generators::{Pattern, draw};
+use vidcut_core::generators::{Pattern, RGBA_F32, draw};
 use vidcut_core::model::{Generator, GeneratorKind};
 use vidcut_core::ops::generators::made;
 use vidcut_core::ops::titles::default_length;
@@ -38,20 +38,19 @@ const CARD_WIDTH: f32 = 120.0;
 const CARD_HEIGHT: f32 = 68.0;
 const CARD_PIXELS: (usize, usize) = (240, 136);
 const CARD_DRAWN: (u32, u32) = (1920, 1080);
-const RGB48: usize = 6;
 
 fn pattern_of(kind: GeneratorKind) -> Option<Pattern> {
     let g = made(kind, &GeneratorSettings::default()).ok()?;
     Generated::of(&g, 0)?.at(0)
 }
 
-fn eight(word: &[u8; 2]) -> u8 {
-    ((u32::from(u16::from_le_bytes(*word)) + 128) / 257) as u8
+fn eight(code: &[u8; 4]) -> u8 {
+    (f32::from_le_bytes(*code) * 255.0).round() as u8
 }
 
 fn card_image(pattern: Pattern) -> ColorImage {
     let (w, h) = CARD_DRAWN;
-    let stride = w as usize * RGB48;
+    let stride = w as usize * RGBA_F32;
     let mut deep = vec![0; stride * h as usize];
     draw(
         pattern,
@@ -65,9 +64,9 @@ fn card_image(pattern: Pattern) -> ColorImage {
     for y in 0..down {
         let line = y * h as usize / down * stride;
         for x in 0..across {
-            let at = line + x * w as usize / across * RGB48;
-            let pixel = &deep[at..at + RGB48];
-            rgb.extend(pixel.as_chunks::<2>().0.iter().map(eight));
+            let at = line + x * w as usize / across * RGBA_F32;
+            let pixel = &deep[at..at + RGBA_F32];
+            rgb.extend(pixel.as_chunks().0.iter().take(3).map(eight));
         }
     }
     ColorImage::from_rgb([across, down], &rgb)

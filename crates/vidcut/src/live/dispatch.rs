@@ -2223,7 +2223,6 @@ impl Live {
                         control: None,
                         latest_project: None,
                         progress: &mut report,
-                        planned: None,
                     },
                 )
             }),

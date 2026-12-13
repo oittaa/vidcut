@@ -26,7 +26,7 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
-pub use jobs::{JobInfo, JobOutput, JobState};
+pub use jobs::{JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
 pub use player::MakeOutput;
 use player::Player;
@@ -322,25 +322,12 @@ impl Live {
                     self.job_controls.remove(&id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                 }
-                Ok(Msg::JobPlanned {
-                    id,
-                    outputs,
-                    range,
-                    rewindable,
-                }) => {
+                Ok(Msg::JobPlanned { id, plan }) => {
                     if let Some(j) = Arc::make_mut(&mut self.jobs)
                         .iter_mut()
                         .find(|j| j.id == id)
                     {
-                        j.planned(outputs, range, rewindable);
-                    }
-                }
-                Ok(Msg::JobRange { id, range }) => {
-                    if let Some(j) = Arc::make_mut(&mut self.jobs)
-                        .iter_mut()
-                        .find(|j| j.id == id)
-                    {
-                        j.range = Some(range);
+                        j.planned(plan);
                     }
                 }
                 Ok(_) => {}
@@ -780,21 +767,7 @@ impl Live {
                     self.make_proxies(Some(&lost));
                 }
             }
-            Msg::JobPlanned {
-                id,
-                outputs,
-                range,
-                rewindable,
-            } => self.job_planned(id, outputs, range, rewindable),
-            Msg::JobRange { id, range } => {
-                if let Some(j) = Arc::make_mut(&mut self.jobs)
-                    .iter_mut()
-                    .find(|j| j.id == id)
-                {
-                    j.range = Some(range);
-                    self.dirty = true;
-                }
-            }
+            Msg::JobPlanned { id, plan } => self.job_planned(id, plan),
             Msg::JobProgress {
                 id,
                 output,
@@ -808,6 +781,9 @@ impl Live {
                 }
             }
             Msg::JobNote { id, note } => {
+                if let vidcut_av::export::Note::NotRewound { why } = &note {
+                    self.notice(format!("export {id} isn't rewound: {why}"), true);
+                }
                 if let Some(j) = Arc::make_mut(&mut self.jobs)
                     .iter_mut()
                     .find(|j| j.id == id)

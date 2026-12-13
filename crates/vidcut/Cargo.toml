@@ -30,6 +30,7 @@ skrifa.workspace = true
 winit.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
+mimalloc.workspace = true
 ash.workspace = true
 pollster.workspace = true
 profiling.workspace = true

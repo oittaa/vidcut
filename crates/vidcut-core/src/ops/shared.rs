@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 
+use crate::edited;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
-use crate::model::{Copied, Grade, GradeNode, GradeVersion, Project, SharedNode};
+use crate::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
 use crate::request::GradeAdd;
 use crate::time::Rational;
 
@@ -188,7 +189,13 @@ pub(super) fn current(p: &Project, g: &mut Grade, fps: Rational) {
     });
 }
 
-pub fn synced(p: &mut Project) {
+pub fn after_edit(before: &Project, p: &mut Project) {
+    if before.shared_nodes != p.shared_nodes || edited_stale(before, p) {
+        synced(p);
+    }
+}
+
+fn synced(p: &mut Project) {
     let registry = std::mem::take(&mut p.shared_nodes);
     let held = |n: u64, fps| {
         let s = registry.iter().find(|s| s.number == n)?;
@@ -204,6 +211,30 @@ pub fn synced(p: &mut Project) {
         }
     });
     p.shared_nodes = registry;
+}
+
+fn edited_stale(before: &Project, p: &Project) -> bool {
+    let any = |g: &Grade, fps| {
+        g.every_node().any(|d| {
+            d.shared.is_some_and(|n| {
+                let held = p.shared_nodes.iter().find(|s| s.number == n);
+                held.is_none_or(|s| *part(s, fps) != d.shared_part())
+            })
+        })
+    };
+    let versions = |m: &Media| {
+        let mut grades =
+            (m.remote_versions.iter()).filter_map(|v| Some((v, v.raw().grade.as_ref()?)));
+        grades.any(|(v, g)| any(g, v.fps()))
+    };
+    let mut clips = edited::clips(before, p).into_iter();
+    clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
+        || (p.timelines.iter()).any(|t| {
+            let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+            t.grade.as_ref().is_some_and(|g| any(g, fps))
+        })
+        || (p.color_groups.iter()).any(|g| g.grades().any(|g| any(g.raw(), g.fps())))
+        || !p.media.same(&before.media) && p.media.iter().any(versions)
 }
 
 pub(crate) fn each_node(

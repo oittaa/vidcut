@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
+use crate::edited::{self, Held};
 use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::Tracks;
@@ -390,31 +391,13 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     }
 }
 
-type ClipGrade<'a> = (Option<&'a Grade>, Option<&'a Grade>, Option<&'a str>);
-
-fn record_grades<'a>(tracks: &'a Tracks, out: &mut HashMap<&'a str, ClipGrade<'a>>) {
-    for c in tracks.iter().flat_map(|t| t.clips.iter()) {
-        let g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-        let pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
-        out.insert(c.id.as_str(), (g, pre, c.color_group.as_deref()));
-    }
+fn own_grades(c: &Clip) -> (Option<&Grade>, Option<&Grade>) {
+    let picture = c.picture.as_ref();
+    let grade = picture.and_then(|x| x.grade.as_ref());
+    (grade, picture.and_then(|x| x.pre_clip_grade.as_ref()))
 }
 
 pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
-    let before_open_tl = before.checked_out_timeline();
-    let before_open_k = before.checked_out_compound();
-    let mut old_clips: HashMap<&str, ClipGrade<'_>> = HashMap::new();
-    record_grades(&before.tracks, &mut old_clips);
-    for t in &before.timelines {
-        if Some(t.id.as_str()) != before_open_tl {
-            record_grades(&t.tracks, &mut old_clips);
-        }
-    }
-    for k in &before.compounds {
-        if Some(k.id.as_str()) != before_open_k {
-            record_grades(&k.tracks, &mut old_clips);
-        }
-    }
     let mut changed_groups: HashSet<String> = HashSet::new();
     let mut after_graded_groups: HashSet<String> = HashSet::new();
     for g in &after.color_groups {
@@ -434,39 +417,34 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         id.and_then(|gid| before.color_group(gid))
             .is_some_and(|g| g.pre.is_some() || g.post.is_some())
     };
-    let apply = |tracks: &mut Tracks| {
-        tracks.each_clip(
-            |c| old_clips.contains_key(c.id.as_str()),
-            |c| {
-                let Some(&(old_g, old_pre, old_group)) = old_clips.get(c.id.as_str()) else {
-                    return;
-                };
-                let new_g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-                let new_pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
-                let new_group = c.color_group.as_deref();
-                let switched = new_group != old_group
-                    && (before_graded(old_group)
-                        || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
-                let group_changed =
-                    switched || new_group.is_some_and(|gid| changed_groups.contains(gid));
-                if new_g != old_g || new_pre != old_pre || group_changed {
-                    c.rendered = false;
-                    c.grade_modified = Some(now_ms);
-                }
-            },
-        );
+    let regraded = |was: &Clip, now: &Clip| {
+        let (old_group, new_group) = (was.color_group.as_deref(), now.color_group.as_deref());
+        let switched = new_group != old_group
+            && (before_graded(old_group)
+                || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
+        switched || own_grades(was) != own_grades(now)
     };
-    let after_open_tl = after.checked_out_timeline().map(str::to_string);
-    let after_open_k = after.checked_out_compound().map(str::to_string);
-    apply(&mut after.tracks);
-    for t in after.timelines.iter_mut() {
-        if after_open_tl.as_deref() != Some(t.id.as_str()) {
-            apply(&mut t.tracks);
+    let mut stale: Vec<(Held, String)> = edited::clips(before, after)
+        .into_iter()
+        .filter(|e| e.was.is_some_and(|was| regraded(was, e.now)))
+        .map(|e| (e.held, e.now.id.clone()))
+        .collect();
+    if !changed_groups.is_empty() {
+        for (held, tracks) in edited::tracks(after) {
+            let clips = tracks.iter().flat_map(|t| t.clips);
+            let grouped = clips.filter(|c| {
+                let group = c.color_group.as_ref();
+                group.is_some_and(|g| changed_groups.contains(g))
+                    && edited::clip(before, &c.id).is_some()
+            });
+            stale.extend(grouped.map(|c| (held, c.id.clone())));
         }
     }
-    for k in after.compounds.iter_mut() {
-        if after_open_k.as_deref() != Some(k.id.as_str()) {
-            apply(&mut k.tracks);
+    for (held, id) in stale {
+        let tracks = edited::tracks_mut(after, held);
+        if let Some(at) = tracks.find(&id) {
+            let mut c = tracks.edit(at);
+            (c.rendered, c.grade_modified) = (false, Some(now_ms));
         }
     }
 }

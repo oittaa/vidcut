@@ -30,7 +30,7 @@ const HLG_WHITE: f64 = 0.1;
 
 pub const CENTER: RangeInclusive<f64> = -1.0..=1.0;
 
-pub(crate) const RGBA_F32: usize = 16;
+pub const RGBA_F32: usize = 16;
 
 const BAR_COLORS: [Code; 7] = [
     [1.0, 1.0, 1.0],
