@@ -443,6 +443,9 @@
   - The tab has a Thumbnail view and a List view. Export as PDF writes a Markers Report PDF with frame references, color counts and a 9-column table (pp. 809–810).
   - vidcut: `markers.add` with `clip` adds a clip marker, and `keywords` sets marker keywords on `markers.add` and `markers.set`.
   - vidcut: `markers.list` with `all` or `clip` lists clip markers, and `color` filters by color. `markers.export` writes the Markers Report PDF.
+  - vidcut: a marker of the source file is on the timeline frames that show its pictures.
+    - This is also so when the file has another frame rate or the clip another speed.
+    - If no frame shows its picture, it is on the nearest frame of the clip.
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
   - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.

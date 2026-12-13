@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::clip_markers;
 use crate::error::{Error, Result};
 use crate::model::TrackView;
 use crate::model::{Clip, ClipFilter, Marker, Media, PictureTool, Project, TrackKind, Transition};
@@ -161,7 +162,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
         let end = k.at + dur;
         let media_at = p
             .shown_clip(k.at)
-            .and_then(|c| media_frame_of(p, c, c.source_at(k.at)).map(|f| (c.media.clone(), f)));
+            .and_then(|c| clip_markers::media_frame(p, c, k.at).map(|f| (c.media.clone(), f)));
         out.push((
             k.at,
             0,
@@ -191,14 +192,14 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
             let group = if t.kind == TrackKind::Video { 1 } else { 2 };
             let tnum = t.number();
             for c in t.every_clip() {
-                for (k, tl_at, tl_dur, src_frame) in clip_marker_instances(p, c) {
+                for (k, on) in clip_markers::placed(p, c) {
                     if color.is_some_and(|want| k.color != want) {
                         continue;
                     }
-                    let tl_end = tl_at + tl_dur;
-                    let media_frame = media_frame_of(p, c, src_frame);
+                    let media_frame = clip_markers::media_frame(p, c, on.start);
+                    let duration = on.end - on.start;
                     out.push((
-                        tl_at,
+                        on.start,
                         group,
                         tnum,
                         MarkerRow {
@@ -208,12 +209,12 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
                             color: k.color.clone(),
                             note: k.note.clone(),
                             keywords: k.keywords.clone(),
-                            at: tl_at,
-                            end: tl_end,
-                            duration: tl_dur,
-                            start_tc: p.timecode(tl_at),
-                            end_tc: p.timecode(tl_end),
-                            duration_tc: p.length_timecode(tl_dur),
+                            at: on.start,
+                            end: on.end,
+                            duration,
+                            start_tc: p.timecode(on.start),
+                            end_tc: p.timecode(on.end),
+                            duration_tc: p.length_timecode(duration),
                             track: Some(t.id.clone()),
                             clip: Some(c.id.clone()),
                             media: media_frame.map(|_| c.media.clone()),
@@ -232,61 +233,6 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
             r
         })
         .collect()
-}
-
-pub fn clip_marker_instances<'a>(p: &'a Project, c: &'a Clip) -> Vec<(&'a Marker, i64, i64, i64)> {
-    let (lo, hi) = c.shown();
-    let mut out = Vec::new();
-    let mut push_one = |k: &'a Marker, src_a: i64, src_b: i64| {
-        if src_a >= hi || src_b <= lo {
-            return;
-        }
-        let a = src_a.clamp(lo, hi - 1);
-        let b = (src_b - 1).clamp(lo, hi - 1);
-        let t_a = clip_timeline_frame(c, a);
-        let t_b = clip_timeline_frame(c, b);
-        let tl_at = t_a.min(t_b);
-        let tl_end = t_a.max(t_b) + 1;
-        let tl_dur = (tl_end - tl_at).max(1);
-        let src_frame = if t_a <= t_b { a } else { b };
-        out.push((k, tl_at, tl_dur, src_frame));
-    };
-    if !p.open_compound().is_some_and(|k| k.multicam)
-        && let Some(m) = p.media(&c.media)
-    {
-        let fps = p.fps();
-        for k in &m.markers {
-            let ((a, b), _) = p.on_rate(m, (k.at, k.at + k.duration.max(1)), fps);
-            push_one(k, a, b.max(a + 1));
-        }
-    }
-    for k in &c.markers {
-        let a = k.at;
-        let b = a + k.duration.max(1);
-        push_one(k, a, b);
-    }
-    out
-}
-
-fn media_frame_of(p: &Project, c: &Clip, frame: i64) -> Option<i64> {
-    let m = p.media(&c.media)?;
-    let per = crate::render::per_frame(m, p.settings.fps, p.fps());
-    Some(crate::render::shown_frame(per, frame as f64 + c.phase))
-}
-
-fn clip_timeline_frame(c: &Clip, source: i64) -> i64 {
-    if c.speed.is_none() {
-        return (c.start + (source - c.source_in)).clamp(c.start, c.end() - 1);
-    }
-    if let Some(spd) = c.constant_speed()
-        && spd.abs() > f64::EPSILON
-    {
-        let off = ((source - c.source_in) as f64 / spd).round() as i64;
-        return (c.start + off).clamp(c.start, c.end() - 1);
-    }
-    (c.start..c.end())
-        .min_by_key(|&t| (c.source_at(t) - source).abs())
-        .unwrap_or(c.start)
 }
 
 fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
@@ -459,17 +405,10 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
     }
 }
 
-fn clip_markers<'a>(p: &'a Project, c: &'a Clip) -> Vec<&'a Marker> {
-    clip_marker_instances(p, c)
-        .into_iter()
-        .map(|(k, _, _, _)| k)
-        .collect()
-}
-
 fn colors(p: &Project, c: &Clip) -> String {
     let flags = (p.media(&c.media).into_iter()).flat_map(|m| m.flags.iter());
     let mut out: Vec<&str> = Vec::new();
-    for color in flags.chain(clip_markers(p, c).into_iter().map(|k| &k.color)) {
+    for color in flags.chain(clip_markers::shown(p, c).map(|k| &k.color)) {
         if !out.contains(&color.as_str()) {
             out.push(color);
         }
@@ -477,10 +416,14 @@ fn colors(p: &Project, c: &Clip) -> String {
     out.join(", ")
 }
 
-fn notes(p: &Project, c: &Clip) -> String {
+fn markers_over<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
     let of_timeline =
         (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
-    (clip_markers(p, c).into_iter().chain(of_timeline))
+    clip_markers::shown(p, c).chain(of_timeline)
+}
+
+fn notes(p: &Project, c: &Clip) -> String {
+    markers_over(p, c)
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()
@@ -488,14 +431,8 @@ fn notes(p: &Project, c: &Clip) -> String {
 }
 
 fn keywords(p: &Project, c: &Clip) -> String {
-    let of_timeline =
-        (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
     let mut out: Vec<&str> = Vec::new();
-    for kw in clip_markers(p, c)
-        .into_iter()
-        .chain(of_timeline)
-        .flat_map(|k| k.keywords.iter())
-    {
+    for kw in markers_over(p, c).flat_map(|k| k.keywords.iter()) {
         if !out.contains(&kw.as_str()) {
             out.push(kw);
         }

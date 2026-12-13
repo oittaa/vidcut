@@ -710,14 +710,13 @@ pub fn query(
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == *clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-            let rows: Vec<Value> = ops::index::clip_marker_instances(p, c)
-                .into_iter()
-                .filter(|(k, _, _, _)| color.as_deref().is_none_or(|want| k.color == want))
-                .map(|(k, tl_at, tl_dur, _)| {
+            let rows: Vec<Value> = ops::clip_markers::placed(p, c)
+                .filter(|(k, _)| color.as_deref().is_none_or(|want| k.color == want))
+                .map(|(k, on)| {
                     let mut v = serde_json::to_value(k).unwrap_or_default();
-                    v["at_tc"] = json!(tc(tl_at));
-                    v["timeline_at"] = json!(tl_at);
-                    v["timeline_duration"] = json!(tl_dur);
+                    v["at_tc"] = json!(tc(on.start));
+                    v["timeline_at"] = json!(on.start);
+                    v["timeline_duration"] = json!(on.end - on.start);
                     v
                 })
                 .collect();
