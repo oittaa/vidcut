@@ -5,8 +5,8 @@ use vidcut_core::camera_raw::{
     BrawLutSource, BrawSettings, CinemaDngChange, CinemaDngSettings, ClipCameraRaw,
     ClipDecodeQuality, ClipDecodeUsing, ClipRawChange, DNG_SHARPNESS_RANGE, DNG_SLIDER_RANGE,
     DngColorSpace, DngGamma, EXPOSURE_RANGE, KELVIN_RANGE, ProjectCameraRaw, ProjectDecodeUsing,
-    RawColorScience, RawDecodeQuality, RawFormat, RawInfo, ResolvedCameraRaw, ResolvedRawParams,
-    TINT_RANGE, WhiteBalancePreset,
+    ProjectRawChange, RawColorScience, RawDecodeQuality, RawFormat, RawInfo, ResolvedCameraRaw,
+    ResolvedRawParams, TINT_RANGE, WhiteBalancePreset,
 };
 
 use super::dialog;
@@ -79,8 +79,11 @@ pub(super) fn project_controls(
                         &mut d.tint_from_metadata,
                     )),
                 );
-                if let Some(edits) = edits {
-                    let _ = d.settings.change(&edits, None);
+                if edits.is_some() {
+                    let _ = d.change(&ProjectRawChange {
+                        settings: edits,
+                        ..Default::default()
+                    });
                 }
             }
         }
@@ -128,8 +131,11 @@ pub(super) fn project_controls(
                         &mut b.tint_from_metadata,
                     )),
                 );
-                if let Some(edits) = edits {
-                    let _ = b.settings.change(&edits, None);
+                if edits.is_some() {
+                    let _ = b.change(&ProjectRawChange {
+                        settings: edits,
+                        ..Default::default()
+                    });
                 }
             }
         }

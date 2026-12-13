@@ -1044,11 +1044,15 @@ pub struct ProjectRawChange<S> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exposure_from_metadata: Option<bool>,
     /// Keep each clip's metadata Color Temp while `decode_using` is `project`.
-    /// Left out, a given color temperature turns it off.
+    /// Left out, a given color temperature or a preset turns it off. A given
+    /// tint turns it on when the white balance was `as_shot`, so each clip keeps
+    /// its own color temperature.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_temp_from_metadata: Option<bool>,
     /// Keep each clip's metadata Tint while `decode_using` is `project`.
-    /// Left out, a given tint turns it off.
+    /// Left out, a given tint or a preset turns it off. A given color
+    /// temperature turns it on when the white balance was `as_shot`, so each
+    /// clip keeps its own tint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint_from_metadata: Option<bool>,
 }
@@ -1067,33 +1071,37 @@ macro_rules! project_development {
                 }
             }
 
-            fn change(&mut self, edits: &ProjectRawChange<$change>) -> Result<()> {
-                let set = edits.settings.as_ref();
-                for (flag, edit, own) in [
+            pub fn change(&mut self, edits: &ProjectRawChange<$change>) -> Result<()> {
+                if let Some(quality) = edits.decode_quality {
+                    self.decode_quality = quality;
+                }
+                if let Some(set) = &edits.settings {
+                    let as_shot = self.settings.white_balance == WhiteBalancePreset::AsShot;
+                    self.settings.change(set, None)?;
+                    self.decode_using = ProjectDecodeUsing::Project;
+                    let (temp, tint) = (set.color_temp.is_some(), set.tint.is_some());
+                    let preset =
+                        (set.white_balance).is_some_and(|w| w != WhiteBalancePreset::Custom);
+                    let follows = |now: bool, own: bool, other: bool| {
+                        !own && !preset && (now || (as_shot && other))
+                    };
+                    self.exposure_from_metadata &= set.exposure.is_none();
+                    self.color_temp_from_metadata =
+                        follows(self.color_temp_from_metadata, temp, tint);
+                    self.tint_from_metadata = follows(self.tint_from_metadata, tint, temp);
+                }
+                for (now, edit) in [
                     (
                         &mut self.exposure_from_metadata,
                         edits.exposure_from_metadata,
-                        set.is_some_and(|s| s.exposure.is_some()),
                     ),
                     (
                         &mut self.color_temp_from_metadata,
                         edits.color_temp_from_metadata,
-                        set.is_some_and(|s| s.color_temp.is_some()),
                     ),
-                    (
-                        &mut self.tint_from_metadata,
-                        edits.tint_from_metadata,
-                        set.is_some_and(|s| s.tint.is_some()),
-                    ),
+                    (&mut self.tint_from_metadata, edits.tint_from_metadata),
                 ] {
-                    *flag = edit.unwrap_or(*flag && !own);
-                }
-                if let Some(quality) = edits.decode_quality {
-                    self.decode_quality = quality;
-                }
-                if let Some(set) = set {
-                    self.decode_using = ProjectDecodeUsing::Project;
-                    self.settings.change(set, None)?;
+                    *now = edit.unwrap_or(*now);
                 }
                 if let Some(using) = edits.decode_using {
                     self.decode_using = using;

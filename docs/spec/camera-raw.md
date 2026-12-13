@@ -34,7 +34,8 @@ Camera Raw decoding runs first in source processing, before color space conversi
   - They change only the values that they get. The other values stay.
   - A value of a control sets `Decode Using` to `Clip` in `raw.set`, and to `Project` in `project.set`.
   - A `Color Temp` or `Tint` together with another preset than `Custom` is refused.
-  - In `project.set`, an `Exposure`, `Color Temp` or `Tint` turns off its `Use Camera Metadata`.
+  - In the project settings, an `Exposure`, `Color Temp` or `Tint` turns off its `Use Camera Metadata`. A preset turns it off for `Color Temp` and `Tint`.
+  - A project `Color Temp` on `As Shot` turns on `Use Camera Metadata` for `Tint`, and a `Tint` for `Color Temp`. So each clip keeps its own other value.
 
 ### CinemaDNG controls
 
