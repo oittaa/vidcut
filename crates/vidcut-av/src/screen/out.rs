@@ -1,8 +1,8 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::lru::Lru;
-use vidcut_core::model::TimelineSpace;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::TimelineSpace;
 
 use super::shared::Shared;
 use super::{Gpu, Screen, Wide, begin, transfer_of};
@@ -323,7 +323,7 @@ fn params(layout: &Layout, plane: &Plane, (from, to): (TimelineSpace, TimelineSp
         | TimelineSpace::DaVinciWideGamut => (0.2126, 0.0722),
     };
     let encode_nits = if from.is_sdr_range() && to.hdr().is_some() {
-        vidcut_core::color_spaces::SDR_PEAK
+        vidcut_project::color_spaces::SDR_PEAK
     } else {
         crate::color::REFERENCE_WHITE
     };
@@ -450,12 +450,12 @@ pub(crate) struct Writing {
 
 impl Writing {
     pub(crate) fn new(
-        alpha: Option<vidcut_core::export::AlphaOut>,
+        alpha: Option<vidcut_project::export::AlphaOut>,
         written: Option<(u32, u32)>,
     ) -> Self {
         Self {
             alpha: alpha.is_some(),
-            premultiplied: alpha == Some(vidcut_core::export::AlphaOut::Premultiplied),
+            premultiplied: alpha == Some(vidcut_project::export::AlphaOut::Premultiplied),
             written,
             ..Self::default()
         }
@@ -1238,11 +1238,11 @@ fn scale_whole(
     from: &Wide,
     to: &Wide,
     keep_alpha: bool,
-    filter: vidcut_core::model::ResizeFilter,
+    filter: vidcut_project::model::ResizeFilter,
     resampler: &mut super::blur::ResampleScratch,
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let level = vidcut_core::place::Level::centered(from.size, to.size);
+    let level = vidcut_plan::place::Level::centered(from.size, to.size);
     let kernel = super::filter_kernel(filter) | super::WIDENS;
     let bounds = [0, 0, to.size.0 as i32, to.size.1 as i32];
     let max_tex = gpu.device.limits().max_texture_dimension_2d;
@@ -1452,7 +1452,7 @@ mod tests {
     fn readback_worker_counts_down_copies_on_captured_scope() {
         use std::sync::Arc;
         use std::time::Duration;
-        use vidcut_core::editor::Copied;
+        use vidcut_project::export::Copied;
 
         crate::init();
         let copies = Arc::new(crate::copies::Copies::default());
@@ -1484,7 +1484,7 @@ mod tests {
     fn solid_float_picture(
         left: [f32; 3],
         right: [f32; 3],
-        space: vidcut_core::model::TimelineSpace,
+        space: vidcut_project::model::TimelineSpace,
     ) -> std::sync::Arc<crate::player::Picture> {
         let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, 4, 2);
         let stride = f.stride(0);
@@ -1500,14 +1500,14 @@ mod tests {
         crate::screen::held::tag(&mut f, space);
         std::sync::Arc::new(
             crate::player::Picture::new(f, 0, None, None)
-                .with_alpha_mode(vidcut_core::model::AlphaMode::Straight),
+                .with_alpha_mode(vidcut_project::model::AlphaMode::Straight),
         )
     }
 
     #[test]
     #[ignore]
     fn gpu_rec2020_timeline_cdl_to_rec709_output_preserves_unclamped_floats() {
-        use vidcut_core::model::{Grade, GradeTool, TimelineSpace};
+        use vidcut_project::model::{Grade, GradeTool, TimelineSpace};
 
         crate::init();
         let _lock = crate::screen::tests::offscreen_test_lock();
@@ -1520,9 +1520,9 @@ mod tests {
             c.gain = [1.15, 1.05, 0.9, 1.0];
             c.lum_mix = 0.0;
         }
-        let placed = [vec![vidcut_core::render::Placed {
+        let placed = [vec![vidcut_plan::render::Placed {
             clip: "c1".into(),
-            picture: vidcut_core::model::Picture {
+            picture: vidcut_project::model::Picture {
                 grade: Some(grade),
                 ..Default::default()
             },
@@ -1583,7 +1583,7 @@ mod tests {
     #[test]
     #[ignore]
     fn gpu_p3_dci_and_rec709_to_pq_match_exact_curves() {
-        use vidcut_core::model::TimelineSpace;
+        use vidcut_project::model::TimelineSpace;
 
         crate::init();
         let _lock = crate::screen::tests::offscreen_test_lock();

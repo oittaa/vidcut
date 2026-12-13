@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use vidcut_core::model::PluginFormat;
-use vidcut_core::plugins::{PluginParamInfo, decode_base64, encode_base64};
+use vidcut_project::model::PluginFormat;
+use vidcut_project::plugins::{PluginParamInfo, decode_base64, encode_base64};
 
 use super::native_ui::NativeEditor;
 use super::{au, clap, vst3};

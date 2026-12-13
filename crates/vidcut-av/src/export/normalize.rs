@@ -1,4 +1,4 @@
-pub(crate) use vidcut_core::place::fit;
+pub(crate) use vidcut_plan::place::fit;
 
 use super::video::frame_ref;
 use crate::codes::Channel;

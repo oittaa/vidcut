@@ -1,7 +1,7 @@
 use std::sync::PoisonError;
 
-use vidcut_core::lru::Lru;
-use vidcut_core::place::Level;
+use vidcut_plan::place::Level;
+use vidcut_project::lru::Lru;
 
 use super::super::Gpu;
 use super::{Texture, Views, draw_step, float_bytes};

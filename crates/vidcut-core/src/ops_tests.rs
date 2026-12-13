@@ -1,8 +1,8 @@
 use serde_json::json;
 
-use crate::error::ErrorCode;
-use crate::model::{FilterMethod, WindowMethod};
 use crate::test_support::{Fixture, row};
+use vidcut_project::error::ErrorCode;
+use vidcut_project::model::{FilterMethod, WindowMethod};
 
 fn fixture() -> Fixture {
     Fixture::new(&[(10.0, true), (4.0, true), (8.0, false)])
@@ -41,7 +41,7 @@ fn the_smart_indicator_is_red_without_media_past_the_edit() {
     let p = f.editor.project();
     let red: Vec<i64> = [0, 100, 150, 200, 300, 350]
         .into_iter()
-        .filter(|&e| !crate::ops::edit_has_handles(p, e))
+        .filter(|&e| !vidcut_edit::ops::edit_has_handles(p, e))
         .collect();
     assert_eq!(red, vec![0, 200, 300]);
 }
@@ -264,10 +264,10 @@ fn a_film_stock_stays_custom_when_its_value_comes_back() {
     let kind = (f.editor.project().clip("c1"))
         .and_then(|c| c.picture.clone())
         .map(|p| p.effects[0].kind.clone());
-    let Some(crate::model::EffectKind::FilmGrain(g)) = kind else {
+    let Some(vidcut_project::model::EffectKind::FilmGrain(g)) = kind else {
         panic!("a film grain");
     };
-    assert_eq!(g.preset(), crate::model::GrainPreset::Custom);
+    assert_eq!(g.preset(), vidcut_project::model::GrainPreset::Custom);
 }
 
 #[test]
@@ -283,14 +283,17 @@ fn dry_run_reports_without_committing() {
 
 #[test]
 fn a_portrait_phone_clip_makes_a_portrait_project() {
-    let mut info =
-        crate::test_support::media_info(2.0, crate::time::Rational::new(30, 1).unwrap(), true);
+    let mut info = crate::test_support::media_info(
+        2.0,
+        vidcut_project::time::Rational::new(30, 1).unwrap(),
+        true,
+    );
     info.video.as_mut().unwrap().rotation = 90;
     let mut f = Fixture::new(&[]);
     f.env = std::mem::take(&mut f.env).with("/media/phone.mp4", info);
     let mut settings = f.editor.project().settings.clone();
     settings.auto_format = true;
-    f.editor = crate::Editor::new(crate::Project::new(settings), Default::default());
+    f.editor = crate::Editor::new(vidcut_project::Project::new(settings), Default::default());
     f.ok(req("media.add", json!({"paths": ["/media/phone.mp4"]})));
     let s = &f.editor.project().settings;
     assert_eq!((s.width, s.height), (1080, 1920));
@@ -315,7 +318,7 @@ fn clip_set_puts_a_pan_past_the_edge_at_the_edge() {
     assert_eq!(pan_of(&f, "c2"), 100.0);
 }
 
-fn equalizer_of(f: &Fixture, clip: &str) -> Option<crate::model::Equalizer> {
+fn equalizer_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::Equalizer> {
     let p = f.editor.project();
     p.clip(clip)
         .unwrap()
@@ -330,7 +333,10 @@ fn equalizer_of(f: &Fixture, clip: &str) -> Option<crate::model::Equalizer> {
 fn clip_set_puts_on_a_flat_equalizer() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": {}})));
-    assert_eq!(equalizer_of(&f, "c2"), Some(crate::equalizer::first()));
+    assert_eq!(
+        equalizer_of(&f, "c2"),
+        Some(vidcut_project::equalizer::first())
+    );
 }
 
 #[test]
@@ -367,7 +373,7 @@ fn clip_set_refuses_a_band_seven_and_changes_nothing() {
     assert_eq!(equalizer_of(&f, "c2"), None);
 }
 
-fn leveler_of(f: &Fixture, clip: &str) -> Option<crate::model::DialogueLeveler> {
+fn leveler_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::DialogueLeveler> {
     let p = f.editor.project();
     p.clip(clip)
         .unwrap()
@@ -412,7 +418,7 @@ fn clip_set_refuses_an_output_gain_past_six_db() {
     ));
 }
 
-fn compressor_of(f: &Fixture, clip: &str) -> Option<crate::model::ClipCompressor> {
+fn compressor_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::ClipCompressor> {
     f.editor
         .project()
         .clip(clip)
@@ -427,7 +433,10 @@ fn compressor_of(f: &Fixture, clip: &str) -> Option<crate::model::ClipCompressor
 fn clip_set_puts_on_the_usual_compressor() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "compressor": {}})));
-    assert_eq!(compressor_of(&f, "c2"), Some(crate::compressor::first()));
+    assert_eq!(
+        compressor_of(&f, "c2"),
+        Some(vidcut_project::compressor::first())
+    );
 }
 
 #[test]
@@ -445,7 +454,7 @@ fn clip_set_refuses_a_ratio_past_twenty() {
     f.err(req("clip.set", json!({"clips": "c2", "compressor": c})));
 }
 
-fn noise_of(f: &Fixture, clip: &str) -> Option<crate::model::NoiseReduction> {
+fn noise_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::NoiseReduction> {
     f.editor
         .project()
         .clip(clip)
@@ -463,7 +472,10 @@ fn clip_set_puts_on_the_usual_noise_reduction() {
         "clip.set",
         json!({"clips": "c2", "noise_reduction": {}}),
     ));
-    assert_eq!(noise_of(&f, "c2"), Some(crate::noise_reduction::first()));
+    assert_eq!(
+        noise_of(&f, "c2"),
+        Some(vidcut_project::noise_reduction::first())
+    );
 }
 
 #[test]
@@ -500,7 +512,7 @@ fn splitting_inside_an_l_cut_resets_it() {
     f.ok(req("edit.split", json!({"at": 105})));
     let p = f.editor.project();
     assert_eq!(f.sound("c1"), Some((0, 105)));
-    assert!(crate::validate::violations(p).is_empty());
+    assert!(vidcut_edit::validate::violations(p).is_empty());
 }
 
 #[test]
@@ -829,7 +841,7 @@ fn a_pitch_of_zero_leaves_the_picture_usual() {
     assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
 }
 
-fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> crate::model::Pattern {
+fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> vidcut_project::model::Pattern {
     let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let node = comp.unwrap().node("Tracker1").unwrap();
@@ -838,7 +850,7 @@ fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> crate::model::Pattern {
 
 #[test]
 fn an_offset_with_keys_takes_a_key_on_the_frame_of_a_change() {
-    use crate::effect_keys::Keyed;
+    use vidcut_project::effect_keys::Keyed;
     let mut f = fixture();
     let clip = f.append("m1", 0, 100);
     f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
@@ -849,7 +861,7 @@ fn an_offset_with_keys_takes_a_key_on_the_frame_of_a_change() {
     f.ok(req("comp.set", set));
     let p = tracked_pattern(&f, &clip, 0);
     let frames: Vec<i64> = p
-        .keys_of(crate::model::EffectValue::XOffset)
+        .keys_of(vidcut_project::model::EffectValue::XOffset)
         .iter()
         .map(|k| k.frame)
         .collect();
@@ -901,7 +913,7 @@ fn only_a_point_pattern_has_a_search_width_to_key() {
 
 #[test]
 fn a_search_width_with_keys_goes_in_a_line_between_them() {
-    use crate::effect_keys::Keyed;
+    use vidcut_project::effect_keys::Keyed;
     let mut f = fixture();
     let clip = f.append("m1", 0, 100);
     f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
@@ -960,13 +972,13 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
     assert_eq!((middle, p.path.is_none()), ([0.500465, 0.400137], true));
 }
 
-fn merge_of(f: &Fixture, clip: &str, node: &str) -> crate::model::Merge {
+fn merge_of(f: &Fixture, clip: &str, node: &str) -> vidcut_project::model::Merge {
     let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let tool = &comp.unwrap().node(node).unwrap().tool;
     match tool {
-        crate::model::Tool::Merge(m) => m.clone(),
-        crate::model::Tool::Tracker(t) => t.merging(),
+        vidcut_project::model::Tool::Merge(m) => m.clone(),
+        vidcut_project::model::Tool::Tracker(t) => t.merging(),
         _ => panic!("{node} has no merge"),
     }
 }
@@ -1024,9 +1036,9 @@ fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
     f.ok(req("comp.set", set));
     let c = f.editor.project().clip(&clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
-    let program = crate::place::composed(comp.unwrap(), (1920.0, 1080.0), (0, 0.0), &[]);
-    let merges: Vec<&crate::place::Stage> = (program.stages.iter())
-        .filter(|s| matches!(s.op, crate::place::Op::Merge(_)))
+    let program = vidcut_plan::place::composed(comp.unwrap(), (1920.0, 1080.0), (0, 0.0), &[]);
+    let merges: Vec<&vidcut_plan::place::Stage> = (program.stages.iter())
+        .filter(|s| matches!(s.op, vidcut_plan::place::Op::Merge(_)))
         .collect();
     assert_eq!((merges.len(), merges[1].from[0]), (2, merges[0].from[1]));
 }
@@ -1113,7 +1125,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
         "track.set",
         json!({"track": "A2", "sync_lock": true, "auto_select": false}),
     ));
-    let env = crate::request::Envelope::from_json(req(
+    let env = vidcut_edit::request::Envelope::from_json(req(
         "edit.delete_range",
         json!({"range": "50f..100f", "across": true, "track": "V1"}),
     ))
@@ -1235,16 +1247,16 @@ fn gaps_on_respects_auto_select_tracks() {
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..120f", "at": 0, "track": "V2"}),
     ));
-    assert_eq!(crate::ops::gaps_on(f.editor.project(), true), vec![]);
+    assert_eq!(vidcut_edit::ops::gaps_on(f.editor.project(), true), vec![]);
     f.ok(req(
         "track.set",
         json!({"track": "V2", "auto_select": false}),
     ));
     assert_eq!(
-        crate::ops::gaps_on(f.editor.project(), true),
+        vidcut_edit::ops::gaps_on(f.editor.project(), true),
         vec![(0, 20), (50, 80)]
     );
-    assert_eq!(crate::ops::gaps_on(f.editor.project(), false), vec![]);
+    assert_eq!(vidcut_edit::ops::gaps_on(f.editor.project(), false), vec![]);
 }
 
 #[test]

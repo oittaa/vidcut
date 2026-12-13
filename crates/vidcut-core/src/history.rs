@@ -10,10 +10,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 use crate::editor::{Chain, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
-use crate::error::{Error, Result};
-use crate::lru::ByBytes;
-use crate::model::Project;
 use crate::steps::{Branch, Mark, Node, Step, Steps, StepsCache, Tree};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::lru::ByBytes;
+use vidcut_project::model::Project;
 
 const KIND_STEP: i64 = 0;
 const KIND_UNDO: i64 = 1;
@@ -862,14 +862,14 @@ fn unmarked(step_id: Option<u64>) -> Result<u64> {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredDelta {
     #[serde(flatten)]
-    change: crate::change::Change,
+    change: vidcut_project::change::Change,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    powergrades: Option<Box<crate::model::PowerGradesDelta>>,
+    powergrades: Option<Box<vidcut_project::model::PowerGradesDelta>>,
 }
 
 fn encode_delta(
-    change: &crate::change::Change,
-    powergrades: &Option<Box<crate::model::PowerGradesDelta>>,
+    change: &vidcut_project::change::Change,
+    powergrades: &Option<Box<vidcut_project::model::PowerGradesDelta>>,
 ) -> Result<(Vec<u8>, usize)> {
     let raw = serde_json::to_vec(&StoredDelta {
         change: change.clone(),
@@ -998,9 +998,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::change::Change;
-    use crate::model::Settings;
     use crate::store::Store;
+    use vidcut_project::change::Change;
+    use vidcut_project::model::Settings;
 
     fn step(k: i64) -> Entry {
         Entry::new(
@@ -1150,7 +1150,7 @@ mod tests {
         let (undo, _) = db.top(1, 0, None).unwrap();
         assert_eq!(
             undo[0].step.by.as_ref().map(|c| c.kind),
-            Some(crate::request::ClientKind::Other)
+            Some(vidcut_edit::request::ClientKind::Other)
         );
     }
 

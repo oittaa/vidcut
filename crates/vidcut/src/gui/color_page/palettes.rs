@@ -17,29 +17,29 @@ use std::time::Instant;
 use vidcut_av::screen::CurveHistWanted;
 use vidcut_av::screen::ShotsOf;
 use vidcut_av::screen::ShotsWanted;
-use vidcut_core::model::Corrector;
-use vidcut_core::model::Grade;
-use vidcut_core::model::GradeNode;
-use vidcut_core::model::GradeTool;
-use vidcut_core::model::GradeWindow;
-use vidcut_core::model::MatteTransform;
-use vidcut_core::model::Picture;
-use vidcut_core::model::Project;
-use vidcut_core::model::Settings;
-use vidcut_core::model::Sizing;
-use vidcut_core::model::WindowKind;
-use vidcut_core::ops::color_groups;
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::ops::grade::checked;
-use vidcut_core::ops::grade::printed;
-use vidcut_core::request::CurveHistogram;
-use vidcut_core::request::GradeLevel;
-use vidcut_core::request::GradePalette;
-use vidcut_core::request::GroupGrade;
-use vidcut_core::request::Page;
-use vidcut_core::request::PrimariesView;
-use vidcut_core::request::PrinterColor;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops::color_groups;
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::ops::grade::checked;
+use vidcut_edit::ops::grade::printed;
+use vidcut_edit::request::CurveHistogram;
+use vidcut_edit::request::GradeLevel;
+use vidcut_edit::request::GradePalette;
+use vidcut_edit::request::GroupGrade;
+use vidcut_edit::request::Page;
+use vidcut_edit::request::PrimariesView;
+use vidcut_edit::request::PrinterColor;
+use vidcut_project::model::Corrector;
+use vidcut_project::model::Grade;
+use vidcut_project::model::GradeNode;
+use vidcut_project::model::GradeTool;
+use vidcut_project::model::GradeWindow;
+use vidcut_project::model::MatteTransform;
+use vidcut_project::model::Picture;
+use vidcut_project::model::Project;
+use vidcut_project::model::Settings;
+use vidcut_project::model::Sizing;
+use vidcut_project::model::WindowKind;
+use vidcut_project::shortcuts::Action;
 
 use super::graph::{ShotPlace, place_at, shot_of};
 use super::model::{
@@ -84,7 +84,7 @@ impl Workspace {
         let frame = p.frame_size();
         let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
         let side =
-            |side| vidcut_core::grade::side_shown(p, group?, side, p.fps()).map(Cow::into_owned);
+            |side| vidcut_project::grade::side_shown(p, group?, side, p.fps()).map(Cow::into_owned);
         let (mut pre, mut post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         match &h.of {
             GradeOf::Clip(_, layer) => {
@@ -97,7 +97,7 @@ impl Workspace {
             GradeOf::Timeline => return None,
         }
         let own = picture.grade.take();
-        picture.grade = vidcut_core::grade::around(None, own.as_ref(), post.as_ref(), frame);
+        picture.grade = vidcut_project::grade::around(None, own.as_ref(), post.as_ref(), frame);
         picture.pre_clip_grade = pre;
         Some((id.to_string(), picture))
     }
@@ -108,13 +108,13 @@ impl Workspace {
     ) -> (String, Picture) {
         let p = self.project();
         if let Some((p, g)) =
-            p.and_then(|p| Some((p, vidcut_core::grade::acting(p, p.clip(&id)?)?)))
+            p.and_then(|p| Some((p, vidcut_project::grade::acting(p, p.clip(&id)?)?)))
         {
             let own = picture.grade.take();
-            let side = |side| vidcut_core::grade::side_shown(p, g, side, p.fps());
+            let side = |side| vidcut_project::grade::side_shown(p, g, side, p.fps());
             let post = side(GroupGrade::Post);
             picture.grade =
-                vidcut_core::grade::around(None, own.as_ref(), post.as_deref(), p.frame_size());
+                vidcut_project::grade::around(None, own.as_ref(), post.as_deref(), p.frame_size());
             picture.pre_clip_grade = side(GroupGrade::Pre).map(Cow::into_owned);
         }
         (id, picture)
@@ -166,12 +166,13 @@ impl Workspace {
         };
         let frame = p.frame_size();
         let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-        let group = vidcut_core::grade::acting(p, c);
-        let side = |side| vidcut_core::grade::side_shown(p, group?, side, p.fps());
+        let group = vidcut_project::grade::acting(p, c);
+        let side = |side| vidcut_project::grade::side_shown(p, group?, side, p.fps());
         let (pre, post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         let (pre, post) = (pre.as_deref(), post.as_deref());
         let made = |post| {
-            vidcut_core::grade::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
+            vidcut_project::grade::around(pre, own, post, frame)
+                .unwrap_or_else(|| Grade::usual(frame))
         };
         let (before, whole) = (made(None), made(post));
         let layer = match of {
@@ -225,7 +226,7 @@ impl Workspace {
                 let id = self.color_clip()?;
                 let side = level.group()?;
                 let g = color_groups::of_clip(p, &id).ok()?;
-                let stored = vidcut_core::grade::side_shown(p, g, side, p.fps())
+                let stored = vidcut_project::grade::side_shown(p, g, side, p.fps())
                     .map_or_else(|| Grade::usual(p.frame_size()), Cow::into_owned);
                 Some((GradeOf::Group(id, side), g.name.clone(), stored))
             }
@@ -343,7 +344,7 @@ impl Workspace {
 
     pub(in crate::gui) fn color_clip(&self) -> Option<String> {
         let p = self.project()?;
-        vidcut_core::ops::gallery::color_clip(p, self.snap.timeline.position)
+        vidcut_edit::ops::gallery::color_clip(p, self.snap.timeline.position)
     }
 
     pub(super) fn sizing_palette(&mut self, ui: &mut Ui) {
@@ -411,7 +412,7 @@ impl Workspace {
                 reset = ui
                     .add_enabled(clip_raw.is_some(), egui::Button::new("Reset"))
                     .clicked();
-                if info.format == vidcut_core::camera_raw::RawFormat::BlackmagicRaw {
+                if info.format == vidcut_project::camera_raw::RawFormat::BlackmagicRaw {
                     save_sidecar = ui.button("Update Sidecar").clicked();
                     reload_sidecar = ui.button("Reload Sidecar").clicked();
                 }
@@ -1377,7 +1378,7 @@ impl Workspace {
         let copied = self.snap.window_clipboard;
         let paths = self
             .project()
-            .map(vidcut_core::ops::motion::available_paths)
+            .map(vidcut_edit::ops::motion::available_paths)
             .unwrap_or_default();
         let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied, &paths);
         self.effects_page.window_name = editing.map(|(index, text)| WindowName {
@@ -1858,7 +1859,7 @@ impl Workspace {
         };
         let timeline = self
             .project()
-            .map(vidcut_core::render::timeline_colors)
+            .map(vidcut_plan::render::timeline_colors)
             .unwrap_or_default();
         let can_key = !matches!(of, GradeOf::Group(..));
         let acts = ui

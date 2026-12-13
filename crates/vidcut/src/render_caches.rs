@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use vidcut_core::preferences::PlaybackFiles;
-use vidcut_core::render_cache::{is_cache_file, is_cache_video};
-use vidcut_core::{Error, Result};
+use vidcut_plan::render_cache::{is_cache_file, is_cache_video};
+use vidcut_project::preferences::PlaybackFiles;
+use vidcut_project::{Error, Result};
 
 fn known_file() -> PathBuf {
     crate::paths::state_dir().join("projects.json")
@@ -31,12 +31,12 @@ pub fn remember(project: &Path) {
         return;
     }
     let file = known_file();
-    let written = vidcut_core::temp::lock(&file).and_then(|_held| {
+    let written = vidcut_project::temp::lock(&file).and_then(|_held| {
         let mut all = stored();
         if !all.contains(&path) {
             all.push(path);
         }
-        vidcut_core::temp::write(&file, json!(all).to_string().as_bytes())
+        vidcut_project::temp::write(&file, json!(all).to_string().as_bytes())
     });
     if let Err(e) = written {
         eprintln!("vidcut: {}: {e}", file.display());
@@ -55,7 +55,7 @@ fn folder(files: &PlaybackFiles, project: &Path) -> PathBuf {
 }
 
 fn canonical(project: &Path) -> PathBuf {
-    vidcut_core::dirs::canonical(project).unwrap_or(project.to_path_buf())
+    vidcut_project::dirs::canonical(project).unwrap_or(project.to_path_buf())
 }
 
 pub fn sharing(projects: &[PathBuf]) -> Result<impl Fn(&Path) -> bool> {

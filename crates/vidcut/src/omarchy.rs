@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::Color32;
-use vidcut_core::{Error, Result};
+use vidcut_project::{Error, Result};
 
 use crate::themes::{Colors, Theme};
 
@@ -12,7 +12,7 @@ pub(crate) struct Palette {
 }
 
 fn current() -> PathBuf {
-    vidcut_core::dirs::home().join(".local/state/omarchy/current")
+    vidcut_project::dirs::home().join(".local/state/omarchy/current")
 }
 
 pub(crate) fn apply(theme: &mut Theme) -> Result<()> {

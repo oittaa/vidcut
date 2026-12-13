@@ -6,8 +6,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use vidcut_core::model::PluginFormat;
-use vidcut_core::plugins::PluginInfo;
+use vidcut_project::model::PluginFormat;
+use vidcut_project::plugins::PluginInfo;
 
 use super::instance::{Changes, Facts, Instance, Settings, Setup};
 use super::native_ui::NativeEditor;

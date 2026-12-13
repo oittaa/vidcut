@@ -5354,6 +5354,9 @@ dependencies = [
  "tracing",
  "vidcut-av",
  "vidcut-core",
+ "vidcut-edit",
+ "vidcut-plan",
+ "vidcut-project",
  "wgpu",
  "windows",
  "windows-sys 0.101.0",
@@ -5400,6 +5403,8 @@ dependencies = [
  "unicode-script",
  "ureq",
  "vidcut-core",
+ "vidcut-plan",
+ "vidcut-project",
  "wgpu",
  "windows",
  "windows-sys 0.101.0",
@@ -5412,10 +5417,47 @@ name = "vidcut-core"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vidcut-edit",
+ "vidcut-plan",
+ "vidcut-project",
+]
+
+[[package]]
+name = "vidcut-edit"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "vidcut-project",
+]
+
+[[package]]
+name = "vidcut-plan"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vidcut-project",
+]
+
+[[package]]
+name = "vidcut-project"
+version = "0.1.0"
+dependencies = [
  "hashbrown 0.17.2",
  "libc",
  "roxmltree 0.21.2",
- "rusqlite",
  "schemars",
  "serde",
  "serde_json",

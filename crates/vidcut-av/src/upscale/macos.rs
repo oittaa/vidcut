@@ -132,7 +132,7 @@ mod imp {
         VTSuperResolutionScalerConfigurationQualityPrioritization,
         VTSuperResolutionScalerParameters, VTSuperResolutionScalerParametersSubmissionMode,
     };
-    use vidcut_core::model::Upscaler;
+    use vidcut_project::model::Upscaler;
 
     use super::NEEDS;
     use crate::error::{Error, Result};

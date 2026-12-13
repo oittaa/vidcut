@@ -1,5 +1,5 @@
 use eframe::egui;
-use vidcut_core::shortcuts::{Action, Bindings};
+use vidcut_project::shortcuts::{Action, Bindings};
 
 use super::shortcuts::{Fired, held};
 

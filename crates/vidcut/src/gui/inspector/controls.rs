@@ -23,36 +23,36 @@ use serde_json::Value;
 use serde_json::json;
 use std::ops::RangeInclusive;
 use std::time::Instant;
-use vidcut_core::generators::Axis;
-use vidcut_core::keyframes::PictureValue;
-use vidcut_core::model::Clip;
-use vidcut_core::model::ClipResizeFilter;
-use vidcut_core::model::ClipRetime;
-use vidcut_core::model::ClipScaling;
-use vidcut_core::model::CompositeMode;
-use vidcut_core::model::DynamicZoom;
-use vidcut_core::model::Ease;
-use vidcut_core::model::EbuLevel;
-use vidcut_core::model::Effect;
-use vidcut_core::model::EffectMask;
-use vidcut_core::model::EffectValue;
-use vidcut_core::model::FindModel;
-use vidcut_core::model::Generator;
-use vidcut_core::model::Gradient;
-use vidcut_core::model::Keyframe;
-use vidcut_core::model::PathFollow;
-use vidcut_core::model::Picture;
-use vidcut_core::model::PictureTool;
-use vidcut_core::model::Project;
-use vidcut_core::model::Retime;
-use vidcut_core::model::Speed;
-use vidcut_core::model::Subject;
-use vidcut_core::model::cleared;
-use vidcut_core::ops::motion::PathOption;
-use vidcut_core::ops::motion::available_paths;
-use vidcut_core::place::crop_unit;
-use vidcut_core::place::mapped;
-use vidcut_core::time::TimeSpec;
+use vidcut_edit::ops::motion::PathOption;
+use vidcut_edit::ops::motion::available_paths;
+use vidcut_plan::place::crop_unit;
+use vidcut_plan::place::mapped;
+use vidcut_project::generators::Axis;
+use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::Clip;
+use vidcut_project::model::ClipResizeFilter;
+use vidcut_project::model::ClipRetime;
+use vidcut_project::model::ClipScaling;
+use vidcut_project::model::CompositeMode;
+use vidcut_project::model::DynamicZoom;
+use vidcut_project::model::Ease;
+use vidcut_project::model::EbuLevel;
+use vidcut_project::model::Effect;
+use vidcut_project::model::EffectMask;
+use vidcut_project::model::EffectValue;
+use vidcut_project::model::FindModel;
+use vidcut_project::model::Generator;
+use vidcut_project::model::Gradient;
+use vidcut_project::model::Keyframe;
+use vidcut_project::model::PathFollow;
+use vidcut_project::model::Picture;
+use vidcut_project::model::PictureTool;
+use vidcut_project::model::Project;
+use vidcut_project::model::Retime;
+use vidcut_project::model::Speed;
+use vidcut_project::model::Subject;
+use vidcut_project::model::cleared;
+use vidcut_project::time::TimeSpec;
 
 use super::fields::{Direction, FIELD_WIDTH, Field, Key, Part, Shape};
 
@@ -118,7 +118,7 @@ pub(in crate::gui) fn shape(p: &Project, c: &Clip) -> Shape {
 pub(super) fn name(p: &Project, c: &Clip) -> String {
     match (&c.name, &c.generator) {
         (Some(n), _) if !n.is_empty() => n.clone(),
-        (_, Some(g)) => vidcut_core::generators::name(g).to_string(),
+        (_, Some(g)) => vidcut_project::generators::name(g).to_string(),
         _ => p.clip_name(c).unwrap_or_else(|| c.id.clone()),
     }
 }
@@ -170,7 +170,7 @@ pub(in crate::gui) enum Wanted {
     Finder(Subject, FindModel),
     Tracker,
     Salience,
-    Mask(vidcut_core::masks::Size),
+    Mask(vidcut_project::masks::Size),
 }
 
 #[derive(Debug, Clone)]
@@ -267,7 +267,7 @@ pub struct Inspector {
     pub(super) effects_seen: Option<(String, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     pub(super) watched: Option<(std::sync::Weak<Project>, Picked)>,
-    pub(super) timeline: vidcut_core::model::TimelineSpace,
+    pub(super) timeline: vidcut_project::model::TimelineSpace,
     pub(in crate::gui) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,
     pub(in crate::gui) pinned: Option<String>,
@@ -1230,7 +1230,7 @@ pub(super) fn lens_correction(
     let keys = group_mark(PictureTool::LensCorrection, p, at, chosen);
     let analyzable: Vec<String> = chosen
         .iter()
-        .filter(|c| vidcut_core::ops::picture::lens_analyzable(p, &c.id).is_ok())
+        .filter(|c| vidcut_edit::ops::picture::lens_analyzable(p, &c.id).is_ok())
         .map(|c| c.id.clone())
         .collect();
     section(

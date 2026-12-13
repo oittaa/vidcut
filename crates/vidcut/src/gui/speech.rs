@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui;
 use serde_json::json;
 use vidcut_av::{models, transcribe};
-use vidcut_core::looks::{Look, LookKind, Styled};
-use vidcut_core::model::Project;
-use vidcut_core::request::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
+use vidcut_edit::request::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
+use vidcut_project::looks::{Look, LookKind, Styled};
+use vidcut_project::model::Project;
 
 use super::dialog;
 use super::look_tiles::{Tiles, Took};
@@ -74,7 +74,7 @@ impl Default for Settings {
             from_media: true,
             look: PLAIN.into(),
             find: FindSpeech::Sound,
-            sound_db: vidcut_core::transcript::SOUND_DB,
+            sound_db: vidcut_project::transcript::SOUND_DB,
             speakers: false,
             speaker_model: SpeakerModel::Auto,
             xai: XaiOptions::default(),
@@ -98,7 +98,7 @@ fn split_list(text: &str) -> Vec<String> {
 
 fn hearing(s: &Settings, params: &mut serde_json::Value, send: bool, transcribing: bool) {
     params["find"] = json!(s.find);
-    if s.find == FindSpeech::Sound && s.sound_db != vidcut_core::transcript::SOUND_DB {
+    if s.find == FindSpeech::Sound && s.sound_db != vidcut_project::transcript::SOUND_DB {
         params["sound_db"] = json!(s.sound_db);
     }
     if s.speakers {
@@ -135,7 +135,7 @@ fn hearing(s: &Settings, params: &mut serde_json::Value, send: bool, transcribin
 }
 
 fn languages(model: SpeechModel) -> Vec<&'static str> {
-    vidcut_core::catalog::speech(model).languages.to_vec()
+    vidcut_project::catalog::speech(model).languages.to_vec()
 }
 
 fn wanted(s: &Settings) -> Vec<&'static models::File> {
@@ -283,7 +283,7 @@ fn model_choice(ui: &mut egui::Ui, s: &mut Settings, d: &Ready, words_only: bool
                 job.append(
                     &format!(
                         "\n{} {note} · {state}",
-                        vidcut_core::catalog::speech(*model).languages.len()
+                        vidcut_project::catalog::speech(*model).languages.len()
                     ),
                     0.0,
                     egui::TextFormat::simple(small.clone(), c.text_dim),
@@ -460,7 +460,8 @@ fn ask_payment(ctx: &egui::Context, p: &Paying, again: &mut bool) -> Option<bool
             length(p.secs),
             p.mb.ceil()
         ));
-        let cost = vidcut_core::transcript::dollars(vidcut_core::transcript::cost(p.model, p.secs));
+        let cost =
+            vidcut_project::transcript::dollars(vidcut_project::transcript::cost(p.model, p.secs));
         ui.label(format!(
             "{}{}, at ${:.2} an hour",
             cost[..1].to_uppercase(),
@@ -632,7 +633,7 @@ fn heard_files(
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in p.tracks.iter().filter(|t| heard.contains(&t.id)) {
-        for (layer, at, from, to) in vidcut_core::layers::showing(t) {
+        for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
@@ -653,15 +654,16 @@ fn heard_files(
     out
 }
 
-fn asked_of(s: &Settings) -> vidcut_core::transcript::Asked {
-    vidcut_core::transcript::Asked {
+fn asked_of(s: &Settings) -> vidcut_project::transcript::Asked {
+    vidcut_project::transcript::Asked {
         model: s.model,
         model_file: None,
         vad_file: None,
         language: s.language.clone(),
         download: false,
         find: Some(s.find),
-        sound_db: (s.find == FindSpeech::Sound && s.sound_db != vidcut_core::transcript::SOUND_DB)
+        sound_db: (s.find == FindSpeech::Sound
+            && s.sound_db != vidcut_project::transcript::SOUND_DB)
             .then_some(s.sound_db),
         speakers: s.speakers,
         speaker_model: match s.model.paid() {
@@ -1230,7 +1232,7 @@ impl Workspace {
                 });
                 let wide = match transcribing {
                     true => d.media.iter().filter_map(|id| p.media(id)).find_map(|m| {
-                        vidcut_core::transcript::channels_of(s.model, Some(&s.xai), m, 0).err()
+                        vidcut_project::transcript::channels_of(s.model, Some(&s.xai), m, 0).err()
                     }),
                     false => None,
                 };
@@ -1341,11 +1343,11 @@ impl Workspace {
                     .filter_map(|id| p.media(id))
                     .map(|m| {
                         let sent =
-                            vidcut_core::transcript::channels_of(s.model, Some(&s.xai), m, 0);
-                        vidcut_core::transcript::upload_mb(m.info.duration, sent.unwrap_or(1))
+                            vidcut_project::transcript::channels_of(s.model, Some(&s.xai), m, 0);
+                        vidcut_project::transcript::upload_mb(m.info.duration, sent.unwrap_or(1))
                     })
                     .sum(),
-                false => vidcut_core::transcript::upload_mb(secs, 1),
+                false => vidcut_project::transcript::upload_mb(secs, 1),
             };
             match (secs > 0.0, d.ready.ask[index(s.model)]) {
                 (false, _) => {}

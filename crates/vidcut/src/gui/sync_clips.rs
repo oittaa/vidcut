@@ -5,15 +5,15 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_av::player::{Config, PacedOutput, Player};
-use vidcut_core::model::{AngleSync, GroupClip, GroupRow, Project};
-use vidcut_core::multicam::{
+use vidcut_edit::multicam::{
     SyncOpen, drop_clip, lock_lined_up, row_camera, row_file_at, ruler_start, settle, shift_clip,
     sync_clips_files,
 };
-use vidcut_core::render::{RenderPlan, places_sound};
-use vidcut_core::shortcuts::{Action, Bindings, Panel};
-use vidcut_core::tape::visible;
-use vidcut_core::time::format_timecode;
+use vidcut_plan::render::{RenderPlan, places_sound};
+use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project};
+use vidcut_project::shortcuts::{Action, Bindings, Panel};
+use vidcut_project::tape::visible;
+use vidcut_project::time::format_timecode;
 
 use super::dialog;
 use super::export::Ask;

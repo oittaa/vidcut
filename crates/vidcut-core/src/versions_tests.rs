@@ -2,10 +2,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::model::{Project, Settings};
-use crate::request::Envelope;
 use crate::store::Store;
 use crate::test_support::{FakeEnv, Fixture, row};
+use vidcut_edit::request::Envelope;
+use vidcut_project::model::{Project, Settings};
 
 fn store(dir: &Path) -> Store {
     let path = dir.join("p.vidcut");
@@ -169,7 +169,7 @@ fn reverting_a_ripple_a_later_move_changed_is_refused() {
     f.ok(json!({ "method": "project.set", "params": { "ripple_on": false } }));
     f.ok(json!({ "method": "edit.move", "params": { "clips": "c3", "to": "300f", "mode": "overwrite" } }));
     let e = f.err(json!({ "method": "history.revert", "params": { "step": 5 } }));
-    assert_eq!(e.code, crate::error::ErrorCode::Conflict);
+    assert_eq!(e.code, vidcut_project::error::ErrorCode::Conflict);
 }
 
 #[test]

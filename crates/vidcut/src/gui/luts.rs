@@ -4,9 +4,9 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_core::luts::{Lut, LutList};
-use vidcut_core::model::MonitorLut;
-use vidcut_core::request::Page;
+use vidcut_edit::request::Page;
+use vidcut_project::luts::{Lut, LutList};
+use vidcut_project::model::MonitorLut;
 
 use super::workspace::Workspace;
 
@@ -53,7 +53,7 @@ impl Workspace {
     }
 
     pub(super) fn open_lut_folder(&mut self) {
-        let folder = vidcut_core::luts::dir();
+        let folder = vidcut_project::luts::dir();
         match std::fs::create_dir_all(&folder) {
             Ok(()) => super::file_manager::show(&folder),
             Err(e) => self.say(format!("{}: {e}", folder.display())),

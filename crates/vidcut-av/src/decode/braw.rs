@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
-use vidcut_core::camera_raw::{
+use vidcut_project::camera_raw::{
     BRAW_DEFAULT_KELVIN, BrawColorSpace, BrawGamma, BrawSettings, EXPOSURE_RANGE, KELVIN_RANGE,
     RawColorScience, RawDecodeQuality, RawFormat, RawInfo, ResolvedCameraRaw, ResolvedRawParams,
     TINT_RANGE, WhiteBalancePreset, parse_braw_sidecar, sidecar_path,
 };
-use vidcut_core::model::{MediaInfo, VideoInfo};
-use vidcut_core::time::Rational;
+use vidcut_project::model::{MediaInfo, VideoInfo};
+use vidcut_project::time::Rational;
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::{ffi, format, frame};

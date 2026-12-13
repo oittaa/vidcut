@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use vidcut_core::analysis::{Detections, Found, Look};
+use vidcut_project::analysis::{Detections, Found, Look};
 
 use crate::decode::Input;
 use crate::error::Result;
@@ -10,7 +10,7 @@ use crate::subjects::{self, Looker, Scenes};
 
 mod unisal;
 
-pub use vidcut_core::catalog::UNISAL_WEIGHTS as FILE;
+pub use vidcut_project::catalog::UNISAL_WEIGHTS as FILE;
 
 pub fn name() -> String {
     let weights: String = FILE.sha256.chars().take(8).collect();

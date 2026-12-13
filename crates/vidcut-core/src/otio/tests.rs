@@ -1,7 +1,7 @@
 use super::*;
-use crate::effect_keys::Keyed;
-use crate::model::{AudioInfo, EffectValue, Effects, Handle, MediaInfo};
 use crate::test_support::{FakeEnv, Fixture, media_info, still_info};
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::{AudioInfo, EffectValue, Effects, Handle, MediaInfo};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -131,14 +131,20 @@ fn faded(fade_in: f64, fade_out: f64) -> Option<Effects> {
 fn joined_parts_get_both_fades_back() {
     let whole = faded(10.0, 20.0);
     let (mut first, mut second) = (whole.clone(), whole.clone());
-    crate::clip_effects::cut(&mut first, false, true);
-    crate::clip_effects::cut(&mut second, true, false);
-    assert_eq!(crate::clip_effects::join(&first, &second), Some(whole));
+    vidcut_project::clip_effects::cut(&mut first, false, true);
+    vidcut_project::clip_effects::cut(&mut second, true, false);
+    assert_eq!(
+        vidcut_project::clip_effects::join(&first, &second),
+        Some(whole)
+    );
 }
 
 #[test]
 fn a_fade_where_parts_meet_keeps_them_apart() {
-    assert_eq!(crate::clip_effects::join(&faded(0.0, 20.0), &None), None);
+    assert_eq!(
+        vidcut_project::clip_effects::join(&faded(0.0, 20.0), &None),
+        None
+    );
 }
 
 fn reopened(f: &Fixture) -> Project {
@@ -388,7 +394,7 @@ fn with_pan(value: f64, enabled: bool, keys: Value) -> Value {
 #[test]
 fn the_pan_effect_of_a_file_sets_the_pan() {
     assert_eq!(
-        crate::clip_effects::pan(&with_pan(-37.5, true, json!({}))),
+        vidcut_project::clip_effects::pan(&with_pan(-37.5, true, json!({}))),
         Some(-37.5)
     );
 }
@@ -403,9 +409,9 @@ fn pan_keyframes_and_handles_come_from_the_pan_effect() {
             "24": {"Value": 100.0, "InBez": {"InBez": [-8.0, 0.0], "Variant Type": "POINTF"}},
         }),
     );
-    assert_eq!(crate::clip_effects::pan_on(&item), Some(false));
+    assert_eq!(vidcut_project::clip_effects::pan_on(&item), Some(false));
     assert_eq!(
-        crate::clip_effects::pan_keys(&item),
+        vidcut_project::clip_effects::pan_keys(&item),
         vec![
             Keyframe {
                 frame: 0,
@@ -740,7 +746,7 @@ fn a_usual_off_equalizer_is_not_written() {
 
 #[test]
 fn an_equalizer_effect_of_a_file_sets_the_equalizer() {
-    use crate::model::{EqBand, EqKind, Equalizer};
+    use vidcut_project::model::{EqBand, EqKind, Equalizer};
     let p = |id, v| eq_param(id, v, 0, 0.0, 1000.0, json!({}));
     let idx = |i| eq_param("eq band index", i, i, -1.0, 5.0, json!({}));
     let b = |on, kind, freq, gain, q| EqBand {
@@ -1356,7 +1362,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(&id).unwrap()).unwrap();
     assert_eq!(k.sequence_id, seq_id);
-    assert_eq!(crate::validate::violations(p), Vec::<String>::new());
+    assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
     let doc = written(&f);
     let inner = doc["tracks"]["children"][0]["children"][0]["children"][0]["children"]
         .as_array()
@@ -1397,7 +1403,7 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
     assert_eq!(f2.editor.project().markers.len(), 1);
     assert_eq!(f2.editor.project().markers[0].name, "inner");
     assert_eq!(
-        crate::validate::violations(f2.editor.project()),
+        vidcut_edit::validate::violations(f2.editor.project()),
         Vec::<String>::new()
     );
 }
@@ -1484,10 +1490,10 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     f2.env = FakeEnv::default().with("/media/p25.mp4", media_info(4.0, r25, true));
     f2.ok(req("timeline.import", json!({"otio": doc})));
     let p2 = f2.editor.project();
-    assert_eq!(crate::validate::violations(p2), Vec::<String>::new());
+    assert_eq!(vidcut_edit::validate::violations(p2), Vec::<String>::new());
     assert!(p2.compounds.iter().any(|k| k.fps == r25));
     assert!(p2.compounds.iter().any(|k| k.fps == r24));
-    assert!(crate::render::flatten(p2, 0, p2.end()).is_ok());
+    assert!(vidcut_plan::render::flatten(p2, 0, p2.end()).is_ok());
 
     let mut foreign = doc;
     foreign["metadata"]["vidcut"]
@@ -1505,8 +1511,8 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     assert_eq!(f3.editor.project().fps(), r25);
     f3.ok(req("compound.close", json!({"to": 0})));
     let p3 = f3.editor.project();
-    assert_eq!(crate::validate::violations(p3), Vec::<String>::new());
-    assert!(crate::render::flatten(p3, 0, p3.end()).is_ok());
+    assert_eq!(vidcut_edit::validate::violations(p3), Vec::<String>::new());
+    assert!(vidcut_plan::render::flatten(p3, 0, p3.end()).is_ok());
 }
 
 #[test]
@@ -1548,7 +1554,7 @@ fn adjustment_clip_round_trips_through_otio() {
 
 #[test]
 fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
-    use crate::model::TrackFormat as F;
+    use vidcut_project::model::TrackFormat as F;
     let written: Vec<String> = [F::Lrc, F::Quad, F::FiveOneFilm, F::Adaptive(4)]
         .into_iter()
         .map(audio_type)
@@ -1569,7 +1575,7 @@ fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
 #[test]
 fn used_media_and_otio_bundle_include_referenced_project_fonts() {
     let mut f = Fixture::new(&[(5.0, false)]);
-    let font = crate::model::FontFile {
+    let font = vidcut_project::model::FontFile {
         family: "Brand Sans".into(),
         families: vec!["Brand Display".into()],
         weight: 700,
@@ -1590,7 +1596,7 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
         .unwrap()
         .id
         .clone();
-    let secondary = crate::model::FontFile {
+    let secondary = vidcut_project::model::FontFile {
         family: "Multi Family".into(),
         families: vec!["Multi Alt".into()],
         weight: 400,
@@ -1647,14 +1653,14 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
 #[test]
 fn used_media_and_otio_roundtrip_include_text_plus_cls_fonts() {
     let mut f = Fixture::new(&[(5.0, false)]);
-    let cls_font = crate::model::FontFile {
+    let cls_font = vidcut_project::model::FontFile {
         family: "CLS Display".into(),
         families: Vec::new(),
         weight: 400,
         italic: false,
         style: "Regular".into(),
     };
-    let key_font = crate::model::FontFile {
+    let key_font = vidcut_project::model::FontFile {
         family: "Ümlaut Sans".into(),
         families: Vec::new(),
         weight: 700,

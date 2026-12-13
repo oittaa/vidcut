@@ -1,10 +1,10 @@
 use eframe::egui::{self, Pos2, Rect, vec2};
 use serde_json::json;
 use vidcut_av::burn::{Arrangement, Letters};
-use vidcut_core::composition::Frames;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{Clip, Composition, TextPlus, Tool};
-use vidcut_core::rich;
+use vidcut_project::composition::Frames;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Clip, Composition, TextPlus, Tool};
+use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
 use super::workspace::Workspace;
@@ -97,7 +97,7 @@ impl Workspace {
         let at = self.page_at();
         let mut tagged = comp.clone();
         let file = self.project_shared().map_or(at, |p| {
-            vidcut_core::text_modifiers::tag_clip_context(&mut tagged, &p, clip);
+            vidcut_project::text_modifiers::tag_clip_context(&mut tagged, &p, clip);
             Frames::of(&p, clip).file(at)
         });
         let sampled = tagged.sampled(

@@ -7,8 +7,8 @@ use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::export::video::{Sizes, VideoFrames};
 use vidcut_av::ffmpeg::format::Pixel;
 use vidcut_av::player::{Config, PacedOutput, Player};
-use vidcut_core::model::Project;
-use vidcut_core::render::flatten_lanes;
+use vidcut_plan::render::flatten_lanes;
+use vidcut_project::model::Project;
 
 const PLAY_FROM: i64 = 600;
 const TILES_FROM: i64 = 4000;
@@ -208,7 +208,7 @@ fn job(project: &Project, stop: &AtomicBool, done: &AtomicUsize) {
                 timeline: (plan.width, plan.height),
             },
             Pixel::YUV420P,
-            vidcut_core::model::TimelineSpace::Sdr,
+            vidcut_project::model::TimelineSpace::Sdr,
         );
         while !stop.load(Ordering::SeqCst) {
             match reader.next_frame() {

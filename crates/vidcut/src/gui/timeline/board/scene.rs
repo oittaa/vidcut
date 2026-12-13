@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_av::waveform::Waveform;
-use vidcut_core::keyframes::is_repeated;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{
+use vidcut_edit::ops::CLIP_COLORS;
+use vidcut_project::keyframes::is_repeated;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{
     Changed, Clip, ClipAudio, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project, RowNo,
     TrackKind, TrackView, Tracks,
 };
-use vidcut_core::ops::CLIP_COLORS;
-use vidcut_core::shared::SharedVec;
-use vidcut_core::time::Rational;
+use vidcut_project::shared::SharedVec;
+use vidcut_project::time::Rational;
 
 use super::gpu::{Gpu, Store};
 use super::items::{List, Of};
@@ -610,7 +610,7 @@ impl Scene {
             (offline, OFFLINE),
             (c.enabled, ENABLED),
             (
-                c.audio.is_some() && vidcut_core::render::heard_audio(c).is_none(),
+                c.audio.is_some() && vidcut_plan::render::heard_audio(c).is_none(),
                 MUTED,
             ),
         ];
@@ -783,7 +783,7 @@ impl Scene {
                 row.places.extend(alone.map(sound));
             }
             Kind::Parts => {
-                let mut parts = vidcut_core::layers::raised(t, i64::MIN, i64::MAX);
+                let mut parts = vidcut_project::layers::raised(t, i64::MIN, i64::MAX);
                 parts.sort_by_key(|&(_, a, _)| a);
                 row.places.extend(parts.into_iter().flat_map(|(c, a, b)| {
                     let no = c.no().index() as u32;

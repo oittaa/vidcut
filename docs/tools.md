@@ -412,7 +412,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - It compares the languages, the kind of times, the longest audio and the most speakers.
   - A difference is an error that names the field.
   - `--download` gets the files that this computer doesn't have first.
-- To change a model or a service in the catalog (`crates/vidcut-core/src/catalog.rs`):
+- To change a model or a service in the catalog (`crates/vidcut-project/src/catalog.rs`):
   1. Change only the entry of the model.
   2. Take the sizes and the SHA-256 from the release data of GitHub or Hugging Face.
   3. Take each limit from the documentation of its maker, and set the date of the check.

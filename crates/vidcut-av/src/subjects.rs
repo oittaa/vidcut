@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use vidcut_core::analysis::{Detections, Found, Look};
-use vidcut_core::catalog;
-use vidcut_core::model::{FindModel, Subject};
+use vidcut_project::analysis::{Detections, Found, Look};
+use vidcut_project::catalog;
+use vidcut_project::model::{FindModel, Subject};
 
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Context, Error, Result};

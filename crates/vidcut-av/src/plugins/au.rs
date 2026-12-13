@@ -1,4 +1,4 @@
-use vidcut_core::plugins::PluginInfo;
+use vidcut_project::plugins::PluginInfo;
 
 use super::instance::Abi;
 #[cfg(not(target_os = "macos"))]
@@ -11,8 +11,8 @@ mod mac {
     use std::path::PathBuf;
     use std::ptr;
 
-    use vidcut_core::model::PluginFormat;
-    use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
+    use vidcut_project::model::PluginFormat;
+    use vidcut_project::plugins::{PluginInfo, PluginParamInfo};
 
     use super::super::instance::{Abi, Planes, Ports, Setup};
     use crate::error::{Error, Result};

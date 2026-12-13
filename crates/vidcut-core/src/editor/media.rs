@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::folder::Folder;
-use crate::model::MediaNo;
-use crate::model::{Clip, ImageSequence, Media, MediaInfo, Project, Proxy, VideoInfo};
-use crate::ops::{self};
-use crate::request::{ClipRef, OneOrMany, ProjectSet};
-use crate::time::{Rational, TimeContext};
-use crate::validate;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{ClipRef, OneOrMany, ProjectSet};
+use vidcut_edit::validate;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::folder::Folder;
+use vidcut_project::model::MediaNo;
+use vidcut_project::model::{Clip, ImageSequence, Media, MediaInfo, Project, Proxy, VideoInfo};
+use vidcut_project::time::{Rational, TimeContext};
 
 use super::import::groups_to_rate;
 use super::resolve::{forget_tape_marks, resolve_clip, resolve_clips};
@@ -47,7 +47,7 @@ impl PoolFiles {
         &self,
         p: &'p Project,
         (path, sequence): (&Path, &Option<ImageSequence>),
-        matte: Option<&crate::model::Matte>,
+        matte: Option<&vidcut_project::model::Matte>,
     ) -> Option<&'p Media> {
         self.0
             .get(path)?
@@ -67,7 +67,7 @@ impl PoolFiles {
 pub(super) fn add_media(
     p: &mut Project,
     files: &mut PoolFiles,
-    (probed, matte): (ProbedMedia, Option<&crate::model::Matte>),
+    (probed, matte): (ProbedMedia, Option<&vidcut_project::model::Matte>),
     still: f64,
 ) -> (String, Vec<String>) {
     let removed: Vec<(String, bool)> = (p.media.iter())
@@ -170,7 +170,7 @@ pub(super) fn still_secs(p: &Project, env: &dyn Env) -> Result<f64> {
         .settings
         .fps
         .frames_to_secs(c.resolve(&env.still_duration())?);
-    if !(secs > 0.0 && secs <= crate::model::STILL_LIMIT_SECS) {
+    if !(secs > 0.0 && secs <= vidcut_project::model::STILL_LIMIT_SECS) {
         return Err(Error::invalid(
             "the still duration of the preferences is not from a frame to 17 h 40 min",
         ));
@@ -222,11 +222,11 @@ pub(super) fn add_folder(
         if taken.contains(file) {
             continue;
         }
-        if !crate::folder::is_media(file)
-            && !crate::subtitles::is_file(file)
-            && !crate::folder::is_font(file)
+        if !vidcut_project::folder::is_media(file)
+            && !vidcut_project::subtitles::is_file(file)
+            && !vidcut_project::folder::is_font(file)
         {
-            out.skip(file, crate::folder::NOT_MEDIA);
+            out.skip(file, vidcut_project::folder::NOT_MEDIA);
             continue;
         }
         let probed = match runs.contains_key(file) {
@@ -235,8 +235,8 @@ pub(super) fn add_folder(
         };
         let probed = match probed {
             Ok(probed) => probed,
-            Err(_) if crate::folder::extension(file) == "xml" => {
-                out.skip(file, crate::folder::NOT_MEDIA);
+            Err(_) if vidcut_project::folder::extension(file) == "xml" => {
+                out.skip(file, vidcut_project::folder::NOT_MEDIA);
                 continue;
             }
             Err(e) => {
@@ -499,7 +499,7 @@ pub(super) fn replace_file(
 }
 
 pub(super) fn adopt_size(p: &mut Project, v: &VideoInfo) {
-    let (width, height) = crate::model::timeline_size_for(v.display_size());
+    let (width, height) = vidcut_project::model::timeline_size_for(v.display_size());
     p.settings.set_size(width, height);
 }
 
@@ -510,8 +510,11 @@ pub(super) fn ready_retimes(env: &dyn Env, p: &Project, ids: &[String]) -> Resul
     Ok(())
 }
 
-pub(super) fn ready_smooth(env: &dyn Env, kind: &crate::model::PictureTransition) -> Result<()> {
-    if let crate::model::PictureTransition::SmoothCut { process, .. } = kind
+pub(super) fn ready_smooth(
+    env: &dyn Env,
+    kind: &vidcut_project::model::PictureTransition,
+) -> Result<()> {
+    if let vidcut_project::model::PictureTransition::SmoothCut { process, .. } = kind
         && process.retime().ai()
     {
         env.interpolator(process.retime(), true)?;
@@ -524,7 +527,7 @@ pub(super) fn checked_lut(env: &dyn Env, path: &Path) -> Result<Option<PathBuf>>
         return Ok(None);
     }
     let bytes = env.read_file(path)?;
-    crate::cube::read(path, &bytes).map_err(Error::invalid)?;
+    vidcut_project::cube::read(path, &bytes).map_err(Error::invalid)?;
     Ok(Some(path.to_path_buf()))
 }
 
@@ -532,8 +535,8 @@ pub(super) fn monitor_lut(
     env: &dyn Env,
     (path, follows): (Option<&Path>, bool),
     (lut_key, follow_key): (&str, &str),
-) -> Result<Option<crate::model::MonitorLut>> {
-    use crate::model::MonitorLut;
+) -> Result<Option<vidcut_project::model::MonitorLut>> {
+    use vidcut_project::model::MonitorLut;
     Ok(match (path, follows) {
         (Some(_), true) => {
             return Err(Error::usage(format!(
@@ -598,7 +601,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.sample_rate = sr;
     }
     if let Some(ch) = set.channels {
-        let most = crate::model::Settings::MOST_CHANNELS;
+        let most = vidcut_project::model::Settings::MOST_CHANNELS;
         if !(1..=most).contains(&ch) {
             return Err(Error::invalid(format!("channels must be 1..{most}")));
         }
@@ -623,7 +626,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         loudness_scale,
     );
     if let Some(list) = &set.automation_enables {
-        p.settings.automation_enables = (crate::automation::Param::ALL.into_iter())
+        p.settings.automation_enables = (vidcut_project::automation::Param::ALL.into_iter())
             .filter(|x| list.contains(x))
             .collect();
     }
@@ -649,7 +652,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.scopes_lut = lut;
     }
     if let Some(profile) = set.dynamics_profile {
-        let last = crate::grade_keys::LAST_PROFILE;
+        let last = vidcut_project::grade_keys::LAST_PROFILE;
         if profile.start > last || profile.end > last {
             return Err(Error::invalid(format!(
                 "the dynamics profile's start and end must be from 0 to {last}"
@@ -658,7 +661,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.dynamics_profile = profile;
     }
     if let Some(keys) = set.apply_keys {
-        if keys == crate::model::ApplyKeys::CurrentFrame {
+        if keys == vidcut_project::model::ApplyKeys::CurrentFrame {
             return Err(Error::invalid(
                 "apply_keys is `none`, `source_timecode` or `start_frames`",
             ));
@@ -705,7 +708,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.node_stack_layers = names.iter().map(|n| n.trim().to_owned()).collect();
     }
     if let Some(target) = set.target_loudness {
-        let range = crate::loudness::LOUDNESS;
+        let range = vidcut_project::loudness::LOUDNESS;
         if !range.contains(&target) {
             return Err(Error::invalid(format!(
                 "target_loudness {target} LUFS is outside {}..{}",
@@ -716,7 +719,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
         p.settings.target_loudness = target;
     }
     if let Some(fillers) = &set.fillers {
-        crate::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
+        vidcut_project::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
     }
     if let Some(raw) = &set.camera_raw {
         p.settings.camera_raw.change(raw)?;
@@ -752,7 +755,7 @@ pub(super) fn raw_targets(
 pub(super) fn clip_raw_media<'a>(
     p: &'a Project,
     id: &str,
-) -> Result<(&'a Clip, &'a Media, &'a crate::camera_raw::RawInfo)> {
+) -> Result<(&'a Clip, &'a Media, &'a vidcut_project::camera_raw::RawInfo)> {
     let clip = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -775,14 +778,14 @@ pub(super) fn clip_raw_media<'a>(
 
 pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
     let (clip, media, info) = clip_raw_media(p, id)?;
-    let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
+    let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
         &p.settings.camera_raw,
         clip.camera_raw.as_ref(),
         info,
         false,
     );
-    let sidecar_path = (info.format == crate::camera_raw::RawFormat::BlackmagicRaw)
-        .then(|| crate::camera_raw::sidecar_path(&media.path));
+    let sidecar_path = (info.format == vidcut_project::camera_raw::RawFormat::BlackmagicRaw)
+        .then(|| vidcut_project::camera_raw::sidecar_path(&media.path));
     Ok(json!({
         "clip": clip.id,
         "media": media.id,
@@ -798,7 +801,7 @@ pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
 pub(super) fn raw_set_clip(
     p: &mut Project,
     id: &str,
-    edits: &crate::camera_raw::ClipRawChange,
+    edits: &vidcut_project::camera_raw::ClipRawChange,
 ) -> Result<()> {
     let (clip, _, info) = clip_raw_media(p, id)?;
     let mut raw = clip.camera_raw.clone().unwrap_or_default();
@@ -822,24 +825,25 @@ pub(super) fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
 pub(super) fn raw_sidecar(
     p: &mut Project,
     id: &str,
-    action: crate::request::SidecarAction,
+    action: vidcut_edit::request::SidecarAction,
     env: &dyn Env,
     dry_run: bool,
 ) -> Result<Value> {
     let (media_id, media_path, resolved_braw, base_braw) = {
         let (clip, media, info) = clip_raw_media(p, id)?;
-        if info.format != crate::camera_raw::RawFormat::BlackmagicRaw {
+        if info.format != vidcut_project::camera_raw::RawFormat::BlackmagicRaw {
             return Err(Error::invalid(
                 "sidecar files apply only to Blackmagic RAW clips",
             ));
         }
-        let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
+        let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
             &p.settings.camera_raw,
             clip.camera_raw.as_ref(),
             info,
             false,
         );
-        let crate::camera_raw::ResolvedRawParams::BlackmagicRaw(braw) = resolved.params else {
+        let vidcut_project::camera_raw::ResolvedRawParams::BlackmagicRaw(braw) = resolved.params
+        else {
             return Err(Error::invalid(
                 "sidecar files apply only to Blackmagic RAW clips",
             ));
@@ -851,10 +855,10 @@ pub(super) fn raw_sidecar(
             info.default_braw(),
         )
     };
-    let path = crate::camera_raw::sidecar_path(&media_path);
+    let path = vidcut_project::camera_raw::sidecar_path(&media_path);
     match action {
-        crate::request::SidecarAction::Save => {
-            let bytes = crate::camera_raw::format_braw_sidecar(&resolved_braw)?;
+        vidcut_edit::request::SidecarAction::Save => {
+            let bytes = vidcut_project::camera_raw::format_braw_sidecar(&resolved_braw)?;
             if !dry_run {
                 env.write_file(&path, &bytes)?;
             }
@@ -872,9 +876,9 @@ pub(super) fn raw_sidecar(
             }
             Ok(json!({ "path": path, "action": "save" }))
         }
-        crate::request::SidecarAction::Reload => {
+        vidcut_edit::request::SidecarAction::Reload => {
             let bytes = env.read_file(&path)?;
-            let parsed = crate::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
+            let parsed = vidcut_project::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
             if let Some(m) = p.media.get_mut(&media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {

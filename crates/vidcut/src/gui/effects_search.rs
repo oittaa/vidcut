@@ -1,12 +1,12 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::model::{
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::request::Page;
+use vidcut_project::model::{
     AudioTransition, Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat,
     TrackKind,
 };
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::plugins::PluginInfo;
-use vidcut_core::request::Page;
+use vidcut_project::plugins::PluginInfo;
 
 use super::dialog;
 use super::effect_browser::GROUPS as EFFECT_GROUPS;
@@ -205,7 +205,7 @@ impl Workspace {
     fn effects_search_clips(&self) -> Vec<String> {
         let under = || {
             let p = self.project()?;
-            vidcut_core::ops::gallery::color_clip(p, self.snap.timeline.position)
+            vidcut_edit::ops::gallery::color_clip(p, self.snap.timeline.position)
         };
         match self.effects_page.page {
             Page::Color => self.color_clip().into_iter().collect(),
@@ -246,7 +246,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, _)| {
-                    p.tracks.at(ti).format.channels() <= vidcut_core::reverb::MOST_CHANNELS
+                    p.tracks.at(ti).format.channels() <= vidcut_project::reverb::MOST_CHANNELS
                 })
             })
             .cloned()
@@ -534,17 +534,17 @@ mod tests {
         assert!(all.iter().any(|h| matches!(
             h,
             SearchHit::AudioTransition(_, kind)
-                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Plus3Db)
+                if *kind == AudioTransition::cross_fade(vidcut_project::model::FadeGain::Plus3Db)
         )));
         assert!(all.iter().any(|h| matches!(
             h,
             SearchHit::AudioTransition(_, kind)
-                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::ZeroDb)
+                if *kind == AudioTransition::cross_fade(vidcut_project::model::FadeGain::ZeroDb)
         )));
         assert!(all.iter().any(|h| matches!(
             h,
             SearchHit::AudioTransition(_, kind)
-                if *kind == AudioTransition::cross_fade(vidcut_core::model::FadeGain::Minus3Db)
+                if *kind == AudioTransition::cross_fade(vidcut_project::model::FadeGain::Minus3Db)
         )));
         assert!(
             all.iter()

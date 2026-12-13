@@ -2,11 +2,13 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
-use vidcut_core::fader::GAIN;
-use vidcut_core::model::MAIN;
-use vidcut_core::model::{Clip, Clips, Keyframe, Project, RowAt, TrackKind, TrackView, Transition};
-use vidcut_core::ops::Edge;
-use vidcut_core::transitions::placed_in;
+use vidcut_edit::ops::Edge;
+use vidcut_project::fader::GAIN;
+use vidcut_project::model::MAIN;
+use vidcut_project::model::{
+    Clip, Clips, Keyframe, Project, RowAt, TrackKind, TrackView, Transition,
+};
+use vidcut_project::transitions::placed_in;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
@@ -890,7 +892,7 @@ pub fn handle_point(band: Rect, scale: &Scale, c: &Clip, i: usize, out: bool) ->
     } else {
         (keys.get(i.checked_sub(1)?)?, keys.get(i)?)
     };
-    let (frame, value) = vidcut_core::keyframes::handle_point(a, b, out)?;
+    let (frame, value) = vidcut_project::keyframes::handle_point(a, b, out)?;
     let x = scale.x(c.time_of(frame));
     let y = volume_y(band, value.clamp(*GAIN.start(), *GAIN.end()))?;
     band.x_range().contains(x).then_some(pos2(x, y))
@@ -1170,7 +1172,7 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
 
 fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
-    let up = vidcut_core::layers::raised(t, f, f + 1);
+    let up = vidcut_project::layers::raised(t, f, f + 1);
     let top = up.first().map(|(c, ..)| p.tracks.by_no(c.no()));
     top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
@@ -1282,7 +1284,7 @@ impl Snap {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
-    use vidcut_core::model::{Track, TrackKind, Tracks};
+    use vidcut_project::model::{Track, TrackKind, Tracks};
 
     use super::*;
 
@@ -1305,9 +1307,9 @@ mod tests {
             picture: None,
             compound: None,
             speed: None,
-            retime: vidcut_core::model::ClipRetime::Project,
+            retime: vidcut_project::model::ClipRetime::Project,
             color: None,
-            render_cache: vidcut_core::model::ClipCache::Auto,
+            render_cache: vidcut_project::model::ClipCache::Auto,
             link: None,
             linked_at: None,
             color_group: None,

@@ -1,5 +1,5 @@
 use eframe::egui::{self, Event, Key, Modifiers};
-use vidcut_core::shortcuts::{Action, Bindings, Combo, Held, Panel, key_named};
+use vidcut_project::shortcuts::{Action, Bindings, Combo, Held, Panel, key_named};
 
 fn held_of(m: Modifiers) -> Held {
     Held {

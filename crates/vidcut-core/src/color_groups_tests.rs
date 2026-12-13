@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::model::{Grade, GradeTool};
-use crate::ops::color_groups::proposed_name;
 use crate::test_support::Fixture;
+use vidcut_edit::ops::color_groups::proposed_name;
+use vidcut_project::model::{Grade, GradeTool};
 
 fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
     f.ok(json!({ "method": method, "params": params })).result
@@ -200,7 +200,7 @@ fn an_old_group_copy_of_a_shared_node_is_a_violation() {
         c.saturation = 30.0;
     }
     assert_eq!(
-        crate::validate::violations(&p),
+        vidcut_edit::validate::violations(&p),
         ["color group cg1 has an old copy of shared node 1"]
     );
 }

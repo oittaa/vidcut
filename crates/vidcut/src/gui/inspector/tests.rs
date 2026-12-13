@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod suite {
     use serde_json::json;
-    use vidcut_core::model::EffectType;
-    use vidcut_core::model::EffectValue;
+    use vidcut_project::model::EffectType;
+    use vidcut_project::model::EffectValue;
 
-    use vidcut_core::model::Picture;
+    use vidcut_project::model::Picture;
 
     use super::super::fields::{Field, Shape, effect_param, effect_put, effect_usual};
 
@@ -137,8 +137,8 @@ mod suite {
         use super::super::controls::Inspector;
         use super::super::effects::{NodeEffectAct, apply_node_tint, settle_node_tint};
         use super::super::fields::preview_effect_value;
-        use vidcut_core::effect_keys::Keyed as _;
-        use vidcut_core::model::EffectKind;
+        use vidcut_project::effect_keys::Keyed as _;
+        use vidcut_project::model::EffectKind;
 
         let blur = EffectType::GaussianBlur.made();
         let unkeyed = preview_effect_value(&blur, 10, (EffectValue::Strength, 0), 0.75).unwrap();
@@ -206,7 +206,7 @@ mod suite {
     #[test]
     fn audio_group_mark_combines_volume_and_pan_keys() {
         use super::super::controls::{Sound, audio_group_mark};
-        use vidcut_core::model::{Clip, Project, Settings, Track, TrackKind};
+        use vidcut_project::model::{Clip, Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
         let mut track = Track::new("A1", TrackKind::Audio);
@@ -251,7 +251,7 @@ mod suite {
     #[test]
     fn text_modifier_inspector_renders_all_modifiers_and_builds_key_params() {
         use eframe::egui;
-        use vidcut_core::model::{
+        use vidcut_project::model::{
             CharacterLevelStyling, CharacterStyleKey, EffectKeys, FollowerModifier, Keyframe, Node,
             TextModifier, TextPlus, TextScrambleModifier, TextTimerModifier, TimeCodeModifier,
             Tool,
@@ -345,12 +345,12 @@ mod suite {
 
     #[test]
     fn follower_node_preview_and_modifier_edits_preserve_keyframes() {
-        use vidcut_core::effect_keys::Keyed;
-        use vidcut_core::model::{
+        use vidcut_project::effect_keys::Keyed;
+        use vidcut_project::model::{
             EffectKeys, FollowerDelayType, FollowerModifier, Keyframe, Node, ShadingElement,
             TextModifier, TextPlus, Tool,
         };
-        use vidcut_core::text_modifiers::evaluate_modifiers;
+        use vidcut_project::text_modifiers::evaluate_modifiers;
 
         use super::super::controls::Act;
         use super::super::fields::{Key, Part};
@@ -448,7 +448,7 @@ mod suite {
     #[test]
     fn still_clip_excluded_from_paced_speed_controls() {
         use super::super::actions::paced_clip;
-        use vidcut_core::model::{Clip, Media, Project, Settings, Track, TrackKind};
+        use vidcut_project::model::{Clip, Media, Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
         for (id, codec, still) in [("m1", "h264", false), ("m2", "png", true)] {

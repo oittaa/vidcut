@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use vidcut_core::render::VideoPiece;
-use vidcut_core::time::Rational;
+use vidcut_plan::render::VideoPiece;
+use vidcut_project::time::Rational;
 
 use super::video::Sizes;
 use crate::error::{Context, Error, Result};
@@ -145,7 +145,7 @@ pub fn write_exr(
             planes.extend_from_slice(&data[y * stride..y * stride + row]);
         }
     }
-    let (temp, file) = vidcut_core::temp::file(path)?;
+    let (temp, file) = vidcut_project::temp::file(path)?;
     drop(file);
     super::openexr::Writer::still((w, h), fps).write(&planes, None, temp.path())?;
     temp.keep(path)?;
@@ -242,7 +242,7 @@ pub fn write_png(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<()> {
     let bytes = png(piece, fps, sizes, finish, decoder)?;
-    vidcut_core::temp::write(path, &bytes)?;
+    vidcut_project::temp::write(path, &bytes)?;
     Ok(())
 }
 
@@ -282,7 +282,7 @@ fn exr_planes(rgba: &[f32]) -> Vec<u8> {
 }
 
 fn write_exr_planes(w: u32, h: u32, planes: &[u8], path: &Path) -> Result<()> {
-    let (temp, file) = vidcut_core::temp::file(path)?;
+    let (temp, file) = vidcut_project::temp::file(path)?;
     drop(file);
     let fps = Rational::new(24, 1).unwrap();
     super::openexr::Writer::still((w, h), fps).write(planes, None, temp.path())?;
@@ -888,7 +888,7 @@ fn decode_ffmpeg_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
     Ok((frame.width(), frame.height(), rgba))
 }
 
-fn apply_lut_rgba(rgba: &mut [f32], lut: Option<&vidcut_core::cube::Cube>) {
+fn apply_lut_rgba(rgba: &mut [f32], lut: Option<&vidcut_project::cube::Cube>) {
     let Some(lut) = lut else {
         return;
     };
@@ -902,11 +902,11 @@ fn apply_lut_rgba(rgba: &mut [f32], lut: Option<&vidcut_core::cube::Cube>) {
 
 pub fn export_still_image(
     src_exr: &Path,
-    format: vidcut_core::model::StillFormat,
-    display_lut: Option<&vidcut_core::cube::Cube>,
+    format: vidcut_project::model::StillFormat,
+    display_lut: Option<&vidcut_project::cube::Cube>,
     out: &Path,
 ) -> Result<()> {
-    use vidcut_core::model::StillFormat;
+    use vidcut_project::model::StillFormat;
     if format == StillFormat::Drx {
         return Ok(());
     }
@@ -923,42 +923,42 @@ pub fn export_still_image(
         }
         StillFormat::Png => {
             let bytes = encode_png(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Jpeg => {
             let bytes = encode_jpeg(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Tiff => {
             let bytes = encode_tiff(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Dpx => {
             let bytes = encode_dpx(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Cin => {
             let bytes = encode_cin(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Ppm => {
             let bytes = encode_ppm(w, h, &rgba);
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Bmp => {
             let bytes = encode_bmp(w, h, &rgba)?;
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Xpm => {
             let bytes = encode_xpm(w, h, &rgba);
-            vidcut_core::temp::write(out, &bytes)?;
+            vidcut_project::temp::write(out, &bytes)?;
             Ok(())
         }
         StillFormat::Drx => Ok(()),
@@ -967,7 +967,7 @@ pub fn export_still_image(
 
 pub fn import_still_image(
     src_image: Option<&Path>,
-    output_lut: Option<&vidcut_core::cube::Cube>,
+    output_lut: Option<&vidcut_project::cube::Cube>,
     dest_dir: &Path,
 ) -> Result<String> {
     let (w, h, mut rgba) = match src_image {
@@ -998,7 +998,7 @@ pub fn import_still_image(
     seed.extend_from_slice(&w.to_le_bytes());
     seed.extend_from_slice(&h.to_le_bytes());
     seed.extend_from_slice(&planes);
-    let name = format!("{}.exr", vidcut_core::fingerprint::digest(&seed));
+    let name = format!("{}.exr", vidcut_project::fingerprint::digest(&seed));
     std::fs::create_dir_all(dest_dir)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest_dir.display())))?;
     let dst = dest_dir.join(&name);
@@ -1039,7 +1039,7 @@ mod tests {
 
     #[test]
     fn export_and_import_still_round_trips_all_image_formats() {
-        use vidcut_core::model::StillFormat;
+        use vidcut_project::model::StillFormat;
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.exr");
         let (w, h) = (4u32, 4u32);
@@ -1074,12 +1074,12 @@ mod tests {
 
     #[test]
     fn export_and_import_still_bake_cube_lut_and_placeholder() {
-        use vidcut_core::model::StillFormat;
+        use vidcut_project::model::StillFormat;
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.exr");
         let rgba = [0.8f32, 0.4, 0.2, 1.0].repeat(4);
         write_exr_planes(2, 2, &exr_planes(&rgba), &src).unwrap();
-        let swap_rb = vidcut_core::cube::parse(
+        let swap_rb = vidcut_project::cube::parse(
             b"LUT_3D_SIZE 2\n\
               0 0 0\n0 0 1\n0 1 0\n0 1 1\n\
               1 0 0\n1 0 1\n1 1 0\n1 1 1\n",

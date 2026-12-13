@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Color32, Context, FontId, Galley, ImageData, Pos2, Rect, TextureId, Vec2,
 };
 use eframe::wgpu;
-use vidcut_core::lru::Lru;
+use vidcut_project::lru::Lru;
 
 use super::gpu::{Gpu, Store};
 use crate::gui::pool::elide;

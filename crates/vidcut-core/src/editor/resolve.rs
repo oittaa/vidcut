@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
-use crate::ops::{self, Source};
-use crate::request::{
+use vidcut_edit::ops::{self, Source};
+use vidcut_edit::request::{
     ClipRef, FindSpeech, HearFrom, NewTrack, OneOrMany, Request, SourceParams, SpeechModel,
 };
-use crate::time::{DurationSpec, Rational, TimeContext, TimeSpec};
-use crate::transcript::{self, Speech};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
+use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
+use vidcut_project::transcript::{self, Speech};
 
 use super::speech::{clip_speech, hearing, pool_item, reuse};
 use super::*;
@@ -75,7 +75,7 @@ pub(super) fn comp_frame(
     playhead: Option<i64>,
 ) -> Option<i64> {
     let c = p.clip(id)?;
-    frame.or_else(|| Some(crate::composition::Frames::of(p, c).at(playhead?)))
+    frame.or_else(|| Some(vidcut_project::composition::Frames::of(p, c).at(playhead?)))
 }
 
 pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
@@ -96,7 +96,7 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
 
 pub(super) fn resolve_follow_set(
     p: &Project,
-    s: &crate::request::PathFollowSet,
+    s: &vidcut_edit::request::PathFollowSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::PathFollowPatch> {
     let clip = s
@@ -125,7 +125,7 @@ pub(super) fn resolve_follow_set(
 
 pub(super) fn resolve_follow_opt(
     p: &Project,
-    follow: &Option<Option<Box<crate::request::PathFollowSet>>>,
+    follow: &Option<Option<Box<vidcut_edit::request::PathFollowSet>>>,
     playhead: Option<i64>,
 ) -> Result<Option<Option<ops::motion::PathFollowPatch>>> {
     follow
@@ -140,7 +140,7 @@ pub(super) fn resolve_follow_opt(
 
 pub(super) fn resolve_mask_set(
     p: &Project,
-    m: &crate::request::EffectMaskSet,
+    m: &vidcut_edit::request::EffectMaskSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::EffectMaskPatch> {
     let follow = resolve_follow_opt(p, &m.follow, playhead)?;
@@ -166,7 +166,7 @@ pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Resu
         && !t.layers.is_empty()
     {
         let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
-        let shown = crate::layers::showing(t);
+        let shown = vidcut_project::layers::showing(t);
         if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
             && k > 0
         {
@@ -219,11 +219,15 @@ pub(super) fn layer_of(timeline: bool, layer: Option<usize>) -> Result<usize> {
     }
 }
 
-pub(super) type GradeTarget = (bool, Option<usize>, Option<crate::grade::GroupGrade>);
+pub(super) type GradeTarget = (
+    bool,
+    Option<usize>,
+    Option<vidcut_project::grade::GroupGrade>,
+);
 
 pub(super) fn group_of(
     (timeline, layer, group): GradeTarget,
-) -> Result<Option<crate::grade::GroupGrade>> {
+) -> Result<Option<vidcut_project::grade::GroupGrade>> {
     match (group, timeline, layer) {
         (Some(_), true, _) => Err(Error::usage("give `group` or `timeline`, not both")),
         (Some(_), _, Some(_)) => Err(Error::usage(
@@ -236,12 +240,12 @@ pub(super) fn group_of(
 pub(super) fn gallery_targets(
     p: &Project,
     clips: Option<&OneOrMany<ClipRef>>,
-    grade: crate::request::GradeLevel,
+    grade: vidcut_edit::request::GradeLevel,
     (at, playhead): (Option<i64>, Option<i64>),
 ) -> Result<Vec<String>> {
     match (clips, grade) {
         (Some(refs), _) => resolve_clips(p, &refs.to_vec(), playhead),
-        (None, crate::request::GradeLevel::Timeline) => Ok(Vec::new()),
+        (None, vidcut_edit::request::GradeLevel::Timeline) => Ok(Vec::new()),
         (None, _) => {
             let t = at.or(playhead);
             let t = t.ok_or_else(|| Error::usage("give `clips`: there is no playhead"))?;
@@ -252,13 +256,13 @@ pub(super) fn gallery_targets(
 
 pub(super) fn gallery_keys(
     p: &Project,
-    keyframes: Option<crate::model::ApplyKeys>,
+    keyframes: Option<vidcut_project::model::ApplyKeys>,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<(crate::model::ApplyKeys, Option<i64>)> {
+) -> Result<(vidcut_project::model::ApplyKeys, Option<i64>)> {
     let keys = keyframes.unwrap_or(p.settings.apply_keys);
     let at = match keys {
-        crate::model::ApplyKeys::CurrentFrame => time_or_playhead(p, at, playhead)?,
+        vidcut_project::model::ApplyKeys::CurrentFrame => time_or_playhead(p, at, playhead)?,
         _ => None,
     };
     Ok((keys, at))
@@ -282,12 +286,12 @@ macro_rules! impl_grade_ref {
 }
 
 impl_grade_ref! {
-    crate::request::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
-    crate::request::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
-    crate::request::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
-    crate::request::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
-    crate::request::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
-    crate::request::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
+    vidcut_edit::request::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
+    vidcut_edit::request::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    vidcut_edit::request::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    vidcut_edit::request::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
+    vidcut_edit::request::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
+    vidcut_edit::request::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
 }
 
 pub(super) fn target_of(
@@ -301,7 +305,7 @@ pub(super) fn target_of(
 
 pub(super) fn targets_of(
     p: &mut Project,
-    target: &crate::request::GradeTargets,
+    target: &vidcut_edit::request::GradeTargets,
     playhead: Option<i64>,
 ) -> Result<Vec<ops::grade::GradeOf>> {
     grades_of(
@@ -318,7 +322,7 @@ pub(super) fn parakeet_asked(
     find: Option<FindSpeech>,
     sound_db: Option<f64>,
 ) -> transcript::Asked {
-    crate::request::SpeechParams {
+    vidcut_edit::request::SpeechParams {
         model: Some(SpeechModel::ParakeetUltra),
         language,
         download,
@@ -331,7 +335,7 @@ pub(super) fn parakeet_asked(
 
 pub(super) fn keys_sizing(
     p: &Project,
-    target: &crate::request::GradeKeysTarget,
+    target: &vidcut_edit::request::GradeKeysTarget,
     node: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<String> {
@@ -367,7 +371,7 @@ pub(super) fn hear_speech(
 
 pub(super) fn keyframe_target(
     p: &Project,
-    target: &crate::request::KeyframesPick,
+    target: &vidcut_edit::request::KeyframesPick,
     playhead: Option<i64>,
 ) -> Result<(Vec<String>, ops::keyframes::Pick)> {
     let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
@@ -462,7 +466,7 @@ pub(super) fn sizing_clip(
 pub(super) fn shaped_keys(
     p: &mut Project,
     id: String,
-    keys: Option<&[crate::request::KeyPicks]>,
+    keys: Option<&[vidcut_edit::request::KeyPicks]>,
     shape: ops::keyframes::Shape,
 ) -> Result<Value> {
     if keys.into_iter().flatten().any(|k| k.param.is_speed()) {
@@ -490,11 +494,11 @@ pub(super) fn key_holders(
     p: &Project,
     refs: &[ClipRef],
     playhead: Option<i64>,
-    param: crate::model::KeyParam,
+    param: vidcut_project::model::KeyParam,
 ) -> Result<Vec<String>> {
     let ids = resolve_holders(p, refs, playhead)?;
     Ok(match param {
-        crate::model::KeyParam::Volume | crate::model::KeyParam::Pan => {
+        vidcut_project::model::KeyParam::Volume | vidcut_project::model::KeyParam::Pan => {
             ops::linked::sounds(p, &ids)
         }
         _ => ids,
@@ -613,7 +617,7 @@ pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> Tim
         drop_frame: k.counts_drop_frame(),
         ..source_context(
             p,
-            crate::nesting::length(p, k),
+            vidcut_project::nesting::length(p, k),
             p.compound_sheet(k).marks,
             playhead,
         )
@@ -624,8 +628,8 @@ pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<
     let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
     let own = t
         .own
-        .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
-    let end = crate::nesting::end_of(sheet.tracks);
+        .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
+    let end = vidcut_project::nesting::end_of(sheet.tracks);
     Some(TimeContext {
         fps: own.fps,
         start_tc: t.start_tc,
@@ -676,7 +680,7 @@ pub(super) fn resolve_sources(
                 .media(&s.media)
                 .map(|m| p.left_out_frames(m, s.phase))
                 .unwrap_or_default();
-            crate::model::uncovered(s.range.0, s.range.1, &left_out)
+            vidcut_project::model::uncovered(s.range.0, s.range.1, &left_out)
                 .into_iter()
                 .map(move |range| Source { range, ..s.clone() })
         })
@@ -700,7 +704,7 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     }
     if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
         let audio = match k.multicam {
-            true => crate::multicam::audio_layout(p, k).len(),
+            true => vidcut_edit::multicam::audio_layout(p, k).len(),
             false => usize::from(k.has_sound()),
         };
         return (k.has_picture() || audio == 0, audio);
@@ -884,8 +888,8 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
     if tm.order.is_empty() {
         return Err(Error::invalid("Source Tape marks have no media order"));
     }
-    let entries = crate::render::tape(p, &tm.order)?.1;
-    let pieces = crate::tape::span_pieces(&entries, mark_in, mark_out);
+    let entries = vidcut_plan::render::tape(p, &tm.order)?.1;
+    let pieces = vidcut_project::tape::span_pieces(&entries, mark_in, mark_out);
     if pieces.is_empty() {
         return Err(Error::invalid("Source Tape marks cover no media"));
     }
@@ -922,7 +926,7 @@ pub(super) fn clip_ids(ids: &[String]) -> Value {
 
 pub(super) fn matte_target(
     p: &Project,
-    matte: Option<&crate::model::Matte>,
+    matte: Option<&vidcut_project::model::Matte>,
     bin: bool,
 ) -> Result<()> {
     let Some(of) = matte.and_then(|m| m.of.as_deref()) else {
@@ -1026,7 +1030,7 @@ pub(super) fn drop_unused_removed(p: &mut Project) {
 
 pub(super) fn copied_json(
     p: &Project,
-    clips: Vec<crate::model::TrackClip>,
+    clips: Vec<vidcut_project::model::TrackClip>,
     compounds: Vec<Compound>,
 ) -> Value {
     let mut out = Copied::new(clips, p.fps()).reply("clips");
@@ -1042,10 +1046,10 @@ pub(super) fn forget_tape_marks(p: &mut Project, media: &str) {
     }
 }
 
-pub(super) fn tape_marks_json(p: &Project, entries: &[crate::tape::TapeEntry]) -> Value {
+pub(super) fn tape_marks_json(p: &Project, entries: &[vidcut_project::tape::TapeEntry]) -> Value {
     let m = &p.tape_marks;
-    let pieces = match crate::tape::active_span(entries, m.mark_in, m.mark_out) {
-        Some((a, b)) => crate::tape::span_pieces(entries, a, b),
+    let pieces = match vidcut_project::tape::active_span(entries, m.mark_in, m.mark_out) {
+        Some((a, b)) => vidcut_project::tape::span_pieces(entries, a, b),
         None => Vec::new(),
     };
     json!({
@@ -1423,8 +1427,8 @@ mod tests {
 
     #[test]
     fn audio_stream_routes_only_chosen_stream_as_audio_only() {
-        let mut p = Project::new(crate::model::Settings::default());
-        let m: crate::model::Media = serde_json::from_value(json!({
+        let mut p = Project::new(vidcut_project::model::Settings::default());
+        let m: vidcut_project::model::Media = serde_json::from_value(json!({
             "id": "m1",
             "name": "clip.mov",
             "path": "clip.mov",

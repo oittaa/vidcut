@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use vidcut_av::player::{Config, ManualOutput, Player, Shown, SubtitleView};
 use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_av::screen::{Offscreen, Screen};
-use vidcut_core::preferences::Scope;
-use vidcut_core::time::TimeSpec;
-use vidcut_core::{Error, Project, Result};
+use vidcut_project::preferences::Scope;
+use vidcut_project::time::TimeSpec;
+use vidcut_project::{Error, Project, Result};
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -40,7 +40,7 @@ impl Frame {
             info.device,
             &info.device_pci_bus_id,
         ));
-        let plan = vidcut_core::render::flatten_video(p, t, t + 1)?;
+        let plan = vidcut_plan::render::flatten_video(p, t, t + 1)?;
         if let Some(lut) = &plan.output_lut {
             vidcut_av::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
@@ -53,7 +53,7 @@ impl Frame {
         let player = Player::new(plan, config, Box::new(ManualOutput::new()))
             .map_err(|e| failed(&e.to_string()))?;
         player.set_subtitles(
-            vidcut_core::ops::nested::shown_subtitles(p)
+            vidcut_edit::ops::nested::shown_subtitles(p)
                 .map(|(style, cues)| SubtitleView { style, cues }),
         );
         player.follow(t, 0.0);
@@ -110,7 +110,7 @@ impl Frame {
 fn write_png(out: &Path, image: &vidcut_av::thumbs::Image) -> Result<()> {
     let png = vidcut_av::export::still::png_rgba(image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))?;
-    vidcut_core::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
+    vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
 }
 
 pub fn render(

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use tract_onnx::prelude::*;
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use super::bad;
 use super::net::Runner;
@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 
 mod gpu;
 
-pub use vidcut_core::catalog::YOLOX_ONNX as FILE;
+pub use vidcut_project::catalog::YOLOX_ONNX as FILE;
 
 pub const SIDE: u32 = 640;
 pub const LEAST: f32 = 0.25;

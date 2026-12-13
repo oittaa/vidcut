@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use vidcut_core::model::{Clip, Compound, Generator, GeneratorKind, Marks};
-use vidcut_core::multicam::camera_order;
-use vidcut_core::render::{FileClock, TapeEntry};
-use vidcut_core::request::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::steps::{Span, Steps};
-use vidcut_core::time::{Rational, format_timecode, parse_counter, parse_frame_number};
-use vidcut_core::{Error, Project};
+use vidcut_edit::multicam::camera_order;
+use vidcut_edit::request::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
+use vidcut_plan::render::{FileClock, TapeEntry};
+use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};
+use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
+use vidcut_project::{Error, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,7 +91,7 @@ pub struct ProjectSnap {
     pub path: PathBuf,
     pub project: Arc<Project>,
     pub history: Arc<Steps>,
-    pub colors: vidcut_core::model::TimelineSpace,
+    pub colors: vidcut_project::model::TimelineSpace,
     pub fonts: vidcut_av::burn::FontSet,
 }
 
@@ -133,9 +133,9 @@ pub struct Flash {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PoolView {
     pub bin: String,
-    pub sort: vidcut_core::request::PoolSort,
+    pub sort: vidcut_edit::request::PoolSort,
     pub descending: bool,
-    pub view: vidcut_core::request::PoolMode,
+    pub view: vidcut_edit::request::PoolMode,
     pub search: String,
 }
 
@@ -159,14 +159,14 @@ impl PoolView {
         let inside = |b: &str| {
             self.bin.is_empty() || b == self.bin || b.starts_with(&format!("{}/", self.bin))
         };
-        let mut media: Vec<&vidcut_core::model::Media> = (p.pool_media())
+        let mut media: Vec<&vidcut_project::model::Media> = (p.pool_media())
             .filter(|m| inside(&m.bin) && m.matte.as_ref().is_none_or(|x| x.of.is_none()))
             .collect();
-        use vidcut_core::request::{PoolMode, PoolSort};
-        let start = |m: &vidcut_core::model::Media| {
+        use vidcut_edit::request::{PoolMode, PoolSort};
+        let start = |m: &vidcut_project::model::Media| {
             m.info.timecode.map_or(0.0, |t| t.label_seconds()) + m.skipped()
         };
-        let by_start = |a: &vidcut_core::model::Media, b: &vidcut_core::model::Media| {
+        let by_start = |a: &vidcut_project::model::Media, b: &vidcut_project::model::Media| {
             start(a).total_cmp(&start(b))
         };
         match self.sort {
@@ -212,7 +212,7 @@ impl PoolView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopiedClip {
     pub name: String,
-    pub picked: Vec<vidcut_core::request::ClipAttribute>,
+    pub picked: Vec<vidcut_edit::request::ClipAttribute>,
     pub copy: u64,
 }
 
@@ -305,7 +305,7 @@ pub struct Selection {
     pub thumbnails: Vec<String>,
     pub stills: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ranges: Vec<vidcut_core::request::FrameRange>,
+    pub ranges: Vec<vidcut_edit::request::FrameRange>,
     pub first: Option<String>,
     #[serde(skip)]
     pub order: Picked,
@@ -369,7 +369,7 @@ pub struct SourceGenerator {
 
 impl SourceGenerator {
     pub fn name(&self) -> &str {
-        vidcut_core::generators::name(&self.generator)
+        vidcut_project::generators::name(&self.generator)
     }
 
     pub fn range(&self) -> (i64, i64) {
@@ -392,8 +392,8 @@ impl SourceGenerator {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct RegistersSnapshot {
-    pub project: Vec<vidcut_core::registers::RegisterSummary>,
-    pub global: Vec<vidcut_core::registers::RegisterSummary>,
+    pub project: Vec<vidcut_edit::registers::RegisterSummary>,
+    pub global: Vec<vidcut_edit::registers::RegisterSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -414,12 +414,12 @@ pub struct Snapshot {
     pub timeline_open_seq: u64,
     pub source_timeline: Option<TimelineSource>,
     pub playheads: Arc<HashMap<String, i64>>,
-    pub source_grid: Arc<vidcut_core::multicam::SourceGrid>,
+    pub source_grid: Arc<vidcut_edit::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
     pub multicam: bool,
-    pub angle_tracks: vidcut_core::model::AngleTracks,
-    pub multicam_grid: vidcut_core::model::MulticamGrid,
+    pub angle_tracks: vidcut_project::model::AngleTracks,
+    pub multicam_grid: vidcut_project::model::MulticamGrid,
     pub multicam_page: u32,
     pub tape: Arc<Vec<TapeEntry>>,
     pub selection: Selection,
@@ -429,28 +429,28 @@ pub struct Snapshot {
     pub key_clipboard: usize,
     pub automation_clipboard: Option<(
         String,
-        vidcut_core::automation::Param,
-        Vec<vidcut_core::automation::Param>,
+        vidcut_project::automation::Param,
+        Vec<vidcut_project::automation::Param>,
     )>,
     pub node_clipboard: bool,
     pub grade_clipboard: bool,
-    pub window_clipboard: Option<vidcut_core::model::WindowKind>,
+    pub window_clipboard: Option<vidcut_project::model::WindowKind>,
     pub notices: Arc<VecDeque<Notice>>,
     pub thumbs: Arc<HashSet<String>>,
     pub missing: Arc<HashSet<String>>,
     pub transcribed: Arc<HashSet<String>>,
     pub fillers: Arc<std::collections::BTreeMap<String, Vec<String>>>,
     pub lost_proxies: Arc<HashMap<String, PathBuf>>,
-    pub render_cache: Arc<Vec<vidcut_core::render_cache::Part>>,
+    pub render_cache: Arc<Vec<vidcut_plan::render_cache::Part>>,
     pub proxy_dir: Arc<Path>,
     pub still_dir: Arc<Path>,
-    pub powergrades: Arc<vidcut_core::model::PowerGrades>,
+    pub powergrades: Arc<vidcut_project::model::PowerGrades>,
     pub powergrades_dir: Arc<Path>,
     pub waveforms: Arc<HashMap<String, Arc<vidcut_av::waveform::Waveform>>>,
     pub jobs: Arc<Vec<super::JobInfo>>,
     pub audio_scrubbing: bool,
     pub playback_post_roll: bool,
-    pub shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     pub shuttle_ramp: bool,
     pub shuttle_step: f64,
     pub loudness: vidcut_av::player::LoudnessMeter,
@@ -460,16 +460,16 @@ pub struct Snapshot {
     pub video_only: bool,
     pub audio_only: bool,
     pub edit_only_rev: u64,
-    pub source_controls: vidcut_core::request::SourceControls,
+    pub source_controls: vidcut_edit::request::SourceControls,
     pub source_controls_rev: u64,
     pub stats: bool,
     pub timecode_display: TimecodeDisplay,
     pub timer1_origin: Timer1Origin,
-    pub guides: vidcut_core::preferences::Guides,
-    pub scopes: vidcut_core::preferences::Scopes,
+    pub guides: vidcut_project::preferences::Guides,
+    pub scopes: vidcut_project::preferences::Scopes,
     pub favorite_effects: Arc<Vec<String>>,
     pub lut_folders: Arc<Vec<PathBuf>>,
-    pub luts: Arc<vidcut_core::luts::LutList>,
+    pub luts: Arc<vidcut_project::luts::LutList>,
     pub luts_read: u64,
     pub show_upscale: bool,
     pub decompose_on_edit: bool,
@@ -483,13 +483,13 @@ pub struct Snapshot {
     pub post_playhead_shadow_frames: u32,
     pub trim_editor_single_viewer: bool,
     pub prioritize_in_out_paste: bool,
-    pub switching_clips: vidcut_core::preferences::SwitchingClips,
+    pub switching_clips: vidcut_project::preferences::SwitchingClips,
     pub show_thumbnails: bool,
     pub disable_thumbnail_refresh: bool,
-    pub bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    pub bindings: Arc<vidcut_project::shortcuts::Bindings>,
     pub index_layout: Option<String>,
     pub index_layouts:
-        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
+        Arc<std::collections::BTreeMap<String, vidcut_project::preferences::IndexColumnLayout>>,
     pub preview_error: Option<String>,
     pub theme: Arc<crate::themes::Theme>,
     pub layout_locked: bool,
@@ -577,7 +577,7 @@ impl Snapshot {
         self.project()?.pooled_compound(id).filter(|_| shown)
     }
 
-    pub fn loaded_source_timeline(&self) -> Option<&vidcut_core::model::Timeline> {
+    pub fn loaded_source_timeline(&self) -> Option<&vidcut_project::model::Timeline> {
         let id = self.source_loaded_timeline.as_deref()?;
         let shown = self.last_source == ViewerMode::SourceClip
             && self.source_media.is_none()
@@ -586,7 +586,7 @@ impl Snapshot {
         self.project()?.find_timeline(id).filter(|_| shown)
     }
 
-    pub fn open_source_timeline(&self) -> Option<&vidcut_core::model::Timeline> {
+    pub fn open_source_timeline(&self) -> Option<&vidcut_project::model::Timeline> {
         self.loaded_source_timeline().filter(|_| {
             self.viewer == ViewerMode::SourceClip && self.open_timeline_clip().is_none()
         })
@@ -839,11 +839,11 @@ pub fn timecode_view<'a>(
 pub fn apply_source_timeline_timecode(
     view: &mut TimecodeView<'_>,
     p: &Project,
-    t: &vidcut_core::model::Timeline,
+    t: &vidcut_project::model::Timeline,
 ) {
     let own = t
         .own
-        .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
+        .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
     view.fps = own.fps;
     view.drop = own.counts_drop_frame();
     view.start_tc = t.start_tc;
@@ -1007,9 +1007,9 @@ mod tests {
             picture: None,
             compound: None,
             speed: None,
-            retime: vidcut_core::model::ClipRetime::Project,
+            retime: vidcut_project::model::ClipRetime::Project,
             color: None,
-            render_cache: vidcut_core::model::ClipCache::Auto,
+            render_cache: vidcut_project::model::ClipCache::Auto,
             link: None,
             linked_at: None,
             color_group: None,

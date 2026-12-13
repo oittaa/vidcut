@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use tract_onnx::prelude::*;
-use vidcut_core::render::{AudioPiece, RenderPlan};
+use vidcut_plan::render::{AudioPiece, RenderPlan};
 
 use crate::error::{Error, Result};
 use crate::export::audio::Resampler;
 use crate::models::{self, Fetch, Need};
 
-pub use vidcut_core::catalog::DPDFNET_ONNX as DPDFNET;
+pub use vidcut_project::catalog::DPDFNET_ONNX as DPDFNET;
 
 pub const RATE: u32 = 48_000;
 
@@ -180,7 +180,7 @@ impl Model {
 
 pub(crate) fn model() -> Result<Arc<Model>> {
     static LOADED: Mutex<Option<(PathBuf, Arc<Model>)>> = Mutex::new(None);
-    let dir = vidcut_core::dirs::models();
+    let dir = vidcut_project::dirs::models();
     let path = dir.join(DPDFNET.name);
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((p, m)) = loaded.as_ref()

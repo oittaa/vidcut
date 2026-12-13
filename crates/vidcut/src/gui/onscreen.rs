@@ -1,9 +1,9 @@
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_av::burn::FontSet;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
-use vidcut_core::render::Run;
+use vidcut_plan::render::Run;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
 
 use super::placing::Side;
 use super::timeline::tools::landing;
@@ -272,7 +272,7 @@ impl Grab {
         }
         let upright = Title {
             rotation: None,
-            style: vidcut_core::model::TitleStyle {
+            style: vidcut_project::model::TitleStyle {
                 shadow: None,
                 ..t.style.clone()
             },
@@ -717,7 +717,7 @@ impl Workspace {
                 g.typed_shown = Some(s.clone());
                 Some(s.clone())
             }
-            None if vidcut_core::rich::plain(text).trim().is_empty() => {
+            None if vidcut_project::rich::plain(text).trim().is_empty() => {
                 let mut s = g.typed_shown.clone().filter(|s| s.clip == clip)?;
                 s.title.text = text.to_string();
                 Some(s)
@@ -769,7 +769,7 @@ impl Workspace {
 
     pub(super) fn type_title_text(&mut self) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        if self.snap.viewer != vidcut_core::request::ViewerMode::Timeline {
+        if self.snap.viewer != vidcut_edit::request::ViewerMode::Timeline {
             return Err("The viewer does not show the timeline".into());
         }
         let at = self.snap.player(crate::live::PlayerId::Timeline).position;
@@ -791,7 +791,7 @@ impl Workspace {
         self.timeline.title_grab.typed_outline = None;
         self.show_title(&id, false);
         self.timeline.title_grab.typing = Some(if title.kind == TitleKind::LowerThird {
-            let part = if vidcut_core::rich::plain(&title.text).contains('\n') {
+            let part = if vidcut_project::rich::plain(&title.text).contains('\n') {
                 TitlePart::Upper
             } else {
                 TitlePart::Lower
@@ -902,7 +902,7 @@ mod tests {
     use super::{line_outline, pick_part};
     use eframe::egui::{Pos2, Rect, pos2};
     use vidcut_av::burn::{Letter, Letters};
-    use vidcut_core::model::TitlePart;
+    use vidcut_project::model::TitlePart;
 
     fn block(part: TitlePart, x: [f32; 2], y: [f32; 2]) -> Letters {
         Letters {

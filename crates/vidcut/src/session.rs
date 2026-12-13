@@ -4,11 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 use vidcut_av::export::{Note, Progress, Ran, RenderControl};
-use vidcut_core::looks;
-use vidcut_core::model::Format;
-use vidcut_core::sources::Sources;
+use vidcut_core::Editor;
 use vidcut_core::store::{Store, state_dir};
-use vidcut_core::{Editor, Envelope, Error, ErrorCode, Project, Request, Response, Result};
+use vidcut_edit::{Envelope, Request, Response};
+use vidcut_project::looks;
+use vidcut_project::model::Format;
+use vidcut_project::sources::Sources;
+use vidcut_project::{Error, ErrorCode, Project, Result};
 
 use crate::env::AvEnv;
 use crate::live::{JobDetails, JobOutput, JobPlan};
@@ -17,7 +19,7 @@ use crate::threads::Work;
 use crate::export;
 
 fn models_list() -> Value {
-    use vidcut_core::catalog;
+    use vidcut_project::catalog;
     let dir = crate::paths::models_dir();
     json!({
         "folder": dir,
@@ -27,7 +29,7 @@ fn models_list() -> Value {
 }
 
 fn models_check(id: &str, download: bool) -> Result<Value> {
-    use vidcut_core::catalog;
+    use vidcut_project::catalog;
     let model = catalog::find(id).ok_or_else(|| {
         Error::not_found(format!(
             "no model {id:?}; models.list lists {}",
@@ -70,7 +72,7 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
 fn list_looks(kind: Option<looks::LookKind>) -> Value {
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing = vidcut_core::ops::looks::all(&AvEnv::new(), k);
+        let listing = vidcut_edit::ops::looks::all(&AvEnv::new(), k);
         found.extend(listing.looks.iter().map(looks::Look::json));
         refused.extend(
             listing
@@ -173,7 +175,7 @@ pub fn run_with(
                 let path = if envelope.dry_run {
                     path.clone()
                 } else {
-                    Store::create(path, &vidcut_core::Project::new(settings.clone()))?
+                    Store::create(path, &vidcut_project::Project::new(settings.clone()))?
                         .path()
                         .to_path_buf()
                 };
@@ -254,7 +256,7 @@ pub fn run_with(
         Request::LooksList { kind } => answer(list_looks(*kind)),
         Request::LutsList {} => {
             let folders = crate::preferences::load()?.luts.folders;
-            answer(json!(vidcut_core::luts::LutList::read(&folders)))
+            answer(json!(vidcut_project::luts::LutList::read(&folders)))
         }
         Request::PluginsList { format, all } => {
             let prefs = crate::preferences::load()?;
@@ -302,7 +304,7 @@ pub fn run_with(
                     ));
                 }
             };
-            let (look, path) = vidcut_core::ops::looks::save(
+            let (look, path) = vidcut_edit::ops::looks::save(
                 &looks::dir(),
                 name,
                 &styled,
@@ -313,14 +315,14 @@ pub fn run_with(
         }
         Request::LooksDelete { kind, name } => {
             let path =
-                vidcut_core::ops::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
+                vidcut_edit::ops::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
         }
         Request::DynamicsPresetsList {} => {
-            let dir = vidcut_core::dynamics::presets_dir();
+            let dir = vidcut_project::dynamics::presets_dir();
             answer(json!({
                 "path": dir,
-                "presets": vidcut_core::dynamics::list_all_presets(&dir),
+                "presets": vidcut_project::dynamics::list_all_presets(&dir),
             }))
         }
         Request::DynamicsPresetsSave {
@@ -334,9 +336,9 @@ pub fn run_with(
                     "dynamics.presets.save needs `track` or `dynamics`",
                 ));
             };
-            let d = vidcut_core::dynamics::patched(None, set)?;
-            let dir = vidcut_core::dynamics::presets_dir();
-            let (preset, path) = vidcut_core::dynamics::save_user_preset(
+            let d = vidcut_project::dynamics::patched(None, set)?;
+            let dir = vidcut_project::dynamics::presets_dir();
+            let (preset, path) = vidcut_project::dynamics::save_user_preset(
                 &dir,
                 name,
                 &d,
@@ -346,13 +348,13 @@ pub fn run_with(
             answer(json!({ "preset": preset, "path": path }))
         }
         Request::DynamicsPresetsDelete { name } => {
-            let dir = vidcut_core::dynamics::presets_dir();
-            let path = vidcut_core::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
+            let dir = vidcut_project::dynamics::presets_dir();
+            let path = vidcut_project::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "path": path }))
         }
         Request::VoicesList {} => {
-            let path = vidcut_core::voices::path();
-            let lib = vidcut_core::voices::read(&path)?;
+            let path = vidcut_project::voices::path();
+            let lib = vidcut_project::voices::read(&path)?;
             let list: Vec<Value> = lib
                 .voices
                 .iter()
@@ -365,12 +367,12 @@ pub fn run_with(
                 None => None,
                 Some("") => Some(None),
                 Some(c) => Some(Some(
-                    vidcut_core::ops::subtitles::checked_color(Some(c), "voice's")?
+                    vidcut_edit::ops::subtitles::checked_color(Some(c), "voice's")?
                         .unwrap_or_default(),
                 )),
             };
-            let path = vidcut_core::voices::path();
-            let updated = vidcut_core::voices::change(&path, envelope.dry_run, |lib| {
+            let path = vidcut_project::voices::path();
+            let updated = vidcut_project::voices::change(&path, envelope.dry_run, |lib| {
                 lib.rename(voice, name.as_deref(), color_patch)
             })?;
             answer(json!({
@@ -379,9 +381,9 @@ pub fn run_with(
             }))
         }
         Request::VoicesRemove { voice } => {
-            let path = vidcut_core::voices::path();
+            let path = vidcut_project::voices::path();
             let removed =
-                vidcut_core::voices::change(&path, envelope.dry_run, |lib| lib.remove(voice))?;
+                vidcut_project::voices::change(&path, envelope.dry_run, |lib| lib.remove(voice))?;
             answer(json!({
                 "removed": vidcut_core::editor::known_voice_json(&removed),
                 "path": path,
@@ -389,8 +391,8 @@ pub fn run_with(
         }
         Request::RegistersList { scope } => {
             let store = match scope {
-                Some(vidcut_core::registers::RegisterScope::Global) => None,
-                Some(vidcut_core::registers::RegisterScope::Project) => Some(open()?),
+                Some(vidcut_edit::registers::RegisterScope::Global) => None,
+                Some(vidcut_edit::registers::RegisterScope::Project) => Some(open()?),
                 None => project.map(|_| open()).transpose()?,
             };
             answer(crate::registers::list(
@@ -457,8 +459,8 @@ pub fn run_with(
         }
         Request::RegistersClear { slot, scope } => {
             let store = match scope {
-                vidcut_core::registers::RegisterScope::Project => Some(open()?),
-                vidcut_core::registers::RegisterScope::Global => None,
+                vidcut_edit::registers::RegisterScope::Project => Some(open()?),
+                vidcut_edit::registers::RegisterScope::Global => None,
             };
             let (reply, _) = crate::registers::clear(
                 store.as_ref(),
@@ -480,7 +482,7 @@ pub fn run_with(
             answer(answer_json)
         }
         Request::DecodersList {} => {
-            let clips = vidcut_core::disk_cache::Kind::DecoderTests.dir();
+            let clips = vidcut_project::disk_cache::Kind::DecoderTests.dir();
             answer(json!({ "decoders": vidcut_av::hw::decoders(&clips) }))
         }
         Request::ModelsList {} => answer(models_list()),
@@ -582,7 +584,7 @@ pub fn run_with(
             title,
             center,
         } => {
-            let patch = vidcut_core::preferences::GuidesPatch {
+            let patch = vidcut_project::preferences::GuidesPatch {
                 enabled: *enabled,
                 framing: *framing,
                 extents: *extents,
@@ -634,7 +636,7 @@ pub fn run_with(
             chromaticity_zoom,
             chromaticity_show_graticule,
         } => {
-            let patch = vidcut_core::preferences::ScopesPatch {
+            let patch = vidcut_project::preferences::ScopesPatch {
                 waveform: *waveform,
                 parade: *parade,
                 vectorscope: *vectorscope,
@@ -746,7 +748,7 @@ pub fn run_with(
         }
         Request::Probe { .. } => {
             let mut editor = vidcut_core::Editor::new(
-                vidcut_core::Project::new(Default::default()),
+                vidcut_project::Project::new(Default::default()),
                 Default::default(),
             );
             editor.apply(envelope, &AvEnv::new(), None)?
@@ -790,11 +792,11 @@ pub fn run_with(
                     work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
                 }
                 Request::MulticamCreate {
-                    sync: vidcut_core::model::AngleSync::Sound,
+                    sync: vidcut_project::model::AngleSync::Sound,
                     ..
                 }
                 | Request::MulticamClip {
-                    sync: vidcut_core::model::AngleSync::Sound,
+                    sync: vidcut_project::model::AngleSync::Sound,
                     ..
                 } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
@@ -891,7 +893,7 @@ fn render_queue(
 pub fn masks_first<'a>(
     p: &Project,
     proxies: &Path,
-    exports: impl Iterator<Item = (&'a Project, &'a vidcut_core::request::ExportParams)>,
+    exports: impl Iterator<Item = (&'a Project, &'a vidcut_edit::request::ExportParams)>,
 ) -> Option<Request> {
     if !vidcut_core::editor::masked(p) {
         return None;
@@ -1029,7 +1031,7 @@ pub fn render(
                     "the viewer draws the timeline: leave out media",
                 ));
             }
-            if vidcut_core::ops::generators::source_of(*generator, settings)?.is_some() {
+            if vidcut_edit::ops::generators::source_of(*generator, settings)?.is_some() {
                 return Err(Error::invalid(
                     "the viewer draws the timeline: leave out generator",
                 ));
@@ -1046,7 +1048,7 @@ pub fn render(
             width,
             viewer: false,
         } => {
-            let generator = vidcut_core::ops::generators::source_of(*generator, settings)?;
+            let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
             let p = masks_made(project, path)?;
             answer(export::frame(
                 &p,
@@ -1107,7 +1109,7 @@ pub fn render(
 pub fn export_media(
     p: &Project,
     path: &Path,
-    params: &vidcut_core::request::ExportParams,
+    params: &vidcut_edit::request::ExportParams,
     hooks: &mut Hooks<'_>,
     rendered_clips: &mut Vec<String>,
     started: &mut dyn FnMut(JobPlan) -> Result<()>,
@@ -1228,7 +1230,7 @@ pub fn export_media(
 
 struct Ready {
     prepared: export::Prepared,
-    subtitles: Vec<vidcut_core::subtitles::Beside>,
+    subtitles: Vec<vidcut_project::subtitles::Beside>,
     available: vidcut_av::export::encode::Availability,
     plan: JobPlan,
     rev: u64,
@@ -1239,7 +1241,7 @@ impl Ready {
         p: &Project,
         (path, params, decoder, control): (
             &Path,
-            &vidcut_core::request::ExportParams,
+            &vidcut_edit::request::ExportParams,
             Option<&vidcut_av::hw::GpuDecoder>,
             &RenderControl,
         ),
@@ -1273,9 +1275,9 @@ impl Ready {
             masks_remade(&p, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
-            let mut measure = vidcut_core::render::ducking::measuring(&env, params.download);
+            let mut measure = vidcut_plan::render::ducking::measuring(&env, params.download);
             for o in &mut prepared.outputs {
-                vidcut_core::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
+                vidcut_plan::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
                     go_on()?;
                     measure(m, stream, detect)
                 })?;
@@ -1418,15 +1420,15 @@ fn answer(result: Value) -> Response {
 }
 
 fn describe_plugins(
-    cat: &vidcut_core::plugins::PluginCatalog,
-    prefs: &vidcut_core::preferences::AudioPluginPrefs,
-    format: Option<vidcut_core::model::PluginFormat>,
+    cat: &vidcut_project::plugins::PluginCatalog,
+    prefs: &vidcut_project::preferences::AudioPluginPrefs,
+    format: Option<vidcut_project::model::PluginFormat>,
     all: bool,
 ) -> Value {
-    let format_enabled = |f: vidcut_core::model::PluginFormat| match f {
-        vidcut_core::model::PluginFormat::Vst3 => prefs.vst3,
-        vidcut_core::model::PluginFormat::Au => prefs.au,
-        vidcut_core::model::PluginFormat::Clap => prefs.clap,
+    let format_enabled = |f: vidcut_project::model::PluginFormat| match f {
+        vidcut_project::model::PluginFormat::Vst3 => prefs.vst3,
+        vidcut_project::model::PluginFormat::Au => prefs.au,
+        vidcut_project::model::PluginFormat::Clap => prefs.clap,
     };
     let plugins: Vec<Value> = cat
         .plugins
@@ -1438,7 +1440,7 @@ fn describe_plugins(
         })
         .map(|p| {
             let status = if !format_enabled(p.format) {
-                vidcut_core::plugins::PluginStatus::Disabled
+                vidcut_project::plugins::PluginStatus::Disabled
             } else {
                 cat.status(&p.id, &prefs.disabled)
             };
@@ -1466,7 +1468,7 @@ fn describe_plugins(
                 "format": f.format,
                 "path": f.path,
                 "error": f.error,
-                "status": vidcut_core::plugins::PluginStatus::Failed,
+                "status": vidcut_project::plugins::PluginStatus::Failed,
             })
         })
         .collect();
@@ -1475,15 +1477,15 @@ fn describe_plugins(
         "failed": failed,
         "folders": prefs.folders,
         "default_paths": {
-            "vst3": vidcut_core::plugins::default_paths(vidcut_core::model::PluginFormat::Vst3),
-            "clap": vidcut_core::plugins::default_paths(vidcut_core::model::PluginFormat::Clap),
+            "vst3": vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Vst3),
+            "clap": vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Clap),
         },
-        "categories": vidcut_core::plugins::CATEGORIES,
+        "categories": vidcut_project::plugins::CATEGORIES,
     })
 }
 
 pub fn schema(method: Option<&str>) -> Result<Value> {
-    let root = vidcut_core::request::protocol_schema();
+    let root = vidcut_edit::request::protocol_schema();
     let Some(method) = method else {
         return Ok(root.clone());
     };
@@ -1492,7 +1494,7 @@ pub fn schema(method: Option<&str>) -> Result<Value> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find(|v| vidcut_core::request::method_names(v).contains(&method))
+        .find(|v| vidcut_edit::request::method_names(v).contains(&method))
         .ok_or_else(|| Error::not_found(format!("unknown method {method:?}")))?;
     Ok(json!({
         "method": method,

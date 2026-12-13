@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::export::video::Sizes;
-use vidcut_core::render::VideoPiece;
-use vidcut_core::time::Rational;
+use vidcut_plan::render::VideoPiece;
+use vidcut_project::time::Rational;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -57,13 +57,13 @@ fn main() {
                 origin,
                 source_frame: at,
                 phase: 0.0,
-                per_frame: vidcut_core::time::Rational::ONE,
+                per_frame: vidcut_project::time::Rational::ONE,
                 frames: 1,
                 image: None,
                 color_space: Default::default(),
                 alpha_mode: Default::default(),
                 upscale: Default::default(),
-                retime: vidcut_core::model::Retime::Nearest,
+                retime: vidcut_project::model::Retime::Nearest,
                 placed: Vec::new(),
                 cache: Default::default(),
                 excluded: false,

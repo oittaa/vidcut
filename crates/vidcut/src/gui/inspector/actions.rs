@@ -9,25 +9,25 @@ use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::fader::GAIN;
-use vidcut_core::fader::PAN;
-use vidcut_core::generators::Axis;
-use vidcut_core::keyframes::PictureValue;
-use vidcut_core::model::Clip;
-use vidcut_core::model::ClipRetime;
-use vidcut_core::model::Ease;
-use vidcut_core::model::Effect;
-use vidcut_core::model::EffectValue;
-use vidcut_core::model::Picture;
-use vidcut_core::model::PictureTool;
-use vidcut_core::model::Project;
-use vidcut_core::model::Retime;
-use vidcut_core::model::Speed;
-use vidcut_core::model::TrackKind;
-use vidcut_core::model::cleared;
-use vidcut_core::ops;
-use vidcut_core::ops::picture::has_picture;
+use vidcut_edit::ops;
+use vidcut_edit::ops::picture::has_picture;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::fader::GAIN;
+use vidcut_project::fader::PAN;
+use vidcut_project::generators::Axis;
+use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::Clip;
+use vidcut_project::model::ClipRetime;
+use vidcut_project::model::Ease;
+use vidcut_project::model::Effect;
+use vidcut_project::model::EffectValue;
+use vidcut_project::model::Picture;
+use vidcut_project::model::PictureTool;
+use vidcut_project::model::Project;
+use vidcut_project::model::Retime;
+use vidcut_project::model::Speed;
+use vidcut_project::model::TrackKind;
+use vidcut_project::model::cleared;
 
 use super::controls::{
     Act, Chosen, Gained, Held, Landing, Lists, Look, Paced, Retimed, Sound, Tab, drag,
@@ -183,7 +183,7 @@ impl Workspace {
                     rate: rate(p, c),
                     retime: c.retime,
                     project: p.media(&c.media).map_or(Retime::Nearest, |m| {
-                        vidcut_core::render::retime_at(
+                        vidcut_plan::render::retime_at(
                             ClipRetime::Project,
                             c.speed_at(at),
                             m,
@@ -199,7 +199,7 @@ impl Workspace {
 
     pub(super) fn ripple(&self) -> bool {
         self.inspector.ripple.unwrap_or_else(|| {
-            self.effects_page.page != vidcut_core::request::Page::Edit
+            self.effects_page.page != vidcut_edit::request::Page::Edit
                 && self.project().is_some_and(|p| p.settings.ripple_on)
         })
     }
@@ -211,7 +211,7 @@ impl Workspace {
         change: impl Fn(&mut SpeedDialog, &Paced),
     ) {
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_core::request::Page::Edit;
+        let across = self.effects_page.page == vidcut_edit::request::Page::Edit;
         let mut groups: Vec<(SpeedDialog, Vec<String>)> = Vec::new();
         let mut sections = Vec::new();
         let mut clips = Vec::new();
@@ -292,7 +292,7 @@ impl Workspace {
         let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
         let at = self.snap.timeline.position;
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_core::request::Page::Edit;
+        let across = self.effects_page.page == vidcut_edit::request::Page::Edit;
         self.send(
             "speed.set",
             json!({
@@ -1089,7 +1089,7 @@ impl Workspace {
                 plain.clear_channel(v);
                 let mut base = plain.clone();
                 let now = c.stored.channel_at(v, c.frame as f64);
-                vidcut_core::keyframes::write_channel(&mut base, v, now);
+                vidcut_project::keyframes::write_channel(&mut base, v, now);
                 let mut to = field.axes().iter().fold(base, |b, f| {
                     f.put_at(&b, &c.shape, f.usual(), Some(c.frame))
                 });

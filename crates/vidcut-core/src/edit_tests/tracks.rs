@@ -1,0 +1,44 @@
+use crate::otio;
+use vidcut_edit::ops::{TrackProps, set_track};
+use vidcut_edit::ops::{buses, inserts};
+use vidcut_project::model::{EffectsOrder, InsertEffect};
+
+#[test]
+fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
+    let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
+    f.append("m1", 0, 50);
+    let mut p = f.editor.project().clone();
+    set_track(
+        &mut p,
+        "A1",
+        &TrackProps {
+            effects_order: Some(EffectsOrder::EqDyFx),
+            trim_db: Some(-6.0),
+            polarity: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    inserts::add(&mut p, "B1", InsertEffect::Reverb, None).unwrap();
+    buses::set(
+        &mut p,
+        "B1",
+        &buses::BusProps {
+            effects_order: Some(EffectsOrder::DyFxEq),
+            effects_in: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
+    let imported = otio::import(&doc, None).unwrap();
+    let a1 = imported.tracks.iter().find(|t| t.id == "A1").unwrap();
+    assert_eq!(a1.effects_order, EffectsOrder::EqDyFx);
+    assert_eq!(a1.trim_db, -6.0);
+    assert!(a1.polarity);
+    let project = imported.project.unwrap();
+    let b1 = &project.buses()[0];
+    assert_eq!(b1.effects_order, EffectsOrder::DyFxEq);
+    assert!(!b1.effects_in);
+    assert_eq!(b1.inserts.len(), 1);
+}

@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::{
+use vidcut_plan::render::{RenderPlan, Shape, VideoPiece};
+use vidcut_project::model::{
     Media, MediaFile, Project, Sharpness, TimelineSpace, Upscale, Upscaler, VideoInfo,
 };
-use vidcut_core::render::{RenderPlan, Shape, VideoPiece};
 
 use crate::error::{Error, Result};
 use crate::models::Need;
@@ -540,8 +540,8 @@ pub fn check<'a>(
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::catalog::{FLASHVSR, Measure};
-    use vidcut_core::model::Upscaler;
+    use vidcut_project::catalog::{FLASHVSR, Measure};
+    use vidcut_project::model::Upscaler;
 
     use super::{off_here, refusal, why_not};
 

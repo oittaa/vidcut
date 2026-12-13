@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use super::{CLASSES, SAME, STRIDES};
 use crate::compute::Gpu;

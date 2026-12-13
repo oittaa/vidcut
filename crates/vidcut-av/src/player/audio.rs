@@ -68,7 +68,7 @@ struct Producer {
     run: Option<Run>,
     trims_gen: Option<u64>,
     muted: bool,
-    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -595,7 +595,7 @@ fn push_blocks(run: &mut Run, blocks: Vec<crate::stretch::Block>, channels: usiz
 fn set_same_epoch_speed(
     run: &mut Run,
     speed: f64,
-    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     rate: u32,
     channels: usize,
 ) {

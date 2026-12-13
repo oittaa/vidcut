@@ -7,16 +7,16 @@ mod suite {
 
     use crate::gui::inspector::Shape as Frame;
     use crate::live::Picked;
-    use vidcut_core::model::Clip;
-    use vidcut_core::model::Ease;
-    use vidcut_core::model::EffectValue;
-    use vidcut_core::model::Handle;
-    use vidcut_core::model::Keyframe;
-    use vidcut_core::model::Project;
-    use vidcut_core::request::EffectParam;
-    use vidcut_core::request::KeyParam;
-    use vidcut_core::request::KeyframeFilter;
-    use vidcut_core::request::TimeRulerUnit;
+    use vidcut_edit::request::EffectParam;
+    use vidcut_edit::request::KeyParam;
+    use vidcut_edit::request::KeyframeFilter;
+    use vidcut_edit::request::TimeRulerUnit;
+    use vidcut_project::model::Clip;
+    use vidcut_project::model::Ease;
+    use vidcut_project::model::EffectValue;
+    use vidcut_project::model::Handle;
+    use vidcut_project::model::Keyframe;
+    use vidcut_project::model::Project;
 
     use super::super::curves::{
         curve_runs, dim_at, eval_curve, hue, line_distance, lined_up, live_marks, shift_of,
@@ -359,7 +359,7 @@ mod suite {
 
     #[test]
     fn ruler_label_switches_between_timecode_and_frames() {
-        let p = Project::new(vidcut_core::model::Settings::default());
+        let p = Project::new(vidcut_project::model::Settings::default());
         assert_eq!(ruler_label(&p, 48, TimeRulerUnit::Seconds), "01:00:01:18");
         assert_eq!(ruler_label(&p, 48, TimeRulerUnit::Frames), "48");
     }
@@ -567,7 +567,7 @@ mod suite {
     #[test]
     fn speed_group_has_retime_frame_and_speed_and_skips_stills() {
         use eframe::egui::Color32;
-        use vidcut_core::model::{Media, Settings};
+        use vidcut_project::model::{Media, Settings};
 
         let mut p = Project::new(Settings::default());
         for (id, path, codec, still) in

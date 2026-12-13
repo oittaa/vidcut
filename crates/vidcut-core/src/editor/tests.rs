@@ -1,7 +1,7 @@
 use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
 
-use crate::model::Marker;
+use vidcut_project::model::Marker;
 
 #[test]
 fn past_the_limit_all_but_90_percent_of_it_go() {
@@ -28,7 +28,9 @@ fn a_marker_that_only_moved_changes_only_its_time() {
 
 #[test]
 fn project_change_diffs_marker_and_still_and_round_trips() {
-    use crate::model::{ColorGroup, Copied, Grab, GradeNode, Project, Settings, SharedNode, Still};
+    use vidcut_project::model::{
+        ColorGroup, Copied, Grab, GradeNode, Project, Settings, SharedNode, Still,
+    };
 
     let mut base = Project::new(Settings::default());
     let tl = base.new_timeline("T1".into(), String::new());
@@ -92,9 +94,9 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
 #[test]
 fn project_set_applies_plain_options() {
     use super::media::project_set;
-    use crate::model::{LoudnessScale, Project, Scaling, Settings};
-    use crate::request::ProjectSet;
     use crate::test_support::FakeEnv;
+    use vidcut_edit::request::ProjectSet;
+    use vidcut_project::model::{LoudnessScale, Project, Scaling, Settings};
 
     let mut p = Project::new(Settings::default());
     let set = ProjectSet {
@@ -114,7 +116,7 @@ fn project_set_applies_plain_options() {
 #[test]
 fn grade_link_made_only_edit_produces_change_and_round_trips() {
     use super::diff::changed;
-    use crate::model::{Grade, GradeLink, Project, Settings};
+    use vidcut_project::model::{Grade, GradeLink, Project, Settings};
 
     let mut before = Project::new(Settings::default());
     let mut tl = before.new_timeline("T1".into(), String::new());
@@ -150,10 +152,10 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
 #[test]
 fn project_set_rejects_fps_change_when_timelines_exist() {
     use super::media::project_set;
-    use crate::model::{Project, Settings};
-    use crate::request::ProjectSet;
     use crate::test_support::FakeEnv;
-    use crate::time::Rational;
+    use vidcut_edit::request::ProjectSet;
+    use vidcut_project::model::{Project, Settings};
+    use vidcut_project::time::Rational;
 
     let mut p = Project::new(Settings::default());
     let tl = p.new_timeline("T1".into(), String::new());
@@ -175,9 +177,9 @@ fn project_set_rejects_fps_change_when_timelines_exist() {
 
 #[test]
 fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap().to_string();
@@ -208,9 +210,9 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
 
 #[test]
 fn media_marks_on_timeline_undo_and_sync_nested() {
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let t1 = f.editor.project().open_id().unwrap().to_string();
@@ -237,19 +239,19 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let _ = f.editor.apply(set, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+    assert_eq!(vidcut_edit::ops::nested::span(p, k), (10, 40));
 
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f.editor.apply(undo, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+    assert_eq!(vidcut_edit::ops::nested::span(p, k), (0, 60));
 
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f.editor.apply(redo, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+    assert_eq!(vidcut_edit::ops::nested::span(p, k), (10, 40));
 
     let clear = Envelope::from_json(json!({
         "method": "media.marks.clear",
@@ -259,14 +261,14 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let _ = f.editor.apply(clear, &f.env, None).unwrap();
     let p = f.editor.project();
     let k = p.compound(&t2).unwrap();
-    assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+    assert_eq!(vidcut_edit::ops::nested::span(p, k), (0, 60));
 }
 
 #[test]
 fn edit_paste_exact_tracks_ignores_auto_select_off() {
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let c = f.append("m1", 0, 30);
@@ -404,9 +406,9 @@ fn edit_paste_with_at_and_duration_trims_to_range() {
 
 #[test]
 fn edit_cut_range_across_respects_position_lock_and_lift() {
-    use crate::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::Envelope;
 
     let mut f = Fixture::new(&[(10.0, false)]);
     f.append("m1", 0, 60);
@@ -457,10 +459,10 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
 
 #[test]
 fn project_and_timeline_resize_filter_round_trip() {
-    use crate::model::ResizeFilter;
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
+    use vidcut_project::model::ResizeFilter;
 
     let mut f = Fixture::new(&[(4.0, false)]);
     let _ = f.append("m1", 0, 30);
@@ -472,7 +474,7 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f.editor.apply(set_proj, &f.env, None).unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
-    let plan = crate::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+    let plan = vidcut_plan::render::flatten_video(f.editor.project(), 0, 1).unwrap();
     assert_eq!(plan.resize_filter, ResizeFilter::Lanczos);
     let new_tl = Envelope::from_json(json!({
         "method": "timeline.new",
@@ -481,16 +483,16 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f.editor.apply(new_tl, &f.env, None).unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Box);
-    let own_plan = crate::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+    let own_plan = vidcut_plan::render::flatten_video(f.editor.project(), 0, 1).unwrap();
     assert_eq!(own_plan.resize_filter, ResizeFilter::Box);
 }
 
 #[test]
 fn offline_ref_link_offset_lock_undo_and_unlink() {
-    use crate::model::OfflineRef;
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
+    use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true)]);
     let send = |f: &mut Fixture, method: &str, params: serde_json::Value| {
@@ -539,8 +541,8 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
 
 #[test]
 fn offline_ref_frame_aligns_timecode_and_offset() {
-    use crate::model::{OfflineRef, StartTimecode};
     use crate::test_support::Fixture;
+    use vidcut_project::model::{OfflineRef, StartTimecode};
 
     let f = Fixture::new(&[(20.0, true)]);
     let mut p = f.editor.project().clone();
@@ -572,11 +574,11 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
 
 #[test]
 fn offline_ref_round_trips_through_otio_and_sqlite_store() {
-    use crate::model::OfflineRef;
     use crate::otio::{self, Locations};
-    use crate::request::Envelope;
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_edit::request::Envelope;
+    use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let _ = f.append("m1", 0, 60);
@@ -621,8 +623,8 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
 
 #[test]
 fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
-    use crate::request::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
     use serde_json::json;
+    use vidcut_edit::request::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};
 
     let tl = Envelope::from_json(json!({
         "method": "gui.timeline",
@@ -644,7 +646,10 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     .unwrap();
     match wf.request {
         Request::GuiTimeline(o) => {
-            assert_eq!(o.waveform_style, Some(crate::request::WaveformStyle::Tonal));
+            assert_eq!(
+                o.waveform_style,
+                Some(vidcut_edit::request::WaveformStyle::Tonal)
+            );
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -685,8 +690,8 @@ fn send_req(
     f: &mut crate::test_support::Fixture,
     method: &str,
     params: serde_json::Value,
-) -> crate::error::Result<crate::request::Response> {
-    let req = crate::request::Envelope::from_json(serde_json::json!({
+) -> vidcut_project::error::Result<vidcut_edit::request::Response> {
+    let req = vidcut_edit::request::Envelope::from_json(serde_json::json!({
         "method": method,
         "params": params
     }))
@@ -708,11 +713,11 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
-    assert!(crate::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
     assert!(f.editor.project().files_used().contains("m1"));
-    assert!(crate::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
 
     send_req(
         &mut f,
@@ -721,16 +726,16 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     )
     .unwrap();
     assert!(f.editor.project().media("m1").is_none());
-    assert!(crate::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
 }
 
 #[test]
 fn otio_import_offline_ref_skips_matte_pool_items() {
     use crate::editor::{Editor, History};
-    use crate::model::{Matte, OfflineRef};
     use crate::otio::{self, Locations};
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_project::model::{Matte, OfflineRef};
 
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let _ = f.append("m1", 0, 60);

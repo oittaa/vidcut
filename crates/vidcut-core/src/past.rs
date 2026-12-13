@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use crate::editor::{Chain, Editor};
-use crate::error::Result;
-use crate::lru::Lru;
-use crate::model::Project;
+use vidcut_project::error::Result;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::Project;
 
 const KEPT: usize = 32;
 
@@ -74,10 +74,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::Settings;
-    use crate::request::Envelope;
     use crate::store::Store;
     use crate::test_support::FakeEnv;
+    use vidcut_edit::request::Envelope;
+    use vidcut_project::model::Settings;
 
     fn store(dir: &Path) -> Store {
         let path = dir.join("p.vidcut");

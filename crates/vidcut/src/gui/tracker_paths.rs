@@ -2,9 +2,9 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use serde_json::json;
-use vidcut_core::model::{Clip, Composition, MotionPath, PathBend};
-use vidcut_core::motion;
-use vidcut_core::request::PathTool;
+use vidcut_edit::request::PathTool;
+use vidcut_project::model::{Clip, Composition, MotionPath, PathBend};
+use vidcut_project::motion;
 
 use super::workspace::Workspace;
 
@@ -547,7 +547,7 @@ fn nearest_point(
 mod tests {
     use std::sync::Arc;
 
-    use vidcut_core::model::{MotionPath, PathBend, PathSample};
+    use vidcut_project::model::{MotionPath, PathBend, PathSample};
 
     fn sample(frame: i64, center: [f64; 2]) -> PathSample {
         PathSample {

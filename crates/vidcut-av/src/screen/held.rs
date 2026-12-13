@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use vidcut_core::lru::Lru;
-use vidcut_core::model::TimelineSpace;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::TimelineSpace;
 
 use super::shared::HeldMemory;
 use crate::error::{Error, Result};
@@ -823,7 +823,7 @@ impl Pipes {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     use super::{Depth, rgb_pixel, tag};
     use crate::ffmpeg::format::Pixel;

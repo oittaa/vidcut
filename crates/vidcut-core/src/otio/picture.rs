@@ -1,13 +1,13 @@
 use serde_json::{Map, Value, json};
 
-use crate::clip_effects::{
+use vidcut_project::clip_effects::{
     effect, group, handle_point, handle_value, keyed, plain, ranged, rounded,
 };
-use crate::model::{
+use vidcut_project::model::{
     ClipRetime, ClipScaling, CompositeMode, Crop, DynamicZoom, Ease, Handle, Keyframe, Picture,
     Retime, ZoomBox,
 };
-use crate::otio_json::EDITOR;
+use vidcut_project::otio_json::EDITOR;
 
 const TRANSFORM: &str = "Transform";
 const CROPPING: &str = "Cropping";
@@ -499,7 +499,7 @@ impl Placement {
             None => (Vec::new(), Vec::new()),
             Some((_, p)) => read_point_keys(p, origin)?,
         };
-        picture.anchor_y_keys = crate::keyframes::y_keys(&anchor, &anchor_y);
+        picture.anchor_y_keys = vidcut_project::keyframes::y_keys(&anchor, &anchor_y);
         picture.anchor_keys = anchor;
         picture.pitch_keys = keys(PITCH)?
             .into_iter()
@@ -591,9 +591,12 @@ impl Placement {
     }
 }
 
-pub fn take(effects: &mut Vec<Value>, origin: i64) -> Option<crate::shared::Shared<Picture>> {
+pub fn take(
+    effects: &mut Vec<Value>,
+    origin: i64,
+) -> Option<vidcut_project::shared::Shared<Picture>> {
     let picture = placement(effects)?.with_keys(effects, origin)?;
-    let picture = crate::ops::picture::checked(&picture).ok()?;
+    let picture = vidcut_edit::ops::picture::checked(&picture).ok()?;
     effects.retain(|e| !is_placing(e));
     picture
 }
@@ -621,7 +624,7 @@ pub(super) fn read_keys(p: &Value, origin: i64) -> Option<Vec<Keyframe>> {
                 frames: b.first()?.as_f64()?,
                 value: b.get(1)?.as_f64()?,
             };
-            crate::keyframes::checked_handle(h, before).ok()
+            vidcut_project::keyframes::checked_handle(h, before).ok()
         };
         out.push(Keyframe {
             frame,
@@ -997,7 +1000,7 @@ mod tests {
     }
 
     fn read(effects: &[Value]) -> Option<Picture> {
-        take(&mut effects.to_vec(), 0).map(crate::shared::Shared::into_inner)
+        take(&mut effects.to_vec(), 0).map(vidcut_project::shared::Shared::into_inner)
     }
 
     #[test]
@@ -1090,9 +1093,9 @@ mod tests {
         };
         let p = Picture {
             position_keys: vec![at(0.5)],
-            position_y_keys: crate::keyframes::y_keys(&[at(0.5)], &[0.5]),
+            position_y_keys: vidcut_project::keyframes::y_keys(&[at(0.5)], &[0.5]),
             zoom_keys: vec![at(1.0)],
-            zoom_y_keys: crate::keyframes::y_keys(&[at(1.0)], &[1.0]),
+            zoom_y_keys: vidcut_project::keyframes::y_keys(&[at(1.0)], &[1.0]),
             ..Picture::default()
         };
         let written = effects(&p, 0, 0);

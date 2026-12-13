@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use crate::model::TrackFormat;
 use crate::test_support::Fixture;
+use vidcut_project::model::TrackFormat;
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -147,7 +147,7 @@ fn a_track_goes_to_its_bus_by_number_after_a_remove() {
     f.ok(req("bus.add", json!({"format": "mono"})));
     f.ok(req("track.set", json!({"track": "A1", "outputs": ["B3"]})));
     f.ok(req("bus.remove", json!({"bus": "B2"})));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     let ids: Vec<&str> = plan.buses.iter().map(|b| b.id.as_str()).collect();
     assert_eq!(
         (ids, plan.strips[0].outputs.clone()),
@@ -158,11 +158,11 @@ fn a_track_goes_to_its_bus_by_number_after_a_remove() {
 #[test]
 fn two_buses_of_one_number_are_refused() {
     let buses = [
-        crate::model::Bus::first(),
-        crate::model::Bus::new(2, TrackFormat::Stereo),
-        crate::model::Bus::new(2, TrackFormat::Mono),
+        vidcut_project::model::Bus::first(),
+        vidcut_project::model::Bus::new(2, TrackFormat::Stereo),
+        vidcut_project::model::Bus::new(2, TrackFormat::Mono),
     ];
-    let why = crate::ops::buses::problem(&buses);
+    let why = vidcut_edit::ops::buses::problem(&buses);
     assert_eq!(why.as_deref(), Some("two buses are B2"));
 }
 
@@ -212,7 +212,7 @@ fn undo_takes_an_added_bus_away() {
 fn a_track_with_no_outputs_is_not_in_the_plan() {
     let mut f = with_sound();
     f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     assert_eq!((plan.audio.len(), plan.strips.len()), (0, 0));
 }
 
@@ -221,7 +221,7 @@ fn normalize_measures_a_clip_without_the_buses() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let c = f.append("m1", 0, 50);
     f.ok(req("bus.set", json!({"bus": "B1", "volume_db": -6.0})));
-    let plan = crate::render::sound_alone(f.editor.project(), &c).unwrap();
+    let plan = vidcut_plan::render::sound_alone(f.editor.project(), &c).unwrap();
     assert_eq!((plan.buses.len(), plan.bus), (0, 0));
 }
 
@@ -230,7 +230,7 @@ fn normalize_measures_a_clip_on_a_track_with_no_outputs() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let c = f.append("m1", 0, 50);
     f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
-    let plan = crate::render::sound_alone(f.editor.project(), &c).unwrap();
+    let plan = vidcut_plan::render::sound_alone(f.editor.project(), &c).unwrap();
     assert_eq!((plan.audio.len(), plan.strips.len()), (1, 1));
 }
 
@@ -239,7 +239,7 @@ fn a_plan_without_sound_still_has_the_buses() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "5.1"})));
     f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     assert_eq!((plan.strips.len(), plan.buses.len()), (0, 2));
 }
 
@@ -251,7 +251,7 @@ fn a_track_mixes_in_its_own_format() {
         "track.set",
         json!({"track": "A1", "outputs": ["B1", "B2"]}),
     ));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     let s = &plan.strips[0];
     assert_eq!(
         (s.format, s.outputs.clone()),
@@ -267,7 +267,7 @@ fn the_plan_holds_the_fader_and_mute_of_each_bus() {
         "bus.set",
         json!({"bus": "B2", "volume_db": -6.0, "muted": true, "outputs": ["B1"]}),
     ));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     let b = &plan.buses[1];
     assert_eq!(
         (b.gain_db, b.silent, b.outputs.clone()),
@@ -284,7 +284,7 @@ fn a_stereo_track_keeps_its_dialogue_leveler_in_a_five_one_bus() {
         "track.set",
         json!({"track": "A1", "dialogue_leveler": {"on": true}}),
     ));
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     assert!(plan.strips[0].leveler.is_some());
 }
 
@@ -304,7 +304,7 @@ fn a_saved_project_keeps_its_buses_and_outputs() {
     );
 }
 
-fn outputs_of(p: &crate::Project) -> Vec<String> {
+fn outputs_of(p: &vidcut_project::Project) -> Vec<String> {
     p.track("A1").unwrap().outputs.clone()
 }
 
@@ -345,7 +345,7 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
     assert_eq!(s.buses, ["B3", "B4"]);
     assert_eq!(s.label(&buses), "Bus 3 + Bus 4");
     assert_eq!(s.strip_label(&buses), "+ Bus 3");
-    let plan = crate::render::flatten(p, 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(p, 0, 50).unwrap();
     let targets: Vec<(usize, f64)> = plan.strips[0]
         .sends
         .iter()
@@ -436,7 +436,7 @@ fn bus_sends_of_a_bus_route_refuse_cycles_and_roundtrip_in_otio() {
         "only a send of a Mono track or bus has a pan"
     );
 
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     let send = &plan.buses[1].sends[0];
     assert_eq!(
         (send.bus, send.gain_db, send.pan, send.pre),
@@ -508,7 +508,7 @@ fn vca_automation_edits_plans_and_roundtrips_in_otio() {
     assert_eq!(listed[0]["mute"].as_array().unwrap().len(), 1);
     assert!(listed[0].get("pan").is_none());
 
-    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
     assert_eq!(plan.strips[0].vca_faders.len(), 1);
     assert_eq!(plan.strips[0].vca_mutes.len(), 1);
     assert_eq!(plan.buses[1].vca_faders.len(), 1);

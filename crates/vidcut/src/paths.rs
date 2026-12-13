@@ -1,22 +1,22 @@
 use std::path::PathBuf;
 
-use vidcut_core::fingerprint::Origin;
-use vidcut_core::model::{ColorSpace, Media};
+use vidcut_project::fingerprint::Origin;
+use vidcut_project::model::{ColorSpace, Media};
 
 pub fn config_dir() -> PathBuf {
-    vidcut_core::dirs::config()
+    vidcut_project::dirs::config()
 }
 
 pub fn cache_dir() -> PathBuf {
-    vidcut_core::dirs::cache()
+    vidcut_project::dirs::cache()
 }
 
 pub fn models_dir() -> PathBuf {
-    vidcut_core::dirs::models()
+    vidcut_project::dirs::models()
 }
 
 pub fn media_origin(media: &Media) -> Origin {
-    vidcut_core::fingerprint::origin(&media.path, media.size, media.mtime_ns)
+    vidcut_project::fingerprint::origin(&media.path, media.size, media.mtime_ns)
 }
 
 pub fn proxy_origin(media: &Media) -> Origin {
@@ -24,9 +24,9 @@ pub fn proxy_origin(media: &Media) -> Origin {
         Some(s) => {
             let file = |k| media.sequence_file(k);
             let last = s.count.saturating_sub(1);
-            vidcut_core::fingerprint::pictures(&file(0)?, &file(s.count / 2)?, &file(last)?).ok()
+            vidcut_project::fingerprint::pictures(&file(0)?, &file(s.count / 2)?, &file(last)?).ok()
         }
-        None => vidcut_core::fingerprint::file(&media.path).ok(),
+        None => vidcut_project::fingerprint::file(&media.path).ok(),
     });
     let origin = match content {
         Some(content) => content_origin(&content, media.size, media.mtime_ns),

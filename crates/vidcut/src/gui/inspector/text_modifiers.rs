@@ -4,8 +4,8 @@ use eframe::egui;
 use eframe::egui::RichText;
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, TRASH};
 use serde_json::{Value, json};
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::model::{
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::{
     Appearance, BorderLevel, CharacterLevelStyling, CharacterStyle, EffectValue, FollowerDelayType,
     FollowerModifier, FollowerOrder, FollowerRange, JoinStyle, Node, RotationOrder, ShadingElement,
     TextModifier, TextPlus, TextScrambleModifier, TextTimerMode, TextTimerModifier,

@@ -1,9 +1,9 @@
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_core::model::{
+use vidcut_project::model::{
     ColorSpace, Hdr, Media, MediaDetails, StartTimecode, StreamDetails, VideoInfo,
 };
-use vidcut_core::time::format_timecode;
+use vidcut_project::time::format_timecode;
 
 use super::export::Ask;
 use super::workspace::{Workspace, dim};
@@ -113,7 +113,7 @@ fn dynamic_range(v: &VideoInfo) -> String {
     s
 }
 
-fn audio_line(a: &vidcut_core::model::AudioInfo) -> String {
+fn audio_line(a: &vidcut_project::model::AudioInfo) -> String {
     let channels = match a.channels {
         1 => "mono".to_string(),
         2 => "stereo".to_string(),
@@ -187,7 +187,7 @@ pub(super) fn glance(m: &Media) -> Vec<String> {
 fn stream_rows(s: &StreamDetails) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     let display = if s.kind == "video" {
-        Some(vidcut_core::model::format_codec_display(
+        Some(vidcut_project::model::format_codec_display(
             &s.codec,
             s.profile.as_deref(),
             s.level,
@@ -337,8 +337,8 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         rows.push((
             "Scan".into(),
             match v.fields {
-                Some(vidcut_core::model::FieldOrder::Top) => "interlaced, top field first",
-                Some(vidcut_core::model::FieldOrder::Bottom) => "interlaced, bottom field first",
+                Some(vidcut_project::model::FieldOrder::Top) => "interlaced, top field first",
+                Some(vidcut_project::model::FieldOrder::Bottom) => "interlaced, bottom field first",
                 None => "progressive",
             }
             .into(),
@@ -373,7 +373,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         if let Some(p) = app.project_shared().filter(|_| !m.upscale.is_off()) {
             rows.push((
                 "Upscale".into(),
-                super::upscale::described(vidcut_core::render::upscale_of(m.upscale, &p.settings)),
+                super::upscale::described(vidcut_plan::render::upscale_of(m.upscale, &p.settings)),
             ));
         }
         out.push(("Video".into(), rows));
@@ -541,8 +541,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::StartTimecode;
-    use vidcut_core::time::Rational;
+    use vidcut_project::model::StartTimecode;
+    use vidcut_project::time::Rational;
 
     use super::{start_label, told};
 

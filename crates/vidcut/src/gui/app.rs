@@ -338,7 +338,7 @@ impl eframe::App for App {
         let snap = &self.ws.snap;
         let timeline = snap
             .project()
-            .filter(|_| snap.viewer == vidcut_core::request::ViewerMode::Timeline);
+            .filter(|_| snap.viewer == vidcut_edit::request::ViewerMode::Timeline);
         self.ws.stats = snap
             .stats
             .then(|| self.viewer.stats())

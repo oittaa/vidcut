@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::change::{Change, ItemList};
-use crate::error::{Error, Result};
-use crate::model::{
+use vidcut_edit::request::{Changes, Request};
+use vidcut_project::change::{Change, ItemList};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{
     Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot, SubtitleTrack,
     Timeline, TrackMut, TrackView, Tracks,
 };
-use crate::request::{Changes, Request};
-use crate::shared::{Shared, SharedVec};
+use vidcut_project::shared::{Shared, SharedVec};
 
 use super::*;
 
@@ -48,7 +48,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     placed
         .into_iter()
         .filter_map(|id| p.any_clip(id))
-        .map(crate::model::Clip::end)
+        .map(vidcut_project::model::Clip::end)
         .max()
 }
 
@@ -64,7 +64,10 @@ pub(super) fn what(p: &Project, path: &[String]) -> String {
             return part.clone();
         }
         if let Some(c) = p.cue(part) {
-            return format!("\"{}\"", crate::cue_text::plain(&c.text).replace('\n', " "));
+            return format!(
+                "\"{}\"",
+                vidcut_project::cue_text::plain(&c.text).replace('\n', " ")
+            );
         }
         if let Some(t) = p.subtitle_track(part) {
             return t.display_name();
@@ -457,7 +460,7 @@ pub(super) fn climb_with_pg(
     project: &mut Project,
     last: usize,
     moved: &mut Vec<Moved>,
-    mut pg_ops: Option<&mut Vec<(crate::model::PowerGradesDelta, bool)>>,
+    mut pg_ops: Option<&mut Vec<(vidcut_project::model::PowerGradesDelta, bool)>>,
 ) -> Result<usize> {
     let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
     let mut at = chain.first().map_or(0, |c| c.0);
@@ -500,7 +503,7 @@ pub(super) fn undo_step(
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::{apply_json, shift_json};
+    use vidcut_project::change::{apply_json, shift_json};
     let Change::Fields(fields) = change else {
         return apply_json(p, change, forward);
     };
@@ -562,7 +565,7 @@ pub(super) fn undo_step(
         };
     }
     p.put_sheets(timelines, compounds);
-    crate::nesting::synced(p);
+    vidcut_project::nesting::synced(p);
     stepped
 }
 
@@ -573,7 +576,7 @@ pub(super) fn tracks_markers_step(
     lists: &[(&str, &Change)],
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::{apply_json, shift_json};
+    use vidcut_project::change::{apply_json, shift_json};
     for &(name, c) in lists {
         match name {
             "tracks" => c.apply_to_list(&mut TrackList(tracks), forward)?,
@@ -609,7 +612,7 @@ pub(super) fn timeline_step(
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::apply_json;
+    use vidcut_project::change::apply_json;
     let Change::Fields(fields) = change else {
         return apply_json(t, change, forward);
     };
@@ -638,7 +641,7 @@ pub(super) fn compound_step(
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::apply_json;
+    use vidcut_project::change::apply_json;
     let Change::Fields(fields) = change else {
         return apply_json(k, change, forward);
     };
@@ -657,7 +660,7 @@ pub(super) fn subtitle_track_step(
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::{apply_json, shift_json};
+    use vidcut_project::change::{apply_json, shift_json};
     let Change::Fields(fields) = change else {
         return apply_json(s, change, forward);
     };
@@ -717,7 +720,7 @@ impl ItemList for TrackList<'_> {
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
         let mut head = self.0.at(at).bare();
-        crate::change::shift_json(&mut head, field, by)?;
+        vidcut_project::change::shift_json(&mut head, field, by)?;
         self.0.track_mut(at).set_head(head);
         Ok(())
     }
@@ -756,11 +759,11 @@ impl ItemList for MediaList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        crate::change::apply_json(self.0.at_mut(at), change, forward)
+        vidcut_project::change::apply_json(self.0.at_mut(at), change, forward)
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        crate::change::shift_json(self.0.at_mut(at), field, by)
+        vidcut_project::change::shift_json(self.0.at_mut(at), field, by)
     }
 
     fn keep(&mut self, keep: impl Fn(&str) -> bool) {
@@ -802,7 +805,7 @@ impl ItemList for ClipList<'_> {
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
         let mut c = self.0.edit(at);
         if field != "start" {
-            return crate::change::shift_json(&mut *c, field, by);
+            return vidcut_project::change::shift_json(&mut *c, field, by);
         }
         let start = c.start.checked_add(by);
         c.start = start.ok_or(format!("start of {} goes out of range", c.id))?;
@@ -830,8 +833,8 @@ pub(super) fn track_step(
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    use crate::change::{apply_json, shift_json};
     use std::mem::take;
+    use vidcut_project::change::{apply_json, shift_json};
     let Change::Fields(fields) = change else {
         return Err(format!("no change of track {}", t.id));
     };
@@ -915,11 +918,11 @@ pub(super) fn clip_step(
         && !fields.contains_key("picture")
     {
         let pic = c.picture.take();
-        let out = crate::change::apply_json(c, change, forward);
+        let out = vidcut_project::change::apply_json(c, change, forward);
         c.picture = pic;
         return out;
     }
-    crate::change::apply_json(c, change, forward)
+    vidcut_project::change::apply_json(c, change, forward)
 }
 
 pub(super) fn moved_only<T: serde::Serialize + PartialEq>(
@@ -981,19 +984,19 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     enum Named<'a> {
         Media(&'a Media),
         Clip(&'a str, usize, &'a Clip),
-        Marker(&'a crate::model::Marker),
-        Cue(&'a str, &'a crate::model::Cue),
-        Group(&'a crate::model::SyncGroup),
-        Still(&'a crate::model::Still),
-        Album(&'a crate::model::Album),
-        ColorGroup(&'a crate::model::ColorGroup),
+        Marker(&'a vidcut_project::model::Marker),
+        Cue(&'a str, &'a vidcut_project::model::Cue),
+        Group(&'a vidcut_project::model::SyncGroup),
+        Still(&'a vidcut_project::model::Still),
+        Album(&'a vidcut_project::model::Album),
+        ColorGroup(&'a vidcut_project::model::ColorGroup),
         Timeline(
             &'a str,
             &'a str,
             i64,
-            Option<crate::model::TimelineSettings>,
-            Option<&'a crate::model::Grade>,
-            Option<&'a crate::model::OfflineRef>,
+            Option<vidcut_project::model::TimelineSettings>,
+            Option<&'a vidcut_project::model::Grade>,
+            Option<&'a vidcut_project::model::OfflineRef>,
         ),
     }
     struct DiffSkip<'a> {

@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
-use vidcut_core::model::{Clip, Media, Project, Speed, Title};
-use vidcut_core::ops;
-use vidcut_core::time::Rational;
+use vidcut_edit::ops;
+use vidcut_project::model::{Clip, Media, Project, Speed, Title};
+use vidcut_project::time::Rational;
 
 use super::board::{Font, Pen, Run, Text, Texts};
 use super::geometry::{
@@ -51,13 +51,13 @@ impl Detail {
         let compound = p.clip_compound(c);
         let generator = || {
             let generator = c.generator.as_ref();
-            generator.map(|g| vidcut_core::generators::name(g).to_string())
+            generator.map(|g| vidcut_project::generators::name(g).to_string())
         };
         let name = (p.clip_name(c))
             .or_else(|| c.title.as_ref().map(Title::label))
             .or_else(generator)
             .or_else(|| compound.map(|k| vidcut_core::otio::compound_kind(p, k)));
-        let nested = |id: &str| vidcut_core::nesting::is_nested(p, id);
+        let nested = |id: &str| vidcut_project::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
             (

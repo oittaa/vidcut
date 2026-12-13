@@ -3,7 +3,7 @@ use std::sync::{Arc, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_av::waveform::Waveform;
-use vidcut_core::lru::Uncapped;
+use vidcut_project::lru::Uncapped;
 
 use super::gpu::{Gpu, Store};
 

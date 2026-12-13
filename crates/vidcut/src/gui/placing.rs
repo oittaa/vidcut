@@ -2,20 +2,20 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::keyframes::PictureValue;
-use vidcut_core::model::{
-    AutoColor, Clip, ClipScaling, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
-    PictureTool, Project, TrackKind, ZoomBox,
-};
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::ops::picture::{has_picture, takes_effects, zoom_shown};
-use vidcut_core::place::{
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::ops::picture::{has_picture, takes_effects, zoom_shown};
+use vidcut_edit::request::GuiPanel;
+use vidcut_plan::place::{
     Extent, Level, Mixes, OnFrame, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
     mapped_rect, window_back,
 };
-use vidcut_core::render::{Placed, Run, VideoPiece};
-use vidcut_core::request::GuiPanel;
-use vidcut_core::shortcuts::Action;
+use vidcut_plan::render::{Placed, Run, VideoPiece};
+use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::{
+    AutoColor, Clip, ClipScaling, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
+    PictureTool, Project, TrackKind, ZoomBox,
+};
+use vidcut_project::shortcuts::Action;
 
 use super::timeline::tools::landing;
 use super::window_overlay::Framing;
@@ -185,7 +185,7 @@ pub struct Grab {
     wheel: Option<Wheeled>,
     landing: Option<(String, Picture, Instant, Picture)>,
     sent: Vec<(String, Picture)>,
-    graded: Option<vidcut_core::model::Grade>,
+    graded: Option<vidcut_project::model::Grade>,
     pub(crate) path_menu: Option<(String, i64)>,
     path_selected: Option<(String, i64)>,
     path_landing: Option<(String, Picture, Instant, Picture)>,
@@ -621,7 +621,7 @@ fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
         .map_or(frame, |v| {
-            vidcut_core::place::upright_pixels((v.width, v.height), v.rotation)
+            vidcut_plan::place::upright_pixels((v.width, v.height), v.rotation)
         })
 }
 
@@ -636,7 +636,7 @@ fn extent_of(
         grid: pixels_of(p, media, frame),
     };
     let mixed = p.clip_compound(c).and_then(|_| {
-        let video = vidcut_core::render::video_span(p, at, at + 1).ok()?;
+        let video = vidcut_plan::render::video_span(p, at, at + 1).ok()?;
         let piece = video.first()?;
         let chains: Vec<(&[Placed], Extent)> = piece
             .layers()
@@ -680,7 +680,7 @@ pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> On
         pre_clip_grade: None,
         ..shown
     };
-    let follow = vidcut_core::render::follow_for(p, c, bare.follow.as_ref(), at);
+    let follow = vidcut_plan::render::follow_for(p, c, bare.follow.as_ref(), at);
     let mut placed = Placed::at(c, bare, run, at);
     placed.follow = follow;
     let worked = placed.for_effects();
@@ -699,7 +699,7 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
     let pixels = pixels_of(p, &c.media, (w, h));
     let extent = extent_of(p, c, (at, shown.scaling), (w, h));
     let placing = |placed: &[Placed]| Placing::over(placed, (w, h), (fit, pixels), extent);
-    let follow = vidcut_core::render::follow_for(p, c, shown.follow.as_ref(), at);
+    let follow = vidcut_plan::render::follow_for(p, c, shown.follow.as_ref(), at);
     let make = |x: Picture| {
         let mut one = Placed::at(c, x, run, at);
         one.follow = follow.clone();
@@ -868,7 +868,7 @@ pub(super) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Optio
         .map(|c| c.id.clone())
 }
 
-fn grade_has_follow(g: &vidcut_core::model::Grade) -> bool {
+fn grade_has_follow(g: &vidcut_project::model::Grade) -> bool {
     g.every_node().any(|d| {
         d.windows
             .iter()
@@ -977,11 +977,11 @@ impl Workspace {
                 };
                 let mut preview_c = c.clone();
                 preview_c.picture = Some(pic.clone().into());
-                let cf = vidcut_core::render::follow_for(p, &preview_c, pic.follow.as_ref(), at);
+                let cf = vidcut_plan::render::follow_for(p, &preview_c, pic.follow.as_ref(), at);
                 let key_first = preview_c.content_at(at);
                 let target = Some((&preview_c, cf.as_ref()));
                 if let Some(g) = pic.grade.as_mut() {
-                    vidcut_core::render::resolve_grade_follows(
+                    vidcut_plan::render::resolve_grade_follows(
                         p,
                         g,
                         (at, at + 1),
@@ -990,7 +990,7 @@ impl Workspace {
                     );
                 }
                 if let Some(g) = pic.pre_clip_grade.as_mut() {
-                    vidcut_core::render::resolve_grade_follows(
+                    vidcut_plan::render::resolve_grade_follows(
                         p,
                         g,
                         (at, at + 1),
@@ -1014,7 +1014,7 @@ impl Workspace {
             && let Some(p) = self.project()
         {
             let at = self.snap.timeline.position;
-            vidcut_core::render::resolve_grade_follows(p, gr, (at, at + 1), at, None);
+            vidcut_plan::render::resolve_grade_follows(p, gr, (at, at + 1), at, None);
         }
         let g = &mut self.timeline.picture_grab;
         if grade != g.graded {
@@ -1544,7 +1544,7 @@ impl Workspace {
                 let picture = c.picture.as_deref().cloned().unwrap_or_default();
                 let fit = mapped_content(&p, c, picture.scaling, (w, h));
                 let pixels = pixels_of(&p, &c.media, (w, h));
-                let follow = vidcut_core::render::follow_for(&p, c, picture.follow.as_ref(), at);
+                let follow = vidcut_plan::render::follow_for(&p, c, picture.follow.as_ref(), at);
                 let mut placed = Placed::at(c, picture, run, at);
                 placed.follow = follow;
                 let worked = placed.for_effects();
@@ -1557,8 +1557,8 @@ impl Workspace {
             frame: [w, h],
             origin: picture.min,
             scale: vec2(picture.width() / w as f32, picture.height() / h as f32),
-            track: vidcut_core::stabilize::SAME,
-            back: vidcut_core::stabilize::SAME,
+            track: vidcut_project::stabilize::SAME,
+            back: vidcut_project::stabilize::SAME,
         })
     }
 
@@ -2273,7 +2273,7 @@ fn paint_boxes(painter: &egui::Painter, s: &Shown) {
     }
 }
 
-pub(super) fn follow_json(f: &vidcut_core::model::PathFollow) -> Value {
+pub(super) fn follow_json(f: &vidcut_project::model::PathFollow) -> Value {
     json!({
         "on": f.on,
         "clip": f.clip,
@@ -2393,7 +2393,7 @@ fn pick_path_grip(path: &MotionPath, p: Pos2) -> Option<Hold> {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::{ClipCache, ClipRetime, Settings};
+    use vidcut_project::model::{ClipCache, ClipRetime, Settings};
 
     use super::*;
 

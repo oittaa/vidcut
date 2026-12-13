@@ -10,7 +10,7 @@ fn render_lens(
     off: bool,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
     let mut item = placed_with_grade(None);
@@ -64,7 +64,7 @@ fn lens_correction_positive_matches_fitzgibbon_uv() {
     let out = render_lens(&on, w, h, 0.5, false);
     for (x, y) in [(32, 18), (32, 2), (4, 4), (59, 31)] {
         let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
-        let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], 0.5);
+        let want = vidcut_project::lens::source_uv(uv, [w as f64, h as f64], 0.5);
         let got = read_rgba(&out, x, y);
         assert!(
             (f64::from(got[0]) - want[0]).abs() < 2e-3,
@@ -93,7 +93,7 @@ fn lens_correction_negative_matches_fitzgibbon_uv() {
         let out = render_lens(&on, w, h, d, false);
         for (x, y) in [(32, 18), (4, 4), (59, 31)] {
             let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
-            let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], d);
+            let want = vidcut_project::lens::source_uv(uv, [w as f64, h as f64], d);
             let got = read_rgba(&out, x, y);
             assert!(
                 (f64::from(got[0]) - want[0]).abs() < 2e-3,
@@ -115,7 +115,7 @@ fn lens_correction_negative_matches_fitzgibbon_uv() {
 #[ignore]
 fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -147,7 +147,7 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
         .expect("encoded");
     for (x, y) in [(32, 18), (32, 2), (4, 4), (59, 31)] {
         let uv = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
-        let want = vidcut_core::lens::source_uv(uv, [w as f64, h as f64], 0.5);
+        let want = vidcut_project::lens::source_uv(uv, [w as f64, h as f64], 0.5);
         let got = read_rgba(&out, x, y);
         assert!(
             (f64::from(got[0]) - want[0]).abs() < 3e-3,
@@ -168,7 +168,7 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
 #[ignore]
 fn lens_correction_non_square_par_uses_display_aspect() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -202,7 +202,7 @@ fn lens_correction_non_square_par_uses_display_aspect() {
         .expect("encoded");
     for (x, y) in [(32, 18), (32, 2), (6, 4), (57, 31)] {
         let uv = [(x as f64 + 0.5) / 64.0, (y as f64 + 0.5) / 36.0];
-        let want = vidcut_core::lens::source_uv(uv, [64.0, 36.0], 0.5);
+        let want = vidcut_project::lens::source_uv(uv, [64.0, 36.0], 0.5);
         let got = read_rgba(&out, x, y);
         assert!(
             (f64::from(got[0]) - want[0]).abs() < 4e-3,
@@ -240,12 +240,12 @@ fn solid_rgba(w: u32, h: u32, color: [f32; 4]) -> crate::ffmpeg::frame::Video {
 fn render_effect(
     on: &super::super::Offscreen,
     frame: crate::ffmpeg::frame::Video,
-    effect: vidcut_core::model::Effect,
+    effect: vidcut_project::model::Effect,
     zoom: f64,
     (w, h): (u32, u32),
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let pic = Arc::new(crate::player::Picture::new(frame, 0, None, None));
     let mut item = placed_with_grade(None);
@@ -271,8 +271,8 @@ fn render_effect(
         .expect("encoded")
 }
 
-fn grain_effect(grain: vidcut_core::model::FilmGrain) -> vidcut_core::model::Effect {
-    use vidcut_core::model::{Effect, EffectKind};
+fn grain_effect(grain: vidcut_project::model::FilmGrain) -> vidcut_project::model::Effect {
+    use vidcut_project::model::{Effect, EffectKind};
 
     Effect {
         on: true,
@@ -288,7 +288,7 @@ fn grain_effect(grain: vidcut_core::model::FilmGrain) -> vidcut_core::model::Eff
 #[test]
 #[ignore]
 fn film_grain_saturation_blends_linearly_after_curve_and_symmetry() {
-    use vidcut_core::model::FilmGrain;
+    use vidcut_project::model::FilmGrain;
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -361,7 +361,7 @@ fn film_grain_saturation_blends_linearly_after_curve_and_symmetry() {
 #[test]
 #[ignore]
 fn film_grain_colored_offset_shift_and_unclamped_layer() {
-    use vidcut_core::model::{FilmGrain, GrainComposite};
+    use vidcut_project::model::{FilmGrain, GrainComposite};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -442,7 +442,7 @@ fn film_grain_colored_offset_shift_and_unclamped_layer() {
 #[test]
 #[ignore]
 fn glow_reflect_in_camera_wraps_periodically() {
-    use vidcut_core::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
+    use vidcut_project::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -482,7 +482,7 @@ fn glow_reflect_in_camera_wraps_periodically() {
 #[ignore]
 fn glow_zoomed_stripes_stay_flat_across_grid_step() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
+    use vidcut_project::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -533,8 +533,8 @@ fn glow_zoomed_stripes_stay_flat_across_grid_step() {
     );
 }
 
-fn enabled_effect(kind: vidcut_core::model::EffectKind) -> vidcut_core::model::Effect {
-    vidcut_core::model::Effect {
+fn enabled_effect(kind: vidcut_project::model::EffectKind) -> vidcut_project::model::Effect {
+    vidcut_project::model::Effect {
         on: true,
         kind,
         blend: None,
@@ -550,7 +550,7 @@ fn enabled_effect(kind: vidcut_core::model::EffectKind) -> vidcut_core::model::E
 fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
     use crate::ffmpeg::format::Pixel;
     use crate::player::{Picture, TitleOver, TitlePicture};
-    use vidcut_core::model::{EffectKind, Sharpen, TimelineSpace, Vignette};
+    use vidcut_project::model::{EffectKind, Sharpen, TimelineSpace, Vignette};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -605,7 +605,7 @@ fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
             ..Default::default()
         })));
     let mut screen = super::super::Screen::for_export();
-    let render = |screen: &mut super::super::Screen, it: &vidcut_core::render::Placed| {
+    let render = |screen: &mut super::super::Screen, it: &vidcut_plan::render::Placed| {
         screen.draw(
             &on.gpu,
             Some(&pic),

@@ -2,10 +2,10 @@ use std::time::Instant;
 
 use eframe::egui::{self, Sense, Shape, Stroke, vec2};
 use serde_json::{Value, json};
-use vidcut_core::equalizer::track::{
+use vidcut_project::equalizer::track::{
     self, GAIN, Q, SLOPES, TYPES, kinds, label_of, takes_q, takes_slope,
 };
-use vidcut_core::model::{EqKind, Project, TrackEqualizer, TrackView};
+use vidcut_project::model::{EqKind, Project, TrackEqualizer, TrackView};
 
 use super::compressor::value_row_if;
 use super::dialog;

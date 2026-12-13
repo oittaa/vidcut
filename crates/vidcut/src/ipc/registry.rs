@@ -36,7 +36,7 @@ pub fn register(instance: &Instance) -> std::io::Result<()> {
     super::private_dir(&dir)?;
     let path = entry_path(instance.pid);
     let json = serde_json::to_string_pretty(instance).map_err(std::io::Error::other)?;
-    vidcut_core::temp::write(&path, json.as_bytes())
+    vidcut_project::temp::write(&path, json.as_bytes())
 }
 
 pub fn unregister(instance: &Instance) {

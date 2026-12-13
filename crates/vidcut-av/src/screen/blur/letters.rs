@@ -1,6 +1,6 @@
-use vidcut_core::lru::ByBytes;
-use vidcut_core::model::{ImageEdges, ImageSampling};
-use vidcut_core::place::Inking;
+use vidcut_plan::place::Inking;
+use vidcut_project::lru::ByBytes;
+use vidcut_project::model::{ImageEdges, ImageSampling};
 
 use super::super::{Gpu, begin};
 use super::{

@@ -3,16 +3,18 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::analysis::{Detections, Look, Loudness, PictureStats};
-use crate::error::{Error, Result};
-use crate::folder::Folder;
-use crate::model::{ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project};
-use crate::ops::{self};
-use crate::render::RenderPlan;
-use crate::time::Rational;
-use crate::transcript::{self, Speech};
+use vidcut_edit::ops::{self};
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::analysis::{Detections, Look, Loudness, PictureStats};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::folder::Folder;
+use vidcut_project::model::{
+    ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project,
+};
+use vidcut_project::time::Rational;
+use vidcut_project::transcript::{self, Speech};
 
-use crate::sources::Sources;
+use vidcut_project::sources::Sources;
 
 use super::*;
 
@@ -48,9 +50,9 @@ pub struct ProbedMedia {
     pub info: MediaInfo,
     pub sequence: Option<ImageSequence>,
     pub fingerprint: Option<String>,
-    pub subtitles: Option<crate::model::SubtitleFile>,
-    pub font: Option<crate::model::FontFile>,
-    pub tags: crate::model::MediaTags,
+    pub subtitles: Option<vidcut_project::model::SubtitleFile>,
+    pub font: Option<vidcut_project::model::FontFile>,
+    pub tags: vidcut_project::model::MediaTags,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,15 +62,7 @@ pub struct GeneratedProxy {
     pub height: u32,
     pub codec: String,
     pub made_with: Option<String>,
-    pub copies: Option<Copied>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-pub struct Copied {
-    pub down: u64,
-    pub down_bytes: u64,
-    pub up: u64,
-    pub up_bytes: u64,
+    pub copies: Option<vidcut_project::export::Copied>,
 }
 
 pub trait Env: Sources {
@@ -113,7 +107,7 @@ pub trait Env: Sources {
     }
 
     fn read_folder(&self, dir: &Path) -> Result<Folder> {
-        crate::folder::read(dir)
+        vidcut_project::folder::read(dir)
     }
 
     fn proxy_present(&self, path: &Path) -> bool {
@@ -126,7 +120,7 @@ pub trait Env: Sources {
         &self,
         plan: &RenderPlan,
         legacy: bool,
-    ) -> Result<crate::auto_color::AutoResult> {
+    ) -> Result<vidcut_project::auto_color::AutoResult> {
         let _ = (plan, legacy);
         Err(Error::usage(
             "Auto Color reads the picture in the vidcut program",
@@ -169,13 +163,13 @@ pub trait Env: Sources {
         let path = dir.join("library.json");
         let bytes = serde_json::to_vec_pretty(pg)
             .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
-        crate::temp::write(&path, &bytes)
+        vidcut_project::temp::write(&path, &bytes)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
     fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
         let path = self.powergrades_dir().join("library.json");
-        crate::temp::lock(&path)
+        vidcut_project::temp::lock(&path)
             .map(Some)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
@@ -190,15 +184,15 @@ pub trait Env: Sources {
             .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
         let bytes =
             std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
-        crate::temp::write(&dst, &bytes)
+        vidcut_project::temp::write(&dst, &bytes)
             .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
     fn subject_masks(
         &self,
         plan: &RenderPlan,
-        size: crate::masks::Size,
-        subjects: &[Vec<crate::masks::Point>],
+        size: vidcut_project::masks::Size,
+        subjects: &[Vec<vidcut_project::masks::Point>],
         download: bool,
     ) -> Result<Vec<Arc<[f32]>>> {
         let _ = (plan, size, subjects, download);
@@ -241,9 +235,9 @@ pub trait Env: Sources {
         &self,
         media: &Media,
         plan: &RenderPlan,
-        follow: crate::analysis::Follow,
+        follow: vidcut_project::analysis::Follow,
         download: bool,
-    ) -> Result<Arc<crate::analysis::Tracked>> {
+    ) -> Result<Arc<vidcut_project::analysis::Tracked>> {
         let _ = (media, plan, follow, download);
         Err(Error::usage(
             "a thing in a picture is followed by the vidcut program",
@@ -254,8 +248,8 @@ pub trait Env: Sources {
         &self,
         media: &[Media],
         plan: &RenderPlan,
-        look: crate::analysis::Shaky,
-    ) -> Result<Arc<crate::analysis::Shake>> {
+        look: vidcut_project::analysis::Shaky,
+    ) -> Result<Arc<vidcut_project::analysis::Shake>> {
         let _ = (media, plan, look);
         Err(Error::usage(
             "the motion of the camera is measured by the vidcut program",
@@ -273,25 +267,25 @@ pub trait Env: Sources {
         &self,
         media: &[Media],
         plan: &RenderPlan,
-        look: crate::analysis::WindowLook,
-    ) -> Result<Arc<crate::analysis::WindowFlow>> {
+        look: vidcut_project::analysis::WindowLook,
+    ) -> Result<Arc<vidcut_project::analysis::WindowFlow>> {
         let _ = (media, plan, look);
         Err(Error::usage("a window is tracked by the vidcut program"))
     }
 
-    fn ai_upscaler(&self, upscaler: crate::model::Upscaler, download: bool) -> Result<()> {
+    fn ai_upscaler(&self, upscaler: vidcut_project::model::Upscaler, download: bool) -> Result<()> {
         let _ = (upscaler, download);
         Err(Error::usage("the AI upscalers run in the vidcut program"))
     }
 
-    fn interpolator(&self, retime: crate::model::Retime, download: bool) -> Result<()> {
+    fn interpolator(&self, retime: vidcut_project::model::Retime, download: bool) -> Result<()> {
         let _ = (retime, download);
         Err(Error::usage(
             "the frame interpolation models run in the vidcut program",
         ))
     }
 
-    fn media_details(&self, media: &Media) -> Result<crate::model::MediaDetails> {
+    fn media_details(&self, media: &Media) -> Result<vidcut_project::model::MediaDetails> {
         let _ = media;
         Err(Error::usage("files are read by the vidcut program"))
     }
@@ -301,11 +295,11 @@ pub trait Env: Sources {
         Ok(Vec::new())
     }
 
-    fn audio_plugins(&self) -> crate::plugins::PluginCatalog {
-        crate::plugins::PluginCatalog::default()
+    fn audio_plugins(&self) -> vidcut_project::plugins::PluginCatalog {
+        vidcut_project::plugins::PluginCatalog::default()
     }
 
-    fn index_layout(&self, name: &str) -> Option<crate::preferences::IndexColumnLayout> {
+    fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
         let _ = name;
         None
     }
@@ -350,8 +344,8 @@ pub trait Env: Sources {
             .collect()
     }
 
-    fn known_voices(&self) -> Result<crate::voices::Library> {
-        Ok(crate::voices::Library::default())
+    fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
+        Ok(vidcut_project::voices::Library::default())
     }
 
     fn save_known_voice(
@@ -359,10 +353,10 @@ pub trait Env: Sources {
         voice: Option<&str>,
         name: Option<&str>,
         color: Option<String>,
-        sample: crate::voices::VoiceSample,
+        sample: vidcut_project::voices::VoiceSample,
         model: &str,
         dry_run: bool,
-    ) -> Result<(crate::voices::KnownVoice, bool, PathBuf)> {
+    ) -> Result<(vidcut_project::voices::KnownVoice, bool, PathBuf)> {
         let _ = (voice, name, color, sample, model, dry_run);
         Err(Error::usage("known voices are kept by the vidcut program"))
     }
@@ -374,7 +368,7 @@ pub trait Env: Sources {
         plan: &RenderPlan,
         speech: &Speech,
         download: bool,
-    ) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+    ) -> Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
         let _ = (media, stream, plan, download);
         Ok(speech.signatures.clone())
     }
@@ -387,7 +381,7 @@ pub trait Env: Sources {
         start: f64,
         end: f64,
         download: bool,
-    ) -> Result<crate::voices::Signature> {
+    ) -> Result<vidcut_project::voices::Signature> {
         let _ = (media, stream, plan, start, end, download);
         Err(Error::usage(
             "voice signatures are measured by the vidcut program",
@@ -405,32 +399,32 @@ pub trait Env: Sources {
         dry_run: bool,
     ) -> Result<GeneratedProxy>;
 
-    fn proxy_rules(&self) -> crate::preferences::Proxies {
-        crate::preferences::Proxies::default()
+    fn proxy_rules(&self) -> vidcut_project::preferences::Proxies {
+        vidcut_project::preferences::Proxies::default()
     }
 
-    fn still_duration(&self) -> crate::time::TimeSpec {
-        crate::preferences::Editing::default().still_duration
+    fn still_duration(&self) -> vidcut_project::time::TimeSpec {
+        vidcut_project::preferences::Editing::default().still_duration
     }
 
     fn decompose_on_edit(&self) -> bool {
-        crate::preferences::Editing::default().decompose_on_edit
+        vidcut_project::preferences::Editing::default().decompose_on_edit
     }
 
     fn create_tracks_on_edit(&self) -> bool {
-        crate::preferences::Editing::default().create_tracks_on_edit
+        vidcut_project::preferences::Editing::default().create_tracks_on_edit
     }
 
     fn automation_glide_ms(&self) -> u32 {
-        crate::preferences::Editing::default().automation_glide_ms
+        vidcut_project::preferences::Editing::default().automation_glide_ms
     }
 
     fn follows_edits(&self) -> bool {
         false
     }
 
-    fn printer_lights(&self) -> crate::preferences::ColorPrefs {
-        crate::preferences::ColorPrefs::default()
+    fn printer_lights(&self) -> vidcut_project::preferences::ColorPrefs {
+        vidcut_project::preferences::ColorPrefs::default()
     }
 
     fn fillers(&self, language: &str) -> Option<Vec<String>> {

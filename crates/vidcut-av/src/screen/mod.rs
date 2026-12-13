@@ -5,14 +5,14 @@ use crate::burn::FontSet;
 use crate::hw::Kind;
 use crate::player::{Picture, Sampling, Shown, TitleOver};
 use crate::thumbs::Image;
+use vidcut_plan::place::{Extent, Mixes, Placing, Working, frame_back};
 #[cfg(test)]
-use vidcut_core::model::CompositeMode;
-use vidcut_core::model::{Grade, TimelineSpace};
-use vidcut_core::place::{Extent, Mixes, Placing, Working, frame_back};
+use vidcut_plan::place::{Level, Program};
+use vidcut_plan::render::Placed;
 #[cfg(test)]
-use vidcut_core::place::{Level, Program};
-use vidcut_core::preferences::{Scope, Scopes};
-use vidcut_core::render::Placed;
+use vidcut_project::model::CompositeMode;
+use vidcut_project::model::{Grade, TimelineSpace};
+use vidcut_project::preferences::{Scope, Scopes};
 
 #[cfg(any(target_os = "linux", windows))]
 mod acquire;
@@ -129,8 +129,8 @@ pub struct Screen {
     scoping: bool,
     drawn_scoping: bool,
     drawn_alpha: bool,
-    resize_filter: vidcut_core::model::ResizeFilter,
-    drawn_resize_filter: vidcut_core::model::ResizeFilter,
+    resize_filter: vidcut_project::model::ResizeFilter,
+    drawn_resize_filter: vidcut_project::model::ResizeFilter,
     fonts: FontSet,
     draws: u64,
     plots: scope::Plots,
@@ -234,7 +234,7 @@ impl Screen {
         }
     }
 
-    pub fn set_resize_filter(&mut self, filter: vidcut_core::model::ResizeFilter) {
+    pub fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
         self.resize_filter = filter;
     }
 
@@ -355,7 +355,7 @@ impl Screen {
             && in_frame.0 <= max
             && in_frame.1 <= max
             && !colored
-            && vidcut_core::place::whole_frame(placed, sized)
+            && vidcut_plan::place::whole_frame(placed, sized)
         {
             let layers = (given, kernels, colors);
             return self.draw_whole(gpu, picture, titles, layers, (size, in_frame), drawn, defer);
@@ -419,7 +419,7 @@ impl Screen {
                     &g,
                     tl_frame,
                     frame_back(frame),
-                    vidcut_core::place::OnFrame::plain(frame, tl_frame),
+                    vidcut_plan::place::OnFrame::plain(frame, tl_frame),
                 )
             });
         let nests = match layers
@@ -1285,7 +1285,7 @@ fn clip_shot(
     let p = &placed[i][0];
     let at = p.source as f64;
     let (pre, own) = (p.picture.pre_clip_grade.as_ref(), p.picture.grade.as_ref());
-    let grade = vidcut_core::grade::around(pre, own, None, frame)
+    let grade = vidcut_project::grade::around(pre, own, None, frame)
         .map_or_else(|| Grade::usual(frame), |g| g.at(at).into_owned());
     if p.adjustment {
         let (_, tex) = adj_shot.filter(|(clip, _)| clip == id)?;

@@ -1,9 +1,11 @@
 use serde_json::json;
 
-use crate::speech::{FindSpeech, SpeechModel};
 use crate::test_support::{Fixture, row};
-use crate::time::Rational;
-use crate::transcript::{Asked, Said, Speech, Timing, Word, sounding, spoken, word_frames};
+use vidcut_project::speech::{FindSpeech, SpeechModel};
+use vidcut_project::time::Rational;
+use vidcut_project::transcript::{
+    Asked, Said, Speech, Timing, Word, sounding, spoken, word_frames,
+};
 
 fn speech(model: &str, timing: Timing, said: Vec<Said>) -> Speech {
     Speech {

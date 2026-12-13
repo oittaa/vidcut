@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{Clip, Project, TrackFormat, TrackKind, TrackView};
-use vidcut_core::ops::index::{IndexColumn, IndexFilter, IndexRow, MarkerRow};
-use vidcut_core::preferences::IndexColumnLayout;
+use vidcut_edit::ops::index::{IndexColumn, IndexFilter, IndexRow, MarkerRow};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Clip, Project, TrackFormat, TrackKind, TrackView};
+use vidcut_project::preferences::IndexColumnLayout;
 
 use super::dialog::{self, NamePrompt};
 use super::export::Picked;
@@ -519,7 +519,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         }
         for t in tracks {
             let audio = t.kind == TrackKind::Audio;
-            let bar_color = theme::clip_color(vidcut_core::ops::track_color(t))
+            let bar_color = theme::clip_color(vidcut_edit::ops::track_color(t))
                 .unwrap_or_else(|| theme::colors().accent);
             out.push(TrackRow {
                 id: t.id.clone(),
@@ -534,7 +534,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
                 format: audio.then_some(t.format),
                 monitor: audio.then_some(t.monitor),
                 adc: audio.then_some(t.adc),
-                adc_latency: vidcut_core::ops::track_latency_samples(t.head, sample_rate),
+                adc_latency: vidcut_edit::ops::track_latency_samples(t.head, sample_rate),
                 vca: audio.then(|| t.vca.clone()).flatten(),
             });
         }
@@ -797,7 +797,7 @@ impl Workspace {
         pick(ui, "Show Audio Track Items", IndexFilter::Audio, false);
         ui.menu_button("Show Flags", |ui| {
             pick(ui, "All", IndexFilter::Flags { color: None }, false);
-            for name in vidcut_core::ops::MARKER_COLORS {
+            for name in vidcut_edit::ops::MARKER_COLORS {
                 let color = Some(name.to_string());
                 pick(
                     ui,
@@ -809,7 +809,7 @@ impl Workspace {
         });
         ui.menu_button("Show Markers", |ui| {
             pick(ui, "All", IndexFilter::Markers { color: None }, false);
-            for name in vidcut_core::ops::MARKER_COLORS {
+            for name in vidcut_edit::ops::MARKER_COLORS {
                 let color = Some(name.to_string());
                 pick(
                     ui,
@@ -821,7 +821,7 @@ impl Workspace {
         });
         ui.menu_button("Show Clip Colors", |ui| {
             pick(ui, "All", IndexFilter::ClipColors { color: None }, false);
-            for (name, _) in vidcut_core::ops::CLIP_COLORS {
+            for (name, _) in vidcut_edit::ops::CLIP_COLORS {
                 let color = Some(name.to_string());
                 pick(
                     ui,
@@ -861,7 +861,7 @@ impl Workspace {
             ui.close();
         }
         ui.menu_button("Show Only", |ui| {
-            for name in vidcut_core::ops::MARKER_COLORS {
+            for name in vidcut_edit::ops::MARKER_COLORS {
                 let on = v.marker_color.as_deref() == Some(*name);
                 if ui.selectable_label(on, theme::color_title(name)).clicked() {
                     v.marker_color = Some(name.to_string());
@@ -883,7 +883,7 @@ impl Workspace {
         }
         let target = self.target.as_deref();
         let rows = self.source_controls.rows_of(true, 1, false, target);
-        let mut tracks = vec![target.unwrap_or(vidcut_core::model::MAIN).to_string()];
+        let mut tracks = vec![target.unwrap_or(vidcut_project::model::MAIN).to_string()];
         for (_, to) in rows {
             if p.track(&to).is_some() && !tracks.contains(&to) {
                 tracks.push(to);
@@ -905,8 +905,8 @@ impl Workspace {
         if let Some(rows) = self.index_view.kept.get(&key) {
             return rows.clone();
         }
-        let present = |m: &vidcut_core::model::Media| !missing.contains(&m.id);
-        let rows = vidcut_core::ops::index::rows(p, &key.3, tracks, &present);
+        let present = |m: &vidcut_project::model::Media| !missing.contains(&m.id);
+        let rows = vidcut_edit::ops::index::rows(p, &key.3, tracks, &present);
         let rows = Arc::new(EditRows::of(rows));
         self.index_view.kept.insert(key, rows.clone());
         rows
@@ -1293,7 +1293,7 @@ impl Workspace {
         }
         let search = &key.3;
         let mut rows: Vec<MarkerRow> =
-            vidcut_core::ops::index::marker_rows(p, self.index_view.marker_color.as_deref(), true)
+            vidcut_edit::ops::index::marker_rows(p, self.index_view.marker_color.as_deref(), true)
                 .into_iter()
                 .filter(|k| k.name.to_lowercase().contains(search))
                 .collect();
@@ -1385,7 +1385,7 @@ impl Workspace {
                                         2 => json!({ "marker": k.id, "name": text }),
                                         7 => json!({ "marker": k.id, "note": text }),
                                         _ => {
-                                            let kw = vidcut_core::ops::clean_keywords(vec![
+                                            let kw = vidcut_edit::ops::clean_keywords(vec![
                                                 text.clone(),
                                             ]);
                                             json!({ "marker": k.id, "keywords": kw })

@@ -16,19 +16,19 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Request;
-use vidcut_core::Response;
-use vidcut_core::Result;
 use vidcut_core::editor::Env;
 use vidcut_core::editor::resolve_clip;
-use vidcut_core::model::RenderStatus;
-use vidcut_core::request::Detect;
-use vidcut_core::request::ExportParams;
-use vidcut_core::sources::Sources;
-use vidcut_core::time::TimeSpec;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_edit::Response;
+use vidcut_edit::request::Detect;
+use vidcut_edit::request::ExportParams;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::model::RenderStatus;
+use vidcut_project::sources::Sources;
+use vidcut_project::time::TimeSpec;
 
 use super::helpers::*;
 use super::*;
@@ -59,17 +59,17 @@ impl Live {
         &self,
         media: &[String],
         on: Option<bool>,
-        upscaler: Option<vidcut_core::model::MediaUpscaler>,
-    ) -> Vec<vidcut_core::model::Upscaler> {
+        upscaler: Option<vidcut_project::model::MediaUpscaler>,
+    ) -> Vec<vidcut_project::model::Upscaler> {
         let Some(open) = self.project.as_ref() else {
             return Vec::new();
         };
-        let set = vidcut_core::ops::UpscaleSet {
+        let set = vidcut_edit::ops::UpscaleSet {
             on,
             sharpness: None,
             upscaler,
         };
-        vidcut_core::ops::ai_upscalers(open.project(), media, &set)
+        vidcut_edit::ops::ai_upscalers(open.project(), media, &set)
             .into_iter()
             .filter(|u| !vidcut_av::upscale::needed(&paths::models_dir(), *u).is_empty())
             .collect()
@@ -88,13 +88,13 @@ impl Live {
         else {
             return None;
         };
-        let d = vidcut_core::duck::patched(p, track, set).ok()?;
-        let isolate = vidcut_core::ops::isolation_runs(*voice_isolation_on, *voice_isolation)
+        let d = vidcut_project::duck::patched(p, track, set).ok()?;
+        let isolate = vidcut_edit::ops::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
             && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty();
         let detect = d.detect();
-        let needed: Vec<(vidcut_core::model::Media, u32)> = match d.on {
-            true => vidcut_core::render::ducking::sounds(p, track, &d)
+        let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
+            true => vidcut_plan::render::ducking::sounds(p, track, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
@@ -115,7 +115,7 @@ impl Live {
         Some(plain(move || {
             if isolate {
                 vidcut_av::isolate::get_ready(&paths::models_dir(), true).map_err(|e| {
-                    crate::export::av_error(&e, vidcut_core::ErrorCode::Media, String::new())
+                    crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                 })?;
             }
             let kept = needed
@@ -142,7 +142,7 @@ impl Live {
             .to_vec()
             .iter()
             .filter_map(|r| resolve_clip(p, r, playhead).ok())
-            .filter_map(|id| vidcut_core::render::sound_alone(p, &id).ok())
+            .filter_map(|id| vidcut_plan::render::sound_alone(p, &id).ok())
             .collect();
         if plans.is_empty() {
             return None;
@@ -185,8 +185,13 @@ impl Live {
                         .map(drop)?;
                 }
                 for (media, look, download) in &looks.faces {
-                    env.subjects(media, vidcut_core::model::Subject::Face, *look, *download)
-                        .map(drop)?;
+                    env.subjects(
+                        media,
+                        vidcut_project::model::Subject::Face,
+                        *look,
+                        *download,
+                    )
+                    .map(drop)?;
                 }
                 Ok(())
             }));
@@ -389,7 +394,7 @@ impl Live {
                     .tracks
                     .iter()
                     .filter(|t| p.audible(*t, solo))
-                    .flat_map(vidcut_core::model::TrackView::every_clip)
+                    .flat_map(vidcut_project::model::TrackView::every_clip)
                     .filter(|c| {
                         spans
                             .iter()
@@ -408,7 +413,7 @@ impl Live {
                 continue;
             };
             if sound {
-                let mix = vidcut_core::render::sound_of_clip(p, &c.id).ok()?;
+                let mix = vidcut_plan::render::sound_of_clip(p, &c.id).ok()?;
                 let files = mix.files(p).into_iter();
                 needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
             } else if let Some(m) = p.media(&c.media).filter(|m| m.info.video.is_some()) {
@@ -570,8 +575,8 @@ impl Live {
     }
 
     pub(super) fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
-        use vidcut_core::automation::Param;
-        use vidcut_core::model::Vca;
+        use vidcut_project::automation::Param;
+        use vidcut_project::model::Vca;
         let at = self.player.position(TIMELINE) as f64;
         let p = self.project.as_ref()?.project();
         let vcas = p.vcas();
@@ -583,7 +588,7 @@ impl Live {
             .followed_vca(&vcas[i])
             .at(Param::Fader, at)
             .unwrap_or(vcas[i].volume_db);
-        let silent = vidcut_core::fader::fader_silent(volume_db);
+        let silent = vidcut_project::fader::fader_silent(volume_db);
         let moved = volume_db - (own + above);
         let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
@@ -1031,11 +1036,11 @@ impl Live {
                 "job {id} belongs to another project; open it before rewinding"
             )));
         }
-        let mut snapshot = vidcut_core::ops::render::top(open.project());
+        let mut snapshot = vidcut_edit::ops::render::top(open.project());
         if let Some(tid) = exp.timeline.as_deref()
             && snapshot.open_id() != Some(tid)
         {
-            vidcut_core::ops::timelines::open(&mut snapshot, tid)?;
+            vidcut_edit::ops::timelines::open(&mut snapshot, tid)?;
         }
         let on_same = open.project().compound_path.is_empty()
             && open.project().open_id() == snapshot.open_id();
@@ -1132,7 +1137,7 @@ impl Live {
                     self.notice(format!("{kind} {id}: {w}"), false);
                 }
             }
-            Err(e) if e.code == vidcut_core::ErrorCode::Cancelled => {
+            Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => {
                 self.notice(format!("{kind} {id} cancelled"), false)
             }
             Err(e) => self.notice(format!("{kind} {id} failed: {}", e.message), true),
@@ -1242,7 +1247,7 @@ impl Live {
         }
         if let (Err(e), Origin::Gui { .. }) = (&result, job.origin)
             && job.reply.as_ref().is_none_or(|r| r.notice)
-            && e.code != vidcut_core::ErrorCode::Conflict
+            && e.code != vidcut_project::ErrorCode::Conflict
         {
             self.notice(format!("{}: {}", job.method, e.message), true);
         }
@@ -1410,8 +1415,8 @@ impl Live {
             },
             "motion.find" => {
                 let subject = r.result["subject"].as_str();
-                let subject = subject.and_then(vidcut_core::model::Subject::named);
-                let many = subject.map_or("Subjects", vidcut_core::model::Subject::many);
+                let subject = subject.and_then(vidcut_project::model::Subject::named);
+                let many = subject.map_or("Subjects", vidcut_project::model::Subject::many);
                 let found = r.result["patterns"].as_array().map_or(0, Vec::len);
                 match found {
                     0 => format!("Find {many}: none found"),

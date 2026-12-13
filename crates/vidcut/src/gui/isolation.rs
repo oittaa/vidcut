@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::Project;
+use vidcut_project::Project;
 
 use super::workspace::Workspace;
 use crate::gui::number::Number;
@@ -67,7 +67,7 @@ impl Workspace {
         };
         let dir = crate::paths::models_dir();
         let (switch, amount) = change.fields();
-        if vidcut_core::ops::isolation_runs(switch, amount)
+        if vidcut_edit::ops::isolation_runs(switch, amount)
             && !vidcut_av::isolate::needed(&dir).is_empty()
         {
             self.isolation.asking = Some((on, change));
@@ -127,7 +127,7 @@ impl Workspace {
             let r = ui.add(
                 Number::new(&mut value)
                     .update_while_editing(false)
-                    .range(vidcut_core::ops::ISOLATION)
+                    .range(vidcut_edit::ops::ISOLATION)
                     .speed(0.5)
                     .fixed_decimals(0)
                     .prefix("Amount "),

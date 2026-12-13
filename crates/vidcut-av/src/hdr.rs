@@ -1,7 +1,7 @@
 use std::os::raw::{c_int, c_uint, c_void};
 use std::sync::OnceLock;
 
-use vidcut_core::model::{DolbyVision, LightLevel, MasteringDisplay};
+use vidcut_project::model::{DolbyVision, LightLevel, MasteringDisplay};
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, frame};

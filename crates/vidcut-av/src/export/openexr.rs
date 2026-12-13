@@ -9,8 +9,8 @@ use ::exr::prelude::{
     AnyChannel, AnyChannels, Blocks, Compression, Encoding, FlatSamples, Image, Layer,
     LayerAttributes, LineOrder, SmallVec, Vec2, WritableImage, f16,
 };
-use vidcut_core::export::{DWA_LEVEL, EXR_ZIP_LEVEL, VideoSettings, ZIP_LEVELS};
-use vidcut_core::time::Rational;
+use vidcut_project::export::{DWA_LEVEL, EXR_ZIP_LEVEL, VideoSettings, ZIP_LEVELS};
+use vidcut_project::time::Rational;
 
 use crate::decode::ffmpeg_rate;
 use crate::error::{Error, Result};
@@ -299,8 +299,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("frame.exr");
         let v = VideoSettings::new(
-            vidcut_core::export::VideoCodec::Exr,
-            vidcut_core::export::EncoderChoice::Cpu,
+            vidcut_project::export::VideoCodec::Exr,
+            vidcut_project::export::EncoderChoice::Cpu,
         );
         let writer = Writer::new(&v, (1, 1), Rational::new(60, 1).unwrap());
         writer.write(&[0; 12], Some(0x0100_8001), &path).unwrap();
@@ -346,8 +346,8 @@ mod tests {
         let write = |name: &str, level: Option<u32>| {
             let path = dir.path().join(name);
             let mut v = VideoSettings::new(
-                vidcut_core::export::VideoCodec::Exr,
-                vidcut_core::export::EncoderChoice::Cpu,
+                vidcut_project::export::VideoCodec::Exr,
+                vidcut_project::export::EncoderChoice::Cpu,
             );
             v.profile = Some("half_zip16".into());
             v.compression_level = level;
@@ -411,8 +411,8 @@ mod tests {
         let planes = pattern_planes(w, h, 4);
         let path = dir.path().join("float_zip1.exr");
         let mut v = VideoSettings::new(
-            vidcut_core::export::VideoCodec::Exr,
-            vidcut_core::export::EncoderChoice::Cpu,
+            vidcut_project::export::VideoCodec::Exr,
+            vidcut_project::export::EncoderChoice::Cpu,
         );
         v.profile = Some("float_zip1".into());
         v.alpha = true;
@@ -454,8 +454,8 @@ mod tests {
         let write = |name: &str, level: u32| {
             let path = dir.path().join(name);
             let mut v = VideoSettings::new(
-                vidcut_core::export::VideoCodec::Exr,
-                vidcut_core::export::EncoderChoice::Cpu,
+                vidcut_project::export::VideoCodec::Exr,
+                vidcut_project::export::EncoderChoice::Cpu,
             );
             v.profile = Some("half_dwaa".into());
             v.compression_level = Some(level);

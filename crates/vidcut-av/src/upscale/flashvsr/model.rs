@@ -7,7 +7,7 @@ use crate::compute::{bytes, halves};
 use crate::error::Result;
 use crate::weights::{Safetensors, Torch};
 
-const TITLE: &str = vidcut_core::catalog::FLASHVSR.title;
+const TITLE: &str = vidcut_project::catalog::FLASHVSR.title;
 
 pub(super) struct Wino {
     pub(super) u: Vec<wgpu::Buffer>,

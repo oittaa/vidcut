@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::export::{CANCELLED, Progress, Stage};
 use crate::ffmpeg::ffi;
 
-pub use vidcut_core::catalog::File;
+pub use vidcut_project::catalog::File;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Need {
@@ -114,17 +114,17 @@ pub fn verify(dir: &Path, files: &[File]) -> Result<()> {
 }
 
 pub struct Inspected {
-    pub found: vidcut_core::catalog::Found,
+    pub found: vidcut_project::catalog::Found,
     pub loaded: Option<&'static str>,
 }
 
 pub fn inspect(
-    model: &'static vidcut_core::catalog::Model,
+    model: &'static vidcut_project::catalog::Model,
     dir: &Path,
     download: bool,
     gpu: bool,
 ) -> Result<Inspected> {
-    let found = vidcut_core::catalog::Found::default();
+    let found = vidcut_project::catalog::Found::default();
     if let Some((subject, finder)) = crate::subjects::of(model.id) {
         crate::subjects::inspect(dir, (subject, finder), download, gpu)?;
         let loaded = match crate::subjects::uses_gpu(subject, finder, gpu) {
@@ -136,7 +136,7 @@ pub fn inspect(
             loaded: Some(loaded),
         });
     }
-    if model.id == vidcut_core::catalog::UNISAL.id {
+    if model.id == vidcut_project::catalog::UNISAL.id {
         crate::salience::inspect(dir, download, gpu)?;
         let loaded = match gpu {
             true => "vidcut, on the GPU",
@@ -147,7 +147,7 @@ pub fn inspect(
             loaded: Some(loaded),
         });
     }
-    if model.id == vidcut_core::catalog::VITTRACK.id {
+    if model.id == vidcut_project::catalog::VITTRACK.id {
         crate::tracking::inspect(dir, download)?;
         return Ok(Inspected {
             found,
@@ -294,7 +294,7 @@ impl Fetch {
 pub(crate) fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
     let target = dir.join(&f.name);
     let had = target.is_file();
-    let _held = vidcut_core::temp::lock(&target)?;
+    let _held = vidcut_project::temp::lock(&target)?;
     if !had && target.is_file() {
         return Ok(target);
     }

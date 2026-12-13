@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use vidcut_core::model::{Project, RenderStatus};
-use vidcut_core::ops::render;
-use vidcut_core::request::{ExportParams, Request};
-use vidcut_core::{Error, Result};
+use vidcut_edit::ops::render;
+use vidcut_edit::request::{ExportParams, Request};
+use vidcut_project::model::{Project, RenderStatus};
+use vidcut_project::{Error, Result};
 
 pub struct Picked {
     pub job: String,
@@ -141,10 +141,10 @@ fn taken(p: &Project, params: &ExportParams, proxies: &Path) -> Result<Vec<PathB
     Ok(files)
 }
 
-pub fn status(result: &Result<vidcut_core::Response>, seconds: f64) -> RenderStatus {
+pub fn status(result: &Result<vidcut_edit::Response>, seconds: f64) -> RenderStatus {
     match result {
         Ok(_) => RenderStatus::Completed { seconds },
-        Err(e) if e.code == vidcut_core::ErrorCode::Cancelled => RenderStatus::Cancelled,
+        Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => RenderStatus::Cancelled,
         Err(e) => RenderStatus::Failed {
             error: e.message.clone(),
         },
@@ -156,7 +156,7 @@ pub struct ProjectQueue {
     pub project: PathBuf,
     pub name: String,
     pub timelines: std::collections::HashMap<String, String>,
-    pub jobs: Vec<vidcut_core::model::RenderJob>,
+    pub jobs: Vec<vidcut_project::model::RenderJob>,
 }
 
 fn project_label(path: &Path) -> String {
@@ -172,7 +172,7 @@ fn timeline_names(p: &Project) -> std::collections::HashMap<String, String> {
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    vidcut_core::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+    vidcut_project::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn candidate_projects(current: &Path) -> Vec<PathBuf> {
@@ -256,7 +256,7 @@ pub fn list_all(current: &Project, current_path: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::RenderJob;
+    use vidcut_project::model::RenderJob;
 
     fn job(id: &str, out: &str) -> RenderJob {
         RenderJob {

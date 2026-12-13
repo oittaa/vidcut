@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use vidcut_core::model::{AlphaMode, Retime, Upscaler};
+use vidcut_project::model::{AlphaMode, Retime, Upscaler};
 
 use crate::color::{Colors, colors_of};
 use crate::decode::Decoding;
@@ -90,11 +90,11 @@ impl Fit {
     }
 
     pub fn placement(&self, frame: (u32, u32)) -> [f64; 4] {
-        vidcut_core::place::fitted(self.size, self.sar, self.rotation, frame)
+        vidcut_plan::place::fitted(self.size, self.sar, self.rotation, frame)
     }
 
     pub fn pixels(&self) -> (f64, f64) {
-        vidcut_core::place::upright_pixels(self.size, self.rotation)
+        vidcut_plan::place::upright_pixels(self.size, self.rotation)
     }
 }
 
@@ -110,9 +110,9 @@ pub enum Sampling {
     Placed {
         fit: Fit,
         part: [f64; 4],
-        placed: Arc<[vidcut_core::render::Placed]>,
+        placed: Arc<[vidcut_plan::render::Placed]>,
     },
-    Within(Arc<vidcut_core::render::Placed>),
+    Within(Arc<vidcut_plan::render::Placed>),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -145,7 +145,7 @@ pub struct Picture {
 #[derive(Clone)]
 pub(crate) struct Matted {
     pub(crate) media: String,
-    pub(crate) timing: vidcut_core::model::MatteTiming,
+    pub(crate) timing: vidcut_project::model::MatteTiming,
     pub(crate) alpha: bool,
     pub(crate) picture: Arc<Picture>,
 }
@@ -219,7 +219,7 @@ pub struct Over {
 
 impl Over {
     pub fn level(&self) -> f32 {
-        (f64::from(self.weight) / f64::from(vidcut_core::render::WHOLE)) as f32
+        (f64::from(self.weight) / f64::from(vidcut_plan::render::WHOLE)) as f32
     }
 }
 
@@ -415,7 +415,7 @@ impl Picture {
         let fit = Fit::of(&self.frame, self.rotation);
         match self.sampling {
             Sampling::Rounded => {
-                vidcut_core::place::rounded_place(fit.size, fit.sar, fit.rotation, (width, height))
+                vidcut_plan::place::rounded_place(fit.size, fit.sar, fit.rotation, (width, height))
             }
             _ => fit.placement((width, height)),
         }
@@ -594,13 +594,13 @@ pub struct Shown {
     pub picture: Arc<Picture>,
     pub exact: bool,
     pub titles: Vec<TitleOver>,
-    pub placed: Vec<Vec<vidcut_core::render::Placed>>,
-    pub scales: Vec<Option<vidcut_core::model::Sharpness>>,
-    pub colors: vidcut_core::model::TimelineSpace,
+    pub placed: Vec<Vec<vidcut_plan::render::Placed>>,
+    pub scales: Vec<Option<vidcut_project::model::Sharpness>>,
+    pub colors: vidcut_project::model::TimelineSpace,
     pub output_lut: Option<crate::screen::Lut>,
-    pub timeline_grade: Option<vidcut_core::model::Grade>,
+    pub timeline_grade: Option<vidcut_project::model::Grade>,
     pub size: (u32, u32),
-    pub resize_filter: vidcut_core::model::ResizeFilter,
+    pub resize_filter: vidcut_project::model::ResizeFilter,
     pub fonts: crate::burn::FontSet,
 }
 
@@ -623,7 +623,7 @@ pub struct TitleOver {
     pub dy: i32,
     pub turn: [f32; 4],
     pub alpha: f32,
-    pub placed: Vec<vidcut_core::render::Placed>,
+    pub placed: Vec<vidcut_plan::render::Placed>,
     pub nth: usize,
 }
 

@@ -4,8 +4,9 @@ use std::sync::OnceLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::{Map, Value, json};
-use vidcut_core::request::{Client, ClientKind, method_names, protocol_schema, resolve_ref};
-use vidcut_core::{Envelope, Error, Request, Result};
+use vidcut_edit::request::{Client, ClientKind, method_names, protocol_schema, resolve_ref};
+use vidcut_edit::{Envelope, Request};
+use vidcut_project::{Error, Result};
 
 pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.list", &["key"]),
@@ -1653,7 +1654,7 @@ impl Cli {
                     .flatten()
                     .cloned()
                     .collect();
-                let patch = vidcut_core::preferences::PreferencesPatch::from_pairs(&values)?;
+                let patch = vidcut_project::preferences::PreferencesPatch::from_pairs(&values)?;
                 Request::from_parts("preferences.set", Some(json!(patch))).map_err(Error::usage)?
             }
             _ => {
@@ -1892,7 +1893,7 @@ mod tests {
 
     #[test]
     fn subtitles_set_word_style_matches_the_request() {
-        use vidcut_core::model::SubtitleStyle;
+        use vidcut_project::model::SubtitleStyle;
 
         let cli = Cli::try_parse_from([
             "vidcut",
@@ -1922,7 +1923,7 @@ mod tests {
 
     #[test]
     fn subtitles_set_style_matches_the_request() {
-        use vidcut_core::model::{SubtitleAlign, SubtitleStyle};
+        use vidcut_project::model::{SubtitleAlign, SubtitleStyle};
 
         let cli = Cli::try_parse_from([
             "vidcut",

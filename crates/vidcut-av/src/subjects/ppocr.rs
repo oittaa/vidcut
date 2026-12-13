@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use tract_onnx::prelude::*;
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use super::bad;
 use crate::error::{Error, Result};
 
-pub use vidcut_core::catalog::PPOCR_DET_ONNX as FILE;
+pub use vidcut_project::catalog::PPOCR_DET_ONNX as FILE;
 
 pub const SIDE: u32 = 960;
 pub const LEAST: f32 = 0.5;

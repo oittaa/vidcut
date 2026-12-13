@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
-use vidcut_core::place::GrainTile;
+use vidcut_plan::place::GrainTile;
 
 const CUBIC: f32 = 0.01245;
 

@@ -1,33 +1,22 @@
 [package]
 name = "vidcut-core"
-description = "vidcut project model, edit operations and command protocol (no FFmpeg, no GPU)"
+description = "vidcut project handling: undo, saving, import and export of projects"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-edit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-schemars.workspace = true
-thiserror.workspace = true
-hashbrown.workspace = true
-sha2.workspace = true
-roxmltree.workspace = true
-toml.workspace = true
-unicode-segmentation.workspace = true
-unicode-general-category.workspace = true
 rusqlite.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
 
 [lints]
 workspace = true

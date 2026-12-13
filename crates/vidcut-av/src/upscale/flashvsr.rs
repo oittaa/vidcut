@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use vidcut_core::model::{TimelineSpace, Upscaler};
+use vidcut_project::model::{TimelineSpace, Upscaler};
 
 use crate::compute::Gpu;
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
 use crate::screen::held::Held;
-use vidcut_core::catalog::{self, FLASHVSR_FILES as FILES};
+use vidcut_project::catalog::{self, FLASHVSR_FILES as FILES};
 
 mod gemm;
 mod kernels;
@@ -110,7 +110,7 @@ impl super::Network for Engine {
 fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<T> {
     ENGINE.with(|e| {
         if e.model.is_none() {
-            let dir = vidcut_core::dirs::models();
+            let dir = vidcut_project::dirs::models();
             get_ready(&dir, false)?;
             let path = |i: usize| dir.join(FILES[i].name);
             let (dit, lq, decoder, prompt) = (path(0), path(1), path(2), path(3));

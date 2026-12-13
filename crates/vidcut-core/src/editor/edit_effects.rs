@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::Project;
-use crate::ops::{self};
-use crate::request::{OneOrMany, Request};
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{OneOrMany, Request};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::Project;
 
 use super::looks::*;
 use super::resolve::*;
@@ -11,7 +11,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    _pg: &mut crate::model::PowerGrades,
+    _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -44,7 +44,7 @@ pub(super) fn try_edit(
                             .transpose()
                     })
                     .transpose()?;
-                let timeline = crate::render::timeline_colors(p);
+                let timeline = vidcut_plan::render::timeline_colors(p);
                 ops::effect::set(p, &id, *effect, change, mask.as_ref(), at, timeline)?;
                 Value::Null
             }
@@ -121,7 +121,7 @@ pub(super) fn try_edit(
             } => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let frame = comp_frame(p, &id, *frame, playhead);
-                let timeline = crate::render::timeline_colors(p);
+                let timeline = vidcut_plan::render::timeline_colors(p);
                 ops::comp::set(p, &id, node, change, frame, timeline)?;
                 Value::Null
             }
@@ -264,8 +264,13 @@ pub(super) fn try_edit(
             Request::MotionFind { node, download, .. } => {
                 let f = find_plan(p, request, playhead)?;
                 let found = env.subjects(&f.media, f.subject, f.look, *download)?;
-                let tracks =
-                    crate::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
+                let tracks = vidcut_project::motion::joined(
+                    &found,
+                    f.media.origin(),
+                    f.rate,
+                    f.frames,
+                    &f.rules,
+                );
                 let mut out = ops::motion::found(p, &f.id, (f.subject, node), tracks)?;
                 out["subject"] = json!(f.subject);
                 out
@@ -286,7 +291,7 @@ pub(super) fn try_edit(
                     track_start(p, &id, on, playhead, (*way, *length))?;
                 let found = env.tracked(&media, &plan, follow.clone(), *download)?;
                 let (samples, score) =
-                    crate::motion::followed(&found, start.base, &start.own, start.bounds);
+                    vidcut_project::motion::followed(&found, start.base, &start.own, start.bounds);
                 let ends = (start.frames.0 - start.base, start.frames.1 - start.base);
                 let stop = |on: bool, reached: bool, edge: bool| match (on, reached, edge) {
                     (false, _, _) => "off",

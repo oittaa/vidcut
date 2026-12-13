@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use vidcut_core::{Error, Result};
+use vidcut_project::{Error, Result};
 
 pub struct Dirs {
     pub config: PathBuf,
@@ -67,7 +67,7 @@ pub fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
 }
 
 fn resolved(dirs: Dirs, keep: Vec<PathBuf>) -> (Dirs, Vec<PathBuf>) {
-    let real = |p: PathBuf| vidcut_core::dirs::canonical(&p).unwrap_or(p);
+    let real = |p: PathBuf| vidcut_project::dirs::canonical(&p).unwrap_or(p);
     let dirs = Dirs {
         config: real(dirs.config),
         cache: real(dirs.cache),
@@ -100,7 +100,7 @@ fn sweep(
         if others.iter().any(|o| o.starts_with(&e)) {
             continue;
         }
-        let real = vidcut_core::dirs::canonical(&e).ok();
+        let real = vidcut_project::dirs::canonical(&e).ok();
         let same = keep.contains(&e) || real.as_ref().is_some_and(|r| keep.contains(r));
         if same {
             found.1.push(e);
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_kept_path_written_with_dot_dot_still_stays() {
         let root = tempfile::tempdir().unwrap();
-        let r = &vidcut_core::dirs::canonical(root.path()).unwrap();
+        let r = &vidcut_project::dirs::canonical(root.path()).unwrap();
         tree(r, &["cache/thumbs/a.jpg", "cache/shared/a.mkv"]);
         let (d, keep) = resolved(
             dirs(r, "config", "cache", "state"),
@@ -231,9 +231,9 @@ mod tests {
     #[test]
     fn a_kept_symlink_to_a_folder_stays_and_its_target_stays() {
         let root = tempfile::tempdir().unwrap();
-        let r = &vidcut_core::dirs::canonical(root.path()).unwrap();
+        let r = &vidcut_project::dirs::canonical(root.path()).unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let target = &vidcut_core::dirs::canonical(outside.path()).unwrap();
+        let target = &vidcut_project::dirs::canonical(outside.path()).unwrap();
         std::fs::write(target.join("a.txt"), "safe").unwrap();
         tree(r, &["cache/thumbs/a.jpg"]);
         symlink(target, r.join("cache/shared")).unwrap();
@@ -270,9 +270,9 @@ mod tests {
     #[test]
     fn a_link_to_a_folder_around_a_kept_file_is_not_walked() {
         let root = tempfile::tempdir().unwrap();
-        let r = &vidcut_core::dirs::canonical(root.path()).unwrap();
+        let r = &vidcut_project::dirs::canonical(root.path()).unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let target = &vidcut_core::dirs::canonical(outside.path()).unwrap();
+        let target = &vidcut_project::dirs::canonical(outside.path()).unwrap();
         std::fs::create_dir_all(target.join("proxies")).unwrap();
         std::fs::write(target.join("proxies/a.mkv"), "proxy").unwrap();
         std::fs::write(target.join("precious.txt"), "keep-me").unwrap();

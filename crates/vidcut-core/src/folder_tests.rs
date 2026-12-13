@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::editor::{Editor, History};
-use crate::error::ErrorCode;
-use crate::model::{ImageSequence, Project, Settings};
 use crate::test_support::{Fixture, media_info};
-use crate::time::Rational;
+use vidcut_project::error::ErrorCode;
+use vidcut_project::model::{ImageSequence, Project, Settings};
+use vidcut_project::time::Rational;
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })

@@ -1,7 +1,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use std::path::Path;
 
-use vidcut_core::analysis::SoundEnvelope;
+use vidcut_project::analysis::SoundEnvelope;
 
 use crate::analysis::{Level, levels_with};
 use crate::error::Result;

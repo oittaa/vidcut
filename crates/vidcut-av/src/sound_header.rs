@@ -3,7 +3,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::ffmpeg::ffi;
-use vidcut_core::model::StreamTracks;
+use vidcut_project::model::StreamTracks;
 
 const EXTENSIBLE: u16 = 0xFFFE;
 const USE_DESCRIPTIONS: u32 = 0;

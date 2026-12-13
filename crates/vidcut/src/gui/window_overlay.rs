@@ -1,13 +1,13 @@
 use std::f64::consts::TAU;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
-use vidcut_core::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
-use vidcut_core::motion::{POLYGON_LEAST, POLYGON_MOST};
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::place::{ahead, apply};
-use vidcut_core::request::{GradePalette, Page};
-use vidcut_core::stabilize::{Matrix, SAME, inverse};
-use vidcut_core::window_key::{
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::request::{GradePalette, Page};
+use vidcut_plan::place::{ahead, apply};
+use vidcut_project::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
+use vidcut_project::motion::{POLYGON_LEAST, POLYGON_MOST};
+use vidcut_project::stabilize::{Matrix, SAME, inverse};
+use vidcut_project::window_key::{
     CIRCLE_RADIUS, GRADIENT_SOFT_STEP, Outline, PAN_STEP, SOFT_STEP, Shaped, circle_scale,
     circle_size, linear_scale, on_pixels, origin, shaped, traced,
 };
@@ -1088,7 +1088,7 @@ impl Workspace {
             .map(|(index, w)| {
                 let followed = shared.as_deref().and_then(|p| {
                     let clip = of.clip().and_then(|id| p.clip(id));
-                    vidcut_core::render::window_follow_matrix(p, clip, w, playhead)
+                    vidcut_plan::render::window_follow_matrix(p, clip, w, playhead)
                 });
                 let framing =
                     base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));
@@ -1543,7 +1543,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::WindowKind;
+    use vidcut_project::model::WindowKind;
 
     #[test]
     fn the_rotate_handle_of_a_linear_window_follows_its_height() {

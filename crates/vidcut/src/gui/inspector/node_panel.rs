@@ -24,43 +24,43 @@ use egui_phosphor::regular::STOP;
 use egui_phosphor::regular::TRASH;
 use serde_json::Value;
 use serde_json::json;
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::model::AdaptiveMode;
-use vidcut_core::model::ApplyMode;
-use vidcut_core::model::Blur;
-use vidcut_core::model::BlurClipping;
-use vidcut_core::model::BlurFilter;
-use vidcut_core::model::Clip;
-use vidcut_core::model::Composition;
-use vidcut_core::model::EffectKind;
-use vidcut_core::model::EffectValue;
-use vidcut_core::model::FillMethod;
-use vidcut_core::model::FilterMethod;
-use vidcut_core::model::FindModel;
-use vidcut_core::model::JoinStyle;
-use vidcut_core::model::MappingType;
-use vidcut_core::model::Mask;
-use vidcut_core::model::MaskChannel;
-use vidcut_core::model::Merge;
-use vidcut_core::model::MergeEdges;
-use vidcut_core::model::MergeOperator;
-use vidcut_core::model::Node;
-use vidcut_core::model::PaintMode;
-use vidcut_core::model::PathCenter;
-use vidcut_core::model::Pattern;
-use vidcut_core::model::PatternChannel;
-use vidcut_core::model::PatternKind;
-use vidcut_core::model::PivotType;
-use vidcut_core::model::ReferenceTime;
-use vidcut_core::model::ShadingElement;
-use vidcut_core::model::Subject;
-use vidcut_core::model::TextLayout;
-use vidcut_core::model::TextModifier;
-use vidcut_core::model::Tool;
-use vidcut_core::model::Tracker;
-use vidcut_core::model::TrackerMerge;
-use vidcut_core::model::TrackerOperation;
-use vidcut_core::model::WindowMethod;
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::AdaptiveMode;
+use vidcut_project::model::ApplyMode;
+use vidcut_project::model::Blur;
+use vidcut_project::model::BlurClipping;
+use vidcut_project::model::BlurFilter;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Composition;
+use vidcut_project::model::EffectKind;
+use vidcut_project::model::EffectValue;
+use vidcut_project::model::FillMethod;
+use vidcut_project::model::FilterMethod;
+use vidcut_project::model::FindModel;
+use vidcut_project::model::JoinStyle;
+use vidcut_project::model::MappingType;
+use vidcut_project::model::Mask;
+use vidcut_project::model::MaskChannel;
+use vidcut_project::model::Merge;
+use vidcut_project::model::MergeEdges;
+use vidcut_project::model::MergeOperator;
+use vidcut_project::model::Node;
+use vidcut_project::model::PaintMode;
+use vidcut_project::model::PathCenter;
+use vidcut_project::model::Pattern;
+use vidcut_project::model::PatternChannel;
+use vidcut_project::model::PatternKind;
+use vidcut_project::model::PivotType;
+use vidcut_project::model::ReferenceTime;
+use vidcut_project::model::ShadingElement;
+use vidcut_project::model::Subject;
+use vidcut_project::model::TextLayout;
+use vidcut_project::model::TextModifier;
+use vidcut_project::model::Tool;
+use vidcut_project::model::Tracker;
+use vidcut_project::model::TrackerMerge;
+use vidcut_project::model::TrackerOperation;
+use vidcut_project::model::WindowMethod;
 
 use super::controls::{
     Act, Held, Inspector, KeyMark, Look, Naming, Wanted, frame_mark, label, next_key, reset,
@@ -814,7 +814,7 @@ impl Workspace {
             return;
         };
         let mut comp = crate::gui::effects_page::stored_composition(&clip);
-        vidcut_core::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
+        vidcut_project::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
         self.typed_text_plus(&mut comp, &clip.id);
         let picked: Vec<usize> = self
             .effects_page
@@ -834,7 +834,7 @@ impl Workspace {
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
-                let (w, h) = vidcut_core::render::composition_size(&p, &clip);
+                let (w, h) = vidcut_plan::render::composition_size(&p, &clip);
                 [w, h].map(f64::from)
             },
             frame: at,
@@ -939,9 +939,9 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let frames = vidcut_core::composition::Frames::of(&p, clip);
+        let frames = vidcut_project::composition::Frames::of(&p, clip);
         let at = self.page_at();
-        let moving = vidcut_core::ops::motion::takes(clip);
+        let moving = vidcut_edit::ops::motion::takes(clip);
         let running = self.tracks_running();
         let on: Vec<usize> = (0..t.patterns.len())
             .filter(|&k| t.patterns[k].enabled)
@@ -1088,7 +1088,7 @@ impl Workspace {
                 },
                 false,
             );
-            let full = t.patterns.len() >= vidcut_core::model::Tracker::PATTERNS_KEPT;
+            let full = t.patterns.len() >= vidcut_project::model::Tracker::PATTERNS_KEPT;
             ui.horizontal(|ui| {
                 let adds = [("Add Pattern", "add_pattern"), ("Add Point", "add_point")];
                 for (name, put) in adds {

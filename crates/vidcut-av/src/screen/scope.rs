@@ -1,9 +1,9 @@
-use vidcut_core::color_spaces::{
+use vidcut_project::color_spaces::{
     ACES_AP0, ACES_AP1, ACES_WHITE, BT709, BT2020, D65, DCI_WHITE, P3, Xy,
 };
-use vidcut_core::generators::pq_code;
-use vidcut_core::model::TimelineSpace;
-use vidcut_core::preferences::{
+use vidcut_project::generators::pq_code;
+use vidcut_project::model::TimelineSpace;
+use vidcut_project::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
     VectorscopeTone, WaveformMode,
 };

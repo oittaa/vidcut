@@ -16,20 +16,20 @@ use egui::Stroke;
 use egui::Ui;
 use serde_json::Value;
 use serde_json::json;
-use vidcut_core::model::BlendMode;
-use vidcut_core::model::Grade;
-use vidcut_core::model::GradeLink;
-use vidcut_core::model::GradeNode;
-use vidcut_core::model::GradeTool;
-use vidcut_core::model::SharedNode;
-use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::ops::grade_mattes;
-use vidcut_core::ops::grade_mattes::Choices;
-use vidcut_core::request::GradeAdd;
-use vidcut_core::request::GradeMixer;
-use vidcut_core::request::NodeZoom;
-use vidcut_core::shortcuts::Action;
-use vidcut_core::shortcuts::Bindings;
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_edit::ops::grade_mattes;
+use vidcut_edit::ops::grade_mattes::Choices;
+use vidcut_edit::request::GradeAdd;
+use vidcut_edit::request::GradeMixer;
+use vidcut_edit::request::NodeZoom;
+use vidcut_project::model::BlendMode;
+use vidcut_project::model::Grade;
+use vidcut_project::model::GradeLink;
+use vidcut_project::model::GradeNode;
+use vidcut_project::model::GradeTool;
+use vidcut_project::model::SharedNode;
+use vidcut_project::shortcuts::Action;
+use vidcut_project::shortcuts::Bindings;
 
 use super::model::{
     ADD_MENU, ADDS, FieldAct, KEY_PORT, MATTE_NAMES, MATTE_SLOT, MIXER_ADD_MENU, NodeAct, Port,

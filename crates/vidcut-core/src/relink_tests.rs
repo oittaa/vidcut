@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::test_support::{Fixture, media_info};
-use crate::time::Rational;
+use vidcut_project::time::Rational;
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })

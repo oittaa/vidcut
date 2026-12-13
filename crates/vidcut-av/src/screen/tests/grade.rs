@@ -33,13 +33,15 @@ fn rgba32_frame(
 fn render_matte(
     on: &super::super::Offscreen,
     (w, h): (u32, u32),
-    matte: vidcut_core::model::MatteNode,
+    matte: vidcut_project::model::MatteNode,
     matte_frame: Option<crate::ffmpeg::frame::Video>,
     edit_pan_px: f64,
     direct_rgb: bool,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaOutput, Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
+    use vidcut_project::model::{
+        AlphaOutput, Grade, GradeLink, GradeNode, GradeTool, TimelineSpace,
+    };
 
     let mut g = Grade::usual([f64::from(w), f64::from(h)]);
     let timing = matte.timing;
@@ -100,7 +102,7 @@ fn render_matte(
 #[test]
 #[ignore]
 fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
-    use vidcut_core::model::{MatteNode, MatteTransform};
+    use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -142,7 +144,7 @@ fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
 #[test]
 #[ignore]
 fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
-    use vidcut_core::model::{MatteNode, MatteTransform};
+    use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -205,7 +207,7 @@ fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
 #[test]
 #[ignore]
 fn matte_key_fractional_pan_resamples_with_ringing() {
-    use vidcut_core::model::{MatteNode, MatteTransform};
+    use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -285,7 +287,7 @@ fn read_atlas_pixel(gpu: &super::super::Gpu, texture: &wgpu::Texture, x: u32, y:
 #[test]
 #[ignore]
 fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
-    use vidcut_core::model::{Grade, GradeNode, GradeTool, MatteNode, TimelineSpace};
+    use vidcut_project::model::{Grade, GradeNode, GradeTool, MatteNode, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -304,7 +306,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
             [col, 1.0],
         ));
     }
-    let graded = vidcut_core::grade::Graded::tapped(&g).unwrap();
+    let graded = vidcut_project::grade::Graded::tapped(&g).unwrap();
     let own = super::super::blur::Texture::new(&on.gpu, (w, h));
     let scratch = [
         super::super::blur::Texture::new(&on.gpu, (w, h)),
@@ -314,7 +316,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let mut blurred = super::super::blur::Blurred::default();
     blurred.sized(&on.gpu, (w, h), (w, h), 1, &Default::default());
-    let timing = vidcut_core::model::MatteTiming::default();
+    let timing = vidcut_project::model::MatteTiming::default();
     let mk = |c: [f32; 4]| {
         Arc::new(crate::player::Picture::new(
             rgba32_frame(w, h, move |_, _| c),
@@ -339,8 +341,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     ];
     let atlas = super::super::Wide::new(&on.gpu, (w * 4, h), TimelineSpace::Sdr);
     let places = [(0, 0), (w, 0), (w * 2, 0), (w * 3, 0)];
-    let back = vidcut_core::place::frame_back((f64::from(w), f64::from(h)));
-    let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+    let back = vidcut_plan::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     let mut enc = on.gpu.device.create_command_encoder(&Default::default());
     blurred.mattes(&on.gpu, 0, &mattes, &mut enc);
     let room = (&scratch, &mut worked, blurred.layer_mattes(0));
@@ -384,7 +386,9 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
 #[test]
 #[ignore]
 fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
-    use vidcut_core::model::{Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace};
+    use vidcut_project::model::{
+        Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace,
+    };
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -450,11 +454,11 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
 fn run_cst_gpu(
     gpu: &super::super::Gpu,
     pixels: &[[f32; 4]],
-    alpha: vidcut_core::model::AlphaMode,
-    item: vidcut_core::render::Placed,
+    alpha: vidcut_project::model::AlphaMode,
+    item: vidcut_plan::render::Placed,
 ) -> Vec<[f32; 4]> {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let tile = 4usize;
     let w = (pixels.len() * tile) as u32;
@@ -502,12 +506,12 @@ fn run_cst_gpu(
 }
 
 fn cst_effect_item(
-    t: vidcut_core::model::ColorSpaceTransform,
+    t: vidcut_project::model::ColorSpaceTransform,
     use_alpha: bool,
-) -> vidcut_core::render::Placed {
+) -> vidcut_plan::render::Placed {
     let mut item = placed_with_grade(None);
-    let mut e = vidcut_core::model::EffectType::ColorSpaceTransform.made();
-    e.kind = vidcut_core::model::EffectKind::ColorSpaceTransform(t);
+    let mut e = vidcut_project::model::EffectType::ColorSpaceTransform.made();
+    e.kind = vidcut_project::model::EffectKind::ColorSpaceTransform(t);
     e.use_alpha = use_alpha;
     item.picture.effects.push(e);
     item
@@ -515,14 +519,14 @@ fn cst_effect_item(
 
 fn run_cst_gray(
     gpu: &super::super::Gpu,
-    t: vidcut_core::model::ColorSpaceTransform,
+    t: vidcut_project::model::ColorSpaceTransform,
     vals: &[f32],
 ) -> Vec<f32> {
     let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
     run_cst_gpu(
         gpu,
         &pixels,
-        vidcut_core::model::AlphaMode::Straight,
+        vidcut_project::model::AlphaMode::Straight,
         cst_effect_item(t, true),
     )
     .into_iter()
@@ -539,7 +543,7 @@ fn assert_close_slice(got: &[f32], want: &[f32], tag: &str) {
 #[test]
 #[ignore]
 fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
-    use vidcut_core::model::{ColorSpaceTransform, TransformGamma as G, TransformToneMapping};
+    use vidcut_project::model::{ColorSpaceTransform, TransformGamma as G, TransformToneMapping};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -593,7 +597,7 @@ fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
 #[test]
 #[ignore]
 fn gpu_cst_dci_decode_and_clip() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
     };
 
@@ -679,7 +683,7 @@ fn gpu_cst_dci_decode_and_clip() {
 #[test]
 #[ignore]
 fn gpu_cst_both_ootf_matches_forward_only() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
     };
 
@@ -706,7 +710,7 @@ fn gpu_cst_both_ootf_matches_forward_only() {
 #[test]
 #[ignore]
 fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         AlphaMode, ColorSpaceTransform, Composition, EffectKind, Node, Tool, TransformGamma as G,
         TransformToneMapping as TM,
     };
@@ -781,10 +785,10 @@ fn render_qualifier_key(
     gpu: &super::super::Gpu,
     (w, h): (u32, u32),
     src: crate::ffmpeg::frame::Video,
-    q: vidcut_core::model::Qualifier,
+    q: vidcut_project::model::Qualifier,
 ) -> crate::ffmpeg::frame::Video {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{AlphaOutput, Grade, GradeLink, TimelineSpace};
+    use vidcut_project::model::{AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let mut g = Grade::usual([f64::from(w), f64::from(h)]);
     g.nodes[0].qualifier = q;
@@ -817,7 +821,7 @@ fn render_qualifier_key(
 #[test]
 #[ignore]
 fn gpu_qualifier_hard_rgb_edges_match_f32_threshold_and_complement() {
-    use vidcut_core::model::{Qualifier, QualifierMode};
+    use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -861,7 +865,7 @@ fn gpu_qualifier_hard_rgb_edges_match_f32_threshold_and_complement() {
 #[test]
 #[ignore]
 fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
-    use vidcut_core::model::{Qualifier, QualifierMode};
+    use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -907,7 +911,7 @@ fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
 #[test]
 #[ignore]
 fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
-    use vidcut_core::model::{Qualifier, QualifierMode};
+    use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -969,7 +973,7 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
 #[test]
 #[ignore]
 fn gpu_qualifier_clean_black_and_white_post_phi_and_order() {
-    use vidcut_core::model::{Qualifier, QualifierMode};
+    use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1022,7 +1026,7 @@ fn gpu_qualifier_clean_black_and_white_post_phi_and_order() {
 #[test]
 #[ignore]
 fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
-    use vidcut_core::model::{Qualifier, QualifierMode};
+    use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1086,7 +1090,7 @@ fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
 #[test]
 #[ignore]
 fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
-    use vidcut_core::model::{MorphMode, Qualifier, QualifierMode};
+    use vidcut_project::model::{MorphMode, Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1172,10 +1176,10 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
 fn run_grade_strip(
     on: &super::super::Offscreen,
     pixels: &[[f32; 4]],
-    grade: vidcut_core::model::Grade,
+    grade: vidcut_project::model::Grade,
 ) -> Vec<[f32; 4]> {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     let w = pixels.len() as u32;
     let h = 2;
@@ -1239,7 +1243,7 @@ fn bin_curve_histogram_bins_rgb_luma_hue_and_sat() {
 #[test]
 #[ignore]
 fn gpu_soft_clip_hdr_passthrough_hermite_and_channel_independence() {
-    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+    use vidcut_project::model::{Grade, GradeTool, SoftClip};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1292,7 +1296,7 @@ fn gpu_soft_clip_hdr_passthrough_hermite_and_channel_independence() {
 #[test]
 #[ignore]
 fn gpu_editable_splines_and_post_primaries_soft_clip() {
-    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+    use vidcut_project::model::{Grade, GradeTool, SoftClip};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1327,7 +1331,7 @@ fn gpu_editable_splines_and_post_primaries_soft_clip() {
 #[test]
 #[ignore]
 fn gpu_curve_histogram_taps_node_input_and_output() {
-    use vidcut_core::model::{Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
+    use vidcut_project::model::{Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -1397,7 +1401,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
 #[test]
 #[ignore]
 fn gpu_color_node_effect_runs_before_primaries_and_blends_once_with_key() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         ColorSpaceTransform, Effect, EffectKind, EffectType, Grade, GradeTool, KeyOutput,
         TransformGamma,
     };
@@ -1428,7 +1432,7 @@ fn gpu_color_node_effect_runs_before_primaries_and_blends_once_with_key() {
 #[test]
 #[ignore]
 fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         ColorSpaceTransform, Effect, EffectKind, EffectType, GaussianBlur, Grade, GradeTool,
         TimelineSpace, TransformGamma,
     };
@@ -1462,7 +1466,7 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
         }),
         ..EffectType::GaussianBlur.made()
     });
-    let graded = vidcut_core::grade::Graded::tapped(&g).unwrap();
+    let graded = vidcut_project::grade::Graded::tapped(&g).unwrap();
     let own = super::super::blur::Texture::new(&on.gpu, (w, h));
     let src = rgba32_frame(w, h, |x, _| {
         let v = if x < w / 2 { 0.0 } else { 1.0 };
@@ -1492,8 +1496,8 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
     let mut worked = super::super::blur::Worked::default();
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let atlas = super::super::Wide::new(&on.gpu, (w, h), TimelineSpace::Sdr);
-    let back = vidcut_core::place::frame_back((f64::from(w), f64::from(h)));
-    let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+    let back = vidcut_plan::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     super::super::blur::tapped_into(
         &on.gpu,
         &own,
@@ -1517,7 +1521,7 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
 #[test]
 #[ignore]
 fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         ColorSpaceTransform, Effect, EffectKind, EffectType, Grade, TimelineSpace, TransformGamma,
         TransformSpace,
     };
@@ -1585,7 +1589,9 @@ fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
 #[ignore]
 fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
     use crate::ffmpeg::format::Pixel;
-    use vidcut_core::model::{Effect, EffectKind, EffectType, GaussianBlur, Grade, TimelineSpace};
+    use vidcut_project::model::{
+        Effect, EffectKind, EffectType, GaussianBlur, Grade, TimelineSpace,
+    };
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -1636,7 +1642,7 @@ fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
 fn float_pipeline_preserves_f32_precision_through_composite_blend() {
     use crate::ffmpeg::format::Pixel;
     use crate::player::Over;
-    use vidcut_core::model::{CompositeMode, TimelineSpace};
+    use vidcut_project::model::{CompositeMode, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = super::super::offscreen() else {
@@ -1657,7 +1663,7 @@ fn float_pipeline_preserves_f32_precision_through_composite_blend() {
     ));
     let base = Arc::new(bg.with_over(vec![Over {
         picture: fg,
-        weight: vidcut_core::render::WHOLE,
+        weight: vidcut_plan::render::WHOLE,
     }]));
     let mut top = placed_with_grade(None);
     top.picture.composite_mode = Some(CompositeMode::Add);

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
-use vidcut_core::model::{ClipFilter, RenderJob, RenderRange, RenderStatus, TrackKind};
-use vidcut_core::request::ViewerMode;
-use vidcut_core::time::{RangeEnd, TimeSpec};
+use vidcut_edit::request::ViewerMode;
+use vidcut_project::model::{ClipFilter, RenderJob, RenderRange, RenderStatus, TrackKind};
+use vidcut_project::time::{RangeEnd, TimeSpec};
 
 use super::export::{
     self, Ask, Picked, PresetTransfer, Render, SavePreset, Tab, Update, audio_tab, file_tab,
@@ -400,8 +400,8 @@ impl Workspace {
                     ui.label(
                         RichText::new(format!(
                             "Low Disk Space: Need {}, {} Free",
-                            vidcut_core::export::format_file_size(needed),
-                            vidcut_core::export::format_file_size(free),
+                            vidcut_project::export::format_file_size(needed),
+                            vidcut_project::export::format_file_size(free),
                         ))
                         .color(ui.visuals().warn_fg_color),
                     );
@@ -409,7 +409,7 @@ impl Workspace {
                 ui.horizontal(|ui| {
                     ui.label(dim("Estimated File Size"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(vidcut_core::export::format_file_size(estimated));
+                        ui.label(vidcut_project::export::format_file_size(estimated));
                     });
                 });
                 super::dialog::footer(ui, |ui| {
@@ -435,12 +435,12 @@ impl Workspace {
             .project()
             .map_or((1920, 1080), |p| (p.width(), p.height()));
         let audio = self.project().map_or_else(
-            || (48_000, vec![vidcut_core::model::Bus::first()]),
+            || (48_000, vec![vidcut_project::model::Bus::first()]),
             |p| (p.settings.sample_rate, p.buses().into_owned()),
         );
         let has_nested_subtitles = self
             .project()
-            .is_some_and(|p| !vidcut_core::ops::nested::nested_subtitles(p).is_empty());
+            .is_some_and(|p| !vidcut_edit::ops::nested::nested_subtitles(p).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
                 .iter()
@@ -640,7 +640,7 @@ impl Workspace {
             return Err(RENDERING.into());
         }
         let opened = p.open_id() == Some(job.timeline.as_str());
-        let source = vidcut_core::ops::render::source(p, &job).map_err(|e| e.message)?;
+        let source = vidcut_edit::ops::render::source(p, &job).map_err(|e| e.message)?;
         let name = (job.export.preset.as_deref())
             .unwrap_or(crate::export::usual_preset(&job.export))
             .to_string();
@@ -936,7 +936,7 @@ impl Workspace {
                 if matches!(qj.status, Some(RenderStatus::Completed { .. })) {
                     continue;
                 }
-                let src = vidcut_core::ops::render::source(&p, qj).ok();
+                let src = vidcut_edit::ops::render::source(&p, qj).ok();
                 let tp = src.as_ref().unwrap_or(&p);
                 let name = qj
                     .export
@@ -1004,8 +1004,8 @@ impl Workspace {
                     ui.label(
                         RichText::new(format!(
                             "Low Disk Space: Need {}, {} Free",
-                            vidcut_core::export::format_file_size(needed),
-                            vidcut_core::export::format_file_size(free),
+                            vidcut_project::export::format_file_size(needed),
+                            vidcut_project::export::format_file_size(free),
                         ))
                         .color(ui.visuals().warn_fg_color),
                     );
@@ -1460,7 +1460,7 @@ impl Workspace {
         let t = p.timelines.iter().find(|t| t.id == j.timeline);
         let f = t
             .and_then(|t| t.own)
-            .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
+            .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
         let name = (j.export.preset.as_deref()).unwrap_or(crate::export::usual_preset(&j.export));
         let preset = (self.export.presets.iter())
             .find(|p| p.name == name)
@@ -1468,7 +1468,7 @@ impl Workspace {
         let Some(mut settings) = j.export.settings.clone().or(preset) else {
             return Vec::new();
         };
-        if vidcut_core::export::apply_overrides(&mut settings, &j.export.set).is_err() {
+        if vidcut_project::export::apply_overrides(&mut settings, &j.export.set).is_err() {
             return Vec::new();
         }
         if j.export.audio_only {
@@ -1492,9 +1492,9 @@ impl Workspace {
             None => 0,
         };
         let buses = (t.and_then(|t| t.buses.clone()))
-            .unwrap_or_else(|| vec![vidcut_core::model::Bus::first()]);
-        let channels = |o: &vidcut_core::export::OutputTrack| {
-            let bus = vidcut_core::model::Bus::position(&buses, &o.bus).map(|i| &buses[i]);
+            .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
+        let channels = |o: &vidcut_project::export::OutputTrack| {
+            let bus = vidcut_project::model::Bus::position(&buses, &o.bus).map(|i| &buses[i]);
             let all = bus.map_or(0, |b| b.format.channels());
             o.channels.map_or(all, usize::from).to_string()
         };
@@ -1515,7 +1515,7 @@ impl Workspace {
             video,
             format!(
                 "{audio}, {}",
-                vidcut_core::time::format_timecode(length, f.fps, 0, f.counts_drop_frame())
+                vidcut_project::time::format_timecode(length, f.fps, 0, f.counts_drop_frame())
             ),
         ]
     }
@@ -1887,8 +1887,8 @@ fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
 }
 
 fn estimate_settings_bytes(
-    p: &vidcut_core::Project,
-    settings: &vidcut_core::export::ExportSettings,
+    p: &vidcut_project::Project,
+    settings: &vidcut_project::export::ExportSettings,
     frames: i64,
 ) -> u64 {
     let buses = p.buses();
@@ -1898,7 +1898,7 @@ fn estimate_settings_bytes(
             .iter()
             .map(|t| {
                 t.channels.unwrap_or_else(|| {
-                    vidcut_core::model::Bus::position(&buses, &t.bus)
+                    vidcut_project::model::Bus::position(&buses, &t.bus)
                         .and_then(|i| u16::try_from(buses[i].format.channels()).ok())
                         .unwrap_or(2)
                 })
@@ -1906,7 +1906,7 @@ fn estimate_settings_bytes(
             .collect(),
         None => Vec::new(),
     };
-    vidcut_core::export::estimated_size_bytes(
+    vidcut_project::export::estimated_size_bytes(
         settings,
         (p.width(), p.height()),
         p.fps(),

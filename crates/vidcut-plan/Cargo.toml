@@ -1,0 +1,20 @@
+[package]
+name = "vidcut-plan"
+description = "vidcut drawing plan: the pictures and sounds of a time range"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vidcut-project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,9 +1,9 @@
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec2};
 use serde_json::{Map, Value, json};
-use vidcut_core::automation::Param;
-use vidcut_core::fader::{FADER, PAN};
-use vidcut_core::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
-use vidcut_core::model::{DialogueLeveler, Project, TrackView};
+use vidcut_project::automation::Param;
+use vidcut_project::fader::{FADER, PAN};
+use vidcut_project::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
+use vidcut_project::model::{DialogueLeveler, Project, TrackView};
 
 use super::dialog;
 use super::inspector::{group, label as row_label, reset as reset_arrow, switched_group};
@@ -466,7 +466,7 @@ impl Workspace {
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
-        vidcut_core::leveler::on_track(t.format).map_err(|e| e.message)?;
+        vidcut_project::leveler::on_track(t.format).map_err(|e| e.message)?;
         self.track_leveler.open = Some(id.to_string());
         self.track_leveler.gain = None;
         Ok(())
@@ -539,7 +539,7 @@ impl Workspace {
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| vidcut_core::ops::automation::value_at(t.head, param, now))
+                .then(|| vidcut_edit::ops::automation::value_at(t.head, param, now))
         };
         let auto = TrackAuto {
             fader: auto_at(Param::Fader),
@@ -746,7 +746,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Track, TrackFormat, TrackKind, Tracks};
+    use vidcut_project::model::{Track, TrackFormat, TrackKind, Tracks};
 
     #[test]
     fn track_leveler_shown_defaults_to_off_with_switched_on_values() {

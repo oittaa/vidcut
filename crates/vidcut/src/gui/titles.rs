@@ -1,13 +1,13 @@
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
-use vidcut_core::effect_keys::Keyed;
-use vidcut_core::keyframes::{PictureValue, ease_of, eases};
-use vidcut_core::looks::{LookKind, Styled, TitleLook};
-use vidcut_core::model::{
+use vidcut_edit::request::{KeyParam, Page};
+use vidcut_project::effect_keys::Keyed;
+use vidcut_project::keyframes::{PictureValue, ease_of, eases};
+use vidcut_project::looks::{LookKind, Styled, TitleLook};
+use vidcut_project::model::{
     Clip, Ease, EffectValue, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor, TitleCase,
     TitleKind, TitleLine, TitlePart,
 };
-use vidcut_core::request::{KeyParam, Page};
 
 use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
@@ -261,7 +261,7 @@ fn unstyled(text: &str, (a, b): (usize, usize)) -> String {
     } else {
         (byte_at(text, a), byte_at(text, b))
     };
-    let middle = vidcut_core::rich::escape(&vidcut_core::rich::plain(&text[a..b]));
+    let middle = vidcut_project::rich::escape(&vidcut_project::rich::plain(&text[a..b]));
     format!("{}{middle}{}", &text[..a], &text[b..])
 }
 
@@ -380,7 +380,7 @@ fn title_of(d: &TitleDialog, stored: &Title) -> Result<Title, String> {
         upper: (lines && apart).then_some(upper),
         keys: stored.keys.clone(),
     };
-    vidcut_core::ops::titles::checked(&title).map_err(|e| e.message)
+    vidcut_edit::ops::titles::checked(&title).map_err(|e| e.message)
 }
 
 fn anchor_row(ui: &mut egui::Ui, f: &mut LineFields, usual: TitleAnchor) -> bool {
@@ -914,7 +914,7 @@ impl Workspace {
             }
             swatch(ui, &mut d.word_color, [255, 215, 0]);
             if ui.button("Color").clicked()
-                && let Some(c) = vidcut_core::subtitles::color(&d.word_color)
+                && let Some(c) = vidcut_project::subtitles::color(&d.word_color)
             {
                 changed |= wrap(&mut d, format!("<font color=\"{c}\">"), "</font>");
             }
@@ -932,7 +932,7 @@ impl Workspace {
             font_list(ui, "title-word-font", &mut face, &fonts);
             d.word_font = face;
             if ui.button("Font").clicked() && !d.word_font.trim().is_empty() {
-                let f = vidcut_core::rich::escape(d.word_font.trim()).replace('"', "");
+                let f = vidcut_project::rich::escape(d.word_font.trim()).replace('"', "");
                 changed |= wrap(&mut d, format!("<font face=\"{f}\">"), "</font>");
             }
             if ui.button("Plain").clicked() {

@@ -1,6 +1,6 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{
+use vidcut_project::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat, TrackView,
 };
 
@@ -111,7 +111,7 @@ fn bus_in_use(p: &Project, id: &str) -> bool {
     if p.compound_path.is_empty()
         && p.tracks
             .iter()
-            .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio)
+            .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio)
             .any(|t| {
                 t.outputs.iter().any(|o| o == id)
                     || t.sends.iter().any(|s| s.targets(id))
@@ -186,7 +186,7 @@ fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFo
 }
 
 fn color_cell(ui: &mut egui::Ui, b: &Bus) -> (Option<String>, bool) {
-    let shown = vidcut_core::ops::bus_color(b);
+    let shown = vidcut_edit::ops::bus_color(b);
     let title = theme::color_title(shown);
     let rgb = theme::clip_color(shown).unwrap_or(theme::colors().accent);
     let mut picked = None;
@@ -210,14 +210,14 @@ impl Workspace {
     pub(super) fn monitor_menu(
         &self,
         ui: &mut egui::Ui,
-        p: &vidcut_core::model::Project,
+        p: &vidcut_project::model::Project,
     ) -> egui::Response {
         let buses = p.buses();
         let mon_track = p.monitor_track();
         let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
             p.tracks
                 .iter()
-                .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio && t.monitor)
+                .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio && t.monitor)
                 .collect()
         } else {
             Vec::new()
@@ -540,34 +540,34 @@ mod tests {
 
     #[test]
     fn bus_in_use_checks_outputs_sends_sidechain_and_monitor() {
-        let mut p = Project::new(vidcut_core::model::Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        let mut p = Project::new(vidcut_project::model::Settings::default());
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
-            p.tracks.push(vidcut_core::model::Track::new(
+            p.tracks.push(vidcut_project::model::Track::new(
                 "A1",
-                vidcut_core::model::TrackKind::Audio,
+                vidcut_project::model::TrackKind::Audio,
             ));
         }
-        let b2 = vidcut_core::ops::buses::add(&mut p, None, Some("Music"), None).unwrap();
-        let b3 = vidcut_core::ops::buses::add(&mut p, None, Some("FX"), None).unwrap();
-        let b4 = vidcut_core::ops::buses::add(&mut p, None, Some("Cue"), None).unwrap();
+        let b2 = vidcut_edit::ops::buses::add(&mut p, None, Some("Music"), None).unwrap();
+        let b3 = vidcut_edit::ops::buses::add(&mut p, None, Some("FX"), None).unwrap();
+        let b4 = vidcut_edit::ops::buses::add(&mut p, None, Some("Cue"), None).unwrap();
         assert!(!bus_in_use(&p, &b2));
         assert!(!bus_in_use(&p, &b3));
         assert!(!bus_in_use(&p, &b4));
 
-        vidcut_core::ops::buses::add_send(
+        vidcut_edit::ops::buses::add_send(
             &mut p,
             "A1",
             std::slice::from_ref(&b2),
-            &vidcut_core::ops::buses::SendProps::default(),
+            &vidcut_edit::ops::buses::SendProps::default(),
         )
         .unwrap();
         assert!(bus_in_use(&p, &b2));
 
-        vidcut_core::ops::buses::set(
+        vidcut_edit::ops::buses::set(
             &mut p,
             &b2,
-            &vidcut_core::ops::buses::BusProps {
+            &vidcut_edit::ops::buses::BusProps {
                 outputs: Some(vec![b3.clone()]),
                 ..Default::default()
             },

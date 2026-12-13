@@ -1,7 +1,9 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView};
-use vidcut_core::ops::buses::send_count;
+use vidcut_edit::ops::buses::send_count;
+use vidcut_project::model::{
+    Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView,
+};
 
 use super::dialog;
 use super::theme;
@@ -70,7 +72,7 @@ pub(super) fn can_assign_bus_output(buses: &[Bus], from_id: &str, to_id: &str) -
     }
     let mut next = buses.to_vec();
     next[i].outputs = toggled_outputs(&next[i].outputs, to_id, true);
-    vidcut_core::ops::buses::order(&next).is_some()
+    vidcut_edit::ops::buses::order(&next).is_some()
 }
 
 pub(super) fn can_assign_bus_send(buses: &[Bus], from_id: &str, to_id: &str) -> bool {
@@ -91,7 +93,7 @@ pub(super) fn can_assign_bus_send(buses: &[Bus], from_id: &str, to_id: &str) -> 
     }
     let mut next = buses.to_vec();
     next[i].sends.push(BusSend::new(to_id));
-    vidcut_core::ops::buses::order(&next).is_some()
+    vidcut_edit::ops::buses::order(&next).is_some()
 }
 
 pub(super) fn can_assign_track(t: TrackView<'_>, bus: &str, mode: AssignMode) -> bool {
@@ -355,7 +357,7 @@ impl Workspace {
                             for b in &buses {
                                 let id = b.id();
                                 ui.horizontal(|ui| {
-                                    let shown = vidcut_core::ops::bus_color(b);
+                                    let shown = vidcut_edit::ops::bus_color(b);
                                     let rgb =
                                         theme::clip_color(shown).unwrap_or(theme::colors().accent);
                                     let (dot, _) = ui.allocate_exact_size(
@@ -590,28 +592,28 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, Track, TrackFormat, TrackKind};
+    use vidcut_project::model::{Settings, Track, TrackFormat, TrackKind};
 
     fn project_with_buses() -> Project {
         let mut p = Project::new(Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
         p.tracks.push(Track::new("A2", TrackKind::Audio));
-        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music"), None)
+        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music"), None)
             .unwrap();
-        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX"), None).unwrap();
+        vidcut_edit::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX"), None).unwrap();
         p
     }
 
     #[test]
     fn bus_assign_prevents_cycles_and_send_output_overlap() {
         let mut p = project_with_buses();
-        vidcut_core::ops::buses::set(
+        vidcut_edit::ops::buses::set(
             &mut p,
             "B2",
-            &vidcut_core::ops::buses::BusProps {
+            &vidcut_edit::ops::buses::BusProps {
                 outputs: Some(vec!["B1".into()]),
                 ..Default::default()
             },
@@ -623,7 +625,7 @@ mod tests {
         assert!(can_assign_bus_output(&buses, "B3", "B2"));
         assert!(can_assign_bus_output(&buses, "B2", "B1"));
 
-        vidcut_core::ops::buses::add_send(&mut p, "A1", &["B3".into()], &Default::default())
+        vidcut_edit::ops::buses::add_send(&mut p, "A1", &["B3".into()], &Default::default())
             .unwrap();
         let a1 = p.track("A1").unwrap();
         assert!(!can_assign_track(a1, "B3", AssignMode::Out));
@@ -639,7 +641,7 @@ mod tests {
     #[test]
     fn assign_all_and_unassign_all_emit_valid_non_cyclic_batches() {
         let mut p = project_with_buses();
-        vidcut_core::ops::buses::add_send(&mut p, "A1", &["B2".into()], &Default::default())
+        vidcut_edit::ops::buses::add_send(&mut p, "A1", &["B2".into()], &Default::default())
             .unwrap();
         let out_cmds = assign_all_commands(&p, "B2", AssignMode::Out, true);
         assert_eq!(

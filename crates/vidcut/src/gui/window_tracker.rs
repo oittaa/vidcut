@@ -1,12 +1,12 @@
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
-use vidcut_core::model::{Grade, WindowFind, WindowShape};
-use vidcut_core::ops::grade::GradeOf;
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_project::model::{Grade, WindowFind, WindowShape};
 
 use super::tracker_graph::{Boxed, COLORS};
 use super::workspace::Workspace;
-use vidcut_core::shortcuts::Action;
+use vidcut_project::shortcuts::Action;
 
 const WINDOW_TRACK: &str = "window_track";
 const FINDS: [&str; 5] = ["Pan", "Tilt", "Zoom", "Rotate", "Perspective 3D"];

@@ -9,10 +9,11 @@ use eframe::egui::{self, Event, Modifiers, vec2};
 use serde_json::{Value, json};
 use vidcut::live::{self, Handle, Origin};
 use vidcut::system;
-use vidcut_core::layouts::{self, LayoutPreset};
-use vidcut_core::model::{Clip, ClipAudio, Project, Track, TrackKind};
-use vidcut_core::request::Page;
-use vidcut_core::{Envelope, Store};
+use vidcut_core::Store;
+use vidcut_edit::Envelope;
+use vidcut_edit::layouts::{self, LayoutPreset};
+use vidcut_edit::request::Page;
+use vidcut_project::model::{Clip, ClipAudio, Project, Track, TrackKind};
 
 #[path = "gui_speed/edits.rs"]
 mod edits;
@@ -153,10 +154,10 @@ impl live::Renderer for NoWindow {
         done(None);
     }
     fn capture_viewer(&self, done: live::Capture) {
-        done(Err(vidcut_core::Error::internal("no window")));
+        done(Err(vidcut_project::Error::internal("no window")));
     }
     fn capture_window(&self, done: live::Capture) {
-        done(Err(vidcut_core::Error::internal("no window")));
+        done(Err(vidcut_project::Error::internal("no window")));
     }
     fn window(&self, _: live::WindowChange) {}
     fn quit(&self) {}

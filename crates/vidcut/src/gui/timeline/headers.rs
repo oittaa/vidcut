@@ -13,18 +13,18 @@ use eframe::egui::pos2;
 use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
-use vidcut_core::automation::Param;
-use vidcut_core::model::ADAPTIVE_MOST;
-use vidcut_core::model::Clip;
-use vidcut_core::model::MAIN;
-use vidcut_core::model::Project;
-use vidcut_core::model::TrackFormat;
-use vidcut_core::model::TrackKind;
-use vidcut_core::model::TrackView;
-use vidcut_core::ops;
-use vidcut_core::request::EditTool;
-use vidcut_core::request::Page;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops;
+use vidcut_edit::request::EditTool;
+use vidcut_edit::request::Page;
+use vidcut_project::automation::Param;
+use vidcut_project::model::ADAPTIVE_MOST;
+use vidcut_project::model::Clip;
+use vidcut_project::model::MAIN;
+use vidcut_project::model::Project;
+use vidcut_project::model::TrackFormat;
+use vidcut_project::model::TrackKind;
+use vidcut_project::model::TrackView;
+use vidcut_project::shortcuts::Action;
 
 use super::edit_points::ZOOM;
 use super::geometry;
@@ -48,9 +48,9 @@ impl Workspace {
             .unwrap_or_default();
         let row = crate::gui::row::Row {
             left: match page {
-                vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
-                vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
-                vidcut_core::request::Page::Audio if p.automation_on() => &[
+                vidcut_edit::request::Page::Export => &[T::Title, T::Render, T::Clips],
+                vidcut_edit::request::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_edit::request::Page::Audio if p.automation_on() => &[
                     T::Title,
                     T::Monitor,
                     T::BusAssign,
@@ -59,10 +59,10 @@ impl Workspace {
                     T::Pencil,
                     T::Recording,
                 ],
-                vidcut_core::request::Page::Audio => {
+                vidcut_edit::request::Page::Audio => {
                     &[T::Title, T::Monitor, T::BusAssign, T::Automation]
                 }
-                vidcut_core::request::Page::Edit => &[
+                vidcut_edit::request::Page::Edit => &[
                     T::ViewOptions,
                     T::Title,
                     T::Insert,
@@ -318,7 +318,7 @@ impl Workspace {
                 )
             });
         }
-        if self.snap.viewer != vidcut_core::request::ViewerMode::SourceClip {
+        if self.snap.viewer != vidcut_edit::request::ViewerMode::SourceClip {
             return None;
         }
         let m = p.media(self.snap.source_media.as_deref()?)?;
@@ -754,7 +754,7 @@ impl Workspace {
         speech: bool,
     ) {
         let selected = self.snap.selection.clips.clone();
-        let with = |want: fn(&vidcut_core::model::Clip) -> bool| {
+        let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
             selected.iter().any(|id| p.clip(id).is_some_and(want))
         };
         if speech {
@@ -826,7 +826,7 @@ impl Workspace {
             self.add_subtitle(ui.ctx(), None);
             ui.close();
         }
-        let shown = vidcut_core::ops::subtitles::shown(p)
+        let shown = vidcut_edit::ops::subtitles::shown(p)
             .ok()
             .map(|i| &p.subtitles[i])
             .filter(|t| !t.cues.is_empty());
@@ -844,7 +844,7 @@ impl Workspace {
         if shown.is_none() {
             crate::gui::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
-        let sound = vidcut_core::ops::linked::sounds(p, &selected)
+        let sound = vidcut_edit::ops::linked::sounds(p, &selected)
             .iter()
             .any(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         if ui

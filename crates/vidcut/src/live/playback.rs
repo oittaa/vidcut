@@ -9,20 +9,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_av::burn::FontSet;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Response;
-use vidcut_core::Result;
-use vidcut_core::disk_cache;
-use vidcut_core::disk_cache::Kind;
 use vidcut_core::editor::Env;
-use vidcut_core::model::Title;
-use vidcut_core::ops::ClipSpans;
-use vidcut_core::render;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render::ducking::Unmeasured;
-use vidcut_core::request::ViewerMode;
-use vidcut_core::sources::Sources;
+use vidcut_edit::Response;
+use vidcut_edit::ops::ClipSpans;
+use vidcut_edit::request::ViewerMode;
+use vidcut_plan::render;
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::disk_cache;
+use vidcut_project::disk_cache::Kind;
+use vidcut_project::model::Title;
+use vidcut_project::sources::Sources;
 
 use super::helpers::*;
 use super::player::skipped_to;
@@ -88,8 +88,8 @@ impl Live {
 
     pub(super) fn remember_recent(&self, path: &Path) {
         let file = paths::state_dir().join("recent.json");
-        let canonical = vidcut_core::dirs::canonical(path).unwrap_or(path.to_path_buf());
-        let held = vidcut_core::temp::lock(&file);
+        let canonical = vidcut_project::dirs::canonical(path).unwrap_or(path.to_path_buf());
+        let held = vidcut_project::temp::lock(&file);
         let mut recent: Vec<PathBuf> = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -98,7 +98,7 @@ impl Live {
         recent.insert(0, canonical);
         recent.truncate(10);
         if held.is_ok() {
-            let _ = vidcut_core::temp::write(&file, json!(recent).to_string().as_bytes());
+            let _ = vidcut_project::temp::write(&file, json!(recent).to_string().as_bytes());
         }
         crate::render_caches::remember(path);
     }
@@ -162,7 +162,7 @@ impl Live {
         };
         let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let prev_colors = self.project_snap.as_ref().map(|s| s.colors);
-        let colors = vidcut_core::render::timeline_colors(&project);
+        let colors = vidcut_plan::render::timeline_colors(&project);
         self.history_preview = None;
         self.preview_wanted = None;
         self.project_snap = Some(ProjectSnap {
@@ -291,7 +291,7 @@ impl Live {
         }
     }
 
-    pub(super) fn forget_removed(&mut self, media: &[vidcut_core::model::Media]) {
+    pub(super) fn forget_removed(&mut self, media: &[vidcut_project::model::Media]) {
         let ids: HashSet<&str> = media.iter().map(|m| m.id.as_str()).collect();
         let stays = |id: &String| ids.contains(id.as_str());
         if !self.thumbs.iter().all(stays) {
@@ -441,7 +441,9 @@ impl Live {
                 p.tracks
                     .iter()
                     .rev()
-                    .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
+                    .filter(|t| {
+                        t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
+                    })
                     .find_map(|t| {
                         t.clip_at(at)
                             .map(|i| (t.clips[i].end() - t.clips[i].start).max(0))
@@ -457,7 +459,7 @@ impl Live {
                     .source_compound
                     .as_ref()
                     .and_then(|k| p.pooled_compound(k))
-                    .map(|k| vidcut_core::nesting::length(p, k)))
+                    .map(|k| vidcut_project::nesting::length(p, k)))
                 .or(self
                     .source_loaded_timeline
                     .as_deref()
@@ -478,10 +480,10 @@ impl Live {
         };
         let p = open.project();
         let mut q = p.clone();
-        if vidcut_core::ops::remove_parts(&mut q, parts).is_err() {
+        if vidcut_edit::ops::remove_parts(&mut q, parts).is_err() {
             return false;
         }
-        let skips = vidcut_core::ops::removed_time(parts);
+        let skips = vidcut_edit::ops::removed_time(parts);
         let at = skipped_to(&skips, self.player.position(TIMELINE));
         self.audition(Some(Audition {
             timeline: Box::new(q),
@@ -563,22 +565,22 @@ impl Live {
     }
 
     pub(super) fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
-        if !vidcut_core::render::ducking::any(plan) {
+        if !vidcut_plan::render::ducking::any(plan) {
             trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
         let mut active = HashSet::new();
         let held = &mut self.duck_kept;
-        let mut kept = |m: &vidcut_core::model::Media,
+        let mut kept = |m: &vidcut_project::model::Media,
                         stream: u32,
-                        detect: vidcut_core::model::DuckDetect|
-         -> Result<Option<vidcut_core::render::ducking::Measured>> {
+                        detect: vidcut_project::model::DuckDetect|
+         -> Result<Option<vidcut_plan::render::ducking::Measured>> {
             let key = crate::env::measure_key(m, stream, detect);
             let got = held.get(&key).cloned();
             active.insert(key);
             Ok(got)
         };
-        let Ok(missing) = vidcut_core::render::ducking::hear(plan, p, &mut kept) else {
+        let Ok(missing) = vidcut_plan::render::ducking::hear(plan, p, &mut kept) else {
             return;
         };
         trim_duck_kept(&mut self.duck_kept, &active, DUCK_KEPT);
@@ -629,7 +631,7 @@ impl Live {
     pub(super) fn proxied(&self, mut plan: RenderPlan) -> RenderPlan {
         if let Some(open) = &self.project {
             let timeline = plan.colors;
-            vidcut_core::preview::apply_proxies(
+            vidcut_plan::preview::apply_proxies(
                 &mut plan,
                 open.project(),
                 &self.proxy_dir,
@@ -642,11 +644,11 @@ impl Live {
 
     pub(super) fn cache_delete(
         &mut self,
-        what: vidcut_core::request::CacheDelete,
-        clips: Option<vidcut_core::request::OneOrMany<vidcut_core::request::ClipRef>>,
+        what: vidcut_edit::request::CacheDelete,
+        clips: Option<vidcut_edit::request::OneOrMany<vidcut_edit::request::ClipRef>>,
         dry_run: bool,
     ) -> Result<Response> {
-        use vidcut_core::request::CacheDelete;
+        use vidcut_edit::request::CacheDelete;
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let playhead = Some(self.player.position(TIMELINE));
         let deleted = match (what, clips) {
@@ -695,7 +697,7 @@ impl Live {
     pub(super) fn proxied_video(
         &self,
         video: Vec<render::VideoPiece>,
-        colors: vidcut_core::model::TimelineSpace,
+        colors: vidcut_project::model::TimelineSpace,
     ) -> Vec<render::VideoPiece> {
         let Some(open) = &self.project else {
             return video;
@@ -728,7 +730,7 @@ impl Live {
             fields: false,
             fonts: p.fonts(),
         };
-        vidcut_core::preview::apply_proxies(
+        vidcut_plan::preview::apply_proxies(
             &mut stub,
             p,
             &self.proxy_dir,
@@ -856,9 +858,9 @@ impl Live {
             gap,
         }) = &self.free_title
         {
-            let len = vidcut_core::ops::titles::default_length(&p);
+            let len = vidcut_edit::ops::titles::default_length(&p);
             if let Ok((id, _)) =
-                vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
+                vidcut_edit::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
                 && let Some(c) = p.clip(&id)
                 && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
             {

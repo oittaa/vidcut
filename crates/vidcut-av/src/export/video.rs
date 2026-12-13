@@ -4,17 +4,17 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use vidcut_core::export::AlphaOut;
-use vidcut_core::generators::Pattern;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{
-    AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
-};
-use vidcut_core::place::Placing;
-use vidcut_core::render::{
+use vidcut_plan::place::Placing;
+use vidcut_plan::render::{
     Generated, Image, Pace, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE,
 };
-use vidcut_core::time::Rational;
+use vidcut_project::export::AlphaOut;
+use vidcut_project::generators::Pattern;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{
+    AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
+};
+use vidcut_project::time::Rational;
 
 use super::ahead::Ahead;
 use super::make::{Fitting, Maker};
@@ -728,7 +728,7 @@ impl Source {
         );
         let before = crate::analysis::mafd(&lz, &la);
         let score = crate::analysis::scene_score(crate::analysis::mafd(&la, &lb), before);
-        Ok(f64::from(score) >= vidcut_core::analysis::SCENE_SCORE)
+        Ok(f64::from(score) >= vidcut_project::analysis::SCENE_SCORE)
     }
 
     fn neighbors(&mut self, prev: bool) -> Result<[Option<frame::Video>; 3]> {
@@ -875,7 +875,7 @@ pub(crate) struct Layer {
 
 pub(crate) struct MatteFrame {
     pub(crate) media: String,
-    pub(crate) timing: vidcut_core::model::MatteTiming,
+    pub(crate) timing: vidcut_project::model::MatteTiming,
     pub(crate) alpha: bool,
     pub(crate) frame: frame::Video,
 }
@@ -1681,7 +1681,7 @@ fn layer_size(
     placed: &[Placed],
     upscale: Upscale,
 ) -> (u32, u32) {
-    let fit = |to| vidcut_core::place::upright_fit((width, height), sar, rotation, to);
+    let fit = |to| vidcut_plan::place::upright_fit((width, height), sar, rotation, to);
     let (fw, fh) = fit(out);
     let across = if sar.0 > 0 && sar.1 > 0 {
         f64::from(sar.0) / f64::from(sar.1)
@@ -1694,7 +1694,7 @@ fn layer_size(
     let (ow, oh) = (f64::from(out.0), f64::from(out.1));
     let most = PLACED_MOST / ow.max(oh);
     let least = 2.0 / ow.min(oh);
-    let scale = vidcut_core::place::detail(placed)
+    let scale = vidcut_plan::place::detail(placed)
         .min((native * reach(upscale)).max(1.0))
         .clamp(least, most.max(least));
     let even = |v: f64| ((v * scale / 2.0).round() as u32 * 2).max(2);
@@ -1907,10 +1907,10 @@ pub struct VideoFrames {
     grade_pace: Pace,
     fields: bool,
     timeline_size: (u32, u32),
-    resize_filter: vidcut_core::model::ResizeFilter,
+    resize_filter: vidcut_project::model::ResizeFilter,
     fonts: FontSet,
     whole: Option<(u32, u32)>,
-    input_luts: vidcut_core::lru::Lru<String, crate::screen::Lut, INPUT_LUTS_KEPT>,
+    input_luts: vidcut_project::lru::Lru<String, crate::screen::Lut, INPUT_LUTS_KEPT>,
     kept: crate::hdr::Dynamic,
     more: Vec<MoreOut>,
     more_kept: Vec<crate::hdr::Dynamic>,
@@ -2061,13 +2061,13 @@ pub(crate) enum Handoff {
 
 impl Handoff {
     pub(crate) fn of(
-        kind: vidcut_core::export::EncoderChoice,
+        kind: vidcut_project::export::EncoderChoice,
         cuda: Option<(crate::cuda::CudaDevice, crate::cuda::CudaFrames)>,
         upload: Option<&super::encode::Upload>,
     ) -> Result<Option<Self>> {
         Ok(match (cuda, upload) {
             (Some((device, frames)), _) => Some(Self::Cuda(device, frames)),
-            (None, Some(up)) if kind == vidcut_core::export::EncoderChoice::VideoToolbox => {
+            (None, Some(up)) if kind == vidcut_project::export::EncoderChoice::VideoToolbox => {
                 // SAFETY: `up.frames` is the encoder's live frames reference.
                 Some(Self::Surfaces(unsafe { crate::hw::Frames::of(up.frames)? }))
             }
@@ -2585,12 +2585,12 @@ impl VideoFrames {
         self
     }
 
-    pub fn with_resize_filter(mut self, filter: vidcut_core::model::ResizeFilter) -> Self {
+    pub fn with_resize_filter(mut self, filter: vidcut_project::model::ResizeFilter) -> Self {
         self.set_resize_filter(filter);
         self
     }
 
-    pub fn set_resize_filter(&mut self, filter: vidcut_core::model::ResizeFilter) {
+    pub fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
         if self.resize_filter != filter {
             self.resize_filter = filter;
             self.flats.clear();
@@ -2636,7 +2636,7 @@ impl VideoFrames {
         let wanted = (w < fw || h < fh)
             && fits
             && !self.colors
-            && vidcut_core::place::whole_frame(placed, sized);
+            && vidcut_plan::place::whole_frame(placed, sized);
         wanted.then_some((fw, fh))
     }
 
@@ -3047,7 +3047,7 @@ impl VideoFrames {
                                 (made, Made::Generated)
                             }
                             _ => {
-                                let black = vidcut_core::render::BLACK;
+                                let black = vidcut_plan::render::BLACK;
                                 let mut made = self.solid_frame(black)?;
                                 if self.dynamic.hdr10plus {
                                     let none = crate::light::FrameLight::default();
@@ -3128,7 +3128,7 @@ impl VideoFrames {
                     self.reversed_frame(i, s, (&piece, layer), k, colors)?
                 } else if retimed {
                     let mut own = at.to_vec();
-                    vidcut_core::render_cache::held(&mut own, retimed);
+                    vidcut_plan::render_cache::held(&mut own, retimed);
                     self.retimed_frame(i, s, layer, k, &own)?
                 } else if colors {
                     self.colors_source_frame(i, s, layer, k, at)?
@@ -3147,7 +3147,7 @@ impl VideoFrames {
                         part: [0.0, 0.0, 1.0, 1.0],
                         placed: {
                             let mut held = placed.get(i).cloned().unwrap_or_default();
-                            vidcut_core::render_cache::held(&mut held, cached.whole);
+                            vidcut_plan::render_cache::held(&mut held, cached.whole);
                             held.into()
                         },
                     },
@@ -3256,7 +3256,7 @@ impl VideoFrames {
     }
 
     fn solid_frame(&mut self, color: [u8; 3]) -> Result<frame::Video> {
-        let black = color == vidcut_core::render::BLACK;
+        let black = color == vidcut_plan::render::BLACK;
         match black {
             true if self.written_alpha.is_some() || self.clear_gaps => frame_ref(self.clear()?),
             true => frame_ref(self.black()?),
@@ -3389,7 +3389,7 @@ impl VideoFrames {
     }
 
     fn input_lut(&mut self, path: &Path) -> Result<crate::screen::Lut> {
-        let stamp = vidcut_core::cube::stamp(path);
+        let stamp = vidcut_project::cube::stamp(path);
         if let Some(lut) = self.input_luts.get(&stamp) {
             return Ok(lut.clone());
         }
@@ -4508,11 +4508,11 @@ fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: TimelineSpace)
     }
     let mut f = frame::Video::new(format::Pixel::RGBAF32LE, w, h);
     let stride = f.stride(0);
-    vidcut_core::generators::draw(pattern, (w, h), colors, f.data_mut(0), stride);
+    vidcut_project::generators::draw(pattern, (w, h), colors, f.data_mut(0), stride);
     if pattern == Pattern::Offline {
-        let (size, at) = vidcut_core::slate::text((w, h));
-        if let Some(text) = crate::burn::line_coverage(vidcut_core::slate::TEXT, size, at) {
-            vidcut_core::slate::put_text(&text, (w, h), colors, f.data_mut(0), stride);
+        let (size, at) = vidcut_project::slate::text((w, h));
+        if let Some(text) = crate::burn::line_coverage(vidcut_project::slate::TEXT, size, at) {
+            vidcut_project::slate::put_text(&text, (w, h), colors, f.data_mut(0), stride);
         }
     }
     crate::screen::held::tag(&mut f, colors);
@@ -4588,7 +4588,7 @@ pub(crate) fn fill_black(f: &mut frame::Video) -> Result<()> {
 mod tests {
     use std::time::Duration;
 
-    use vidcut_core::model::{TimelineSpace, Upscaler};
+    use vidcut_project::model::{TimelineSpace, Upscaler};
 
     use super::{fill_black, staying, upscale_form};
     use crate::ffmpeg::{format::Pixel, frame};
@@ -4698,9 +4698,9 @@ mod tests {
     #[test]
     fn set_resize_filter_propagates_and_clears_cached_sub_readers() {
         use super::{FlatSide, Sizes, VideoFrames};
-        use vidcut_core::model::{ResizeFilter, TimelineSpace};
-        use vidcut_core::render::VideoPiece;
-        use vidcut_core::time::Rational;
+        use vidcut_plan::render::VideoPiece;
+        use vidcut_project::model::{ResizeFilter, TimelineSpace};
+        use vidcut_project::time::Rational;
 
         let mut frames = VideoFrames::new(
             &[],
@@ -4746,9 +4746,9 @@ mod tests {
     #[test]
     fn ready_picture_samples_keyed_timeline_grade_with_pace() {
         use super::{Sizes, VideoFrames};
-        use vidcut_core::model::{Corrector, Grade, GradeKey, GradeKeyKind, TimelineSpace};
-        use vidcut_core::render::Pace;
-        use vidcut_core::time::Rational;
+        use vidcut_plan::render::Pace;
+        use vidcut_project::model::{Corrector, Grade, GradeKey, GradeKeyKind, TimelineSpace};
+        use vidcut_project::time::Rational;
 
         let mut grade = Grade::usual([16.0, 16.0]);
         let key = |frame: i64, r: f64| GradeKey {
@@ -4804,7 +4804,7 @@ mod tests {
     fn shown_data_ignores_covered_layer_when_top_has_no_dv() {
         use super::{Layer, Sampling, frame_ref, shown_data};
         use crate::player::AlphaUse;
-        use vidcut_core::model::{AlphaMode, Hdr};
+        use vidcut_project::model::{AlphaMode, Hdr};
 
         let make_layer = |frame: Option<frame::Video>, weight: Option<u32>| Layer {
             frame,

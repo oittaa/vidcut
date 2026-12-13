@@ -9,15 +9,15 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{
+use vidcut_edit::ops::gallery::{is_powergrade_album, numbered_in};
+use vidcut_edit::ops::grade::{GradeOf, PRESERVED_NODES};
+use vidcut_edit::request::{GradeLevel, Page};
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{
     Album, AlbumKind, AlbumSort, ApplyKeys, Copied, Grade, GradeLink, PowerGrades, Project,
     Settings, SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
 };
-use vidcut_core::ops::gallery::{is_powergrade_album, numbered_in};
-use vidcut_core::ops::grade::{GradeOf, PRESERVED_NODES};
-use vidcut_core::render::RenderPlan;
-use vidcut_core::request::{GradeLevel, Page};
 
 use super::dialog;
 use super::theme;
@@ -467,11 +467,11 @@ impl Workspace {
                             return;
                         };
                         let g = match level.group() {
-                            Some(side) => vidcut_core::ops::color_groups::side_of(p, &clip, side)
+                            Some(side) => vidcut_edit::ops::color_groups::side_of(p, &clip, side)
                                 .ok()
                                 .flatten()
                                 .map_or_else(|| Grade::usual(size), Cow::into_owned),
-                            None => vidcut_core::ops::grade::whole(p, &clip)
+                            None => vidcut_edit::ops::grade::whole(p, &clip)
                                 .ok()
                                 .flatten()
                                 .unwrap_or_else(|| Grade::usual(size)),
@@ -1601,12 +1601,12 @@ impl Workspace {
         active_clip: Option<&str>,
     ) -> Vec<SplitCell> {
         let single_plan = |q: &Project, at: i64| -> Option<RenderPlan> {
-            let mut plan = vidcut_core::render::flatten(q, at, at + 1).ok()?;
+            let mut plan = vidcut_plan::render::flatten(q, at, at + 1).ok()?;
             plan.audio.clear();
             plan.strips.clear();
             Some(plan)
         };
-        let clip_label = |c: &vidcut_core::model::Clip| -> String {
+        let clip_label = |c: &vidcut_project::model::Clip| -> String {
             c.name
                 .clone()
                 .or_else(|| p.media(&c.media).map(|m| m.name.clone()))
@@ -1628,10 +1628,10 @@ impl Workspace {
                         .tracks
                         .iter()
                         .filter(|t| {
-                            t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled
+                            t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                         })
-                        .flat_map(vidcut_core::model::TrackView::every_clip)
-                        .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
+                        .flat_map(vidcut_project::model::TrackView::every_clip)
+                        .filter(|c| c.enabled && vidcut_edit::ops::picture::takes_effects(c))
                         .take(16)
                         .map(|c| c.id.clone())
                         .collect();
@@ -1658,12 +1658,14 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let all: Vec<&vidcut_core::model::Clip> = p
+                let all: Vec<&vidcut_project::model::Clip> = p
                     .tracks
                     .iter()
-                    .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
-                    .flat_map(vidcut_core::model::TrackView::every_clip)
-                    .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
+                    .filter(|t| {
+                        t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
+                    })
+                    .flat_map(vidcut_project::model::TrackView::every_clip)
+                    .filter(|c| c.enabled && vidcut_edit::ops::picture::takes_effects(c))
                     .collect();
                 let Some(pos) = all.iter().position(|c| c.id == cur) else {
                     return Vec::new();
@@ -1701,8 +1703,10 @@ impl Workspace {
                 };
                 p.tracks
                     .iter()
-                    .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
-                    .flat_map(vidcut_core::model::TrackView::every_clip)
+                    .filter(|t| {
+                        t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
+                    })
+                    .flat_map(vidcut_project::model::TrackView::every_clip)
                     .filter(|c| c.enabled && c.color_group.as_deref() == Some(group))
                     .take(16)
                     .filter_map(|c| {
@@ -1803,7 +1807,7 @@ impl Workspace {
                 let mut out = Vec::new();
                 for s in stills {
                     let mut q = p.clone();
-                    let _ = vidcut_core::ops::gallery::apply(
+                    let _ = vidcut_edit::ops::gallery::apply(
                         &mut q,
                         &self.snap.powergrades,
                         &s.id,
@@ -1849,9 +1853,9 @@ impl Workspace {
                         });
                     }
                     let mut matte = p.clone();
-                    if let Ok(Some(mut g)) = vidcut_core::ops::grade::whole(&matte, cur) {
+                    if let Ok(Some(mut g)) = vidcut_edit::ops::grade::whole(&matte, cur) {
                         g.output = Some(GradeLink::key(node));
-                        let _ = vidcut_core::ops::grade::put_whole(&mut matte, cur, g);
+                        let _ = vidcut_edit::ops::grade::put_whole(&mut matte, cur, g);
                     }
                     if let Some(plan) = single_plan(&matte, frame) {
                         out.push(SplitCell {
@@ -1900,7 +1904,7 @@ impl Workspace {
         let key = (self
             .snap
             .bindings
-            .first(vidcut_core::shortcuts::Action::SplitScreen))
+            .first(vidcut_project::shortcuts::Action::SplitScreen))
         .unwrap_or_default();
         if ui
             .add(
@@ -1933,7 +1937,7 @@ impl Workspace {
 fn ungraded_original(p: &Project, cur: &str) -> Project {
     let mut orig = p.clone();
     let size = orig.frame_size();
-    let _ = vidcut_core::ops::grade::put_whole(&mut orig, cur, Grade::usual(size));
+    let _ = vidcut_edit::ops::grade::put_whole(&mut orig, cur, Grade::usual(size));
     if let Some((ti, ci)) = orig.find_clip(cur) {
         let mut c = orig.tracks.clip_mut(ti, ci);
         c.color_group = None;
@@ -1941,7 +1945,7 @@ fn ungraded_original(p: &Project, cur: &str) -> Project {
             pic.pre_clip_grade = None;
         }
     }
-    let _ = vidcut_core::ops::grade::store(&mut orig, &GradeOf::Timeline, &Grade::usual(size));
+    let _ = vidcut_edit::ops::grade::store(&mut orig, &GradeOf::Timeline, &Grade::usual(size));
     orig
 }
 
@@ -1959,7 +1963,7 @@ fn version_split_projects(
     {
         Some(v) => {
             let remote = clip_ref.into_iter().filter(|_| v.remote);
-            let remote = remote.flat_map(|c| vidcut_core::ops::grade_versions::remote(p, c));
+            let remote = remote.flat_map(|c| vidcut_edit::ops::grade_versions::remote(p, c));
             let local = v.local.iter().filter(|_| !v.remote);
             let mut names: Vec<String> = (remote.chain(local).enumerate())
                 .map(|(i, x)| x.shown(i + 1))
@@ -1979,7 +1983,7 @@ fn version_split_projects(
     for (i, name) in names.into_iter().take(cap).enumerate() {
         let vnum = i + 1;
         let mut q = p.clone();
-        let _ = vidcut_core::ops::grade_versions::load(&mut q, &[cur.to_string()], vnum, None);
+        let _ = vidcut_edit::ops::grade_versions::load(&mut q, &[cur.to_string()], vnum, None);
         out.push((name, vnum == active_ver, Some(vnum), q));
     }
     out
@@ -2135,7 +2139,7 @@ fn fit(size: egui::Vec2, into: egui::Vec2) -> egui::Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{
+    use vidcut_project::model::{
         Clip, GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
     };
 
@@ -2217,7 +2221,7 @@ mod tests {
             ],
         });
         p.tracks.clips_mut(0).push(c);
-        let _ = vidcut_core::ops::grade::store(&mut p, &GradeOf::Timeline, &g);
+        let _ = vidcut_edit::ops::grade::store(&mut p, &GradeOf::Timeline, &g);
         (p, clip_id)
     }
 
@@ -2232,7 +2236,7 @@ mod tests {
         let orig_clip = cells[0].3.clip(&c).unwrap();
         assert!(orig_clip.color_group.is_none());
         assert!(
-            vidcut_core::ops::grade::whole(&cells[0].3, &c)
+            vidcut_edit::ops::grade::whole(&cells[0].3, &c)
                 .unwrap()
                 .is_none()
         );

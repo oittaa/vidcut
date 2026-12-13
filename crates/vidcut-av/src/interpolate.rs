@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::catalog;
-use vidcut_core::model::{Project, Retime};
-use vidcut_core::render::{RenderPlan, VideoPiece};
+use vidcut_plan::render::{RenderPlan, VideoPiece};
+use vidcut_project::catalog;
+use vidcut_project::model::{Project, Retime};
 
 use crate::compute::Gpu;
 use crate::compute::ops::{Kernels, Ops, SHARED, View, tensor};
@@ -320,7 +320,7 @@ impl Engine {
 
     fn net(&mut self, r: Retime) -> Result<&Net> {
         if self.loaded(r).is_none() {
-            let dir = vidcut_core::dirs::models();
+            let dir = vidcut_project::dirs::models();
             get_ready(&dir, r, false)?;
             let m =
                 model(r).ok_or_else(|| Error::Invalid(format!("{} has no model", r.title())))?;

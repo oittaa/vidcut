@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
 use super::picture::read_keys;
-use crate::clip_effects::{key_frames, keyed, plain, ranged};
-use crate::generators::{CENTER, checked_center, name};
-use crate::model::{EbuLevel, Generator, Gradient, Keyframe, hex};
-use crate::otio_json::{EDITOR, VIDCUT};
+use vidcut_project::clip_effects::{key_frames, keyed, plain, ranged};
+use vidcut_project::generators::{CENTER, checked_center, name};
+use vidcut_project::model::{EbuLevel, Generator, Gradient, Keyframe, hex};
+use vidcut_project::otio_json::{EDITOR, VIDCUT};
 
 const COLOR: &str = "color";
 const BLACK: &str = "#000000";
@@ -37,14 +37,14 @@ pub fn is_adjustment(item: &Value, reference: &Value) -> bool {
         (item["effects"].as_array().into_iter().flatten())
             .any(|e| e["metadata"][EDITOR]["Type"] == ADJUSTMENT_TYPE)
     };
-    reference["generator_kind"] == crate::model::Clip::ADJUSTMENT_CLIP
+    reference["generator_kind"] == vidcut_project::model::Clip::ADJUSTMENT_CLIP
         || (kind.starts_with("MissingReference")
             && reference["metadata"][EDITOR]["Media Url"].is_null()
             && marked())
 }
 
 pub fn adjustment_reference() -> Value {
-    let kind = crate::model::Clip::ADJUSTMENT_CLIP;
+    let kind = vidcut_project::model::Clip::ADJUSTMENT_CLIP;
     json!({
         "OTIO_SCHEMA": "GeneratorReference.1",
         "metadata": { EDITOR: { "Generator Type": kind } },
@@ -183,7 +183,7 @@ fn parameter<'a>(reference: &'a Value, effect: &str, id: &str) -> Option<&'a Val
 
 fn color_of(reference: &Value, effect: &str, id: &str, usual: [u8; 3]) -> Option<[u8; 3]> {
     match parameter(reference, effect, id).and_then(|p| p["Parameter Value"].as_str()) {
-        Some(color) => crate::cue_text::rgb(color),
+        Some(color) => vidcut_project::cue_text::rgb(color),
         None => Some(usual),
     }
 }

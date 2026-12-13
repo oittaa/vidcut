@@ -1,8 +1,8 @@
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{FindModel, Project, Subject};
-use vidcut_core::reframe::{SMOOTH, USUAL_SMOOTH};
-use vidcut_core::request::{ReframeBox, ReframeMode};
+use vidcut_edit::request::{ReframeBox, ReframeMode};
+use vidcut_plan::reframe::{SMOOTH, USUAL_SMOOTH};
+use vidcut_project::model::{FindModel, Project, Subject};
 
 use super::dialog;
 use super::inspector::{Wanted, label, switched_group};
@@ -86,7 +86,7 @@ impl Reframing {
 }
 
 fn takes(p: &Project, id: &str) -> bool {
-    vidcut_core::ops::picture::reframable(p, id).is_ok()
+    vidcut_edit::ops::picture::reframable(p, id).is_ok()
 }
 
 fn corners(b: &ReframeBox) -> [[f64; 2]; 4] {

@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use eframe::egui::{self, Align, Layout, RichText};
 use egui_phosphor::regular::{CHECK, PLUS, X};
 use serde_json::{Value, json};
-use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
-use vidcut_core::model::{Bus, BusSend, Project, SENDS_MOST, TrackFormat};
-use vidcut_core::ops::buses::send_count;
+use vidcut_edit::ops::buses::send_count;
+use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
+use vidcut_project::model::{Bus, BusSend, Project, SENDS_MOST, TrackFormat};
 
 use super::dialog;
 use super::mixer::{send_level, send_text};
@@ -87,7 +87,7 @@ pub(super) fn can_add_send_target(
         targets.push(target.to_string());
     }
     next[i].sends.push(BusSend::shared(targets));
-    vidcut_core::ops::buses::order(&next).is_some()
+    vidcut_edit::ops::buses::order(&next).is_some()
 }
 
 pub(super) fn pending_send_click(
@@ -296,7 +296,7 @@ fn send_card(
             }
             let field = ui.add(
                 Number::new(&mut level)
-                    .range(vidcut_core::fader::FADER)
+                    .range(vidcut_project::fader::FADER)
                     .speed(0.1)
                     .update_while_editing(false)
                     .custom_formatter(|v, _| send_text(v))
@@ -329,7 +329,7 @@ fn send_card(
             ui.horizontal(|ui| {
                 ui.label("Pan");
                 let slider = ui.add(
-                    slider(&mut pan, vidcut_core::fader::PAN)
+                    slider(&mut pan, vidcut_project::fader::PAN)
                         .show_value(false)
                         .smart_aim(false),
                 );
@@ -339,7 +339,7 @@ fn send_card(
                 }
                 let field = ui.add(
                     Number::new(&mut pan)
-                        .range(vidcut_core::fader::PAN)
+                        .range(vidcut_project::fader::PAN)
                         .speed(1.0)
                         .update_while_editing(false)
                         .custom_formatter(|v, _| pan_text(v))

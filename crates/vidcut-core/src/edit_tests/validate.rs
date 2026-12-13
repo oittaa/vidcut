@@ -1,0 +1,101 @@
+use crate::test_support::Fixture;
+use serde_json::json;
+use vidcut_edit::validate::violations;
+
+#[test]
+fn gains_out_of_range_make_a_project_inconsistent() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 25);
+    let mut p = f.editor.project().clone();
+    assert!(violations(&p).is_empty());
+    p.tracks.content_mut(1, 0).audio.as_mut().unwrap().gain_db = 1000.0;
+    let a1 = p.track_mut("A1").unwrap();
+    a1.volume_db = f64::NAN;
+    let v = violations(&p).join("; ");
+    assert!(v.contains("gain 1000 dB outside -100..30 dB"), "{v}");
+    assert!(v.contains("track A1 volume NaN dB"), "{v}");
+}
+
+#[test]
+fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let a = f.append("m1", 0, 50);
+    f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
+    let mut p = f.editor.project().clone();
+    let cid = p.tracks.at(0).clips[0].compound.clone().unwrap();
+    let mut inner = p.compound_mut(&cid).unwrap().tracks.clip_mut(0, 0);
+    inner.media = "gone".into();
+    let want = format!("{cid}: {}: unknown media gone", inner.id);
+    drop(inner);
+    assert_eq!(violations(&p), vec![want]);
+}
+
+#[test]
+fn a_pooled_compound_clip_in_an_unknown_bin_makes_a_project_inconsistent() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.append("m1", 0, 60);
+    f.ok(json!({"method": "media.compound", "params": {"range": "10f..40f"}}));
+    let mut p = f.editor.project().clone();
+    p.compounds[0].bin = "gone".into();
+    let want = format!("{} is in unknown bin \"gone\"", p.compounds[0].id);
+    assert_eq!(violations(&p), vec![want]);
+}
+
+#[test]
+fn negative_compound_start_tc_is_reported() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.append("m1", 0, 60);
+    f.ok(json!({"method": "media.compound", "params": {"range": "10f..40f"}}));
+    let mut p = f.editor.project().clone();
+    p.compounds[0].start_tc = -1;
+    assert_eq!(
+        violations(&p),
+        vec!["compound clip starts before 00:00:00:00".to_string()]
+    );
+}
+
+#[test]
+fn pooled_compound_drop_frame_at_non_drop_fps_is_reported() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.append("m1", 0, 60);
+    f.ok(json!({"method": "media.compound", "params": {"range": "10f..40f"}}));
+    let mut p = f.editor.project().clone();
+    p.compounds[0].drop_frame = true;
+    assert!(
+        violations(&p)
+            .iter()
+            .any(|e| e.contains("counts drop-frame"))
+    );
+}
+
+#[test]
+fn unknown_compound_id_on_clip_is_reported() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.append("m1", 0, 50);
+    let mut p = f.editor.project().clone();
+    p.tracks.clip_mut(0, 0).media.clear();
+    p.tracks.clip_mut(0, 0).audio = None;
+    p.tracks.clip_mut(0, 0).compound = Some("k99".into());
+    assert!(
+        violations(&p)
+            .iter()
+            .any(|e| e.contains("unknown compound k99"))
+    );
+}
+
+#[test]
+fn cyclic_compounds_are_reported() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let a = f.append("m1", 0, 30);
+    let inner = f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
+    let inner_id = inner.result["clips"][0].as_str().unwrap().to_string();
+    f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
+    let mut p = f.editor.project().clone();
+    let outer_kid = p.compounds[1].id.clone();
+    let mut c = p.compounds[0].tracks.clip_mut(0, 0);
+    c.media.clear();
+    c.audio = None;
+    c.compound = Some(outer_kid);
+    drop(c);
+    assert!(violations(&p).iter().any(|e| e.contains("holds itself")));
+}

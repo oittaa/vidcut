@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use crate::model::Project;
 use crate::test_support::Fixture;
+use vidcut_project::model::Project;
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -113,7 +113,8 @@ fn a_split_at_a_timecode_names_the_clip_it_cuts() {
 #[test]
 fn a_split_at_the_playhead_names_the_clip_and_the_time() {
     let mut f = trimmed();
-    let split = crate::request::Envelope::from_json(req("edit.split", json!({"at": "playhead"})));
+    let split =
+        vidcut_edit::request::Envelope::from_json(req("edit.split", json!({"at": "playhead"})));
     f.editor.apply(split.unwrap(), &f.env, Some(60)).unwrap();
     assert_eq!(
         steps(&f).undo().unwrap().label,

@@ -3,10 +3,10 @@ use eframe::egui::{
 };
 use eframe::egui::{pos2, vec2};
 use serde_json::json;
-use vidcut_core::model::Project;
-use vidcut_core::multicam::{SyncRow, sync_rows};
-use vidcut_core::request::ViewerMode;
-use vidcut_core::time::{Rational, rescale};
+use vidcut_edit::multicam::{SyncRow, sync_rows};
+use vidcut_edit::request::ViewerMode;
+use vidcut_project::model::Project;
+use vidcut_project::time::{Rational, rescale};
 
 use super::export::Ask;
 use super::theme;
@@ -60,7 +60,7 @@ impl Workspace {
         self.sync_bin.past.unwrap_or(self.snap.timeline.position)
     }
 
-    fn sync_rows_at(&self, p: &Project, at: i64) -> vidcut_core::Result<Vec<SyncRow>> {
+    fn sync_rows_at(&self, p: &Project, at: i64) -> vidcut_project::Result<Vec<SyncRow>> {
         sync_rows(p, &self.snap.pool.bin, at)
     }
 

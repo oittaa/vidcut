@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::TimelineSpace;
+use vidcut_project::model::TimelineSpace;
 
 use super::gemm::{self, Act, Gemm, Load, Store};
 use super::kernels::{
@@ -2142,7 +2142,7 @@ mod tests {
         tables_bytes, window, wino_scratch,
     };
     use crate::compute::Gpu;
-    use vidcut_core::model::TimelineSpace;
+    use vidcut_project::model::TimelineSpace;
 
     #[test]
     fn space_code_maps_hdr_and_wide_timelines() {

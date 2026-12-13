@@ -5,7 +5,8 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use serde_json::Value;
-use vidcut_core::{Envelope, Error, ErrorCode, Response, Result};
+use vidcut_edit::{Envelope, Response};
+use vidcut_project::{Error, ErrorCode, Result};
 
 use super::transport::Stream;
 use crate::threads::Work;

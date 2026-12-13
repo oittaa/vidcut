@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
-use vidcut_core::automation::{Param, Point};
-use vidcut_core::model::{Project, TrackView};
-use vidcut_core::ops::automation::{Lift, nudged, shift_range, trimmed, value_at, with_drawn};
-use vidcut_core::request::{AutomationRow, Page};
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops::automation::{Lift, nudged, shift_range, trimmed, value_at, with_drawn};
+use vidcut_edit::request::{AutomationRow, Page};
+use vidcut_project::automation::{Param, Point};
+use vidcut_project::model::{Project, TrackView};
+use vidcut_project::shortcuts::Action;
 
 use super::Layout;
 use super::board::{Item, Of, Spot, Stage};
@@ -182,7 +182,7 @@ fn change_text(param: Param, d: f64) -> String {
 }
 
 fn shown_at(t: TrackView<'_>, param: Param, points: &[Point], frame: f64) -> f64 {
-    vidcut_core::automation::line_at(points, param.ramp(), frame)
+    vidcut_project::automation::line_at(points, param.ramp(), frame)
         .unwrap_or_else(|| value_at(t.head, param, frame))
 }
 
@@ -269,7 +269,7 @@ impl Workspace {
     pub(crate) fn automation_row(&self, track: &str) -> Option<Param> {
         let on = self.project().is_some_and(|p| p.automation_on());
         let shown = on && self.effects_page.page == Page::Audio;
-        let is_vca = vidcut_core::model::Vca::number_of(track).is_some();
+        let is_vca = vidcut_project::model::Vca::number_of(track).is_some();
         shown
             .then(|| self.automation.rows.get(track).copied())
             .flatten()
@@ -1055,7 +1055,7 @@ impl Workspace {
             return false;
         };
         if !held.contains(&param)
-            || (vidcut_core::model::Vca::number_of(&track).is_some() && param == Param::Pan)
+            || (vidcut_project::model::Vca::number_of(&track).is_some() && param == Param::Pan)
         {
             return true;
         }
@@ -1339,7 +1339,7 @@ fn paste_target(
 ) -> Option<(String, Param)> {
     let valid = |id: &str| {
         p.track(id)
-            .is_some_and(|t| t.kind == vidcut_core::model::TrackKind::Audio)
+            .is_some_and(|t| t.kind == vidcut_project::model::TrackKind::Audio)
             || p.vca(id).is_some()
     };
     let track = focus
@@ -1366,7 +1366,7 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, Track, TrackKind, Vca};
+    use vidcut_project::model::{Settings, Track, TrackKind, Vca};
 
     #[test]
     fn target_points_and_paste_target_cover_audio_tracks_and_vcas() {

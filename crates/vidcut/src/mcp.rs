@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vidcut_core::model::Settings;
-use vidcut_core::request::{Client, ClientKind};
 use vidcut_core::store::Store;
-use vidcut_core::{Envelope, Error, Project, Request, Result};
+use vidcut_edit::request::{Client, ClientKind};
+use vidcut_edit::{Envelope, Request};
+use vidcut_project::model::Settings;
+use vidcut_project::{Error, Project, Result};
 
 use crate::ipc::{self, RouteOptions};
 
@@ -346,7 +347,7 @@ pub fn tools() -> Result<Vec<Value>> {
         },
     })];
     for variant in root["oneOf"].as_array().into_iter().flatten() {
-        let Some(&method) = vidcut_core::request::method_names(variant).first() else {
+        let Some(&method) = vidcut_edit::request::method_names(variant).first() else {
             continue;
         };
         if HIDDEN.contains(&method) {
@@ -452,7 +453,7 @@ mod tests {
     #[test]
     fn mcp_tools_cover_every_schema_method_without_editor_names() {
         use std::collections::HashSet;
-        use vidcut_core::request::{method_names, protocol_schema};
+        use vidcut_edit::request::{method_names, protocol_schema};
 
         let listed = tools().expect("mcp tools");
         let mut names = HashSet::new();

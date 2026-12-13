@@ -8,29 +8,29 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Request;
-use vidcut_core::Response;
-use vidcut_core::Result;
 use vidcut_core::editor::compound_context;
 use vidcut_core::editor::media_context;
 use vidcut_core::editor::moved_to;
-use vidcut_core::model::AngleChoice;
-use vidcut_core::model::AngleStep;
-use vidcut_core::model::ApplyKeys;
-use vidcut_core::model::Copied;
-use vidcut_core::model::Format;
-use vidcut_core::model::Marks;
-use vidcut_core::model::TrackClip;
-use vidcut_core::request::GradeLevel;
-use vidcut_core::request::GuiPanel;
-use vidcut_core::request::OneOrMany;
-use vidcut_core::request::PoolMode;
-use vidcut_core::request::ScreenshotTarget;
-use vidcut_core::request::ViewerMode;
-use vidcut_core::time::Keyword;
-use vidcut_core::time::TimeSpec;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_edit::Response;
+use vidcut_edit::request::GradeLevel;
+use vidcut_edit::request::GuiPanel;
+use vidcut_edit::request::OneOrMany;
+use vidcut_edit::request::PoolMode;
+use vidcut_edit::request::ScreenshotTarget;
+use vidcut_edit::request::ViewerMode;
+use vidcut_project::Error;
+use vidcut_project::Result;
+use vidcut_project::model::AngleChoice;
+use vidcut_project::model::AngleStep;
+use vidcut_project::model::ApplyKeys;
+use vidcut_project::model::Copied;
+use vidcut_project::model::Format;
+use vidcut_project::model::Marks;
+use vidcut_project::model::TrackClip;
+use vidcut_project::time::Keyword;
+use vidcut_project::time::TimeSpec;
 
 use super::clipboard::Held;
 use super::helpers::*;
@@ -64,7 +64,7 @@ impl Live {
                 title,
                 center,
             } => {
-                let patch = vidcut_core::preferences::GuidesPatch {
+                let patch = vidcut_project::preferences::GuidesPatch {
                     enabled,
                     framing,
                     extents,
@@ -76,7 +76,7 @@ impl Live {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(guides) = serde_json::from_value::<
-                                vidcut_core::preferences::Guides,
+                                vidcut_project::preferences::Guides,
                             >(v["guides"].clone())
                         {
                             self.guides = guides;
@@ -128,7 +128,7 @@ impl Live {
                 chromaticity_zoom,
                 chromaticity_show_graticule,
             } => {
-                let patch = vidcut_core::preferences::ScopesPatch {
+                let patch = vidcut_project::preferences::ScopesPatch {
                     waveform,
                     parade,
                     vectorscope,
@@ -174,7 +174,7 @@ impl Live {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(scopes) = serde_json::from_value::<
-                                vidcut_core::preferences::Scopes,
+                                vidcut_project::preferences::Scopes,
                             >(v["scopes"].clone())
                         {
                             self.scopes = scopes;
@@ -230,8 +230,8 @@ impl Live {
                 if let Some(list) = updated {
                     let regs = Arc::make_mut(&mut self.registers);
                     match scope {
-                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
-                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
+                        vidcut_edit::registers::RegisterScope::Project => regs.project = list,
+                        vidcut_edit::registers::RegisterScope::Global => regs.global = list,
                     }
                     self.dirty = true;
                 }
@@ -510,8 +510,8 @@ impl Live {
             }
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
             Request::MixerPreview { strip, volume_db } => {
-                let bus = vidcut_core::model::Bus::number_of(&strip).is_some();
-                let vca = vidcut_core::model::Vca::number_of(&strip).is_some();
+                let bus = vidcut_project::model::Bus::number_of(&strip).is_some();
+                let vca = vidcut_project::model::Vca::number_of(&strip).is_some();
                 let heard = match (bus, vca) {
                     (true, _) => self.player.preview_bus(&strip, volume_db),
                     (_, true) => self.preview_vca(&strip, volume_db),
@@ -713,7 +713,8 @@ impl Live {
                             None => return Step::Now(Err(no_project())),
                         };
                         let p = open.project();
-                        let track = track.unwrap_or_else(|| vidcut_core::model::MAIN.to_string());
+                        let track =
+                            track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
                         if p.track(&track).is_none() {
                             return Step::Now(Err(Error::not_found(format!(
                                 "there is no {track}"
@@ -1035,7 +1036,7 @@ impl Live {
                 path,
                 path_tool,
             } => {
-                let elements = 1..=vidcut_core::model::ShadingElement::ELEMENTS;
+                let elements = 1..=vidcut_project::model::ShadingElement::ELEMENTS;
                 if element.is_some_and(|e| !elements.contains(&e)) {
                     return Step::Now(Err(Error::usage(
                         "a text's shading elements are 1 to 8".to_string(),
@@ -1268,7 +1269,7 @@ impl Live {
                 })
             }
             Request::GuiLayoutList {} => {
-                let layouts = vidcut_core::layouts::list();
+                let layouts = vidcut_edit::layouts::list();
                 let (locked, active, modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                     None => (self.layout_locked, self.active_layout.clone(), false),
@@ -1281,12 +1282,12 @@ impl Live {
                 }))))
             }
             Request::GuiLayoutSave { name, overwrite } => {
-                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                let name = match vidcut_project::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if !overwrite && vidcut_core::layouts::find_existing(&name).is_some() {
+                    if !overwrite && vidcut_edit::layouts::find_existing(&name).is_some() {
                         return Step::Now(Err(Error::conflict(format!(
                             "layout {name:?} already exists"
                         ))));
@@ -1294,7 +1295,7 @@ impl Live {
                     let mut r = answer(json!({
                         "name": name,
                         "active": name,
-                        "layouts": vidcut_core::layouts::list(),
+                        "layouts": vidcut_edit::layouts::list(),
                     }));
                     r.dry_run = true;
                     return Step::Now(Ok(r));
@@ -1302,11 +1303,11 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if !overwrite && vidcut_core::layouts::find_existing(&name).is_some() {
+                    if !overwrite && vidcut_edit::layouts::find_existing(&name).is_some() {
                         return Err(Error::conflict(format!("layout {name:?} already exists")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
-                    vidcut_core::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                    vidcut_edit::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutSaved {
@@ -1322,12 +1323,12 @@ impl Live {
                     Ok(answer(json!({
                         "name": name,
                         "active": s.active_layout,
-                        "layouts": vidcut_core::layouts::list(),
+                        "layouts": vidcut_edit::layouts::list(),
                     })))
                 })
             }
             Request::GuiLayoutLoad { name } => {
-                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                let name = match vidcut_project::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
@@ -1336,7 +1337,7 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
-                    let preset = match vidcut_core::layouts::load(&name) {
+                    let preset = match vidcut_edit::layouts::load(&name) {
                         Ok(p) => p,
                         Err(e) => return Step::Now(Err(e)),
                     };
@@ -1352,7 +1353,7 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    let preset = vidcut_core::layouts::load(&name)?;
+                    let preset = vidcut_edit::layouts::load(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutLoad {
@@ -1374,12 +1375,12 @@ impl Live {
                 })
             }
             Request::GuiLayoutDelete { name } => {
-                let name = match vidcut_core::looks::checked_name("layout", &name) {
+                let name = match vidcut_project::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if vidcut_core::layouts::find_existing(&name).is_none() {
+                    if vidcut_edit::layouts::find_existing(&name).is_none() {
                         return Step::Now(Err(Error::not_found(format!(
                             "no saved layout {name:?}"
                         ))));
@@ -1392,7 +1393,7 @@ impl Live {
                     let mut r = answer(json!({
                         "deleted": name,
                         "active": if was_active { "" } else { cur_active.as_str() },
-                        "layouts": vidcut_core::layouts::list(),
+                        "layouts": vidcut_edit::layouts::list(),
                     }));
                     r.dry_run = true;
                     return Step::Now(Ok(r));
@@ -1400,12 +1401,12 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if vidcut_core::layouts::find_existing(&name).is_none() {
+                    if vidcut_edit::layouts::find_existing(&name).is_none() {
                         return Err(Error::not_found(format!("no saved layout {name:?}")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                     let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-                    vidcut_core::layouts::delete(&name)?;
+                    vidcut_edit::layouts::delete(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutDeleted(name.clone())],
@@ -1420,7 +1421,7 @@ impl Live {
                     Ok(answer(json!({
                         "deleted": name,
                         "active": s.active_layout,
-                        "layouts": vidcut_core::layouts::list(),
+                        "layouts": vidcut_edit::layouts::list(),
                     })))
                 })
             }
@@ -1600,8 +1601,8 @@ impl Live {
                 if let Some(list) = updated {
                     let regs = Arc::make_mut(&mut self.registers);
                     match scope {
-                        vidcut_core::registers::RegisterScope::Project => regs.project = list,
-                        vidcut_core::registers::RegisterScope::Global => regs.global = list,
+                        vidcut_edit::registers::RegisterScope::Project => regs.project = list,
+                        vidcut_edit::registers::RegisterScope::Global => regs.global = list,
                     }
                     self.dirty = true;
                 }
@@ -1655,7 +1656,7 @@ impl Live {
                     None => return Step::Now(Err(no_project())),
                 };
                 let p = open.project();
-                let track = track.unwrap_or_else(|| vidcut_core::model::MAIN.to_string());
+                let track = track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
                 match p.track(&track) {
                     Some(t) if !t.clips.is_empty() => {}
                     Some(_) => {
@@ -1779,7 +1780,7 @@ impl Live {
                             |e| {
                                 crate::export::av_error(
                                     &e,
-                                    vidcut_core::ErrorCode::Media,
+                                    vidcut_project::ErrorCode::Media,
                                     String::new(),
                                 )
                             },
@@ -1797,7 +1798,7 @@ impl Live {
                 let fetch = move || {
                     let dir = paths::models_dir();
                     let failed = |e: vidcut_av::Error| {
-                        crate::export::av_error(&e, vidcut_core::ErrorCode::Media, String::new())
+                        crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                     };
                     for r in retimes {
                         vidcut_av::interpolate::get_ready(&dir, r, true).map_err(failed)?;
@@ -1836,13 +1837,13 @@ impl Live {
                 voice_isolation_on,
                 download: true,
                 ..
-            } if vidcut_core::ops::isolation_runs(voice_isolation_on, voice_isolation)
+            } if vidcut_edit::ops::isolation_runs(voice_isolation_on, voice_isolation)
                 && !envelope.dry_run
                 && !vidcut_av::isolate::needed(&paths::models_dir()).is_empty() =>
             {
                 let fetch = || {
                     vidcut_av::isolate::get_ready(&paths::models_dir(), true).map_err(|e| {
-                        crate::export::av_error(&e, vidcut_core::ErrorCode::Media, String::new())
+                        crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                     })
                 };
                 Step::Measure(plain(fetch), Box::new(envelope), None)
@@ -2100,16 +2101,16 @@ impl Live {
                 }
             }
             Request::MulticamCreate {
-                sync: vidcut_core::model::AngleSync::Sound,
+                sync: vidcut_project::model::AngleSync::Sound,
                 rows: None,
                 ..
             }
             | Request::MulticamClip {
-                sync: vidcut_core::model::AngleSync::Sound,
+                sync: vidcut_project::model::AngleSync::Sound,
                 ..
             }
             | Request::MulticamLayout {
-                sync: vidcut_core::model::AngleSync::Sound,
+                sync: vidcut_project::model::AngleSync::Sound,
                 ..
             } => {
                 let Some(open) = &self.project else {
@@ -2228,10 +2229,10 @@ impl Live {
     pub(super) fn color_targets(
         &self,
         playhead: i64,
-    ) -> Result<OneOrMany<vidcut_core::request::ClipRef>> {
+    ) -> Result<OneOrMany<vidcut_edit::request::ClipRef>> {
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let mut targets = self.selection.thumbnails.clone();
-        if let Some(at) = vidcut_core::ops::gallery::color_clip(p, playhead)
+        if let Some(at) = vidcut_edit::ops::gallery::color_clip(p, playhead)
             && !targets.contains(&at)
         {
             targets.push(at);
@@ -2244,10 +2245,10 @@ impl Live {
         let first = &clips.first()?.clip;
         let p = self.project.as_ref()?.project();
         self.copies += 1;
-        let source = vidcut_core::ops::attributes::source(clips);
+        let source = vidcut_edit::ops::attributes::source(clips);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
-            picked: vidcut_core::ops::attributes::picked_at_open(p, &source),
+            picked: vidcut_edit::ops::attributes::picked_at_open(p, &source),
             copy: self.copies,
         }))
     }
@@ -2390,7 +2391,7 @@ impl Live {
             Request::MarksClip { timeline, at, .. } if timeline.is_some() && at.is_none() => {
                 let shown = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
-                    let id = vidcut_core::ops::timelines::find(p, q).ok()?;
+                    let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id.as_str())).then_some(id)
                 });
                 if shown.is_some() {
@@ -2407,12 +2408,12 @@ impl Live {
             } => {
                 let shown_compound = compound.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
-                    let id = vidcut_core::ops::compound::pooled_id(p, q).ok()?;
+                    let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
                     (self.open_compound() == Some(id.as_str())).then_some(id)
                 });
                 let shown_timeline = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
-                    let id = vidcut_core::ops::timelines::find(p, q).ok()?;
+                    let id = vidcut_edit::ops::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id.as_str())).then_some(id)
                 });
                 let base = match (compound, &shown_compound, timeline, &shown_timeline) {

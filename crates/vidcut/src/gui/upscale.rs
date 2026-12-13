@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
+use vidcut_project::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
 
 use super::workspace::Workspace;
 
@@ -101,8 +101,8 @@ fn does(u: Upscaler) -> &'static str {
 
 pub(super) fn unfit<'a>(
     s: Upscale,
-    media: impl IntoIterator<Item = &'a vidcut_core::model::Media>,
-    timeline: vidcut_core::model::TimelineSpace,
+    media: impl IntoIterator<Item = &'a vidcut_project::model::Media>,
+    timeline: vidcut_project::model::TimelineSpace,
 ) -> Option<String> {
     if !s.ai() {
         return None;
@@ -150,12 +150,12 @@ impl Workspace {
         };
         if method == "media.set" {
             let media: Vec<String> = field(params, "media").unwrap_or_default();
-            let set = vidcut_core::ops::UpscaleSet {
+            let set = vidcut_edit::ops::UpscaleSet {
                 on: field(params, "upscale"),
                 sharpness: None,
                 upscaler: field(params, "upscaler"),
             };
-            return (Vec::new(), vidcut_core::ops::ai_upscalers(&p, &media, &set));
+            return (Vec::new(), vidcut_edit::ops::ai_upscalers(&p, &media, &set));
         }
         serde_json::from_value(json!({ "method": method, "params": params }))
             .ok()

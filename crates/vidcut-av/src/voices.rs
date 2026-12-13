@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use tract_onnx::prelude::*;
-use vidcut_core::lru::Lru;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::transcript::{RATE, Speech};
-use vidcut_core::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
+use vidcut_plan::render::RenderPlan;
+use vidcut_project::lru::Lru;
+use vidcut_project::transcript::{RATE, Speech};
+use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
 
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
 
-pub use vidcut_core::catalog::WESPEAKER_ONNX as WESPEAKER;
+pub use vidcut_project::catalog::WESPEAKER_ONNX as WESPEAKER;
 
 const FRAME_LEN: usize = 400;
 const FRAME_SHIFT: usize = 160;

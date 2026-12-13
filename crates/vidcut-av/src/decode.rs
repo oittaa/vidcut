@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, filter, format, frame, media, software::scaling};
-use vidcut_core::model::{Media, MediaFile};
-use vidcut_core::render::{self, Image};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{self, Image};
+use vidcut_project::model::{Media, MediaFile};
+use vidcut_project::time::Rational;
 
 pub mod braw;
 pub mod dng;
@@ -45,7 +45,7 @@ struct CachedDngFrame {
 }
 
 struct DngDecodeState {
-    raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>,
+    raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>,
     last_meta: Option<dng::DngMeta>,
     last_hash: Option<u64>,
     cached: Option<CachedDngFrame>,
@@ -56,16 +56,16 @@ impl DngDecodeState {
         &self,
         meta: &dng::DngMeta,
     ) -> (
-        vidcut_core::camera_raw::RawDecodeQuality,
-        vidcut_core::camera_raw::CinemaDngSettings,
+        vidcut_project::camera_raw::RawDecodeQuality,
+        vidcut_project::camera_raw::CinemaDngSettings,
     ) {
         if let Some(raw) = &self.raw
-            && let vidcut_core::camera_raw::ResolvedRawParams::CinemaDng(s) = &raw.params
+            && let vidcut_project::camera_raw::ResolvedRawParams::CinemaDng(s) = &raw.params
         {
             return (raw.decode_quality, s.clone());
         }
         (
-            vidcut_core::camera_raw::RawDecodeQuality::Full,
+            vidcut_project::camera_raw::RawDecodeQuality::Full,
             dng::raw_info_of(meta).default_dng(),
         )
     }
@@ -75,7 +75,7 @@ const HEVC_HDR10PLUS_KEPT: usize = 256;
 
 struct HevcHdr10PlusState {
     nal_length_size: Option<usize>,
-    packets: vidcut_core::lru::Lru<(u8, i64), bool, HEVC_HDR10PLUS_KEPT>,
+    packets: vidcut_project::lru::Lru<(u8, i64), bool, HEVC_HDR10PLUS_KEPT>,
 }
 
 pub(crate) struct VideoDecoder {
@@ -97,7 +97,7 @@ impl VideoDecoder {
     pub(crate) fn open_with_raw(
         mut ctx: codec::context::Context,
         codec: Option<ffmpeg::Codec>,
-        raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>,
+        raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>,
     ) -> std::result::Result<Self, ffmpeg::Error> {
         let exr = match codec {
             Some(_) => None,
@@ -117,7 +117,7 @@ impl VideoDecoder {
             };
             HevcHdr10PlusState {
                 nal_length_size: crate::hdr::hevc_nal_length_size(extra),
-                packets: vidcut_core::lru::Lru::new(),
+                packets: vidcut_project::lru::Lru::new(),
             }
         });
         let decoder = match codec {
@@ -125,7 +125,7 @@ impl VideoDecoder {
             None => ctx.decoder().video()?,
         };
         let reshaper = crate::hdr::dolby_vision(&codec::Parameters::from(&decoder))
-            .is_some_and(vidcut_core::model::DolbyVision::needs_reshaping)
+            .is_some_and(vidcut_project::model::DolbyVision::needs_reshaping)
             .then(Default::default);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
@@ -162,7 +162,7 @@ impl VideoDecoder {
             dng.cached = None;
         }
         if let Some(state) = &mut self.hevc_hdr10plus {
-            state.packets = vidcut_core::lru::Lru::new();
+            state.packets = vidcut_project::lru::Lru::new();
         }
     }
 
@@ -459,7 +459,7 @@ where
 }
 
 #[derive(Debug, Clone)]
-pub struct RawInput(pub vidcut_core::camera_raw::ResolvedCameraRaw);
+pub struct RawInput(pub vidcut_project::camera_raw::ResolvedCameraRaw);
 
 impl PartialEq for RawInput {
     fn eq(&self, other: &Self) -> bool {
@@ -538,7 +538,7 @@ impl Input {
         }
     }
 
-    pub fn with_raw(mut self, raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>) -> Self {
+    pub fn with_raw(mut self, raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>) -> Self {
         let wrapped = raw.map(RawInput);
         match &mut self {
             Input::File { raw: r, .. } | Input::Sequence { raw: r, .. } => *r = wrapped,
@@ -546,7 +546,7 @@ impl Input {
         self
     }
 
-    pub fn raw(&self) -> Option<&vidcut_core::camera_raw::ResolvedCameraRaw> {
+    pub fn raw(&self) -> Option<&vidcut_project::camera_raw::ResolvedCameraRaw> {
         match self {
             Input::File { raw, .. } | Input::Sequence { raw, .. } => raw.as_ref().map(|r| &r.0),
         }
@@ -617,7 +617,7 @@ pub(crate) fn open_file(path: &Path) -> Result<format::context::Input> {
 }
 
 fn open_file_header(path: &Path) -> Result<format::context::Input> {
-    if vidcut_core::dirs::from_another_system(path) {
+    if vidcut_project::dirs::from_another_system(path) {
         return Err(Error::Invalid(format!(
             "{} is a path on another kind of system: relink the media",
             path.display()
@@ -712,7 +712,7 @@ pub struct VideoReader {
     kind: Option<crate::hw::Kind>,
     decoding: Arc<Decoding>,
     standalone: Option<standalone::Standalone>,
-    color_space: vidcut_core::model::ColorSpace,
+    color_space: vidcut_project::model::ColorSpace,
     wide_gamut: bool,
     #[cfg(test)]
     reopens: usize,
@@ -1028,7 +1028,7 @@ pub fn h264_open_gop(source: &Input) -> bool {
 
 fn remembered(source: &Input, scan: impl FnOnce(&Input) -> Option<bool>) -> bool {
     use std::sync::Mutex;
-    use vidcut_core::lru::Lru;
+    use vidcut_project::lru::Lru;
     const KEPT: usize = 256;
     static KNOWN: Mutex<Lru<String, bool, KEPT>> = Mutex::new(Lru::new());
     let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -1677,14 +1677,14 @@ impl VideoReader {
         self.skipped.take()
     }
 
-    pub fn set_color_space(&mut self, space: vidcut_core::model::ColorSpace) {
+    pub fn set_color_space(&mut self, space: vidcut_project::model::ColorSpace) {
         self.color_space = space;
         if let Some(f) = self.pending.as_mut() {
             crate::color::retag(f, space);
         }
     }
 
-    pub fn color_space(&self) -> vidcut_core::model::ColorSpace {
+    pub fn color_space(&self) -> vidcut_project::model::ColorSpace {
         self.color_space
     }
 
@@ -2222,7 +2222,7 @@ mod tests {
         let seq = Input::Sequence {
             pattern: dir.path().join("img_%04d.png").into(),
             first: 10,
-            rate: vidcut_core::time::Rational::new(24, 1).unwrap(),
+            rate: vidcut_project::time::Rational::new(24, 1).unwrap(),
             raw: None,
         };
         let mut reader = super::VideoReader::open_input(&seq).unwrap();

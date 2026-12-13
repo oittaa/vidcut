@@ -1,8 +1,8 @@
 use crate::color::shader_colors;
 use crate::player::{AlphaUse, Layout, Picture, Sampling};
-use vidcut_core::color_spaces::timeline_matrix;
-use vidcut_core::model::{AlphaMode, Hdr, TimelineSpace};
-use vidcut_core::place::{Level, Placing, Working};
+use vidcut_plan::place::{Level, Placing, Working};
+use vidcut_project::color_spaces::timeline_matrix;
+use vidcut_project::model::{AlphaMode, Hdr, TimelineSpace};
 
 use super::gpu::Gpu;
 use super::held;
@@ -46,8 +46,8 @@ const fn pack_kind(kind: u32) -> u32 {
     (kind & 7) | if (kind & 8) != 0 { KIND_HI } else { 0 }
 }
 
-pub(super) fn filter_kernel(filter: vidcut_core::model::ResizeFilter) -> u32 {
-    use vidcut_core::model::ResizeFilter as F;
+pub(super) fn filter_kernel(filter: vidcut_project::model::ResizeFilter) -> u32 {
+    use vidcut_project::model::ResizeFilter as F;
     pack_kind(match filter {
         F::Sharper => RESIZE,
         F::Smoother | F::Mitchell => SMOOTHER,
@@ -62,7 +62,7 @@ pub(super) fn filter_kernel(filter: vidcut_core::model::ResizeFilter) -> u32 {
 
 pub(super) fn layer_kernel(
     base: u32,
-    filter: vidcut_core::model::ResizeFilter,
+    filter: vidcut_project::model::ResizeFilter,
     exported: bool,
     alpha: bool,
     alpha_out: bool,
@@ -77,8 +77,8 @@ pub(super) fn layer_kernel(
 
 pub(super) const ALPHA_OF_16: u32 = 2;
 
-pub fn kernel(sharp: Option<vidcut_core::model::Sharpness>) -> u32 {
-    use vidcut_core::model::Sharpness;
+pub fn kernel(sharp: Option<vidcut_project::model::Sharpness>) -> u32 {
+    use vidcut_project::model::Sharpness;
     match sharp {
         None => 0,
         Some(Sharpness::Low) => BICUBIC,
@@ -207,7 +207,7 @@ pub(super) fn has_alpha_output(effects: &[Working]) -> bool {
     effects.iter().any(|e| {
         matches!(
             &e.work,
-            vidcut_core::place::Work::Grade { graded, .. } if graded.has_alpha_output()
+            vidcut_plan::place::Work::Grade { graded, .. } if graded.has_alpha_output()
         )
     })
 }
@@ -489,7 +489,7 @@ pub(super) fn params_of(
         ]
     });
     let frame = (f64::from(size.0), f64::from(size.1));
-    let bare = vidcut_core::place::no_bars_at(place, frame);
+    let bare = vidcut_plan::place::no_bars_at(place, frame);
     floats.extend([
         f64::from(halvings),
         woven[0],

@@ -3,14 +3,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::model::TrackView;
-use crate::model::Tracks;
-use crate::model::{
+use vidcut_edit::request::{Client, ClientKind};
+use vidcut_project::model::TrackView;
+use vidcut_project::model::Tracks;
+use vidcut_project::model::{
     Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, Transition,
     Transitions,
 };
-use crate::request::{Client, ClientKind};
-use crate::shared::SharedVec;
+use vidcut_project::shared::SharedVec;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -54,7 +54,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn of(request: &crate::request::Request) -> Option<Self> {
+    pub fn of(request: &vidcut_edit::request::Request) -> Option<Self> {
         let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
             return None;
         };
@@ -757,8 +757,8 @@ type Head = (
     String,
     i64,
     Option<TimelineSettings>,
-    Option<crate::model::Grade>,
-    Option<crate::model::OfflineRef>,
+    Option<vidcut_project::model::Grade>,
+    Option<vidcut_project::model::OfflineRef>,
 );
 
 fn heads(p: &Project) -> Vec<(String, Head)> {
@@ -910,7 +910,7 @@ fn bare_subtitles(p: Sheet<'_>) -> Vec<SubtitleTrack> {
 fn transitions(p: Sheet<'_>, sound: bool) -> impl Iterator<Item = (&'_ str, &'_ Transition)> {
     p.tracks
         .iter()
-        .filter(move |t| (t.kind == crate::model::TrackKind::Audio) == sound)
+        .filter(move |t| (t.kind == vidcut_project::model::TrackKind::Audio) == sound)
         .flat_map(|t| t.head.transitions.iter())
         .map(|x| (x.id.as_str(), x))
 }

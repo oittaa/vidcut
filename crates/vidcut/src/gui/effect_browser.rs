@@ -3,8 +3,8 @@ use eframe::egui::{
     vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{Clip, EffectType};
-use vidcut_core::request::Page;
+use vidcut_edit::request::Page;
+use vidcut_project::model::{Clip, EffectType};
 
 use super::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use super::theme;
@@ -263,7 +263,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    vidcut_core::ops::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
+                    vidcut_edit::ops::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
                 })
             })
             .cloned()
@@ -540,7 +540,7 @@ impl Workspace {
         if let Some(press) = adj_grab {
             let len = self
                 .project()
-                .map_or(150, vidcut_core::ops::titles::default_length);
+                .map_or(150, vidcut_edit::ops::titles::default_length);
             self.start_adjustment_drag(len, press);
         }
         if adj_smart {

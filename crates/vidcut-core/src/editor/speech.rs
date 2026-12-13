@@ -3,27 +3,27 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::analysis::{self, SilenceSettings, Span, SpeechSettings};
-use crate::error::{Error, Result};
-use crate::model::{Clip, Media, Project};
-use crate::ops::{self};
-use crate::render::ducking::Measured;
-use crate::render::{
+use crate::transcripts;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::{ClipPart, ClipRef, Detect, FindSpeech, HearFrom, OneOrMany};
+use vidcut_plan::render::ducking::Measured;
+use vidcut_plan::render::{
     AudioPiece, RenderPlan, SoundSource, levelled_tracks, sound_of_clip, sound_of_media,
     with_prepared,
 };
-use crate::request::{ClipPart, ClipRef, Detect, FindSpeech, HearFrom, OneOrMany};
-use crate::retime;
-use crate::time::TimeSpec;
-use crate::transcript::{self, Speech};
-use crate::transcripts;
+use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Clip, Media, Project};
+use vidcut_project::retime;
+use vidcut_project::time::TimeSpec;
+use vidcut_project::transcript::{self, Speech};
 
 use super::resolve::{ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips};
 use super::*;
 
 pub(super) fn transcribed_range(
     p: &Project,
-    range: Option<&crate::time::RangeSpec>,
+    range: Option<&vidcut_project::time::RangeSpec>,
     playhead: Option<i64>,
 ) -> Result<(i64, i64)> {
     let (a, b) = match range {
@@ -84,9 +84,9 @@ pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Resul
     for t in q.tracks.heads_mut() {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
-        t.outputs = vec![crate::model::FIRST_BUS.to_string()];
+        t.outputs = vec![vidcut_project::model::FIRST_BUS.to_string()];
     }
-    crate::render::flatten(&q, a, b)
+    vidcut_plan::render::flatten(&q, a, b)
 }
 
 pub(super) fn hearing(hear: Option<HearFrom>, asked: &transcript::Asked) -> Result<HearFrom> {
@@ -134,12 +134,12 @@ pub(super) fn upload_check(
     let secs = sent.iter().map(|&(s, _)| s).sum();
     let mb: f64 = sent.iter().map(|&(s, c)| transcript::upload_mb(s, c)).sum();
     Err(Error::new(
-        crate::error::ErrorCode::Dependency,
+        vidcut_project::error::ErrorCode::Dependency,
         format!(
             "{what} would be sent to {}: {} of audio, about {:.0} MB, {} at ${:.2} an hour. \
              Pass send (--send) to upload it",
             asked.model.company(),
-            crate::subtitles::clock(secs, '.'),
+            vidcut_project::subtitles::clock(secs, '.'),
             mb.ceil(),
             transcript::dollars(transcript::cost(asked.model, secs)),
             asked.model.dollars_per_hour()
@@ -179,7 +179,7 @@ pub(super) fn clip_speech(
     heard: &[String],
     asked: &transcript::Asked,
     use_kept: Reuse,
-    mut speakers_out: Option<&mut crate::model::Speakers>,
+    mut speakers_out: Option<&mut vidcut_project::model::Speakers>,
 ) -> Result<(Speech, Vec<Value>, Vec<String>)> {
     let fps = p.fps();
     let mut speech = Speech {
@@ -203,7 +203,7 @@ pub(super) fn clip_speech(
         if !heard.contains(&t.id) {
             continue;
         }
-        for (layer, at, from, to) in crate::layers::showing(t) {
+        for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
@@ -286,7 +286,7 @@ pub(super) fn clip_speech(
             files.iter().map(|(m, _)| m.id.clone()).collect();
         let opts = MatchOptions {
             target: Some(&targets),
-            threshold: crate::voices::MATCH_THRESHOLD,
+            threshold: vidcut_project::voices::MATCH_THRESHOLD,
             known: true,
             clips: true,
             replace: false,
@@ -346,7 +346,7 @@ pub(super) fn clip_speech(
             continue;
         };
         let timed = transcript::spoken(said).map_err(Error::invalid)?;
-        let (_, origin) = p.media_origin(&c.media)?;
+        let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
         let spans = Span::of_clip(c, origin, fps);
         let words = spans
             .iter()
@@ -456,7 +456,7 @@ pub(super) fn media_sound_plan(
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = channels;
-    let (mut plan, _) = crate::render::tape(&q, std::slice::from_ref(&m.id))?;
+    let (mut plan, _) = vidcut_plan::render::tape(&q, std::slice::from_ref(&m.id))?;
     for piece in plan.audio.iter_mut().flatten() {
         if let AudioPiece::Source {
             from: SoundSource::File(f),
@@ -665,7 +665,7 @@ impl Target<'_> {
         let fps = p.fps();
         Ok(match self {
             Target::Media(m) => {
-                let (_, origin) = p.media_origin(&m.id)?;
+                let (_, origin) = vidcut_plan::render::media_origin(p, &m.id)?;
                 vec![Span {
                     pace: Default::default(),
                     start: 0,
@@ -676,7 +676,7 @@ impl Target<'_> {
                 }]
             }
             Target::Clip(c) => {
-                let (_, origin) = p.media_origin(&c.media)?;
+                let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
                 Span::of_clip(c, origin, fps)
             }
         })
@@ -937,7 +937,7 @@ pub(super) fn silent_parts(
     let per_frame = f64::from(rate) / fps.as_f64();
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in (runs.into_iter())
-        .flat_map(|run| crate::render::quiet_parts(&heard, run, per_frame, settings, speech))
+        .flat_map(|run| vidcut_plan::render::quiet_parts(&heard, run, per_frame, settings, speech))
         .map(|(a, b)| (at + a, at + b))
     {
         match out.last_mut() {
@@ -956,7 +956,7 @@ pub(super) fn heard_speech(
 ) -> Result<Vec<(f64, f64)>> {
     let mix = with_prepared(p, |p| levelled_tracks(p, heard, (0, p.end())))?;
     let seconds = |x: i64| x as f64 / f64::from(p.settings.sample_rate);
-    let speech = crate::render::ducking::speech_in(p, &mix, env, download)?;
+    let speech = vidcut_plan::render::ducking::speech_in(p, &mix, env, download)?;
     Ok((speech.into_iter())
         .map(|(a, b)| (seconds(a), seconds(b)))
         .collect())
@@ -1027,7 +1027,7 @@ pub(super) fn time_words(
     let fps = p.fps().as_f64();
     let texts: Vec<Vec<String>> = which
         .iter()
-        .map(|&ci| crate::subtitles::words(&p.subtitles[ti].cues[ci].text))
+        .map(|&ci| vidcut_project::subtitles::words(&p.subtitles[ti].cues[ci].text))
         .collect();
     let known = retime::word_starts(&texts, &retime::spoken(said));
     let (mut total, mut matched, mut unmatched) = (0, 0, Vec::new());
@@ -1044,7 +1044,7 @@ pub(super) fn time_words(
             .iter()
             .map(|w| w.chars().count() as f64 + 1.0)
             .collect();
-        let starts = crate::subtitles::fill_times(&known, &weights, span.0, span.1)
+        let starts = vidcut_project::subtitles::fill_times(&known, &weights, span.0, span.1)
             .into_iter()
             .map(|t| a + (t * fps).round() as i64 - c.start)
             .collect();
@@ -1141,7 +1141,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
         let texts: Vec<String> = p.subtitles[ti]
             .cues
             .iter()
-            .map(|c| crate::cue_text::plain(&c.text))
+            .map(|c| vidcut_project::cue_text::plain(&c.text))
             .collect();
         let anchors = retime::anchors(&texts, &retime::spoken(&heard.said));
         let levels = retime::levels(&cues, &anchors);
@@ -1282,7 +1282,7 @@ pub(super) fn scene_cuts(
 }
 
 pub(super) struct MediaTranscribeParams<'a> {
-    pub(super) media: &'a crate::request::OneOrMany<String>,
+    pub(super) media: &'a vidcut_edit::request::OneOrMany<String>,
     pub(super) stream: u32,
     pub(super) again: bool,
     pub(super) asked: transcript::Asked,
@@ -1290,7 +1290,7 @@ pub(super) struct MediaTranscribeParams<'a> {
 
 pub(super) fn run_media_transcribe(
     p: &Project,
-    speakers_out: Option<&mut crate::model::Speakers>,
+    speakers_out: Option<&mut vidcut_project::model::Speakers>,
     env: &dyn Env,
     params: &MediaTranscribeParams<'_>,
 ) -> Result<Value> {
@@ -1387,7 +1387,7 @@ pub(super) fn run_media_transcribe(
             files.iter().map(|m| m.id.clone()).collect();
         let opts = MatchOptions {
             target: Some(&targets),
-            threshold: crate::voices::MATCH_THRESHOLD,
+            threshold: vidcut_project::voices::MATCH_THRESHOLD,
             known: true,
             clips: true,
             replace: false,
@@ -1427,12 +1427,12 @@ pub(super) fn signatures_of_speech(
     stream: u32,
     speech: &Speech,
     download: bool,
-) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+) -> Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
     if !speech.signatures.is_empty()
         && speech
             .signatures
             .values()
-            .all(|s| s.model == crate::voices::MODEL)
+            .all(|s| s.model == vidcut_project::voices::MODEL)
     {
         return Ok(speech.signatures.clone());
     }
@@ -1442,11 +1442,11 @@ pub(super) fn signatures_of_speech(
 
 pub(super) fn match_project_voices(
     p: &Project,
-    speakers: &mut crate::model::Speakers,
+    speakers: &mut vidcut_project::model::Speakers,
     env: &dyn Env,
     opts: &MatchOptions<'_>,
-) -> Result<(crate::voices::MatchReport, usize)> {
-    let mut clips: Vec<crate::voices::ClipVoice> = Vec::new();
+) -> Result<(vidcut_project::voices::MatchReport, usize)> {
+    let mut clips: Vec<vidcut_project::voices::ClipVoice> = Vec::new();
     for m in &p.media {
         for a in &m.info.audio {
             let Some(chosen) = transcripts::read(env, m, a.index)? else {
@@ -1461,7 +1461,7 @@ pub(super) fn match_project_voices(
                 && speech
                     .signatures
                     .values()
-                    .all(|s| s.model == crate::voices::MODEL)
+                    .all(|s| s.model == vidcut_project::voices::MODEL)
             {
                 speech.signatures.clone()
             } else if need_compute {
@@ -1471,7 +1471,7 @@ pub(super) fn match_project_voices(
                 continue;
             };
             for (speaker, signature) in sigs {
-                clips.push(crate::voices::ClipVoice {
+                clips.push(vidcut_project::voices::ClipVoice {
                     media: m.id.clone(),
                     stream: a.index,
                     speaker,
@@ -1487,12 +1487,12 @@ pub(super) fn match_project_voices(
     } else {
         Default::default()
     };
-    let report = crate::voices::match_speakers(
+    let report = vidcut_project::voices::match_speakers(
         speakers,
         &clips,
         opts.target,
         &library,
-        crate::voices::MatchConfig {
+        vidcut_project::voices::MatchConfig {
             threshold: opts.threshold,
             known: opts.known,
             clips: opts.clips,
@@ -1519,7 +1519,7 @@ pub(super) fn relink_cues(p: &mut Project, relinked: &[(String, String)]) -> usi
     cues
 }
 
-pub fn known_voice_json(v: &crate::voices::KnownVoice) -> Value {
+pub fn known_voice_json(v: &vidcut_project::voices::KnownVoice) -> Value {
     json!({
         "id": v.id,
         "name": v.name,

@@ -1,8 +1,8 @@
 use serde_json::json;
 
-use crate::model::Duck;
-use crate::render::{Dip, DipGrid};
 use crate::test_support::Fixture;
+use vidcut_plan::render::{Dip, DipGrid};
+use vidcut_project::model::Duck;
 
 fn dip(lookahead_ms: f64, rise_ms: f64, grid: Option<DipGrid>) -> Dip {
     let ms = |v: f64| v * 48.0;
@@ -146,8 +146,13 @@ fn an_imported_ducking_takes_its_values_to_their_limits() {
 
 #[test]
 fn a_ducker_value_that_is_not_a_number_is_refused() {
-    assert!(crate::duck::limited("hold_ms", f64::NAN, crate::duck::HOLD).is_err());
-    assert!(crate::duck::limited("hold_ms", f64::INFINITY, crate::duck::HOLD).is_err());
+    assert!(
+        vidcut_project::duck::limited("hold_ms", f64::NAN, vidcut_project::duck::HOLD).is_err()
+    );
+    assert!(
+        vidcut_project::duck::limited("hold_ms", f64::INFINITY, vidcut_project::duck::HOLD)
+            .is_err()
+    );
 }
 
 fn sources_of_new(audio_tracks: usize, duck: serde_json::Value) -> Vec<String> {

@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::model::{
+use crate::store::Store;
+use crate::test_support::Fixture;
+use vidcut_edit::ops::clip_filter;
+use vidcut_edit::request::Envelope;
+use vidcut_project::model::{
     ClipFilter, Composition, Grade, GradeNode, GradeTool, MagicMask, MaskClick, Matte, MatteNode,
     Node, Picture, RenderRange, Stabilization, Stabilized, Stabilizing, Tool, Tracker, WindowTrack,
 };
-use crate::ops::clip_filter;
-use crate::request::Envelope;
-use crate::store::Store;
-use crate::test_support::Fixture;
 
 fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
     f.ok(json!({ "method": method, "params": params })).result
@@ -124,7 +124,7 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
     let c4 = f.append("m1", 75, 100);
     let mut p = f.editor.project().clone();
     let frame = p.frame_size();
-    let set_pic = |p: &mut crate::Project, id: &str, pic: Picture| {
+    let set_pic = |p: &mut vidcut_project::Project, id: &str, pic: Picture| {
         let (ti, ci) = p.find_clip(id).unwrap();
         p.tracks.clip_mut(ti, ci).picture = Some(pic.into());
     };

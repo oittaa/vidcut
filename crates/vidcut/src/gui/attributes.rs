@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::request::{ClipAttribute, PasteKeyTiming};
+use vidcut_edit::request::{ClipAttribute, PasteKeyTiming};
 
 use super::dialog;
 use super::workspace::Workspace;

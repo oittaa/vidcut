@@ -1,9 +1,9 @@
-use vidcut_core::color_spaces::{self, Light, Ootf};
-use vidcut_core::model::{GlowOutput, TransformToneMapping};
-use vidcut_core::place::{
+use vidcut_plan::place::{
     Blurring, Converting, GamutMapping, GlowSpread, Glowing, GrainTile, Graining, Shading,
     Sharpening, Tiling, Work, Working,
 };
+use vidcut_project::color_spaces::{self, Light, Ootf};
+use vidcut_project::model::{GlowOutput, TransformToneMapping};
 
 use super::super::{Gpu, grain};
 use super::compose::box_steps;
@@ -457,7 +457,7 @@ pub(in super::super) fn wipe_into(
     gpu: &Gpu,
     (live, still, to): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
     (dst_size, still_size): ((u32, u32), (u32, u32)),
-    wipe: vidcut_core::model::WipeParams,
+    wipe: vidcut_project::model::WipeParams,
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let bytes = float_bytes(&[

@@ -4,7 +4,7 @@ pub fn root() -> PathBuf {
     if let Some(dir) = std::env::var_os("VIDCUT_TEST_DATA") {
         return PathBuf::from(dir);
     }
-    vidcut_core::dirs::home()
+    vidcut_project::dirs::home()
         .join("Downloads")
         .join("vidcut-tmp")
 }
@@ -17,5 +17,5 @@ pub fn fixtures_dir() -> std::io::Result<PathBuf> {
 
 pub fn temp_dir() -> PathBuf {
     let temp = std::env::temp_dir();
-    vidcut_core::dirs::canonical(&temp).unwrap_or(temp)
+    vidcut_project::dirs::canonical(&temp).unwrap_or(temp)
 }

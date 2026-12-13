@@ -4,18 +4,18 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::analysis::{AudioLevels, Loudness, PictureStats};
 use crate::editor::GeneratedProxy;
 use crate::editor::{Editor, Env, History, ProbedMedia};
-use crate::error::{Error, Result};
-use crate::folder::Folder;
-use crate::model::{
+use vidcut_edit::request::{Envelope, Response};
+use vidcut_plan::render::{AudioPiece, RenderPlan};
+use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::folder::Folder;
+use vidcut_project::model::{
     AudioInfo, ImageSequence, Media, MediaInfo, Project, Settings, VideoInfo, proxy_size,
 };
-use crate::render::{AudioPiece, RenderPlan};
-use crate::request::{Envelope, Response};
-use crate::sources::Sources;
-use crate::time::Rational;
+use vidcut_project::sources::Sources;
+use vidcut_project::time::Rational;
 
 pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
     MediaInfo {
@@ -73,23 +73,23 @@ pub fn still_info(width: u32, height: u32) -> MediaInfo {
 #[derive(Default)]
 pub struct FakeEnv {
     pub files: HashMap<PathBuf, MediaInfo>,
-    pub fonts: HashMap<PathBuf, crate::model::FontFile>,
+    pub fonts: HashMap<PathBuf, vidcut_project::model::FontFile>,
     pub sequences: HashMap<PathBuf, (ImageSequence, u32, u32)>,
     pub levels: HashMap<PathBuf, AudioLevels>,
     pub pictures: HashMap<PathBuf, PictureStats>,
-    pub subjects: HashMap<PathBuf, Arc<crate::analysis::Detections>>,
-    pub proxy_rules: crate::preferences::Proxies,
+    pub subjects: HashMap<PathBuf, Arc<vidcut_project::analysis::Detections>>,
+    pub proxy_rules: vidcut_project::preferences::Proxies,
     pub sizes: HashMap<PathBuf, u64>,
     pub fingerprints: HashMap<PathBuf, String>,
     pub lost_proxies: HashSet<PathBuf>,
     pub others: Vec<PathBuf>,
     pub looks: Option<PathBuf>,
-    pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
+    pub transcripts: HashMap<PathBuf, Arc<vidcut_project::transcript::Speech>>,
     pub lens_distortions: HashMap<PathBuf, f64>,
-    pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
-    pub known_voices: std::sync::Mutex<crate::voices::Library>,
-    pub tags: HashMap<PathBuf, crate::model::MediaTags>,
-    pub index_layouts: HashMap<String, crate::preferences::IndexColumnLayout>,
+    pub powergrades: std::sync::Mutex<vidcut_project::model::PowerGrades>,
+    pub known_voices: std::sync::Mutex<vidcut_project::voices::Library>,
+    pub tags: HashMap<PathBuf, vidcut_project::model::MediaTags>,
+    pub index_layouts: HashMap<String, vidcut_project::preferences::IndexColumnLayout>,
 }
 
 pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
@@ -142,7 +142,7 @@ impl FakeEnv {
         self
     }
 
-    pub fn with_font(mut self, path: &str, font: crate::model::FontFile) -> Self {
+    pub fn with_font(mut self, path: &str, font: vidcut_project::model::FontFile) -> Self {
         self.fonts.insert(PathBuf::from(path), font);
         self
     }
@@ -154,7 +154,7 @@ fn tree(dir: &Path, paths: &[PathBuf]) -> Folder {
         .filter(|p| p.parent() == Some(dir))
         .cloned()
         .collect();
-    crate::folder::sort_by_name(&mut files);
+    vidcut_project::folder::sort_by_name(&mut files);
     let mut dirs: Vec<PathBuf> = paths
         .iter()
         .filter_map(|p| {
@@ -166,7 +166,7 @@ fn tree(dir: &Path, paths: &[PathBuf]) -> Folder {
         .collect();
     dirs.sort();
     dirs.dedup();
-    crate::folder::sort_by_name(&mut dirs);
+    vidcut_project::folder::sort_by_name(&mut dirs);
     Folder {
         path: dir.to_path_buf(),
         files,
@@ -193,25 +193,25 @@ impl Sources for FakeEnv {
         &self,
         _a: &Media,
         _b: &Media,
-        _listen: crate::analysis::Listen,
-    ) -> Result<Option<crate::analysis::SoundMatch>> {
+        _listen: vidcut_project::analysis::Listen,
+    ) -> Result<Option<vidcut_project::analysis::SoundMatch>> {
         Ok(None)
     }
 
     fn subjects(
         &self,
         media: &Media,
-        _subject: crate::model::Subject,
-        _look: crate::analysis::Look,
+        _subject: vidcut_project::model::Subject,
+        _look: vidcut_project::analysis::Look,
         _download: bool,
-    ) -> Result<Arc<crate::analysis::Detections>> {
+    ) -> Result<Arc<vidcut_project::analysis::Detections>> {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
 
-    fn looks(&self, kind: crate::looks::LookKind) -> crate::looks::Listing {
+    fn looks(&self, kind: vidcut_project::looks::LookKind) -> vidcut_project::looks::Listing {
         self.looks
             .as_deref()
-            .map(|dir| crate::ops::looks::read(dir, kind))
+            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
             .unwrap_or_default()
     }
 
@@ -222,7 +222,7 @@ impl Sources for FakeEnv {
     fn export_still_image(
         &self,
         _src_exr: &Path,
-        format: crate::model::StillFormat,
+        format: vidcut_project::model::StillFormat,
         display_lut: Option<&Path>,
         out: &Path,
     ) -> Result<()> {
@@ -248,7 +248,10 @@ impl Sources for FakeEnv {
         if let Some(l) = output_lut {
             seed.extend_from_slice(l.to_string_lossy().as_bytes());
         }
-        Ok(format!("{}.exr", crate::fingerprint::digest(&seed)))
+        Ok(format!(
+            "{}.exr",
+            vidcut_project::fingerprint::digest(&seed)
+        ))
     }
 }
 
@@ -266,7 +269,7 @@ impl Env for FakeEnv {
             .collect())
     }
 
-    fn known_voices(&self) -> Result<crate::voices::Library> {
+    fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
         Ok(self
             .known_voices
             .lock()
@@ -274,7 +277,7 @@ impl Env for FakeEnv {
             .clone())
     }
 
-    fn index_layout(&self, name: &str) -> Option<crate::preferences::IndexColumnLayout> {
+    fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
         self.index_layouts.get(name).cloned()
     }
 
@@ -283,10 +286,10 @@ impl Env for FakeEnv {
         voice: Option<&str>,
         name: Option<&str>,
         color: Option<String>,
-        sample: crate::voices::VoiceSample,
+        sample: vidcut_project::voices::VoiceSample,
         model: &str,
         dry_run: bool,
-    ) -> Result<(crate::voices::KnownVoice, bool, PathBuf)> {
+    ) -> Result<(vidcut_project::voices::KnownVoice, bool, PathBuf)> {
         let mut guard = self.known_voices.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = guard.clone();
         let (saved, created) = next.enroll(voice, name, color, sample, model)?;
@@ -381,7 +384,7 @@ impl Env for FakeEnv {
         Ok("still.exr".into())
     }
 
-    fn load_powergrades(&self) -> Result<crate::model::PowerGrades> {
+    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
         Ok(self
             .powergrades
             .lock()
@@ -389,7 +392,7 @@ impl Env for FakeEnv {
             .clone())
     }
 
-    fn save_powergrades(&self, pg: &crate::model::PowerGrades) -> Result<()> {
+    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
         *self.powergrades.lock().unwrap_or_else(|e| e.into_inner()) = pg.clone();
         Ok(())
     }
@@ -430,7 +433,7 @@ impl Env for FakeEnv {
         "2026-01-01-00:00:00".into()
     }
 
-    fn proxy_rules(&self) -> crate::preferences::Proxies {
+    fn proxy_rules(&self) -> vidcut_project::preferences::Proxies {
         self.proxy_rules.clone()
     }
 
@@ -594,7 +597,7 @@ impl Fixture {
         std::iter::once(id.to_string())
             .chain(p.tied(id))
             .filter_map(|x| p.find_clip(&x))
-            .filter(|&(ti, _)| p.tracks.at(ti).kind == crate::model::TrackKind::Audio)
+            .filter(|&(ti, _)| p.tracks.at(ti).kind == vidcut_project::model::TrackKind::Audio)
             .map(|(ti, ci)| p.tracks.at(ti).clips[ci].clone())
             .map(|c| (c.start, c.end()))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))

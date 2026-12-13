@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use vidcut_core::model::{AlphaMode, ColorSpace};
+use vidcut_project::model::{AlphaMode, ColorSpace};
 
 use crate::decode::Decoder as _;
 use crate::error::{Context, Error, Result};

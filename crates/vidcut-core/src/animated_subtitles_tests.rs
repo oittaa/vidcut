@@ -1,7 +1,7 @@
-use crate::model::{LetterCase, Place, SubtitleStyle, SubtitleWords, WordsShow};
-use crate::ops::subtitles::checked_style;
-use crate::request::SubtitleFormat;
-use crate::subtitles::{Piece, Timed, Writing, shown, write};
+use vidcut_edit::ops::subtitles::checked_style;
+use vidcut_edit::request::SubtitleFormat;
+use vidcut_project::model::{LetterCase, Place, SubtitleStyle, SubtitleWords, WordsShow};
+use vidcut_project::subtitles::{Piece, Timed, Writing, shown, write};
 
 const TEXT: &str = "one two three";
 const WORDS: [i64; 3] = [0, 10, 20];

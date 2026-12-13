@@ -7,10 +7,10 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_av::burn::{FontSet, Sprite};
-use vidcut_core::looks::{Look, LookKind, Styled};
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
-use vidcut_core::request::Page;
+use vidcut_edit::request::Page;
+use vidcut_project::looks::{Look, LookKind, Styled};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Project, Title, TitleAlign, TitleKind};
 
 use super::export::Ask;
 use super::library::{cards_area, favorite_star, title_key};
@@ -70,7 +70,7 @@ impl Template {
                 if let Some(a) = self.title.align {
                     params["align"] = json!(a);
                 }
-                if self.title.style != vidcut_core::model::TitleStyle::default() {
+                if self.title.style != vidcut_project::model::TitleStyle::default() {
                     params["style"] = json!(self.title.style);
                 }
             }
@@ -530,7 +530,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::Settings;
+    use vidcut_project::model::Settings;
 
     use super::*;
 
@@ -550,7 +550,7 @@ mod tests {
         let ctx = egui::Context::default();
         let p1 = Arc::new(Project::new(Settings::default()));
         let mut raw = Project::new(Settings::default());
-        raw.tracks.clips_mut(0).push(vidcut_core::model::Clip {
+        raw.tracks.clips_mut(0).push(vidcut_project::model::Clip {
             id: "t1".into(),
             media: String::new(),
             start: 0,
@@ -568,9 +568,9 @@ mod tests {
             picture: None,
             compound: None,
             speed: None,
-            retime: vidcut_core::model::ClipRetime::Project,
+            retime: vidcut_project::model::ClipRetime::Project,
             color: None,
-            render_cache: vidcut_core::model::ClipCache::Auto,
+            render_cache: vidcut_project::model::ClipCache::Auto,
             link: None,
             linked_at: None,
             color_group: None,

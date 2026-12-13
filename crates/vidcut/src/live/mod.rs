@@ -34,7 +34,7 @@ use project::OpenProject;
 pub use snapshot::*;
 pub use types::*;
 pub use vidcut_av::thumbs::Image;
-use vidcut_core::sources::Sources;
+use vidcut_project::sources::Sources;
 use workers::Workers;
 
 use crate::env::AvEnv;
@@ -56,26 +56,26 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Request;
-use vidcut_core::Response;
-use vidcut_core::Result;
-use vidcut_core::disk_cache;
-use vidcut_core::lru::Lru;
-use vidcut_core::lru::Uncapped;
-use vidcut_core::model::Title;
-use vidcut_core::ops::ClipSpans;
-use vidcut_core::render;
-use vidcut_core::render::RenderPlan;
-use vidcut_core::render::TapeEntry;
-use vidcut_core::render::ducking::Unmeasured;
-use vidcut_core::request::Client;
-use vidcut_core::request::ClientKind;
-use vidcut_core::request::TimecodeDisplay;
-use vidcut_core::request::ViewerFrame;
-use vidcut_core::request::ViewerMode;
+use vidcut_edit::Envelope;
+use vidcut_edit::Request;
+use vidcut_edit::Response;
+use vidcut_edit::ops::ClipSpans;
+use vidcut_edit::request::Client;
+use vidcut_edit::request::ClientKind;
+use vidcut_edit::request::TimecodeDisplay;
+use vidcut_edit::request::ViewerFrame;
+use vidcut_edit::request::ViewerMode;
+use vidcut_plan::render;
+use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render::TapeEntry;
+use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::disk_cache;
+use vidcut_project::lru::Lru;
+use vidcut_project::lru::Uncapped;
+use vidcut_project::model::Title;
 
 const RELOAD_EVERY: Duration = Duration::from_millis(100);
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
@@ -109,12 +109,12 @@ struct Live {
     timeline_open_seq: u64,
     source_timeline: Option<snapshot::TimelineSource>,
     generator_position: i64,
-    source_grid: Arc<vidcut_core::multicam::SourceGrid>,
-    multi_marks: vidcut_core::model::Marks,
+    source_grid: Arc<vidcut_edit::multicam::SourceGrid>,
+    multi_marks: vidcut_project::model::Marks,
     multi_alone: bool,
     multicam: bool,
-    angle_tracks: vidcut_core::model::AngleTracks,
-    multicam_grid: vidcut_core::model::MulticamGrid,
+    angle_tracks: vidcut_project::model::AngleTracks,
+    multicam_grid: vidcut_project::model::MulticamGrid,
     multicam_page: u32,
     multicam_held: Option<String>,
     multi_bin: Option<String>,
@@ -128,7 +128,7 @@ struct Live {
     player: Player,
     skipping: Option<Vec<ClipSpans>>,
     free_title: Option<FreeTitle>,
-    free_pictures: Vec<(String, vidcut_core::model::Picture)>,
+    free_pictures: Vec<(String, vidcut_project::model::Picture)>,
     title_preview: Option<(String, Title)>,
     selection: Selection,
     pool: PoolView,
@@ -145,7 +145,7 @@ struct Live {
     lost_proxies: Arc<HashMap<String, PathBuf>>,
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
-    powergrades: Arc<vidcut_core::model::PowerGrades>,
+    powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
     missing_watch: missing::MissingWatch,
@@ -163,7 +163,7 @@ struct Live {
     hearing: usize,
     audio_scrubbing: bool,
     playback_post_roll: bool,
-    shuttle_audio: vidcut_core::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     shuttle_ramp: bool,
     shuttle_step: f64,
     loudness_absolute: bool,
@@ -173,7 +173,7 @@ struct Live {
     video_only: bool,
     audio_only: bool,
     edit_only_rev: u64,
-    source_controls: vidcut_core::request::SourceControls,
+    source_controls: vidcut_edit::request::SourceControls,
     source_controls_rev: u64,
     layout_locked: bool,
     active_layout: String,
@@ -182,11 +182,11 @@ struct Live {
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
-    guides: vidcut_core::preferences::Guides,
-    scopes: vidcut_core::preferences::Scopes,
+    guides: vidcut_project::preferences::Guides,
+    scopes: vidcut_project::preferences::Scopes,
     favorite_effects: Arc<Vec<String>>,
     lut_folders: Arc<Vec<PathBuf>>,
-    luts: Arc<vidcut_core::luts::LutList>,
+    luts: Arc<vidcut_project::luts::LutList>,
     luts_read: u64,
     show_upscale: bool,
     decompose_on_edit: bool,
@@ -200,13 +200,13 @@ struct Live {
     post_playhead_shadow_frames: u32,
     trim_editor_single_viewer: bool,
     prioritize_in_out_paste: bool,
-    switching_clips: vidcut_core::preferences::SwitchingClips,
+    switching_clips: vidcut_project::preferences::SwitchingClips,
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
-    bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    bindings: Arc<vidcut_project::shortcuts::Bindings>,
     index_layout: Option<String>,
     index_layouts:
-        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
+        Arc<std::collections::BTreeMap<String, vidcut_project::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
@@ -228,8 +228,8 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_core::render::ducking::Measured>,
-    playheads: vidcut_core::lru::Lru<String, i64, PLAYHEADS_KEPT>,
+    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_plan::render::ducking::Measured>,
+    playheads: vidcut_project::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
     timeline_base: Option<TimelineBase>,
     source_cache: Option<SourceCache>,
@@ -806,7 +806,7 @@ impl Live {
     pub(super) fn watch_drops(&mut self, now: Instant) {
         let settings = self.project.as_ref().map(|o| &o.project().settings);
         let smart =
-            settings.is_some_and(|s| s.render_cache == vidcut_core::model::RenderCache::Smart);
+            settings.is_some_and(|s| s.render_cache == vidcut_project::model::RenderCache::Smart);
         let fps = settings.map_or(0.0, |s| s.fps.as_f64());
         let timeline = PlayerId::of(self.viewer) == TIMELINE;
         let counts = self
@@ -1261,7 +1261,7 @@ impl Live {
         };
         if let Some(expected) = expected {
             let open = self.project.as_ref().map(|p| p.store.path());
-            let want = vidcut_core::dirs::canonical(&expected).unwrap_or(expected.clone());
+            let want = vidcut_project::dirs::canonical(&expected).unwrap_or(expected.clone());
             if open != Some(want.as_path()) {
                 return self.finish(
                     job,
@@ -1389,7 +1389,8 @@ mod shutdown_tests {
     #[test]
     fn clean_shutdown_keeps_unrelated_temp_files() {
         let dir = tempfile::tempdir().unwrap();
-        let (temp, mut file) = vidcut_core::temp::file(&dir.path().join("probe.vidcut")).unwrap();
+        let (temp, mut file) =
+            vidcut_project::temp::file(&dir.path().join("probe.vidcut")).unwrap();
         let (handle, thread) = start(Config {
             project: None,
             create: false,

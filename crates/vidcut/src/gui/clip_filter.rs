@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, CornerRadius, RichText};
-use vidcut_core::model::{Clip, ClipFilter, Project};
-use vidcut_core::ops::{self, clip_filter::MODIFIED_HOURS};
+use vidcut_edit::ops::{self, clip_filter::MODIFIED_HOURS};
+use vidcut_project::model::{Clip, ClipFilter, Project};
 
 use super::theme;
 use super::timeline::paint;

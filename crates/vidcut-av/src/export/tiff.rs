@@ -1,7 +1,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use vidcut_core::export::{AlphaOut, TIFF_ZIP_LEVEL, VideoSettings, ZIP_LEVELS};
+use vidcut_project::export::{AlphaOut, TIFF_ZIP_LEVEL, VideoSettings, ZIP_LEVELS};
 
 use crate::error::{Error, Result};
 
@@ -270,7 +270,7 @@ fn raw_strips(data: &[u8]) -> Result<Vec<&[u8]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::export::{EncoderChoice, VideoCodec};
+    use vidcut_project::export::{EncoderChoice, VideoCodec};
 
     fn synthetic_raw_tiff(pixels: &[u8], strip_bytes: usize) -> Vec<u8> {
         let mut out = Vec::new();

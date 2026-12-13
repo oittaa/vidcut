@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
+use vidcut_project::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
 
 use super::dialog;
 use super::theme;
@@ -141,7 +141,7 @@ fn available_strips(p: &Project) -> Vec<StripRow> {
     }
     for b in p.buses().iter() {
         let accent =
-            theme::clip_color(vidcut_core::ops::bus_color(b)).unwrap_or(theme::colors().accent);
+            theme::clip_color(vidcut_edit::ops::bus_color(b)).unwrap_or(theme::colors().accent);
         rows.push(StripRow {
             id: b.id(),
             name: format!("{} {}", b.id(), b.name),
@@ -342,12 +342,12 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::model::{Settings, Track, TrackFormat, TrackKind};
-    use vidcut_core::ops::{buses, vcas};
+    use vidcut_edit::ops::{buses, vcas};
+    use vidcut_project::model::{Settings, Track, TrackFormat, TrackKind};
 
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
-        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        vidcut_edit::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }

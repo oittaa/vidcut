@@ -8,22 +8,22 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::TryRecvError;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Response;
-use vidcut_core::Result;
-use vidcut_core::model::Title;
-use vidcut_core::ops::ClipSpans;
-use vidcut_core::render::ducking::Unmeasured;
-use vidcut_core::request::DynamicTrimMode;
-use vidcut_core::request::GradeLevel;
-use vidcut_core::request::GradePalette;
-use vidcut_core::request::GuiPanel;
-use vidcut_core::request::Page;
-use vidcut_core::request::PrimariesView;
-use vidcut_core::request::TimelineOptions;
-use vidcut_core::request::TrimSide;
+use vidcut_edit::Envelope;
+use vidcut_edit::Response;
+use vidcut_edit::ops::ClipSpans;
+use vidcut_edit::request::DynamicTrimMode;
+use vidcut_edit::request::GradeLevel;
+use vidcut_edit::request::GradePalette;
+use vidcut_edit::request::GuiPanel;
+use vidcut_edit::request::Page;
+use vidcut_edit::request::PrimariesView;
+use vidcut_edit::request::TimelineOptions;
+use vidcut_edit::request::TrimSide;
+use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::model::Title;
 
 use super::render_cache;
 use super::stats;
@@ -96,7 +96,7 @@ pub enum GuiChange {
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
     Automation(
-        std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>,
+        std::collections::BTreeMap<String, vidcut_edit::request::AutomationRow>,
         Option<bool>,
     ),
     MixerVca(Option<bool>),
@@ -106,14 +106,14 @@ pub enum GuiChange {
     Layer(usize),
     Palette(GradePalette),
     Primaries(PrimariesView),
-    Curve(vidcut_core::request::CurveEdit),
-    CurveMode(vidcut_core::request::CurveMode),
+    Curve(vidcut_edit::request::CurveEdit),
+    CurveMode(vidcut_edit::request::CurveMode),
     CurveSplines(bool),
-    CurveHistogram(vidcut_core::request::CurveHistogram),
+    CurveHistogram(vidcut_edit::request::CurveHistogram),
     CurveExpanded(bool),
-    SoftClip(vidcut_core::request::SoftClipEdit),
+    SoftClip(vidcut_edit::request::SoftClipEdit),
     Window(usize),
-    TrackerFinds(Vec<vidcut_core::model::WindowFind>),
+    TrackerFinds(Vec<vidcut_project::model::WindowFind>),
     TrackerFrame(bool),
     TrackerHeight(f64),
     TrackerZoom(f64),
@@ -123,7 +123,7 @@ pub enum GuiChange {
     QueueJobs(Vec<String>),
     JobDetails(bool),
     Clips(bool),
-    ClipLabel(vidcut_core::request::ClipLabel),
+    ClipLabel(vidcut_edit::request::ClipLabel),
     EditJob(Option<String>),
     ShowAllProjects(bool),
     ReviewBeforeUpload(bool),
@@ -133,31 +133,31 @@ pub enum GuiChange {
     Nodes(Vec<String>, bool),
     Element(u8),
     Path(u32),
-    PathTool(vidcut_core::request::PathTool),
-    EditTool(vidcut_core::request::EditTool),
+    PathTool(vidcut_edit::request::PathTool),
+    EditTool(vidcut_edit::request::EditTool),
     GradeNodes(Vec<u32>, Option<u32>),
     NodeView {
-        zoom: Option<vidcut_core::request::NodeZoom>,
+        zoom: Option<vidcut_edit::request::NodeZoom>,
         list: Option<bool>,
         wide: Option<bool>,
     },
     Viewers {
         left: Option<String>,
         right: Option<String>,
-        shown: Option<vidcut_core::request::Viewers>,
+        shown: Option<vidcut_edit::request::Viewers>,
     },
     Gallery {
         album: Option<String>,
         albums: Option<bool>,
         memories: Option<bool>,
-        album_sort: Option<vidcut_core::model::AlbumSort>,
-        album_sort_order: Option<vidcut_core::model::SortOrder>,
+        album_sort: Option<vidcut_project::model::AlbumSort>,
+        album_sort_order: Option<vidcut_project::model::SortOrder>,
         preview_memory: Option<bool>,
     },
     Wipe {
         on: Option<bool>,
         still: Option<String>,
-        style: Option<vidcut_core::model::WipeStyle>,
+        style: Option<vidcut_project::model::WipeStyle>,
         invert: Option<bool>,
         position: Option<f64>,
         angle: Option<f64>,
@@ -165,33 +165,33 @@ pub enum GuiChange {
     },
     SplitScreen {
         on: Option<bool>,
-        mode: Option<vidcut_core::model::SplitScreenMode>,
+        mode: Option<vidcut_project::model::SplitScreenMode>,
         outline: Option<bool>,
     },
     ColorGroup(String),
     PageTime(PageTime),
     Keyframes {
-        tab_filter: Option<vidcut_core::request::KeyframeFilter>,
-        tray_filter: Option<vidcut_core::request::KeyframeFilter>,
-        params: Option<Vec<vidcut_core::request::KeyParam>>,
-        ruler: Option<vidcut_core::request::TimeRulerUnit>,
+        tab_filter: Option<vidcut_edit::request::KeyframeFilter>,
+        tray_filter: Option<vidcut_edit::request::KeyframeFilter>,
+        params: Option<Vec<vidcut_edit::request::KeyParam>>,
+        ruler: Option<vidcut_edit::request::TimeRulerUnit>,
         legacy_speed_mode: Option<bool>,
         reset: bool,
     },
     StackedTimelines(StackedTimelinesChange),
     OfflineRef {
-        compare: Option<vidcut_core::request::OfflineCompare>,
+        compare: Option<vidcut_edit::request::OfflineCompare>,
         position: Option<f64>,
         invert: Option<bool>,
     },
     LayoutLock(Option<bool>),
     LayoutLoad {
         name: String,
-        preset: Box<vidcut_core::layouts::LayoutPreset>,
+        preset: Box<vidcut_edit::layouts::LayoutPreset>,
     },
     LayoutSaved {
         name: String,
-        preset: Box<vidcut_core::layouts::LayoutPreset>,
+        preset: Box<vidcut_edit::layouts::LayoutPreset>,
     },
     LayoutDeleted(String),
     LayoutReset,
@@ -200,7 +200,7 @@ pub enum GuiChange {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OfflineRefState {
-    pub compare: vidcut_core::request::OfflineCompare,
+    pub compare: vidcut_edit::request::OfflineCompare,
     pub position: f64,
     pub invert: bool,
 }
@@ -208,7 +208,7 @@ pub struct OfflineRefState {
 impl Default for OfflineRefState {
     fn default() -> Self {
         Self {
-            compare: vidcut_core::request::OfflineCompare::Off,
+            compare: vidcut_edit::request::OfflineCompare::Off,
             position: 0.5,
             invert: false,
         }
@@ -224,20 +224,20 @@ pub struct PendingReview {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct KeyframesState {
-    pub tab_filter: vidcut_core::request::KeyframeFilter,
-    pub tray_filter: vidcut_core::request::KeyframeFilter,
-    pub params: Vec<vidcut_core::request::KeyParam>,
-    pub ruler: vidcut_core::request::TimeRulerUnit,
+    pub tab_filter: vidcut_edit::request::KeyframeFilter,
+    pub tray_filter: vidcut_edit::request::KeyframeFilter,
+    pub params: Vec<vidcut_edit::request::KeyParam>,
+    pub ruler: vidcut_edit::request::TimeRulerUnit,
     pub legacy_speed_mode: bool,
 }
 
 impl Default for KeyframesState {
     fn default() -> Self {
         Self {
-            tab_filter: vidcut_core::request::KeyframeFilter::All,
-            tray_filter: vidcut_core::request::KeyframeFilter::Keyed,
+            tab_filter: vidcut_edit::request::KeyframeFilter::All,
+            tray_filter: vidcut_edit::request::KeyframeFilter::Keyed,
             params: Vec::new(),
-            ruler: vidcut_core::request::TimeRulerUnit::Seconds,
+            ruler: vidcut_edit::request::TimeRulerUnit::Seconds,
             legacy_speed_mode: false,
         }
     }
@@ -245,7 +245,7 @@ impl Default for KeyframesState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackedTimelinesChange {
-    pub action: vidcut_core::request::StackedTimelineAction,
+    pub action: vidcut_edit::request::StackedTimelineAction,
     pub pane: Option<usize>,
     pub tab: Option<usize>,
     pub timeline: Option<String>,
@@ -272,7 +272,7 @@ pub struct StackedTimelinesState {
 pub struct ViewerState {
     pub left: Option<String>,
     pub right: Option<String>,
-    pub shown: vidcut_core::request::Viewers,
+    pub shown: vidcut_edit::request::Viewers,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -315,7 +315,7 @@ pub struct TimelineState {
     pub durations: bool,
     pub status: bool,
     pub speed_keyframes: bool,
-    pub clip_view: vidcut_core::request::ClipView,
+    pub clip_view: vidcut_edit::request::ClipView,
     pub waveforms: bool,
     pub subtitle_tracks: bool,
     pub stacked_timelines: bool,
@@ -326,7 +326,7 @@ pub struct TimelineState {
     pub non_rectified: bool,
     pub full_waveforms: bool,
     pub waveform_borders: bool,
-    pub waveform_style: vidcut_core::request::WaveformStyle,
+    pub waveform_style: vidcut_edit::request::WaveformStyle,
     pub waveform_zoom: f32,
     pub boring: bool,
     pub boring_secs: f64,
@@ -340,15 +340,15 @@ pub struct TimelineState {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
-    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
-    pub offline_compare: vidcut_core::request::OfflineCompare,
+    pub scrollbar_mode: vidcut_edit::request::ScrollbarMode,
+    pub offline_compare: vidcut_edit::request::OfflineCompare,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct TimelineViewState {
     #[serde(flatten)]
     pub base: TimelineState,
-    pub viewer_background: vidcut_core::request::ViewerBackground,
+    pub viewer_background: vidcut_edit::request::ViewerBackground,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -358,14 +358,14 @@ pub struct GuiState {
     pub layer: usize,
     pub palette: GradePalette,
     pub primaries: PrimariesView,
-    pub curve: vidcut_core::request::CurveEdit,
-    pub curve_mode: vidcut_core::request::CurveMode,
+    pub curve: vidcut_edit::request::CurveEdit,
+    pub curve_mode: vidcut_edit::request::CurveMode,
     pub curve_splines: bool,
-    pub curve_histogram: vidcut_core::request::CurveHistogram,
+    pub curve_histogram: vidcut_edit::request::CurveHistogram,
     pub curve_expanded: bool,
-    pub soft_clip: vidcut_core::request::SoftClipEdit,
+    pub soft_clip: vidcut_edit::request::SoftClipEdit,
     pub window: usize,
-    pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
+    pub tracker_finds: Vec<vidcut_project::model::WindowFind>,
     pub tracker_frame: bool,
     pub tracker_height: f64,
     pub tracker_zoom: f64,
@@ -377,8 +377,8 @@ pub struct GuiState {
     pub node: Option<String>,
     pub element: u8,
     pub path: Option<u32>,
-    pub path_tool: vidcut_core::request::PathTool,
-    pub edit_tool: vidcut_core::request::EditTool,
+    pub path_tool: vidcut_edit::request::PathTool,
+    pub edit_tool: vidcut_edit::request::EditTool,
     pub grade_nodes: Vec<u32>,
     pub grade_node: Option<u32>,
     pub node_zoom: f64,
@@ -386,14 +386,14 @@ pub struct GuiState {
     pub node_wide: bool,
     pub album: Option<String>,
     pub albums: bool,
-    pub album_sort: vidcut_core::model::AlbumSort,
-    pub album_sort_order: vidcut_core::model::SortOrder,
+    pub album_sort: vidcut_project::model::AlbumSort,
+    pub album_sort_order: vidcut_project::model::SortOrder,
     pub preview_memory: bool,
     pub wipe_on: bool,
     pub wipe_still: Option<String>,
-    pub wipe: vidcut_core::model::WipeParams,
+    pub wipe: vidcut_project::model::WipeParams,
     pub split_screen_on: bool,
-    pub split_screen_mode: vidcut_core::model::SplitScreenMode,
+    pub split_screen_mode: vidcut_project::model::SplitScreenMode,
     pub split_screen_outline: bool,
     pub color_group: Option<String>,
     pub memories: bool,
@@ -416,9 +416,9 @@ pub struct GuiState {
     pub pending_review: Vec<PendingReview>,
     pub media_storage: Option<PathBuf>,
     pub clips: bool,
-    pub clip_label: vidcut_core::request::ClipLabel,
+    pub clip_label: vidcut_edit::request::ClipLabel,
     pub edit_job: Option<String>,
-    pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
+    pub automation_rows: std::collections::BTreeMap<String, vidcut_project::automation::Param>,
     pub automation_pencil: bool,
     pub mixer_vca: bool,
     pub elastic_view: Option<String>,
@@ -432,7 +432,7 @@ pub struct GuiState {
     pub saved_layouts: Vec<String>,
     pub pinned_clip: Option<String>,
     #[serde(skip)]
-    pub layout_snapshot: vidcut_core::layouts::LayoutPreset,
+    pub layout_snapshot: vidcut_edit::layouts::LayoutPreset,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -587,7 +587,7 @@ pub(crate) enum Msg {
         measured: Vec<Unmeasured>,
         kept: Vec<(
             crate::env::MeasureKey,
-            vidcut_core::render::ducking::Measured,
+            vidcut_plan::render::ducking::Measured,
         )>,
         failed: Option<String>,
         failed_ids: Vec<Unmeasured>,
@@ -636,8 +636,8 @@ pub(crate) enum Msg {
     Audition(Option<Audition>),
     Skip(Option<Vec<ClipSpans>>),
     PreviewTitle(Option<(String, Title)>),
-    PreviewPictures(Vec<(String, vidcut_core::model::Picture)>),
-    PreviewGrade(Option<vidcut_core::model::Grade>),
+    PreviewPictures(Vec<(String, vidcut_project::model::Picture)>),
+    PreviewGrade(Option<vidcut_project::model::Grade>),
     Subtitles(Option<vidcut_av::player::SubtitleView>),
     FreeTitle(Option<FreeTitle>),
     RenderCache(render_cache::Event),

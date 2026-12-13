@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 
 use serde::Serialize;
-use vidcut_core::model::{Picture, Place, SubtitleStyle};
-use vidcut_core::subtitles::{Tag, Token, three_letter, tokens, vtt_settings};
-use vidcut_core::time::Rational;
+use vidcut_project::model::{Picture, Place, SubtitleStyle};
+use vidcut_project::subtitles::{Tag, Token, three_letter, tokens, vtt_settings};
+use vidcut_project::time::Rational;
 
 use crate::decode::ffmpeg_rate;
 use crate::error::{Context, Error, Result};
@@ -133,7 +133,7 @@ fn dialog_words(
     cue: &SubtitleStyle,
 ) -> String {
     let mut current = None;
-    for (piece, word) in vidcut_core::subtitles::parts(text) {
+    for (piece, word) in vidcut_project::subtitles::parts(text) {
         let over = word
             .and_then(|i| word_styles.get(i))
             .and_then(|s| s.as_ref());
@@ -147,7 +147,7 @@ fn dialog_words(
             }
         }
         let case = over.and_then(|s| s.case).or(cue.case);
-        let text = vidcut_core::subtitles::cased(&piece.text, case);
+        let text = vidcut_project::subtitles::cased(&piece.text, case);
         if piece.italic {
             out.push_str("{\\i1}");
         }
@@ -175,7 +175,7 @@ pub(crate) fn dialog(
     cue: &SubtitleStyle,
 ) -> String {
     let mut out = String::from("0,0,Default,,0,0,0,,");
-    if let Some(tag) = vidcut_core::subtitles::ass_tag(place) {
+    if let Some(tag) = vidcut_project::subtitles::ass_tag(place) {
         out.push_str(tag);
     }
     if word_styles.iter().any(|s| s.is_some()) {
@@ -432,7 +432,7 @@ impl SubtitleOut {
 #[cfg(test)]
 mod tests {
     use super::dialog;
-    use vidcut_core::model::{Place, SubtitleStyle};
+    use vidcut_project::model::{Place, SubtitleStyle};
 
     #[test]
     fn a_stream_paints_one_word_and_leaves_the_other() {

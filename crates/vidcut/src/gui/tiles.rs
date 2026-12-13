@@ -12,12 +12,12 @@ use eframe::egui;
 use vidcut_av::export::renderer::{Finish, FrameReader};
 use vidcut_av::export::video::Sizes;
 use vidcut_av::thumbs::Image;
-use vidcut_core::fingerprint::Origin;
-use vidcut_core::lru::Lru;
-use vidcut_core::model::{Media, Project};
-use vidcut_core::preferences::Thumbnails;
-use vidcut_core::render::{Pace, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{Pace, VideoPiece};
+use vidcut_project::fingerprint::Origin;
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Media, Project};
+use vidcut_project::preferences::Thumbnails;
+use vidcut_project::time::Rational;
 
 use crate::paths;
 use crate::preferences::GpuDecoding;
@@ -77,9 +77,9 @@ struct Seen {
     size: u64,
     mtime_ns: i64,
     origin: Origin,
-    color_space: vidcut_core::model::ColorSpace,
-    alpha: vidcut_core::model::AlphaMode,
-    subclip: Option<vidcut_core::model::Subclip>,
+    color_space: vidcut_project::model::ColorSpace,
+    alpha: vidcut_project::model::AlphaMode,
+    subclip: Option<vidcut_project::model::Subclip>,
     lut: Option<PathBuf>,
     look: String,
 }
@@ -551,7 +551,7 @@ impl Tiles {
     }
 
     pub fn job(&self, p: &Project, m: &Media, key: &TileKey, width: u32) -> Option<Job> {
-        let piece = vidcut_core::render::media_frame(p, m, key.frame);
+        let piece = vidcut_plan::render::media_frame(p, m, key.frame);
         let disk = (self.disk && m.subclip.is_none()).then(|| {
             let block = key.frame.div_euclid(TILE_BLOCK);
             let (origin, look) = self.look_of(p, m);
@@ -684,7 +684,7 @@ pub fn tile_frame(source_in: i64, pace: &Pace, edge: f64, frames: i64) -> i64 {
     source_in + pace.offset((edge.floor() as i64).clamp(0, (frames - 1).max(0)))
 }
 
-pub fn media_aspect(m: &vidcut_core::model::Media) -> Option<f32> {
+pub fn media_aspect(m: &vidcut_project::model::Media) -> Option<f32> {
     let v = m.info.video.as_ref()?;
     let sar = if v.sar[0] > 0 && v.sar[1] > 0 {
         v.sar[0] as f32 / v.sar[1] as f32
@@ -975,7 +975,7 @@ mod tests {
     #[test]
     fn color_strip_keeps_requesting_missing_fallback_frames_without_caching() {
         let mut tiles = Tiles::new(&Thumbnails { disk_cache: false });
-        let p = Project::new(vidcut_core::model::Settings::default());
+        let p = Project::new(vidcut_project::model::Settings::default());
         let m: Media = serde_json::from_value(serde_json::json!({
             "id": "m1",
             "name": "clip.mp4",

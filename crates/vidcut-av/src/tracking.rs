@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use tract_onnx::prelude::*;
-use vidcut_core::analysis::{Follow, Found, Pointed, Tracked};
-use vidcut_core::render::{RenderPlan, VideoPiece};
+use vidcut_plan::render::{RenderPlan, VideoPiece};
+use vidcut_project::analysis::{Follow, Found, Pointed, Tracked};
 
 use crate::error::{Error, Result};
 use crate::export::Progress;
@@ -12,7 +12,7 @@ use crate::export::video::{Sizes, VideoFrames};
 use crate::ffmpeg::{format, frame};
 use crate::models::{self, Need};
 
-pub use vidcut_core::catalog::VITTRACK_ONNX as FILE;
+pub use vidcut_project::catalog::VITTRACK_ONNX as FILE;
 
 mod point;
 
@@ -40,7 +40,7 @@ pub fn name(point: Option<&Pointed>) -> String {
     format!(
         "{}-{}-{:?}-{:?}-{}",
         point::NAME,
-        vidcut_core::fingerprint::short_digest(&sizes),
+        vidcut_project::fingerprint::short_digest(&sizes),
         p.channel,
         p.adaptive,
         at(p.tolerance)

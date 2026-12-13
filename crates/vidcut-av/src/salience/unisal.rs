@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use vidcut_core::analysis::Found;
+use vidcut_project::analysis::Found;
 
 use crate::compute::ops::{self, Act, Conv, Kernels, Ops, Res, Shape, View, tensor, tensor_half};
 use crate::compute::{self, Gpu};

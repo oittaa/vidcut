@@ -1,5 +1,5 @@
-use vidcut_core::analysis::{Found, Pointed};
-use vidcut_core::model::{AdaptiveMode, PatternChannel};
+use vidcut_project::analysis::{Found, Pointed};
+use vidcut_project::model::{AdaptiveMode, PatternChannel};
 
 use crate::ffmpeg::frame;
 

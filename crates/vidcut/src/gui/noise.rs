@@ -1,7 +1,7 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::model::NoiseReduction;
-use vidcut_core::noise_reduction::{
+use vidcut_project::model::NoiseReduction;
+use vidcut_project::noise_reduction::{
     self, ATTACK_MS, DRY_WET, FREQUENCY_SMOOTHING, LEVEL_DB, RATIO, SENSITIVITY_DB, THRESHOLD_DB,
 };
 

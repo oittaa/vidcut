@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use vidcut_core::cube::{
+use vidcut_project::cube::{
     self, CdlStyle, Cube, ExponentStyle, LogChannel, LogStyle, Lut3DInterp, Step,
 };
 
@@ -489,7 +489,7 @@ mod tests {
         OP_ASC_CDL, OP_BYTES, OP_EXPONENT, OP_LOG, OP_LUT1D, OP_LUT3D, OP_MATRIX, OP_RANGE,
         encode_steps,
     };
-    use vidcut_core::clf;
+    use vidcut_project::clf;
 
     fn u32_at(bytes: &[u8], op: usize, word: usize) -> u32 {
         let at = op * OP_BYTES + word * 4;
@@ -582,7 +582,7 @@ LUT_OUT_VIDEO_RANGE
 0 1 1
 1 1 1
 ";
-        let cube = vidcut_core::cube::parse(text.as_bytes()).unwrap();
+        let cube = vidcut_project::cube::parse(text.as_bytes()).unwrap();
         let (ops, count, slices, total) = encode_steps(&cube);
         assert_eq!(count, 3);
         assert_eq!(slices.len(), 1);

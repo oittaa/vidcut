@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use vidcut_core::render::{VideoPiece, WHOLE};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{VideoPiece, WHOLE};
+use vidcut_project::time::Rational;
 
 use super::frame::{Over, Picture, Woven};
 use super::plan::Plan;
@@ -54,8 +54,8 @@ type ReaderKey = (
     Rational,
     u32,
     u32,
-    vidcut_core::model::TimelineSpace,
-    vidcut_core::model::ResizeFilter,
+    vidcut_project::model::TimelineSpace,
+    vidcut_project::model::ResizeFilter,
     u64,
     bool,
 );
@@ -693,7 +693,7 @@ impl Decoder {
             p.fps,
             Sizes::whole((p.width, p.height)),
             format::Pixel::YUV420P,
-            vidcut_core::model::TimelineSpace::Sdr,
+            vidcut_project::model::TimelineSpace::Sdr,
         )
         .with_timeline(p.colors)
         .with_resize_filter(p.resize_filter)

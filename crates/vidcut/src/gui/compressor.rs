@@ -2,10 +2,10 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::compressor::{
+use vidcut_project::compressor::{
     self, ATTACK_MS, HOLD_MS, KNEE, MAKEUP_DB, MIX, RATIO, RELEASE_MS, THRESHOLD_DB,
 };
-use vidcut_core::model::{ClipCompressor, Compressor};
+use vidcut_project::model::{ClipCompressor, Compressor};
 
 use super::dialog;
 use super::equalizer::number;

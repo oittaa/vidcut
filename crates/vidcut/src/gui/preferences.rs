@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
-use vidcut_core::shortcuts::{
+use vidcut_project::shortcuts::{
     Action, Bindings, Combo, Custom, Group, Keys, Panel, SHORTCUTS, Shortcut,
 };
 
@@ -316,7 +316,7 @@ fn with_key(
     action: Action,
     slot: Option<usize>,
     combo: Combo,
-) -> vidcut_core::Result<Custom> {
+) -> vidcut_project::Result<Custom> {
     let mut keys = bindings.keys(action).to_vec();
     match slot.and_then(|n| keys.get_mut(n)) {
         Some(key) => *key = combo,
@@ -329,7 +329,7 @@ fn without_key(
     bindings: &Bindings,
     action: Action,
     slot: usize,
-) -> Option<vidcut_core::Result<Custom>> {
+) -> Option<vidcut_project::Result<Custom>> {
     let mut keys = bindings.keys(action).to_vec();
     (slot < keys.len()).then(|| {
         keys.remove(slot);
@@ -1251,7 +1251,7 @@ fn editing(
             ui.end_row();
             let named = label(ui, "Automation Glide Time");
             ui.horizontal(|ui| {
-                let most = u64::from(vidcut_core::preferences::GLIDE_MOST_MS);
+                let most = u64::from(vidcut_project::preferences::GLIDE_MOST_MS);
                 let field = NumberField {
                     label: named.id,
                     saved: p["editing"]["automation_glide_ms"].as_u64().unwrap_or(250),
@@ -1271,7 +1271,7 @@ fn editing(
                 let field = SecsField {
                     label: named.id,
                     saved: p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0),
-                    range: 0.0..=vidcut_core::preferences::ROLL_MOST_SECS,
+                    range: 0.0..=vidcut_project::preferences::ROLL_MOST_SECS,
                     enabled: !busy,
                     refusal: "The time is 0 to 60 s",
                 };
@@ -1286,7 +1286,7 @@ fn editing(
                 let field = SecsField {
                     label: named.id,
                     saved: p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0),
-                    range: 0.0..=vidcut_core::preferences::ROLL_MOST_SECS,
+                    range: 0.0..=vidcut_project::preferences::ROLL_MOST_SECS,
                     enabled: !busy,
                     refusal: "The time is 0 to 60 s",
                 };
@@ -1298,7 +1298,7 @@ fn editing(
             ui.end_row();
             let named = label(ui, "Fast Nudge Length");
             ui.horizontal(|ui| {
-                let most = u64::from(vidcut_core::preferences::FAST_NUDGE_MOST);
+                let most = u64::from(vidcut_project::preferences::FAST_NUDGE_MOST);
                 let field = NumberField {
                     label: named.id,
                     saved: p["editing"]["fast_nudge_frames"].as_u64().unwrap_or(5),
@@ -1325,7 +1325,7 @@ fn editing(
                 *patch = Some(json!({ "editing": { "show_playhead_shadow": show_shadow } }));
             }
             ui.end_row();
-            let shadow_most = u64::from(vidcut_core::preferences::PLAYHEAD_SHADOW_MOST);
+            let shadow_most = u64::from(vidcut_project::preferences::PLAYHEAD_SHADOW_MOST);
             let named = label(ui, "Pre-Playhead Shadow");
             ui.horizontal(|ui| {
                 let field = NumberField {
@@ -1922,9 +1922,9 @@ fn audio_plugins(
                 for info in &cat.plugins {
                     let is_disabled = disabled.iter().any(|d| d.eq_ignore_ascii_case(&info.id));
                     let format_on = match info.format {
-                        vidcut_core::model::PluginFormat::Vst3 => vst3,
-                        vidcut_core::model::PluginFormat::Au => au,
-                        vidcut_core::model::PluginFormat::Clap => clap,
+                        vidcut_project::model::PluginFormat::Vst3 => vst3,
+                        vidcut_project::model::PluginFormat::Au => au,
+                        vidcut_project::model::PluginFormat::Clap => clap,
                     };
                     let mut enabled = !is_disabled;
                     if ui
@@ -1952,7 +1952,7 @@ fn audio_plugins(
                         .width(110.0)
                         .selected_text(current_cat)
                         .show_ui(ui, |ui| {
-                            for cat_name in vidcut_core::plugins::CATEGORIES {
+                            for cat_name in vidcut_project::plugins::CATEGORIES {
                                 if ui
                                     .selectable_label(current_cat == cat_name, cat_name)
                                     .clicked()
@@ -2033,7 +2033,7 @@ fn sound(
                 }
             }
             ui.end_row();
-            let audio_mode: vidcut_core::preferences::ShuttleAudio =
+            let audio_mode: vidcut_project::preferences::ShuttleAudio =
                 serde_json::from_value(state["preferences"]["player"]["shuttle_audio"].clone())
                     .unwrap_or_default();
             let mut next_mode = audio_mode;
@@ -2042,7 +2042,7 @@ fn sound(
                 egui::ComboBox::from_id_salt("preferences-shuttle-audio")
                     .selected_text(audio_mode.name())
                     .show_ui(ui, |ui| {
-                        for mode in vidcut_core::preferences::ShuttleAudio::ALL {
+                        for mode in vidcut_project::preferences::ShuttleAudio::ALL {
                             ui.selectable_value(&mut next_mode, mode, mode.name());
                         }
                     });
@@ -2665,7 +2665,7 @@ fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::shortcuts::{Action, Bindings};
+    use vidcut_project::shortcuts::{Action, Bindings};
 
     use super::{about_gb, gb, mb_of, without_key};
 

@@ -19,16 +19,16 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use vidcut_core::export::color::{self, ColorChoice, PictureKind};
-use vidcut_core::export::metadata::{self, Measured, MetadataChoice, PieceMeta};
-use vidcut_core::export::{
+use vidcut_plan::render::{RenderPlan, Shown, VideoPiece, shown_metas};
+use vidcut_project::export::color::{self, ColorChoice, PictureKind};
+use vidcut_project::export::metadata::{self, Measured, MetadataChoice, PieceMeta};
+use vidcut_project::export::{
     AlphaOut, AudioSettings, Container, DataBurnIn, EncoderChoice, ExportSettings, HdrMetadata,
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
-use vidcut_core::model::{Grade, Hdr, MediaFile, SubtitleStyle};
-use vidcut_core::render::{RenderPlan, Shown, VideoPiece, shown_metas};
-use vidcut_core::temp::Temp;
-use vidcut_core::time::Rational;
+use vidcut_project::model::{Grade, Hdr, MediaFile, SubtitleStyle};
+use vidcut_project::temp::Temp;
+use vidcut_project::time::Rational;
 
 use crate::burn::FontSet;
 use crate::decode::ffmpeg_rate;
@@ -51,7 +51,7 @@ pub struct Progress {
     pub measuring: bool,
     pub gpu_frames: i64,
     pub gpu_decoded: i64,
-    pub copied: vidcut_core::editor::Copied,
+    pub copied: vidcut_project::export::Copied,
     pub stage: Option<Stage>,
 }
 
@@ -97,7 +97,7 @@ pub enum Note {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SpeechNote {
     pub model: String,
-    pub find: vidcut_core::request::FindSpeech,
+    pub find: vidcut_project::speech::FindSpeech,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -219,7 +219,7 @@ pub struct Report {
     pub color: Option<ColorChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MetadataChoice>,
-    pub copies: vidcut_core::editor::Copied,
+    pub copies: vidcut_project::export::Copied,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through_memory: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -347,8 +347,8 @@ pub fn probed_files(
                 .and_then(|i| i.video)
                 .map_or(PieceMeta::default(), |v| PieceMeta {
                     hdr: match v.transfer.as_str() {
-                        "smpte2084" => Some(vidcut_core::model::Hdr::Pq),
-                        "arib-std-b67" => Some(vidcut_core::model::Hdr::Hlg),
+                        "smpte2084" => Some(vidcut_project::model::Hdr::Pq),
+                        "arib-std-b67" => Some(vidcut_project::model::Hdr::Hlg),
                         _ => None,
                     },
                     mastering: v.hdr.mastering,
@@ -367,7 +367,7 @@ pub fn choose_metadata(
     mut meta: impl FnMut(&VideoPiece) -> PieceMeta,
 ) -> Option<MetadataChoice> {
     let v = settings.video.as_ref()?;
-    if v.hdr_values == vidcut_core::export::HdrValues::Manual {
+    if v.hdr_values == vidcut_project::export::HdrValues::Manual {
         return Some(metadata::choose_manual(v));
     }
     if plan.changes_light() {
@@ -501,7 +501,7 @@ pub fn output_light(
     subs: &Subtitles,
     control: &RenderControl,
     progress: &mut dyn FnMut(f64),
-) -> Result<Option<vidcut_core::model::LightLevel>> {
+) -> Result<Option<vidcut_project::model::LightLevel>> {
     let Some(v) = settings.video.as_ref() else {
         return Ok(None);
     };
@@ -603,8 +603,8 @@ pub fn probed_kinds(
                 .and_then(|i| i.video)
                 .map_or(PictureKind::default(), |v| PictureKind {
                     hdr: match v.transfer.as_str() {
-                        "smpte2084" => Some(vidcut_core::model::Hdr::Pq),
-                        "arib-std-b67" => Some(vidcut_core::model::Hdr::Hlg),
+                        "smpte2084" => Some(vidcut_project::model::Hdr::Pq),
+                        "arib-std-b67" => Some(vidcut_project::model::Hdr::Hlg),
                         _ => None,
                     },
                     depth: crate::probe::pixel_depth(&v.pix_fmt),
@@ -620,7 +620,7 @@ pub fn choose_color(
     kind: impl FnMut(&VideoPiece) -> PictureKind,
 ) -> Option<ColorChoice> {
     let v = settings.video.as_ref()?;
-    let share = vidcut_core::render::picture_share(&plan.video, kind);
+    let share = vidcut_plan::render::picture_share(&plan.video, kind);
     Some(color::choose_output(
         v,
         &share,
@@ -640,7 +640,7 @@ pub struct Normalized {
 
 pub const TRUE_PEAK_CEILING: f64 = -1.0;
 
-pub fn loudness_gain(measured: &vidcut_core::analysis::Loudness, target: f64) -> f64 {
+pub fn loudness_gain(measured: &vidcut_project::analysis::Loudness, target: f64) -> f64 {
     if !measured.integrated.is_finite() {
         return 0.0;
     }
@@ -655,7 +655,7 @@ pub fn loudness_gain(measured: &vidcut_core::analysis::Loudness, target: f64) ->
 fn track_loudness(
     target: Option<f64>,
     normalize: bool,
-    measured: Option<&vidcut_core::analysis::Loudness>,
+    measured: Option<&vidcut_project::analysis::Loudness>,
 ) -> Option<Normalized> {
     let (target, measured) = target.filter(|_| normalize).zip(measured)?;
     let gain = loudness_gain(measured, target);
@@ -805,7 +805,7 @@ fn chosen_colors(
             c.measured(light);
             c.apply(settings.video.as_mut().expect("checked"));
         }
-        if c.values == vidcut_core::export::HdrValues::Manual && c.mode.hdr10plus() {
+        if c.values == vidcut_project::export::HdrValues::Manual && c.mode.hdr10plus() {
             let clock = Instant::now();
             let ranges = shot_ranges_from_plan(&plan.video);
             shots = Some(output_hdr10plus_shots(
@@ -932,11 +932,11 @@ pub fn run_controlled(
     let copies = Arc::new(crate::copies::Copies::default());
     let _counting = crate::copies::Guard::set(copies.clone());
     control.wait_if_paused()?;
-    let (part, file) = vidcut_core::temp::file(output)?;
+    let (part, file) = vidcut_project::temp::file(output)?;
     drop(file);
     let mut parts = Vec::new();
     for m in more {
-        let (part, file) = vidcut_core::temp::file(&m.output)?;
+        let (part, file) = vidcut_project::temp::file(&m.output)?;
         drop(file);
         parts.push(part);
     }
@@ -1009,7 +1009,7 @@ pub fn run_controlled(
 }
 
 struct FrameFiles {
-    dir: vidcut_core::temp::Temp,
+    dir: vidcut_project::temp::Temp,
     settings: ExportSettings,
     output: PathBuf,
     numbering: Numbering,
@@ -1063,7 +1063,7 @@ impl FrameFiles {
             _ => None,
         };
         Ok(Self {
-            dir: vidcut_core::temp::dir(output)?,
+            dir: vidcut_project::temp::dir(output)?,
             settings: settings.clone(),
             output: output.to_path_buf(),
             numbering,
@@ -1084,7 +1084,7 @@ impl FrameFiles {
                 .numbering
                 .timecode
                 .then(|| {
-                    vidcut_core::time::packed_timecode(
+                    vidcut_project::time::packed_timecode(
                         self.numbering.record + self.written,
                         self.fps,
                         self.numbering.drop_frame,
@@ -1128,13 +1128,13 @@ impl FrameFiles {
 }
 
 struct PassFiles {
-    dir: vidcut_core::temp::Temp,
+    dir: vidcut_project::temp::Temp,
 }
 
 impl PassFiles {
     fn new(output: &Path) -> Result<Self> {
         Ok(Self {
-            dir: vidcut_core::temp::dir(output)?,
+            dir: vidcut_project::temp::dir(output)?,
         })
     }
 
@@ -1414,7 +1414,7 @@ type Fed = (frame::Video, Option<Vec<u8>>, Option<Vec<u8>>);
 
 struct DvFeed {
     hdr: Hdr,
-    mastering: Option<vidcut_core::model::MasteringDisplay>,
+    mastering: Option<vidcut_project::model::MasteringDisplay>,
     extract_rpu: bool,
 }
 
@@ -2872,7 +2872,7 @@ fn set_timecode(
     ) {
         return;
     }
-    let tc = vidcut_core::time::format_timecode(numbering.record, fps, 0, numbering.drop_frame);
+    let tc = vidcut_project::time::format_timecode(numbering.record, fps, 0, numbering.drop_frame);
     if matches!(settings.container, Container::Mp4 | Container::Mov) && !can_mux_timecode(&tc, fps)
     {
         return;
@@ -3158,7 +3158,7 @@ fn rounded_by_encoder(part: &Path, asked: (u32, u32), encoder: &str) -> Option<R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_core::export::{AudioSettings, VideoCodec};
+    use vidcut_project::export::{AudioSettings, VideoCodec};
 
     fn cpu_settings(container: Container, codec: VideoCodec) -> ExportSettings {
         let mut video = VideoSettings::new(codec, EncoderChoice::Cpu);
@@ -3312,9 +3312,9 @@ mod tests {
 
     #[test]
     fn choose_metadata_ignores_hdr_source_meta_on_sdr_range_timelines() {
-        use vidcut_core::export::{HdrMetadata, HdrMode};
-        use vidcut_core::model::{Hdr, TimelineSpace};
-        use vidcut_core::render::VideoPiece;
+        use vidcut_plan::render::VideoPiece;
+        use vidcut_project::export::{HdrMetadata, HdrMode};
+        use vidcut_project::model::{Hdr, TimelineSpace};
 
         let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
         let v = settings.video.as_mut().unwrap();
@@ -3394,7 +3394,7 @@ mod tests {
 
     #[test]
     fn track_loudness_skips_tracks_with_normalize_off() {
-        let measured = vidcut_core::analysis::Loudness {
+        let measured = vidcut_project::analysis::Loudness {
             integrated: -20.0,
             range: 4.0,
             momentary_max: -16.0,
@@ -3505,9 +3505,9 @@ mod tests {
     #[test]
     #[ignore]
     fn gpu_manual_hdr10plus_writes_one_set_per_shot_and_display_preset() {
-        use vidcut_core::export::{DolbyVisionDisplay, HdrMode, HdrValues};
-        use vidcut_core::model::TimelineSpace;
-        use vidcut_core::render::Generated;
+        use vidcut_plan::render::Generated;
+        use vidcut_project::export::{DolbyVisionDisplay, HdrMode, HdrValues};
+        use vidcut_project::model::TimelineSpace;
 
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("shots.mp4");
@@ -3579,9 +3579,9 @@ mod tests {
     #[test]
     #[ignore]
     fn gpu_dolby_vision_synthesizes_leading_black_and_generated_frames() {
-        use vidcut_core::export::{HdrMetadata, HdrMode};
-        use vidcut_core::model::{DolbyVision, TimelineSpace};
-        use vidcut_core::render::Generated;
+        use vidcut_plan::render::Generated;
+        use vidcut_project::export::{HdrMetadata, HdrMode};
+        use vidcut_project::model::{DolbyVision, TimelineSpace};
 
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("dv.mp4");

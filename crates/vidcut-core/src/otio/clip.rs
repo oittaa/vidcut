@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::clip_effects;
-use crate::fader::{GAIN, PAN};
-use crate::model::{ClipAudio, ClipCache, ClipRetime, Effects, ElasticWave, Generator, Marker};
-use crate::otio_json::is_compound_stack;
+use vidcut_project::clip_effects;
+use vidcut_project::fader::{GAIN, PAN};
+use vidcut_project::model::{
+    ClipAudio, ClipCache, ClipRetime, Effects, ElasticWave, Generator, Marker,
+};
+use vidcut_project::otio_json::is_compound_stack;
 
 const SAME: f64 = 1e-6;
 
@@ -76,7 +78,7 @@ impl ImportedClip {
     }
 
     pub fn has_picture(&self) -> bool {
-        crate::ops::picture::has_picture(&self.clip)
+        vidcut_edit::ops::picture::has_picture(&self.clip)
     }
 }
 
@@ -136,7 +138,7 @@ impl Items<'_> {
                 )],
             ),
         };
-        let mut own = crate::layers::piece(c, s, e);
+        let mut own = vidcut_project::layers::piece(c, s, e);
         own.start -= self.from;
         own.linked_at = own.linked_at.map(|x| x - self.from);
         own.markers.clear();
@@ -196,7 +198,9 @@ impl Items<'_> {
             })
             .or_else(|| m.map(|m| m.name.clone()))
             .or_else(|| c.title.as_ref().map(|t| titles::name(t).to_string()))
-            .or_else(|| (c.generator.as_ref()).map(|g| crate::generators::name(g).to_string()))
+            .or_else(|| {
+                (c.generator.as_ref()).map(|g| vidcut_project::generators::name(g).to_string())
+            })
             .unwrap_or_default()
     }
 
@@ -442,7 +446,7 @@ impl Reader<'_> {
         } else {
             c.retime = picture::take_retime(&mut effects);
         }
-        if crate::ops::picture::has_picture(c) {
+        if vidcut_edit::ops::picture::has_picture(c) {
             c.picture = picture::take(&mut effects, origin);
         }
         c.effects = carried(effects, origin);

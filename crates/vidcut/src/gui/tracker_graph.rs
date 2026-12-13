@@ -1,8 +1,8 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{Grade, GradeWindow, WindowTrack};
-use vidcut_core::ops::grade::GradeOf;
+use vidcut_edit::ops::grade::GradeOf;
+use vidcut_project::model::{Grade, GradeWindow, WindowTrack};
 
 use super::magic_mask::{clip_frames, ruler, time_of};
 use super::theme;

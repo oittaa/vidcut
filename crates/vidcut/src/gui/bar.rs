@@ -1,5 +1,5 @@
 use eframe::egui::{self, RichText};
-use vidcut_core::request::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
+use vidcut_edit::request::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
 
 use super::edit_page::EditLeft;
 use super::row::Row;
@@ -188,7 +188,7 @@ impl Workspace {
                 let label = self.layout_button_label();
                 let r = ui.menu_button(label, |ui| self.layout_menu_contents(ui));
                 if r.response.clicked() {
-                    self.saved_layouts = vidcut_core::layouts::list();
+                    self.saved_layouts = vidcut_edit::layouts::list();
                 }
                 r.response
             }

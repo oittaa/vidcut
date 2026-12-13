@@ -4,18 +4,18 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{
+use crate::otio;
+use vidcut_edit::ops;
+use vidcut_edit::request::{ImportMode, OneOrMany};
+use vidcut_edit::validate;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{
     Bus, Clip, ClipFilter, Compound, Format, Grade, GradeTool, Marker, Marks, Media, MediaInfo,
     Project, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
-use crate::ops;
-use crate::otio;
-use crate::renumber::Moved;
-use crate::request::{ImportMode, OneOrMany};
-use crate::shared::SharedVec;
-use crate::time::{Rational, TimeSpec, rescale};
-use crate::validate;
+use vidcut_project::renumber::Moved;
+use vidcut_project::shared::SharedVec;
+use vidcut_project::time::{Rational, TimeSpec, rescale};
 
 use super::media::{
     PoolFiles, add_media, adopt_size, best_match, first_video_sets_format, replace_file,
@@ -130,18 +130,18 @@ pub(super) fn frames_kept(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
 }
 
 pub(super) fn kept_frames_note(from: Rational, to: Rational) -> String {
-    let speed = crate::model::Speed::percent(to.as_f64() / from.as_f64());
+    let speed = vidcut_project::model::Speed::percent(to.as_f64() / from.as_f64());
     format!(
         "the {from} fps file keeps its frame numbers in the {to} fps timeline: it plays at {speed}% speed"
     )
 }
 
 pub(super) fn faster(
-    speed: Option<&crate::model::Speed>,
+    speed: Option<&vidcut_project::model::Speed>,
     ratio: f64,
-) -> (crate::model::Speed, i64, i64) {
-    use crate::model::{Section, Speed};
-    use crate::pace::Pace;
+) -> (vidcut_project::model::Speed, i64, i64) {
+    use vidcut_project::model::{Section, Speed};
+    use vidcut_project::pace::Pace;
     let old = speed.cloned().unwrap_or_else(|| Speed::constant(1.0));
     let sections: Vec<Section> = (old.sections.iter())
         .map(|s| Section {
@@ -183,7 +183,7 @@ pub(super) fn exact_parts(exact: f64, den: i64) -> (i64, f64) {
 pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
     let pool: HashMap<&str, &Media> = p.media.iter().map(|m| (m.id.as_str(), m)).collect();
     let (from, to) = (t.fps, p.fps());
-    let scaled = crate::conform::Rates::new(from, to).filter(|_| !keep);
+    let scaled = vidcut_project::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
     let ratio = to.as_f64() / from.as_f64();
     for c in &mut t.clips {
@@ -227,7 +227,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
-            crate::conform::clip(p, clip, r);
+            vidcut_project::conform::clip(p, clip, r);
         }
         if let Some(ic) = c.compound.as_mut() {
             let shown = match keep {
@@ -240,11 +240,11 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     if let Some(r) = scaled {
         for x in &mut t.transitions {
             (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-            crate::transitions::scale_curve(&mut x.otio, |f| r.frame(f), ratio);
+            vidcut_project::transitions::scale_curve(&mut x.otio, |f| r.frame(f), ratio);
         }
         t.markers
             .iter_mut()
-            .for_each(|k| crate::conform::marker(k, r));
+            .for_each(|k| vidcut_project::conform::marker(k, r));
         for track in &mut t.tracks {
             track.automation.retimed(|f| r.frame(f));
         }
@@ -311,7 +311,7 @@ pub(super) fn register_imported_compound(
                 false => joined.bin_for(p, &own.bin),
             },
             frames: own.frames.max(need),
-            tracks: crate::model::Tracks::default(),
+            tracks: vidcut_project::model::Tracks::default(),
             markers: markers.into(),
             kept_otio: Some(ic.stack.clone()),
             ..own.clone()
@@ -326,7 +326,7 @@ pub(super) fn register_imported_compound(
             drop_frame: false,
             start_tc: 0,
             frames,
-            tracks: crate::model::Tracks::default(),
+            tracks: vidcut_project::model::Tracks::default(),
             marks: Marks::default(),
             markers: Default::default(),
             kept_otio: Some(ic.stack.clone()),
@@ -382,7 +382,7 @@ impl<'a> Joined<'a> {
             false => env.find_files(dirs, &names),
         };
         for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
-            let matte = (m.matte.as_ref()).map(|x| crate::model::Matte {
+            let matte = (m.matte.as_ref()).map(|x| vidcut_project::model::Matte {
                 of: x.of.as_ref().and_then(|of| joined.media.get(of).cloned()),
             });
             let near = (!env.present(m))
@@ -642,7 +642,7 @@ impl<'a> Joined<'a> {
             }
         }
         let (theirs, ours) = (source.flat_settings(), p.flat_settings());
-        let shape = |s: &crate::model::Settings| TimelineSettings {
+        let shape = |s: &vidcut_project::model::Settings| TimelineSettings {
             fps: ours.fps,
             drop_frame: ours.drop_frame,
             ..TimelineSettings::of(s)
@@ -681,7 +681,7 @@ impl<'a> Joined<'a> {
                 self.filter(t);
             }
         }
-        crate::nesting::synced(p);
+        vidcut_project::nesting::synced(p);
     }
 }
 
@@ -916,9 +916,9 @@ pub(super) fn place_imported(
                 otio: x.otio.clone().into(),
             });
     }
-    let dropped = crate::transitions::prune(p);
+    let dropped = vidcut_project::transitions::prune(p);
     if dropped > 0 {
-        warnings.push(crate::transitions::dropped(dropped));
+        warnings.push(vidcut_project::transitions::dropped(dropped));
     }
     let markers = (t.markers.iter().cloned())
         .map(|mut k| {
@@ -1019,7 +1019,7 @@ pub(super) fn unpack_compound(
         return Ok(());
     }
     let ids = nested_media(p, &t.clips, env, at, joined)?;
-    let mut inner = Project::new(crate::model::Settings {
+    let mut inner = Project::new(vidcut_project::model::Settings {
         fps: k.fps,
         drop_frame: k.counts_drop_frame(),
         ..p.flat_settings()
@@ -1059,7 +1059,7 @@ pub(super) fn unpack_compound(
         .filter_map(|c| c.compound.clone())
         .collect();
     let tracks = std::mem::take(&mut inner.tracks);
-    let inner_end = crate::nesting::end_of(&tracks);
+    let inner_end = vidcut_project::nesting::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
         target.frames = target.frames.max(inner_end);
@@ -1132,7 +1132,7 @@ pub(super) fn automation_pick(
     p: &Project,
     playhead: Option<i64>,
     at: Option<&OneOrMany<TimeSpec>>,
-    range: Option<&crate::time::RangeSpec>,
+    range: Option<&vidcut_project::time::RangeSpec>,
 ) -> Result<ops::automation::Pick> {
     match (at, range) {
         (Some(_), Some(_)) => Err(Error::usage("give `at` or `range`, not both")),
@@ -1152,7 +1152,7 @@ pub(super) fn automation_pick(
 pub(super) fn marked_span(
     p: &Project,
     playhead: Option<i64>,
-    range: Option<&crate::time::RangeSpec>,
+    range: Option<&vidcut_project::time::RangeSpec>,
 ) -> Result<(i64, i64)> {
     match range {
         Some(range) => Ok(ctx(p, playhead).range(range)?),
@@ -1546,7 +1546,7 @@ pub(super) fn compound_media(
 }
 
 fn put_imported(p: &mut Project, track: &str, from: &otio::ImportedClip, clip: Clip) -> Result<()> {
-    if let Some(why) = crate::values::alone(&clip) {
+    if let Some(why) = vidcut_edit::values::alone(&clip) {
         let name = from.label();
         return Err(Error::invalid(format!(
             "clip {name:?} of the OTIO file: {why}"
@@ -1606,8 +1606,8 @@ pub(super) fn add_tracks(
                 }
             }
         }
-        crate::duck::tidy(p);
-        crate::dynamics::tidy(p);
+        vidcut_project::duck::tidy(p);
+        vidcut_project::dynamics::tidy(p);
     }
     Ok(())
 }
@@ -1630,7 +1630,7 @@ pub fn open_otio(
         p.recent.insert(0, timeline.id.clone());
         p.timelines.push(timeline);
         p.check_out();
-        crate::nesting::synced(&mut p);
+        vidcut_project::nesting::synced(&mut p);
     }
     p.set_start_tc(t.start_tc);
     let mut warnings = t.warnings.clone();
@@ -1659,7 +1659,7 @@ pub fn open_otio(
     fill_contents(&mut p, &clips, env, at, &mut joined, &mut warnings);
     warnings.extend(joined.notes());
     ops::nested::adopted(&mut p, "");
-    crate::nesting::synced(&mut p);
+    vidcut_project::nesting::synced(&mut p);
     ops::takes::kept(&mut p, &mut warnings);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
@@ -1714,11 +1714,11 @@ pub fn project_from_otio(
     }
     let mut warnings: Vec<String> =
         serde_json::from_value(result["warnings"].clone()).unwrap_or_default();
-    let dropped = crate::transitions::prune(&mut p);
+    let dropped = vidcut_project::transitions::prune(&mut p);
     if dropped > 0 {
-        warnings.push(crate::transitions::dropped(dropped));
+        warnings.push(vidcut_project::transitions::dropped(dropped));
     }
-    crate::nesting::synced(&mut p);
+    vidcut_project::nesting::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::internal(format!(
@@ -1738,7 +1738,7 @@ fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<
     let hit = clips.iter().filter_map(|c| c.compound.as_ref()).any(|k| {
         (k.own.as_ref()).is_some_and(|own| open_ids.contains(&own.id))
             || open_seq.contains(&k.sequence_id)
-            || crate::otio_json::stack_holds_any(&k.stack, &open_seq)
+            || vidcut_project::otio_json::stack_holds_any(&k.stack, &open_seq)
     });
     if hit {
         return Err(Error::invalid("a compound clip cannot hold itself"));

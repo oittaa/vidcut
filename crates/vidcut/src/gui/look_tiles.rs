@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions};
 use vidcut_av::burn::{FontSet, Sprite};
-use vidcut_core::looks::{Look, Styled};
-use vidcut_core::model::{Place, SubtitleOutline, SubtitleStyle};
+use vidcut_project::looks::{Look, Styled};
+use vidcut_project::model::{Place, SubtitleOutline, SubtitleStyle};
 
 use super::subtitles::shown_fonts;
 use super::title_browser::picture;
@@ -26,7 +26,7 @@ fn sample(fonts: &FontSet, style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Spr
         }),
         ..style.clone()
     };
-    let shown = vidcut_core::subtitles::shown(SAMPLE, &SAMPLE_WORDS, &[], &style, 0, 30.0, None);
+    let shown = vidcut_project::subtitles::shown(SAMPLE, &SAMPLE_WORDS, &[], &style, 0, 30.0, None);
     let cue = vidcut_av::burn::Painted {
         shown: &shown,
         place: Place::Middle,

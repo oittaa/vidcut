@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vidcut_core::lru::Lru;
+use vidcut_project::lru::Lru;
 
 use super::{Gpu, Slot};
 use crate::ffmpeg::{format, frame};

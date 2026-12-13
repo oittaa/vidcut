@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use vidcut_core::model::{
+use vidcut_project::model::{
     Appearance, Background, BorderLevel, BrushImage, CharacterShading, ClipExtend, ColorType,
     CurvePoint, FitCharacters, GradientStop, ImageEdges, ImageSampling, ImageSource,
     InterpolationSpace, JoinStyle, MappingLevel, ResolvedChar, RotationOrder, ShadingElement,
@@ -3399,7 +3399,9 @@ mod tests {
     }
 
     fn soft_image_layer(softness_on_fill: bool) -> super::Inked {
-        use vidcut_core::model::{Appearance, ColorType, MappingLevel, ShadingElement, TextPlus};
+        use vidcut_project::model::{
+            Appearance, ColorType, MappingLevel, ShadingElement, TextPlus,
+        };
         let mut s = ShadingElement::new(1);
         s.appearance = Some(Appearance::BorderFill);
         s.color_type = Some(ColorType::Image);
@@ -3451,7 +3453,7 @@ mod tests {
 
     #[test]
     fn text_plus_variable_width_face_is_narrower_than_default() {
-        use vidcut_core::model::TextPlus;
+        use vidcut_project::model::TextPlus;
         let has_bahn = {
             let f = super::FontSet::default();
             f.has_family("Bahnschrift Condensed") && f.has_family("Bahnschrift")
@@ -3481,7 +3483,7 @@ mod tests {
 
     #[test]
     fn tab_stops_align_left_center_and_right_columns_across_lines() {
-        use vidcut_core::model::{TabAlignment, TabStop, TextPlus};
+        use vidcut_project::model::{TabAlignment, TabStop, TextPlus};
 
         let text = "A\tB\tC\tD\nLonger\tBB\tCC\tDD";
         let t = TextPlus {
@@ -3530,7 +3532,7 @@ mod tests {
 
     #[test]
     fn ninth_tab_clamps_to_eighth_tab_stop() {
-        use vidcut_core::model::{TabAlignment, TabStop, TextPlus};
+        use vidcut_project::model::{TabAlignment, TabStop, TextPlus};
 
         let tabs: Vec<TabStop> = (0..TextPlus::TABS)
             .map(|i| TabStop {
@@ -3553,7 +3555,7 @@ mod tests {
 
     #[test]
     fn brush_image_source_fills_text_and_respects_softness_on_fill() {
-        use vidcut_core::model::{
+        use vidcut_project::model::{
             Appearance, BrushImage, ColorType, ImageSource, MappingLevel, ShadingElement, TextPlus,
         };
 
@@ -3599,7 +3601,7 @@ mod tests {
 
     #[test]
     fn clip_image_source_decodes_exr_file_and_falls_back_when_missing() {
-        use vidcut_core::model::{
+        use vidcut_project::model::{
             Appearance, ColorType, ImageEdges, ImageSampling, ImageSource, MappingLevel,
             ShadingElement, TextPlus,
         };
@@ -3664,7 +3666,7 @@ mod tests {
     #[test]
     fn local_tinted_overlapping_shapes_do_not_compound_translucent_alpha() {
         use super::{Imaged, PictureBuffer, Turn, local_tinted};
-        use vidcut_core::model::{ImageEdges, ImageSampling, ShadingMapping};
+        use vidcut_project::model::{ImageEdges, ImageSampling, ShadingMapping};
 
         let sq = vec![
             zeno::Command::MoveTo(zeno::Vector::new(2.0, 2.0)),
@@ -3707,7 +3709,7 @@ mod tests {
 
     #[test]
     fn text_box_with_wrap_collapses_tabs_to_zero_width_and_wraps() {
-        use vidcut_core::model::{TabAlignment, TabStop, TextLayout, TextPlus};
+        use vidcut_project::model::{TabAlignment, TabStop, TextLayout, TextPlus};
 
         let tabs = vec![TabStop {
             position: 0.25,
@@ -3772,8 +3774,8 @@ mod tests {
 
     #[test]
     fn cls_overrides_per_character_color_size_and_enables_off_element() {
-        use vidcut_core::effect_keys::Keyed;
-        use vidcut_core::model::{
+        use vidcut_project::effect_keys::Keyed;
+        use vidcut_project::model::{
             CharacterLevelStyling, CharacterShading, CharacterStyle, Node, TextModifier, TextPlus,
             Tool,
         };
@@ -3855,8 +3857,8 @@ mod tests {
 
     #[test]
     fn follower_staggers_keyed_opacity_per_character() {
-        use vidcut_core::effect_keys::Keyed;
-        use vidcut_core::model::{
+        use vidcut_project::effect_keys::Keyed;
+        use vidcut_project::model::{
             EffectKeys, EffectValue, FollowerDelayType, FollowerModifier, Keyframe, Node,
             ShadingElement, TextModifier, TextPlus, Tool,
         };
@@ -3930,8 +3932,8 @@ mod tests {
 
     #[test]
     fn border_level_overrides_and_grouped_borders_scale_with_char_size() {
-        use vidcut_core::effect_keys::Keyed;
-        use vidcut_core::model::{
+        use vidcut_project::effect_keys::Keyed;
+        use vidcut_project::model::{
             Appearance, BorderLevel, CharacterLevelStyling, CharacterShading, CharacterStyle, Node,
             ShadingElement, TextModifier, TextPlus, Tool,
         };
@@ -4023,8 +4025,8 @@ mod tests {
 
     #[test]
     fn sort_by_z_position_uses_per_char_priority_tiebreaker() {
-        use vidcut_core::effect_keys::Keyed;
-        use vidcut_core::model::{
+        use vidcut_project::effect_keys::Keyed;
+        use vidcut_project::model::{
             Appearance, CharacterLevelStyling, CharacterShading, CharacterStyle, Node,
             ShadingElement, SortBy, TextModifier, TextPlus, Tool,
         };

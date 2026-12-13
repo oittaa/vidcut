@@ -5,7 +5,7 @@ use crate::decode::decode_stream;
 use crate::error::{Context, Error, Result};
 use crate::export::audio::{Resampler, discard_others, frame_channels};
 use crate::ffmpeg::{codec, frame, media};
-use vidcut_core::render::Heard;
+use vidcut_plan::render::Heard;
 
 const LOW_HZ: f64 = 250.0;
 const HIGH_HZ: f64 = 2_500.0;

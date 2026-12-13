@@ -25,17 +25,17 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_core::model::Ease;
-use vidcut_core::model::MAIN;
-use vidcut_core::model::Project;
-use vidcut_core::model::TrackKind;
-use vidcut_core::model::USUAL_X_LEVEL;
-use vidcut_core::model::USUAL_X_POINT;
-use vidcut_core::ops;
-use vidcut_core::ops::Edge;
-use vidcut_core::request::EditTool;
-use vidcut_core::request::Page;
-use vidcut_core::shortcuts::Action;
+use vidcut_edit::ops;
+use vidcut_edit::ops::Edge;
+use vidcut_edit::request::EditTool;
+use vidcut_edit::request::Page;
+use vidcut_project::model::Ease;
+use vidcut_project::model::MAIN;
+use vidcut_project::model::Project;
+use vidcut_project::model::TrackKind;
+use vidcut_project::model::USUAL_X_LEVEL;
+use vidcut_project::model::USUAL_X_POINT;
+use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
     WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,
@@ -192,7 +192,7 @@ impl Workspace {
                 let stretch = match &hit {
                     Hit::Edge(clip, edge) => p
                         .clip(clip)
-                        .filter(|c| vidcut_core::ops::speed::paced(p, c))
+                        .filter(|c| vidcut_edit::ops::speed::paced(p, c))
                         .map(|c| {
                             let from = if *edge == Edge::Head {
                                 c.start
@@ -203,7 +203,7 @@ impl Workspace {
                         }),
                     Hit::Roll { outgoing, .. } => p
                         .clip(outgoing)
-                        .filter(|c| vidcut_core::ops::speed::paced(p, c))
+                        .filter(|c| vidcut_edit::ops::speed::paced(p, c))
                         .map(|c| (outgoing.clone(), Edge::Tail, c.end())),
                     _ => None,
                 };
@@ -1116,7 +1116,7 @@ impl Workspace {
                         && (c
                             .compound
                             .as_deref()
-                            .is_some_and(|cid| vidcut_core::nesting::is_nested(p, cid))
+                            .is_some_and(|cid| vidcut_project::nesting::is_nested(p, cid))
                             || (c.compound.is_none() && p.pooled(&c.media).is_some()))
                 })
             {
@@ -1369,8 +1369,8 @@ impl Workspace {
         let Some(i) = keys.iter().position(|k| k.frame == frame) else {
             return;
         };
-        let current = vidcut_core::keyframes::ease_of(&keys, i);
-        for e in vidcut_core::keyframes::eases(&keys, i) {
+        let current = vidcut_project::keyframes::ease_of(&keys, i);
+        for e in vidcut_project::keyframes::eases(&keys, i) {
             let label = match e {
                 Ease::Linear => "Linear",
                 Ease::EaseIn => "Ease In",

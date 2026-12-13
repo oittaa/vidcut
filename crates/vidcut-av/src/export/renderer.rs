@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use vidcut_core::model::{Grade, ResizeFilter, TimelineSpace};
-use vidcut_core::render::{RenderPlan, VideoPiece};
-use vidcut_core::time::Rational;
+use vidcut_plan::render::{RenderPlan, VideoPiece};
+use vidcut_project::model::{Grade, ResizeFilter, TimelineSpace};
+use vidcut_project::time::Rational;
 
 use crate::burn::FontSet;
 use crate::error::{Error, Result};

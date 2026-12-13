@@ -125,7 +125,7 @@ pub mod workspace;
 use std::path::PathBuf;
 
 use eframe::egui;
-use vidcut_core::{Error, ErrorCode, Result};
+use vidcut_project::{Error, ErrorCode, Result};
 
 pub fn run(project: Option<PathBuf>) -> Result<()> {
     run_wrapped(project, |app, _| app)

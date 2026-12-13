@@ -2,10 +2,12 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
-use vidcut_core::model::Settings;
 use vidcut_core::steps::{Steps, StepsCache};
 use vidcut_core::store::{FileId, Saved};
-use vidcut_core::{Editor, Env, Envelope, Project, Response, Result, Store};
+use vidcut_core::{Editor, Env, Store};
+use vidcut_edit::{Envelope, Response};
+use vidcut_project::model::Settings;
+use vidcut_project::{Project, Result};
 
 use super::Msg;
 
@@ -226,7 +228,7 @@ fn watch_project(
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::Error;
+    use vidcut_project::Error;
 
     use super::*;
 

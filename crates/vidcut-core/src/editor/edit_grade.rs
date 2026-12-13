@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::Copied;
-use crate::model::Project;
-use crate::ops::{self};
-use crate::request::Request;
+use vidcut_edit::ops::{self};
+use vidcut_edit::request::Request;
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::Copied;
+use vidcut_project::model::Project;
 
 use super::looks::*;
 use super::masks::*;
@@ -14,7 +14,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    pg: &mut crate::model::PowerGrades,
+    pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -79,7 +79,8 @@ pub(super) fn try_edit(
             Request::PictureStabilize { .. } => {
                 let s = stabilize_plan(p, request, playhead)?;
                 let shake = env.shake(&s.media, &s.plan, s.look)?;
-                let made = crate::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
+                let made =
+                    vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
                 ops::picture::stabilized(p, &s.id, s.stabilization, made)?
             }
             Request::PictureReframe { .. } => {
@@ -137,7 +138,7 @@ pub(super) fn try_edit(
                 auto_color,
                 at,
             } => {
-                if *palette == Some(crate::request::GradePalette::Tracker) {
+                if *palette == Some(vidcut_edit::request::GradePalette::Tracker) {
                     return Err(Error::usage(
                         "the `tracker` palette has no values to clear: grade.window.track.clear takes off a track",
                     ));
@@ -148,7 +149,7 @@ pub(super) fn try_edit(
                     || *keep_nodes
                     || *all_layers
                     || *auto_color;
-                if *palette == Some(crate::request::GradePalette::Sizing) {
+                if *palette == Some(vidcut_edit::request::GradePalette::Sizing) {
                     if extra || node.is_some() {
                         return Err(Error::usage(
                             "the `sizing` palette takes only `clips` and `at`",
@@ -163,7 +164,7 @@ pub(super) fn try_edit(
                     }
                     return Ok(Value::Null);
                 }
-                if *palette == Some(crate::request::GradePalette::CameraRaw) {
+                if *palette == Some(vidcut_edit::request::GradePalette::CameraRaw) {
                     if extra || node.is_some() {
                         return Err(Error::usage("the `camera_raw` palette takes only `clips`"));
                     }
@@ -278,7 +279,7 @@ pub(super) fn try_edit(
             } => {
                 let of = target_of(p, target, playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
-                let timeline = crate::render::timeline_colors(p);
+                let timeline = vidcut_plan::render::timeline_colors(p);
                 ops::grade::effect_set(p, &of, node.unwrap_or(1), change, at, timeline)?;
                 Value::Null
             }
@@ -367,7 +368,7 @@ pub(super) fn try_edit(
                 layer,
                 grade,
             } => {
-                let timeline = matches!(grade, crate::request::GradeLevel::Timeline);
+                let timeline = matches!(grade, vidcut_edit::request::GradeLevel::Timeline);
                 let layer = layer_of(timeline, *layer)?;
                 let ids = gallery_targets(p, clips.as_ref(), *grade, (None, playhead))?;
                 ops::gallery::load_memory(p, *memory, (*grade, layer), &ids)?;
@@ -573,7 +574,7 @@ pub(super) fn try_edit(
                 if to_input.is_some() && to_node.is_none() {
                     return Err(Error::usage("`to_input` requires `to_node`"));
                 }
-                let timeline = matches!(grade, crate::request::GradeLevel::Timeline);
+                let timeline = matches!(grade, vidcut_edit::request::GradeLevel::Timeline);
                 let side = grade.group();
                 let layer = layer_of(timeline, *layer)?;
                 let ids = match (clips, timeline) {
@@ -734,7 +735,7 @@ pub(super) fn try_edit(
                     }
                     let g = grade.ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
                     match level {
-                        crate::request::GradeLevel::Timeline => {
+                        vidcut_edit::request::GradeLevel::Timeline => {
                             if clips.is_some() {
                                 return Err(Error::usage("give `clips` or `timeline`, not both"));
                             }
@@ -767,7 +768,7 @@ pub(super) fn try_edit(
                         }
                     }
                 }
-                if *level != crate::request::GradeLevel::Clip {
+                if *level != vidcut_edit::request::GradeLevel::Clip {
                     return Err(Error::usage("`level` requires `exact`"));
                 }
                 let (given, to) = match (prior, clips) {
@@ -853,7 +854,7 @@ pub(super) fn try_edit(
                             "`edl` marks go on the timeline grade: give `timeline`",
                         ));
                     }
-                    if at.is_some() || *kind != crate::model::GradeKeyKind::default() {
+                    if at.is_some() || *kind != vidcut_project::model::GradeKeyKind::default() {
                         return Err(Error::usage("`edl` takes no `at` or `kind`"));
                     }
                     return ops::grade_keys::add_marks(p, *node);

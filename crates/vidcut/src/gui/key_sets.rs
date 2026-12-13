@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use eframe::egui;
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
-use vidcut_core::key_sets::{self, OWN, same};
-use vidcut_core::shortcuts::{Bindings, Custom};
+use vidcut_edit::key_sets::{self, OWN, same};
+use vidcut_project::shortcuts::{Bindings, Custom};
 
 use super::dialog;
 use super::export::{Ask, Picked};
@@ -73,7 +73,7 @@ impl KeySetsUi {
         self.draft.is_some()
     }
 
-    pub(super) fn change(&mut self, in_force: &Bindings, custom: vidcut_core::Result<Custom>) {
+    pub(super) fn change(&mut self, in_force: &Bindings, custom: vidcut_project::Result<Custom>) {
         match custom.and_then(|c| self.shown(in_force).with(&c)) {
             Ok(next) => self.put(in_force, next),
             Err(e) => self.error = Some(e.message),

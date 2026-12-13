@@ -5,8 +5,8 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use vidcut_av::player::{Config, ManualOutput, Picture, Player, Shown};
-use vidcut_core::model::Project;
-use vidcut_core::render::{Placed, RenderPlan, VideoPiece};
+use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
+use vidcut_project::model::Project;
 
 use vidcut_av::screen::{Drawn, Gpu, Screen};
 
@@ -85,7 +85,7 @@ impl Cells {
         &mut self,
         i: usize,
         p: &Project,
-        colors: vidcut_core::model::TimelineSpace,
+        colors: vidcut_project::model::TimelineSpace,
         piece: &VideoPiece,
         speed: f64,
     ) -> Option<Shown> {
@@ -165,7 +165,7 @@ impl Drop for Cells {
 
 fn plan(
     p: &Project,
-    colors: vidcut_core::model::TimelineSpace,
+    colors: vidcut_project::model::TimelineSpace,
     piece: &VideoPiece,
 ) -> Option<(RenderPlan, i64)> {
     let s = &p.settings;
@@ -175,7 +175,7 @@ fn plan(
             source_frame,
             ..
         } => (
-            vidcut_core::render::tape(p, std::slice::from_ref(media))
+            vidcut_plan::render::tape(p, std::slice::from_ref(media))
                 .ok()?
                 .0,
             *source_frame,
@@ -252,7 +252,7 @@ impl Screens {
             gpu,
             Some(picture),
             &[],
-            (placed, &[], vidcut_core::model::TimelineSpace::Sdr),
+            (placed, &[], vidcut_project::model::TimelineSpace::Sdr),
             size[0],
             size[1],
         );

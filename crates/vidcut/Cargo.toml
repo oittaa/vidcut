@@ -10,6 +10,9 @@ license.workspace = true
 profile = ["profiling/profile-with-tracing"]
 
 [dependencies]
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-edit.workspace = true
 vidcut-core.workspace = true
 vidcut-av.workspace = true
 anyhow.workspace = true

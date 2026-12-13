@@ -6,8 +6,8 @@ use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vidcut_core::model::PluginFormat;
-use vidcut_core::plugins::{
+use vidcut_project::model::PluginFormat;
+use vidcut_project::plugins::{
     PluginInfo, PluginParamInfo, canonical_hex_to_tuid, tuid_to_canonical_hex,
 };
 

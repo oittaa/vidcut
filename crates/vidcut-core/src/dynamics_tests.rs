@@ -2,10 +2,10 @@ use std::f32::consts::PI;
 
 use serde_json::{Value, json};
 
-use crate::dynamics::{Dynamics, first};
-use crate::equalizer::{self, track};
-use crate::model::{Compressor, EqKind, EqType, Expander, TrackDynamics, TrackEqualizer};
 use crate::test_support::Fixture;
+use vidcut_project::dynamics::{Dynamics, first};
+use vidcut_project::equalizer::{self, track};
+use vidcut_project::model::{Compressor, EqKind, EqType, Expander, TrackDynamics, TrackEqualizer};
 
 const RATE: u32 = 48_000;
 
@@ -132,11 +132,11 @@ fn a_muted_source_track_still_keys_the_compressor() {
     let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
-    let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 100).unwrap();
     let key = plan.strips[0].key.clone().unwrap();
     let sources = key.audio[0]
         .iter()
-        .filter(|piece| matches!(piece, crate::render::AudioPiece::Source { .. }))
+        .filter(|piece| matches!(piece, vidcut_plan::render::AudioPiece::Source { .. }))
         .count();
     assert_eq!((plan.strips.len(), key.audio.len(), sources), (1, 1, 1));
 }
@@ -153,7 +153,7 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
-    let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 100).unwrap();
     let key = plan.strips[0].key.clone().unwrap();
     let inner = key.audio[0][0].mix().expect("the mix of the compound clip");
     assert_eq!((key.audio.len(), key.strips.len()), (1, 1));
@@ -268,7 +268,7 @@ fn a_stored_sidechain_source_is_another_audio_track() {
     let mut keyed = |source: &str| {
         let t = p.track_mut("A1").unwrap();
         t.dynamics.as_mut().unwrap().sidechain.source = Some(source.into());
-        crate::validate::violations(&p)
+        vidcut_edit::validate::violations(&p)
     };
     assert_eq!(
         [keyed("A1"), keyed("V1"), keyed("A99")],

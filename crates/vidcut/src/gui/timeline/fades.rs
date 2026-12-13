@@ -1,13 +1,13 @@
 use eframe::egui::{self, Key, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
-use vidcut_core::model::{
+use vidcut_edit::ops;
+use vidcut_project::model::{
     AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
     PushPreset, SlidePreset, SmoothMode, SmoothProcess, Transition,
 };
-use vidcut_core::ops;
-use vidcut_core::time::{Rational, format_timecode, parse_media_timecode};
-use vidcut_core::transitions;
+use vidcut_project::time::{Rational, format_timecode, parse_media_timecode};
+use vidcut_project::transitions;
 
 use super::{EditSel, TrackRef, geometry};
 use crate::gui::inspector::key_diamond;
@@ -83,11 +83,11 @@ fn menu<T: Copy + PartialEq>(
 }
 
 pub fn kind(x: &Transition) -> PictureTransition {
-    vidcut_core::transitions::kind_of(x).unwrap_or_default()
+    vidcut_project::transitions::kind_of(x).unwrap_or_default()
 }
 
 pub fn audio_kind(x: &Transition) -> AudioTransition {
-    vidcut_core::transitions::audio_kind_of(x).unwrap_or_default()
+    vidcut_project::transitions::audio_kind_of(x).unwrap_or_default()
 }
 
 pub fn realigned(track: TrackRef, at: i64, (x, sound): (&Transition, bool), align: &str) -> Value {
@@ -318,7 +318,7 @@ impl Workspace {
         let p = self.project()?;
         p.track(&track.id())
             .and_then(|t| geometry::picture_transition(p, t, at))
-            .and_then(vidcut_core::transitions::kind_of)
+            .and_then(vidcut_project::transitions::kind_of)
     }
 
     fn set_transition(&mut self, track: TrackRef, at: i64, k: &PictureTransition) {
@@ -350,7 +350,7 @@ impl Workspace {
         let p = self.project()?;
         p.track(&track.id())
             .and_then(|t| geometry::track_transition(p, t, at))
-            .and_then(vidcut_core::transitions::audio_kind_of)
+            .and_then(vidcut_project::transitions::audio_kind_of)
     }
 
     fn set_audio_transition(&mut self, track: TrackRef, at: i64, k: AudioTransition) {
@@ -460,7 +460,7 @@ impl Workspace {
         if e.track.audio {
             return self.audio_transition_form(ui, e, &x, fps);
         }
-        let kind = vidcut_core::transitions::kind_of(&x);
+        let kind = vidcut_project::transitions::kind_of(&x);
         let mut values = match &self.timeline.transition_values {
             Some((track, at, k)) if (*track, *at) == (e.track, e.at) => Some(k.clone()),
             _ => kind.clone().filter(|k| k.course().is_some()),
@@ -483,7 +483,7 @@ impl Workspace {
         ui.label(dim(format!("{}   {}", e.track.id(), self.tc(e.at))));
         dialog::form(ui, "transition-form", |ui| {
             dialog::row(ui, "Transition Type", |ui| {
-                let name = vidcut_core::transitions::name(&x);
+                let name = vidcut_project::transitions::name(&x);
                 egui::ComboBox::from_id_salt("transition-type")
                     .selected_text(name)
                     .show_ui(ui, |ui| {
@@ -802,11 +802,11 @@ fn motion_rows(
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::time::Rational;
+    use vidcut_project::time::Rational;
 
     #[test]
     fn realigning_a_wipe_keeps_it_a_wipe() {
-        use vidcut_core::model::{EdgeWipe, Transition};
+        use vidcut_project::model::{EdgeWipe, Transition};
         let wipe = EdgeWipe {
             angle: 90,
             ..EdgeWipe::PLAIN
@@ -817,7 +817,7 @@ mod tests {
             to: Some("c2".into()),
             before: 10,
             after: 10,
-            otio: vidcut_core::transitions::wipe_otio(&wipe, 20).into(),
+            otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
         };
         let track = super::TrackRef::MAIN;
         assert_eq!(
@@ -860,7 +860,7 @@ mod tests {
 
     #[test]
     fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_core::model::{AudioTransition, FadeGain, Transition};
+        use vidcut_project::model::{AudioTransition, FadeGain, Transition};
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
@@ -872,7 +872,7 @@ mod tests {
             to: Some("c2".into()),
             before: 12,
             after: 12,
-            otio: vidcut_core::transitions::cross_fade_otio(mixed).into(),
+            otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),
         };
         let track = super::TrackRef::of("A1").unwrap();
         let params = super::realigned_audio(track, 100, &x, "start");

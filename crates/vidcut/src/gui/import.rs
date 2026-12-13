@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_core::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
-use vidcut_core::model::{ImageSequence, Matte};
-use vidcut_core::time::Rational;
+use vidcut_project::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
+use vidcut_project::model::{ImageSequence, Matte};
+use vidcut_project::time::Rational;
 
 use super::workspace::{Workspace, dim, escape_cancels};
 
@@ -69,7 +69,7 @@ struct PickedFolder {
 
 impl PickedFolder {
     fn read(path: PathBuf, bin: Option<String>) -> Self {
-        let runs = vidcut_core::folder::read(&path)
+        let runs = vidcut_project::folder::read(&path)
             .map(|f| f.runs())
             .unwrap_or_default();
         Self { path, bin, runs }
@@ -112,7 +112,7 @@ fn runs(files: &[PathBuf]) -> (Vec<Run>, Vec<PathBuf>) {
             continue;
         }
         let run = is_image(f)
-            .then(|| vidcut_core::sequence::find(f).ok())
+            .then(|| vidcut_project::sequence::find(f).ok())
             .flatten()
             .filter(|s| s.count >= 2);
         let Some(s) = run else {

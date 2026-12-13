@@ -1,5 +1,5 @@
-use vidcut_core::grade::Graded;
-use vidcut_core::model::{Grade, TimelineSpace};
+use vidcut_project::grade::Graded;
+use vidcut_project::model::{Grade, TimelineSpace};
 
 use super::blur::{self, Texture};
 use super::{Gpu, Target, Wide, begin, make_target};
@@ -361,7 +361,7 @@ impl Shots {
             (f64::from(h) / source.frame[1].max(1.0)).min(1.0),
         ];
         room.worked.set_frame(shrink, source.frame);
-        let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+        let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
         let room_parts = (&room.scratch, &mut room.worked, mattes);
         let into = plan.thumbs.then(|| {
             (

@@ -5,20 +5,20 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::dirs::{absolute_elsewhere, is_drive, windows_absolute};
-use crate::error::{Error, Result};
-use crate::model::{
+use vidcut_edit::values;
+use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{
     Clip, ClipFilter, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
     MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
-use crate::otio_json::{
+use vidcut_project::otio_json::{
     EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
     schema, stack_id,
 };
-use crate::renumber::Moved;
-use crate::time::{MOST_FRAMES, Rational, near};
-use crate::values;
+use vidcut_project::renumber::Moved;
+use vidcut_project::time::{MOST_FRAMES, Rational, near};
 
 mod clip;
 pub mod generators;
@@ -96,7 +96,9 @@ fn our_color(c: &str) -> &'static str {
 }
 
 fn otio_clip_color(name: &str) -> Option<Value> {
-    let (n, [r, g, b]) = crate::ops::CLIP_COLORS.iter().find(|(n, _)| *n == name)?;
+    let (n, [r, g, b]) = vidcut_edit::ops::CLIP_COLORS
+        .iter()
+        .find(|(n, _)| *n == name)?;
     let mut title = n.to_string();
     title[..1].make_ascii_uppercase();
     let x = |v: &u8| f64::from(*v) / 255.0;
@@ -113,7 +115,7 @@ fn otio_clip_color(name: &str) -> Option<Value> {
 fn clip_color(item: &Value) -> Option<String> {
     let c = &item["color"];
     let name = c["name"].as_str().unwrap_or("").to_ascii_lowercase();
-    let colors = crate::ops::CLIP_COLORS;
+    let colors = vidcut_edit::ops::CLIP_COLORS;
     if let Some((n, _)) = colors.iter().find(|(n, _)| *n == name) {
         return Some(n.to_string());
     }
@@ -252,10 +254,10 @@ pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
 
 fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
     let out = match &c.picture {
-        None if crate::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
+        None if vidcut_edit::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
         Some(x) => {
-            let mut out = crate::model::working((**x).clone());
+            let mut out = vidcut_project::model::working((**x).clone());
             out.distortion = x.distortion;
             out.distortion_keys = x.distortion_keys.clone();
             out.lens_correction_off = x.lens_correction_off;
@@ -270,7 +272,7 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
 }
 
 fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
-    for span in crate::rich::spans(text) {
+    for span in vidcut_project::rich::spans(text) {
         if let Some(face) = span
             .look
             .face
@@ -283,7 +285,7 @@ fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
     }
 }
 
-fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<String>) {
+fn collect_title_fonts(t: &vidcut_project::model::Title, out: &mut HashSet<String>) {
     if let Some(font) = t
         .style
         .font
@@ -297,7 +299,7 @@ fn collect_title_fonts(t: &crate::model::Title, out: &mut HashSet<String>) {
 }
 
 fn collect_subtitle_track_fonts(
-    st: &crate::model::SubtitleTrack,
+    st: &vidcut_project::model::SubtitleTrack,
     span: Option<(i64, i64)>,
     out: &mut HashSet<String>,
 ) {
@@ -330,10 +332,10 @@ fn collect_subtitle_track_fonts(
     }
 }
 
-fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>) {
+fn collect_picture_fonts(pic: &vidcut_project::model::Picture, out: &mut HashSet<String>) {
     if let Some(comp) = &pic.composition {
         for n in &comp.nodes {
-            if let crate::model::Tool::TextPlus(t) = &n.tool {
+            if let vidcut_project::model::Tool::TextPlus(t) = &n.tool {
                 let mut add = |s: Option<&str>| {
                     if let Some(font) = s.map(str::trim).filter(|f| !f.is_empty()) {
                         out.insert(font.to_lowercase());
@@ -341,7 +343,7 @@ fn collect_picture_fonts(pic: &crate::model::Picture, out: &mut HashSet<String>)
                 };
                 add(t.font.as_deref());
                 for m in &t.modifiers {
-                    if let crate::model::TextModifier::CharacterLevelStyling(cls) = m {
+                    if let vidcut_project::model::TextModifier::CharacterLevelStyling(cls) = m {
                         for s in cls
                             .styles
                             .iter()
@@ -547,7 +549,9 @@ fn speed_of(
             ),
         }
     }
-    let plain = speed.scalar().map(|x| crate::pace::time_effect(None, x));
+    let plain = speed
+        .scalar()
+        .map(|x| vidcut_project::pace::time_effect(None, x));
     speed.effect = (plain.as_ref() != Some(&effect)).then(|| effect.into());
     speed
 }
@@ -692,7 +696,7 @@ fn scalar(speed: Option<&Speed>) -> f64 {
 
 fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
     if let Some(s) = speed.filter(|s| s.scalar().is_none()) {
-        let pace = crate::pace::Pace::mapped(s.sections.clone(), s.skip);
+        let pace = vidcut_project::pace::Pace::mapped(s.sections.clone(), s.skip);
         return (pace.shown(), s.skip);
     }
     let speed = scalar(speed);
@@ -700,10 +704,10 @@ fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
         return (start, 0);
     }
     let bottom = start as f64 + (len - 1) as f64 * -speed;
-    let first = crate::pace::source_frame(bottom);
+    let first = vidcut_project::pace::source_frame(bottom);
     let phase = (bottom - first as f64).max(0.0);
     let skip = (0..1000)
-        .find(|&k| (crate::pace::Pace::of(speed, k).phase() - phase).abs() < 1e-6)
+        .find(|&k| (vidcut_project::pace::Pace::of(speed, k).phase() - phase).abs() < 1e-6)
         .unwrap_or(0);
     (first, skip)
 }
@@ -737,7 +741,7 @@ fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> 
     if let Some(speed) = &c.speed {
         let effect = match (speed.scalar(), &speed.effect) {
             (Some(_), Some(e)) => (**e).clone(),
-            (Some(x), None) => crate::pace::time_effect(None, x),
+            (Some(x), None) => vidcut_project::pace::time_effect(None, x),
             (None, Some(e)) if kept_ramp(c, e, fps) => (**e).clone(),
             (None, _) => ramp_effect(c, end, fps),
         };
@@ -895,7 +899,7 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         marks: p.marks.within((a, b)),
         tape_marks: Default::default(),
         markers: Default::default(),
-        subtitles: crate::ops::subtitles::within(&p.subtitles, (a, b)),
+        subtitles: vidcut_edit::ops::subtitles::within(&p.subtitles, (a, b)),
         recent: timelines.iter().map(|t| t.id.clone()).collect(),
         timelines: timelines.into(),
         next_id,
@@ -923,7 +927,7 @@ fn tracks_of(
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let heard = crate::layers::heard(p);
+    let heard = vidcut_project::layers::heard(p);
     let (whole, p) = (p, heard.as_ref().unwrap_or(p));
     let rate = p.fps().as_f64();
     let bundled: Vec<&Media> = match locations {
@@ -950,10 +954,10 @@ fn tracks_of(
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
     let over: Vec<(&str, Tracks)> = (whole.tracks.iter())
-        .map(|t| (t.head.id.as_str(), crate::layers::rows(t)))
+        .map(|t| (t.head.id.as_str(), vidcut_project::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
-        let edits = crate::transitions::Edits::of(t);
+        let edits = vidcut_project::transitions::Edits::of(t);
         let mut row = Vec::new();
         let mut end = a;
         for c in &t.clips {
@@ -964,12 +968,14 @@ fn tracks_of(
             if s > end {
                 row.push(gap(s - end, rate));
             }
-            row.extend(crate::transitions::head(p, &edits, c, s, &row, rate));
+            row.extend(vidcut_project::transitions::head(
+                p, &edits, c, s, &row, rate,
+            ));
             row.push(items.item(c, (s, e), stacks)?);
-            row.extend(crate::transitions::tail(p, &edits, c, e, rate));
+            row.extend(vidcut_project::transitions::tail(p, &edits, c, e, rate));
             end = e;
         }
-        crate::transitions::close(&mut row, rate);
+        vidcut_project::transitions::close(&mut row, rate);
         Ok(row)
     };
     for (id, rows) in &over {
@@ -1069,8 +1075,8 @@ fn otio_marker(k: &Marker, at: f64, length: i64, rate: f64) -> Value {
 
 const UNSUPPORTED: &str = "Unsupported";
 
-fn audio_type(f: crate::model::TrackFormat) -> String {
-    use crate::model::TrackFormat as F;
+fn audio_type(f: vidcut_project::model::TrackFormat) -> String {
+    use vidcut_project::model::TrackFormat as F;
     match f {
         F::Lrc => "3.0".into(),
         F::Lcr | F::Lrcs | F::Lcrs | F::Quad | F::FiveFilm | F::SevenFilm => UNSUPPORTED.into(),
@@ -1078,8 +1084,8 @@ fn audio_type(f: crate::model::TrackFormat) -> String {
     }
 }
 
-fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
-    use crate::model::TrackFormat as F;
+fn audio_type_read(s: &str) -> Option<vidcut_project::model::TrackFormat> {
+    use vidcut_project::model::TrackFormat as F;
     match s {
         "3.0" => Some(F::Lrc),
         UNSUPPORTED => Some(F::Adaptive(16)),
@@ -1146,7 +1152,7 @@ fn stack_for(
     {
         return Ok((**kept).clone());
     }
-    let frames = k.frames.max(crate::nesting::end_of(tracks));
+    let frames = k.frames.max(vidcut_project::nesting::end_of(tracks));
     let mut inner = Project::new(Settings {
         fps: k.fps,
         drop_frame: k.counts_drop_frame(),
@@ -1229,7 +1235,7 @@ fn multicam_name(item: &Value) -> Option<String> {
 fn plain_reference(item: &Value) -> Option<Value> {
     let r = media_reference_of(item);
     let mut plain = if is_multicam(item) {
-        crate::otio_json::no_media()
+        vidcut_project::otio_json::no_media()
     } else if schema(r).starts_with("MissingReference")
         && r["metadata"][EDITOR]["Media Url"].is_null()
     {
@@ -1611,7 +1617,7 @@ fn sequence_ref(r: &Value, base: Option<&Path>, fps: Rational) -> Result<MediaRe
     }
     let start = r["start_frame"].as_i64().unwrap_or(1);
     let padding = r["frame_zero_padding"].as_u64().unwrap_or(0) as usize;
-    if padding > crate::model::FRAME_PAD_MAX {
+    if padding > vidcut_project::model::FRAME_PAD_MAX {
         return Err(bad("pads the frame number too much"));
     }
     let first = format!(
@@ -2004,8 +2010,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             .any(|k| have.contains(&k))
     });
     let mut names: Vec<String> = Vec::new();
-    for t in (found.iter()).filter(|t| !crate::transitions::plays_in(&t.otio, t.sound)) {
-        warn(&mut names, &crate::transitions::otio_name(&t.otio));
+    for t in (found.iter()).filter(|t| !vidcut_project::transitions::plays_in(&t.otio, t.sound)) {
+        warn(&mut names, &vidcut_project::transitions::otio_name(&t.otio));
     }
     if !names.is_empty() {
         warnings.push(format!(
@@ -2076,7 +2082,7 @@ fn metadata_note(what: &str, named: &[&str]) -> Option<String> {
 }
 
 pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, String)> {
-    use crate::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
+    use vidcut_project::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut notes = Vec::new();
     let mut isolated: Vec<&str> = Vec::new();
@@ -2228,7 +2234,8 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
                 "track_dialogue_leveler_kept",
                 "The Dialogue Leveler of a track",
                 |_, t| {
-                    t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(t.format)
+                    t.dialogue_leveler.is_some_and(|l| l.heard())
+                        && vidcut_project::leveler::fits(t.format)
                 },
             ),
             ("track_fader_kept", "The track fader", |_, t| {
@@ -2329,8 +2336,9 @@ mod unheard_tests {
         let a1 = p.track_index("A1").unwrap();
         p.tracks.head_mut(a1).volume_db = -3.0;
         p.tracks.head_mut(a1).solo_safe = true;
-        p.tracks.clip_mut(a1, 0).audio.as_mut().unwrap().reverb = Some(crate::reverb::first());
-        let a2_id = crate::ops::add_track(&mut p, crate::model::TrackKind::Audio);
+        p.tracks.clip_mut(a1, 0).audio.as_mut().unwrap().reverb =
+            Some(vidcut_project::reverb::first());
+        let a2_id = vidcut_edit::ops::add_track(&mut p, vidcut_project::model::TrackKind::Audio);
         let a2 = p.track_index(&a2_id).unwrap();
         p.tracks.head_mut(a2).solo = true;
         assert_eq!(

@@ -1,8 +1,8 @@
 use egui::{CursorIcon, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
-use vidcut_core::ops::motion::PathOption;
+use vidcut_edit::ops::motion::PathOption;
+use vidcut_project::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
 
 use super::theme;
 use crate::gui::number::Number;

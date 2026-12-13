@@ -18,22 +18,22 @@ use std::sync::mpsc::Sender;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_core::Envelope;
-use vidcut_core::Error;
-use vidcut_core::Project;
-use vidcut_core::Response;
-use vidcut_core::Result;
 use vidcut_core::editor::Env;
-use vidcut_core::lru::Lru;
-use vidcut_core::lru::Uncapped;
-use vidcut_core::model::Format;
-use vidcut_core::model::Marks;
-use vidcut_core::model::Title;
-use vidcut_core::ops::ClipSpans;
-use vidcut_core::request::TimecodeDisplay;
-use vidcut_core::request::ViewerFrame;
-use vidcut_core::request::ViewerMode;
-use vidcut_core::sources::Sources;
+use vidcut_edit::Envelope;
+use vidcut_edit::Response;
+use vidcut_edit::ops::ClipSpans;
+use vidcut_edit::request::TimecodeDisplay;
+use vidcut_edit::request::ViewerFrame;
+use vidcut_edit::request::ViewerMode;
+use vidcut_project::Error;
+use vidcut_project::Project;
+use vidcut_project::Result;
+use vidcut_project::lru::Lru;
+use vidcut_project::lru::Uncapped;
+use vidcut_project::model::Format;
+use vidcut_project::model::Marks;
+use vidcut_project::model::Title;
+use vidcut_project::sources::Sources;
 
 use super::drops;
 use super::helpers::*;
@@ -99,11 +99,11 @@ impl Handle {
         let _ = self.tx.send(Msg::PreviewTitle(title));
     }
 
-    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_core::model::Picture)>) {
+    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
         let _ = self.tx.send(Msg::PreviewPictures(pictures));
     }
 
-    pub fn preview_grade(&self, grade: Option<vidcut_core::model::Grade>) {
+    pub fn preview_grade(&self, grade: Option<vidcut_project::model::Grade>) {
         let _ = self.tx.send(Msg::PreviewGrade(grade));
     }
 
@@ -353,7 +353,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         video_only: false,
         audio_only: false,
         edit_only_rev: 0,
-        source_controls: vidcut_core::request::SourceControls::default(),
+        source_controls: vidcut_edit::request::SourceControls::default(),
         source_controls_rev: 0,
         layout_locked: prefs.appearance.layout_locked,
         active_layout: prefs.appearance.active_layout.clone(),
@@ -409,7 +409,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
         duck_kept: Uncapped::new(),
-        playheads: vidcut_core::lru::Lru::new(),
+        playheads: vidcut_project::lru::Lru::new(),
         open_timeline: None,
         timeline_base: None,
         source_cache: None,
@@ -479,8 +479,8 @@ pub(super) fn start_previews(
 
 pub(super) fn timeline_marks(
     p: &Project,
-    c: &vidcut_core::model::Clip,
-    m: &vidcut_core::model::Media,
+    c: &vidcut_project::model::Clip,
+    m: &vidcut_project::model::Media,
 ) -> Marks {
     let end = p.clip_frames(m).max(1);
     let (lo, hi) = p.clip_span(m, c.shown());
@@ -494,11 +494,11 @@ pub(super) fn timeline_marks(
 
 pub(super) fn nested_timeline_marks(
     p: &Project,
-    c: &vidcut_core::model::Clip,
-    k: &vidcut_core::model::Compound,
+    c: &vidcut_project::model::Clip,
+    k: &vidcut_project::model::Compound,
 ) -> Marks {
     let end = k.frames.max(1);
-    let to = |x: i64| vidcut_core::time::rescale(x, p.fps(), k.fps);
+    let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.fps);
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     Marks {
@@ -563,7 +563,7 @@ pub(super) const NOTICE_CAP: usize = 20;
 
 pub(crate) const WAVEFORM_RATE: u32 = 100;
 
-pub(super) fn media_version(m: &vidcut_core::model::Media) -> String {
+pub(super) fn media_version(m: &vidcut_project::model::Media) -> String {
     format!(
         "{}|{}|{}|{}",
         m.path.display(),
@@ -574,7 +574,7 @@ pub(super) fn media_version(m: &vidcut_core::model::Media) -> String {
 }
 
 pub(super) fn make_thumbs(
-    media: &vidcut_core::model::Media,
+    media: &vidcut_project::model::Media,
     (lut, look): (Option<&Path>, &str),
 ) -> std::result::Result<bool, String> {
     let origin = paths::media_origin(media);

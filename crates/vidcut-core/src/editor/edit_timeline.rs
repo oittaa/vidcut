@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
-use crate::model::{Clip, Copied, Project};
-use crate::ops::{self, ClipProps, Edge, Source};
-use crate::request::{Request, SourceParams};
-use crate::time::TimeSpec;
+use vidcut_edit::ops::{self, ClipProps, Edge, Source};
+use vidcut_edit::request::{Request, SourceParams};
+use vidcut_project::error::{Error, Result};
+use vidcut_project::model::{Clip, Copied, Project};
+use vidcut_project::time::TimeSpec;
 
 use super::looks::*;
 use super::media::*;
@@ -14,7 +14,7 @@ use super::*;
 
 pub(super) fn try_edit(
     p: &mut Project,
-    _pg: &mut crate::model::PowerGrades,
+    _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -398,7 +398,7 @@ pub(super) fn try_edit(
                     return Err(Error::invalid("a dissolve lasts a frame at least"));
                 }
                 let made = if clips.is_empty() {
-                    let track = track.as_deref().unwrap_or(crate::model::MAIN);
+                    let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
                     ops::dissolve(
                         p,
                         track,
@@ -444,7 +444,7 @@ pub(super) fn try_edit(
                 };
                 let made = match (transition, audio_transition) {
                     (Some(transition), None) => {
-                        let track = track.as_deref().unwrap_or(crate::model::MAIN);
+                        let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
                         let made = ops::set_transition(p, track, at, transition)?;
                         if *download && !dry_run {
                             ready_smooth(env, transition)?;
@@ -455,7 +455,7 @@ pub(super) fn try_edit(
                         let track = track.clone().unwrap_or_else(|| {
                             p.tracks
                                 .iter()
-                                .find(|t| t.kind == crate::model::TrackKind::Audio)
+                                .find(|t| t.kind == vidcut_project::model::TrackKind::Audio)
                                 .map_or_else(|| "A1".to_string(), |t| t.id.clone())
                         });
                         ops::set_audio_transition(p, &track, at, *audio)?
@@ -479,7 +479,7 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, t, playhead)?,
                     None => playhead.unwrap_or(0),
                 };
-                let track = track.as_deref().unwrap_or(crate::model::MAIN);
+                let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
                 json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
             }
             Request::EditDelete {
@@ -538,7 +538,7 @@ pub(super) fn try_edit(
                 let mut resolved = Vec::with_capacity(ranges.len());
                 for r in ranges {
                     let (a, b) = c.range(r)?;
-                    resolved.push(crate::request::FrameRange { start: a, end: b });
+                    resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
                 }
                 let held = *across && !*lift && ops::position_held(p);
                 let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
@@ -800,7 +800,7 @@ pub(super) fn try_edit(
                     }
                 };
                 let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
-                let tc = move |f: i64| crate::time::format_timecode(f, fps, start, drop);
+                let tc = move |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop);
                 let removed: Vec<Value> = parts
                     .iter()
                     .flat_map(|(id, spans)| spans.iter().map(move |&(a, b)| (id, a, b)))
@@ -826,7 +826,7 @@ pub(super) fn try_edit(
             Request::EditDetectSceneCuts { clips, threshold } => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
-                let tc = move |f: i64| crate::time::format_timecode(f, fps, start, drop);
+                let tc = move |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop);
                 let mut cuts = Vec::new();
                 let mut created = Vec::new();
                 for id in &ids {
@@ -855,7 +855,7 @@ pub(super) fn try_edit(
                         return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
                     }
                     Some(c) => resolve_clip(p, c, playhead)?,
-                    None if *how == crate::request::Resync::Timecode => {
+                    None if *how == vidcut_edit::request::Resync::Timecode => {
                         let at = speed_at(p, at.as_ref(), playhead, "edit.resync")?;
                         ops::linked::timecode_target(p, &[], at)?
                     }
@@ -922,7 +922,10 @@ pub(super) fn try_edit(
             } => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let ripple = Some(ripple.unwrap_or(true));
-                if matches!(duration, TimeSpec::Keyword(crate::time::Keyword::End)) {
+                if matches!(
+                    duration,
+                    TimeSpec::Keyword(vidcut_project::time::Keyword::End)
+                ) {
                     ops::extend_to_media_end(p, &ids, ripple, *across)?;
                 } else {
                     let frames = length(p, duration)?;
@@ -1206,7 +1209,7 @@ pub(super) fn try_edit(
                 let (target, limit) = ops::normalize::checked(*mode, *target, *peak_limit)?;
                 let mut measured = Vec::new();
                 for id in &ids {
-                    let plan = crate::render::sound_alone(p, id)?;
+                    let plan = vidcut_plan::render::sound_alone(p, id)?;
                     let gain_db = p
                         .clip(id)
                         .and_then(|c| c.audio.as_ref())
@@ -1271,7 +1274,7 @@ pub(super) fn try_edit(
                     false => ops::keyframes::add(
                         p,
                         &ids,
-                        crate::request::KeyParam::Volume,
+                        vidcut_edit::request::KeyParam::Volume,
                         at,
                         None,
                         None,
@@ -1444,7 +1447,7 @@ pub(super) fn try_edit(
                     let mut resolved = Vec::with_capacity(ranges.len());
                     for r in ranges {
                         let (a, b) = c.range(r)?;
-                        resolved.push(crate::request::FrameRange { start: a, end: b });
+                        resolved.push(vidcut_edit::request::FrameRange { start: a, end: b });
                     }
                     let copied = ops::copy_ranges_on(p, &resolved, *auto_select)?;
                     let compounds = ops::compound::copied_compounds(p, &copied);
@@ -1516,7 +1519,7 @@ pub(super) fn try_edit(
                 if !*exact_tracks && (!*insert || *across) {
                     ops::auto_select_tracks(p, &mut clips);
                 }
-                let from_main = clips.iter().any(|c| c.track == crate::model::MAIN);
+                let from_main = clips.iter().any(|c| c.track == vidcut_project::model::MAIN);
                 let before = ops::automation::Before::of(p);
                 let ids = match (*insert, from_main, *all_tracks) {
                     (true, _, _) if *across => ops::paste_across(p, &clips, at)?,
