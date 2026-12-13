@@ -355,32 +355,10 @@ impl MediaStorage {
     }
 
     pub(super) fn reload(&mut self) {
-        self.entries.clear();
-        self.error = None;
-        let read = match std::fs::read_dir(&self.folder) {
-            Ok(r) => r,
-            Err(_) => {
-                self.error = Some("Folder not found".into());
-                return;
-            }
+        (self.entries, self.error) = match read_folder(&self.folder) {
+            Ok(entries) => (entries, None),
+            Err(_) => (Vec::new(), Some("Folder not found".into())),
         };
-        for entry in read.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let meta = entry.metadata().ok();
-            let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
-            let size = meta
-                .as_ref()
-                .map_or(0, |m| if is_dir { 0 } else { m.len() });
-            self.entries.push(StorageEntry {
-                path,
-                name,
-                is_dir,
-                size,
-            });
-        }
-        self.entries
-            .sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
         if let Some(path) = self.selected.take() {
             let path = self.listed(&path).map_or(path, |e| e.path.clone());
             self.select(path);
@@ -406,6 +384,22 @@ impl MediaStorage {
             self.reload();
         }
     }
+}
+
+fn read_folder(folder: &Path) -> std::io::Result<Vec<StorageEntry>> {
+    let entry = |entry: std::fs::DirEntry| {
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+        StorageEntry {
+            path: entry.path(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+            is_dir,
+            size: meta.filter(|_| !is_dir).map_or(0, |m| m.len()),
+        }
+    };
+    let mut entries: Vec<_> = std::fs::read_dir(folder)?.flatten().map(entry).collect();
+    entries.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
+    Ok(entries)
 }
 
 fn storage_row(ui: &mut egui::Ui, height: f32, e: &StorageEntry, on: bool) -> egui::Response {
