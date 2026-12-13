@@ -1529,6 +1529,16 @@ fn media_preview(
         video_only = false;
         audio_only = true;
     }
+    let has_part = |&&(media, _): &&(&str, (i64, i64))| {
+        ctx.project.media(media).is_some_and(|m| {
+            (!video_only || m.info.video.is_some()) && (!audio_only || !m.info.audio.is_empty())
+        })
+    };
+    let with_part: Vec<_> = all.iter().filter(has_part).copied().collect();
+    let all = match with_part.is_empty() {
+        true => all,
+        false => &with_part,
+    };
     let items: Vec<(Value, i64)> = (all.iter())
         .map(|&(media, range)| {
             let split = split_whole(ctx.project, media, range);

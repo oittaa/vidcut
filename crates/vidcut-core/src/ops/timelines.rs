@@ -81,10 +81,7 @@ fn own_of(base: TimelineSettings, f: &TimelineFormat) -> Result<TimelineSettings
         own.drop_frame &= fps.has_drop_frame();
     }
     if f.width.is_some() || f.height.is_some() {
-        (own.width, own.height) = crate::model::timeline_size(
-            f.width.unwrap_or(own.width),
-            f.height.unwrap_or(own.height),
-        );
+        own.set_size(f.width.unwrap_or(own.width), f.height.unwrap_or(own.height));
     }
     if let Some(d) = f.drop_frame {
         if d && !own.fps.has_drop_frame() {

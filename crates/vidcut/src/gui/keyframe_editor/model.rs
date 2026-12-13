@@ -1,11 +1,13 @@
 use crate::gui::inspector::Shape as Frame;
 use crate::gui::timeline::geometry::SNAP_PX;
+use crate::live::Picked;
 use eframe::egui::Color32;
 use eframe::egui::Pos2;
 use eframe::egui::Rect;
 use eframe::egui::Vec2;
 use serde_json::Value;
 use serde_json::json;
+use std::rc::Rc;
 use std::time::Instant;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::fader::GAIN;
@@ -33,6 +35,8 @@ use vidcut_core::request::KeySkew;
 use vidcut_core::request::KeyframeFilter;
 use vidcut_core::request::LoopType;
 use vidcut_core::request::TimeRulerUnit;
+
+use super::tray::Tray;
 
 pub(super) const LABEL: f32 = 182.0;
 pub(super) const DOT: f32 = 8.0;
@@ -496,6 +500,7 @@ pub struct Editor {
     pub(super) boxing: Option<Boxing>,
     pub(super) seen: Vec<(Pos2, String, Mark)>,
     pub(super) tray: bool,
+    pub(super) laid: Option<Rc<Tray>>,
     pub(super) drag: Option<Drag>,
     pub(super) pending: Option<Pending>,
     pub(super) menu: Option<Mark>,
@@ -545,6 +550,7 @@ impl Default for Editor {
             boxing: None,
             seen: Vec::new(),
             tray: false,
+            laid: None,
             drag: None,
             pending: None,
             menu: None,
@@ -1059,10 +1065,14 @@ pub(super) fn dedup_params(params: Vec<KeyParam>) -> Vec<KeyParam> {
     out
 }
 
-pub(super) fn active_tray_clip<'a>(clips: &'a [Clip], current: Option<&str>) -> Option<&'a Clip> {
+pub(super) fn active_tray_clip<'a>(
+    order: &'a Picked,
+    current: Option<&'a str>,
+) -> impl Iterator<Item = &'a str> {
     current
-        .and_then(|id| clips.iter().find(|c| c.id == id))
-        .or_else(|| clips.first())
+        .filter(|id| order.contains(id))
+        .into_iter()
+        .chain(order.iter().map(String::as_str))
 }
 
 pub(super) fn paired(param: KeyParam) -> bool {

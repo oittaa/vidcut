@@ -509,6 +509,10 @@
   - Resolve's Project Settings dialog applies this rule. `project.set` and `project.create` do the same.
   - A `project.set` of one side checks the pair as it stands then, as a script in Resolve does.
   - Without them, the first media with video sets both, with no prompt.
+    - The size comes from the video as shown, with even sides.
+    - vidcut: a video with a side under 256 gives a size of its own shape, with a short side of 256. 320x180 gives 456x256.
+    - vidcut: a video with a side over 32768 gives a size of its own shape, with a long side of 32768.
+    - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
   - The rate can change only with no clips on the timeline and no compound clips in the pool.
 - **D38. Stills** (§3; pp. 114, 1194).

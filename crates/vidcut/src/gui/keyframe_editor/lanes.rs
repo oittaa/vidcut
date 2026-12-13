@@ -6,6 +6,7 @@ use eframe::egui::Rect;
 use eframe::egui::Shape;
 use eframe::egui::Stroke;
 use eframe::egui::pos2;
+use std::borrow::Borrow;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators;
 use vidcut_core::keyframes::PictureValue;
@@ -343,55 +344,44 @@ impl ParamMenu {
     }
 }
 
-pub(super) fn param_menu(p: Option<&Project>, clips: &[Clip]) -> ParamMenu {
-    let all: Vec<Vec<Lane>> = clips.iter().map(|c| lanes_of(p, c, false)).collect();
-    let mut video = Vec::new();
-    for group in GROUPS {
-        if group == Group::Audio {
-            continue;
-        }
-        let mut params = Vec::new();
-        for lane in all.iter().flatten().filter(|l| group_of(l.param) == group) {
-            if !params.contains(&lane.param) {
+pub(super) fn param_menu<C: Borrow<Clip>>(
+    p: Option<&Project>,
+    clips: impl IntoIterator<Item = C>,
+) -> ParamMenu {
+    let mut groups = GROUPS.map(|g| (g, Vec::new()));
+    let mut effects: Vec<(String, Vec<KeyParam>)> = Vec::new();
+    for clip in clips {
+        let clip = clip.borrow();
+        let lanes = lanes_of(p, clip, false);
+        for lane in &lanes {
+            let group = group_of(lane.param);
+            if let Some((_, params)) = groups.iter_mut().find(|(g, _)| *g == group)
+                && !params.contains(&lane.param)
+            {
                 params.push(lane.param);
             }
         }
-        if !params.is_empty() {
-            video.push(params);
-        }
-    }
-    let mut audio = Vec::new();
-    for lane in all
-        .iter()
-        .flatten()
-        .filter(|l| group_of(l.param) == Group::Audio)
-    {
-        if !audio.contains(&lane.param) {
-            audio.push(lane.param);
-        }
-    }
-    let mut effects: Vec<(String, Vec<KeyParam>)> = Vec::new();
-    for (clip, lanes) in clips.iter().zip(&all) {
         let count = clip.picture.as_ref().map_or(0, |p| p.effects.len());
         for n in 0..count {
-            let name = effect_name(clip, n);
             let params: Vec<KeyParam> = lanes
                 .iter()
                 .filter(|l| group_of(l.param) == Group::Effect(n))
                 .map(|l| l.param)
                 .collect();
-            if !params.is_empty()
-                && !effects
-                    .iter()
-                    .any(|(seen, ps)| *seen == name && *ps == params)
-            {
-                effects.push((name, params));
+            let item = (effect_name(clip, n), params);
+            if !item.1.is_empty() && !effects.contains(&item) {
+                effects.push(item);
             }
         }
     }
+    let (audio, video) = groups
+        .into_iter()
+        .partition::<Vec<_>, _>(|(g, _)| *g == Group::Audio);
     ParamMenu {
-        video,
-        audio,
+        video: (video.into_iter().map(|(_, params)| params))
+            .filter(|params| !params.is_empty())
+            .collect(),
+        audio: audio.into_iter().flat_map(|(_, params)| params).collect(),
         effects,
     }
 }
