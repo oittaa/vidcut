@@ -995,8 +995,8 @@ fn marker_pips(
     for mk in markers {
         draw_pip(mk.at, &mk.color);
     }
-    for (mk, tl_at, _, _) in vidcut_core::ops::index::clip_marker_instances(p, c) {
-        draw_pip(tl_at, &mk.color);
+    for (mk, on) in vidcut_core::ops::clip_markers::placed(p, c) {
+        draw_pip(on.start, &mk.color);
     }
 }
 

@@ -173,19 +173,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         })
     };
     let marked = |color: Option<&str>| {
-        let (lo, hi) = c.shown();
-        let on_clip = (c.markers.iter())
-            .filter(|k| k.at < hi && k.at + k.duration.max(1) > lo)
-            .any(|k| color.is_none_or(|x| k.color == x));
-        if on_clip {
-            return true;
-        }
-        let Some(m) = media else {
-            return false;
-        };
-        (m.markers.iter())
-            .filter(|k| k.at < hi && k.at + k.duration.max(1) > lo)
-            .any(|k| color.is_none_or(|x| k.color == x))
+        super::clip_markers::shown(p, c).any(|k| color.is_none_or(|want| k.color == want))
     };
     let sizing = |x: &crate::model::Picture| {
         [

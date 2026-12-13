@@ -3,6 +3,7 @@ pub mod automation;
 pub mod beside;
 pub mod buses;
 pub mod clip_filter;
+pub mod clip_markers;
 pub mod close_up;
 pub mod color_groups;
 pub mod comp;
