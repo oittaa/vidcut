@@ -3216,6 +3216,12 @@ pub(super) fn plain_speed_edit(
     Ok((n, format!("at {}%", Speed::percent(speed))))
 }
 
+pub fn speed_changes(p: &Project, ids: &[String]) -> Vec<String> {
+    let mut leads = repace::speed_leads(p, ids);
+    leads.retain(|id| p.clip(id).is_some_and(Clip::takes_speed));
+    leads
+}
+
 pub fn change_speed(
     p: &mut Project,
     ids: &[String],
@@ -3223,8 +3229,7 @@ pub fn change_speed(
     (fit, at): (Refit, Option<i64>),
     timing: KeyTiming,
 ) -> Result<()> {
-    let mut leads = repace::speed_leads(p, ids);
-    leads.retain(|id| p.clip(id).is_some_and(Clip::takes_speed));
+    let leads = speed_changes(p, ids);
     if let (true, Some(id)) = (leads.is_empty(), ids.first()) {
         return Err(Error::invalid(format!(
             "{id} has no source media: it has no speed to change"

@@ -528,10 +528,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return;
         };
-        let speed: f64 = self
-            .snap
-            .selection
-            .clips
+        let speed = vidcut_core::ops::speed_changes(p, &self.snap.selection.clips)
             .first()
             .and_then(|id| p.clip(id))
             .map_or(1.0, |c| c.speed_at(c.start));
