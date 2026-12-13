@@ -517,6 +517,7 @@
   - With a clip selected, E slips the frame at the playhead to the start of the clip, with Selection or the Trim tool (p. 1090).
   - With the playhead outside the selected clip, E does nothing.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
+  - vidcut: a title takes no speed. It stays as it is when the other selected or linked clips change.
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
   - On the Edit page, the window has a Ripple Timeline box. It is off at the first open.
   - Change keeps a tick of the box for the next open. Cancel does not.

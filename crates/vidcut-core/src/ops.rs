@@ -3223,18 +3223,15 @@ pub fn change_speed(
     (fit, at): (Refit, Option<i64>),
     timing: KeyTiming,
 ) -> Result<()> {
-    for id in &linked::with_ties(p, ids) {
-        let c = p
-            .clip(id)
-            .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-        if !c.takes_speed() {
-            return Err(Error::invalid(format!(
-                "{id} has no source media: it has no speed to change"
-            )));
-        }
+    let mut leads = repace::speed_leads(p, ids);
+    leads.retain(|id| p.clip(id).is_some_and(Clip::takes_speed));
+    if let (true, Some(id)) = (leads.is_empty(), ids.first()) {
+        return Err(Error::invalid(format!(
+            "{id} has no source media: it has no speed to change"
+        )));
     }
     let edit = |_: &Project, c: &Clip| plain_speed_edit(c, speed, fit, at);
-    repace(p, ids, fit, edit, |old, new| {
+    repace(p, &leads, fit, edit, |old, new| {
         if timing == KeyTiming::Stretch && speed != 0.0 && !old.is_frozen() {
             stretch_picture_keys(old, new, speed);
         }
