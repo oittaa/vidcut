@@ -1,0 +1,50 @@
+[package]
+name = "vidcut-media"
+description = "vidcut reads video, sound and pictures on the FFmpeg libraries and the graphics card"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+dev-tools = []
+
+[[example]]
+name = "kernel_check"
+required-features = ["dev-tools"]
+
+[dependencies]
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+ash.workspace = true
+ffmpeg-next.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libloading.workspace = true
+libc.workspace = true
+exr.workspace = true
+rustfft.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-video.workspace = true
+objc2-core-media.workspace = true
+objc2-foundation.workspace = true
+objc2-video-toolbox.workspace = true
+objc2-metal.workspace = true
+objc2-io-surface.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

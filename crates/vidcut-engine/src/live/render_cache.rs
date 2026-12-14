@@ -84,7 +84,7 @@ fn slow_media(
 
 fn find_slow(
     project: &Project,
-    gpu: Option<&vidcut_av::hw::GpuDecoder>,
+    gpu: Option<&vidcut_media::hw::GpuDecoder>,
     decodes: &mut HashMap<PathBuf, bool>,
 ) -> bool {
     let held = decodes.len();
@@ -96,7 +96,7 @@ fn find_slow(
             continue;
         };
         if !decodes.contains_key(&m.path) {
-            let slow = vidcut_av::render_cache::slow(gpu, &m.path, &v.codec);
+            let slow = vidcut_play::render_cache::slow(gpu, &m.path, &v.codec);
             decodes.insert(m.path.clone(), slow);
             found = true;
         }
@@ -212,7 +212,7 @@ impl Background {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
         let marked = self.lock().mark(&base, &setup, stretch);
@@ -268,7 +268,7 @@ impl Background {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
         let mut cache = self.lock();
@@ -408,7 +408,7 @@ impl Background {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
         let mut cache = self.lock();
@@ -502,7 +502,7 @@ impl Background {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
         let mut cache = self.lock();
@@ -529,7 +529,7 @@ impl Background {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
         let mut cache = self.lock();
@@ -687,7 +687,7 @@ impl Render {
             prefs: &self.prefs,
             project,
             slow: &slow,
-            upscaled: &vidcut_av::upscale::sizes::ai_size,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &self.look,
         };
         let most = (self.base.fps.as_f64() * SECONDS_EACH as f64)
@@ -695,7 +695,7 @@ impl Render {
             .max(1.0) as i64;
         let mut shown = (*self.base).clone();
         self.lock().apply_clips(&mut shown, &setup, &Path::is_file);
-        let kept = vidcut_av::player::Kept::of(&self.base, &shown);
+        let kept = vidcut_play::player::Kept::of(&self.base, &shown);
         let mut from = kept.played_from(self.from);
         let mut failed: Option<String> = None;
         let mut streak = 0u32;
@@ -711,7 +711,7 @@ impl Render {
                 };
             };
             full(&self.dir)?;
-            let written = vidcut_av::render_cache::write(
+            let written = vidcut_play::render_cache::write(
                 (&job.plan, job.start, job.layer, job.alpha),
                 &job.keys,
                 &encoders,

@@ -11,7 +11,7 @@
 **Fixtures:** this command makes a fixture, caches it and prints its path:
 
 ```bash
-cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 60 600
+cargo run --release -p vidcut-media --example make_fixture -- hevc10 mkv 3840x2160 60 600
 ```
 
 - `g=GOP` sets the keyframe spacing. `b=BFRAMES` sets the B-frames.
@@ -127,7 +127,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 **Dolby Vision 8.4 curves:** `python3 scripts/dolby-vision-hlg-fit.py [--samples N] [--seed N]`.
 
-- It makes the curves that turn the HLG picture of an export into PQ, and prints the tables for `crates/vidcut-av/src/dovi.rs`.
+- It makes the curves that turn the HLG picture of an export into PQ, and prints the tables for `crates/vidcut-media/src/dovi.rs`.
 - The goal is BT.2100: a peak of 1000 cd/m² and a system gamma of 1.2.
 - The same samples and seed give the same tables.
 - Then it prints the largest error on grays, and the ΔE ITP (BT.2124) of colors that are not used in the fit.
@@ -219,7 +219,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - On another GPU, vidcut runs each dispatch of that pass again on its own and waits for it. The time is the wait on the CPU, with the time to send the dispatch.
   - The time in the model then also holds this second run. The line of the pass names the method.
 
-**GPU encoders:** `cargo run -p vidcut-av --example encoders` makes a test encode with each GPU encoder (NVENC, VAAPI, AMF, QSV) on each GPU. It does not use the cache.
+**GPU encoders:** `cargo run -p vidcut-play --example encoders` makes a test encode with each GPU encoder (NVENC, VAAPI, AMF, QSV) on each GPU. It does not use the cache.
 
 **Other FFmpeg versions:** `scripts/ffmpeg-check.sh [TARGET…]` (Docker) runs `scripts/check.sh full` against the checkout, in a container for each target. Then it prints a summary.
 
@@ -238,7 +238,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - The FFmpeg build (`scripts/ffmpeg/build-ffmpeg.sh`) is a cached image layer. `VIDCUT_FFMPEG_MASTER=COMMIT` pins master.
 - The builds and the images take GBs of disk. To free the space: `docker volume rm $(docker volume ls -q -f name=vidcut-ffmpeg)` and `docker image rm vidcut-ffmpeg:lts vidcut-ffmpeg:release vidcut-ffmpeg:master`.
 - For a newer release, put its version and tarball sha256 in `scripts/ffmpeg/release.env`. The steps are in that file.
-- Where those builds are already installed, `scripts/with-ffmpeg.sh 8.1 -- cargo test -p vidcut-av --lib` selects one. The other names are `9.0.2` and `lts`.
+- Where those builds are already installed, `scripts/with-ffmpeg.sh 8.1 -- cargo test -p vidcut-media --lib` selects one. The other names are `9.0.2` and `lts`.
   - `lts` is Ubuntu 26.04's FFmpeg 8.0, the default that `pkg-config` finds.
   - `8.1` is FFmpeg 8.1.3 at `/opt/ffmpeg/8.1`.
   - `9.0.2` and `release` select the release in `scripts/ffmpeg/release.env`, at `/opt/ffmpeg/9.0.2`.
@@ -260,7 +260,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - One worker at a time decodes beside the player, as timeline tiles do.
 - It prints the presents that showed the previous picture, the tiles and job frames each second, the maximum thread count and the peak memory.
 
-**Media inspection** (`crates/vidcut-av/examples/`):
+**Media inspection** (`crates/vidcut-media/examples/`, and `tiles` and `passes` in `crates/vidcut-play/examples/`):
 
 - `read_barcode FILE...`: the barcode index in images or video.
 - `packets FILE [FROM TO]`: video packets in decode order, with pts, dts and keyframe flags.
@@ -278,7 +278,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - It exports a stretch at a bitrate (`qN`: constant quality), with `video.*` settings (`passes=2`).
   - It prints the bitrate that it reached, the time and the luma PSNR.
 
-**The AI models and HDR:** `cargo run --release -p vidcut-av --features dev-tools --example hdr_models` (`hdr_check`).
+**The AI models and HDR:** `cargo run --release -p vidcut-play --features dev-tools --example hdr_models` (`hdr_check`).
 
 - It runs each AI model through two pipes: PQ or HLG, and SDR. Each model uses 32-bit float RGB.
 - Upscale makes 1920×1080 from 480×270. It compares the result with the real frame, and with Classic.
@@ -315,7 +315,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 - On macOS, it tests the AI of macOS only.
 - The clips are in `tests/media-manifest.toml`. `scripts/fetch-test-media.sh NAME` gets each one.
 
-**GPU compute and Magic Mask** (`crates/vidcut-av/examples/`):
+**GPU compute and Magic Mask** (`kernel_check` in `crates/vidcut-media/examples/`, `mask_bench` in `crates/vidcut-play/examples/`):
 
 - `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands (`--features dev-tools`).
 - `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.
@@ -423,7 +423,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   4. Run `vidcut models check MODEL --download`, then the commit gate.
   5. The pull request lists each changed field: the old value, the new value and the source.
 
-- **Auto Color training:** `scripts/auto-color-train.py` trains `crates/vidcut-av/src/auto_color.safetensors` deterministically.
+- **Auto Color training:** `scripts/auto-color-train.py` trains `crates/vidcut-draw/src/auto_color.safetensors` deterministically.
   - Run `python scripts/auto-color-train.py`.
   - When absent, the script downloads and verifies about 11.6 GB of data into `$VIDCUT_TEST_DATA/auto-color/`:
     - SimpleCube++ `train` (`CC BY 4.0`, Zenodo record 4153431).

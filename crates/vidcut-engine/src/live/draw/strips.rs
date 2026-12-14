@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use vidcut_bridge::{Card, ColorStrip, Picture, Sheets, Spot, TileKey, Wake};
 use vidcut_project::fingerprint;
 
-use vidcut_av::export::renderer::{Finish, FrameReader};
-use vidcut_av::export::video::Sizes;
 use vidcut_plan::render::VideoPiece;
+use vidcut_play::export::renderer::{Finish, FrameReader};
+use vidcut_play::export::video::Sizes;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
@@ -670,7 +670,7 @@ type Block = Vec<(i64, Image)>;
 type Blocks = Lru<BlockFile, Arc<Block>, BLOCKS_KEPT>;
 
 fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dyn Fn()) {
-    let _cancel = vidcut_av::cancel::Guard::set(queue.cancel.clone());
+    let _cancel = vidcut_media::cancel::Guard::set(queue.cancel.clone());
     let reader_for = |d: &GpuDecoding| match d.own_decoder() {
         Some(gpu) => FrameReader::decoding_on(gpu),
         None => FrameReader::default(),
@@ -741,7 +741,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dy
                 decoding = now;
             }
             let reader = reader.get_or_insert_with(|| reader_for(&decoding));
-            let beside = vidcut_av::first::Beside::ask();
+            let beside = vidcut_media::first::Beside::ask();
             let made = job.pieces.iter().find_map(|piece| {
                 reader
                     .rgba(

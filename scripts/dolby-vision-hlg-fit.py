@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the curves of Dolby Vision profile 8.4. They turn the BT.2020 HLG
 picture of an export into PQ, at a peak of 1000 cd/m² and a system gamma of
-1.2 (BT.2100). Prints the tables for crates/vidcut-av/src/dovi.rs, and then
+1.2 (BT.2100). Prints the tables for crates/vidcut-media/src/dovi.rs, and then
 how far their colors are from BT.2100.
 
     python3 scripts/dolby-vision-hlg-fit.py [--samples N] [--seed N]

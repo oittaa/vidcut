@@ -3,7 +3,7 @@ use vidcut_bridge::{FontNames, Fonts, Titles};
 use vidcut_project::image::Image;
 
 use super::Answers;
-use vidcut_av::burn::{self, Arrangement, FontSet, Painted};
+use vidcut_draw::burn::{self, Arrangement, FontSet, Painted};
 use vidcut_project::letters::{Letters, Sprite};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Place, SubtitleStyle, TextPlus, Title};
@@ -75,6 +75,6 @@ impl Titles for Answers {
     }
 
     fn still_picture(&self, path: &std::path::Path, height: u32) -> Option<Image> {
-        vidcut_av::export::still::exr_rgba(path, height).ok()
+        vidcut_play::export::still::exr_rgba(path, height).ok()
     }
 }

@@ -527,7 +527,7 @@
       }
     }
   },
-  "model_path": "crates/vidcut-av/src/auto_color.safetensors",
+  "model_path": "crates/vidcut-draw/src/auto_color.safetensors",
   "model_sha256": "a3e50d080d4404c206229b316437b7496bdc0ee27cde21b7189c50b0e17c80c2",
   "reference_editor": "DaVinci Resolve Studio 21.2",
   "resolve_compare_100": {

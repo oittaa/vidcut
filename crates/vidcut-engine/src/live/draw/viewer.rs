@@ -12,15 +12,15 @@ use vidcut_project::threads::Work;
 use super::{Cells, SyncSound};
 use crate::live::Presented;
 use crate::live::stats;
-use vidcut_av::card::Gate;
-use vidcut_av::export::renderer::Finish;
-use vidcut_av::hw::GpuPictures;
-use vidcut_av::player::Player;
-use vidcut_av::screen::{
+use vidcut_commands::ViewerBackground;
+use vidcut_draw::screen::{
     self, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
 };
-use vidcut_commands::ViewerBackground;
+use vidcut_media::card::Gate;
+use vidcut_media::hw::GpuPictures;
 use vidcut_plan::render::{Placed, VideoPiece};
+use vidcut_play::export::renderer::Finish;
+use vidcut_play::player::Player;
 use vidcut_project::lru::{ByBytes, Lru};
 use vidcut_project::model::{GroupRow, Project, TimelineSpace};
 use vidcut_project::preferences::Scope;
@@ -104,9 +104,9 @@ impl Viewer {
             let wake = wake.clone();
             Arc::new(Gate::new(move || wake()))
         };
-        let gpu_pictures = vidcut_av::card::gpu_pictures(&card.device);
+        let gpu_pictures = vidcut_media::card::gpu_pictures(&card.device);
         let info = &card.adapter;
-        vidcut_av::gpus::set_viewer_gpu(vidcut_av::gpus::adapter_id(
+        vidcut_media::gpus::set_viewer_gpu(vidcut_media::gpus::adapter_id(
             info.vendor,
             info.device,
             &info.device_pci_bus_id,
@@ -368,7 +368,7 @@ impl WipeStills {
                 self.loading = Some(key.clone());
                 let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
                 let started = vidcut_project::threads::spawn("vidcut-wipe", Work::Job, move || {
-                    let decoded = vidcut_av::decode::exr_floats(&path).ok();
+                    let decoded = vidcut_media::decode::exr_floats(&path).ok();
                     let _ = sender.send((key, decoded));
                     wake.change(|_| {});
                 });
@@ -408,7 +408,7 @@ impl WipeStills {
                                 filter: f.project.format().resize_filter,
                                 ..Default::default()
                             };
-                            let decoded = vidcut_av::export::still::floats_sized(
+                            let decoded = vidcut_play::export::still::floats_sized(
                                 &piece,
                                 f.project.fps(),
                                 f.size,
@@ -507,7 +507,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
         let shown = engine.as_ref().and_then(|e| e.present(now));
         let counting = engine
             .as_ref()
-            .map(|e| vidcut_av::copies::Guard::set(e.copies()));
+            .map(|e| vidcut_media::copies::Guard::set(e.copies()));
         let kernels: Vec<u32> = shown
             .as_ref()
             .filter(|_| upscale)
@@ -707,7 +707,7 @@ fn composite_viewer_background(image: &mut Image, bg: ViewerBackground) {
     }
 }
 
-fn how(shown: &vidcut_av::screen::Shown, screen: &Screen) -> &'static str {
+fn how(shown: &vidcut_draw::screen::Shown, screen: &Screen) -> &'static str {
     let p = &shown.picture;
     match (p.gpu(), p.held()) {
         (None, false) => "uploaded",
@@ -727,7 +727,7 @@ fn backend_name(backend: wgpu::Backend) -> String {
     }
 }
 
-fn drew(shown: Option<&vidcut_av::screen::Shown>, screen: &Screen) -> String {
+fn drew(shown: Option<&vidcut_draw::screen::Shown>, screen: &Screen) -> String {
     let Some(s) = shown else {
         return "nothing".into();
     };

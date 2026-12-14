@@ -7,7 +7,7 @@
 #   scripts/history-speed.sh [EDITS]
 #
 # Needs release builds: `cargo build --release -p vidcut` and
-# `cargo build --release -p vidcut-av --example make_fixture`. Everything it
+# `cargo build --release -p vidcut-media --example make_fixture`. Everything it
 # writes, the history too, goes to a temporary folder. KEEP=1 keeps it.
 set -euo pipefail
 

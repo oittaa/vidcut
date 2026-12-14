@@ -14,7 +14,7 @@ vidcut() {
 }
 
 echo "making a test clip"
-clip=$(cargo run --release -q -p vidcut-av --example make_fixture -- h264 mp4 1280x720 30 15 no-audio 2>/dev/null) || exit 1
+clip=$(cargo run --release -q -p vidcut-media --example make_fixture -- h264 mp4 1280x720 30 15 no-audio 2>/dev/null) || exit 1
 echo "making a project: 15 frames at half speed, with the macOS retime"
 vidcut project create "$VIDCUT_PROJECT" --fps 30 --width 1280 --height 720 >/dev/null || exit 1
 vidcut media add "$clip" >/dev/null || exit 1

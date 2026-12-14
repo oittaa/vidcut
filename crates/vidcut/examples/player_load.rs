@@ -3,11 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use vidcut_av::export::renderer::{Finish, FrameReader};
-use vidcut_av::export::video::{Sizes, VideoFrames};
-use vidcut_av::ffmpeg::format::Pixel;
-use vidcut_av::player::{Config, PacedOutput, Player};
+use vidcut_media::ffmpeg::format::Pixel;
 use vidcut_plan::render::flatten_lanes;
+use vidcut_play::export::renderer::{Finish, FrameReader};
+use vidcut_play::export::video::{Sizes, VideoFrames};
+use vidcut_play::player::{Config, PacedOutput, Player};
 use vidcut_project::model::Project;
 
 const PLAY_FROM: i64 = 600;
@@ -170,7 +170,7 @@ fn play(project: &Project, gpu: bool, seconds: u64) -> Played {
 }
 
 fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &AtomicUsize) {
-    let mut reader = match gpu.then(vidcut_av::hw::GpuDecoder::best).flatten() {
+    let mut reader = match gpu.then(vidcut_media::hw::GpuDecoder::best).flatten() {
         Some(d) => FrameReader::decoding_on(d),
         None => FrameReader::default(),
     };
@@ -182,7 +182,7 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
             continue;
         };
         if let Some(piece) = plan.video.first() {
-            let _beside = vidcut_av::first::Beside::ask();
+            let _beside = vidcut_media::first::Beside::ask();
             let sizes = Sizes {
                 drawn: (160, 90),
                 timeline: (plan.width, plan.height),

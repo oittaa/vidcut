@@ -123,9 +123,9 @@ pub(super) fn selection_json(selection: &Selection, gui: Option<&GuiState>) -> V
     v
 }
 
-pub(super) fn job_notes(tx: &Sender<Msg>, id: &str) -> vidcut_av::progress::Noting {
+pub(super) fn job_notes(tx: &Sender<Msg>, id: &str) -> vidcut_media::progress::Noting {
     let (tx, id) = (tx.clone(), id.to_string());
-    vidcut_av::progress::Noting::set(Arc::new(move |note| {
+    vidcut_media::progress::Noting::set(Arc::new(move |note| {
         let _ = tx.send(Msg::JobNote {
             id: id.clone(),
             note,

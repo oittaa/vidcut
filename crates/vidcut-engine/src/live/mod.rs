@@ -1333,7 +1333,7 @@ impl Live {
                     .map(|r| r.cancel.clone())
                     .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
                 let _ = vidcut_project::threads::spawn("vidcut-measure", Work::Job, move || {
-                    let _guard = vidcut_av::cancel::Guard::set(cancel);
+                    let _guard = vidcut_media::cancel::Guard::set(cancel);
                     let result = measure();
                     let _ = tx.send(Msg::Measured {
                         job,

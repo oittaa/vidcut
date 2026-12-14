@@ -1,0 +1,39 @@
+[package]
+name = "vidcut-play"
+description = "vidcut plays, exports and renders, with masks, tracking and sound plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+dev-tools = ["vidcut-media/dev-tools", "vidcut-ai/dev-tools"]
+
+[[example]]
+name = "hdr_models"
+required-features = ["dev-tools"]
+
+[dependencies]
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-media.workspace = true
+vidcut-ai.workspace = true
+vidcut-draw.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+cpal.workspace = true
+libloading.workspace = true
+libc.workspace = true
+flate2.workspace = true
+exr.workspace = true
+rustfft.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -17,7 +17,10 @@ vidcut-plan = { path = "crates/vidcut-plan" }
 vidcut-commands = { path = "crates/vidcut-commands" }
 vidcut-edit = { path = "crates/vidcut-edit" }
 vidcut-core = { path = "crates/vidcut-core" }
-vidcut-av = { path = "crates/vidcut-av" }
+vidcut-media = { path = "crates/vidcut-media" }
+vidcut-ai = { path = "crates/vidcut-ai" }
+vidcut-draw = { path = "crates/vidcut-draw" }
+vidcut-play = { path = "crates/vidcut-play" }
 vidcut-engine = { path = "crates/vidcut-engine" }
 vidcut-window = { path = "crates/vidcut-window" }
 

@@ -46,7 +46,7 @@ pub fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
     }
     if keep_downloads {
         keep.push(vidcut_project::dirs::models());
-        keep.push(vidcut_av::speech_api::replies_folder());
+        keep.push(vidcut_ai::speech_api::replies_folder());
     }
     if let Ok(p) = crate::preferences::load() {
         let f = p.playback_files;

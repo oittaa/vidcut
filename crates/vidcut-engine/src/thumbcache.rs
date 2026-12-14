@@ -25,7 +25,7 @@ pub fn thumbs_file(media: &Media, origin: &Origin, look: &str) -> PathBuf {
 }
 
 pub fn load_thumbs(path: &Path, origin: &Origin) -> Option<(Vec<Image>, Vec<f64>)> {
-    vidcut_av::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)
+    vidcut_draw::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)
 }
 
 pub fn has_thumbs(path: &Path) -> bool {
@@ -37,7 +37,7 @@ pub fn has_thumbs(path: &Path) -> bool {
 }
 
 pub fn store_thumbs(path: &Path, origin: &Origin, images: &[Image], times: &[f64]) -> bool {
-    vidcut_av::thumbs::to_bytes(images, times)
+    vidcut_draw::thumbs::to_bytes(images, times)
         .is_ok_and(|bytes| disk_cache::write(path, &origin.stamp(&bytes)).is_ok())
 }
 
@@ -48,7 +48,8 @@ pub fn tile_block(origin: &Origin, height: u32, block: i64, look: &str) -> PathB
 }
 
 pub fn load_tiles(path: &Path, origin: &Origin) -> Option<Vec<(i64, Image)>> {
-    let (images, frames) = vidcut_av::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)?;
+    let (images, frames) =
+        vidcut_draw::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)?;
     Some(frames.into_iter().map(|f| f as i64).zip(images).collect())
 }
 
@@ -67,7 +68,7 @@ pub fn store_tiles(path: &Path, origin: &Origin, tiles: &[(i64, Image)]) {
     all.sort_by_key(|(f, _)| *f);
     let (frames, images): (Vec<f64>, Vec<Image>) =
         all.into_iter().map(|(f, i)| (f as f64, i)).unzip();
-    if let Ok(bytes) = vidcut_av::thumbs::to_bytes(&images, &frames) {
+    if let Ok(bytes) = vidcut_draw::thumbs::to_bytes(&images, &frames) {
         let _ = disk_cache::write(path, &origin.stamp(&bytes));
     }
 }

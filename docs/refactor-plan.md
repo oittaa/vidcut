@@ -43,8 +43,8 @@ Speed is compared with `aa854ac90`, the last version before the split.
 | 3 | The window stops using the editing rules and project handling | merged |
 | 4 | The window stops using the video block and the drawing plan | merged |
 | 5 | The window becomes its own part | merged |
-| 6 | The links inside the video block all point one way | in review |
-| 7 | The video block becomes four parts | open |
+| 6 | The links inside the video block all point one way | merged |
+| 7 | The video block becomes four parts | in review |
 | 8 | The central piece inside the window is broken up | open |
 | 9 | Everything no other part uses is hidden, and duplicates go | open |
 
@@ -256,21 +256,21 @@ Results: 0 names used against the direction (71 before), also in the tests. 3,18
 
 Steps:
 
-- [ ] Reading files becomes the crate `vidcut-media`.
-- [ ] AI becomes the crate `vidcut-ai`.
-- [ ] Drawing becomes the crate `vidcut-draw`.
-- [ ] Playback and export become the crate `vidcut-play`.
-- [ ] `vidcut-av` is deleted.
-- [ ] `scripts/check.sh` lists who may use whom for the four parts. It replaces the module table of PR 6.
+- [x] Reading files becomes the crate `vidcut-media`.
+- [x] AI becomes the crate `vidcut-ai`.
+- [x] Drawing becomes the crate `vidcut-draw`.
+- [x] Playback and export become the crate `vidcut-play`.
+- [x] `vidcut-av` is deleted.
+- [x] `scripts/check.sh` lists who may use whom for the four parts. It replaces the module table of PR 6.
 
 Done when:
 
-- [ ] The compiler refuses every link that the table in PR 6 does not allow.
-- [ ] A change in AI does not rebuild drawing, and a change in drawing does not rebuild AI.
-- [ ] No test is lost.
-- [ ] The window test and one playback run are as fast as before the split.
+- [x] The compiler refuses every link that the table in PR 6 does not allow.
+- [x] A change in AI does not rebuild drawing, and a change in drawing does not rebuild AI.
+- [x] No test is lost.
+- [x] The window test and one playback run are as fast as before the split.
 
-Results: none yet.
+Results: four crates with 19,700 to 40,600 lines. AI and drawing do not use each other. No test is lost. Frames 0.61 to 0.80 ms, Ctrl+A 30 ms. 4K playback: none late, none skipped of 1,440.
 
 ## PR 8: The central piece inside the window is broken up
 

@@ -6,7 +6,7 @@ use vidcut_project::threads;
 use vidcut_project::threads::Work;
 
 use super::Answers;
-use vidcut_av::plugins::{EditorPoll, HostedPlugin, ScanConfig, refresh_catalog};
+use vidcut_play::plugins::{EditorPoll, HostedPlugin, ScanConfig, refresh_catalog};
 use vidcut_project::model::AudioPlugin;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_project::preferences::AudioPluginPrefs;
