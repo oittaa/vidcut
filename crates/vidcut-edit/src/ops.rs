@@ -3076,6 +3076,13 @@ pub fn set_clips_nos(
     if let Some(Some(c)) = &props.color {
         check_clip_color(c)?;
     }
+    if p.tracks.iter().any(|t| t.locked) {
+        for &no in nos {
+            if let Some(at) = p.tracks.row_at_clip(no) {
+                unlocked(p, at.track)?;
+            }
+        }
+    }
     let sound = props.muted.is_some()
         || props.gain_db.is_some()
         || props.pan.is_some()
@@ -4564,4 +4571,72 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{ClipAudio, Settings, Track, TrackKind};
+
+    #[test]
+    fn set_clips_refuses_locked_track_for_flags_labels_and_linked_sound() {
+        let mut p = Project::new(Settings::default());
+        let v = Clip {
+            id: "v1".into(),
+            media: "m1".into(),
+            duration: 20,
+            video: true,
+            enabled: true,
+            link: Some(1),
+            ..Clip::default()
+        };
+        let a = Clip {
+            id: "a1".into(),
+            media: "m1".into(),
+            duration: 20,
+            audio: Some(ClipAudio::default()),
+            enabled: true,
+            link: Some(1),
+            ..Clip::default()
+        };
+        p.tracks = vec![
+            Track {
+                locked: true,
+                clips: vec![v].into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: vec![a].into(),
+                ..Track::new("A1", TrackKind::Audio)
+            },
+        ]
+        .into();
+        let props = [
+            ClipProps {
+                enabled: Some(false),
+                ..ClipProps::default()
+            },
+            ClipProps {
+                color: Some(Some("teal".into())),
+                ..ClipProps::default()
+            },
+            ClipProps {
+                name: Some(Some("renamed".into())),
+                ..ClipProps::default()
+            },
+            ClipProps {
+                muted: Some(true),
+                ..ClipProps::default()
+            },
+        ];
+        for prop in &props {
+            assert!(set_clips(&mut p, &["v1".into()], prop).is_err());
+        }
+        let v_after = p.tracks.at(0).clips.at(0);
+        let a_after = p.tracks.at(1).clips.at(0);
+        assert!(v_after.enabled);
+        assert_eq!(v_after.color.as_deref(), None);
+        assert_eq!(v_after.name.as_deref(), None);
+        assert!(!a_after.audio.as_ref().unwrap().muted);
+    }
 }

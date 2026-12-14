@@ -1068,10 +1068,6 @@ impl Tracks {
         })
     }
 
-    pub fn no_of(&self, id: &str) -> Option<ClipNo> {
-        self.low_no(id).or_else(|| self.table.all(id).next())
-    }
-
     pub fn row_at_clip(&self, no: ClipNo) -> Option<RowAt> {
         self.row_at(self.table.row_of(no))
     }
