@@ -554,29 +554,6 @@ fn flatten_video_in_colors_matches_flatten_video_and_skips_audio() {
 }
 
 #[test]
-fn patch_video_matches_full_flatten_across_picture_edit_and_transition() {
-    let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
-    let _c1 = f.append("m1", 10, 50);
-    let c2 = f.append("m2", 10, 50);
-    let _c3 = f.append("m1", 10, 50);
-    req(
-        &mut f,
-        "edit.dissolve",
-        json!({"track": "V1", "at": 40, "before": 5, "after": 5}),
-    );
-    let base = flatten(f.editor.project(), 0, 120).unwrap();
-    req(
-        &mut f,
-        "picture.set",
-        json!({"clips": [c2], "zoom": [1.5, 1.5]}),
-    );
-    let full = flatten(f.editor.project(), 0, 120).unwrap();
-    let rep = video_span(f.editor.project(), 30, 85).unwrap();
-    let patched = patch_video(&base.video, (30, 85), rep);
-    assert_eq!(patched, full.video);
-}
-
-#[test]
 fn timeline_tape_flattens_inactive_timeline_without_changing_open_timeline() {
     let mut f = Fixture::new(&[(10.0, true)]);
     f.append("m1", 0, 40);

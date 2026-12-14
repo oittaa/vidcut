@@ -158,7 +158,7 @@ impl Grade {
         }
     }
 
-    pub(crate) fn each_follow<'a>(&'a self, f: &mut impl FnMut(&'a PathFollow)) {
+    pub fn each_follow<'a>(&'a self, f: &mut impl FnMut(&'a PathFollow)) {
         for d in &self.nodes {
             d.windows
                 .iter()

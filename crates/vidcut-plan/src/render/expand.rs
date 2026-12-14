@@ -14,7 +14,7 @@ use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
 
-use super::follow::attach_follows;
+use super::follow::{Mates, attach_beside};
 use super::video::{Move, Placed, Ramp, VideoPiece, plays_inside};
 use super::video_plan::{middle, planned_video};
 use vidcut_project::pace::{FRAME_SLACK, Pace};
@@ -136,10 +136,17 @@ pub(super) const EVERY_FRAME: Shown = Shown {
     held: None,
 };
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Laid {
+    pub(super) host: usize,
+    pub(super) part: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Inner {
     pub(super) nests: Vec<Nest>,
     pub(super) shown: Shown,
+    pub(super) laid: Laid,
 }
 
 pub(super) type Within = Vec<Inner>;
@@ -305,7 +312,7 @@ pub(super) fn touches_compound(p: &Project, t: TrackView<'_>, x: &Transition) ->
     [&x.from, &x.to]
         .into_iter()
         .flatten()
-        .any(|id| t.clips.iter().any(|c| &c.id == id && plays_inside(p, c)))
+        .any(|id| t.clip(id).is_some_and(|c| plays_inside(p, c)))
 }
 
 pub(super) fn nest_in<'a>(
@@ -464,6 +471,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
         .map(|t| Inner {
             nests: vec![Nest::default(); t.clips.len()],
             shown: EVERY_FRAME,
+            laid: Laid::default(),
         })
         .collect();
     let mut opened = 0;
@@ -495,7 +503,11 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 let crossed = !edges.is_empty();
                 let (from, to) = reached(c, edges.iter().map(|e| (e.frames, e.falling)));
                 let mut own_placed = Placed::of(c, own, run_of(c, nest.run));
-                attach_follows(&out, c, &mut own_placed, (c.start, c.end()));
+                let mates = Mates {
+                    p: &out,
+                    within: Some((&within, w.laid)),
+                };
+                attach_beside(mates, c, &mut own_placed, (c.start, c.end()));
                 let chain: Vec<Around> = std::iter::once(Around {
                     placed: own_placed,
                     held: w.shown.held,
@@ -532,14 +544,15 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 let derived = vidcut_project::nesting::played_tracks(k, c, TrackKind::Video);
                 let playing = parts
                     .iter()
+                    .enumerate()
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
-                for (part, n) in playing {
+                for ((at, part), n) in playing {
                     let mut v = n.without_clips();
                     v.id = t.id.clone();
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
-                    let laid = inner_layout(&out, n, part);
-                    let mut clips = laid.clips;
+                    let layout = inner_layout(&out, n, part);
+                    let mut clips = layout.clips;
                     clips.sort_by_key(|(y, _)| y.start);
                     let (clips, nests) = (clips.into_iter())
                         .map(|(y, run)| {
@@ -553,7 +566,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                             (y, nest)
                         })
                         .unzip::<Clip, Nest, Vec<_>, Vec<_>>();
-                    let held = laid.held.then_some(part.start).or(w.shown.held);
+                    let held = layout.held.then_some(part.start).or(w.shown.held);
                     let shown = match w.shown.held {
                         Some(_) => Shown { held, ..w.shown },
                         None => Shown {
@@ -562,9 +575,13 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                             held,
                         },
                     };
-                    v.transitions = laid.transitions;
+                    v.transitions = layout.transitions;
                     v.clips = clips.into();
-                    inner.push((v, Inner { nests, shown }));
+                    let laid = Laid {
+                        host: opened,
+                        part: at,
+                    };
+                    inner.push((v, Inner { nests, shown, laid }));
                 }
             }
             host.clips = kept.into();
@@ -572,6 +589,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             placed.push(Inner {
                 nests: host_within,
                 shown: w.shown,
+                laid: w.laid,
             });
             for (v, chains) in inner {
                 tracks.push(v);
@@ -584,13 +602,13 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     Some((out, within))
 }
 
-struct Laid {
+struct Layout {
     clips: Vec<(Clip, Run)>,
     transitions: Transitions,
     held: bool,
 }
 
-fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Laid {
+fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Layout {
     let (first, last) = c.shown();
     let reached: Vec<(&Transition, i64)> = n
         .transitions
@@ -608,7 +626,7 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Laid {
     if speed == 0.0 {
         return match reached.first() {
             Some(&(t, cut)) => held_on(n, c, t, cut),
-            None => Laid {
+            None => Layout {
                 clips: n.clips.iter().filter_map(|x| inside(x, c)).collect(),
                 transitions: Transitions::default(),
                 held: false,
@@ -661,7 +679,7 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: &Clip) -> Laid {
             .filter(|&k| (a..b).contains(&wide.source_at(wide.start + k)))
             .count() as i64
     };
-    Laid {
+    Layout {
         clips: n.clips.iter().filter_map(|x| inside(x, wide)).collect(),
         transitions: reached
             .into_iter()
@@ -707,7 +725,7 @@ fn at_own_speed(c: &mut Clip, back: bool, on: bool, reach: i64) {
     s.sections = sections.into();
 }
 
-fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Laid {
+fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Layout {
     let on = c.source_at(c.start);
     let a = c.start - (on - (cut - t.before));
     let m = a + t.before;
@@ -724,7 +742,7 @@ fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Laid {
         side(&t.from, (a.min(m - 1), m)),
         side(&t.to, (m, (m + t.after).max(m + 1))),
     ];
-    Laid {
+    Layout {
         clips: clips.into_iter().flatten().collect(),
         transitions: vec![t.clone()].into(),
         held: true,

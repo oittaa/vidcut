@@ -194,7 +194,7 @@ impl Live {
         self.player.set_source_subtitles(source_subs);
         let plan = self.preview_plan(plan);
         self.source_content = Some(want);
-        self.player.load(SOURCE, plan, Vec::new(), at)
+        self.player.load(SOURCE, plan, None, at)
     }
 
     pub(super) fn stash_source_position(&mut self) {
@@ -1252,8 +1252,8 @@ impl Live {
 
     pub(super) fn seek(&mut self, id: PlayerId, frame: i64, sound: bool) -> Option<u64> {
         if id == TIMELINE
-            && self.timeline_due.take().is_some()
-            && let Some(motion) = self.refresh_timeline_at(Some(frame.max(0)))
+            && self.timeline_due
+            && let Some(motion) = self.refresh_timeline(Some(frame.max(0)))
         {
             return Some(motion);
         }
@@ -1553,7 +1553,10 @@ impl Live {
 
     pub(super) fn settled(&self) -> bool {
         let p = &self.player;
-        p.shown >= p.motion || p.failure().is_some()
+        !self.coloring
+            && self.sound_planning.is_none()
+            && self.sound_next.is_none()
+            && (p.shown >= p.motion || p.failure().is_some())
     }
 
     pub(super) fn capture_viewer(&mut self) -> u64 {

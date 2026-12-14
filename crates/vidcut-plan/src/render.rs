@@ -4,11 +4,13 @@ mod clock;
 pub mod ducking;
 mod expand;
 mod follow;
+mod near;
 mod plan;
 mod quiet;
 mod share;
 mod shown;
 mod sounds;
+mod stretch;
 mod video;
 mod video_plan;
 
@@ -25,14 +27,15 @@ pub use clip::{
 pub use clock::Clock;
 pub use follow::{attach_follows, follow_for, resolve_grade_follows, window_follow_matrix};
 pub use plan::{
-    LaneTrack, RenderPlan, auto_colors, flatten, flatten_lanes, flatten_lanes_in_colors,
-    flatten_led, flatten_video, flatten_video_in_colors, media_origin, output_colors, patch_video,
-    tag_text_clip_colors, timeline_colors, video_span, with_prepared,
+    LaneTrack, RenderPlan, Sound, auto_colors, flatten, flatten_lanes, flatten_led, flatten_sound,
+    flatten_video, flatten_video_in_colors, framed, media_origin, output_colors,
+    tag_text_clip_colors, timeline_colors, unpictured_colors, video_span, with_prepared,
 };
 pub use quiet::quiet_parts;
 pub use share::{picture_share, shown_metas};
 pub use shown::Shown;
 pub use sounds::MixParts;
+pub use stretch::{Stretch, block_of, stretch};
 pub use vidcut_project::composition::composition_size;
 pub use vidcut_project::duck::{Dip, DipGrid};
 pub use vidcut_project::fades::Curve;

@@ -9,6 +9,7 @@ use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::image::Image;
+use vidcut_project::model::TimelineSpace;
 use vidcut_project::{Project, Result};
 
 use super::draw::ViewerHandle;
@@ -83,6 +84,16 @@ pub(crate) enum Msg {
     },
     MasksMade {
         failed: Vec<String>,
+        error: Option<String>,
+    },
+    Colors {
+        serial: u64,
+        colors: TimelineSpace,
+    },
+    SoundPlanned {
+        serial: u64,
+        sound: Arc<vidcut_plan::render::Sound>,
+        missing: Vec<Unmeasured>,
         error: Option<String>,
     },
     DuckHeard {
