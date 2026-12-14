@@ -310,6 +310,11 @@ impl Sequence {
         if leaves.is_empty() {
             return Self { root: None };
         }
+        if leaves.len() > 1 && leaves[leaves.len() - 1].node.child_len() < MIN_LEAF {
+            let last = leaves.pop().expect("non-empty");
+            let prev = leaves.pop().expect("len > 1");
+            leaves.extend(rebalance_pair(prev, last));
+        }
         let mut level = leaves;
         let mut height = 1u8;
         while level.len() > 1 {
@@ -508,19 +513,22 @@ impl Sequence {
     }
 
     pub(crate) fn iter(&self, range: Range<usize>) -> Iter<'_> {
+        let len = self.len();
+        let start = range.start.min(len);
+        let end = range.end.min(len);
         let empty = Cursor {
             frames: [None; STACK_CAP],
             depth: 0,
         };
-        if range.is_empty() {
+        if start >= end {
             return Iter {
                 front: empty,
                 back: empty,
                 len: 0,
             };
         }
-        let front = Cursor::seek(self.root.as_ref(), range.start);
-        let back = Cursor::seek(self.root.as_ref(), range.end - 1);
+        let front = Cursor::seek(self.root.as_ref(), start);
+        let back = Cursor::seek(self.root.as_ref(), end - 1);
         if front.depth == 0 || back.depth == 0 {
             return Iter {
                 front: empty,
@@ -531,7 +539,7 @@ impl Sequence {
         Iter {
             front,
             back,
-            len: range.len(),
+            len: end - start,
         }
     }
 
@@ -744,6 +752,7 @@ fn merge_or_split_branches(height: u8, a: Edge, mut b: Edge) -> Vec<Edge> {
         unreachable!();
     };
     left.extend(right);
+    let mut left = fix_children(left);
     if left.len() <= MAX_BRANCH {
         vec![Edge {
             shift,
@@ -1473,6 +1482,9 @@ impl<'a> Cursor<'a> {
         let Some(mut edge) = root else {
             return cursor;
         };
+        if index >= edge.node.summary.count as usize {
+            return cursor;
+        }
         let mut shift = edge.shift;
         loop {
             match &edge.node.kind {
@@ -1672,5 +1684,41 @@ mod tests {
         idxs.sort_unstable();
         idxs.dedup();
         assert_eq!(idxs, vec![0, 1]);
+    }
+
+    #[test]
+    fn sequence_bounds_and_fanout_hold_after_drains() {
+        fn check_node(edge: &Edge, is_root: bool) {
+            if !is_root {
+                assert!(!edge.node.underfull());
+            }
+            if let Kind::Branch(children) = &edge.node.kind {
+                for c in children {
+                    check_node(c, false);
+                }
+            }
+        }
+        let mut ords = [0u128; 33];
+        let small = Sequence::from_entries(
+            (0..33u32).map(|i| (ClipNo(i), i64::from(i) * 10, 5, false)),
+            |n, o| ords[n.0 as usize] = o,
+        );
+        check_node(small.root.as_ref().unwrap(), true);
+        assert_eq!(small.iter(30..50).count(), 3);
+        assert_eq!(small.iter(40..50).count(), 0);
+
+        let mut big = Sequence::default();
+        let mut big_ords = vec![0u128; 500];
+        for i in 0..500u32 {
+            big.insert(big.len(), ClipNo(i), i64::from(i) * 10, 5, false, |n, o| {
+                big_ords[n.0 as usize] = o
+            });
+        }
+        assert_eq!(big.iter(495..600).count(), 5);
+        for _ in 0..6 {
+            let mid = big.len() / 2;
+            big.drain(mid..mid + 20);
+        }
+        check_node(big.root.as_ref().unwrap(), true);
     }
 }

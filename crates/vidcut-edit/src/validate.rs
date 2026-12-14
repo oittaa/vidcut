@@ -325,7 +325,7 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         }
     }
     for run in diff.shifted {
-        if run.new_span.0 < 0 {
+        if run.new_span.0 < 0 || run.new_span.1 > vidcut_project::time::MOST_FRAMES {
             return false;
         }
         let Some(&i) = places.get(run.track) else {
@@ -1044,5 +1044,27 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Settings, Track, block_clip};
+
+    #[test]
+    fn edits_fit_rejects_shifted_clips_past_most_frames() {
+        let mut before = Project::new(Settings::default());
+        before.tracks = vec![Track {
+            clips: vec![block_clip("c0".into(), (0, 10), None, None, true)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]
+        .into();
+        let mut after = before.clone();
+        after
+            .tracks
+            .clips_mut(0)
+            .shift_range(0..1, vidcut_project::time::MOST_FRAMES + 5);
+        assert!(!edits_fit(&before, &after));
     }
 }

@@ -637,6 +637,9 @@ impl Items {
                     field,
                     by,
                 } => {
+                    if count == 0 {
+                        continue;
+                    }
                     if let Some((r, _, n, prev_last)) = run.as_mut()
                         && in_order
                         && *prev_last + 1 == at

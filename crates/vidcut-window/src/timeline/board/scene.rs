@@ -607,6 +607,9 @@ impl Scene {
         shifted: &[ShiftedRun<'_>],
         all: bool,
     ) {
+        if self.details.is_empty() {
+            return;
+        }
         let shifted_total: usize = shifted.iter().map(|r| r.count).sum();
         if all || changes.len() + shifted_total > DETAILS {
             self.details.clear();

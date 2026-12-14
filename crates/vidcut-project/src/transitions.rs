@@ -1063,7 +1063,9 @@ pub fn prune_since(before: &Project, after: &mut Project) -> usize {
                 }
                 Some(was_t) => {
                     let mut candidates = HashSet::new();
-                    if was_t.transitions != track.transitions {
+                    if !track.clips.is_disjoint() {
+                        candidates.extend(0..track.transitions.len());
+                    } else if was_t.transitions != track.transitions {
                         let wl: &[Transition] = &was_t.transitions;
                         let nl: &[Transition] = &track.transitions;
                         let pre = wl.iter().zip(nl).take_while(|(a, b)| a == b).count();

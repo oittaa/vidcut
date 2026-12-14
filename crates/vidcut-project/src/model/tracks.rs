@@ -802,7 +802,7 @@ impl Tracks {
             let now_s = now_pair.map(|(s, _)| s);
             match (was_s, now_s) {
                 (Some(a), Some(b)) if a.clip.id == b.clip.id => {
-                    if a != b {
+                    if a != b || a.at != b.at {
                         clips.push(Edited {
                             was: Some(a),
                             now: Some(b),
@@ -825,7 +825,7 @@ impl Tracks {
         for now in come {
             let was = gone.remove(now.clip.id.as_str());
             let now = Some(now);
-            if was != now {
+            if was != now || matches!((was, now), (Some(a), Some(b)) if a.at != b.at) {
                 clips.push(Edited { was, now });
             }
         }
@@ -897,14 +897,10 @@ impl Tracks {
                     };
                     let was_s = mk(was_p, &was.table, was_track, was_layer);
                     let now_s = mk(now_p, &self.table, track, layer);
-                    if was_s != now_s
-                        || matches!((was_p, now_p), (Some((wa, _)), Some((na, _))) if wa != na)
-                    {
-                        clips.push(Edited {
-                            was: was_s,
-                            now: now_s,
-                        });
-                    }
+                    clips.push(Edited {
+                        was: was_s,
+                        now: now_s,
+                    });
                 }
             }
         }
@@ -1139,12 +1135,14 @@ impl Tracks {
         uniform_all_unlocked: bool,
     ) {
         let locked_links = self.any_locked_shares_links();
-        let mut max_delta = 0i64;
+        let mut lo_delta = 0i64;
+        let mut hi_delta = 0i64;
         for &(ti, layer, ref range, by) in rows {
             if by == 0 || range.is_empty() {
                 continue;
             }
-            max_delta = max_delta.max(by.abs());
+            lo_delta = lo_delta.min(by);
+            hi_delta = hi_delta.max(by);
             let head = &mut self.heads[ti];
             let order = match layer {
                 0 => &mut head.clips,
@@ -1153,7 +1151,8 @@ impl Tracks {
             order.clips.shift_range(range.clone(), by);
         }
         if locked_links || !uniform_all_unlocked {
-            self.table.bump_link_slack(max_delta);
+            self.table
+                .bump_link_slack(hi_delta.saturating_sub(lo_delta));
         }
     }
 
@@ -1489,9 +1488,12 @@ impl RowMut<'_> {
         if by == 0 || range.is_empty() {
             return;
         }
+        let partial = range.start > 0 || range.end < self.order.clips.len();
         self.order.clips.shift_range(range, by);
-        if self.table.has_cross_row_links(self.order.row) {
-            self.table.bump_link_slack(by.abs());
+        if self.table.has_cross_row_links(self.order.row)
+            || (partial && self.table.has_same_row_links(self.order.row))
+        {
+            self.table.bump_link_slack(by.saturating_abs());
         }
     }
 
@@ -1499,9 +1501,11 @@ impl RowMut<'_> {
         if by == 0 || range.is_empty() {
             return Ok(());
         }
-        if let Some((min_s, max_s, _, first_no, last_no, _)) =
+        if let Some((min_s, max_s, max_e, first_no, last_no, _)) =
             self.order.clips.span_of(range.clone())
-            && (min_s.checked_add(by).is_none() || max_s.checked_add(by).is_none())
+            && (min_s.checked_add(by).is_none()
+                || max_s.checked_add(by).is_none()
+                || max_e.checked_add(by).is_none())
         {
             let bad = if min_s.checked_add(by).is_none() {
                 first_no
@@ -1540,8 +1544,17 @@ impl RowMut<'_> {
                 })
                 .collect();
             for (i, by) in plan.iter().rev() {
+                let (next, end) = {
+                    let pl = self.order.clips.get(*i).expect("planned index");
+                    let next = pl.start + *by;
+                    (next, next + (pl.end() - pl.start))
+                };
+                if end <= 0 {
+                    self.remove(*i);
+                    continue;
+                }
                 let mut c = self.table.edit(&mut self.order.clips, *i);
-                c.start += *by;
+                c.start = next;
                 if c.start < 0 {
                     let cut = -c.start;
                     c.move_head(cut);
@@ -1962,5 +1975,44 @@ mod tests {
         assert_eq!(shifted_count, 30);
         assert!(s_diff.shifted.iter().all(|r| r.delta == 25));
         assert_eq!(shifted.edited(&tracks).len(), 100);
+    }
+
+    #[test]
+    fn tracks_diff_catches_reordered_clips_and_unsorted_shift_drops() {
+        let clip = |id: &str, start: i64| block_clip(id.into(), (start, 10), None, None, true);
+        let a = Tracks::from(vec![Track {
+            clips: vec![clip("c0", 0), clip("c1", 10)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]);
+        let mut b = a.clone();
+        let moved = b.clips_mut(0).remove(0);
+        b.clips_mut(0).insert(1, moved);
+        assert!(!b.diff(&a).clips.is_empty());
+
+        let base = Tracks::from(vec![Track {
+            clips: vec![clip("c0", 0), clip("c1", 10), clip("c2", 20)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]);
+        let mut swapped = base.clone();
+        let c0 = swapped.clips_mut(0).remove(0);
+        let _ = c0;
+        let c2 = swapped.clips_mut(0).remove(1);
+        swapped.clips_mut(0).insert(0, c2);
+        let d = swapped.diff(&base);
+        let ids: Vec<&str> = d
+            .clips
+            .iter()
+            .filter_map(|e| e.now.or(e.was).map(|s| s.clip.id.as_str()))
+            .collect();
+        assert!(ids.contains(&"c1") && ids.contains(&"c2") && ids.contains(&"c0"));
+
+        let mut u = Tracks::from(vec![Track {
+            clips: vec![clip("late", 50), clip("early", 5)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]);
+        u.clips_mut(0).shift_after(&[(0, -20)]);
+        assert_eq!(u.at(0).clips.len(), 1);
+        assert_eq!(u.at(0).clips.at(0).id, "late");
+        assert!(u.clips_mut(0).shift_range_checked(0..1, i64::MAX).is_err());
     }
 }

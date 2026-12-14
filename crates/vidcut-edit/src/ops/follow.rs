@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use vidcut_project::model::{Clip, ClipRef, MAIN, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipRef, MAIN, Project, RowNo, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -107,13 +107,14 @@ pub(super) fn follow_steps(
     }
     let zones = boundary_zones(steps, main_edits.unwrap_or(&[]), spread);
     let mut bulk_batch: Vec<(usize, usize, std::ops::Range<usize>, i64)> = Vec::new();
-    let mut bulk_layer0: HashMap<usize, Vec<std::ops::Range<usize>>> = HashMap::new();
+    let mut bulk_layer0: HashMap<RowNo, Vec<std::ops::Range<usize>>> = HashMap::new();
     let mut uniform = main_edits.is_some();
     for (idx, &ti) in unlocked.iter().enumerate() {
         if idx == 0 && main_edits.is_none() {
             continue;
         }
         let clips = p.tracks.at(ti).clips;
+        let row_no = clips.order().row();
         let len = clips.len();
         let mut cursor = 0usize;
         for &(zlo, zhi) in &zones {
@@ -134,7 +135,7 @@ pub(super) fn follow_steps(
                 if delta != 0 {
                     bulk_batch.push((ti, 0, cursor..a, delta));
                     if idx > 0 {
-                        bulk_layer0.entry(ti).or_default().push(cursor..a);
+                        bulk_layer0.entry(row_no).or_default().push(cursor..a);
                     }
                 }
             }
@@ -157,7 +158,7 @@ pub(super) fn follow_steps(
             if delta != 0 {
                 bulk_batch.push((ti, 0, cursor..len, delta));
                 if idx > 0 {
-                    bulk_layer0.entry(ti).or_default().push(cursor..len);
+                    bulk_layer0.entry(row_no).or_default().push(cursor..len);
                 }
             }
         }
@@ -249,7 +250,7 @@ pub(super) fn follow_steps(
     }
     p.tracks.shift_rows(&bulk_batch, uniform);
     let mut boundary_moved: HashSet<usize> = HashSet::new();
-    let mut removed_on: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut removed_on: HashMap<RowNo, Vec<usize>> = HashMap::new();
     for (ti, ci, no, start) in changes.into_iter().rev() {
         match start {
             Some(start) => {
@@ -259,8 +260,9 @@ pub(super) fn follow_steps(
                 boundary_moved.insert(no);
             }
             None => {
+                let row_no = p.tracks.at(ti).clips.order().row();
                 p.tracks.clips_mut(ti).remove(ci);
-                removed_on.entry(ti).or_default().push(ci);
+                removed_on.entry(row_no).or_default().push(ci);
             }
         }
     }
@@ -530,13 +532,46 @@ fn place_bumped(p: &mut Project, to: usize, bumped: Vec<Clip>) {
     }
 }
 
+fn shifted_index_ranges(
+    ranges: Option<&Vec<std::ops::Range<usize>>>,
+    removed: Option<&Vec<usize>>,
+) -> Vec<std::ops::Range<usize>> {
+    let Some(ranges) = ranges else {
+        return Vec::new();
+    };
+    let rem = removed.map_or(&[][..], Vec::as_slice);
+    ranges
+        .iter()
+        .map(|r| {
+            let lo = r.start - rem.partition_point(|&i| i < r.start);
+            let hi = r.end - rem.partition_point(|&i| i < r.end);
+            lo..hi
+        })
+        .collect()
+}
+
+fn materialize_row(
+    row: vidcut_project::model::Clips<'_>,
+    boundary_moved: &HashSet<usize>,
+    ranges: &[std::ops::Range<usize>],
+) -> HashSet<usize> {
+    let mut nos = boundary_moved.clone();
+    for r in ranges {
+        for pl in row.part(r.clone()).placed() {
+            nos.insert(pl.no().index());
+        }
+    }
+    nos
+}
+
 fn settle_fast(
     p: &mut Project,
     boundary_moved: &HashSet<usize>,
-    bulk_layer0: &HashMap<usize, Vec<std::ops::Range<usize>>>,
-    removed_on: &HashMap<usize, Vec<usize>>,
+    bulk_layer0: &HashMap<RowNo, Vec<std::ops::Range<usize>>>,
+    removed_on: &HashMap<RowNo, Vec<usize>>,
 ) {
-    let mut bumped_ids: HashMap<usize, HashSet<String>> = HashMap::new();
+    let mut bumped_ids: HashMap<RowNo, HashSet<String>> = HashMap::new();
+    let mut materialized: HashMap<RowNo, HashSet<usize>> = HashMap::new();
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
         while k < p.tracks_of(kind).len() {
@@ -545,37 +580,24 @@ fn settle_fast(
                 k += 1;
                 continue;
             }
-            let bumped_here = bumped_ids.remove(&ti).unwrap_or_default();
+            let row_no = p.tracks.at(ti).clips.order().row();
+            let bumped_here = bumped_ids.remove(&row_no).unwrap_or_default();
             if p.tracks.at(ti).clips.is_disjoint() && bumped_here.is_empty() {
                 k += 1;
                 continue;
             }
-            let shifted_ranges: Vec<std::ops::Range<usize>> = bulk_layer0
-                .get(&ti)
-                .map(|ranges| {
-                    let rem = removed_on.get(&ti).map_or(&[][..], Vec::as_slice);
-                    ranges
-                        .iter()
-                        .map(|r| {
-                            let lo = r.start - rem.partition_point(|&i| i < r.start);
-                            let hi = r.end - rem.partition_point(|&i| i < r.end);
-                            lo..hi
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let was_sorted = p.tracks.at(ti).clips.is_sorted();
-            let moved_nos = if was_sorted {
-                None
-            } else {
-                let mut nos = boundary_moved.clone();
-                let row = p.tracks.at(ti).clips;
-                for r in &shifted_ranges {
-                    for pl in row.part(r.clone()).placed() {
-                        nos.insert(pl.no().index());
-                    }
+            let (moved_nos, shifted_ranges) = match materialized.remove(&row_no) {
+                Some(nos) => (Some(nos), Vec::new()),
+                None => {
+                    let ranges =
+                        shifted_index_ranges(bulk_layer0.get(&row_no), removed_on.get(&row_no));
+                    let row = p.tracks.at(ti).clips;
+                    let nos = match row.is_sorted() {
+                        true => None,
+                        false => Some(materialize_row(row, boundary_moved, &ranges)),
+                    };
+                    (nos, ranges)
                 }
-                Some(nos)
             };
             let mut keep = p.tracks.clips_mut(ti);
             keep.sort();
@@ -619,7 +641,16 @@ fn settle_fast(
                 loop {
                     let to = tracks::nth(p, kind, n);
                     if !p.tracks.at(to).locked {
-                        let entry = bumped_ids.entry(to).or_default();
+                        let to_row = p.tracks.at(to).clips.order().row();
+                        if !materialized.contains_key(&to_row)
+                            && let Some(raw) = bulk_layer0.get(&to_row)
+                        {
+                            let ranges = shifted_index_ranges(Some(raw), removed_on.get(&to_row));
+                            let nos =
+                                materialize_row(p.tracks.at(to).clips, boundary_moved, &ranges);
+                            materialized.insert(to_row, nos);
+                        }
+                        let entry = bumped_ids.entry(to_row).or_default();
                         for c in &bumped {
                             entry.insert(c.id.clone());
                         }
@@ -804,5 +835,77 @@ mod tests {
 
         assert_eq!(fast.tracks, naive.tracks);
         assert_eq!(fast.subtitles, naive.subtitles);
+    }
+
+    #[test]
+    fn settle_fast_bumps_linked_audio_and_keeps_untouched_clips_on_collision() {
+        use vidcut_project::model::{Settings, Track};
+        let mut p1 = Project::new(Settings::default());
+        p1.tracks = vec![
+            Track {
+                clips: vec![clip("v1b", 200, 50, false, None)].into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: vec![
+                    clip("v2a", 50, 200, false, Some(1)),
+                    clip("v2b", 260, 100, false, Some(2)),
+                ]
+                .into(),
+                ..Track::new("V2", TrackKind::Video)
+            },
+            Track::new("A1", TrackKind::Audio),
+            Track {
+                clips: vec![
+                    clip("a2a", 50, 200, true, Some(1)),
+                    clip("a2b", 260, 100, true, Some(2)),
+                ]
+                .into(),
+                ..Track::new("A2", TrackKind::Audio)
+            },
+        ]
+        .into();
+        let mut naive1 = p1.clone();
+        let edits1 = [(100, -100)];
+        let steps1 = Steps::new(&edits1, naive1.tracks.at(main_index(&naive1)).end());
+        follow(&mut naive1, |_, x| Some(steps1.place(x)));
+        naive1.tracks.clips_mut(0).shift_after(&edits1);
+        ripple(&mut p1, &edits1);
+        assert_eq!(p1.tracks, naive1.tracks);
+        assert_eq!(p1.track("V3").unwrap().clips.at(0).id, "v2b");
+        assert_eq!(p1.track("A3").unwrap().clips.at(0).id, "a2b");
+
+        let mut p2 = Project::new(Settings::default());
+        p2.tracks = vec![
+            Track {
+                clips: vec![clip("v1a", 100, 400, false, None)].into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: vec![
+                    clip("v2a", 60, 70, false, None),
+                    clip("v2b", 140, 60, false, None),
+                ]
+                .into(),
+                ..Track::new("V2", TrackKind::Video)
+            },
+            Track {
+                clips: vec![
+                    clip("u", 100, 80, false, None),
+                    clip("m", 300, 50, false, None),
+                ]
+                .into(),
+                ..Track::new("V3", TrackKind::Video)
+            },
+        ]
+        .into();
+        let mut naive2 = p2.clone();
+        let edits2 = [(150, -50)];
+        let steps2 = Steps::new(&edits2, naive2.tracks.at(main_index(&naive2)).end());
+        follow(&mut naive2, |_, x| Some(steps2.place(x)));
+        naive2.tracks.clips_mut(0).shift_after(&edits2);
+        ripple(&mut p2, &edits2);
+        assert_eq!(p2.tracks, naive2.tracks);
+        assert_eq!(p2.tracks.at(2).clips.at(0).id, "u");
     }
 }

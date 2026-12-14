@@ -81,6 +81,7 @@ pub(super) struct ClipTable {
     links: Pages<Group>,
     last_link: u32,
     shared: Shared<BTreeMap<(RowNo, RowNo), u32>>,
+    same_row_links: Shared<BTreeMap<RowNo, u32>>,
     lone: Shared<BTreeSet<u32>>,
     follows: Shared<BTreeSet<(String, u32)>>,
     ends: Shared<BTreeSet<(String, i64, u32)>>,
@@ -231,6 +232,10 @@ impl ClipTable {
 
     pub(super) fn has_cross_row_links(&self, row: RowNo) -> bool {
         self.shared.keys().any(|&(a, b)| a == row || b == row)
+    }
+
+    pub(super) fn has_same_row_links(&self, row: RowNo) -> bool {
+        self.same_row_links.contains_key(&row)
     }
 
     pub(super) fn bump_link_slack(&mut self, by: i64) {
@@ -508,7 +513,12 @@ impl ClipTable {
         group.clips.push(no);
         let alone = group.clips.len() == 1;
         match group.rows.iter_mut().find(|r| r.0 == row) {
-            Some(held) => held.1 += 1,
+            Some(held) => {
+                held.1 += 1;
+                if held.1 == 2 {
+                    *self.same_row_links.entry(row).or_default() += 1;
+                }
+            }
             None => {
                 for &(other, _) in &group.rows {
                     *self.shared.entry(pair(row, other)).or_default() += 1;
@@ -541,6 +551,14 @@ impl ClipTable {
         let k = (group.rows.iter()).position(|r| r.0 == row);
         let k = k.expect("a group knows the rows of its clips");
         group.rows[k].1 -= 1;
+        if group.rows[k].1 == 1
+            && let Some(count) = self.same_row_links.get_mut(&row)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.same_row_links.remove(&row);
+            }
+        }
         if group.rows[k].1 == 0 {
             group.rows.swap_remove(k);
             for &(other, _) in &group.rows {
