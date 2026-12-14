@@ -183,8 +183,8 @@ dep_err=$(
       may["vidcut-window"] = "project|commands|bridge"
       may["vidcut-engine"] = "project|plan|commands|edit|bridge|core|av"
       no["vidcut-av"] = no["vidcut-engine"] = "eframe|egui|clap"
-      no["vidcut-bridge"] = "eframe|egui|ffmpeg-next|cpal"
-      no["vidcut-window"] = "ffmpeg-next|cpal"
+      no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal"
+      no["vidcut-window"] = "clap|ffmpeg-next|cpal"
     }
     FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }

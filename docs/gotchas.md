@@ -266,7 +266,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - A decoder that closes on another thread also joins that thread. Both wait forever.
   - Another handler shuts CUDA down. After that, a thread that still frees pictures gets `CUDA_ERROR_DEINITIALIZED`, and dies in the driver.
   - A decoder that is closed before the exit, or that stays open through it, is fine.
-  - Thus vidcut first joins the threads that players and readers leave (`ending::join`, at the end of the CLI's `main` and in `threads::join_closing`).
+  - Thus vidcut first joins the threads that players and readers leave (`threads::join_closing`, at the end of the CLI's `main` and when the window closes).
   - The GUI then ends with `threads::exit_now`, which calls `_exit` on Unix.
   - The threads of the driver carry the name of the thread that started them, for example `vidcut-play-video`.
 - **`cuMemAlloc` rounds each allocation up to 2 MiB** (driver 580).

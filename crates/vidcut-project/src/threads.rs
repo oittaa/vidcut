@@ -104,9 +104,14 @@ pub fn leave(handle: JoinHandle<()>) {
 }
 
 pub fn join_closing() {
-    let handles = std::mem::take(&mut *CLOSING.lock().unwrap_or_else(|e| e.into_inner()));
-    for handle in handles {
-        let _ = handle.join();
+    loop {
+        let handles = std::mem::take(&mut *CLOSING.lock().unwrap_or_else(|e| e.into_inner()));
+        if handles.is_empty() {
+            return;
+        }
+        for handle in handles {
+            let _ = handle.join();
+        }
     }
 }
 
