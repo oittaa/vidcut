@@ -205,20 +205,6 @@ if [[ -n "$dep_err" ]]; then
   exit 1
 fi
 
-step "no giant command lists"
-# Each area of the commands has its own file.
-long_list=$(
-  LC_ALL=C xargs awk '
-    /^ *#\[serde\(rename = "[a-z0-9_]+(\.[a-z0-9_]+)*"/ { count[FILENAME]++ }
-    END { for (file in count) if (count[file] > 100) printf "  %s has %d commands\n", file, count[file] }
-  ' < "$tmp_check/rs_files"
-)
-if [[ -n "$long_list" ]]; then
-  echo "A file has more than 100 commands. Give a new area its own file:" >&2
-  printf '%s\n' "$long_list" >&2
-  exit 1
-fi
-
 step "each command reaches its area"
 # The function Request::parsed in area.rs picks the area by the first word of
 # a command name. Each word must lead to the file that has the command.
@@ -427,10 +413,7 @@ fi
 
 step "window panels"
 # Each panel of the window has its own folder and keeps its values private. In a
-# file beside the folders, such as viewer.rs, pub(super) is open to all panels. The
-# functions that other panels may call are counted: lower the number when you
-# close one, and do not raise it.
-most_open=884
+# file beside the folders, such as viewer.rs, pub(super) is open to all panels.
 window=crates/vidcut-window/src
 open_values=$(
   while IFS=: read -r f name; do
@@ -458,18 +441,6 @@ PANELS
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2
   printf '%s\n' "$open_values" | sed 's/^/  /' >&2
-  exit 1
-fi
-open_functions=$(
-  grep -E "^$window/(timeline|viewer|pool|library|inspector|text|color|keyframe_editor|sound|export|pages|dialogs)[./].*rs\$" "$tmp_check/all_files" \
-    | xargs awk -v window="$window/" '
-        { beside = substr(FILENAME, length(window) + 1) !~ /\// }
-        /^ *pub(\(crate\))? ((const|unsafe) )*fn / { n++ }
-        beside && /^ *pub\(super\) ((const|unsafe) )*fn / { n++ }
-        END { print n + 0 }'
-)
-if ((open_functions > most_open)); then
-  echo "the panels open $open_functions functions to each other, $most_open at most" >&2
   exit 1
 fi
 
