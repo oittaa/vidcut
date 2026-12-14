@@ -106,6 +106,7 @@ pub(crate) enum Msg {
         failed_ids: Vec<Unmeasured>,
     },
     FileChanged,
+    SaveEvents,
     PreferencesChanged,
     LayoutUpdated {
         locked: Option<bool>,

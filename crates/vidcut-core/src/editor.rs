@@ -42,7 +42,7 @@ pub use resolve::{
 };
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
-pub use state::{Editor, Entry, History, Moved};
+pub use state::{Editor, Entry, History, Moved, PendingSave};
 pub(crate) use state::{HISTORY_CAP, HISTORY_ENTRIES_BYTES, Labels};
 pub use tapes::{compound_tape, timeline_tape};
 

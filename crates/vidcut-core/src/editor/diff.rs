@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, EditPiece, ItemList};
@@ -655,7 +656,7 @@ pub(super) fn climb_with_pg(
         moved.extend(
             entries[..take]
                 .iter()
-                .map(|e| Moved::Step(Box::new(e.clone()))),
+                .map(|e| Moved::Step(Arc::new(e.clone()))),
         );
         placed = &entries[..take];
     }

@@ -672,19 +672,28 @@ impl Live {
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::FileChanged => {
-                let refreshed = match self.project.as_mut().map(OpenProject::reload) {
-                    Some(Ok(changed)) => changed,
-                    Some(Err(e)) => {
-                        self.notice(format!("reloading the project: {}", e.message), true);
-                        false
-                    }
-                    None => false,
-                };
-                if refreshed {
-                    self.refresh_registers();
-                    self.project_changed(None);
+                if let Some(open) = self.project.as_mut() {
+                    open.check_external();
                 }
-                changed = refreshed;
+                changed = false;
+            }
+            Msg::SaveEvents => {
+                let outcome = self.project.as_mut().map(OpenProject::drain_save_events);
+                if let Some(outcome) = outcome {
+                    if let Some(w) = outcome.warning {
+                        self.notice(w, true);
+                        changed = true;
+                    } else {
+                        changed = false;
+                    }
+                    if outcome.external_reloaded {
+                        self.refresh_registers();
+                        self.project_changed(None);
+                        changed = true;
+                    }
+                } else {
+                    changed = false;
+                }
             }
             Msg::Thumbs { media, wanted, .. }
                 if self.thumbs_wanted.get(&media) != Some(&wanted) =>
@@ -1079,7 +1088,7 @@ impl Live {
     }
 
     pub(super) fn refresh_registers(&mut self) {
-        let store = self.project.as_ref().map(|o| &o.store);
+        let store = self.project.as_ref().map(|o| &*o.store);
         let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {

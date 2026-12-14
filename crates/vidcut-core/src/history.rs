@@ -1046,11 +1046,11 @@ mod tests {
         )
     }
 
-    fn made(k: i64, id: u64, time: u64) -> Box<Entry> {
+    fn made(k: i64, id: u64, time: u64) -> Arc<Entry> {
         let mut e = step(k);
         e.step.id = Some(id);
         e.step.time = Some(time);
-        Box::new(e)
+        Arc::new(e)
     }
 
     fn history(dir: &Path, n: i64) -> HistoryDb {
@@ -1122,7 +1122,7 @@ mod tests {
     fn the_step_to_undo_is_the_newest_at_its_place() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 2);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(3)))]);
+        save(&db, vec![Moved::Undo(1), Moved::Step(Arc::new(step(3)))]);
         let (undo, _) = db.top(2, 0, None).unwrap();
         assert_eq!(labels(&undo), ["step 3", "step 1"]);
     }
@@ -1153,7 +1153,7 @@ mod tests {
         let db = history(dir.path(), 11);
         let db2 = db.clone();
         db.compact_to(10, || {
-            save(&db2, vec![Moved::Step(Box::new(step(12)))]);
+            save(&db2, vec![Moved::Step(Arc::new(step(12)))]);
             Ok(())
         })
         .unwrap();
@@ -1197,7 +1197,7 @@ mod tests {
         let db = history(dir.path(), 3);
         let mut cache = StepsCache::default();
         db.steps_now(&mut cache).unwrap();
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(4)))]);
+        save(&db, vec![Moved::Undo(1), Moved::Step(Arc::new(step(4)))]);
         db.steps_now(&mut cache).unwrap();
         let mut fresh = StepsCache::default();
         db.steps_now(&mut fresh).unwrap();
@@ -1208,7 +1208,7 @@ mod tests {
     fn a_compaction_keeps_a_branch() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 11);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(12)))]);
+        save(&db, vec![Moved::Undo(1), Moved::Step(Arc::new(step(12)))]);
         db.compact_to(10, || Ok(())).unwrap();
         let b = &steps_of(&db).branches[0];
         assert_eq!((b.after, b.steps[0].label.as_str()), (7, "step 11"));
@@ -1218,7 +1218,7 @@ mod tests {
     fn a_compaction_leaves_room_for_the_next_step() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 11);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(12)))]);
+        save(&db, vec![Moved::Undo(1), Moved::Step(Arc::new(step(12)))]);
         db.compact_to(10, || Ok(())).unwrap();
         assert_eq!(db.meta().unwrap().steps, 9);
     }
@@ -1227,10 +1227,10 @@ mod tests {
     fn a_compaction_gives_no_step_an_id_a_step_saved_meanwhile_has() {
         let dir = tempfile::tempdir().unwrap();
         let db = old_history(dir.path(), 11);
-        save(&db, vec![Moved::Step(Box::new(step(12)))]);
+        save(&db, vec![Moved::Step(Arc::new(step(12)))]);
         let db2 = db.clone();
         db.compact_to(10, || {
-            save(&db2, vec![Moved::Step(Box::new(step(13)))]);
+            save(&db2, vec![Moved::Step(Arc::new(step(13)))]);
             Ok(())
         })
         .unwrap();
@@ -1315,7 +1315,7 @@ mod tests {
     fn a_saved_step_gets_the_next_id() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 3);
-        save(&db, vec![Moved::Step(Box::new(step(4)))]);
+        save(&db, vec![Moved::Step(Arc::new(step(4)))]);
         let (undo, _) = db.top(1, 0, None).unwrap();
         assert_eq!(undo[0].step.id, Some(4));
     }

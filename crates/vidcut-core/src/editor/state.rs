@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::history::{Added, EntryCache, HistoryDb, SavedSteps, StepsCache, apply_step_events};
+use crate::history::{EntryCache, HistoryDb, SavedSteps, StepsCache, apply_step_events};
 use vidcut_commands::steps::{Branch, Mark, Step, Steps, Tree};
 use vidcut_commands::{
     Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
@@ -97,11 +97,17 @@ pub(crate) struct Labels {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Moved {
-    Step(Box<Entry>),
+    Step(Arc<Entry>),
     Undo(u32),
     Redo(u32),
     Mark(Mark),
     Unmark(u64),
+}
+
+pub struct PendingSave {
+    pub project: Project,
+    pub moved: Vec<Moved>,
+    pub moved_count: usize,
 }
 
 pub(crate) const HISTORY_CAP: usize = 1 << 17;
@@ -129,6 +135,8 @@ pub struct Editor {
     project: Project,
     history: History,
     moved: Vec<Moved>,
+    sent: usize,
+    sent_rev: u64,
     pub(crate) db: Option<HistoryDb>,
     base_counts: (usize, usize),
     db_generation: u64,
@@ -146,12 +154,15 @@ pub(super) type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
 impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
         history.undo.drain(..over(history.undo.len()));
+        let sent_rev = project.rev;
         let mut snapshots = Lru::new();
         snapshots.insert(history.undo.len(), Arc::new(project.clone()));
         Self {
             project,
             history,
             moved: Vec::new(),
+            sent: 0,
+            sent_rev,
             db: None,
             base_counts: (0, 0),
             db_generation: 0,
@@ -197,7 +208,7 @@ impl Editor {
         &self.project
     }
 
-    pub(crate) fn saved_state(&self) -> Option<&Project> {
+    pub fn saved_state(&self) -> Option<&Project> {
         self.saved.as_ref()
     }
 
@@ -205,7 +216,7 @@ impl Editor {
         self.db.is_some()
     }
 
-    pub(crate) fn db_generation(&self) -> u64 {
+    pub fn db_generation(&self) -> u64 {
         self.db_generation
     }
 
@@ -217,32 +228,66 @@ impl Editor {
         &self.moved
     }
 
-    pub(crate) fn commit_saved(
-        &mut self,
-        db: HistoryDb,
-        base_counts: (usize, usize),
-        db_generation: u64,
-        project: Project,
-        added: Vec<Added>,
-        saved_steps: Option<SavedSteps>,
-    ) {
-        self.moved.clear();
-        self.history = History::default();
-        let path_changed = self.db.as_ref().is_none_or(|d| d.path() != db.path());
-        if path_changed {
-            self.db = Some(db);
+    pub fn take_unsent(&mut self) -> Option<PendingSave> {
+        if self.project.rev == self.sent_rev && self.sent == self.moved.len() {
+            return None;
         }
-        let gen_changed = path_changed || self.db_generation != db_generation;
-        self.base_counts = base_counts;
-        self.db_generation = db_generation;
-        self.saved = Some(project);
+        let moved = self.moved[self.sent..].to_vec();
+        let moved_count = moved.len();
+        self.sent = self.moved.len();
+        self.sent_rev = self.project.rev;
+        Some(PendingSave {
+            project: self.project.clone(),
+            moved,
+            moved_count,
+        })
+    }
+
+    pub fn full_pending(&self) -> PendingSave {
+        PendingSave {
+            project: self.project.clone(),
+            moved: self.moved.clone(),
+            moved_count: self.moved.len(),
+        }
+    }
+
+    pub fn fail_save(&mut self) {
+        self.sent = 0;
+        self.sent_rev = self.saved.as_ref().map_or(0, |p| p.rev);
+    }
+
+    pub fn advance_steps_cache(&self, cache: &mut StepsCache) {
+        if let Some(saved) = &self.last_saved_steps
+            && cache.path == saved.path
+            && cache.generation == saved.generation
+            && cache.last_seq == saved.prev_seq
+        {
+            apply_step_events(Arc::make_mut(&mut cache.steps), &saved.events);
+            cache.last_seq = saved.last_seq;
+        }
+    }
+
+    pub fn ack_saved(&mut self, ack: crate::store::SaveAck) {
+        let drain = ack.moved_count.min(self.moved.len());
+        self.moved.drain(..drain);
+        self.sent = self.sent.saturating_sub(drain);
+        self.history = History::default();
+        let path_changed = self.db.as_ref().is_none_or(|d| d.path() != ack.db.path());
+        if path_changed {
+            self.db = Some(ack.db);
+        }
+        let gen_changed = path_changed || self.db_generation != ack.db_generation;
+        self.base_counts = ack.base_counts;
+        self.db_generation = ack.db_generation;
+        self.sent_rev = self.sent_rev.max(ack.saved_project.rev);
+        self.saved = Some(ack.saved_project);
         if gen_changed {
             self.snapshots.clear();
             self.step_metas.clear();
-            self.snapshots
-                .insert(base_counts.0, Arc::new(self.project.clone()));
-            self.last_saved_steps = saved_steps;
-        } else if let Some(saved) = saved_steps {
+            let (u, _) = self.history_counts();
+            self.snapshots.insert(u, Arc::new(self.project.clone()));
+            self.last_saved_steps = ack.saved_steps;
+        } else if let Some(saved) = ack.saved_steps {
             for ev in &saved.events {
                 if let crate::history::StepEvent::PlaceAt(pos, step) = ev
                     && let Some(meta) = self.step_metas.get_mut(pos)
@@ -252,13 +297,20 @@ impl Editor {
             }
             self.last_saved_steps = Some(saved);
         }
-        if !added.is_empty() {
+        if !ack.added.is_empty() {
             let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());
-            for (seq, entry, bytes) in added {
-                cache.insert((db_generation, seq), entry, bytes);
+            for (seq, entry, bytes) in ack.added {
+                cache.insert((ack.db_generation, seq), entry, bytes);
             }
             cache.fit(HISTORY_ENTRIES_BYTES);
         }
+    }
+
+    pub(crate) fn commit_saved(&mut self, mut ack: crate::store::SaveAck) {
+        ack.moved_count = self.moved.len();
+        self.ack_saved(ack);
+        self.sent = 0;
+        self.sent_rev = self.project.rev;
     }
 
     pub(crate) fn history_counts(&self) -> (usize, usize) {
@@ -283,7 +335,7 @@ impl Editor {
         (u, r)
     }
 
-    pub(crate) fn unsaved(&self) -> (u64, usize) {
+    pub fn unsaved(&self) -> (u64, usize) {
         (self.project.rev, self.moved.len())
     }
 
@@ -457,7 +509,7 @@ impl Editor {
 
     fn push(&mut self, mut entry: Entry) {
         if self.db.is_some() {
-            self.moved.push(Moved::Step(Box::new(entry)));
+            self.moved.push(Moved::Step(Arc::new(entry)));
             return;
         }
         if entry.step.id.is_none() {
@@ -472,7 +524,7 @@ impl Editor {
                 + 1;
             entry.step.id = Some(next);
         }
-        self.moved.push(Moved::Step(Box::new(entry.clone())));
+        self.moved.push(Moved::Step(Arc::new(entry.clone())));
         self.history.undo.push(entry);
         self.history.redo.clear();
         let over = over(self.history.undo.len());
@@ -911,7 +963,7 @@ impl Editor {
         self.snapshots.insert(at, Arc::new(self.project.clone()));
         self.moved.extend(moved.into_iter().map(|m| match m {
             Moved::Step(mut e) => {
-                e.step.restored = Some(now);
+                Arc::make_mut(&mut e).step.restored = Some(now);
                 Moved::Step(e)
             }
             m => m,

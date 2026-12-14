@@ -99,11 +99,11 @@ impl Live {
             }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
             }
             Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 let (reply, updated) = match crate::registers::clear(
                     store,
                     &self.registers_dir,
@@ -1500,7 +1500,7 @@ impl Live {
                     },
                 };
                 let (reply, updated) = match crate::registers::save(
-                    Some(&open.store),
+                    Some(&*open.store),
                     open.project(),
                     &self.registers_dir,
                     slot,
@@ -1535,7 +1535,7 @@ impl Live {
                 keyframes,
                 ripple,
             }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
                     &self.registers_dir,

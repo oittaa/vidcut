@@ -130,18 +130,31 @@ impl Live {
             }
         }
         let p = open.project();
-        let fonts: Arc<[_]> = p.fonts().into();
-        let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
-        self.missing_watch.watch(
-            p.pool_media()
-                .map(|m| (m.id.clone(), m.path.clone()))
-                .collect(),
-            p.pool_media()
-                .filter_map(|m| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder))))
-                .collect(),
-        );
+        let prev_snap = self.project_snap.as_ref();
+        let prev_project = prev_snap.map(|s| s.project.clone());
+        let media_unchanged = prev_project
+            .as_deref()
+            .is_some_and(|prev| prev.media.same(&p.media));
+        let settings_unchanged = prev_project
+            .as_deref()
+            .is_some_and(|prev| prev.settings == p.settings);
+        let fonts: Arc<[_]> = match prev_snap.filter(|_| media_unchanged) {
+            Some(s) => s.fonts.clone(),
+            None => p.fonts().into(),
+        };
+        let fonts_changed = prev_snap.is_none_or(|s| s.fonts != fonts);
         let proxy_dir_changed = *self.proxy_dir != *folder;
-        self.proxy_dir = Arc::from(folder);
+        self.proxy_dir = Arc::from(folder.clone());
+        if !media_unchanged || proxy_dir_changed {
+            self.missing_watch.watch(
+                p.pool_media()
+                    .map(|m| (m.id.clone(), m.path.clone()))
+                    .collect(),
+                p.pool_media()
+                    .filter_map(|m| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder))))
+                    .collect(),
+            );
+        }
         let mut fresh = p.clone();
         vidcut_core::editor::masks_refreshed(&mut fresh);
         let project = Arc::new(fresh);
@@ -160,7 +173,6 @@ impl Live {
             }
             None => Default::default(),
         };
-        let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
         let colors = self.colors_of(&project, prev_colors);
@@ -187,9 +199,6 @@ impl Live {
             && prev_project.as_deref().is_some_and(|prev| {
                 vidcut_project::shared::SharedVec::ptr_eq(&prev.subtitles, &p.subtitles)
             });
-        let media_unchanged = prev_project
-            .as_deref()
-            .is_some_and(|prev| prev.media.same(&p.media));
         if !media_unchanged {
             let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
             self.selection.media.retain(|m| media.contains(m));
@@ -244,7 +253,9 @@ impl Live {
             self.source_loaded_timeline = None;
         }
         let _ = response;
-        self.check_media();
+        if !media_unchanged || !settings_unchanged || proxy_dir_changed {
+            self.check_media();
+        }
         self.schedule_timeline();
         self.switch_playhead();
         if fonts_changed

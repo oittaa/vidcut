@@ -166,6 +166,32 @@ pub struct Saved {
     pub compact: bool,
 }
 
+pub struct SaveAck {
+    pub(crate) saved: Saved,
+    pub(crate) db: HistoryDb,
+    pub(crate) base_counts: (usize, usize),
+    pub(crate) db_generation: u64,
+    pub(crate) saved_project: Project,
+    pub(crate) added: Vec<history::Added>,
+    pub(crate) saved_steps: Option<history::SavedSteps>,
+    pub(crate) moved_count: usize,
+}
+
+impl SaveAck {
+    pub fn compact(&self) -> bool {
+        self.saved.compact
+    }
+
+    pub fn db_generation(&self) -> u64 {
+        self.db_generation
+    }
+}
+
+pub enum BatchOutcome {
+    Saved(Box<SaveAck>),
+    ExternalChanged,
+}
+
 pub struct LiveOutcome<T> {
     pub result: Result<T>,
     pub refreshed: bool,
@@ -846,15 +872,9 @@ impl Store {
         let saved = if committed {
             let outcome = self.save_in_tx(&tx, editor).and_then(|(s, commit)| {
                 tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-                editor.commit_saved(
-                    self.history_db(),
-                    (commit.meta.undo, commit.meta.redo),
-                    commit.meta.generation,
-                    editor.project().clone(),
-                    commit.added,
-                    commit.saved_steps,
-                );
-                Ok(s)
+                let out = s.clone();
+                editor.commit_saved(self.make_ack(s, commit, editor.project().clone(), 0));
+                Ok(out)
             });
             if outcome.is_ok() {
                 *last_dv = Some(query_data_version(conn, &self.path)?);
@@ -1023,16 +1043,9 @@ impl Store {
         if *last_dv != Some(dv) {
             return Ok(false);
         }
-        let (_, commit) = self.save_in_tx(&tx, editor)?;
+        let (saved, commit) = self.save_in_tx(&tx, editor)?;
         tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-        editor.commit_saved(
-            self.history_db(),
-            (commit.meta.undo, commit.meta.redo),
-            commit.meta.generation,
-            editor.project().clone(),
-            commit.added,
-            commit.saved_steps,
-        );
+        editor.commit_saved(self.make_ack(saved, commit, editor.project().clone(), 0));
         *last_dv = Some(query_data_version(conn, &self.path)?);
         settle(conn);
         Ok(true)
@@ -1047,35 +1060,123 @@ impl Store {
             let (saved, commit) = self.save_in_tx(&tx, editor)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
-            editor.commit_saved(
-                self.history_db(),
-                (commit.meta.undo, commit.meta.redo),
-                commit.meta.generation,
-                editor.project().clone(),
-                commit.added,
-                commit.saved_steps,
-            );
-            Ok(saved)
+            let out = saved.clone();
+            editor.commit_saved(self.make_ack(saved, commit, editor.project().clone(), 0));
+            Ok(out)
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_batch(
+        &self,
+        last_id: &mut Option<FileId>,
+        last_dv: &mut Option<i64>,
+        saved_state: Option<&Project>,
+        base_generation: u64,
+        project: &Project,
+        moved: &[Moved],
+        moved_count: usize,
+    ) -> Result<BatchOutcome> {
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| sqlite_err(&self.path, e))?;
+        let dv = query_data_version(&tx, &self.path)?;
+        if *last_dv != Some(dv) {
+            return Ok(BatchOutcome::ExternalChanged);
+        }
+        let (saved, commit) = self.save_parts_in_tx(
+            &tx,
+            saved_state,
+            true,
+            base_generation,
+            &History::default(),
+            project,
+            moved,
+        )?;
+        tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
+        *last_dv = Some(query_data_version(conn, &self.path)?);
+        Ok(BatchOutcome::Saved(Box::new(self.make_ack(
+            saved,
+            commit,
+            project.clone(),
+            moved_count,
+        ))))
+    }
+
+    pub fn settle_live(&self) {
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(conn) = guard.as_mut() {
+            settle(conn);
+        }
+    }
+
+    pub fn history_generation(&self) -> Result<u64> {
+        self.with_conn(|conn| {
+            read_tx(conn, &self.path, |tx| {
+                HistoryDb::read_meta_in(tx).map(|m| m.generation)
+            })
+        })
+    }
+
+    fn make_ack(
+        &self,
+        saved: Saved,
+        commit: SaveCommit,
+        saved_project: Project,
+        moved_count: usize,
+    ) -> SaveAck {
+        SaveAck {
+            saved,
+            db: self.history_db(),
+            base_counts: (commit.meta.undo, commit.meta.redo),
+            db_generation: commit.meta.generation,
+            saved_project,
+            added: commit.added,
+            saved_steps: commit.saved_steps,
+            moved_count,
+        }
+    }
+
     fn save_in_tx(&self, tx: &Transaction<'_>, editor: &Editor) -> Result<(Saved, SaveCommit)> {
+        self.save_parts_in_tx(
+            tx,
+            editor.saved_state(),
+            editor.has_db(),
+            editor.db_generation(),
+            editor.held(),
+            editor.project(),
+            editor.moved(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_parts_in_tx(
+        &self,
+        tx: &Transaction<'_>,
+        saved_state: Option<&Project>,
+        has_db: bool,
+        base_generation: u64,
+        held: &History,
+        project: &Project,
+        moved: &[Moved],
+    ) -> Result<(Saved, SaveCommit)> {
         sync_project(
             tx,
             self.dir(),
-            editor.saved_state(),
-            editor.project(),
+            saved_state,
+            project,
             Some(&self.blob_hashes),
         )?;
         let meta = HistoryDb::read_meta_in(tx)?;
-        let moved = editor.moved();
         let mut added = Vec::new();
         let mut saved_steps = None;
-        let new_meta = if editor.has_db() {
+        let new_meta = if has_db {
             if moved.is_empty() {
                 meta
             } else {
-                if editor.db_generation() != meta.generation {
+                if base_generation != meta.generation {
                     let mut u = meta.undo;
                     let mut r = meta.redo;
                     for m in moved {
@@ -1114,9 +1215,9 @@ impl Store {
                 appended.meta
             }
         } else {
-            let mut rel_proj = editor.project().clone();
+            let mut rel_proj = project.clone();
             relativize_project(&mut rel_proj, self.dir());
-            let mut rel_h = editor.held().clone();
+            let mut rel_h = held.clone();
             relativize_history(&mut rel_h, self.dir());
             let mut base = serde_json::to_value(&rel_proj).map_err(json_err)?;
             for e in rel_h.undo.iter().rev() {
@@ -3840,5 +3941,84 @@ mod tests {
             })
             .unwrap();
         assert_eq!(store.load().unwrap().project().tracks, proj.tracks);
+    }
+
+    #[test]
+    fn save_batch_commits_coalesced_moves_and_detects_external_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &Project::new(Settings::default())).unwrap();
+        let (mut fid, mut dv) = (None, None);
+        let mut ed = store.load_live(&mut fid, &mut dv).unwrap();
+        let env = crate::test_support::FakeEnv::default();
+        for name in ["a", "b"] {
+            let req = serde_json::json!({"method": "bins.add", "params": {"path": name}});
+            ed.apply(
+                vidcut_commands::Envelope::from_json(req).unwrap(),
+                &env,
+                None,
+            )
+            .unwrap();
+        }
+        let first = ed.take_unsent().unwrap();
+        let req_c = serde_json::json!({"method": "bins.add", "params": {"path": "c"}});
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req_c).unwrap(),
+            &env,
+            None,
+        )
+        .unwrap();
+        let second = ed.take_unsent().unwrap();
+        let mut moved = first.moved;
+        moved.extend(second.moved);
+        let saved_ref = ed.saved_state().cloned();
+        let BatchOutcome::Saved(ack) = store
+            .save_batch(
+                &mut fid,
+                &mut dv,
+                saved_ref.as_ref(),
+                ed.db_generation(),
+                &second.project,
+                &moved,
+                first.moved_count + second.moved_count,
+            )
+            .unwrap()
+        else {
+            panic!("expected batch commit");
+        };
+        ed.ack_saved(*ack);
+        assert_eq!(store.load().unwrap().project().bins, vec!["a", "b", "c"]);
+        let ext = Store::open(&path).unwrap();
+        let ext_req = serde_json::json!({"method": "bins.add", "params": {"path": "ext"}});
+        ext.transact(|e| {
+            e.apply(
+                vidcut_commands::Envelope::from_json(ext_req).unwrap(),
+                &env,
+                None,
+            )
+        })
+        .unwrap();
+        let req_d = serde_json::json!({"method": "bins.add", "params": {"path": "d"}});
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req_d).unwrap(),
+            &env,
+            None,
+        )
+        .unwrap();
+        let third = ed.take_unsent().unwrap();
+        assert!(matches!(
+            store
+                .save_batch(
+                    &mut fid,
+                    &mut dv,
+                    ed.saved_state(),
+                    ed.db_generation(),
+                    &third.project,
+                    &third.moved,
+                    third.moved_count,
+                )
+                .unwrap(),
+            BatchOutcome::ExternalChanged
+        ));
     }
 }

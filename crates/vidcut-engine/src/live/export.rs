@@ -1311,7 +1311,7 @@ impl Live {
             return self.previewed(at, rev, result);
         }
         let job = Preview {
-            store: open.store.clone(),
+            store: (*open.store).clone(),
             project: open.project().clone(),
             at,
             rev,

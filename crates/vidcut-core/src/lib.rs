@@ -6,9 +6,9 @@ pub mod past;
 pub mod store;
 pub mod transcripts;
 
-pub use editor::{Editor, Env, History, ProbedMedia};
+pub use editor::{Editor, Env, History, PendingSave, ProbedMedia};
 pub use history::StepsCache;
-pub use store::Store;
+pub use store::{BatchOutcome, SaveAck, Store};
 
 #[cfg(test)]
 mod analysis_tests;
