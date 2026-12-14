@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 use vidcut_plan::render::{VideoPiece, WHOLE};
 use vidcut_project::time::Rational;
 
-use super::frame::{Over, Picture, Woven};
 use super::plan::Plan;
 use super::store::Kind;
-use super::{Busy, Decoder as Decoding, Mode, Shared, Snap, lock, ms};
+use super::{Busy, Mode, Shared, Snap, lock, ms};
+use crate::cancel::is_cancelled;
 use crate::error::{Error, Result};
-use crate::export::is_cancelled;
 use crate::export::renderer::{at, window};
 use crate::export::video::{Layer, Sizes, VideoFrames};
 use crate::ffmpeg::format;
+use crate::screen::{Decoder as Decoding, Over, Picture, Woven};
 
 const PAUSED_AHEAD: i64 = 3;
 const FOLLOWED_AHEAD: i64 = 8;
@@ -719,7 +719,7 @@ impl Decoder {
         self.shared.decodes_on_cpu(None);
         let found = gpu.gpu();
         let mut shows = self.shared.gpu_pictures.clone();
-        if !super::on_viewers_gpu(found) {
+        if !crate::gpus::on_viewers_gpu(found) {
             shows.retain(|(k, _)| *k != crate::hw::Kind::Vaapi);
         }
         vidcut_project::debug!(

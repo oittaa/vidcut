@@ -930,9 +930,9 @@ fn describe(p: &Preferences) -> Value {
         "player_memory_auto_mb": memory_auto_mb(),
         "player_video_memory_auto_mb": video_memory_auto_mb(p),
         "player_video_memory_shared": vidcut_av::player::SHARED_MEMORY,
-        "player_video_memory_lent_mb": vidcut_av::player::video_lent().map(|b| b >> 20),
+        "player_video_memory_lent_mb": vidcut_av::memory::video_cap().map(|b| b >> 20),
         "player_memory_lent_mb": vidcut_av::player::memory_lent().map(|b| b >> 20),
-        "system_memory_mb": vidcut_av::player::system_memory().map(|b| b >> 20),
+        "system_memory_mb": vidcut_av::memory::system_memory().map(|b| b >> 20),
     })
 }
 

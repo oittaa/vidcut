@@ -42,8 +42,8 @@ Speed is compared with `aa854ac90`, the last version before the split.
 | 2 | Commands become their own part, with one file per area | merged |
 | 3 | The window stops using the editing rules and project handling | merged |
 | 4 | The window stops using the video block and the drawing plan | merged |
-| 5 | The window becomes its own part | in review |
-| 6 | The links inside the video block all point one way | open |
+| 5 | The window becomes its own part | merged |
+| 6 | The links inside the video block all point one way | in review |
 | 7 | The video block becomes four parts | open |
 | 8 | The central piece inside the window is broken up | open |
 | 9 | Everything no other part uses is hidden, and duplicates go | open |
@@ -230,27 +230,27 @@ A change in the project data, commands or bridge still rebuilds the window, beca
 
 Steps:
 
-- [ ] The holders for pictures on the graphics card move from `screen` to reading files. So does the code that opens the graphics card without a window (`offscreen`, `start_on_offscreen`, `Started`).
-- [ ] What Dolby Vision needs moves to reading files: `FrameLight` from `light`, `Reshaper` and `chroma_site` from `screen`.
-- [ ] `taps` from `bicubic` and the `kernels` from `mask` move to reading files.
-- [ ] `inspect` moves from `tracking` to AI.
-- [ ] `render_nodes` and `EncoderStatus` move from `export` to reading files.
-- [ ] Progress, cancelling and notes move from `export` to reading files.
-- [ ] The sound and picture helpers that others use move from `export` to reading files.
-- [ ] The functions that lend graphics memory move from `player` to reading files.
-- [ ] The types that describe a picture's layout move from `player` to drawing or reading files.
-- [ ] The part of `lens` that follows the picture moves to `tracking`.
-- [ ] Each other link that the table forbids goes too. What is used moves to the lowest part that needs it, or the code that uses it moves up.
-- [ ] The test program `player_load` moves to `vidcut`, so the video block no longer needs project handling.
-- [ ] Add a rule to `scripts/check.sh` with the table above: red on a link against the direction.
+- [x] The holders for pictures on the graphics card move from `screen` to reading files. So does the code that opens the graphics card without a window (`offscreen`, `start_on_offscreen`, `Started`).
+- [x] What Dolby Vision needs moves to reading files: `FrameLight` from `light`, `Reshaper` and `chroma_site` from `screen`.
+- [x] `taps` from `bicubic` and the `kernels` from `mask` move to reading files.
+- [x] `inspect` moves from `tracking` to AI.
+- [x] `render_nodes` and `EncoderStatus` move from `export` to reading files.
+- [x] Progress, cancelling and notes move from `export` to reading files.
+- [x] The sound and picture helpers that others use move from `export` to reading files.
+- [x] The functions that lend graphics memory move from `player` to reading files.
+- [x] The types that describe a picture's layout move from `player` to drawing or reading files.
+- [x] The part of `lens` that follows the picture moves to `tracking`.
+- [x] Each other link that the table forbids goes too. What is used moves to the lowest part that needs it, or the code that uses it moves up.
+- [x] The test program `player_load` moves to `vidcut`, so the video block no longer needs project handling.
+- [x] Add a rule to `scripts/check.sh` with the table above: red on a link against the direction.
 
 Done when:
 
-- [ ] Names used against the direction: 71 today, 0 after.
-- [ ] No test is lost.
-- [ ] The window test and one playback run are as fast as before the split.
+- [x] Names used against the direction: 71 today, 0 after.
+- [x] No test is lost.
+- [x] The window test and one playback run are as fast as before the split.
 
-Results: none yet.
+Results: 0 names used against the direction (71 before), also in the tests. 3,189 tests pass, as before. Frames 0.62 to 0.79 ms, Ctrl+A 31 ms. 4K playback: none late, none skipped of 1,440.
 
 ## PR 7: The video block becomes four parts
 

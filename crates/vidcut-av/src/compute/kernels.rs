@@ -56,7 +56,7 @@ fn attend_bytes(d: u32, bq: u32) -> u32 {
     size * 16 + bq * 4 * 4
 }
 
-pub(super) fn attend_fits(d: u32) -> bool {
+pub(crate) fn attend_fits(d: u32) -> bool {
     d.is_multiple_of(4) && attend_bytes(d, 64) <= SHARED
 }
 
@@ -2127,13 +2127,13 @@ pub(crate) fn rope(ops: &mut Ops, k: &Kernels, turns: &wgpu::Buffer, x: &View, r
 const ROPE_PERIOD: u32 = 64 * 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Remembered {
+pub(crate) enum Remembered {
     Cut,
     Soft,
     Empty,
 }
 
-pub(super) fn memory_mask(
+pub(crate) fn memory_mask(
     ops: &mut Ops,
     k: &Kernels,
     (scale, bias): (f32, f32),
@@ -2346,22 +2346,22 @@ fn attend_inner(
         .dispatch(ops.pass, &pipe, param, &bufs, h.batches * h.heads * tiles);
 }
 
-pub(super) struct Grid {
-    pub(super) h: u32,
-    pub(super) w: u32,
-    pub(super) ws: u32,
+pub(crate) struct Grid {
+    pub(crate) h: u32,
+    pub(crate) w: u32,
+    pub(crate) ws: u32,
 }
 
 impl Grid {
-    pub(super) fn across(&self) -> u32 {
+    pub(crate) fn across(&self) -> u32 {
         self.w.div_ceil(self.ws)
     }
 
-    pub(super) fn down(&self) -> u32 {
+    pub(crate) fn down(&self) -> u32 {
         self.h.div_ceil(self.ws)
     }
 
-    pub(super) fn count(&self) -> u32 {
+    pub(crate) fn count(&self) -> u32 {
         self.across() * self.down()
     }
 }
@@ -2402,11 +2402,11 @@ fn windows_call(ops: &mut Ops, k: &Kernels, g: &Grid, back: bool, (map, win): (&
         .dispatch(ops.pass, pipe, param, &bufs, items.div_ceil(256));
 }
 
-pub(super) fn partition(ops: &mut Ops, k: &Kernels, g: &Grid, map: &View, win: &View) {
+pub(crate) fn partition(ops: &mut Ops, k: &Kernels, g: &Grid, map: &View, win: &View) {
     windows_call(ops, k, g, false, (map, win));
 }
 
-pub(super) fn unpartition_add(ops: &mut Ops, k: &Kernels, g: &Grid, win: &View, map: &View) {
+pub(crate) fn unpartition_add(ops: &mut Ops, k: &Kernels, g: &Grid, win: &View, map: &View) {
     windows_call(ops, k, g, true, (map, win));
 }
 
@@ -2446,7 +2446,7 @@ pub(crate) fn scale_across(
     }
 }
 
-pub(super) fn scale_down(
+pub(crate) fn scale_down(
     ops: &mut Ops,
     k: &Kernels,
     a: &Axis,

@@ -218,7 +218,7 @@ impl Held {
         self.gpu
     }
 
-    pub(crate) fn on(&self, gpu: &super::Gpu) -> bool {
+    pub(crate) fn on(&self, gpu: &super::Card) -> bool {
         self.gpu == gpu.id
     }
 
@@ -434,9 +434,9 @@ fn for_the_viewer(held: &Held) -> bool {
             o.adapter.device,
             &o.adapter.device_pci_bus_id,
         );
-        held.on(&o.gpu)
-            && super::shared::possible(&o.gpu.device)
-            && crate::player::viewer_on(&adapter)
+        held.on(&o.card)
+            && super::shared::possible(&o.card.device)
+            && crate::gpus::viewer_on(&adapter)
     })
 }
 
@@ -458,7 +458,7 @@ fn take_shared(gpu: u64, size: u64, device: &wgpu::Device) -> Option<PooledShare
 
 fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
     if held.is_shared() {
-        return crate::export::video::frame_ref(f);
+        return crate::buffers::frame_ref(f);
     }
     let size = held.buffer.size();
     let mut slot = match take_shared(held.gpu, size, &held.device) {
@@ -501,7 +501,7 @@ fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
         ready: Some(ready),
         _lease: Some(Arc::new(SharedLease { slot: Some(slot) })),
     };
-    let mut out = crate::export::video::frame_ref(f)?;
+    let mut out = crate::buffers::frame_ref(f)?;
     super::carried::carry(&mut out, shared, &MARK)?;
     Ok(out)
 }
@@ -523,7 +523,7 @@ pub(crate) fn in_memory(f: &frame::Video) -> Result<frame::Video> {
 }
 
 pub(crate) fn small_luma(
-    gpu: &super::Gpu,
+    gpu: &super::Card,
     f: &frame::Video,
     (ow, oh): (u32, u32),
 ) -> Result<Vec<u8>> {
@@ -567,8 +567,8 @@ const HELD_BINDS_KEPT: usize = 32;
 
 type HeldBindKey = (u8, wgpu::Texture, wgpu::Buffer);
 
-pub(super) struct Pipes {
-    pub(super) deep: wgpu::TextureFormat,
+pub(crate) struct Pipes {
+    pub(crate) deep: wgpu::TextureFormat,
     pack: wgpu::ComputePipeline,
     pack16: wgpu::ComputePipeline,
     pack_f32: wgpu::ComputePipeline,
@@ -583,7 +583,7 @@ pub(super) struct Pipes {
 }
 
 impl Pipes {
-    pub(super) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let (deep, stored) = if device
             .features()
             .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
@@ -632,14 +632,14 @@ impl Pipes {
         }
     }
 
-    pub(super) fn clear_binds(&self) {
+    pub(crate) fn clear_binds(&self) {
         self.binds
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
     }
 
-    pub(super) fn pack(
+    pub(crate) fn pack(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -657,7 +657,7 @@ impl Pipes {
         buffer
     }
 
-    pub(super) fn pack_into(
+    pub(crate) fn pack_into(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -712,7 +712,7 @@ impl Pipes {
         }
     }
 
-    pub(super) fn unpack(
+    pub(crate) fn unpack(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,

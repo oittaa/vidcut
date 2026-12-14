@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::ffmpeg::{self, ffi, format, frame};
 use crate::route::Place;
 
-pub type GpuPictures = Vec<(Kind, crate::player::Layout)>;
+pub type GpuPictures = Vec<(Kind, crate::card::Layout)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -709,7 +709,7 @@ pub(crate) fn let_unused_frames_go() {
 pub fn on_gpu(frame: &frame::Video) -> bool {
     // SAFETY: reads the frame's own field.
     let surface = unsafe { !(*frame.as_ptr()).hw_frames_ctx.is_null() };
-    surface || crate::screen::held::of(frame).is_some()
+    surface || crate::card::held::of(frame).is_some()
 }
 
 pub(crate) fn sw_format(frame: &frame::Video) -> format::Pixel {
@@ -732,8 +732,8 @@ pub fn download(src: &frame::Video) -> Result<frame::Video> {
 }
 
 pub fn to_read(src: &frame::Video) -> Result<frame::Video> {
-    if crate::screen::held::of(src).is_some() {
-        return crate::screen::held::in_memory(src);
+    if crate::card::held::of(src).is_some() {
+        return crate::card::held::in_memory(src);
     }
     match Kind::of_frame(src) {
         Some(Kind::VideoToolbox) => vt::mapped(src),
@@ -805,7 +805,7 @@ impl Keeper {
                     *keeper = Some(Keeper::Nvdec(crate::cuda::keep::Keeper::new(f)?));
                 }
                 let Some(Keeper::Nvdec(Some(k))) = keeper else {
-                    return crate::export::video::frame_ref(f);
+                    return crate::buffers::frame_ref(f);
                 };
                 let mut kept = k.copy(f)?;
                 props(&mut kept, f)?;
@@ -820,7 +820,7 @@ impl Keeper {
                     *keeper = Some(Keeper::Vaapi(vaapi::Keeper::new(f)?));
                 }
                 let Some(Keeper::Vaapi(Some(k))) = keeper else {
-                    return crate::export::video::frame_ref(f);
+                    return crate::buffers::frame_ref(f);
                 };
                 match k.copy(f)? {
                     Some(mut kept) => {
@@ -829,13 +829,13 @@ impl Keeper {
                     }
                     None => {
                         *keeper = Some(Keeper::Vaapi(None));
-                        crate::export::video::frame_ref(f)
+                        crate::buffers::frame_ref(f)
                     }
                 }
             }
             #[cfg(not(target_os = "linux"))]
-            Some(Kind::Vaapi) => crate::export::video::frame_ref(f),
-            Some(Kind::VideoToolbox) => crate::export::video::frame_ref(f),
+            Some(Kind::Vaapi) => crate::buffers::frame_ref(f),
+            Some(Kind::VideoToolbox) => crate::buffers::frame_ref(f),
             Some(Kind::Vulkan) => vulkan::keep(f),
             #[cfg(windows)]
             Some(Kind::D3d11va) => {

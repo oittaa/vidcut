@@ -1535,9 +1535,8 @@ impl Live {
             Work::Interactive,
             Box::new(move |_| {
                 let image = result?;
-                let png =
-                    vidcut_av::export::still::png_rgba(image.width, image.height, &image.rgba)
-                        .map_err(|e| Error::internal(e.to_string()))?;
+                let png = vidcut_av::buffers::png_rgba(image.width, image.height, &image.rgba)
+                    .map_err(|e| Error::internal(e.to_string()))?;
                 vidcut_project::temp::write(&out, &png)
                     .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
                 let mut r = state;

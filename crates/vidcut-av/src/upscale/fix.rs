@@ -124,7 +124,7 @@ pub(crate) fn on_buffers(
     let (w, h) = (made.width(), made.height());
     let bytes = u64::from(w * h * 3 * 4);
     let (a, b) = gpu.scratch(bytes, bytes);
-    let out = gpu.buffer(to.0 as usize * to.1 as usize * crate::screen::held::RGBAF32);
+    let out = gpu.buffer(to.0 as usize * to.1 as usize * crate::card::held::RGBAF32);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_compute_pass(&Default::default());

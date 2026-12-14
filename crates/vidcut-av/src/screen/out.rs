@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::TimelineSpace;
 
-use super::shared::Shared;
 use super::{Gpu, Screen, Wide, begin, transfer_of};
+use crate::card::shared::{self, Shared};
+use crate::card::{carried, checked, held};
 use crate::cuda::{CudaDevice, CudaFrames, PlaneCopy};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{format, frame};
@@ -103,7 +104,7 @@ impl Encoders {
             .chain(unorms)
             .chain(floats)
             .filter_map(|(format, entry)| {
-                let made = super::checked(device, || {
+                let made = checked(device, || {
                     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some("vidcut encoding"),
                         layout: Some(&pipeline_layout),
@@ -725,14 +726,14 @@ fn copy_staging(
 }
 
 pub(crate) fn filled(f: &mut frame::Video) -> Result<(Duration, Duration)> {
-    if let Some(handed) = super::carried::carried::<Handed>(f, &HANDED) {
+    if let Some(handed) = carried::carried::<Handed>(f, &HANDED) {
         let spent = lock(&handed.slot).finish(Some(handed.serial))?;
-        super::carried::let_go_of(f);
+        carried::let_go_of(f);
         return Ok(spent);
     }
-    if let Some(handed) = super::carried::carried::<MemoryHanded>(f, &MEMORY_HANDED) {
+    if let Some(handed) = carried::carried::<MemoryHanded>(f, &MEMORY_HANDED) {
         let spent = handed.slot.wait(Some(handed.serial))?;
-        super::carried::let_go_of(f);
+        carried::let_go_of(f);
         return Ok(spent);
     }
     Ok(Default::default())
@@ -873,9 +874,9 @@ impl Screen {
                 "the GPU holds RGB24, RGB48 and RGBAF32 pictures, not {pixel:?}"
             )));
         }
-        let depth = super::held::Depth::from_pixel(pixel);
+        let depth = held::Depth::from_pixel(pixel);
         let direct_held = target == Target::Held
-            && depth == super::held::Depth::Float
+            && depth == held::Depth::Float
             && colors.0 == colors.1
             && layout.alpha == 0;
         let key = Some((pixel, size, colors.0, colors.1, target, layout.alpha));
@@ -1114,8 +1115,8 @@ impl Screen {
             }
             Sink::Held => {
                 let buffer = held.ok_or_else(|| Error::Invalid("no RGB plane to hold".into()))?;
-                let held = super::held::Held::new(buffer, (&gpu.device, &gpu.queue), gpu.id);
-                return super::held::picture(held, size, None, (depth, colors.1));
+                let held = held::Held::new(buffer, (&gpu.device, &gpu.queue), gpu.id());
+                return held::picture(held, size, None, (depth, colors.1));
             }
         };
         crate::color::tag_frame(&mut out, colors.1);
@@ -1141,7 +1142,7 @@ fn handed(
             rows: u64::from(m.size.1),
         })
         .collect();
-    let into = crate::export::video::frame_ref(&out)?;
+    let into = crate::buffers::frame_ref(&out)?;
     encoded.serial += 1;
     let serial = encoded.serial;
     lock(&slot).work = Some(Work {
@@ -1151,7 +1152,7 @@ fn handed(
         into,
         serial,
     });
-    super::carried::carry(&mut out, Handed { slot, serial }, &HANDED)?;
+    carried::carry(&mut out, Handed { slot, serial }, &HANDED)?;
     Ok(out)
 }
 
@@ -1196,7 +1197,7 @@ fn handed_memory(
         copy_staging(&slot.buffer, &gpu.device, submission, &planes, &mut out)?;
         return Ok(out);
     };
-    let into = crate::export::video::frame_ref(&out)?;
+    let into = crate::buffers::frame_ref(&out)?;
     encoded.serial += 1;
     let serial = encoded.serial;
     {
@@ -1229,7 +1230,7 @@ fn handed_memory(
         )?;
         return Ok(out);
     }
-    super::carried::carry(&mut out, MemoryHanded { slot, serial }, &MEMORY_HANDED)?;
+    carried::carry(&mut out, MemoryHanded { slot, serial }, &MEMORY_HANDED)?;
     Ok(out)
 }
 
@@ -1289,14 +1290,14 @@ fn wait(device: &wgpu::Device, submission: wgpu::SubmissionIndex) -> Result<()> 
 }
 
 fn shared_out(gpu: &Gpu, device: &CudaDevice, size: u64) -> Result<Shared> {
-    if !super::shared::possible(&gpu.device) {
+    if !shared::possible(&gpu.device) {
         return Err(Error::Invalid(
             "the GPU can't share memory with CUDA".into(),
         ));
     }
     let same = device
         .uuid()
-        .is_ok_and(|u| super::shared::uuid(&gpu.device) == Some(u));
+        .is_ok_and(|u| shared::uuid(&gpu.device) == Some(u));
     if !same {
         return Err(Error::Invalid("CUDA's GPU isn't the drawing's GPU".into()));
     }
@@ -1485,7 +1486,7 @@ mod tests {
         left: [f32; 3],
         right: [f32; 3],
         space: vidcut_project::model::TimelineSpace,
-    ) -> std::sync::Arc<crate::player::Picture> {
+    ) -> std::sync::Arc<crate::screen::Picture> {
         let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, 4, 2);
         let stride = f.stride(0);
         for y in 0..2usize {
@@ -1497,9 +1498,9 @@ mod tests {
                 }
             }
         }
-        crate::screen::held::tag(&mut f, space);
+        crate::card::held::tag(&mut f, space);
         std::sync::Arc::new(
-            crate::player::Picture::new(f, 0, None, None)
+            crate::screen::Picture::new(f, 0, None, None)
                 .with_alpha_mode(vidcut_project::model::AlphaMode::Straight),
         )
     }
@@ -1511,7 +1512,7 @@ mod tests {
 
         crate::init();
         let _lock = crate::screen::tests::offscreen_test_lock();
-        let gpu = crate::screen::offscreen().expect("offscreen GPU");
+        let gpu = crate::card::offscreen().expect("offscreen GPU");
         let mut screen = crate::screen::Screen::for_export();
         let (src_rgb, super_rgb) = ([0.2f32, 0.95, 0.15], [1.1f32, 1.5, 1.8]);
         let pic = solid_float_picture(src_rgb, super_rgb, TimelineSpace::Sdr);
@@ -1543,7 +1544,7 @@ mod tests {
             effect_follows: Vec::new(),
         }]];
         screen.draw(
-            &gpu.gpu,
+            crate::screen::drawing(&gpu),
             Some(&pic),
             &[],
             (&placed, &[], TimelineSpace::Rec2020),
@@ -1552,7 +1553,7 @@ mod tests {
         );
         let out = screen
             .encoded(
-                &gpu.gpu,
+                crate::screen::drawing(&gpu),
                 Pixel::RGBAF32LE,
                 (TimelineSpace::Rec2020, TimelineSpace::Sdr),
                 super::Sink::Memory,
@@ -1587,17 +1588,24 @@ mod tests {
 
         crate::init();
         let _lock = crate::screen::tests::offscreen_test_lock();
-        let gpu = crate::screen::offscreen().expect("offscreen GPU");
+        let gpu = crate::card::offscreen().expect("offscreen GPU");
         let mut screen = crate::screen::Screen::for_export();
         let run = |screen: &mut crate::screen::Screen,
                    px: [f32; 3],
                    tl: TimelineSpace,
                    out_space: TimelineSpace| {
             let pic = solid_float_picture(px, px, TimelineSpace::Sdr);
-            screen.draw(&gpu.gpu, Some(&pic), &[], (&[], &[], tl), 4, 2);
+            screen.draw(
+                crate::screen::drawing(&gpu),
+                Some(&pic),
+                &[],
+                (&[], &[], tl),
+                4,
+                2,
+            );
             let out = screen
                 .encoded(
-                    &gpu.gpu,
+                    crate::screen::drawing(&gpu),
                     Pixel::RGBAF32LE,
                     (tl, out_space),
                     super::Sink::Memory,

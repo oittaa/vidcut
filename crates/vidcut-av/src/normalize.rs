@@ -1,85 +1,17 @@
-pub(crate) use vidcut_project::place::fit;
+use vidcut_project::place::shown_in;
 
-use super::video::frame_ref;
+use crate::buffers::frame_ref;
 use crate::codes::Channel;
+use crate::color::has_alpha;
 use crate::decode::Reading;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, filter, format, frame};
-
-pub(crate) fn has_alpha(p: format::Pixel) -> bool {
-    p.descriptor().is_some_and(|d| {
-        // SAFETY: FFmpeg's static descriptor of the format.
-        let flags = unsafe { (*d.as_ptr()).flags };
-        flags & ffmpeg::ffi::AV_PIX_FMT_FLAG_ALPHA as u64 != 0
-    })
-}
+use crate::route::displayable;
 
 pub(crate) fn shown_size(src: &frame::Video, rotation: u16, out: (u32, u32)) -> (u32, u32) {
     let sar = src.aspect_ratio();
     let sar = (sar.numerator(), sar.denominator());
     shown_in((src.width(), src.height()), sar, rotation, out)
-}
-
-pub(crate) fn shown_in(
-    (w, h): (u32, u32),
-    sar: (i32, i32),
-    rotation: u16,
-    (out_w, out_h): (u32, u32),
-) -> (u32, u32) {
-    if rotation % 180 == 90 {
-        let (sw, sh) = fit(h, w, (sar.1, sar.0), out_w, out_h);
-        (sh, sw)
-    } else {
-        fit(w, h, sar, out_w, out_h)
-    }
-}
-
-pub(crate) fn enlarges(
-    (w, h): (u32, u32),
-    (n, d): (i32, i32),
-    rotation: u16,
-    (fw, fh): (u32, u32),
-) -> bool {
-    let across = if n > 0 && d > 0 {
-        f64::from(n) / f64::from(d)
-    } else {
-        1.0
-    };
-    let (sw, sh) = (f64::from(w) * across, f64::from(h));
-    let (sw, sh) = if rotation % 180 == 90 {
-        (sh, sw)
-    } else {
-        (sw, sh)
-    };
-    f64::from(fw) > sw + 0.5 || f64::from(fh) > sh + 0.5
-}
-
-pub(crate) fn displayable(p: format::Pixel) -> bool {
-    use format::Pixel as P;
-    matches!(
-        p,
-        P::YUV420P
-            | P::YUVJ420P
-            | P::NV12
-            | P::P010LE
-            | P::YUV420P10LE
-            | P::YUV422P
-            | P::YUVJ422P
-            | P::YUV422P10LE
-            | P::P210LE
-            | P::YUV444P12LE
-            | P::YUVA444P12LE
-            | P::P416LE
-            | P::AYUV64LE
-            | P::RGB24
-            | P::GBRP16LE
-            | P::GBRAP16LE
-            | P::GBRPF16LE
-            | P::GBRAPF16LE
-            | P::GBRPF32LE
-            | P::GBRAPF32LE
-            | P::RGBAF32LE
-    )
 }
 
 fn spread_to(src: &frame::Video) -> Option<format::Pixel> {
@@ -281,9 +213,10 @@ impl Recipe {
 
 #[cfg(test)]
 mod tests {
-    use super::{Relayout, displayable, fit, shown_size};
+    use super::{Relayout, displayable, shown_size};
     use crate::decode::Reading;
     use crate::ffmpeg::{color, format::Pixel, frame};
+    use vidcut_project::place::fit;
 
     fn filled<const N: usize>(format: Pixel, planes: &[[u8; N]]) -> frame::Video {
         let mut f = frame::Video::new(format, 2, 2);

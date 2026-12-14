@@ -172,7 +172,7 @@ fn repeats(before: &Gray, after: &Gray) -> bool {
 }
 
 fn stopped() -> Error {
-    Error::Invalid(crate::export::CANCELLED.into())
+    Error::Invalid(crate::cancel::CANCELLED.into())
 }
 
 fn working(w: u32, h: u32) -> (u32, u32) {

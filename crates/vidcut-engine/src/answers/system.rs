@@ -28,7 +28,7 @@ impl System for Answers {
     }
 
     fn features(&self, adapter: &wgpu::Adapter) -> wgpu::Features {
-        vidcut_av::screen::features(adapter)
+        vidcut_av::card::features(adapter)
     }
 
     fn strips(&self, prefs: &Thumbnails) -> Box<dyn Strips> {

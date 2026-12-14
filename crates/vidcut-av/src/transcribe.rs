@@ -10,10 +10,10 @@ use vidcut_project::model::Media;
 use vidcut_project::speech::{FindSpeech, SpeakerModel};
 use vidcut_project::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
 
+use crate::cancel::CANCELLED;
 use crate::error::{Error, Result};
-use crate::export::audio::AudioMix;
-use crate::export::{CANCELLED, DECLICK_MS};
 use crate::models::{Fetch, File, Need, fetch, listed, network, present, size};
+use crate::sound::{Mix, Reads};
 use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};
@@ -121,6 +121,7 @@ pub struct Options<'a> {
     pub models: &'a Path,
     pub gpu: bool,
     pub key: Option<String>,
+    pub mix: Mix,
 }
 
 pub fn run_id() -> String {
@@ -373,18 +374,17 @@ fn files(asked: &Asked, dir: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 
 fn listen(
-    lanes: &[Vec<AudioPiece>],
+    mut mix: Reads,
     total: i64,
     path: &Path,
     started: Instant,
     mut heard: impl FnMut(&[f32]) -> Result<()>,
 ) -> Result<()> {
-    let mut mix = AudioMix::new(lanes, RATE, 1, DECLICK_MS);
     let mut done = 0;
     while done < total {
         crate::cancel::stop()?;
         let n = (total - done).min(i64::from(RATE) * 10);
-        heard(&mix.read(n as usize)?)?;
+        heard(&mix(n as usize)?)?;
         done += n;
         let ms = |s: i64| s * 1000 / i64::from(RATE);
         report(path, Stage::Listening, ms(done), ms(total), started);
@@ -392,7 +392,12 @@ fn listen(
     Ok(())
 }
 
-pub(crate) fn heard_plan(plan: &RenderPlan, path: &Path, started: Instant) -> Result<Vec<f32>> {
+pub(crate) fn heard_plan(
+    plan: &RenderPlan,
+    mix: Mix,
+    path: &Path,
+    started: Instant,
+) -> Result<Vec<f32>> {
     if plan.sample_rate != RATE {
         return Err(Error::Invalid(format!(
             "speech is heard at {RATE} Hz, not {} Hz",
@@ -400,19 +405,13 @@ pub(crate) fn heard_plan(plan: &RenderPlan, path: &Path, started: Instant) -> Re
         )));
     }
     let total = plan.samples().max(0);
-    let channels = usize::from(plan.channels.max(1));
-    let mut pcm = Vec::with_capacity(total as usize * channels);
-    let mut mix =
-        AudioMix::new(&plan.audio, RATE, plan.channels.max(1), DECLICK_MS).bused(&plan.strips);
-    let mut done = 0;
-    while done < total {
-        crate::cancel::stop()?;
-        let n = (total - done).min(i64::from(RATE) * 10);
-        pcm.extend_from_slice(&mix.read(n as usize)?);
-        done += n;
-        let ms = |s: i64| s * 1000 / i64::from(RATE);
-        report(path, Stage::Listening, ms(done), ms(total), started);
-    }
+    let channels = plan.channels.max(1);
+    let mut pcm = Vec::with_capacity(total as usize * usize::from(channels));
+    let mix = mix(&plan.audio, &plan.strips, RATE, channels);
+    listen(mix, total, path, started, |more| {
+        pcm.extend_from_slice(more);
+        Ok(())
+    })?;
     Ok(pcm)
 }
 
@@ -625,6 +624,7 @@ pub fn voice_activity(
     stream: u32,
     models: &Path,
     download: bool,
+    mix: Mix,
 ) -> Result<VoiceActivity> {
     get_ready(models, &[], true, download)?;
     let started = Instant::now();
@@ -673,10 +673,16 @@ pub fn voice_activity(
     let frame = model.vad_info().map_err(tc_error)?.frame_samples.max(1);
     let mut session = model.vad_session().map_err(tc_error)?;
     let mut speech = Vec::new();
-    listen(&[lane], total, &media.path, started, |pcm| {
-        speech.extend(session.stream_feed(pcm).map_err(tc_error)?.probs);
-        Ok(())
-    })?;
+    listen(
+        mix(&[lane], &[], RATE, 1),
+        total,
+        &media.path,
+        started,
+        |pcm| {
+            speech.extend(session.stream_feed(pcm).map_err(tc_error)?.probs);
+            Ok(())
+        },
+    )?;
     speech.extend(session.stream_flush().map_err(tc_error)?.probs);
     Ok(VoiceActivity {
         rate: RATE,
@@ -950,7 +956,7 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
     let started = Instant::now();
     let mut telling = Telling::here(asked);
     let (model_path, vad_path) = files(asked, options.models)?;
-    let pcm = heard_plan(plan, &model_path, started)?;
+    let pcm = heard_plan(plan, options.mix, &model_path, started)?;
     if plan.channels != 1 {
         return Err(Error::Invalid(format!(
             "speech is heard in one channel, not {}",

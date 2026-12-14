@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use vidcut_plan::place::Placing;
 use vidcut_plan::render::{
-    Generated, Image, Pace, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE,
+    Clock, Generated, Image, Pace, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE,
 };
 use vidcut_project::export::AlphaOut;
 use vidcut_project::generators::Pattern;
@@ -17,38 +17,17 @@ use vidcut_project::model::{
 use vidcut_project::time::Rational;
 
 use super::ahead::Ahead;
-use super::make::{Fitting, Maker};
+use crate::buffers::frame_ref;
 use crate::burn::FontSet;
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, format, frame};
-use crate::player::{AlphaUse, Cached, Canvas, Fit, Made, Origin, Sampling, Upscaled};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Clock {
-    pub(crate) origin: f64,
-    frame: f64,
-}
-
-impl Clock {
-    pub(crate) fn of(fps: Rational, origin: f64, per_frame: Rational) -> Self {
-        let frame = fps.frames_to_secs(1) * per_frame.den() as f64 / per_frame.num() as f64;
-        Self { origin, frame }
-    }
-
-    pub(crate) fn of_piece(piece: &VideoPiece, fps: Rational) -> Option<Self> {
-        match piece {
-            VideoPiece::Source {
-                origin, per_frame, ..
-            } => Some(Self::of(fps, *origin, *per_frame)),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn target(self, pos: i64) -> f64 {
-        self.origin + (pos as f64 - 0.5) * self.frame
-    }
-}
+use crate::make::{Fitting, Maker, Single};
+use crate::player::Canvas;
+use crate::screen::{
+    AlphaUse, Cached, Fit, Made, Matted, Origin, Picture, Sampling, Upscaled, drawing,
+};
+use crate::upscale::sizes::{enlarged, layer_size};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pictures {
@@ -76,18 +55,6 @@ impl Pictures {
     }
 }
 
-pub(crate) fn frame_ref(src: &frame::Video) -> Result<frame::Video> {
-    let mut dst = frame::Video::empty();
-    let ret = unsafe { ffmpeg::ffi::av_frame_ref(dst.as_mut_ptr(), src.as_ptr()) };
-    if ret < 0 {
-        return Err(Error::Ffmpeg {
-            context: "referencing a frame".into(),
-            source: ffmpeg::Error::from(ret),
-        });
-    }
-    Ok(dst)
-}
-
 #[derive(Default)]
 struct Drawings {
     colors: Option<(Look, frame::Video)>,
@@ -109,19 +76,19 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-pub(crate) type Form = (crate::screen::held::Depth, TimelineSpace);
+pub(crate) type Form = (crate::card::held::Depth, TimelineSpace);
 
-const PLAIN: Form = (crate::screen::held::Depth::Eight, TimelineSpace::Sdr);
+const PLAIN: Form = (crate::card::held::Depth::Eight, TimelineSpace::Sdr);
 
 fn form_of(f: &frame::Video) -> Form {
     (
-        crate::screen::held::Depth::of(f),
+        crate::card::held::Depth::of(f),
         crate::color::Source::of(f).timeline_space(),
     )
 }
 
 fn upscale_form(upscaler: Upscaler, timeline: TimelineSpace) -> Form {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     match upscaler {
         Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Macos => (Depth::Float, timeline),
         Upscaler::Classic => (Depth::Sixteen, timeline),
@@ -783,7 +750,7 @@ impl Source {
             Some(single) => single,
             None => self.drawn.insert(Single::new(reading)?),
         };
-        let made = single.held((f, (None, None)), 0, (look, path, Some(&matte)))?;
+        let made = drawn_held(single, (f, (None, None)), 0, (look, path, Some(&matte)))?;
         keep_drawing(&mut self.rgb, at, &made)?;
         Ok(made)
     }
@@ -871,18 +838,9 @@ pub(crate) struct Layer {
     pub(crate) alpha_use: AlphaUse,
     pub(crate) matte: Option<frame::Video>,
     pub(crate) lut: Option<crate::screen::Lut>,
-    pub(crate) mattes: Vec<MatteFrame>,
+    pub(crate) mattes: Vec<Matted>,
     pub(crate) source_hdr: Option<Hdr>,
 }
-
-pub(crate) struct MatteFrame {
-    pub(crate) media: String,
-    pub(crate) timing: vidcut_project::model::MatteTiming,
-    pub(crate) alpha: bool,
-    pub(crate) frame: frame::Video,
-}
-
-const PLACED_MOST: f64 = 16384.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
@@ -1023,7 +981,7 @@ fn made_picture(
     form: Form,
 ) -> Result<frame::Video> {
     let crate::upscale::Picture::Held(held) = picture;
-    crate::screen::held::picture(held, made, pts, form)
+    crate::card::held::picture(held, made, pts, form)
 }
 
 fn in_memory(frame: &frame::Video) -> Result<frame::Video> {
@@ -1067,7 +1025,7 @@ fn shown_rgb(
         Some(single) => single,
         None => drawn.insert(Single::new(reading)?),
     };
-    single.held(frames, rotation, (look, path, None))
+    drawn_held(single, frames, rotation, (look, path, None))
 }
 
 fn drawn_once(
@@ -1544,7 +1502,7 @@ impl Source {
 }
 
 fn between_size(f: &frame::Video, rotation: u16, aim: (u32, u32)) -> (u32, u32) {
-    let shown = super::normalize::shown_size(f, rotation, aim);
+    let shown = crate::normalize::shown_size(f, rotation, aim);
     let sar = f.aspect_ratio();
     let across = if sar.numerator() > 0 && sar.denominator() > 0 {
         f64::from(sar.numerator()) / f64::from(sar.denominator())
@@ -1595,56 +1553,6 @@ fn placed_look(
     })
 }
 
-fn reach(upscale: Upscale) -> f64 {
-    if upscale.on { 4.0 } else { 1.0 }
-}
-
-pub fn ai_size(
-    shape: Shape,
-    out: (u32, u32),
-    placed: &[Placed],
-    upscale: Upscale,
-) -> Option<(u32, u32)> {
-    ai_sizes(shape, out, placed, upscale).map(|(_, made)| made)
-}
-
-pub(crate) fn ai_sizes(
-    shape: Shape,
-    out: (u32, u32),
-    placed: &[Placed],
-    upscale: Upscale,
-) -> Option<((u32, u32), (u32, u32))> {
-    if !upscale.ai() {
-        return None;
-    }
-    let (w, h) = shape.size;
-    let aim = match placed.is_empty() {
-        true => out,
-        false => layer_size(out, (w, h, shape.sar), shape.rotation, placed, upscale),
-    };
-    enlarged(shape, aim, upscale.upscaler)
-}
-
-pub(crate) fn display_of(shape: Shape) -> (u32, u32) {
-    let Shape {
-        size,
-        sar,
-        rotation,
-    } = shape;
-    let across = if sar.0 > 0 && sar.1 > 0 {
-        f64::from(sar.0) / f64::from(sar.1)
-    } else {
-        1.0
-    };
-    let (dw, dh) = (f64::from(size.0) * across, f64::from(size.1));
-    let (dw, dh) = match rotation % 180 == 90 {
-        true => (dh, dw),
-        false => (dw, dh),
-    };
-    let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
-    (even(dw), even(dh))
-}
-
 fn shape_of(frame: &frame::Video, rotation: u16) -> Shape {
     let sar = frame.aspect_ratio();
     Shape {
@@ -1652,65 +1560,6 @@ fn shape_of(frame: &frame::Video, rotation: u16) -> Shape {
         sar: (sar.numerator(), sar.denominator()),
         rotation,
     }
-}
-
-fn enlarged(
-    shape: Shape,
-    target: (u32, u32),
-    upscaler: Upscaler,
-) -> Option<((u32, u32), (u32, u32))> {
-    let Shape {
-        size,
-        sar,
-        rotation,
-    } = shape;
-    let shown = super::normalize::shown_in(size, sar, rotation, target);
-    if !super::normalize::enlarges(size, sar, 0, shown) {
-        return None;
-    }
-    let up = match rotation % 180 == 90 {
-        true => (shown.1, shown.0),
-        false => shown,
-    };
-    let display = display_of(shape);
-    Some((display, crate::upscale::made_size(upscaler, display, up)))
-}
-
-fn layer_size(
-    out: (u32, u32),
-    (width, height, sar): (u32, u32, (i32, i32)),
-    rotation: u16,
-    placed: &[Placed],
-    upscale: Upscale,
-) -> (u32, u32) {
-    let fit = |to| vidcut_project::place::upright_fit((width, height), sar, rotation, to);
-    let (fw, fh) = fit(out);
-    let across = if sar.0 > 0 && sar.1 > 0 {
-        f64::from(sar.0) / f64::from(sar.1)
-    } else {
-        1.0
-    };
-    let (w, h) = (f64::from(width) * across, f64::from(height));
-    let (dw, dh) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
-    let native = (dw / f64::from(fw.max(1))).max(dh / f64::from(fh.max(1)));
-    let (ow, oh) = (f64::from(out.0), f64::from(out.1));
-    let most = PLACED_MOST / ow.max(oh);
-    let least = 2.0 / ow.min(oh);
-    let scale = vidcut_plan::place::detail(placed)
-        .min((native * reach(upscale)).max(1.0))
-        .clamp(least, most.max(least));
-    let even = |v: f64| ((v * scale / 2.0).round() as u32 * 2).max(2);
-    let mut size = (even(ow), even(oh));
-    for _ in 0..3 {
-        let (fw, fh) = fit(size);
-        let (x, y) = ((size.0 - fw.min(size.0)) / 2, (size.1 - fh.min(size.1)) / 2);
-        if x % 4 == 0 && y % 4 == 0 {
-            break;
-        }
-        size.0 += if x % 4 == 0 { 0 } else { 2 };
-        size.1 += if y % 4 == 0 { 0 } else { 2 };
-    }
-    size
 }
 
 const LAYERS: usize = 16;
@@ -1754,7 +1603,7 @@ struct FlatSide {
 impl FlatSide {
     fn on_offscreen(&self) -> bool {
         self.reader.drawer.as_ref().is_none_or(|d| {
-            crate::screen::offscreen().is_ok_and(|o| std::sync::Arc::ptr_eq(&d.on, &o))
+            crate::card::offscreen().is_ok_and(|o| std::sync::Arc::ptr_eq(&d.on, &o))
         })
     }
 
@@ -1786,7 +1635,7 @@ impl FlatSide {
             .next_frame()?
             .ok_or_else(|| Error::Invalid(format!("no picture to show on frame {at}")))?;
         self.next += 1;
-        crate::screen::held::tag(&mut made, colors);
+        crate::card::held::tag(&mut made, colors);
         let out = frame_ref(&made)?;
         self.last = Some((at, made));
         Ok(out)
@@ -1922,7 +1771,7 @@ pub struct VideoFrames {
 const INPUT_LUTS_KEPT: usize = 4;
 
 pub(crate) struct Ready {
-    picture: std::sync::Arc<crate::player::Picture>,
+    picture: std::sync::Arc<crate::screen::Picture>,
     data: Option<(Hdr, frame::Video)>,
     j: i64,
     placed: Vec<Vec<Placed>>,
@@ -2079,7 +1928,7 @@ impl Handoff {
 }
 
 pub(crate) struct Drawer {
-    on: std::sync::Arc<crate::screen::Offscreen>,
+    on: std::sync::Arc<crate::card::Offscreen>,
     screen: crate::screen::Screen,
     encoder: Option<Handoff>,
     defer_memory: bool,
@@ -2099,7 +1948,7 @@ pub(crate) struct Drawing {
 impl Drawer {
     pub(crate) fn new(encoder: Option<Handoff>) -> Result<Self> {
         Ok(Self {
-            on: crate::screen::offscreen().map_err(Error::Invalid)?,
+            on: crate::card::offscreen().map_err(Error::Invalid)?,
             screen: crate::screen::Screen::for_export(),
             encoder,
             defer_memory: false,
@@ -2138,19 +1987,19 @@ impl Drawer {
 
     pub(crate) fn draw_scene(
         &mut self,
-        picture: &std::sync::Arc<crate::player::Picture>,
-        titles: &[crate::player::TitleOver],
+        picture: &std::sync::Arc<crate::screen::Picture>,
+        titles: &[crate::screen::TitleOver],
         layers: crate::screen::Layers<'_>,
         (w, h): (u32, u32),
     ) {
         let clock = Instant::now();
         self.screen
-            .draw_pending(&self.on.gpu, Some(picture), titles, layers, w, h);
+            .draw_pending(drawing(&self.on), Some(picture), titles, layers, w, h);
         self.spent.0 += clock.elapsed();
     }
 
     pub(crate) fn keeps(&self) -> crate::hw::GpuPictures {
-        self.on.gpu.gpu_pictures()
+        self.on.card.gpu_pictures()
     }
 
     pub(crate) fn through_memory(&self) -> Option<&str> {
@@ -2169,19 +2018,19 @@ impl Drawer {
 
     pub(crate) fn frame(
         &mut self,
-        picture: &std::sync::Arc<crate::player::Picture>,
-        titles: &[crate::player::TitleOver],
+        picture: &std::sync::Arc<crate::screen::Picture>,
+        titles: &[crate::screen::TitleOver],
         layers: crate::screen::Layers<'_>,
         (w, h): (u32, u32),
         (pixel, colors): (format::Pixel, (TimelineSpace, TimelineSpace)),
     ) -> Result<frame::Video> {
         let clock = Instant::now();
         self.screen
-            .draw_pending(&self.on.gpu, Some(picture), titles, layers, w, h);
+            .draw_pending(drawing(&self.on), Some(picture), titles, layers, w, h);
         self.spent.0 += clock.elapsed();
         let clock = Instant::now();
         let out = self.planes(pixel, colors);
-        self.screen.flush_pending(&self.on.gpu);
+        self.screen.flush_pending(drawing(&self.on));
         self.spent.1 += clock.elapsed();
         out
     }
@@ -2197,7 +2046,7 @@ impl Drawer {
             defer_memory: self.defer_memory,
             through_memory: &mut self.through_memory,
         };
-        to.made(&self.on.gpu, &mut self.screen, pixel, colors)
+        to.made(drawing(&self.on), &mut self.screen, pixel, colors)
     }
 
     pub(crate) fn more_frames_matching(
@@ -2206,7 +2055,7 @@ impl Drawer {
         burn_in: bool,
     ) -> Result<Vec<(usize, frame::Video)>> {
         let clock = Instant::now();
-        let (gpu, screen, defer_memory) = (&self.on.gpu, &mut self.screen, self.defer_memory);
+        let (gpu, screen, defer_memory) = (drawing(&self.on), &mut self.screen, self.defer_memory);
         let mut out = Vec::new();
         for (i, m) in self.more.iter_mut().enumerate() {
             if m.burn_in != burn_in {
@@ -2296,158 +2145,110 @@ impl Planes<'_> {
 
 type Painted<'a> = (&'a Look, &'a Path, Option<&'a frame::Video>);
 
-pub(crate) struct Single {
-    drawer: Drawer,
-    maker: Maker,
-    fitting: Fitting,
+fn woven(
+    single: &mut Single,
+    (frame, (before, after)): (&frame::Video, Around<'_>),
+    rotation: u16,
+    (path, lut, mode): (&Path, Option<&crate::screen::Lut>, Option<AlphaMode>),
+) -> Result<crate::screen::Picture> {
+    let made = single.make(frame, path)?;
+    let picture = crate::screen::Picture::new(made, rotation, None, None).with_lut(lut.cloned());
+    let Some(top_first) = crate::decode::FrameProps::of(frame).top_field_first else {
+        return Ok(picture);
+    };
+    let mut field = |f: Option<&frame::Video>| -> Result<Option<std::sync::Arc<_>>> {
+        f.map(|f| {
+            let made = single.make(f, path)?;
+            let alone = crate::screen::Woven {
+                top_first,
+                second: false,
+                before: None,
+                after: None,
+            };
+            let field =
+                crate::screen::Picture::new(made, rotation, None, None).with_lut(lut.cloned());
+            let field = match mode {
+                Some(mode) => field.with_alpha_mode(mode),
+                None => field,
+            };
+            Ok(std::sync::Arc::new(field.with_woven(alone)))
+        })
+        .transpose()
+    };
+    let woven = crate::screen::Woven {
+        top_first,
+        second: false,
+        before: field(before)?,
+        after: field(after)?,
+    };
+    Ok(picture.with_woven(woven))
 }
 
-impl Single {
-    pub(crate) fn new(reading: Reading) -> Result<Self> {
-        let drawer = Drawer::new(None)?;
-        let maker = Maker::new((2, 2, format::Pixel::YUV420P), drawer.keeps(), reading)
-            .holding()
-            .drawing();
-        Ok(Self {
-            drawer,
-            maker,
-            fitting: Fitting::none(),
-        })
-    }
+fn drawn_held(
+    single: &mut Single,
+    frames: (&frame::Video, Around<'_>),
+    rotation: u16,
+    drawn: Painted<'_>,
+) -> Result<frame::Video> {
+    let pixel = crate::card::held::rgb_pixel(drawn.0.form.0).0;
+    draw_to(
+        single,
+        frames,
+        rotation,
+        drawn,
+        (pixel, crate::screen::Sink::Held),
+    )
+}
 
-    pub(crate) fn draw(
-        &mut self,
-        frame: &frame::Video,
-        rotation: u16,
-        size: (u32, u32),
-        pixel: format::Pixel,
-        path: &Path,
-        (alpha, lut): (AlphaMode, Option<&crate::screen::Lut>),
-    ) -> Result<frame::Video> {
-        let made = self.maker.make(&mut self.fitting, frame, path)?;
-        let picture = crate::player::Picture::new(made, rotation, None, None)
-            .with_sampling(Sampling::Rounded)
-            .with_alpha_mode(alpha)
-            .with_lut(lut.cloned());
-        let picture = std::sync::Arc::new(picture);
-        let layers = (&[][..], &[][..], TimelineSpace::Sdr);
-        self.drawer.frame(
-            &picture,
-            &[],
-            layers,
-            size,
-            (pixel, (TimelineSpace::Sdr, TimelineSpace::Sdr)),
-        )
-    }
-
-    fn on_offscreen(&self) -> bool {
-        crate::screen::offscreen().is_ok_and(|o| std::sync::Arc::ptr_eq(&self.drawer.on, &o))
-    }
-
-    pub(crate) fn small_luma(&self, picture: &frame::Video) -> Result<Vec<u8>> {
-        crate::screen::held::small_luma(&self.drawer.on.gpu, picture, crate::analysis::MEASURE)
-    }
-
-    fn woven(
-        &mut self,
-        (frame, (before, after)): (&frame::Video, Around<'_>),
-        rotation: u16,
-        (path, lut, mode): (&Path, Option<&crate::screen::Lut>, Option<AlphaMode>),
-    ) -> Result<crate::player::Picture> {
-        let made = self.maker.make(&mut self.fitting, frame, path)?;
-        let picture =
-            crate::player::Picture::new(made, rotation, None, None).with_lut(lut.cloned());
-        let Some(top_first) = crate::decode::FrameProps::of(frame).top_field_first else {
-            return Ok(picture);
-        };
-        let mut field = |f: Option<&frame::Video>| -> Result<Option<std::sync::Arc<_>>> {
-            f.map(|f| {
-                let made = self.maker.make(&mut self.fitting, f, path)?;
-                let alone = crate::player::Woven {
-                    top_first,
-                    second: false,
-                    before: None,
-                    after: None,
-                };
-                let field =
-                    crate::player::Picture::new(made, rotation, None, None).with_lut(lut.cloned());
-                let field = match mode {
-                    Some(mode) => field.with_alpha_mode(mode),
-                    None => field,
-                };
-                Ok(std::sync::Arc::new(field.with_woven(alone)))
+fn draw_to(
+    single: &mut Single,
+    frames: (&frame::Video, Around<'_>),
+    rotation: u16,
+    (look, path, matte): Painted<'_>,
+    (pixel, sink): (format::Pixel, crate::screen::Sink<'_>),
+) -> Result<frame::Video> {
+    let mode = look.alpha.map(|t| t.mode);
+    let picture = woven(single, frames, rotation, (path, look.lut.as_ref(), mode))?;
+    let picture = match look.alpha {
+        Some(Through { mode, matte }) => {
+            picture.with_alpha_mode(mode).with_alpha_use(match matte {
+                true => AlphaUse::Matte,
+                false => AlphaUse::Multiplied,
             })
-            .transpose()
-        };
-        let woven = crate::player::Woven {
-            top_first,
-            second: false,
-            before: field(before)?,
-            after: field(after)?,
-        };
-        Ok(picture.with_woven(woven))
-    }
-
-    fn held(
-        &mut self,
-        frames: (&frame::Video, Around<'_>),
-        rotation: u16,
-        drawn: Painted<'_>,
-    ) -> Result<frame::Video> {
-        let pixel = crate::screen::held::rgb_pixel(drawn.0.form.0).0;
-        self.draw_to(frames, rotation, drawn, (pixel, crate::screen::Sink::Held))
-    }
-
-    fn draw_to(
-        &mut self,
-        frames: (&frame::Video, Around<'_>),
-        rotation: u16,
-        (look, path, matte): Painted<'_>,
-        (pixel, sink): (format::Pixel, crate::screen::Sink<'_>),
-    ) -> Result<frame::Video> {
-        let mode = look.alpha.map(|t| t.mode);
-        let picture = self.woven(frames, rotation, (path, look.lut.as_ref(), mode))?;
-        let picture = match look.alpha {
-            Some(Through { mode, matte }) => {
-                picture.with_alpha_mode(mode).with_alpha_use(match matte {
-                    true => AlphaUse::Matte,
-                    false => AlphaUse::Multiplied,
-                })
-            }
-            None => picture,
-        };
-        let picture = match matte {
-            Some(m) => picture.with_matte(Some(frame_ref(m)?)),
-            None => picture,
-        };
-        let placed = [look.placed.clone()];
-        let (picture, placed) = match look.placed.is_empty() {
-            true if look.rounded => (picture.with_sampling(Sampling::Rounded), &placed[..0]),
-            true => (picture, &placed[..0]),
-            false => {
-                let sampling = Sampling::Colors {
-                    frame: look.frame,
-                    origin: look.origin,
-                };
-                (picture.with_sampling(sampling), &placed[..])
-            }
-        };
-        let picture = std::sync::Arc::new(picture);
-        let (gpu, screen) = (&self.drawer.on.gpu, &mut self.drawer.screen);
-        let ((w, h), form) = (look.size, look.form);
-        screen.set_fonts(&look.fonts);
-        screen.draw_pending(
-            gpu,
-            Some(&picture),
-            &[],
-            (placed, &[look.kernel], form.1),
-            w,
-            h,
-        );
-        let out = screen.encoded(gpu, pixel, (form.1, form.1), sink);
-        screen.flush_pending(gpu);
-        out
-    }
+        }
+        None => picture,
+    };
+    let picture = match matte {
+        Some(m) => picture.with_matte(Some(frame_ref(m)?)),
+        None => picture,
+    };
+    let placed = [look.placed.clone()];
+    let (picture, placed) = match look.placed.is_empty() {
+        true if look.rounded => (picture.with_sampling(Sampling::Rounded), &placed[..0]),
+        true => (picture, &placed[..0]),
+        false => {
+            let sampling = Sampling::Colors {
+                frame: look.frame,
+                origin: look.origin,
+            };
+            (picture.with_sampling(sampling), &placed[..])
+        }
+    };
+    let picture = std::sync::Arc::new(picture);
+    let (gpu, screen) = (drawing(&single.on), &mut single.screen);
+    let ((w, h), form) = (look.size, look.form);
+    screen.set_fonts(&look.fonts);
+    screen.draw_pending(
+        gpu,
+        Some(&picture),
+        &[],
+        (placed, &[look.kernel], form.1),
+        w,
+        h,
+    );
+    let out = screen.encoded(gpu, pixel, (form.1, form.1), sink);
+    screen.flush_pending(gpu);
+    out
 }
 
 impl VideoFrames {
@@ -2781,7 +2582,7 @@ impl VideoFrames {
             drawer.screen.set_frame_size(Some(self.timeline_size));
             drawer.screen.set_resize_filter(self.resize_filter);
             drawer.screen.set_fonts(&self.fonts);
-            self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
+            self.max_texture = Some(drawer.on.card.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
             self.drawer = Some(drawer);
@@ -2819,7 +2620,7 @@ impl VideoFrames {
 
     pub(crate) fn next_kept(
         &mut self,
-        picture: &std::sync::Arc<crate::player::Picture>,
+        picture: &std::sync::Arc<crate::screen::Picture>,
     ) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
         if self.dynamic.dolby_vision || self.dynamic.hdr10plus {
             return self.next_made();
@@ -2866,7 +2667,7 @@ impl VideoFrames {
 
     fn ready_picture(
         &mut self,
-        picture: std::sync::Arc<crate::player::Picture>,
+        picture: std::sync::Arc<crate::screen::Picture>,
         data: Option<(Hdr, frame::Video)>,
     ) -> Ready {
         let k = (self.k - 1).max(0);
@@ -3052,7 +2853,7 @@ impl VideoFrames {
                                 let black = vidcut_plan::render::BLACK;
                                 let mut made = self.solid_frame(black)?;
                                 if self.dynamic.hdr10plus {
-                                    let none = crate::light::FrameLight::default();
+                                    let none = crate::hdr::FrameLight::default();
                                     none.hdr10plus().attach(&mut made)?;
                                 }
                                 (made, Made::Solid(black))
@@ -3825,12 +3626,12 @@ impl VideoFrames {
         let reading = self.open[s].pictures.reading(self.maker.reading());
         let scaled = self.scaled_pair(s, layer, reading)?;
         let kernel = crate::screen::kernel((!upscale.is_off()).then_some(upscale.sharpness));
-        let form = (crate::screen::held::Depth::Float, self.timeline);
+        let form = (crate::card::held::Depth::Float, self.timeline);
         let start = Instant::now();
         let src = &mut self.open[s];
         let rotation = src.reader.rotation();
         let (cur, _) = src.current.as_ref().expect("a frame");
-        let has_alpha = !colors && super::normalize::has_alpha(crate::hw::sw_format(cur));
+        let has_alpha = !colors && crate::color::has_alpha(crate::hw::sw_format(cur));
         let upscaled = upscale.ai().then(|| Upscaled {
             upscaler: upscale.upscaler,
             sizes: scaled
@@ -4008,7 +3809,7 @@ impl VideoFrames {
             placed,
             (w, h),
             kernel,
-            (crate::screen::held::Depth::Float, self.timeline),
+            (crate::card::held::Depth::Float, self.timeline),
         )
         .with_fonts(self.fonts.clone());
         let aim = self.aim(s, placed, upscale);
@@ -4145,7 +3946,7 @@ impl VideoFrames {
             .frame(at, colors)
     }
 
-    fn matte_frames(&mut self, at: &[Placed]) -> Result<Vec<MatteFrame>> {
+    fn matte_frames(&mut self, at: &[Placed]) -> Result<Vec<Matted>> {
         let Some(own) = at.first().filter(|o| !o.mattes.is_empty()) else {
             return Ok(Vec::new());
         };
@@ -4157,11 +3958,12 @@ impl VideoFrames {
             };
             let sides = std::iter::once((&m.pieces, false));
             for (pieces, alpha) in sides.chain(m.alpha.as_ref().map(|a| (a, true))) {
-                out.push(MatteFrame {
+                let frame = self.matte_picture((pieces, alpha), m.rate, f)?;
+                out.push(Matted {
                     media: m.media.clone(),
                     timing: m.timing,
                     alpha,
-                    frame: self.matte_picture((pieces, alpha), m.rate, f)?,
+                    picture: Arc::new(Picture::new(frame, 0, None, None)),
                 });
             }
         }
@@ -4218,7 +4020,7 @@ impl VideoFrames {
         let look = Look::fitted(
             size,
             crate::screen::kernel(None),
-            (crate::screen::held::Depth::Float, self.timeline),
+            (crate::card::held::Depth::Float, self.timeline),
         );
         let made_reading = self.maker.reading();
         let colors = self.timeline;
@@ -4332,11 +4134,11 @@ impl VideoFrames {
             src.matte = match &big {
                 Some(b)
                     if alpha_mode != AlphaMode::None
-                        && super::normalize::has_alpha(crate::hw::sw_format(&frame)) =>
+                        && crate::color::has_alpha(crate::hw::sw_format(&frame)) =>
                 {
                     let rotation = src.reader.rotation();
                     let kernel = crate::screen::kernel(None);
-                    let form = (crate::screen::held::Depth::Sixteen, timeline);
+                    let form = (crate::card::held::Depth::Sixteen, timeline);
                     let look = Look::rounded((b.width(), b.height()), kernel, form)
                         .with_alpha(alpha_mode, true);
                     let around = (&frame, (None, None));
@@ -4517,7 +4319,7 @@ fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: TimelineSpace)
             vidcut_project::slate::put_text(&text, (w, h), colors, f.data_mut(0), stride);
         }
     }
-    crate::screen::held::tag(&mut f, colors);
+    crate::card::held::tag(&mut f, colors);
     f
 }
 
@@ -4593,8 +4395,8 @@ mod tests {
     use vidcut_project::model::{TimelineSpace, Upscaler};
 
     use super::{fill_black, staying, upscale_form};
+    use crate::card::held::Depth;
     use crate::ffmpeg::{format::Pixel, frame};
-    use crate::screen::held::Depth;
 
     #[test]
     fn ai_fast_upscales_in_the_timeline_colors_in_float() {
@@ -4769,7 +4571,7 @@ mod tests {
             edl: false,
         };
         grade.nodes[0].keys = vec![key(0, 1.0), key(10, 2.0)];
-        let dummy = std::sync::Arc::new(crate::player::Picture::new(
+        let dummy = std::sync::Arc::new(crate::screen::Picture::new(
             frame::Video::new(Pixel::RGBA, 4, 4),
             0,
             None,
@@ -4805,7 +4607,7 @@ mod tests {
     #[test]
     fn shown_data_ignores_covered_layer_when_top_has_no_dv() {
         use super::{Layer, Sampling, frame_ref, shown_data};
-        use crate::player::AlphaUse;
+        use crate::screen::AlphaUse;
         use vidcut_project::model::{AlphaMode, Hdr};
 
         let make_layer = |frame: Option<frame::Video>, weight: Option<u32>| Layer {
@@ -4828,13 +4630,8 @@ mod tests {
             source_hdr: Some(Hdr::Pq),
         };
         let mut under = frame::Video::new(Pixel::YUV420P10LE, 8, 8);
-        crate::dovi::synthesize(
-            &mut under,
-            crate::light::FrameLight::default(),
-            Hdr::Pq,
-            None,
-        )
-        .unwrap();
+        crate::dovi::synthesize(&mut under, crate::hdr::FrameLight::default(), Hdr::Pq, None)
+            .unwrap();
         let dv_on = crate::hdr::Dynamic {
             hdr10plus: false,
             dolby_vision: true,

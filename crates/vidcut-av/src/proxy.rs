@@ -8,10 +8,10 @@ use vidcut_project::preferences::{CacheCodec, ProxyCodec};
 use crate::decode::{Input, VideoReader, ffmpeg_rate};
 use crate::error::{Context, Error, Result};
 use crate::export::encode::{self, Availability, Pass, Passes, Upload, VideoEncoder};
-use crate::export::make::{Fitting, Maker};
 use crate::export::video::{Drawer, Handoff, Sizes, VideoFrames};
 use crate::export::worker::{self, Inbox, Worker};
 use crate::ffmpeg::{self, encoder, ffi, format, frame};
+use crate::make::{Fitting, Maker};
 use crate::route::{Place, Went};
 
 const KEYFRAMES: u32 = 60;
@@ -692,7 +692,7 @@ pub(crate) enum Failed {
     Encoding(Error),
 }
 
-pub(crate) type Origins = Vec<Option<crate::player::Origin>>;
+pub(crate) type Origins = Vec<Option<crate::screen::Origin>>;
 
 pub(crate) fn encode_plan(
     (plan, start, layer, alpha): (&vidcut_plan::render::RenderPlan, i64, Option<usize>, bool),
@@ -753,7 +753,7 @@ pub(crate) fn encode_plan(
         let kept = kept.filter(|k| k.fits(plan, layer));
         for j in 0..plan.frames {
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err(Error::Invalid(crate::export::CANCELLED.into()));
+                return Err(Error::Invalid(crate::cancel::CANCELLED.into()));
             }
             let next = match kept.and_then(|k| k.at(start + j, layer, (w, h))) {
                 Some(picture) => frames.next_kept(&picture)?,
@@ -1070,8 +1070,8 @@ fn encode_into(
                     w => w,
                 });
             }
-            let picture = crate::player::Picture::new(made, rotation, None, None)
-                .with_sampling(crate::player::Sampling::Rounded);
+            let picture = crate::screen::Picture::new(made, rotation, None, None)
+                .with_sampling(crate::screen::Sampling::Rounded);
             let picture = std::sync::Arc::new(picture);
             let space = vidcut_project::model::TimelineSpace::from_hdr(target);
             let out = drawer.frame(
@@ -1152,16 +1152,15 @@ mod tests {
     const APPLES: Kind = Kind::VideoToolbox;
 
     fn working(list: &[(&str, EncoderChoice, &str)]) -> Availability {
-        let status = |&(encoder, kind, pixel): &(&str, EncoderChoice, &str)| {
-            crate::export::encode::EncoderStatus {
+        let status =
+            |&(encoder, kind, pixel): &(&str, EncoderChoice, &str)| crate::gpus::EncoderStatus {
                 encoder: encoder.into(),
                 kind,
                 device: Some("0".into()),
                 pixel: pixel.into(),
                 ok: true,
                 error: None,
-            }
-        };
+            };
         Availability {
             encoders: list.iter().map(status).collect(),
         }

@@ -4,45 +4,19 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vidcut_plan::render::{Image, VideoPiece};
+use vidcut_plan::render::{Clock, Image, VideoPiece};
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{ColorSpace, Hdr, LightLevel};
 use vidcut_project::time::Rational;
 
+use crate::control::RenderControl;
 use crate::decode::{Input, VideoReader};
 use crate::error::{Error, Result};
-use crate::export::RenderControl;
 use crate::ffmpeg::{format, frame};
-
-pub const PERCENTAGES: [u8; 9] = [1, 5, 10, 25, 50, 75, 90, 95, 99];
+use crate::hdr::{FrameLight, PERCENTAGES};
 
 const SDR_WHITE: f32 = 203.0;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct FrameLight {
-    pub min: f32,
-    pub max: f32,
-    pub average: f32,
-    pub average_pq: f32,
-    pub maxscl: [f32; 3],
-    pub percentiles: [f32; 9],
-}
-
-impl FrameLight {
-    pub fn hdr10plus(&self) -> crate::hdr::Hdr10Plus {
-        crate::hdr::Hdr10Plus {
-            targeted_max_luminance: 0,
-            maxscl: self.maxscl.map(f64::from),
-            average_maxrgb: f64::from(self.average),
-            percentiles: PERCENTAGES
-                .iter()
-                .zip(self.percentiles)
-                .map(|(&p, v)| (p, f64::from(v)))
-                .collect(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LightAnalysis {
@@ -138,7 +112,7 @@ impl Span {
                 color_space: *color_space,
             });
         }
-        let clock = crate::export::video::Clock::of_piece(piece, fps)?;
+        let clock = Clock::of_piece(piece, fps)?;
         let (a, b) = (piece.position(0), piece.position(frames - 1));
         Some(Self {
             input,
@@ -150,7 +124,7 @@ impl Span {
 }
 
 pub fn sampled(piece: &VideoPiece, fps: Rational) -> impl Iterator<Item = f64> + use<> {
-    let clock = crate::export::video::Clock::of_piece(piece, fps);
+    let clock = Clock::of_piece(piece, fps);
     let (still, n) = match piece {
         VideoPiece::Source {
             image: Some(Image::Still),
@@ -633,7 +607,7 @@ impl Spread {
 
 fn measure_spread_with(
     f: &frame::Video,
-    relayout: &mut crate::export::normalize::Relayout,
+    relayout: &mut crate::normalize::Relayout,
 ) -> Result<(Spread, [f32; 3])> {
     let f = relayout.run(f, crate::decode::Reading::Stream)?;
     if let Some(planar) = Planar::of(f.format()) {
@@ -653,10 +627,7 @@ fn measure_spread_with(
     Ok((spread, maxscl))
 }
 
-fn measure_with(
-    f: &frame::Video,
-    relayout: &mut crate::export::normalize::Relayout,
-) -> Result<FrameLight> {
+fn measure_with(f: &frame::Video, relayout: &mut crate::normalize::Relayout) -> Result<FrameLight> {
     let (spread, maxscl) = measure_spread_with(f, relayout)?;
     Ok(spread.light(maxscl))
 }
@@ -774,7 +745,7 @@ impl Read {
 #[derive(Default)]
 struct OnGpu {
     meter: Option<(
-        std::sync::Arc<crate::screen::Offscreen>,
+        std::sync::Arc<crate::card::Offscreen>,
         crate::screen::light::Meter,
     )>,
     failed: bool,
@@ -804,7 +775,7 @@ impl OnGpu {
         if reading.gamut.is_some() {
             return None;
         }
-        let on = crate::screen::offscreen().ok()?;
+        let on = crate::card::offscreen().ok()?;
         if self
             .meter
             .as_ref()
@@ -815,7 +786,7 @@ impl OnGpu {
         let (_, meter) = self
             .meter
             .get_or_insert_with(|| (on.clone(), Default::default()));
-        let gpu = &on.gpu;
+        let gpu = crate::screen::drawing(&on);
         if !meter.takes(gpu, f) {
             return None;
         }
@@ -866,7 +837,7 @@ fn measure(
     }
     let (mut frames, ended) = on_threads(
         threads(),
-        || crate::export::normalize::Relayout::passing(readable),
+        || crate::normalize::Relayout::passing(readable),
         |give| {
             let mut gpu = OnGpu::default();
             while let Some(f) = reader.next_frame()? {
@@ -1156,12 +1127,12 @@ impl Lights {
     }
 }
 
-pub(crate) struct Meter(crate::export::normalize::Relayout, OnGpu);
+pub(crate) struct Meter(crate::normalize::Relayout, OnGpu);
 
 impl Meter {
     pub(crate) fn new() -> Self {
         Self(
-            crate::export::normalize::Relayout::passing(readable),
+            crate::normalize::Relayout::passing(readable),
             OnGpu::default(),
         )
     }
@@ -1178,7 +1149,7 @@ impl Meter {
         let f = if crate::hw::on_gpu(f) {
             crate::hw::to_read(f)?
         } else {
-            crate::export::video::frame_ref(f)?
+            crate::buffers::frame_ref(f)?
         };
         measure_spread_with(&f, &mut self.0)
     }
@@ -1238,7 +1209,7 @@ mod tests {
     #[test]
     fn a_4_2_2_picture_is_measured_in_p010() {
         let prores = frame::Video::new(format::Pixel::YUV422P10LE, 64, 64);
-        let mut relayout = crate::export::normalize::Relayout::passing(readable);
+        let mut relayout = crate::normalize::Relayout::passing(readable);
         let measured = relayout
             .run(&prores, crate::decode::Reading::Stream)
             .unwrap();

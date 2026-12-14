@@ -7,6 +7,7 @@ use vidcut_project::export::{
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, encoder, ffi, format, frame};
+use crate::gpus::EncoderStatus;
 
 #[derive(Debug, Clone)]
 pub struct VideoEncoder {
@@ -195,18 +196,6 @@ pub struct AudioEncoder {
     pub rate: u32,
     pub channels: u16,
     pub bitrate: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EncoderStatus {
-    pub encoder: String,
-    pub kind: EncoderChoice,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
-    pub pixel: String,
-    pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1393,7 +1382,7 @@ fn test_encode(enc: &VideoEncoder) -> Result<()> {
         sw.set_pts(Some(i));
         let f = match &vaapi {
             Some(v) => v.upload(&sw)?,
-            None => crate::export::video::frame_ref(&sw)?,
+            None => crate::buffers::frame_ref(&sw)?,
         };
         encoder.send_frame(&f).ctx(|| format!("{name}: encoding"))?;
         let mut p = ffmpeg::Packet::empty();
@@ -1410,27 +1399,6 @@ fn test_encode(enc: &VideoEncoder) -> Result<()> {
         return Err(Error::Invalid(format!("{name} produced no output")));
     }
     Ok(())
-}
-
-pub fn render_nodes() -> Vec<(String, String)> {
-    let mut nodes: Vec<(String, String)> = std::fs::read_dir("/sys/class/drm")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
-        .map(|e| {
-            let driver = std::fs::read_link(e.path().join("device/driver"))
-                .ok()
-                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .unwrap_or_default();
-            (
-                format!("/dev/dri/{}", e.file_name().to_string_lossy()),
-                driver,
-            )
-        })
-        .collect();
-    nodes.sort();
-    nodes
 }
 
 pub struct Probe {

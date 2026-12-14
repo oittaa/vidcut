@@ -179,7 +179,7 @@ fn measure_one(
 }
 
 fn print_banner() {
-    let on = vidcut_av::screen::offscreen().unwrap_or_else(|e| {
+    let on = vidcut_av::card::offscreen().unwrap_or_else(|e| {
         eprintln!("no offscreen GPU: {e}");
         std::process::exit(1);
     });

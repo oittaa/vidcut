@@ -1,11 +1,24 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use vidcut_project::export::EncoderChoice;
 
 pub const NVIDIA: u32 = 0x10de;
 pub const AMD: u32 = 0x1002;
 pub const INTEL: u32 = 0x8086;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EncoderStatus {
+    pub encoder: String,
+    pub kind: EncoderChoice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    pub pixel: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Gpu {
@@ -161,7 +174,7 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn ran(&self, status: &crate::export::encode::EncoderStatus) -> bool {
+    pub(crate) fn ran(&self, status: &EncoderStatus) -> bool {
         use vidcut_project::export::EncoderChoice as E;
         let Some(on) = status.device.as_deref() else {
             return status.kind == E::VideoToolbox;
@@ -332,7 +345,7 @@ fn listed() -> Vec<Gpu> {
     let names = pci_names();
     let memory = vulkan_memory();
     let mut gpus = Vec::new();
-    for (node, _driver) in crate::export::encode::render_nodes() {
+    for (node, _driver) in render_nodes() {
         let name = node.trim_start_matches("/dev/dri/");
         let dev = Path::new("/sys/class/drm").join(name).join("device");
         let hex = |file: &str| {
@@ -518,6 +531,47 @@ fn pci_device((bus, device, function): Slot) -> Option<u32> {
 #[cfg(not(target_os = "linux"))]
 fn pci_device(_slot: Slot) -> Option<u32> {
     None
+}
+
+pub fn render_nodes() -> Vec<(String, String)> {
+    let mut nodes: Vec<(String, String)> = std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .map(|e| {
+            let driver = std::fs::read_link(e.path().join("device/driver"))
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            (
+                format!("/dev/dri/{}", e.file_name().to_string_lossy()),
+                driver,
+            )
+        })
+        .collect();
+    nodes.sort();
+    nodes
+}
+
+static VIEWER_GPU: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_viewer_gpu(adapter: String) {
+    *VIEWER_GPU.lock().unwrap_or_else(PoisonError::into_inner) = Some(adapter);
+}
+
+pub(crate) fn viewer_on(adapter: &str) -> bool {
+    VIEWER_GPU
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_deref()
+        == Some(adapter)
+}
+
+pub(crate) fn on_viewers_gpu(gpu: Option<&Gpu>) -> bool {
+    let viewer = VIEWER_GPU.lock().unwrap_or_else(PoisonError::into_inner);
+    gpu.zip(viewer.as_deref())
+        .is_some_and(|(gpu, viewer)| gpu.is_adapter(viewer))
 }
 
 #[cfg(test)]

@@ -1,10 +1,8 @@
 mod ahead;
 pub mod audio;
 pub mod bypass;
-pub mod control;
 pub mod encode;
-pub(crate) mod make;
-pub(crate) mod normalize;
+pub mod loudness;
 pub(crate) mod openexr;
 pub mod renderer;
 pub mod still;
@@ -34,11 +32,13 @@ use vidcut_project::temp::Temp;
 use vidcut_project::time::Rational;
 
 use crate::burn::FontSet;
+use crate::cancel::is_cancelled;
+use crate::control::RenderControl;
 use crate::decode::ffmpeg_rate;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, Rescale, encoder, ffi, format, frame};
+use crate::sound::DECLICK_MS;
 use audio::AudioMix;
-pub use control::RenderControl;
 use encode::{AudioEncoder, Availability, Upload};
 use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
 use video::{Sizes, VideoFrames};
@@ -510,12 +510,6 @@ fn track_loudness(
     })
 }
 
-pub fn is_cancelled(e: &Error) -> bool {
-    matches!(e, Error::Invalid(m) if m == CANCELLED)
-}
-
-pub(crate) const CANCELLED: &str = "export cancelled";
-
 pub(crate) fn gpu_pixel(enc: &encode::VideoEncoder) -> format::Pixel {
     if enc.pixel == format::Pixel::P010LE {
         format::Pixel::P010LE
@@ -736,7 +730,7 @@ pub fn run_controlled(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Ran> {
     crate::init();
-    crate::screen::retry_lost();
+    crate::card::retry_lost();
     validate(settings).map_err(|e| Error::Invalid(e.message))?;
     for m in more {
         validate(&m.settings).map_err(|e| Error::Invalid(e.message))?;
@@ -1232,8 +1226,6 @@ fn first_run(
     }
 }
 
-pub const DECLICK_MS: u32 = 3;
-
 pub(crate) fn write_packet(
     octx: &mut format::context::Output,
     packet: &ffmpeg::Packet,
@@ -1701,7 +1693,7 @@ impl AudioOut {
         use format::sample::Type::{Packed, Planar};
         let ch = usize::from(self.spec.channels);
         let n = samples.len() / ch;
-        let layout = audio::channel_layout(self.spec.channels);
+        let layout = crate::sound::channel_layout(self.spec.channels);
         let mut f = frame::Audio::new(self.spec.sample, n, layout);
         f.set_rate(self.spec.rate);
         match self.spec.sample {
@@ -2218,7 +2210,7 @@ fn encode(
             mix.skip_lead(plan)?;
             let any_normalized = tracks.iter().any(|t| t.2);
             let measured = match a.loudness.filter(|_| any_normalized) {
-                Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(control))?,
+                Some(_) => loudness::tracks_loudness(plan, &heard, declick, Some(control))?,
                 None => Vec::new(),
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
@@ -2638,7 +2630,7 @@ fn open_audio(
         .audio()
         .ctx(|| format!("creating {}", spec.name))?;
     ctx.set_rate(spec.rate as i32);
-    ctx.set_channel_layout(audio::channel_layout(spec.channels));
+    ctx.set_channel_layout(crate::sound::channel_layout(spec.channels));
     ctx.set_format(spec.sample);
     ctx.set_time_base(ffmpeg::Rational(1, spec.rate as i32));
     if let Some(b) = spec.bitrate {
@@ -3329,7 +3321,7 @@ mod tests {
         let mut kept = pq_rgb(0.75);
         crate::dovi::synthesize(
             &mut kept,
-            crate::light::FrameLight {
+            crate::hdr::FrameLight {
                 min: 0.005,
                 max: 1000.0,
                 average_pq: 0.5,

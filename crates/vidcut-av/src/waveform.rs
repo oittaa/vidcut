@@ -3,8 +3,8 @@ use std::path::Path;
 
 use crate::decode::decode_stream;
 use crate::error::{Context, Error, Result};
-use crate::export::audio::{Resampler, discard_others, frame_channels};
 use crate::ffmpeg::{codec, frame, media};
+use crate::sound::{Resampler, discard_others, frame_channels};
 use vidcut_plan::render::Heard;
 use vidcut_project::waveform::{Bucket, Waveform};
 

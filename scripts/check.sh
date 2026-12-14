@@ -203,6 +203,41 @@ if [[ -n "$dep_err" ]]; then
   exit 1
 fi
 
+step "parts of the video block"
+# Reading files uses none of the other parts, AI and drawing use reading files,
+# playback and export use all. lib.rs belongs to reading files.
+part_err=$(
+  LC_ALL=C awk '
+    BEGIN {
+      list("reading", "error cancel control progress pool first turns barcode beep testdata sound sound_header npy parts buffers copies gpus cuda hw card memory color hdr dovi decode media_tags probe fixture route metal surface frame_processor waveform analysis compute")
+      list("AI", "models weights upscale interpolate subjects salience transcribe speech_api voices isolate denoise smart_switch vittrack")
+      list("drawing", "screen burn make normalize lens thumbs auto_color codes light")
+      list("playback", "player export proxy render_cache plugins reverb stretch hdr_check mask tracking stabilize")
+    }
+    function list(part, names,   i, n, name) {
+      n = split(names, name, " ")
+      for (i = 1; i <= n; i++) of[name[i]] = part
+    }
+    FNR == 1 {
+      split(FILENAME, path, "/"); module = path[4]; sub(/[.]rs$/, "", module)
+      part = module == "lib" ? "reading" : of[module]
+      if (!part) printf "%s: give the module %s a part in scripts/check.sh\n", FILENAME, module
+    }
+    part != "playback" {
+      rest = $0
+      while (match(rest, /crate::[a-z0-9_]+/)) {
+        used = substr(rest, RSTART + 7, RLENGTH - 7); rest = substr(rest, RSTART + RLENGTH)
+        if (used in of && of[used] != "reading" && of[used] != part)
+          printf "%s:%d: %s (%s) must not use %s (%s)\n", FILENAME, FNR, module, part, used, of[used]
+      }
+    }' $(grep '^crates/vidcut-av/src/' "$tmp_check/rs_files")
+)
+if [[ -n "$part_err" ]]; then
+  echo "a part of the video block uses a part that it must not use:" >&2
+  printf '%s\n' "$part_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "no giant command lists"
 # Each area of the commands has its own file.
 long_list=$(

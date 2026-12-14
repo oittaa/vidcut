@@ -140,7 +140,7 @@ pub fn render(
             "x": x, "y": y, "width": w, "height": h,
         }));
     }
-    let png = vidcut_av::export::still::png_rgba(cw as u32, ch as u32, &canvas)
+    let png = vidcut_av::buffers::png_rgba(cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
     vidcut_project::temp::write(out, &png)
         .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
@@ -203,7 +203,7 @@ fn pictures(
 }
 
 fn from_av(e: vidcut_av::error::Error) -> Error {
-    if vidcut_av::export::is_cancelled(&e) {
+    if vidcut_av::cancel::is_cancelled(&e) {
         Error::new(ErrorCode::Cancelled, "cancelled")
     } else {
         crate::export::av_error(&e, ErrorCode::Export, String::new())

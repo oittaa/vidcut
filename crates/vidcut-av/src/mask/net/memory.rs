@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use super::super::kernels::{self, Heads, Remembered, Rows};
 use super::{Attn, DIM, EMBED, Load, MAP, Net, Norm, TRUNK_EPS, flat_half, write_view};
+use crate::compute::kernels::{self, Heads, Remembered, Rows};
 use crate::compute::ops::{self, Act, Conv, Ops, Res, Shape, View, tensor, tensor_half};
 use crate::compute::{Gpu, bytes};
 use crate::error::Result;

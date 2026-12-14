@@ -9,10 +9,10 @@ use super::kernels::{
 };
 use super::model::{Block, Linear, MemBlock, Model, Wino};
 use super::{DIM, FFN, resize};
+use crate::card::held::Held;
 use crate::compute::{Gpu, floats};
 use crate::compute::{bytes, words};
 use crate::error::{Error, Result};
-use crate::screen::held::Held;
 
 const RING: u64 = 20;
 const SLAB: u32 = 16384;
@@ -152,7 +152,7 @@ pub(super) struct Stream {
     upload: Option<wgpu::SubmissionIndex>,
     staging: Option<(wgpu::Buffer, wgpu::Buffer)>,
     pending_read: Option<PendingRead>,
-    lent: Option<crate::player::LentMemory>,
+    lent: Option<crate::memory::LentMemory>,
     fed: u64,
     chunk: u64,
     dump: Option<PathBuf>,
@@ -487,7 +487,7 @@ pub(super) fn chunk_work(g: &Geometry) -> u64 {
         + 12 * 256 * 4
         + 2 * 12 * 4 * 4;
     let wm = u64::from(g.wm);
-    let out_frame = u64::from(g.w) * u64::from(g.h) * crate::screen::held::RGBAF32 as u64;
+    let out_frame = u64::from(g.w) * u64::from(g.h) * crate::card::held::RGBAF32 as u64;
     let bands = u64::from(BAND + 4) * wm * 128 * 2
         + u64::from(BAND + 2) * wm * 128 * 2
         + u64::from(g.w) * u64::from(g.h) * (12 + 2 * 12);
@@ -532,7 +532,7 @@ fn max_buffer_bytes(g: &Geometry) -> u64 {
     let x = u64::from(g.t) * DIM as u64 * 4;
     let kv_buf = u64::from(GLOBAL_KEEP) * window(g);
     let probs = rows * stride() * 4;
-    let out_frame = u64::from(g.w) * u64::from(g.h) * crate::screen::held::RGBAF32 as u64;
+    let out_frame = u64::from(g.w) * u64::from(g.h) * crate::card::held::RGBAF32 as u64;
     let mut largest = frames.max(x).max(kv_buf).max(probs).max(out_frame);
     let stages = [
         (g.w8, g.h8, 784u64, 512u64),
@@ -559,7 +559,7 @@ pub(super) struct Plan {
 }
 
 fn in_ram(host: u64, g: &Geometry) -> Result<()> {
-    let ram = crate::player::system_memory().map_or(0, |b| b as u64);
+    let ram = crate::memory::system_memory().map_or(0, |b| b as u64);
     if host > ram / 2 {
         return Err(Error::Invalid(format!(
             "the AI Slow upscaler needs about {} GB of main memory at {}x{} for what does not fit on the GPU, and this computer has {} GB",
@@ -651,7 +651,7 @@ pub(super) fn plan(gpu: &Gpu, g: &Geometry) -> Result<Plan> {
             gigabytes(max_buf)
         )));
     }
-    let room = gpu.listed.as_ref().and_then(crate::player::room_on);
+    let room = gpu.listed.as_ref().and_then(crate::memory::room_on);
     let planned = plan_for_room(g, room)?;
     let host: u64 = (0..super::LAYERS)
         .filter(|&i| !planned.resident[i])
@@ -784,7 +784,7 @@ impl Stream {
             .map(|c| 2 * u64::from(c.keep) * size)
             .sum();
         self.lent = None;
-        self.lent = (host > 0).then(|| crate::player::lend_memory(host));
+        self.lent = (host > 0).then(|| crate::memory::lend_memory(host));
     }
 
     fn fit(&mut self, gpu: &Gpu) -> Result<()> {
@@ -796,7 +796,7 @@ impl Stream {
             return Ok(());
         }
         gpu.wait()?;
-        while let Some(room) = crate::player::room_on(on) {
+        while let Some(room) = crate::memory::room_on(on) {
             let need = chunk_work(&g);
             if need <= room {
                 break;
@@ -881,7 +881,7 @@ impl Stream {
         src: &wgpu::Buffer,
     ) -> Result<Vec<Held>> {
         let g = self.g;
-        if src.size() < u64::from(g.sw * g.sh) * crate::screen::held::RGBAF32 as u64 {
+        if src.size() < u64::from(g.sw * g.sh) * crate::card::held::RGBAF32 as u64 {
             return Err(Error::Invalid(format!(
                 "the AI Slow upscaler got a picture of {} bytes for {}x{}",
                 src.size(),
@@ -1803,7 +1803,7 @@ impl Stream {
                         )
                     });
                     self.last(gpu, model, &ct1, (&t1, &t2, &picture), &mut e);
-                    let out_bytes = (g.w * g.h) as usize * crate::screen::held::RGBAF32;
+                    let out_bytes = (g.w * g.h) as usize * crate::card::held::RGBAF32;
                     let out = gpu.buffer(out_bytes);
                     let pictures = crate::upscale::fix::Pictures::Packed {
                         frames: &self.frames,
@@ -1818,7 +1818,7 @@ impl Stream {
                     });
                     e.submit();
                     if let Some(dir) = self.dump.as_ref() {
-                        let rgb = crate::screen::held::eight_floats(&gpu.read(
+                        let rgb = crate::card::held::eight_floats(&gpu.read(
                             &out,
                             0,
                             out_bytes as u64,

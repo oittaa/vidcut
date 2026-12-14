@@ -12,11 +12,12 @@ use vidcut_project::threads::Work;
 use super::{Cells, SyncSound};
 use crate::live::Presented;
 use crate::live::stats;
+use vidcut_av::card::Gate;
 use vidcut_av::export::renderer::Finish;
 use vidcut_av::hw::GpuPictures;
 use vidcut_av::player::Player;
 use vidcut_av::screen::{
-    self, Gate, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
+    self, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
 };
 use vidcut_commands::ViewerBackground;
 use vidcut_plan::render::{Placed, VideoPiece};
@@ -103,9 +104,9 @@ impl Viewer {
             let wake = wake.clone();
             Arc::new(Gate::new(move || wake()))
         };
-        let gpu_pictures = screen::gpu_pictures(&card.device);
+        let gpu_pictures = vidcut_av::card::gpu_pictures(&card.device);
         let info = &card.adapter;
-        vidcut_av::player::set_viewer_gpu(vidcut_av::gpus::adapter_id(
+        vidcut_av::gpus::set_viewer_gpu(vidcut_av::gpus::adapter_id(
             info.vendor,
             info.device,
             &info.device_pci_bus_id,
@@ -367,7 +368,7 @@ impl WipeStills {
                 self.loading = Some(key.clone());
                 let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
                 let started = vidcut_project::threads::spawn("vidcut-wipe", Work::Job, move || {
-                    let decoded = vidcut_av::export::still::exr_floats(&path).ok();
+                    let decoded = vidcut_av::decode::exr_floats(&path).ok();
                     let _ = sender.send((key, decoded));
                     wake.change(|_| {});
                 });
@@ -706,7 +707,7 @@ fn composite_viewer_background(image: &mut Image, bg: ViewerBackground) {
     }
 }
 
-fn how(shown: &vidcut_av::player::Shown, screen: &Screen) -> &'static str {
+fn how(shown: &vidcut_av::screen::Shown, screen: &Screen) -> &'static str {
     let p = &shown.picture;
     match (p.gpu(), p.held()) {
         (None, false) => "uploaded",
@@ -726,7 +727,7 @@ fn backend_name(backend: wgpu::Backend) -> String {
     }
 }
 
-fn drew(shown: Option<&vidcut_av::player::Shown>, screen: &Screen) -> String {
+fn drew(shown: Option<&vidcut_av::screen::Shown>, screen: &Screen) -> String {
     let Some(s) = shown else {
         return "nothing".into();
     };

@@ -1,10 +1,15 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use super::normalize::Relayout;
+use vidcut_project::model::{AlphaMode, TimelineSpace};
+
+use crate::card::Offscreen;
 use crate::decode::Reading;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ffmpeg::{format, frame};
+use crate::normalize::Relayout;
 use crate::route::{Facts, Route, Went, plan};
+use crate::screen::{Lut, Picture, Sampling, Screen, Sink, drawing};
 
 pub(crate) struct Fitting {
     pub(crate) route: Option<Route>,
@@ -106,7 +111,7 @@ impl Maker {
     }
 
     fn keeps(&self, frame: &frame::Video) -> bool {
-        let layout = crate::player::Layout::of(crate::hw::sw_format(frame));
+        let layout = crate::card::Layout::of(crate::hw::sw_format(frame));
         crate::hw::Kind::of_frame(frame).is_some_and(|k| self.keep.contains(&(k, layout)))
     }
 
@@ -148,15 +153,15 @@ impl Maker {
         if stage.reading.replace(reading).is_some_and(|r| r != reading) {
             stage.relayout = Relayout::new();
         }
-        if crate::screen::held::of(frame).is_some() {
+        if crate::card::held::of(frame).is_some() {
             let mut made = if self.holds {
                 fitting.took(Route::Kept, path);
-                crate::export::video::frame_ref(frame)?
-            } else if let Some(shared) = crate::screen::held::shared(frame) {
+                crate::buffers::frame_ref(frame)?
+            } else if let Some(shared) = crate::card::held::shared(frame) {
                 fitting.took(Route::Kept, path);
                 shared
             } else {
-                let down = crate::screen::held::in_memory(frame)?;
+                let down = crate::card::held::in_memory(frame)?;
                 fitting.took(Route::Whole, path);
                 crate::buffers::owned(&stage.relayout.run(&down, reading)?)?
             };
@@ -178,7 +183,7 @@ impl Maker {
                         && crate::hw::Kind::of_frame(frame) == Some(crate::hw::Kind::Nvdec) =>
                 {
                     crate::cuda::share::wait_for(frame)?;
-                    break crate::export::video::frame_ref(frame)?;
+                    break crate::buffers::frame_ref(frame)?;
                 }
                 Route::Kept => match crate::hw::Keeper::keep(&mut stage.keeper, frame) {
                     Ok(kept) => break kept,
@@ -201,5 +206,64 @@ impl Maker {
         }
         fitting.took(route, path);
         Ok(picture)
+    }
+}
+
+pub(crate) struct Single {
+    pub(crate) on: Arc<Offscreen>,
+    pub(crate) screen: Screen,
+    maker: Maker,
+    fitting: Fitting,
+}
+
+impl Single {
+    pub(crate) fn new(reading: Reading) -> Result<Self> {
+        let on = crate::card::offscreen().map_err(Error::Invalid)?;
+        let keeps = on.card.gpu_pictures();
+        let maker = Maker::new((2, 2, format::Pixel::YUV420P), keeps, reading)
+            .holding()
+            .drawing();
+        Ok(Self {
+            on,
+            screen: Screen::for_export(),
+            maker,
+            fitting: Fitting::none(),
+        })
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        frame: &frame::Video,
+        rotation: u16,
+        size: (u32, u32),
+        pixel: format::Pixel,
+        path: &Path,
+        (alpha, lut): (AlphaMode, Option<&Lut>),
+    ) -> Result<frame::Video> {
+        let made = self.make(frame, path)?;
+        let picture = Picture::new(made, rotation, None, None)
+            .with_sampling(Sampling::Rounded)
+            .with_alpha_mode(alpha)
+            .with_lut(lut.cloned());
+        let sdr = TimelineSpace::Sdr;
+        let gpu = drawing(&self.on);
+        let (layers, (w, h)) = ((&[][..], &[][..], sdr), size);
+        self.screen
+            .draw_pending(gpu, Some(&Arc::new(picture)), &[], layers, w, h);
+        let out = self.screen.encoded(gpu, pixel, (sdr, sdr), Sink::Memory);
+        self.screen.flush_pending(gpu);
+        out
+    }
+
+    pub(crate) fn make(&mut self, frame: &frame::Video, path: &Path) -> Result<frame::Video> {
+        self.maker.make(&mut self.fitting, frame, path)
+    }
+
+    pub(crate) fn on_offscreen(&self) -> bool {
+        crate::card::offscreen().is_ok_and(|o| Arc::ptr_eq(&self.on, &o))
+    }
+
+    pub(crate) fn small_luma(&self, picture: &frame::Video) -> Result<Vec<u8>> {
+        crate::card::held::small_luma(drawing(&self.on), picture, crate::analysis::MEASURE)
     }
 }

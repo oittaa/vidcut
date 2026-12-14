@@ -3,44 +3,44 @@ use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::player::Layout;
+use super::Layout;
 #[cfg(windows)]
-use crate::player::Picture;
+use super::Pixels;
 
-use super::gpu::Can;
+use super::Can;
 #[cfg(any(target_os = "linux", windows))]
-use super::gpu::Gpu;
+use super::Card;
 #[cfg(windows)]
-use super::gpu::MAX_SHARED;
+use super::MAX_SHARED;
 #[cfg(any(target_os = "linux", windows))]
 use super::vulkan;
 
 #[cfg(windows)]
-pub(super) struct D3d11Shared {
-    pub(super) texture: crate::hw::d3d11::Shared,
-    pub(super) image: ash::vk::Image,
-    pub(super) y: wgpu::TextureView,
-    pub(super) uv: wgpu::TextureView,
-    pub(super) size: (u32, u32),
-    pub(super) busy: Arc<AtomicBool>,
-    pub(super) holds: std::sync::Weak<Picture>,
+pub(crate) struct D3d11Shared {
+    pub(crate) texture: crate::hw::d3d11::Shared,
+    pub(crate) image: ash::vk::Image,
+    pub(crate) y: wgpu::TextureView,
+    pub(crate) uv: wgpu::TextureView,
+    pub(crate) size: (u32, u32),
+    pub(crate) busy: Arc<AtomicBool>,
+    pub(crate) holds: std::sync::Weak<Pixels>,
 }
 
 #[cfg(windows)]
-pub(super) type D3d11Pool = vidcut_project::lru::Uncapped<ash::vk::Image, D3d11Shared>;
+pub(crate) type D3d11Pool = vidcut_project::lru::Uncapped<ash::vk::Image, D3d11Shared>;
 
 #[cfg(windows)]
-pub(super) type D3d11Formats = (
+pub(crate) type D3d11Formats = (
     wgpu::TextureFormat,
     wgpu::TextureFormat,
     wgpu::TextureFormat,
 );
 
 #[cfg(windows)]
-pub(super) fn d3d11_shared_for(
-    gpu: &Gpu,
+pub(crate) fn d3d11_shared_for(
+    gpu: &Card,
     pool: &mut D3d11Pool,
-    picture: &Arc<Picture>,
+    picture: &Arc<Pixels>,
     formats: D3d11Formats,
 ) -> Result<(ash::vk::Image, bool), String> {
     let frame = picture.frame();
@@ -93,7 +93,7 @@ pub(super) fn d3d11_shared_for(
 
 #[cfg(windows)]
 fn share_d3d11(
-    gpu: &Gpu,
+    gpu: &Card,
     frame: &crate::ffmpeg::frame::Video,
     (format, one, two): D3d11Formats,
 ) -> Result<D3d11Shared, String> {
@@ -206,7 +206,7 @@ fn share_d3d11(
     })
 }
 
-pub(super) fn nvdec_bytes(can: &Can, layout: Layout) -> Result<u64, String> {
+pub(crate) fn nvdec_bytes(can: &Can, layout: Layout) -> Result<u64, String> {
     match layout {
         Layout::Nv12 => Ok(1),
         Layout::P010 | Layout::P210 if can.wide => Ok(2),
@@ -226,7 +226,7 @@ pub(super) fn nvdec_bytes(can: &Can, layout: Layout) -> Result<u64, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn vaapi_formats(
+pub(crate) fn vaapi_formats(
     can: &Can,
     layout: Layout,
 ) -> Result<(wgpu::TextureFormat, wgpu::TextureFormat), String> {
@@ -255,7 +255,7 @@ pub(super) fn vaapi_formats(
 }
 
 #[cfg(windows)]
-pub(super) fn d3d11_formats(
+pub(crate) fn d3d11_formats(
     can: &Can,
     layout: Layout,
 ) -> Result<
@@ -296,7 +296,7 @@ pub(super) fn d3d11_formats(
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn videotoolbox_formats(
+pub(crate) fn videotoolbox_formats(
     can: &Can,
     layout: Layout,
 ) -> Result<&'static [(objc2_metal::MTLPixelFormat, wgpu::TextureFormat)], String> {
@@ -329,7 +329,7 @@ pub(super) fn videotoolbox_formats(
     }
 }
 
-pub(super) fn vulkan_layout(can: &Can, layout: Layout) -> Result<(), String> {
+pub(crate) fn vulkan_layout(can: &Can, layout: Layout) -> Result<(), String> {
     match layout {
         Layout::Yuv420p10 | Layout::Yuv422p10 | Layout::Yuv444p12 if can.wide => Ok(()),
         Layout::Yuv420p10 | Layout::Yuv422p10 | Layout::Yuv444p12 => {
@@ -352,7 +352,7 @@ pub(super) fn vulkan_layout(can: &Can, layout: Layout) -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub(super) unsafe fn wrap_vulkan_plane(
+pub(crate) unsafe fn wrap_vulkan_plane(
     device: &wgpu::Device,
     raw: <wgpu::hal::api::Vulkan as wgpu::hal::Api>::Texture,
     label: Option<&str>,
@@ -379,8 +379,8 @@ pub(super) unsafe fn wrap_vulkan_plane(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub(super) fn import_vulkan_frame(
-    gpu: &Gpu,
+pub(crate) fn import_vulkan_frame(
+    gpu: &Card,
     frame: &crate::ffmpeg::frame::Video,
 ) -> Result<vulkan::Import, String> {
     use wgpu::hal::api::Vulkan;
@@ -453,7 +453,7 @@ pub(super) fn import_vulkan_frame(
     })
 }
 
-pub(super) fn write_plane(
+pub(crate) fn write_plane(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     data: &[u8],

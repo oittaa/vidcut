@@ -4,10 +4,10 @@ use vidcut_plan::render::{Placed, Run, ShownTitle};
 use vidcut_project::generators::in_timeline;
 use vidcut_project::model::{Picture, TimelineSpace, Title, TitleLine, TitlePart};
 
-use super::frame::TitlePicture;
 use super::store::{self, TitleKey, TitlePictures};
 use crate::burn::FontSet;
 use crate::ffmpeg::{format, frame};
+use crate::screen::TitlePicture;
 
 pub(crate) type Key = (Title, (u32, u32), u32, u64);
 
@@ -280,7 +280,7 @@ pub(crate) fn frame(
             }
         }
     }
-    crate::screen::held::tag(&mut f, *colors);
+    crate::card::held::tag(&mut f, *colors);
     (f, [x0, y0])
 }
 

@@ -31,6 +31,40 @@ pub fn fit(w: u32, h: u32, sar: (i32, i32), out_w: u32, out_h: u32) -> (u32, u32
     }
 }
 
+pub fn shown_in(
+    (w, h): (u32, u32),
+    sar: (i32, i32),
+    rotation: u16,
+    (out_w, out_h): (u32, u32),
+) -> (u32, u32) {
+    if rotation % 180 == 90 {
+        let (sw, sh) = fit(h, w, (sar.1, sar.0), out_w, out_h);
+        (sh, sw)
+    } else {
+        fit(w, h, sar, out_w, out_h)
+    }
+}
+
+pub fn enlarges(
+    (w, h): (u32, u32),
+    (n, d): (i32, i32),
+    rotation: u16,
+    (fw, fh): (u32, u32),
+) -> bool {
+    let across = if n > 0 && d > 0 {
+        f64::from(n) / f64::from(d)
+    } else {
+        1.0
+    };
+    let (sw, sh) = (f64::from(w) * across, f64::from(h));
+    let (sw, sh) = if rotation % 180 == 90 {
+        (sh, sw)
+    } else {
+        (sw, sh)
+    };
+    f64::from(fw) > sw + 0.5 || f64::from(fh) > sh + 0.5
+}
+
 pub fn upright_fit(
     (w, h): (u32, u32),
     sar: (i32, i32),

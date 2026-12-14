@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use super::{offscreen_test_lock, placed_with_grade, read_rgba};
+use crate::card::offscreen;
+use crate::screen::drawing;
 
 fn planar_rgba_frame(
     w: u32,
@@ -11,7 +13,7 @@ fn planar_rgba_frame(
     use vidcut_project::model::TimelineSpace;
 
     let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
-    crate::screen::held::tag(&mut f, TimelineSpace::Sdr);
+    crate::card::held::tag(&mut f, TimelineSpace::Sdr);
     for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
         let stride = f.stride(plane);
         let data = f.data_mut(plane);
@@ -37,7 +39,7 @@ fn render_export_filter(
     use vidcut_project::model::{AlphaMode, TimelineSpace};
 
     let pic = Arc::new(
-        crate::player::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
+        crate::screen::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
     );
     let mut screen = super::super::Screen::for_export();
     screen.keep_alpha(true);
@@ -67,7 +69,7 @@ fn gpu_sizing_filter_input_sizing_homography_and_order() {
     use vidcut_project::model::{InputSizing, ResizeFilter, Sizing};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let uv = |w: u32, h: u32| {
         planar_rgba_frame(w, h, move |x, y| {
             [
@@ -85,7 +87,7 @@ fn gpu_sizing_filter_input_sizing_homography_and_order() {
             keys: Vec::new(),
         });
         let out = render_export_filter(
-            &on.gpu,
+            drawing(&on),
             uv(160, 90),
             item,
             ResizeFilter::Bilinear,
@@ -139,7 +141,7 @@ fn gpu_sizing_filter_step_overshoot_across_all_ten_modes() {
     use vidcut_project::model::{ClipResizeFilter, ResizeFilter as F};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let step = || {
         planar_rgba_frame(32, 8, |x, _| {
             let v = if x < 16 { 0.0 } else { 1.0 };
@@ -187,7 +189,13 @@ fn gpu_sizing_filter_step_overshoot_across_all_ten_modes() {
         (F::NearestNeighbor, 1.0, [0.0, 0.0, 1.0, 1.0]),
     ];
     for (filter, want_peak, want_mid) in cases {
-        let out = render_export_filter(&on.gpu, step(), placed_with_grade(None), filter, (128, 32));
+        let out = render_export_filter(
+            drawing(&on),
+            step(),
+            placed_with_grade(None),
+            filter,
+            (128, 32),
+        );
         let row: Vec<f32> = (0..128).map(|x| read_rgba(&out, x, 16)[0]).collect();
         let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         assert!(
@@ -205,7 +213,7 @@ fn gpu_sizing_filter_step_overshoot_across_all_ten_modes() {
     }
     let mut clip_override = placed_with_grade(None);
     clip_override.picture.resize_filter = ClipResizeFilter::NearestNeighbor;
-    let out = render_export_filter(&on.gpu, step(), clip_override, F::Sharper, (128, 32));
+    let out = render_export_filter(drawing(&on), step(), clip_override, F::Sharper, (128, 32));
     for (i, want) in [0.0f32, 0.0, 1.0, 1.0].into_iter().enumerate() {
         assert!((read_rgba(&out, 62 + i, 16)[0] - want).abs() < 1e-4);
     }
@@ -217,7 +225,7 @@ fn gpu_sizing_filter_downscale_impulse_weights() {
     use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let impulse = || {
         planar_rgba_frame(32, 8, |x, _| {
             let v = if x == 16 { 1.0 } else { 0.0 };
@@ -229,8 +237,13 @@ fn gpu_sizing_filter_downscale_impulse_weights() {
         (F::Bilinear, 0.375, 0.125),
         (F::Sharper, 0.445_115, 0.137_187),
     ] {
-        let out =
-            render_export_filter(&on.gpu, impulse(), placed_with_grade(None), filter, (16, 4));
+        let out = render_export_filter(
+            drawing(&on),
+            impulse(),
+            placed_with_grade(None),
+            filter,
+            (16, 4),
+        );
         let g8 = read_rgba(&out, 8, 2)[0];
         let g7 = read_rgba(&out, 7, 2)[0];
         assert!(
@@ -250,7 +263,7 @@ fn gpu_sizing_filter_rotated_inline_kernels() {
     use vidcut_project::model::ResizeFilter as F;
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let step_sq = || {
         planar_rgba_frame(32, 32, |x, _| {
             let v = if x < 16 { 0.0 } else { 1.0 };
@@ -260,7 +273,7 @@ fn gpu_sizing_filter_rotated_inline_kernels() {
     let rot_row = |filter: F| -> Vec<f32> {
         let mut item = placed_with_grade(None);
         item.picture.rotation = Some(15.0);
-        let out = render_export_filter(&on.gpu, step_sq(), item, filter, (128, 128));
+        let out = render_export_filter(drawing(&on), step_sq(), item, filter, (128, 128));
         (32..96).map(|x| read_rgba(&out, x, 64)[0]).collect()
     };
     let box_row = rot_row(F::Box);
@@ -285,7 +298,7 @@ fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
     use vidcut_project::model::{AlphaMode, ResizeFilter as F, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let step_128 = || {
         planar_rgba_frame(128, 128, |x, _| {
             let v = if x < 64 { 0.0 } else { 1.0 };
@@ -294,7 +307,7 @@ fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
     };
     let run = |filter: F| -> Vec<f32> {
         let pic = Arc::new(
-            crate::player::Picture::new(step_128(), 0, None, None)
+            crate::screen::Picture::new(step_128(), 0, None, None)
                 .with_alpha_mode(AlphaMode::Straight),
         );
         let inner = placed_with_grade(None);
@@ -307,7 +320,7 @@ fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
         screen.premultiply(true);
         screen.set_resize_filter(filter);
         screen.draw(
-            &on.gpu,
+            drawing(&on),
             Some(&pic),
             &[],
             (&[vec![inner, outer]], &[], TimelineSpace::Sdr),
@@ -316,7 +329,7 @@ fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
         );
         let out = screen
             .encoded(
-                &on.gpu,
+                drawing(&on),
                 Pixel::RGBAF32LE,
                 (TimelineSpace::Sdr, TimelineSpace::Sdr),
                 super::super::Sink::Memory,
@@ -468,7 +481,7 @@ fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns(
     use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let mut stretch_x = Level::centered((48, 32), (64, 32));
     stretch_x.back = [1.0 / 64.0, 0.0, 0.0, 0.0, 1.0 / 32.0, 0.0, 0.0, 0.0];
     let mut y_first = Level::centered((32, 64), (64, 32));
@@ -509,9 +522,15 @@ fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns(
     ];
     let mut scratch = super::super::blur::ResampleScratch::default();
     for (src_sz, dst_sz, level, filter) in cases {
-        let src = make_pattern_texture(&on.gpu, src_sz);
-        let (a, b) =
-            render_resample_pair(&on.gpu, &mut scratch, &src, (src_sz, dst_sz), level, filter);
+        let src = make_pattern_texture(drawing(&on), src_sz);
+        let (a, b) = render_resample_pair(
+            drawing(&on),
+            &mut scratch,
+            &src,
+            (src_sz, dst_sz),
+            level,
+            filter,
+        );
         let max_diff = a
             .iter()
             .zip(&b)
@@ -581,15 +600,15 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
     use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let (uw, uh) = (97u32, 55u32);
     let dst_sz = (11u32, 6u32);
     let level = Level::centered((uw, uh), dst_sz);
-    let max_tex = on.gpu.device.limits().max_texture_dimension_2d;
+    let max_tex = on.card.device.limits().max_texture_dimension_2d;
     let mut scratch = super::super::blur::ResampleScratch::default();
     for turns in 0u32..4 {
         let (sw, sh) = if turns % 2 == 1 { (uh, uw) } else { (uw, uh) };
-        let tex = make_mip_texture(&on.gpu, (sw, sh));
+        let tex = make_mip_texture(drawing(&on), (sw, sh));
         let mip0 = tex.create_view(&wgpu::TextureViewDescriptor {
             base_mip_level: 0,
             mip_level_count: Some(1),
@@ -617,14 +636,14 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
                 .collect();
             bytes[33 * 4..34 * 4].copy_from_slice(&turns.to_le_bytes());
             bytes[35 * 4..36 * 4].copy_from_slice(&kernel.to_le_bytes());
-            on.gpu.picture_bind(&bytes, (view, view))
+            drawing(&on).picture_bind(&bytes, (view, view))
         };
-        let mut enc = on.gpu.device.create_command_encoder(&Default::default());
+        let mut enc = on.card.device.create_command_encoder(&Default::default());
         let halve_bind = bind_for(&mip0, 0, [0, 0]);
         {
             let mut pass =
                 super::super::mix::begin(&mut enc, &mip1, Some(wgpu::Color::TRANSPARENT));
-            pass.set_pipeline(&on.gpu.halving);
+            pass.set_pipeline(&drawing(&on).halving);
             halve_bind.set(&mut pass);
             pass.draw(0..3, 0..1);
         }
@@ -639,21 +658,21 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
                 max_tex,
             )
             .expect("odd mip spec");
-            let dst_1d = super::super::blur::Texture::new(&on.gpu, dst_sz);
-            let dst_2d = super::super::blur::Texture::new(&on.gpu, dst_sz);
-            let pre = scratch.resample(&on.gpu, &full_view, &spec, &mut enc);
+            let dst_1d = super::super::blur::Texture::new(drawing(&on), dst_sz);
+            let dst_2d = super::super::blur::Texture::new(drawing(&on), dst_sz);
+            let pre = scratch.resample(drawing(&on), &full_view, &spec, &mut enc);
             let b1 = bind_for(&pre.view, kernel | super::super::PRE_RESAMPLED, spec.origin);
             let b2 = bind_for(&full_view, kernel, [0, 0]);
             for (to, bind) in [(&dst_1d.view, &b1), (&dst_2d.view, &b2)] {
                 let mut pass = super::super::mix::begin(&mut enc, to, Some(wgpu::Color::BLACK));
-                pass.set_pipeline(&on.gpu.wide_drawing.placed);
+                pass.set_pipeline(&drawing(&on).wide_drawing.placed);
                 bind.set(&mut pass);
                 pass.draw(0..3, 0..1);
             }
-            on.gpu.submit([enc.finish()]);
-            enc = on.gpu.device.create_command_encoder(&Default::default());
-            let a = read_wide_texture(&on.gpu, &dst_1d.texture, dst_sz);
-            let b = read_wide_texture(&on.gpu, &dst_2d.texture, dst_sz);
+            drawing(&on).submit([enc.finish()]);
+            enc = on.card.device.create_command_encoder(&Default::default());
+            let a = read_wide_texture(drawing(&on), &dst_1d.texture, dst_sz);
+            let b = read_wide_texture(drawing(&on), &dst_2d.texture, dst_sz);
             let max_diff = a
                 .iter()
                 .zip(&b)
@@ -674,7 +693,7 @@ fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
     use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let mut scratch = super::super::blur::ResampleScratch::default();
     let mut rot90 = Level::centered((64, 16), (16, 16));
     rot90.back = [0.0, 1.0 / 16.0, 0.0, -1.0 / 16.0, 0.0, 1.0, 0.0, 0.0];
@@ -687,9 +706,15 @@ fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
         ((64, 32), (16, 16), rot270, F::Lanczos),
     ];
     for (src_sz, dst_sz, level, filter) in cases {
-        let src = make_pattern_texture(&on.gpu, src_sz);
-        let (a, b) =
-            render_resample_pair(&on.gpu, &mut scratch, &src, (src_sz, dst_sz), level, filter);
+        let src = make_pattern_texture(drawing(&on), src_sz);
+        let (a, b) = render_resample_pair(
+            drawing(&on),
+            &mut scratch,
+            &src,
+            (src_sz, dst_sz),
+            level,
+            filter,
+        );
         let max_diff = a
             .iter()
             .zip(&b)
@@ -697,7 +722,7 @@ fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
             .fold(0.0f32, f32::max);
         assert!(max_diff < 5e-5, "{filter:?} max_diff={max_diff:.2e}");
     }
-    let imp = super::super::blur::Texture::new(&on.gpu, (64, 16));
+    let imp = super::super::blur::Texture::new(drawing(&on), (64, 16));
     let raw: Vec<u8> = (0..16u32)
         .flat_map(|y| {
             (0..64u32).flat_map(move |x| {
@@ -707,7 +732,7 @@ fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
             })
         })
         .collect();
-    on.gpu.queue.write_texture(
+    on.card.queue.write_texture(
         imp.texture.as_image_copy(),
         &raw,
         wgpu::TexelCopyBufferLayout {
@@ -718,7 +743,7 @@ fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
         imp.texture.size(),
     );
     let (out_1d, out_2d) = render_resample_pair(
-        &on.gpu,
+        drawing(&on),
         &mut scratch,
         &imp,
         ((64, 16), (16, 16)),

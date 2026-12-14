@@ -1,13 +1,11 @@
+use crate::card::{Layout, chroma_site, per_chroma, sixteen};
 use crate::color::shader_colors;
-use crate::player::{AlphaUse, Layout, Picture, Sampling};
 use vidcut_plan::place::{Placing, Working};
 use vidcut_project::color_spaces::timeline_matrix;
 use vidcut_project::model::{AlphaMode, Hdr, TimelineSpace};
 use vidcut_project::place::Level;
 
-use super::gpu::Gpu;
-use super::held;
-use super::import::write_plane;
+use super::{AlphaUse, Picture, Sampling};
 
 pub(super) const BICUBIC: u32 = 1;
 
@@ -261,65 +259,6 @@ pub(super) fn lettering_of(
         .collect()
 }
 
-pub(super) fn write_alpha(
-    gpu: &Gpu,
-    texture: &wgpu::Texture,
-    frame: &crate::ffmpeg::frame::Video,
-    (w, h): (u32, u32),
-) {
-    let shift = match Layout::of(frame.format()) {
-        Layout::Gbrp16 => 8,
-        _ => 4,
-    };
-    let (stride, data) = (frame.stride(3), frame.data(3));
-    let row = w as usize;
-    let mut top = Vec::with_capacity(row * h as usize);
-    for y in 0..h as usize {
-        let line = &data[y * stride..y * stride + row * 2];
-        top.extend(
-            line.as_chunks::<2>()
-                .0
-                .iter()
-                .map(|s| (u16::from_le_bytes(*s) >> shift) as u8),
-        );
-    }
-    write_plane(&gpu.queue, texture, &top, row, (w, h), 1);
-}
-
-pub(super) fn sixteen(layout: Layout) -> bool {
-    match layout {
-        Layout::Yuv420p
-        | Layout::Nv12
-        | Layout::Yuv422p
-        | Layout::Rgb
-        | Layout::Rgb48
-        | Layout::Gbrpf16
-        | Layout::Gbrpf32
-        | Layout::Rgbaf32 => false,
-        Layout::P010
-        | Layout::Yuv420p10
-        | Layout::Yuv422p10
-        | Layout::P210
-        | Layout::Yuv444p12
-        | Layout::P416
-        | Layout::Ayuv64
-        | Layout::Gbrp16 => true,
-    }
-}
-
-pub(super) fn same_data(a: &Picture, b: &Picture) -> bool {
-    let (a, b) = (a.frame(), b.frame());
-    match (held::of(a), held::of(b)) {
-        (Some(x), Some(y)) => x.same(y),
-        (None, None) => {
-            a.format() == b.format()
-                && (a.width(), a.height()) == (b.width(), b.height())
-                && (0..a.planes()).all(|i| a.data(i).as_ptr() == b.data(i).as_ptr())
-        }
-        _ => false,
-    }
-}
-
 pub(super) fn packing(layout: Layout) -> u32 {
     match layout {
         Layout::Yuv420p
@@ -332,48 +271,6 @@ pub(super) fn packing(layout: Layout) -> u32 {
         Layout::Rgb | Layout::Rgb48 | Layout::Rgbaf32 => 3,
         Layout::Gbrp16 | Layout::Gbrpf16 | Layout::Gbrpf32 => 4,
     }
-}
-
-pub(super) fn per_chroma(layout: Layout) -> (u32, u32) {
-    match layout {
-        Layout::Yuv420p | Layout::Nv12 | Layout::P010 | Layout::Yuv420p10 => (2, 2),
-        Layout::Yuv422p | Layout::Yuv422p10 | Layout::P210 => (2, 1),
-        Layout::Yuv444p12
-        | Layout::P416
-        | Layout::Ayuv64
-        | Layout::Rgb
-        | Layout::Rgb48
-        | Layout::Rgbaf32
-        | Layout::Gbrp16
-        | Layout::Gbrpf16
-        | Layout::Gbrpf32 => (1, 1),
-    }
-}
-
-pub(crate) fn chroma_site(
-    frame: &crate::ffmpeg::frame::Video,
-    (across, down): (u32, u32),
-) -> [f64; 2] {
-    // SAFETY: a plain field of a live frame.
-    let at = unsafe { (*frame.as_ptr()).chroma_location };
-    let (mut x, mut y) = (0, 0);
-    // SAFETY: two plain out values, which FFmpeg sets only when it knows `at`.
-    if unsafe { crate::ffmpeg::ffi::av_chroma_location_enum_to_pos(&mut x, &mut y, at) } < 0 {
-        return [0.0; 2];
-    }
-    let moved = |per: u32, at: i32| {
-        if per > 1 {
-            0.5 - (0.5 + f64::from(at) / 256.0) / f64::from(per)
-        } else {
-            0.0
-        }
-    };
-    [moved(across, x), moved(down, y)]
-}
-
-pub(super) fn chroma_size(layout: Layout, w: u32, h: u32) -> (u32, u32) {
-    let (across, down) = per_chroma(layout);
-    (w.div_ceil(across), h.div_ceil(down))
 }
 
 pub(super) fn params_of(

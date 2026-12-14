@@ -2,9 +2,9 @@ use std::sync::Arc;
 use vidcut_project::scopes::{CurveHistWanted, CurveHistogramBins, ShotsOf, ShotsWanted};
 
 use crate::burn::FontSet;
-#[cfg(any(target_os = "linux", windows, test))]
+use crate::card::held;
+#[cfg(any(target_os = "linux", windows))]
 use crate::hw::Kind;
-use crate::player::{Picture, Sampling, Shown, TitleOver};
 #[cfg(test)]
 use vidcut_plan::place::Program;
 use vidcut_plan::place::{Mixes, Placing, Working};
@@ -18,40 +18,25 @@ use vidcut_project::place::Level;
 use vidcut_project::place::{Extent, frame_back};
 use vidcut_project::preferences::{Scope, Scopes};
 
-#[cfg(any(target_os = "linux", windows))]
-mod acquire;
 mod blur;
-mod carried;
-mod gate;
 mod gpu;
 mod grain;
-pub(crate) mod held;
-mod import;
 pub(crate) mod light;
 mod lut;
 mod mix;
 mod out;
 mod params;
-pub(crate) mod reshape;
+mod picture;
 pub mod scope;
-pub(crate) mod shared;
 mod sharpen;
 mod shots;
 mod slot;
 #[cfg(test)]
 mod tests;
 mod vignette;
-#[cfg(any(target_os = "linux", windows))]
-mod vulkan;
 
-pub use gate::Gate;
-#[cfg(feature = "dev-tools")]
-pub(crate) use gpu::device;
-pub use gpu::{Gpu, Offscreen, features, gpu_pictures, offscreen, retry_lost};
-use gpu::{PictureBind, checked, shader};
-pub(crate) use gpu::{Started, losses, start_on_offscreen};
-#[cfg(test)]
-use gpu::{Takes, shown_from_gpu};
+pub use gpu::{Gpu, drawing};
+use gpu::{PictureBind, shader};
 pub use lut::{Lut, load as load_lut};
 use mix::{
     AdjLayer, Below, Bound, IN_MIX, LayerBind, Letters, MixDraw, Moves, OVER_ALL, PendingDraw,
@@ -62,7 +47,6 @@ use mix::{
 pub use mix::{Drawn, Layers, WipeOverlay, WipeStill, load_wipe_still, wipe_still_from_floats};
 pub use out::Sink;
 pub(crate) use out::{Writing, filled};
-pub(crate) use params::chroma_site;
 pub use params::kernel;
 use params::{
     ALPHA, PARAMS, PRE_RESAMPLED, RESIZE, WIDENS, bared, filter_kernel, has_alpha_output,
@@ -73,10 +57,15 @@ use params::{
     ALPHA_OUT, BICUBIC, BILINEAR, BOX, INLINE_CONVERT, LANCZOS3, QUADRATIC, SINC, SMOOTHER,
     params_of, plain_one_to_one,
 };
+pub(crate) use picture::{AlphaUse, Matted};
+pub use picture::{
+    Cached, Decoder, Fit, Made, Making, Origin, Over, Picture, Sampling, Shown, TitleOver,
+    TitlePicture, Upscaled, Woven,
+};
 pub use shots::ShotsShown;
-use slot::{Slot, rgb_source};
+use slot::Slot;
 #[cfg(test)]
-use slot::{converted_matches, reclaim, shared_kept, shared_usable};
+use slot::converted_matches;
 
 const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -158,14 +147,14 @@ impl Screen {
     pub fn shared(&self) -> bool {
         match &self.full {
             Some(f) => f.shared(),
-            None => self.slots.first().is_some_and(|s| s.last_shared),
+            None => self.slots.first().is_some_and(|s| s.upload.last_shared),
         }
     }
 
     pub fn held_shared(&self) -> bool {
         match &self.full {
             Some(f) => f.held_shared(),
-            None => self.slots.first().is_some_and(|s| s.held_shared),
+            None => self.slots.first().is_some_and(|s| s.upload.held_shared),
         }
     }
 
@@ -383,9 +372,9 @@ impl Screen {
                 .get(i)
                 .is_none_or(|(p, ..)| p.gpu() != Some(Kind::Vulkan))
             {
-                slot.kept.clear();
+                slot.upload.kept.clear();
                 for sub in slot.around.iter_mut().flat_map(|a| a.iter_mut()) {
-                    sub.kept.clear();
+                    sub.upload.kept.clear();
                 }
             }
         }

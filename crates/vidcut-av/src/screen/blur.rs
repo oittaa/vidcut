@@ -973,7 +973,7 @@ impl Blurred {
         &mut self,
         gpu: &Gpu,
         i: usize,
-        mattes: &[crate::player::Matted],
+        mattes: &[crate::screen::Matted],
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let Some(kept) = self.worked.mattes.get_mut(i) else {
@@ -987,7 +987,7 @@ impl Blurred {
                 Some(i) => was.swap_remove(i),
                 None => MatteTexture::new(gpu, size),
             };
-            let Some((buffer, _)) = super::rgb_source(gpu, frame, &mut t.kept) else {
+            let Some((buffer, _)) = crate::card::rgb_source(gpu, frame, &mut t.kept) else {
                 continue;
             };
             let depth = super::held::Depth::of(frame);

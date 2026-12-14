@@ -46,11 +46,17 @@ pub(crate) fn cancelled() -> bool {
 
 pub(crate) fn stop() -> Result<()> {
     if cancelled() {
-        Err(Error::Invalid(crate::export::CANCELLED.into()))
+        Err(Error::Invalid(CANCELLED.into()))
     } else {
         Ok(())
     }
 }
+
+pub fn is_cancelled(e: &Error) -> bool {
+    matches!(e, Error::Invalid(m) if m == CANCELLED)
+}
+
+pub(crate) const CANCELLED: &str = "export cancelled";
 
 #[cfg(test)]
 mod tests {

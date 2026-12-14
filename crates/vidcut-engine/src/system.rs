@@ -64,7 +64,7 @@ pub fn gpus() -> Vec<Value> {
         let nvidia = std::fs::read_to_string("/sys/module/nvidia/version")
             .ok()
             .map(|v| v.trim().to_string());
-        vidcut_av::export::encode::render_nodes()
+        vidcut_av::gpus::render_nodes()
             .into_iter()
             .map(|(node, driver)| {
                 let version = (driver == "nvidia").then(|| nvidia.clone()).flatten();

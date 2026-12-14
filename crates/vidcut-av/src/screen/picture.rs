@@ -4,70 +4,23 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use vidcut_project::model::{AlphaMode, Retime, Upscaler};
 
+use crate::card::Pixels;
 use crate::color::{Colors, colors_of};
 use crate::error::Result;
-use crate::ffmpeg::{self, format, frame};
+use crate::ffmpeg::frame;
 use vidcut_project::export::notes::Decoding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
-    Yuv420p,
-    Nv12,
-    P010,
-    Yuv420p10,
-    Yuv422p,
-    Yuv422p10,
-    P210,
-    Yuv444p12,
-    P416,
-    Ayuv64,
-    Rgb,
-    Rgb48,
-    Gbrp16,
-    Gbrpf16,
-    Gbrpf32,
-    Rgbaf32,
+pub enum Decoder {
+    Cpu,
+    Gpu(crate::hw::Kind),
 }
 
-impl Layout {
-    pub const ALL: [Self; 16] = [
-        Self::Yuv420p,
-        Self::Nv12,
-        Self::P010,
-        Self::Yuv420p10,
-        Self::Yuv422p,
-        Self::Yuv422p10,
-        Self::P210,
-        Self::Yuv444p12,
-        Self::P416,
-        Self::Ayuv64,
-        Self::Rgb,
-        Self::Rgb48,
-        Self::Gbrp16,
-        Self::Gbrpf16,
-        Self::Gbrpf32,
-        Self::Rgbaf32,
-    ];
-
-    pub(crate) fn of(p: format::Pixel) -> Self {
-        use format::Pixel as P;
-        match p {
-            P::NV12 => Self::Nv12,
-            P::P010LE => Self::P010,
-            P::YUV420P10LE => Self::Yuv420p10,
-            P::YUV422P | P::YUVJ422P => Self::Yuv422p,
-            P::YUV422P10LE => Self::Yuv422p10,
-            P::P210LE => Self::P210,
-            P::YUV444P12LE | P::YUVA444P12LE => Self::Yuv444p12,
-            P::P416LE => Self::P416,
-            P::AYUV64LE => Self::Ayuv64,
-            P::RGB24 => Self::Rgb,
-            P::RGB48LE => Self::Rgb48,
-            P::GBRP16LE | P::GBRAP16LE => Self::Gbrp16,
-            P::GBRPF16LE | P::GBRAPF16LE => Self::Gbrpf16,
-            P::GBRPF32LE | P::GBRAPF32LE => Self::Gbrpf32,
-            P::RGBAF32LE => Self::Rgbaf32,
-            _ => Self::Yuv420p,
+impl Decoder {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Gpu(kind) => kind.name(),
         }
     }
 }
@@ -125,20 +78,17 @@ pub(crate) enum AlphaUse {
 }
 
 pub struct Picture {
-    frame: frame::Video,
+    pixels: Arc<Pixels>,
     rotation: u16,
-    bytes: usize,
-    pooled: Option<usize>,
-    decoder: Option<super::Decoder>,
-    decoding: Option<Arc<Decoding>>,
+    decoder: Option<Decoder>,
     over: Vec<Over>,
     sampling: Sampling,
     woven: Option<Woven>,
     origin: Option<Origin>,
     alpha_mode: AlphaMode,
     alpha_use: AlphaUse,
-    matte: Option<Arc<Picture>>,
-    lut: Option<crate::screen::Lut>,
+    matte: Option<Arc<Pixels>>,
+    lut: Option<super::Lut>,
     mattes: Vec<Matted>,
 }
 
@@ -223,22 +173,29 @@ impl Over {
     }
 }
 
+impl std::ops::Deref for Picture {
+    type Target = Pixels;
+
+    fn deref(&self) -> &Pixels {
+        &self.pixels
+    }
+}
+
 impl Picture {
     pub(crate) fn new(
         frame: frame::Video,
         rotation: u16,
-        decoder: Option<super::Decoder>,
+        decoder: Option<Decoder>,
         decoding: Option<Arc<Decoding>>,
     ) -> Self {
-        let bytes = bytes_of(&frame);
-        let pooled = crate::hw::pooled(&frame);
+        Self::with_pixels(Pixels::new(frame, decoding), rotation, decoder)
+    }
+
+    fn with_pixels(pixels: Pixels, rotation: u16, decoder: Option<Decoder>) -> Self {
         Self {
-            frame,
+            pixels: Arc::new(pixels),
             rotation,
-            bytes,
-            pooled,
             decoder,
-            decoding,
             over: Vec::new(),
             sampling: Sampling::Own,
             woven: None,
@@ -270,23 +227,16 @@ impl Picture {
     }
 
     pub(crate) fn with_matte(mut self, matte: Option<frame::Video>) -> Self {
-        self.matte = matte.map(|m| Arc::new(Self::new(m, 0, None, None)));
+        self.matte = matte.map(|m| Arc::new(Pixels::new(m, None)));
         self
     }
 
-    pub(crate) fn matte(&self) -> Option<&Arc<Picture>> {
+    pub(crate) fn matte(&self) -> Option<&Arc<Pixels>> {
         self.matte.as_ref()
     }
 
-    pub(crate) fn with_mattes(mut self, mattes: Vec<crate::export::video::MatteFrame>) -> Self {
-        self.mattes = (mattes.into_iter())
-            .map(|m| Matted {
-                media: m.media,
-                timing: m.timing,
-                alpha: m.alpha,
-                picture: Arc::new(Self::new(m.frame, 0, None, None)),
-            })
-            .collect();
+    pub(crate) fn with_mattes(mut self, mattes: Vec<Matted>) -> Self {
+        self.mattes = mattes;
         self
     }
 
@@ -294,12 +244,12 @@ impl Picture {
         &self.mattes
     }
 
-    pub(crate) fn with_lut(mut self, lut: Option<crate::screen::Lut>) -> Self {
+    pub(crate) fn with_lut(mut self, lut: Option<super::Lut>) -> Self {
         self.lut = lut;
         self
     }
 
-    pub(crate) fn lut(&self) -> Option<&crate::screen::Lut> {
+    pub(crate) fn lut(&self) -> Option<&super::Lut> {
         self.lut.as_ref()
     }
 
@@ -334,7 +284,6 @@ impl Picture {
             .iter()
             .map(|o| &o.picture)
             .chain(self.woven.iter().flat_map(Woven::pictures))
-            .chain(self.matte.iter())
             .chain(self.mattes.iter().map(|m| &m.picture))
     }
 
@@ -356,55 +305,24 @@ impl Picture {
         &self.over
     }
 
-    pub fn decoding(&self) -> Option<&Arc<Decoding>> {
-        self.decoding.as_ref()
-    }
-
-    pub fn decoder(&self) -> Option<super::Decoder> {
+    pub fn decoder(&self) -> Option<Decoder> {
         self.decoder
-    }
-
-    pub fn width(&self) -> u32 {
-        self.frame.width()
-    }
-
-    pub fn height(&self) -> u32 {
-        self.frame.height()
-    }
-
-    pub fn gpu(&self) -> Option<crate::hw::Kind> {
-        crate::hw::Kind::of_frame(&self.frame)
-    }
-
-    pub fn alpha_plane(&self) -> bool {
-        matches!(
-            crate::hw::sw_format(&self.frame),
-            format::Pixel::YUVA444P12LE
-                | format::Pixel::GBRAP16LE
-                | format::Pixel::GBRAPF16LE
-                | format::Pixel::GBRAPF32LE
-        )
     }
 
     pub(crate) fn in_video_memory(&self) -> Option<crate::hw::Kind> {
         self.gpu()
+            .or_else(|| self.matte.as_ref()?.gpu())
             .or_else(|| self.uses().find_map(|p| p.in_video_memory()))
     }
 
-    pub fn held(&self) -> bool {
-        crate::screen::held::of(&self.frame).is_some()
-    }
-
     pub(crate) fn held_on_gpu(&self) -> bool {
-        self.held() || self.uses().any(|p| p.held_on_gpu())
-    }
-
-    pub fn layout(&self) -> Layout {
-        Layout::of(crate::hw::sw_format(&self.frame))
+        self.held()
+            || self.matte.as_ref().is_some_and(|m| m.held())
+            || self.uses().any(|p| p.held_on_gpu())
     }
 
     pub fn colors(&self) -> Colors {
-        colors_of(&self.frame)
+        colors_of(self.frame())
     }
 
     pub fn rotation(&self) -> u16 {
@@ -412,7 +330,7 @@ impl Picture {
     }
 
     pub fn placement(&self, width: u32, height: u32) -> [f64; 4] {
-        let fit = Fit::of(&self.frame, self.rotation);
+        let fit = Fit::of(self.frame(), self.rotation);
         match self.sampling {
             Sampling::Rounded => vidcut_project::place::rounded_place(
                 fit.size,
@@ -425,7 +343,7 @@ impl Picture {
     }
 
     pub fn placed_in(&self, size: (u32, u32)) -> ((f64, f64), [f64; 4], (f64, f64)) {
-        let own = Fit::of(&self.frame, self.rotation);
+        let own = Fit::of(self.frame(), self.rotation);
         let (frame, fit) = match &self.sampling {
             Sampling::Own | Sampling::Rounded | Sampling::Within(_) => (size, own),
             Sampling::Colors { frame, .. } => (*frame, own),
@@ -438,8 +356,8 @@ impl Picture {
         )
     }
 
-    pub fn frame(&self) -> &frame::Video {
-        &self.frame
+    pub(crate) fn pixels(&self) -> &Arc<Pixels> {
+        &self.pixels
     }
 
     pub fn copied_down(&self) -> Result<Picture> {
@@ -472,8 +390,8 @@ impl Picture {
     }
 
     pub(crate) fn alone(&self) -> Result<Picture> {
-        let frame = crate::export::video::frame_ref(&self.frame)?;
-        let alone = Self::new(frame, self.rotation, self.decoder, self.decoding.clone())
+        let frame = crate::buffers::frame_ref(self.frame())?;
+        let alone = Self::new(frame, self.rotation, self.decoder, self.decoding().cloned())
             .with_sampling(self.sampling.clone())
             .with_origin(self.origin.clone())
             .with_alpha_mode(self.alpha_mode)
@@ -491,17 +409,12 @@ impl Picture {
     }
 
     pub(crate) fn alone_copied_down(&self) -> Result<Picture> {
-        let frame = match (self.gpu(), crate::screen::held::of(&self.frame)) {
-            (Some(_), _) => crate::hw::download(&self.frame)?,
-            (None, Some(_)) => crate::screen::held::in_memory(&self.frame)?,
-            (None, None) => crate::export::video::frame_ref(&self.frame)?,
-        };
         let matte = self
             .matte
             .as_ref()
-            .map(|m| m.alone_copied_down().map(Arc::new))
+            .map(|m| m.in_memory().map(Arc::new))
             .transpose()?;
-        let alone = Self::new(frame, self.rotation, self.decoder, self.decoding.clone())
+        let alone = Self::with_pixels(self.pixels.in_memory()?, self.rotation, self.decoder)
             .with_sampling(self.sampling.clone())
             .with_origin(self.origin.clone())
             .with_alpha_mode(self.alpha_mode)
@@ -523,9 +436,9 @@ impl Picture {
     }
 
     pub(crate) fn pools(&self) -> Vec<usize> {
-        let mut pools: Vec<usize> = self
-            .pooled
-            .into_iter()
+        let mut pools: Vec<usize> = std::iter::once(&self.pixels)
+            .chain(&self.matte)
+            .filter_map(|p| p.pooled())
             .chain(self.uses().flat_map(|p| p.pools()))
             .collect();
         pools.sort_unstable();
@@ -534,60 +447,33 @@ impl Picture {
     }
 
     pub(crate) fn holds_a_pool(&self) -> bool {
-        self.pooled.is_some() || self.uses().any(|p| p.holds_a_pool())
+        std::iter::once(&self.pixels)
+            .chain(&self.matte)
+            .any(|p| p.pooled().is_some())
+            || self.uses().any(|p| p.holds_a_pool())
     }
 
     #[cfg(test)]
     pub(crate) fn in_pool(mut self, pool: usize) -> Self {
-        self.pooled = Some(pool);
+        let pixels = Arc::into_inner(self.pixels).expect("just made");
+        self.pixels = Arc::new(pixels.in_pool(pool));
         self
     }
 
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.pixels.bytes()
             + self.matte.as_ref().map_or(0, |m| m.bytes())
             + self.mattes.iter().map(|m| m.picture.bytes()).sum::<usize>()
             + self.over.iter().map(|o| o.picture.bytes()).sum::<usize>()
     }
 
     pub(crate) fn layers(&self) -> Vec<(usize, Option<crate::hw::Kind>, bool)> {
-        std::iter::once((self.bytes, self.gpu(), self.held()))
-            .chain(self.matte.iter().flat_map(|m| m.layers()))
+        std::iter::once(&self.pixels)
+            .chain(&self.matte)
+            .map(|p| (p.bytes(), p.gpu(), p.held()))
             .chain(self.mattes.iter().flat_map(|m| m.picture.layers()))
             .chain(self.over.iter().flat_map(|o| o.picture.layers()))
             .collect()
-    }
-}
-
-fn bytes_of(frame: &frame::Video) -> usize {
-    if let Some(held) = crate::screen::held::of(frame) {
-        return held.buffer().size() as usize;
-    }
-    // SAFETY: reads the frame's own buffer reference.
-    let held = unsafe {
-        let buf = (*frame.as_ptr()).buf[0];
-        if buf.is_null() { 0 } else { (*buf).size }
-    };
-    if frame.format() == format::Pixel::CUDA && held > 0 {
-        return held;
-    }
-    if let Some(n) = crate::hw::surface_bytes(frame) {
-        return n;
-    }
-    let (w, h) = (frame.width() as i32, frame.height() as i32);
-    // SAFETY: a size computation on plain numbers.
-    let n = unsafe {
-        ffmpeg::ffi::av_image_get_buffer_size(
-            ffmpeg::ffi::AVPixelFormat::from(crate::hw::sw_format(frame)),
-            w,
-            h,
-            1,
-        )
-    };
-    if n > 0 {
-        n as usize
-    } else {
-        (w.max(1) as usize * h.max(1) as usize * 3).div_ceil(2)
     }
 }
 
@@ -600,7 +486,7 @@ pub struct Shown {
     pub placed: Vec<Vec<vidcut_plan::render::Placed>>,
     pub scales: Vec<Option<vidcut_project::model::Sharpness>>,
     pub colors: vidcut_project::model::TimelineSpace,
-    pub output_lut: Option<crate::screen::Lut>,
+    pub output_lut: Option<super::Lut>,
     pub timeline_grade: Option<vidcut_project::model::Grade>,
     pub size: (u32, u32),
     pub resize_filter: vidcut_project::model::ResizeFilter,
@@ -633,7 +519,8 @@ pub struct TitleOver {
 #[cfg(test)]
 mod tests {
 
-    use super::{Layout, Picture};
+    use super::Picture;
+    use crate::card::Layout;
     use crate::ffmpeg::{ffi, format::Pixel, frame};
 
     #[test]

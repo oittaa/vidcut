@@ -92,7 +92,7 @@ fn strip_on(
     }
     let mut decoder =
         crate::decode::open_video(ctx, codec_id, gpu, || crate::decode::h264_open_gop(source))?;
-    crate::export::audio::discard_others(&input, index);
+    crate::sound::discard_others(&input, index);
 
     let rotation =
         crate::decode::stream_rotation(&input.stream(index).expect("found").parameters());
@@ -100,9 +100,9 @@ fn strip_on(
     let sar = decoder.aspect_ratio();
     let sar = (sar.numerator(), sar.denominator());
     let (tw, th) = if rotation % 180 == 90 {
-        crate::export::normalize::fit(h, w, (sar.1, sar.0), max_w, max_h)
+        vidcut_project::place::fit(h, w, (sar.1, sar.0), max_w, max_h)
     } else {
-        crate::export::normalize::fit(w, h, sar, max_w, max_h)
+        vidcut_project::place::fit(w, h, sar, max_w, max_h)
     };
     let mut fit = Fit {
         drawn: None,
@@ -221,7 +221,7 @@ fn keep(
 pub type Look<'a> = (ColorSpace, AlphaMode, Option<&'a Path>);
 
 struct Fit {
-    drawn: Option<crate::export::video::Single>,
+    drawn: Option<crate::make::Single>,
     space: ColorSpace,
     alpha: AlphaMode,
     lut: Option<crate::screen::Lut>,
@@ -235,16 +235,16 @@ impl Fit {
         let decoded = if self.space.is_tagged() {
             decoded
         } else {
-            let mut f = crate::export::video::frame_ref(decoded)?;
+            let mut f = crate::buffers::frame_ref(decoded)?;
             crate::color::retag(&mut f, self.space);
             retagged = f;
             &retagged
         };
         let single = match &mut self.drawn {
             Some(single) => single,
-            None => self.drawn.insert(crate::export::video::Single::new(
-                crate::decode::Reading::Frames,
-            )?),
+            None => self
+                .drawn
+                .insert(crate::make::Single::new(crate::decode::Reading::Frames)?),
         };
         let out = single.draw(
             decoded,

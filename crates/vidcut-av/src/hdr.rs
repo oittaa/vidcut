@@ -8,6 +8,33 @@ use crate::ffmpeg::{self, codec, ffi, frame};
 
 use ffi::AVFrameSideDataType as Sd;
 
+pub const PERCENTAGES: [u8; 9] = [1, 5, 10, 25, 50, 75, 90, 95, 99];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameLight {
+    pub min: f32,
+    pub max: f32,
+    pub average: f32,
+    pub average_pq: f32,
+    pub maxscl: [f32; 3],
+    pub percentiles: [f32; 9],
+}
+
+impl FrameLight {
+    pub fn hdr10plus(&self) -> Hdr10Plus {
+        Hdr10Plus {
+            targeted_max_luminance: 0,
+            maxscl: self.maxscl.map(f64::from),
+            average_maxrgb: f64::from(self.average),
+            percentiles: PERCENTAGES
+                .iter()
+                .zip(self.percentiles)
+                .map(|(&p, v)| (p, f64::from(v)))
+                .collect(),
+        }
+    }
+}
+
 #[repr(C)]
 struct AvMastering {
     display_primaries: [[ffi::AVRational; 2]; 3],

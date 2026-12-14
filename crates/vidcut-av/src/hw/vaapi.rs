@@ -446,8 +446,8 @@ impl Keeper {
             )));
         }
         self.pending = Some((
-            crate::export::video::frame_ref(f)?,
-            crate::export::video::frame_ref(&out)?,
+            crate::buffers::frame_ref(f)?,
+            crate::buffers::frame_ref(&out)?,
         ));
         handed_back(self.settle(), out).map(Some)
     }

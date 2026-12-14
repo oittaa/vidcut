@@ -2,6 +2,7 @@ pub(crate) mod fix;
 pub mod flashvsr;
 pub mod macos;
 pub mod nanovsr;
+pub mod sizes;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -50,7 +51,7 @@ pub fn unfit(m: &Media, upscaler: Upscaler, _timeline: TimelineSpace) -> Option<
         return Some("pictures on macOS");
     }
     let v = m.video_as_read()?;
-    let from = crate::export::video::display_of(shape_of(&v));
+    let from = sizes::display_of(shape_of(&v));
     why_not(upscaler, from)
 }
 
@@ -189,7 +190,7 @@ impl User {
     pub(crate) fn of(s: Upscale) -> Option<Self> {
         let i = slot(s.upscaler).filter(|_| s.ai())?;
         users()[i] += 1;
-        crate::screen::held::share_again();
+        crate::card::held::share_again();
         Some(Self(s.upscaler))
     }
 }
@@ -239,7 +240,7 @@ pub(crate) trait Network: Send {
 }
 
 pub(crate) struct Slot<N> {
-    engine: Mutex<Option<crate::screen::Started<N>>>,
+    engine: Mutex<Option<crate::card::Started<N>>>,
     later: AtomicBool,
 }
 
@@ -253,7 +254,7 @@ impl<N: Network> Slot<N> {
 
     pub(crate) fn with<T>(&self, run: impl FnOnce(&mut N) -> Result<T>) -> Result<T> {
         let mut engine = self.engine.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = match crate::screen::start_on_offscreen(&mut engine, N::start) {
+        let n = match crate::card::start_on_offscreen(&mut engine, N::start) {
             Ok(n) => n,
             Err(why) => return Err(Error::Invalid(why.clone())),
         };
@@ -290,7 +291,7 @@ impl<N: Network> Slot<N> {
 }
 
 pub(crate) enum Picture {
-    Held(crate::screen::held::Held),
+    Held(crate::card::held::Held),
 }
 
 pub(crate) struct Out {
@@ -440,7 +441,7 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
                 }
             };
             let out = (plan.width, plan.height);
-            let sizes = crate::export::video::ai_sizes(shape, out, placed, *upscale);
+            let sizes = sizes::ai_sizes(shape, out, placed, *upscale);
             if let Some((from, made)) = sizes {
                 work.push(Enlarging {
                     media: m,

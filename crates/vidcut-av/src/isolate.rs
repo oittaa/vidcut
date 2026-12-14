@@ -9,8 +9,8 @@ use tract_onnx::prelude::*;
 use vidcut_plan::render::{AudioPiece, RenderPlan};
 
 use crate::error::{Error, Result};
-use crate::export::audio::Resampler;
 use crate::models::{self, Fetch, Need};
+use crate::sound::Resampler;
 
 pub use vidcut_project::catalog::DPDFNET_ONNX as DPDFNET;
 

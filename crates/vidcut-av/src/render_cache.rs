@@ -12,8 +12,8 @@ use vidcut_project::preferences::CacheCodec;
 use crate::decode::Input;
 use crate::error::{Error, Result};
 use crate::ffmpeg;
-use crate::player::{Cached, Making};
 use crate::proxy::{Failed, Origins, ProxyEncoder, encode_plan};
+use crate::screen::{Cached, Making};
 
 const LONG_GOP: [&str; 8] = [
     "h264",

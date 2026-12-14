@@ -192,7 +192,11 @@ impl Pipes {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("vidcut scope"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("transfer.wgsl"), include_str!("scope.wgsl")).into(),
+                concat!(
+                    include_str!("../card/transfer.wgsl"),
+                    include_str!("scope.wgsl")
+                )
+                .into(),
             ),
         });
         let gather = |entry| {
@@ -1087,7 +1091,10 @@ mod tests {
 
     #[test]
     fn scope_shader_validates() {
-        let src = concat!(include_str!("transfer.wgsl"), include_str!("scope.wgsl"));
+        let src = concat!(
+            include_str!("../card/transfer.wgsl"),
+            include_str!("scope.wgsl")
+        );
         let module = naga::front::wgsl::parse_str(src).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
@@ -1266,8 +1273,8 @@ mod tests {
         scope_size: (u32, u32),
         prefs: Scopes,
     ) -> Vec<[u8; 4]> {
-        let off = super::super::offscreen().unwrap();
-        let gpu = &off.gpu;
+        let off = crate::card::offscreen().unwrap();
+        let gpu = crate::screen::drawing(&off);
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("scope test canvas"),
             size: wgpu::Extent3d {
